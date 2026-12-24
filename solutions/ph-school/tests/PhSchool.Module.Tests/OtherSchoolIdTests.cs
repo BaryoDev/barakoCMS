@@ -165,6 +165,7 @@ public class OtherSchoolIdTests(SchoolHost host)
             new("POST /api/schools/enrolments/{id}/steps", school.Registrar, "enrolment", (by, id) => StepAsync(by, id, "Completed", "2028-03-31")),
             new("POST /api/schools/enrolments/{id}/steps", school.Registrar, "section", (by, id) => StepAsync(by, assessed, "Enrolled", "2027-06-14", sectionId: id), HttpStatusCode.BadRequest),
             new("POST /api/schools/enrolments/{id}/payments", school.Cashier, "enrolment", (by, id) => by.PostAsJsonAsync($"/api/schools/enrolments/{id}/payments", new { amount = 1, paidOn = "2027-06-20" }, Ct)),
+            new("POST /api/schools/enrolments/{id}/refunds", school.Cashier, "enrolment", (by, id) => by.PostAsJsonAsync($"/api/schools/enrolments/{id}/refunds", new { amount = 1, refundedOn = "2027-06-20", reason = "Sample" }, Ct)),
             new("POST /api/schools/ledger/{id}/void", school.Cashier, "ledger-entry", (by, id) => by.PostAsJsonAsync($"/api/schools/ledger/{id}/void", new { voidedOn = "2027-06-20", reason = "Sample" }, Ct)),
             new("POST /api/schools/assessments", school.Cashier, "payment-plan", (by, id) => Assess(by, id), HttpStatusCode.Conflict),
             new("POST /api/schools/assessments", school.Cashier, "enrolment", (by, id) => Assess(by, null, id), HttpStatusCode.OK),

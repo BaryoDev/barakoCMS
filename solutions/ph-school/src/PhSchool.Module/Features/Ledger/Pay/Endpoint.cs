@@ -1,7 +1,10 @@
 using System.Globalization;
 using barakoCMS.Infrastructure.Auth;
+using barakoCMS.Models;
 using FastEndpoints;
+using Microsoft.AspNetCore.Http;
 using PhSchool.Module.ContentTypes;
+using PhSchool.Module.Hooks;
 
 namespace PhSchool.Module.Features.Ledger.Pay;
 
@@ -40,9 +43,36 @@ internal sealed class Endpoint(SchoolCaller caller, LedgerPoster poster) : Endpo
             }
         }
 
+        if (req.AcceptUsedReceipt == true)
+        {
+            data[ReceiptNumbers.Accept] = true;
+        }
+
         var result = await poster.PostAsync(HttpContext, data, ct);
+        if (result.UsedBy.Count > 0)
+        {
+            await RefuseUsedReceiptAsync(result.UsedBy, ct);
+            return;
+        }
+
         result.Errors.ToList().ForEach(e => AddError(e));
         ThrowIfAnyErrors(result.Status);
         await Send.OkAsync(result.Entry!, ct);
+    }
+
+    private async Task RefuseUsedReceiptAsync(IReadOnlyList<Content> payments, CancellationToken ct)
+    {
+        var shown = new List<Content>();
+        foreach (var payment in payments)
+        {
+            if (await caller.MayAsync(User, "read", payment, ct))
+            {
+                shown.Add(payment);
+            }
+        }
+
+        HttpContext.MarkResponseStart();
+        HttpContext.Response.StatusCode = StatusCodes.Status409Conflict;
+        await HttpContext.Response.WriteAsJsonAsync(UsedReceipt.From(HttpContext, shown), options: null, contentType: "application/problem+json", ct);
     }
 }

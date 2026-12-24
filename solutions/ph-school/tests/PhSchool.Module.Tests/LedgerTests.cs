@@ -150,14 +150,15 @@ public class LedgerTests(SchoolHost host)
         await ShouldBeAsync(await school.Cashier.PostAsJsonAsync("/api/contents",
             new { contentType = "ledger-entry", data = Named(good), dryRun = true }, Ct), HttpStatusCode.OK);
         // The first step takes a number, the second is refused, and both go.
-        await ShouldBeAsync(await school.Cashier.PostAsJsonAsync("/api/contents/batch", new
+        var batch = await ShouldBeAsync(await school.Cashier.PostAsJsonAsync("/api/contents/batch", new
         {
             steps = new[]
             {
-                new { op = "create", contentType = "ledger-entry", data = Named(good) },
-                new { op = "create", contentType = "ledger-entry", data = Named(Entry(enrolment, "refund", 5m)) },
+                new { op = "create", id = Guid.NewGuid(), contentType = "ledger-entry", data = Named(good) },
+                new { op = "create", id = Guid.NewGuid(), contentType = "ledger-entry", data = Named(Entry(enrolment, "refund", 5000m)) },
             },
         }, Ct), HttpStatusCode.BadRequest);
+        batch.Should().Contain("refund", "the first step was taken and the second is why it was refused");
         await school.AddAsync(school.Cashier, SchoolTypes.LedgerEntry, Entry(enrolment, "charge", 900m));
         var sent = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => school.AddAsync(school.Cashier, SchoolTypes.LedgerEntry, good)));
 

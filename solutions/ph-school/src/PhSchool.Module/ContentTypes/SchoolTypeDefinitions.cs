@@ -1,4 +1,5 @@
 using barakoCMS.Models;
+using PhSchool.Module.Features.Ledger;
 using PhSchool.Module.Hooks;
 using PhSchool.Module.Roles;
 using PhSchool.Module.Vouchers;
@@ -67,7 +68,9 @@ public static class SchoolTypeDefinitions
         Date("EnrolmentOpensOn"),
         // When a family pays what a withdrawn subsidy puts back on it. The school decides, one way or the
         // other, for each year, so a new answer never moves the due dates of an old statement.
-        Whole("WithdrawnSubsidyDueDays", 0, 366), Date("WithdrawnSubsidyDueOn"));
+        Whole("WithdrawnSubsidyDueDays", 0, 366), Date("WithdrawnSubsidyDueOn"),
+        // The dates a ledger entry of the year may carry. Left out, PostingWindow gives them.
+        Date("PostFrom"), Date("PostUntil"));
 
     private static ContentTypeDefinition Term() => Type(
         SchoolTypes.Term, "Term", "One term of a school year. How many there are is the number of entries.",
@@ -284,7 +287,11 @@ public static class SchoolTypeDefinitions
             Pesos("Amount", 0.01m).Required(), Date("EntryDate").Required(), Text("Description", 500),
             Text("Number", 40), Whole("Sequence", 1, int.MaxValue), Text("Method", 40), Text("ReferenceNumber", 120), Text("Program", 60),
             Reference("Fee", SchoolTypes.FeeScheduleLine), Reference("Grant", SchoolTypes.SubsidyGrant),
-            Reference("Voids", SchoolTypes.LedgerEntry), Text("Reason", 500));
+            Reference("Voids", SchoolTypes.LedgerEntry), Text("Reason", 500),
+            // The person at the counter said one receipt covers this payment as well.
+            YesNo(ReceiptNumbers.Accept),
+            // Which request posted it, so a lost answer can be asked for. Written by LedgerPosting.
+            Text(RequestMarks.Field, 64));
 
         // One state and no way out of it, so core refuses a status change as well.
         type.Lifecycle = new LifecycleDefinition { States = ["Posted"], InitialState = "Posted" };

@@ -26,7 +26,10 @@ internal sealed class RequestValidator : Validator<Request>
     }
 }
 
-/// <summary>Amounts are pesos. A negative balance is money the school holds for the family or the program.</summary>
+/// <summary>
+/// Amounts are pesos. A negative balance is money the school holds for the family or the program. <c>LastEntryOn</c>
+/// is the date of the last entry of the year, however late the question is, so a screen never has to look further.
+/// </summary>
 internal sealed record Response(
     Guid LearnerId,
     string SchoolYear,
@@ -43,13 +46,14 @@ internal sealed record Response(
     Due? NextDue,
     decimal FamilyCredit,
     UndatedDue? DueDateNotDecided,
-    IReadOnlyList<Flag> Flags)
+    IReadOnlyList<Flag> Flags,
+    DateOnly? LastEntryOn)
 {
-    public static Response From(Guid learner, StatementOfAccount s, IEnumerable<LedgerProblem> problems) => new(
+    public static Response From(Guid learner, StatementOfAccount s, IEnumerable<LedgerProblem> problems, DateOnly? lastEntryOn, IReadOnlySet<string> acceptedReceipts) => new(
         learner,
         s.SchoolYear.ToString(),
         s.AsOf,
-        [.. s.Lines.Select(Line.From)],
+        [.. s.Lines.Select(l => Line.From(l, acceptedReceipts.Contains(l.Entry.Id)))],
         s.Closing.Family.Pesos,
         s.Closing.Subsidy.Pesos,
         s.EarlierYears.Family.Pesos,
@@ -61,17 +65,18 @@ internal sealed record Response(
         s.NextDue is { } next ? new Due(next.DueDate, next.Amount.Pesos) : null,
         s.FamilyCredit.Pesos,
         s.DueDateNotDecided is { } undecided ? new UndatedDue(undecided.Remaining.Pesos, UndecidedDue.Message) : null,
-        Flag.From(problems.Where(p => !p.Blocks)));
+        Flag.From(problems.Where(p => !p.Blocks)),
+        lastEntryOn);
 }
 
 internal sealed record Line(
     Guid EntryId, DateOnly Date, string Reference, string Kind, string Description, decimal Amount,
-    decimal FamilyEffect, decimal FamilyBalance, decimal SubsidyEffect, decimal SubsidyBalance, bool IsVoided)
+    decimal FamilyEffect, decimal FamilyBalance, decimal SubsidyEffect, decimal SubsidyBalance, bool IsVoided, bool AcceptedUsedReceipt)
 {
-    public static Line From(StatementLine line) => new(
+    public static Line From(StatementLine line, bool acceptedUsedReceipt) => new(
         Guid.Parse(line.Entry.Id), line.Entry.Date, line.Entry.Reference, line.Entry.Kind.ToString(), line.Entry.Description,
         line.Entry.Amount.Pesos, line.Effect.Family.Pesos, line.Balance.Family.Pesos, line.Effect.Subsidy.Pesos,
-        line.Balance.Subsidy.Pesos, line.IsVoided);
+        line.Balance.Subsidy.Pesos, line.IsVoided, acceptedUsedReceipt);
 }
 
 /// <summary>Totals by kind, with voided entries left out.</summary>
