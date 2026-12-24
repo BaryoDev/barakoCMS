@@ -37,7 +37,7 @@ internal sealed class KeyableRequestPolicy : IOutputCachePolicy
         Clean(rules.CacheKeyPrefix)
         && Clean(request.PathBase.Value)
         && Clean(request.Path.Value)
-        && rules.HeaderNames.All(name => CleanAll(request.Headers[name ?? string.Empty]))
+        && rules.HeaderNames.All(name => ValuesAreClean(request.Headers[name ?? string.Empty]))
         && QueryIsClean(request.Query, rules.QueryKeys)
         && rules.RouteValueNames.All(name =>
             Clean(Convert.ToString(request.RouteValues[name ?? string.Empty], CultureInfo.InvariantCulture)))
@@ -60,7 +60,8 @@ internal sealed class KeyableRequestPolicy : IOutputCachePolicy
             .Equals(new ReadOnlySpan<char>(in upper), StringComparison.OrdinalIgnoreCase);
     }
 
-    // The key holds a name's values sorted, so only values sent in that order have a key of their own.
+    // Building the key sorts the request's own values in place, so the endpoint would read them in another
+    // order, and the key is the same for both orders. Only values already sent sorted get through.
     private static bool ValuesAreClean(StringValues values) =>
         CleanAll(values) && (values.Count < 2 || values.SequenceEqual(values.Order(StringComparer.Ordinal)));
 
