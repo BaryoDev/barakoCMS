@@ -47,6 +47,11 @@ is "the program itself cannot be reached" "$(docker exec try-$OTHER curl -s -o /
 is "a wrong host is refused" "$(code $OTHER -H 'Host: another.example' "$AT/")" 000
 is "also the one this computer uses itself" "$(code $OTHER -H 'Host: localhost' "$AT/")" 000
 is "a wrong name gets no certificate" "$(code $OTHER --resolve "another.example:443:$SERVER" https://another.example/)" 000
+for path in swagger swagger/ swagger/index.html swagger/v1/swagger.json SWAGGER/v1/swagger.json %73wagger/v1/swagger.json swagger%2Fv1/swagger.json \
+    /swagger/v1/swagger.json x/../swagger/v1/swagger.json ./swagger/v1/swagger.json x/%2e%2e/swagger/v1/swagger.json; do
+    is "the description of the program is closed at /$path" "$(from $OTHER --path-as-is "$AT/$path" | grep -ci 'openapi\|swagger')" 0
+done
+is "and it is open on this computer" "$(curl -s --noproxy '*' http://localhost:18110/swagger/v1/swagger.json | jq -r '.paths | has("/api/me")')" true
 is "an address outside a private network is refused" "$(code $OUTSIDE --connect-to "$SERVER:443:198.51.100.1:443" "$AT/")" 000
 
 password=$(docker run --rm --network none -v ph-office-try_app-passwords:/app:ro --entrypoint cat postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93 /app/Sample__Password)
