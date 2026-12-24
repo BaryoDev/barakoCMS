@@ -1,18 +1,12 @@
 using System.Text.RegularExpressions;
-using barakoCMS.Core.Interfaces;
-using barakoCMS.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
-using PhSchool.Module.ContentTypes;
-using PhSchool.Module.Features;
-using PhSchool.Module.Loading;
-using PhSchool.Module.Mapping;
 using PhSchool.Rules.Forms.Blanks;
 using PhSchool.Rules.Forms.Workbooks;
 
 namespace PhSchool.Module.Forms;
 
-internal sealed record FilledForm(OfficialForm Form, FilledBlank Filled, IReadOnlyList<string> Notes);
+internal sealed record FilledForm(OfficialForm Form, FilledBlank Filled, IReadOnlyList<string> Notes, IReadOnlyList<BlankPart> LeftBlank);
 
 /// <summary>Either a filled form, or a status and what to tell the person.</summary>
 internal sealed record FormOutcome(int Status, string? Refusal, FilledForm? Filled)
@@ -24,45 +18,34 @@ internal sealed record FormOutcome(int Status, string? Refusal, FilledForm? Fill
 /// Fills the blank a school sends with what the school has stored. The blank lives in memory for the length
 /// of the request and is written nowhere. It was made by somebody else, so nothing it holds is ever repeated.
 /// </summary>
-internal sealed class FormFilling(SchoolCaller caller, SchoolEntries entries, ISensitivityService sensitivity, ILogger<FormFilling> logger)
+internal sealed class FormFilling(FormLoader loader, ILogger<FormFilling> logger)
 {
     /// <summary>Many times the size of any official blank, and small enough to unpack for every caller at once.</summary>
     public const int MostBytes = 2 * 1024 * 1024;
 
     private const string NotReadable = "The file is not a workbook this can read. Send the official blank as an .xlsx file.";
 
-    private static readonly string[] HiddenFromSome = ["Lrn", "BirthDate"];
-
-    public async Task<FormOutcome> FillAsync(string id, Guid? section, Guid? learner, HttpContext http, CancellationToken ct)
+    public async Task<FormOutcome> FillAsync(string id, FormAsk ask, HttpContext http, CancellationToken ct)
     {
         if (OfficialForms.Find(id) is not { } form)
         {
             return FormOutcome.Refuse(StatusCodes.Status404NotFound);
         }
 
-        if (form.FilledFrom is not { } subject)
+        if (form.Source is not { } source)
         {
             return FormOutcome.Refuse(StatusCodes.Status422UnprocessableEntity, "This version does not keep everything this form asks for, so it cannot fill it.");
         }
 
-        var (type, wanted) = subject == FormSubject.Section ? (SchoolTypes.Section, section) : (SchoolTypes.Learner, learner);
-        if (wanted is not { } entryId)
+        var loaded = await loader.LoadAsync(form, source, ask, http, ct);
+        if (loaded.Content is not { } content)
         {
-            return FormOutcome.Refuse(StatusCodes.Status400BadRequest, $"This form is filled from one {type}. Send its id as '{type}Id'.");
+            return FormOutcome.Refuse(loaded.Status, loaded.Refusal);
         }
 
-        if (await caller.FindReadableAsync(http.User, type, entryId, ct) is not { } entry)
-        {
-            return FormOutcome.Refuse(StatusCodes.Status404NotFound);
-        }
-
-        if (await ReadBlankAsync(http.Request, ct) is not { } blank)
-        {
-            return FormOutcome.Refuse(StatusCodes.Status413PayloadTooLarge, $"The file is larger than {MostBytes / (1024 * 1024)} MB.");
-        }
-
-        var content = subject == FormSubject.Section ? await OfSectionAsync(entry, http, ct) : await OfLearnerAsync(form, entry, http, ct);
-        return content is null ? FormOutcome.Refuse(StatusCodes.Status403Forbidden) : Fill(form, blank, content);
+        return await ReadBlankAsync(http.Request, ct) is { } blank
+            ? Fill(form, blank, content)
+            : FormOutcome.Refuse(StatusCodes.Status413PayloadTooLarge, $"The file is larger than {MostBytes / (1024 * 1024)} MB.");
     }
 
     private FormOutcome Fill(OfficialForm form, byte[] blank, FormContent content)
@@ -73,17 +56,17 @@ internal sealed class FormFilling(SchoolCaller caller, SchoolEntries entries, IS
             var leftover = filled.IsTheMappedBlank ? [] : WrittenCells.In(form.Map, WorkbookContents.Read(blank));
             if (leftover.Count > 0)
             {
-                return FormOutcome.Refuse(
-                    StatusCodes.Status422UnprocessableEntity, $"The blank is not blank. It already has something at {string.Join(", ", leftover.Take(10))}.");
+                return FormOutcome.Refuse(StatusCodes.Status422UnprocessableEntity, NotBlank(leftover));
             }
 
             var roots = OfficialForm.RootsOf(form.Map);
-            return new FormOutcome(
-                StatusCodes.Status200OK, null, new FilledForm(form, filled, [.. content.Notes.Where(n => roots.Contains(n.Root)).Select(n => n.Message)]));
+            var leftBlank = BlankParts.Of(form.Map, content);
+            var notes = content.Notes.Where(n => roots.Contains(n.Part.Split('.')[0])).Select(n => n.Message).Concat(leftBlank.Select(b => b.Why)).Distinct();
+            return new FormOutcome(StatusCodes.Status200OK, null, new FilledForm(form, filled, [.. notes], leftBlank));
         }
         catch (WorkbookException e)
         {
-            return FormOutcome.Refuse(StatusCodes.Status422UnprocessableEntity, WhyNot(e.Message, form.Map));
+            return FormOutcome.Refuse(StatusCodes.Status422UnprocessableEntity, WhyNot(e.Message, form.Map, blank));
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -97,7 +80,7 @@ internal sealed class FormFilling(SchoolCaller caller, SchoolEntries entries, IS
     /// The filler's own words where they are made from the map alone. Its other messages can hold the name of a
     /// sheet or part of the file, which may be a child's, so of those only places on the map's sheets are told.
     /// </summary>
-    private static string WhyNot(string message, BlankMap map)
+    private static string WhyNot(string message, BlankMap map, byte[] blank)
     {
         if (message.StartsWith($"This is not the {map.Form} blank", StringComparison.Ordinal) || message.StartsWith("The blank is not blank.", StringComparison.Ordinal))
         {
@@ -114,6 +97,12 @@ internal sealed class FormFilling(SchoolCaller caller, SchoolEntries entries, IS
             return NotReadable;
         }
 
+        // A place in the form says more than that some hidden sheet differs.
+        if (WrittenCells.In(map, WorkbookContents.Read(blank)) is { Count: > 0 } leftover)
+        {
+            return NotBlank(leftover);
+        }
+
         var places = map.Sheets
             .SelectMany(s => Regex.Matches(message, $" {Regex.Escape(s.Name)}!([A-Z]{{1,3}}[0-9]{{1,7}}(:[A-Z]{{1,3}}[0-9]{{1,7}})?)(?=[,.])").Select(m => $"{s.Name}!{m.Groups[1].Value}"))
             .Distinct()
@@ -121,6 +110,8 @@ internal sealed class FormFilling(SchoolCaller caller, SchoolEntries entries, IS
         return $"The file is another version of the {map.Form} blank and holds things nobody has looked at, such as numbers, notes, links or hidden sheets."
             + (places.Count > 0 ? $" Look at {string.Join(", ", places)}." : " None of them is in a cell of the form itself.");
     }
+
+    private static string NotBlank(IReadOnlyList<string> leftover) => $"The blank is not blank. It already has something at {string.Join(", ", leftover.Take(10))}.";
 
     /// <summary>Null when the body is larger than <see cref="MostBytes"/>, whatever length it claims.</summary>
     private static async Task<byte[]?> ReadBlankAsync(HttpRequest request, CancellationToken ct)
@@ -144,50 +135,5 @@ internal sealed class FormFilling(SchoolCaller caller, SchoolEntries entries, IS
         }
 
         return held.ToArray();
-    }
-
-    private async Task<FormContent?> OfSectionAsync(Content entry, HttpContext http, CancellationToken ct)
-    {
-        var years = await entries.TargetsAsync([entry], "SchoolYear", ct);
-        var enrolments = await entries.PointingAtAsync(SchoolTypes.Enrolment, "Section", entry.Id, SchoolEntries.MostInASection, ct);
-        var learners = await entries.TargetsAsync(enrolments, "Learner", ct);
-        if (!await SeesAllAsync(learners.Values, http, ct))
-        {
-            return null;
-        }
-
-        return SectionForm.Of(
-            await entries.ProfileAsync(ct),
-            SchoolMapper.ToSection(entry, years.Values.Single()),
-            [.. (await entries.EnrolmentsAsync(enrolments, ct)).Select(e => (e, SchoolMapper.ToLearner(learners[Guid.Parse(e.LearnerId)])))]);
-    }
-
-    private async Task<FormContent?> OfLearnerAsync(OfficialForm form, Content entry, HttpContext http, CancellationToken ct)
-    {
-        if (!await SeesAllAsync([entry], http, ct))
-        {
-            return null;
-        }
-
-        var enrolments = await entries.PointingAtAsync(SchoolTypes.Enrolment, "Learner", entry.Id, SchoolEntries.MostPerLearner, ct);
-        return LearnerForm.Of(
-            form.Map.Form, await entries.ProfileAsync(ct), SchoolMapper.ToLearner(entry), await entries.EnrolmentsAsync(enrolments, ct),
-            await entries.SectionsAsync(enrolments, ct));
-    }
-
-    /// <summary>A form shows the LRN and birth date, so a role that may not see them may not have the form.</summary>
-    private async Task<bool> SeesAllAsync(IEnumerable<Content> learners, HttpContext http, CancellationToken ct)
-    {
-        foreach (var learner in learners)
-        {
-            var shown = new Dictionary<string, object>(learner.Data);
-            await sensitivity.ApplyAsync(learner, shown, http, ct);
-            if (!await caller.MayAsync(http.User, "read", learner, ct) || HiddenFromSome.Any(f => learner.Data.ContainsKey(f) && !shown.ContainsKey(f)))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 }

@@ -4,7 +4,7 @@ using PhSchool.Module.Forms;
 namespace PhSchool.Module.Features.Forms.Check;
 
 /// <summary>
-/// POST /api/schools/forms/{form}/check?sectionId= or ?learnerId=. Says what filling this blank would leave
+/// POST /api/schools/forms/{form}/checkwith the same query as fill. Says what filling this blank would leave
 /// out or cut, without returning the form.
 /// </summary>
 internal sealed class Endpoint(FormFilling filling) : FormEndpoint<Response>(filling)
@@ -22,6 +22,7 @@ internal sealed class Endpoint(FormFilling filling) : FormEndpoint<Response>(fil
                     done.Filled.Copies.Count,
                     [.. done.Filled.Problems.Select(p => new Problem(p.Kind.ToString(), p.Sheet, p.At, p.Path))],
                     done.Notes,
+                    done.LeftBlank,
                     OpenPart.Of(done.Form.Map)),
                 ct);
         }

@@ -17,6 +17,18 @@ internal sealed class FormRequest
 
     [QueryParam]
     public Guid? LearnerId { get; set; }
+
+    /// <summary>The calendar year the school year starts in, for a form about the whole school.</summary>
+    [QueryParam]
+    public int? SchoolYear { get; set; }
+
+    /// <summary>The month of an attendance report, written yyyy-MM.</summary>
+    [QueryParam]
+    public string? Month { get; set; }
+
+    /// <summary>For the health report: the last day whose measurings count. Left out, the latest of each learner do.</summary>
+    [QueryParam]
+    public DateOnly? AsOf { get; set; }
 }
 
 /// <summary>An endpoint whose request body is the blank itself, as an .xlsx file.</summary>
@@ -38,7 +50,7 @@ internal abstract class FormEndpoint<TResponse>(FormFilling filling) : Endpoint<
         FormOutcome outcome;
         try
         {
-            outcome = await filling.FillAsync(req.Form, req.SectionId, req.LearnerId, HttpContext, ct);
+            outcome = await filling.FillAsync(req.Form, new FormAsk(req.SectionId, req.LearnerId, req.SchoolYear, req.Month, req.AsOf), HttpContext, ct);
         }
         catch (UnreadableRecordException e)
         {

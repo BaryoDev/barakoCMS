@@ -1,17 +1,17 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Text.RegularExpressions;
 using FluentAssertions;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Forms;
 using Xunit;
+using static PhSchool.Module.Tests.SameAnswer;
 using static PhSchool.Module.Tests.TestSchool;
 
 namespace PhSchool.Module.Tests;
 
 [Collection(nameof(SchoolCollection))]
-public partial class SchoolIsolationTests(SchoolHost host)
+public class SchoolIsolationTests(SchoolHost host)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -170,21 +170,6 @@ public partial class SchoolIsolationTests(SchoolHost host)
         await Add(school.Principal, SchoolTypes.TuitionIncreaseUse, "Increase", new() { ["Increase"] = increase, ["Use"] = "other", ["Amount"] = 10, ["Description"] = "Sample use" });
         return made;
     }
-
-    /// <summary>The answer about another school's entry has to be the answer about one that never was, word for word.</summary>
-    private static async Task SameAsNothingAsync(TestSchool asker, Func<Guid, Task<HttpResponseMessage>> ask, Guid theirs, HttpStatusCode expected)
-    {
-        var never = Guid.NewGuid();
-        (await asker.StoredAsync(theirs)).Should().BeNull("it belongs to the other school");
-        var about = await ShouldBeAsync(await ask(theirs), expected);
-        var nothing = await ShouldBeAsync(await ask(never), expected);
-        Plain(about, theirs).Should().Be(Plain(nothing, never));
-    }
-
-    private static string Plain(string body, Guid id) => TraceId().Replace(body.Replace(id.ToString(), "ID", StringComparison.OrdinalIgnoreCase), "TRACE");
-
-    [GeneratedRegex("\"traceId\":\"[^\"]*\"")]
-    private static partial Regex TraceId();
 
     private static ByteArrayContent Blank(string form)
     {

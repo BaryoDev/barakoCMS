@@ -57,9 +57,9 @@ Each computer makes its own passwords on the first start. They are kept by Docke
 
 ### Filling an official form
 
-Download the blank SF5 or SF10-JHS from DepEd yourself. It is not part of this system. As `registrar`:
+Download the blank from DepEd yourself. It is not part of this system. As `registrar`:
 
-1. `GET /api/schools/forms` lists the forms this version can fill and where their blanks come from.
+1. `GET /api/schools/forms` lists the forms this version can fill, what each needs, and where its blank comes from.
 2. `GET /api/contents?contentType=section` gives the id of a section, or use `learner` for SF10.
 3. Send the blank file itself as the body, for example
 
@@ -69,8 +69,24 @@ curl -H "X-Tenant: sample-one" -H "Authorization: Bearer $TOKEN" --data-binary @
   "http://localhost:8080/api/schools/forms/sf5/fill?sectionId=SECTION-ID"
 ```
 
-Send the same to `check` instead of `fill` first. It says what stays empty and what does not fit. Grades stay
-empty in this version. The blank is not kept, and a file larger than 2 MB is refused.
+| Form | Say after `?` |
+| --- | --- |
+| `sf5`, `sf5-k` | `sectionId` |
+| `sf2-shs` | `sectionId` and `month`, such as `2027-07` |
+| `sf8` | `sectionId`. With `asOf`, only measurings up to that day are used |
+| `sf6` | `schoolYear`, such as `2027` |
+| `sf10-es`, `sf10-jhs` | `learnerId` |
+
+Send the same to `check` instead of `fill` first. It says what stays empty and why, and what does not fit.
+Grades stay empty in this version. The blank is not kept, and a file larger than 2 MB is refused. A blank in
+which somebody already typed is refused, and the answer names the cells and never repeats what they say.
+
+SF8 needs the weight and height of each learner, in a `health-record`. That is sensitive personal data about a
+child. Only the registrar and the `School Health Officer` role can enter it, no list or search shows it, and
+`GET /api/schools/learners/{id}/health` is the one place to read it.
+
+To run the tests with the real blanks too, put them in a folder and set `PHSCHOOL_BLANKS` to it. Without that
+those tests are skipped.
 
 ### Recording a tuition increase
 

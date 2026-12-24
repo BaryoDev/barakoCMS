@@ -40,6 +40,7 @@ public sealed class PhSchoolModule : IBarakoModule
         services.AddScoped<IContentLifecycleHook, ClassRecordItemHook>();
         services.AddScoped<IContentLifecycleHook, ScoreHook>();
         services.AddScoped<IContentLifecycleHook, AttendanceHook>();
+        services.AddScoped<IContentLifecycleHook, HealthRecordHook>();
         services.AddScoped<IContentLifecycleHook, LedgerEntryHook>();
 
         services.AddScoped<IContentLifecycleHook, SchoolYearHook>();
@@ -59,6 +60,7 @@ public sealed class PhSchoolModule : IBarakoModule
         services.AddScoped<SchoolInstaller>();
         services.AddScoped<VoucherLoader>();
         services.AddScoped<FormFilling>();
+        services.AddScoped<FormLoader>();
         services.AddScoped<GradeLevelAssessment>();
         services.AddScoped<EnrolmentChecks>();
         services.AddScoped<LedgerPosting>();

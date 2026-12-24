@@ -17,6 +17,9 @@ internal sealed record TypeAccess(string ContentType, bool Read, bool Create, bo
     public static TypeAccess Updates(string type) => new(type, true, false, true);
 
     public static TypeAccess Posts(string type) => new(type, true, true, false);
+
+    /// <summary>Writes, and finds nothing of it by the entry routes: no list, no search, no history.</summary>
+    public static TypeAccess WritesUnseen(string type) => new(type, false, true, true);
 }
 
 internal sealed record RoleDefaults(SeededRole Role, string Description, IReadOnlyList<string> Capabilities, IReadOnlyList<TypeAccess> Access);
@@ -52,9 +55,9 @@ internal static class SchoolRoleRules
     [
         new(SchoolRoles.Registrar, "Keeps learners, guardians, sections and enrolment.",
             [SchoolCapabilities.TakeEnrolmentStep, SchoolCapabilities.ReadLearnerRecord, SchoolCapabilities.ReadClassList, SchoolCapabilities.CheckVouchers,
-                SchoolCapabilities.FillOfficialForms],
+                SchoolCapabilities.FillOfficialForms, SchoolCapabilities.ReadHealthRecords],
             [
-                TypeAccess.Reads(SchoolTypes.Profile), .. SetupWrites,
+                TypeAccess.Reads(SchoolTypes.Profile), .. SetupWrites, TypeAccess.WritesUnseen(SchoolTypes.HealthRecord),
                 TypeAccess.Writes(SchoolTypes.Learner), TypeAccess.Writes(SchoolTypes.Guardian),
                 TypeAccess.Writes(SchoolTypes.LearnerDocument), TypeAccess.Writes(SchoolTypes.Enrolment),
                 TypeAccess.Writes(SchoolTypes.SubsidyGrant), TypeAccess.Writes(SchoolTypes.BillingStatement), TypeAccess.Writes(SchoolTypes.BillingLine),
@@ -81,7 +84,7 @@ internal static class SchoolRoleRules
                 TypeAccess.Writes(SchoolTypes.ClassRecordItem, "Class.Teacher"), TypeAccess.Writes(SchoolTypes.Score, "Class.Teacher"),
                 TypeAccess.Writes(SchoolTypes.AttendanceDay, "Section.Adviser"),
             ]),
-        new(SchoolRoles.Principal, "Sets up the school year and fees, and reads everything.",
+        new(SchoolRoles.Principal, "Sets up the school year and fees, and reads everything but health records.",
             [
                 SchoolCapabilities.ReadStatement, SchoolCapabilities.ReadLearnerRecord, SchoolCapabilities.ReadClassList,
                 SchoolCapabilities.CheckVouchers, SchoolCapabilities.ReadAssistance,
@@ -105,5 +108,8 @@ internal static class SchoolRoleRules
                 TypeAccess.Reads(SchoolTypes.FeeScheduleLine), TypeAccess.Reads(SchoolTypes.SubsidyGrant),
                 TypeAccess.Reads(SchoolTypes.BillingStatement), TypeAccess.Reads(SchoolTypes.BillingLine), TypeAccess.Reads(SchoolTypes.LedgerEntry),
             ]),
+        new(SchoolRoles.HealthOfficer, "Records the weight and height of learners. Sees no grades, accounts, addresses or LRNs.",
+            [SchoolCapabilities.ReadHealthRecords],
+            [.. SetupReads, TypeAccess.Reads(SchoolTypes.Learner), TypeAccess.Reads(SchoolTypes.Enrolment), TypeAccess.WritesUnseen(SchoolTypes.HealthRecord)]),
     ];
 }

@@ -23,7 +23,7 @@ public static class SchoolTypeDefinitions
     [
         Profile(), SchoolYear(), Term(), Section(), Subject(), Class(),
         DocumentRequirement(), Learner(), Guardian(), LearnerDocument(), Enrolment(),
-        ClassRecordItem(), Score(), AttendanceDay(),
+        ClassRecordItem(), Score(), AttendanceDay(), HealthRecord(),
         FeeScheduleLine(), PaymentPlan(), PaymentPlanDate(), Instalment(),
         VoucherProgramme(), ProgrammeTerm(), SlotAllotment(), SubsidyGrant(), BillingStatement(), BillingLine(),
         BillingSummaryLine(), TransferRecord(),
@@ -163,6 +163,20 @@ public static class SchoolTypeDefinitions
         // Text and not a date: a uniqueness rule cannot compare a date field.
         Text("Day", 10, DayPattern).Required(),
         Choice("Mark", "present", "absent", "late").Required(), Text("Remarks", 500));
+
+    // No role reads it through the entry routes, so it is in no list, search or history. Its own endpoint
+    // and SF8 read it.
+    private static ContentTypeDefinition HealthRecord() => Type(
+        SchoolTypes.HealthRecord, "Health record",
+        "One weighing and measuring of one learner. This is sensitive personal data about a child: record it only for the school's health report, and show it only to the registrar and the health officer.",
+        [],
+        Reference("Enrolment", SchoolTypes.Enrolment).Required(),
+        // Text and not a date, because the hook looks for another record of the same day.
+        Text("MeasuredOn", 10, DayPattern).Required().OnlyFor(SchoolRoles.Registrar, SchoolRoles.HealthOfficer),
+        // The bounds only catch a value typed in the wrong unit.
+        Number("WeightKg", 1m, 300m).Required().OnlyFor(SchoolRoles.Registrar, SchoolRoles.HealthOfficer),
+        Number("HeightCm", 30m, 250m).Required().OnlyFor(SchoolRoles.Registrar, SchoolRoles.HealthOfficer),
+        Text("Remarks", 500).OnlyFor(SchoolRoles.Registrar, SchoolRoles.HealthOfficer));
 
     private static ContentTypeDefinition FeeScheduleLine() => Type(
         SchoolTypes.FeeScheduleLine, "Fee", "One fee of a grade level in a school year.",

@@ -14,6 +14,9 @@ namespace PhSchool.Module.Loading;
 /// <summary>One posted entry with its place in the learner's ledger.</summary>
 internal sealed record PostedEntry(int Sequence, Guid Enrolment, LedgerEntry Entry, Guid? Fee, Guid? Grant);
 
+/// <summary>One weighing and measuring of a learner.</summary>
+internal sealed record HealthRecord(Guid Id, Guid Enrolment, DateOnly MeasuredOn, decimal WeightKg, decimal HeightCm, string? Remarks);
+
 /// <summary>
 /// Loads the entries of one school. A load that finds more than its bound is an error, never a
 /// shorter answer.
@@ -121,6 +124,31 @@ internal sealed class SchoolEntries(IQuerySession session)
 
     public async Task<IReadOnlyList<Enrolment>> EnrolmentsOfYearAsync(Guid year, CancellationToken ct) =>
         await EnrolmentsAsync(await PointingAtAsync(SchoolTypes.Enrolment, "SchoolYear", year, MostInASchool, ct), ct);
+
+    /// <summary>The measurings of some enrolments, oldest first. The caller has to be one who may read them.</summary>
+    public async Task<IReadOnlyList<HealthRecord>> HealthRecordsAsync(IEnumerable<Guid> enrolments, CancellationToken ct) =>
+    [
+        .. (await PointingAtAnyAsync(SchoolTypes.HealthRecord, "Enrolment", [.. enrolments], MostInASchool, ct))
+            .Select(e => (e.Id, Read: new EntryReader(e, SchoolTypes.HealthRecord)))
+            .Select(e => new HealthRecord(
+                e.Id, e.Read.RequiredReference("Enrolment"), e.Read.RequiredDate("MeasuredOn"), e.Read.RequiredDecimal("WeightKg"),
+                e.Read.RequiredDecimal("HeightCm"), e.Read.Text("Remarks")))
+            .OrderBy(r => r.MeasuredOn)
+            .ThenBy(r => r.Id),
+    ];
+
+    /// <summary>The attendance entries of a section in one month.</summary>
+    public async Task<IReadOnlyList<Content>> AttendanceOfMonthAsync(Guid section, DateOnly month, CancellationToken ct)
+    {
+        const int atMost = MostInASection * 31;
+        var found = await session.Query<Content>()
+            .Where(c => c.ContentType == SchoolTypes.AttendanceDay && c.MatchesSql(
+                "d.data -> 'Data' ->> 'Section' = ? and left(d.data -> 'Data' ->> 'Day', 7) = ?",
+                section.ToString(), month.ToString("yyyy-MM", CultureInfo.InvariantCulture)))
+            .Take(atMost + 1)
+            .ToListAsync(ct);
+        return found.Count <= atMost ? found : throw new UnreadableRecordException($"More than {atMost} attendance entries were found for one month.");
+    }
 
     /// <summary>
     /// Days marked and days present for each month. It is counted in the database, because a school year

@@ -10,4 +10,5 @@ public static class SchoolRoles
     public static readonly SeededRole Teacher = new(Guid.Parse("7b1f0c10-52a4-4c0e-9d0a-5c4001000003"), "Teacher");
     public static readonly SeededRole Principal = new(Guid.Parse("7b1f0c10-52a4-4c0e-9d0a-5c4001000004"), "School Principal");
     public static readonly SeededRole Auditor = new(Guid.Parse("7b1f0c10-52a4-4c0e-9d0a-5c4001000005"), "School Auditor");
+    public static readonly SeededRole HealthOfficer = new(Guid.Parse("7b1f0c10-52a4-4c0e-9d0a-5c4001000006"), "School Health Officer");
 }

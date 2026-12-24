@@ -6,11 +6,13 @@ using static PhSchool.Rules.Forms.FormData;
 
 namespace PhSchool.Module.Forms;
 
-/// <summary>Why part of a form is empty or chosen the way it is, for forms that have that part.</summary>
-internal sealed record FormNote(string Root, string Message);
+/// <summary>Something to know about a part of a form. The part is a path without row numbers, such as <c>boys.lrn</c>.</summary>
+internal sealed record FormNote(string Part, string Message);
 
 /// <summary>The values for a form, and what a person should know about them. A note never names a person.</summary>
-internal sealed record FormContent(FormObject Values, IReadOnlyList<FormNote> Notes);
+/// <param name="Notes">Said whenever the form has the part.</param>
+/// <param name="WhyBlank">Said only when something in the part came out blank.</param>
+internal sealed record FormContent(FormData Values, IReadOnlyList<FormNote> Notes, IReadOnlyList<FormNote> WhyBlank);
 
 /// <summary>What every form says about the school.</summary>
 internal static class SchoolHeading
@@ -25,20 +27,22 @@ internal static class SchoolHeading
             ("division", Text(profile.Text("Division"))),
             ("region", Text(profile.Text("Region"))));
 
+    public static FormData Head(EntryReader? profile) => Text(SchoolMapper.ToName(profile?.Text("SchoolHead")));
+
     /// <param name="root">The part of the form the heading goes to.</param>
     /// <param name="profile">Null when the school has not entered one.</param>
-    public static IEnumerable<FormNote> Notes(string root, EntryReader? profile)
+    public static IEnumerable<FormNote> WhyBlank(string root, EntryReader? profile)
     {
+        yield return new FormNote("schoolHead", "The school profile names no school head.");
         if (profile is null)
         {
             yield return new FormNote(root, "The school profile has not been entered, so what the form says about the school is empty.");
             yield break;
         }
 
-        string[] missing = [.. new[] { "SchoolId", "District", "Division", "Region" }.Where(f => profile.Text(f) is null)];
-        if (missing.Length > 0)
+        foreach (var (field, part) in new[] { ("SchoolId", "id"), ("District", "district"), ("Division", "division"), ("Region", "region") })
         {
-            yield return new FormNote(root, $"The school profile has no {string.Join(", ", missing)}.");
+            yield return new FormNote($"{root}.{part}", $"The school profile has no {field}.");
         }
     }
 
@@ -49,4 +53,6 @@ internal static class SchoolHeading
         string.Join(' ', new[] { learner.FirstName, learner.NameExtension }.OfType<string>()),
         learner.MiddleName,
     }.OfType<string>());
+
+    public static EntryReader? Read(barakoCMS.Models.Content? profile) => profile is null ? null : new EntryReader(profile, SchoolTypes.Profile);
 }

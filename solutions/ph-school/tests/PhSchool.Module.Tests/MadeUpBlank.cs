@@ -28,7 +28,11 @@ internal static class MadeUpBlank
 
     private static List<SheetModel> Sheets(BlankMap map, IEnumerable<(string Sheet, string At, string Text)> also)
     {
-        var printed = map.Anchors.Select(a => (a.Sheet, a.At, a.Text)).Concat(also).ToLookup(p => p.Sheet);
+        var words = map.Sheets.SelectMany(s => s.Cells.Select(c => (Sheet: s.Name, c.At, c.Printed)))
+            .Concat(map.Repeats.SelectMany(r => r.Places.SelectMany(p => r.Cells.Select(c => (p.Sheet, At: CellAddress.Parse(c.At).Offset(0, p.RowsDown).ToString(), c.Printed)))))
+            .Where(c => c.Printed is not null)
+            .Select(c => (c.Sheet, c.At, Text: c.Printed!));
+        var printed = map.Anchors.Select(a => (a.Sheet, a.At, a.Text)).Concat(words).DistinctBy(p => (p.Sheet, p.At)).Concat(also).ToLookup(p => p.Sheet);
         var sheets = map.Sheets.Select(s => Sheet(s.Name, printed[s.Name])).ToList();
         foreach (var hidden in map.Clear.Where(c => c.Sheet[0] == '#').GroupBy(c => int.Parse(c.Sheet[1..])).OrderBy(g => g.Key))
         {

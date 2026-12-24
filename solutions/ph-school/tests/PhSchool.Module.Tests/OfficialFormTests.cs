@@ -29,10 +29,17 @@ public class OfficialFormTests(SchoolHost host)
         forms.Select(f => f.GetProperty("id").GetString()).Should().HaveCountGreaterThan(5)
             .And.BeEquivalentTo(OfficialForms.All.Select(f => f.Id)).And.Contain(["sf10-jhs", "sf5", "sf5k", "sf8"]);
         forms.Should().OnlyContain(f => f.GetProperty("blankSha256").GetString()!.Length == 64);
-        // SF5-K also lists boys and girls of a section, and wants scores of them that are not kept.
-        forms.Where(f => f.GetProperty("filledFrom").ValueKind == JsonValueKind.String).Select(f => (f.GetProperty("id").GetString(), f.GetProperty("filledFrom").GetString()))
-            .Should().Equal(("sf10-jhs", "Learner"), ("sf5", "Section"));
-        (await ShouldBeAsync(await SendAsync(school.Registrar, $"sf5k/fill?sectionId={school.Section}", []), HttpStatusCode.UnprocessableEntity)).Should().Contain("cannot fill it");
+        forms.Where(f => f.GetProperty("filledFrom").ValueKind == JsonValueKind.String)
+            .Select(f => $"{f.GetProperty("id").GetString()} {f.GetProperty("filledFrom").GetString()} {string.Join('+', f.GetProperty("needs").EnumerateArray())}")
+            .Should().Equal(
+                "sf10-es Learner learnerId", "sf10-jhs Learner learnerId", "sf2-shs Section sectionId+month", "sf5 Section sectionId", "sf5k Section sectionId",
+                "sf6 SchoolYear schoolYear", "sf8 Section sectionId");
+        (await ShouldBeAsync(await SendAsync(school.Registrar, $"sf10-sshs-2026/fill?learnerId={school.Section}", []), HttpStatusCode.UnprocessableEntity)).Should().Contain("cannot fill it");
+        foreach (var (path, why) in new[] { ($"sf5k/fill?sectionId={school.Section}", "Kindergarten"), ($"sf2-shs/fill?sectionId={school.Section}&month=2027-07", "Grades 11 to 12") })
+        {
+            (await ShouldBeAsync(await SendAsync(school.Registrar, path, []), HttpStatusCode.UnprocessableEntity)).Should().Contain(why).And.Contain("Grade 7");
+        }
+
         var sf5 = forms.Single(f => f.GetProperty("id").GetString() == "sf5");
         sf5.GetProperty("leftOpen").GetArrayLength().Should().BePositive();
         sf5.GetProperty("source").GetProperty("status").GetString().Should().Be("SecondarySource", "nobody has read the order itself");
@@ -212,8 +219,17 @@ public class OfficialFormTests(SchoolHost host)
         (await ShouldBeAsync(await SendAsync(school.Registrar, $"sf5/fill?sectionId={school.Section}", beside), HttpStatusCode.UnprocessableEntity))
             .Should().Contain("Look at School Form 5 (SF5)!Z90.").And.NotContain("999900000009");
 
-        var printed = MadeUpBlank.Of(sf5, (sf5.Sheets[0].Name, "L61", "Page ___ of ___"));
-        await ShouldBeAsync(await SendAsync(school.Registrar, $"sf5/fill?sectionId={school.Section}", printed), HttpStatusCode.OK);
+        foreach (var (typed, answer) in new[]
+        {
+            ("School Form 5: Page __ of __", HttpStatusCode.OK), (" ", HttpStatusCode.OK),
+            ("Lumang Pangalan", HttpStatusCode.UnprocessableEntity), ("School Form 5: Page 1 of 2", HttpStatusCode.UnprocessableEntity),
+        })
+        {
+            var body = await ShouldBeAsync(
+                await SendAsync(school.Registrar, $"sf5/check?sectionId={school.Section}", MadeUpBlank.Of(sf5, (sf5.Sheets[0].Name, "L61", typed))), answer, typed);
+            body.Contains("School Form 5 (SF5)!L61").Should().Be(answer != HttpStatusCode.OK, typed);
+            body.Should().NotContain("Lumang");
+        }
     }
 
     [Fact]
