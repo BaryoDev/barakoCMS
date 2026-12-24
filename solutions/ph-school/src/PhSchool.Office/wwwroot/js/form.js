@@ -95,7 +95,7 @@ export function form({ fields, action, save, cancel, wide, check, onedit, sure }
       settled(name);
     } catch (problem) {
       if (!(problem instanceof Refused)) throw problem;
-      refuse('Not saved', problem.reasons);
+      refuse(problem.title ?? 'Not saved', problem.reasons);
       return;
     } finally {
       go.disabled = false;

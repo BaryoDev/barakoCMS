@@ -110,6 +110,18 @@ async function moveSection(office, enrolment, after, cancel) {
   });
 }
 
+async function firstDay(office, enrolment, after, cancel) {
+  return form({
+    fields: [{ name: 'FirstAttendance', label: 'First day the learner was present', type: 'date', value: enrolment.FirstAttendance, within: office.year, required: true, hint: 'The LIS asks for it. It is not the day of enrolment.' }],
+    action: 'Save the day', cancel,
+    async save(values, key) {
+      const now = await open(enrolment.id);
+      await change('enrolment', enrolment.id, { ...now.data, ...values }, now.tag, key);
+      return () => after('The first day present is saved.');
+    },
+  });
+}
+
 const WAITING = {
   Applied: 'Next, the cashier charges the fees of this grade level. After that the learner can be enrolled.',
   Assessed: 'The fees are on the account. The learner can be enrolled now.',
@@ -135,6 +147,7 @@ export async function yearSteps(office, learner, { ondone }) {
         ['Section', sectionName(sections.find(s => s.id === now.Section))],
         ['The learner is', originWords(now.Origin)],
         now.EnrolledOn && ['Enrolled on', shortDate(now.EnrolledOn)],
+        now.FirstAttendance && ['First day present', shortDate(now.FirstAttendance)],
         now.CompletedOn && ['Completed on', shortDate(now.CompletedOn)],
         now.LeftOn && ['Left on', shortDate(now.LeftOn)],
         now.LeaveReason && ['Reason', now.LeaveReason],
@@ -143,7 +156,8 @@ export async function yearSteps(office, learner, { ondone }) {
       steps.length > 0 && h('div.actions', null, steps.map((to, i) => h(i === 0 && to === 'Enrolled' ? 'button.main' : 'button', {
         type: 'button', 'data-step': to, onclick: act(cancel => stepForm(office, now, to, after, cancel)),
       }, STEPS[to].title)),
-      now.state === 'Enrolled' && button('Move to another section', act(cancel => moveSection(office, now, after, cancel)))),
+      now.state === 'Enrolled' && button('Move to another section', act(cancel => moveSection(office, now, after, cancel))),
+      now.state === 'Enrolled' && office.me.changes('enrolment') && button(now.FirstAttendance ? 'Change the first day present' : 'Set the first day present', act(cancel => firstDay(office, now, after, cancel)), { id: 'first-day' })),
       now?.state === 'Completed' && office.me.can('undo_enrolment_completion') && button('It was completed by mistake', act(cancel => undoCompletion(now, after, cancel)), { id: 'undo-completion' }),
       acting,
       !now && !mayAct && h('p.hint', null, 'Not enrolled in this school year.'),

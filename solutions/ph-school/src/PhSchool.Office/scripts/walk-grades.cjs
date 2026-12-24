@@ -1,7 +1,8 @@
 // Two small sections of their own with one subject, so terms can be locked and learners moved in every run.
 const KINDS = [['written-work', 20], ['performance-task', 50], ['summative-test-1', 30], ['summative-test-2', 30], ['term-examination', 50]];
 
-async function twoClasses(world, t) {
+// Who does the set-up of a part, and a way to add an entry that must work.
+async function hands(t) {
   const api = await t.signInToApi('sample-one', 'registrar');
   const teacher = await t.signInToApi('sample-one', 'teacher');
   const cashier = await t.signInToApi('sample-one', 'cashier');
@@ -11,21 +12,31 @@ async function twoClasses(world, t) {
     return answer.body.id;
   };
   const year = (await api.get('/api/contents?contentType=school-year&filter[StartYear][eq]=2027')).items[0].id;
-  const terms = (await api.get(`/api/contents?contentType=school-term&filter[SchoolYear][eq]=${year}`)).items.sort((a, b) => a.data.Number - b.data.Number).map(x => x.id);
   const Teacher = (await teacher.get('/api/me')).userId;
+  const enrol = async (section, level, names) => {
+    const learners = [];
+    for (const LastName of names) {
+      const learner = await made(api, 'learner', { LastName, FirstName: 'Subok', Sex: 'male', BirthDate: '2015-03-04' });
+      learners.push(await made(api, 'enrolment', { Learner: learner, SchoolYear: year, GradeLevel: level, Origin: 'new', Section: section }));
+    }
+    t.is('charged', (await cashier.ask('POST', '/api/schools/assessments', { schoolYear: 2027, gradeLevel: level, on: '2027-06-10' })).status, 200);
+    for (const id of learners) t.is('enrolled', (await api.ask('POST', `/api/schools/enrolments/${id}/steps`, { to: 'Enrolled', on: '2027-06-14', sectionId: section })).status, 200);
+    return learners;
+  };
+  const terms = (await api.get(`/api/contents?contentType=school-term&filter[SchoolYear][eq]=${year}`)).items.sort((a, b) => a.data.Number - b.data.Number).map(x => x.id);
+  return { api, teacher, made, year, terms, Teacher, enrol };
+}
+
+async function twoClasses(world, t) {
+  const { api, teacher, made, year, terms, Teacher, enrol } = await hands(t);
   const Subject = await made(api, 'subject', { Name: `Zampol ${world.run}`, Code: `z${world.run}` });
   const [one, two] = [{ Name: `Una ${world.run}` }, { Name: `Dalawa ${world.run}` }];
   for (const s of [one, two]) {
     s.id = await made(api, 'section', { Name: s.Name, GradeLevel: 7, SchoolYear: year });
     s.cls = await made(api, 'class', { Subject, Section: s.id, Teacher, TeacherName: 'Kunwari Guro', WeightGroup: 'academic' });
   }
-  const learners = [];
-  for (const name of ['Alpas', 'Bughaw', 'Kawayan']) {
-    const learner = await made(api, 'learner', { LastName: `${name}${world.run}`, FirstName: 'Subok', Sex: 'male', BirthDate: '2015-03-04' });
-    learners.push(await made(api, 'enrolment', { Learner: learner, SchoolYear: year, GradeLevel: 7, Origin: 'new', Section: one.id }));
-  }
-  t.is('charged', (await cashier.ask('POST', '/api/schools/assessments', { schoolYear: 2027, gradeLevel: 7, on: '2027-06-10' })).status, 200);
-  for (const id of learners) t.is('enrolled', (await api.ask('POST', `/api/schools/enrolments/${id}/steps`, { to: 'Enrolled', on: '2027-06-14', sectionId: one.id })).status, 200);
+  one.other = await made(api, 'class', { Subject: await made(api, 'subject', { Name: `Sining ${world.run}`, Code: `y${world.run}` }), Section: one.id, Teacher, TeacherName: 'Kunwari Guro', WeightGroup: 'academic' });
+  const learners = await enrol(one.id, 7, ['Alpas', 'Bughaw', 'Kawayan'].map(name => `${name}${world.run}`));
   const itemsOf = async (cls, term, day) => {
     const ids = [];
     for (const [i, [Component, HighestPossibleScore]] of KINDS.entries()) ids.push(await made(teacher, 'class-record-item', { Class: cls, Term: term, Title: `${i + 1} ${Component.replaceAll('-', ' ')}`, Component, HighestPossibleScore, GivenOn: day }));
@@ -55,6 +66,8 @@ async function grades(world, t) {
   await broughtAlong(o, t, school);
   await o.end();
   await decided(t, school);
+  await excused(world, t, school);
+  await fromAnotherSchool(world, t, school);
 }
 
 async function gradesOfATerm(o, t, { teacher, one, terms, learners }) {
@@ -191,7 +204,209 @@ async function decided(t, { teacher, one, two, terms, learners }) {
   await t.saved(page);
   t.is('the server has the decision', (await sheetOf(teacher, two.cls, terms[1])).get(learners[1]).decision, { choice: 'earlier-section', reason: 'Sample reason' });
   t.ok('and the page tells it', (await t.text(page, '#term-grades')).includes('The principal decided: only the scores of the section before count. Sample reason'));
+  await t.press(page, `[data-decide="${learners[1]}"]`);
+  t.ok('the reason until now is shown', (await t.text(page, '#grade-work')).includes('The reason until now: Sample reason'));
+  t.is('and the choice until now', await page.locator('[data-field=choice] option:checked').innerText(), `Only the scores of ${one.Name}`);
+  await o.field('choice', { label: 'The scores of both sections together' });
+  await o.field('reason', 'Sample: the teachers agreed');
+  await o.shot('change-decision');
+  await t.press(page, '#grade-work button[type=submit]');
+  await t.saved(page);
+  t.is('the server has the new decision', (await sheetOf(teacher, two.cls, terms[1])).get(learners[1]).decision, { choice: 'both-sections', reason: 'Sample: the teachers agreed' });
   await o.end();
 }
 
-module.exports = { grades };
+async function excused(world, t, { teacher, one, terms, learners, second }) {
+  const last = learners[2];
+  t.is('a score of who stays', (await teacher.ask('PUT', `/api/schools/classes/${one.cls}/scores`, { scores: [{ itemId: second[0], enrolmentId: last, points: 9, was: null }] })).status, 200);
+  const o = await t.office('principal');
+  const { page } = o;
+  const names = second.map((id, i) => `${i + 1} ${KINDS[i][0].replaceAll('-', ' ')}`);
+  const excuse = async (item, reason) => {
+    await t.press(page, '#excuse');
+    await o.field('Enrolment', { value: last });
+    await o.field('Item', { label: names[item] });
+    await o.field('Reason', reason);
+    await t.press(page, '.panel button[type=submit]');
+  };
+  const entries = async () => (await teacher.get(`/api/contents?contentType=score-excuse&filter[Class][eq]=${one.cls}`)).items.map(i => [i.data.Item, i.data.Reason, i.data.Cancelled ?? false]);
+  await openClass(o, t, one.cls);
+  await t.press(page, '[data-term="2"]');
+  t.is('a principal types no score', await page.locator('#scores input').count(), 0);
+  t.is('only who is in the section can be excused', await t.press(page, '#excuse').then(() => page.locator('[data-field=Enrolment] option').count()), 1);
+  await page.click('.panel button:text("Cancel")');
+  await excuse(0, 'Sample reason');
+  t.ok('who has a score cannot be excused', (await t.text(page, '.panel .message')).includes('This learner already has a score for it.'));
+  t.is('and the reason stays typed', await page.inputValue('[data-field=Reason]'), 'Sample reason');
+  await page.click('.panel button:text("Cancel")');
+  await excuse(1, 'Sample: in hospital that week');
+  await t.saved(page);
+  o.refusals++;
+  t.is('the server has the excuse', await entries(), [[second[1], 'Sample: in hospital that week', false]]);
+  t.is('the sheet says it', await page.locator('#scores td.excused').count(), 1);
+  t.ok('with why, and who approved it', /Kawayan[^]*2 performance task[^]*in hospital[^]*principal/.test(await t.text(page, '#excused')));
+  await o.shot('excused');
+
+  const mine = await t.office('teacher');
+  await openClass(mine, t, one.cls);
+  await t.press(mine.page, '[data-term="2"]');
+  t.is('the teacher has no box where a learner is excused', [await mine.page.locator('#scores input').count(), await mine.page.locator('#scores td.excused').count(), await mine.page.locator('#excuse').count()], [4, 1, 0]);
+  await mine.end();
+
+  await t.press(page, '#excused button');
+  await t.press(page, '.panel button[type=submit]');
+  await t.saved(page);
+  t.is('a cancelled excuse stays on record', await entries(), [[second[1], 'Sample: in hospital that week', true]]);
+  t.is('and is not in the sheet', await page.locator('#scores td.excused, #excused').count(), 0 + await page.locator('p#excused').count());
+  await excuse(1, 'Sample: a second paper came in');
+  await t.saved(page);
+  t.is('and can be made again', await entries(), [[second[1], 'Sample: a second paper came in', false]]);
+  await o.end();
+}
+
+async function fromAnotherSchool(world, t, { api, one, terms, learners }) {
+  const o = await t.office('registrar');
+  const { page } = o;
+  await page.fill('#search', `Kawayan${world.run}`);
+  await t.press(page, '#learners button');
+  const has = async () => (await api.get(`/api/contents?contentType=outside-grade&filter[Enrolment][eq]=${learners[2]}`)).items.map(i => [i.data.Class, i.data.Grade, i.data.School, i.data.Cancelled ?? false]);
+  await t.press(page, '#enter-card');
+  await o.field('Term', { value: terms[1] });
+  await o.field('School', 'Kunwari School of Nowhere');
+  await o.field('Evidence', 'Sample report card');
+  await t.press(page, '#outside-grades button[type=submit]');
+  t.ok('a card without a grade is told', (await t.text(page, '#outside-grades form')).includes('Type at least one grade.'));
+  await o.field(one.cls, '91');
+  await o.field(one.other, '88');
+  await o.shot('report-card');
+  await t.press(page, '#outside-grades button[type=submit]');
+  await page.waitForSelector('#outside-grades [aria-invalid=true]');
+  o.refusals += 2;
+  t.ok('a term with scores refuses it, at its own box', (await page.locator('#outside-grades p.error:visible').innerText()).includes('already has scores in this class and term'));
+  t.ok('and the other one is saved', (await t.text(page, '#outside-grades .message')).includes('1 grade saved, 1 not'));
+  t.is('as the server says', await has(), [[one.other, 88, 'Kunwari School of Nowhere', false]]);
+  await o.shot('report-card-refused');
+  await o.field(one.cls, '');
+  await t.press(page, '#outside-grades button[type=submit]');
+  await t.saved(page);
+  t.is('pressing again adds nothing twice', (await has()).length, 1);
+  await page.click('#outside button:text("Change")');
+  await t.quiet(page);
+  await o.field('Grade', '89');
+  await t.press(page, '#outside-grades button[type=submit]');
+  await t.saved(page);
+  t.is('a wrong grade is corrected', (await has())[0][1], 89);
+  t.ok('and shown', /Sining[^]*Second term[^]*89[^]*Nowhere/i.test(await t.text(page, '#outside')));
+  const grade = (await sheetOf(api, one.other, terms[1])).get(learners[2]);
+  t.is('it counts as the other school gave it', [grade.grade, grade.fromSchool], [89, 'Kunwari School of Nowhere']);
+  await o.shot('from-another-school');
+  await page.click('#outside button:text("Cancel it")');
+  await t.quiet(page);
+  await t.press(page, '#outside-grades button[type=submit]');
+  await t.saved(page);
+  t.is('cancelled, and still on record', (await has())[0][3], true);
+  await lisCheck(o, t, api, one);
+  await o.end();
+}
+
+async function lisCheck(o, t, api, one) {
+  const { page } = o;
+  await o.tab('Official forms');
+  await t.press(page, '[data-part=lis]');
+  t.is('nothing is checked before a section is chosen', await page.locator('#lis').innerText(), '');
+  await page.selectOption('#lis-section', one.id);
+  await t.quiet(page);
+  const said = await api.get(`/api/schools/lis/check?sectionId=${one.id}&page=1&pageSize=50`);
+  t.ok('there is something to say', said.items.length > 0);
+  t.is('the counts are those of the server', await t.text(page, '#lis-counts'), `${said.learners} learner${said.learners === 1 ? '' : 's'} looked at: ${said.errors} mistake${said.errors === 1 ? '' : 's'} and ${said.warnings} warning${said.warnings === 1 ? '' : 's'}.`);
+  t.is('and so is every finding', await page.locator('.finding li').evaluateAll(all => all.map(f => f.dataset.code)), said.items.map(f => f.code));
+  t.ok('with what to do, and the note', (await t.text(page, '#lis')).includes(said.items[0].action) && (await t.text(page, '#lis')).includes(said.note));
+  await o.shot('lis');
+  await t.press(page, '.finding button:text("Open the learner")');
+  t.ok('it opens the learner', (await t.text(page, '#learner-name')).includes('Kawayan'));
+  await t.press(page, '#first-day');
+  await o.field('FirstAttendance', '2027-06-21');
+  await t.press(page, '#this-year .panel button[type=submit]');
+  await t.saved(page);
+  t.ok('the first day present is put right there', /First day present\s+21 Jun 2027/.test(await t.text(page, '#this-year .facts')));
+  await page.goBack();
+  await t.quiet(page);
+  t.is('and back is the list again, without that one', [await page.inputValue('#lis-section'), await page.locator('.finding li').count()], [one.id, said.items.length - 1]);
+  await page.selectOption('#lis-section', 'school');
+  await t.quiet(page);
+  const whole = await api.get('/api/schools/lis/check?schoolYear=2027&page=1&pageSize=50');
+  t.is('the whole school', await page.locator('.finding li').count(), whole.items.length);
+}
+
+async function ratings(world, t) {
+  const { api, teacher, made, year, terms, Teacher, enrol } = await hands(t);
+  const principal = await t.signInToApi('sample-one', 'principal');
+  await made(principal, 'fee-schedule-line', { SchoolYear: year, GradeLevel: 1, Code: `R${world.run}`, Name: 'Sample fee', Amount: 100, Category: 'other' });
+  const section = await made(api, 'section', { Name: `Isa ${world.run}`, GradeLevel: 1, SchoolYear: year });
+  const cls = await made(api, 'class', { Subject: await made(api, 'subject', { Name: `Wika ${world.run}`, Code: `w${world.run}` }), Section: section, Teacher, TeacherName: 'Kunwari Guro' });
+  const learners = await enrol(section, 1, ['Dilaw', 'Pula'].map(name => `${name}${world.run}`));
+  // The server alone knows the codes, and its refusal names them.
+  const asked = await teacher.ask('POST', '/api/contents', { contentType: 'learning-rating', data: { Class: cls, Term: terms[0], Enrolment: learners[0], Code: 'none' } });
+  const codes = /not one of (.+)\.$/.exec(asked.body.errors.map(e => e.reason).find(r => r.includes('not one of')))[1].split(', ');
+  t.ok('there are codes to choose from', codes.length > 1);
+  const has = async type => (await teacher.get(`/api/contents?contentType=${type}&filter[Class][eq]=${cls}`)).items.map(i => [learners.indexOf(i.data.Enrolment), i.data.Code, i.data.Narrative ?? '']).sort((a, b) => a[0] - b[0]);
+
+  const o = await t.office('teacher');
+  const { page } = o;
+  await o.tab('Classes');
+  await t.press(page, `[data-class="${cls}"]`);
+  await page.waitForSelector('#ratings');
+  t.is('ratings stand in the place of scores', await page.locator('[data-part]').evaluateAll(all => all.map(b => b.dataset.part)), ['ratings', 'grades', 'people']);
+  await t.press(page, '[data-term="1"]');
+  const line = i => page.locator(`[data-enrolment="${learners[i]}"]`);
+  const fill = async (i, code, words) => { const box = line(i).locator('[data-rating=code]'); if (await box.evaluate(b => b.tagName) === 'SELECT') await box.selectOption(code); else await box.fill(code); if (words !== undefined) await line(i).locator('textarea').fill(words); };
+  await fill(0, codes[0], 'Sample: reads short words aloud');
+  await fill(1, codes[1]);
+  t.is('no rating for the year in the first term', await page.locator('[data-rating=end]').count(), 0);
+  await t.press(page, '#save-ratings');
+  await t.saved(page);
+  t.is('the server has both', await has('learning-rating'), [[0, codes[0], 'Sample: reads short words aloud'], [1, codes[1], '']]);
+  await o.shot('ratings');
+  await fill(0, codes[1], '');
+  await line(1).locator('textarea').fill('Sample words');
+  await t.press(page, '#save-ratings');
+  await t.saved(page);
+  t.is('both are changed, and emptied words are gone', await has('learning-rating'), [[0, codes[1], ''], [1, codes[1], 'Sample words']]);
+  const other = (await teacher.get(`/api/contents?contentType=learning-rating&filter[Class][eq]=${cls}&filter[Enrolment][eq]=${learners[0]}`)).items[0];
+  t.is('a colleague changes one', (await teacher.ask('PUT', `/api/contents/${other.id}`, { data: { ...other.data, Code: codes[0] } })).status, 200);
+  await fill(0, codes.at(-1), 'Sample other words');
+  await t.press(page, '#save-ratings');
+  t.ok('it is told and not written over', (await t.text(page, '#outcome')).includes(`Somebody else saved ${codes[0]} here`));
+  t.is('and stays', (await has('learning-rating'))[0][1], codes[0]);
+  await t.press(page, '#save-ratings');
+  await t.saved(page);
+  t.is('a second press replaces it', (await has('learning-rating'))[0][1], codes.at(-1));
+
+  await t.press(page, '[data-term="3"]');
+  await line(0).locator('[data-rating=code]').fill?.('zz').catch(() => {});
+  if (await line(0).locator('[data-rating=code]').inputValue() === 'zz') {
+    await t.press(page, '#save-ratings');
+    o.refusals += 2;
+    t.ok('a code that is not one is refused, with the ones that are', (await t.text(page, '#outcome')).includes(codes.join(', ')));
+    await o.shot('rating-refused');
+    await line(0).locator('[data-rating=code]').fill('');
+  }
+  const end = line(0).locator('[data-rating=end]');
+  if (await end.evaluate(b => b.tagName) === 'SELECT') await end.selectOption(codes[0]); else await end.fill(codes[0]);
+  await t.press(page, '#save-ratings');
+  await t.saved(page);
+  t.is('the rating for the whole year', await has('year-end-rating'), [[0, codes[0], '']]);
+  await t.press(page, '[data-part=grades]');
+  await t.press(page, '[data-term="1"]');
+  t.is('the ratings of the term', await page.locator('[data-grade]').allInnerTexts(), [codes.at(-1), codes[1]]);
+  await o.shot('term-ratings');
+  await t.press(page, '#lock');
+  t.ok('nobody is missing', (await t.text(page, '#missing')).includes('All 2 learners'));
+  await t.press(page, '#grade-work button[type=submit]');
+  await t.saved(page);
+  await t.press(page, '[data-part=ratings]');
+  t.is('locked, there is no box', [await page.locator('#ratings input, #ratings select, #ratings textarea').count(), await page.locator('#locked').count()], [0, 1]);
+  await o.end();
+}
+
+module.exports = { grades, ratings };

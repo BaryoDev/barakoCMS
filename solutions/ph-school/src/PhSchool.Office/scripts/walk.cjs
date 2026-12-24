@@ -78,7 +78,7 @@ async function office(browser, state, role, school = 'sample-one') {
   const it = {
     page, log, width, role, refusals: 0,
     tab: async name => { await page.click(`#tabs >> text="${name}"`); await quiet(page); },
-    field: (name, value) => page.locator(`[data-field=${name}]:visible`).last()[typeof value === 'object' ? 'selectOption' : 'fill'](value),
+    field: (name, value) => page.locator(`[data-field="${name}"]:visible`).last()[typeof value === 'object' ? 'selectOption' : 'fill'](value),
     shot: async name => {
       const sideways = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       is(`${role} ${width} ${name} scrolls sideways`, sideways, 0);
@@ -143,7 +143,7 @@ const saved = page => page.waitForSelector('.done:focus');
 const parts = Object.assign({}, ...['office', 'teacher', 'setup', 'records', 'safety', 'care', 'grades'].map(file => require(`./walk-${file}.cjs`)));
 
 // What only one of the two widths may do at a time, since both work on the records of the same school.
-const SHARED = { cashier: 'money', leaving: 'money', vouchers: 'money', safety: 'money', grades: 'money', anotherPerson: 'money' };
+const SHARED = { cashier: 'money', leaving: 'money', vouchers: 'money', safety: 'money', grades: 'money', ratings: 'money', anotherPerson: 'money' };
 const turns = new Map();
 async function inTurn(name, run) {
   const before = turns.get(name);

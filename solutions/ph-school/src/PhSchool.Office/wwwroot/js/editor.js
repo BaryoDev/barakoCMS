@@ -11,7 +11,7 @@ const LABELS = {
   PostFrom: 'First date of entries on the accounts', PostUntil: 'Last date of entries on the accounts', DownPaymentOn: 'Down payment is due on', DueOn: 'Due on', Program: 'Short code of the programme', Capacity: 'Seats', Yes: 'Yes or no', On: 'Date', Text: 'Words',
   SourceStatus: 'How sure the school is', SourceTitle: 'Where it was read', SourceParagraph: 'Paragraph', SourceUrl: 'Address of the text',
   WhoWasTold: 'Who was told', AmountBroughtIn: 'Amount it brought in', BilledThere: 'Billed at the other school', OtherSchoolId: 'School ID of the other school',
-  LastSchoolYear: 'Year its last school year started', DocumentsCompleteOn: 'Papers complete on',
+  MothersMaidenName: 'Mother\u2019s maiden name', LastSchoolYear: 'Year its last school year started', DocumentsCompleteOn: 'Papers complete on',
 };
 const HINTS = {
   Lrn: '12 digits. Leave it empty until DepEd issues one.', NameExtension: 'Such as Jr. or III.', StartYear: 'For 2027-2028, type 2027.',

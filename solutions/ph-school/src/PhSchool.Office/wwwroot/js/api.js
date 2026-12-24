@@ -16,7 +16,7 @@ export const signedInSchool = () => kept?.school ?? null;
 export const onSignInNeeded = ask => { askAgain = ask; };
 
 export class Refused extends Error {
-  constructor(status, reasons, { answer = null, text = '' } = {}) { super(reasons[0]?.text ?? 'Refused'); Object.assign(this, { status, reasons, answer, text }); }
+  constructor(status, reasons, { answer = null, text = '', title } = {}) { super(reasons[0]?.text ?? 'Refused'); Object.assign(this, { status, reasons, answer, text, title }); }
 }
 
 const keep = value => {
