@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.Extensions.DependencyInjection;
@@ -7,7 +8,7 @@ namespace barakoCMS.Infrastructure.Caching;
 
 /// <summary>
 /// Notes a cached read before it loads anything, for <see cref="DeliveryOutputCacheStore"/>, and
-/// keeps it from taking an answer made before the last eviction.
+/// keys it apart from answers that may be from before the last eviction.
 /// </summary>
 /// <remarks>
 /// A route with its own output cache policy adds this to it. <see cref="DeliveryResponseCachePolicy"/>
@@ -27,18 +28,8 @@ internal sealed class DeliveryReadPolicy : IOutputCachePolicy
             return Task.CompletedTask;
         });
 
-        if (read.MayShare)
-            return;
-
-        // A read from before the last eviction is still running. Its answer, waited for or briefly
-        // stored, must not reach this one.
-        context.AllowLocking = false;
-
-        // only-if-cached gets its 504 from the lookup, so that one looks under a key nothing is in.
-        if (http.Request.GetTypedHeaders().CacheControl?.OnlyIfCached == true)
-            context.CacheVaryByRules.VaryByValues["unshared"] = Guid.NewGuid().ToString("N");
-        else
-            context.AllowCacheLookup = false;
+        if (read.SharedSince is { } eviction)
+            context.CacheVaryByRules.VaryByValues["since"] = eviction.ToString(CultureInfo.InvariantCulture);
     }
 
     public ValueTask CacheRequestAsync(OutputCacheContext context, CancellationToken cancellation)

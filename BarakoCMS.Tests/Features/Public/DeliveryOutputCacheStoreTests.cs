@@ -91,26 +91,73 @@ public class DeliveryOutputCacheStoreTests
     [Theory]
     [InlineData(null)]
     [InlineData("only-if-cached")]
-    public async Task A_read_is_not_answered_from_the_cache_while_an_older_one_is_running(string? cacheControl)
+    public async Task A_read_beside_an_older_one_keeps_the_cache_under_a_key_of_its_own(string? cacheControl)
     {
         var cache = NewCache();
         using var services = new ServiceCollection().AddSingleton(cache.Evictions).BuildServiceProvider();
-        cache.Evictions.Begin(DeliveryCache.TenantTag(barakoCMS.Models.Tenant.DefaultSlug));
-        await cache.Store.EvictByTagAsync(DeliveryCache.TenantTag(barakoCMS.Models.Tenant.DefaultSlug), Ct);
-        var http = new DefaultHttpContext { RequestServices = services };
-        http.Request.Headers.CacheControl = cacheControl;
-        var context = new OutputCacheContext { HttpContext = http, AllowCacheLookup = true, AllowLocking = true };
+        var tenant = DeliveryCache.TenantTag(barakoCMS.Models.Tenant.DefaultSlug);
 
-        DeliveryReadPolicy.Note(context);
+        OutputCacheContext Noted()
+        {
+            var http = new DefaultHttpContext { RequestServices = services };
+            http.Request.Headers.CacheControl = cacheControl;
+            var context = new OutputCacheContext { HttpContext = http, AllowCacheLookup = true, AllowLocking = true };
+            DeliveryReadPolicy.Note(context);
+            return context;
+        }
 
-        context.AllowLocking.Should().BeFalse();
-        // only-if-cached keeps its lookup, under a key of its own, so a miss is still a 504.
-        context.AllowCacheLookup.Should().Be(cacheControl is not null);
-        context.CacheVaryByRules.VaryByValues.ContainsKey("unshared").Should().Be(cacheControl is not null);
+        Noted().CacheVaryByRules.VaryByValues.Should().BeEmpty("nothing was evicted, so the key is the plain one");
+
+        await cache.Store.EvictByTagAsync(tenant, Ct);
+        var first = Noted();
+        var second = Noted();
+
+        first.AllowLocking.Should().BeTrue();
+        first.AllowCacheLookup.Should().BeTrue();
+        first.CacheVaryByRules.VaryByValues.Keys.Should().Equal("since");
+        second.CacheVaryByRules.VaryByValues["since"].Should().Be(first.CacheVaryByRules.VaryByValues["since"]);
     }
 
     [Fact]
-    public async Task A_read_does_not_share_while_one_that_began_during_the_removal_is_running()
+    public async Task Reads_share_a_key_only_when_they_began_after_the_same_eviction()
+    {
+        var cache = NewCache();
+        var oldest = cache.Evictions.Begin(TenantTag);
+        await cache.Store.EvictByTagAsync(Tags[1], Ct);
+        var first = cache.Evictions.Begin(TenantTag);
+        await cache.Store.EvictByTagAsync(Tags[1], Ct);
+        var second = cache.Evictions.Begin(TenantTag);
+        var third = cache.Evictions.Begin(TenantTag);
+
+        second.SharedSince.Should().NotBeNull().And.NotBe(first.SharedSince);
+        third.SharedSince.Should().Be(second.SharedSince);
+
+        cache.Evictions.End(oldest);
+        cache.Evictions.Begin(TenantTag).SharedSince.Should().Be(second.SharedSince,
+            "the read between the two evictions is still running");
+        cache.Evictions.End(first);
+        cache.Evictions.Begin(TenantTag).SharedSince.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task The_plain_key_is_not_used_while_a_late_entry_is_being_taken_back()
+    {
+        var cache = NewCache();
+        var read = cache.Evictions.Begin(TenantTag);
+        long? during = null;
+        cache.Inner.BeforeSet = async () =>
+        {
+            await cache.Store.EvictByTagAsync(Tags[1], Ct);
+            during = cache.Evictions.Begin(TenantTag).SharedSince;
+        };
+
+        await cache.SetAsync(read, 1);
+
+        during.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task A_read_is_kept_apart_while_one_that_began_during_the_removal_is_running()
     {
         var cache = NewCache();
         DeliveryRead? during = null;
@@ -122,9 +169,43 @@ public class DeliveryOutputCacheStoreTests
 
         await cache.Store.EvictByTagAsync(Tags[1], Ct);
 
-        cache.Evictions.Begin(TenantTag).MayShare.Should().BeFalse();
+        cache.Evictions.Begin(TenantTag).SharedSince.Should().NotBeNull();
         during.Should().NotBeNull();
         cache.Evictions.End(during!);
-        cache.Evictions.Begin(TenantTag).MayShare.Should().BeTrue("nothing from before the eviction is left running");
+        cache.Evictions.Begin(TenantTag).SharedSince.Should().BeNull("nothing from before the eviction is left running");
+    }
+
+    private sealed class DisposableStore : IOutputCacheStore, IDisposable
+    {
+        public bool Disposed { get; private set; }
+
+        public void Dispose() => Disposed = true;
+
+        public ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken) =>
+            ValueTask.FromResult<byte[]?>(null);
+
+        public ValueTask SetAsync(
+            string key, byte[] value, string[]? tags, TimeSpan validFor, CancellationToken cancellationToken) =>
+            ValueTask.CompletedTask;
+
+        public ValueTask EvictByTagAsync(string tag, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_store_instance_the_host_registered_is_left_for_the_host_to_dispose(bool enabled)
+    {
+        var hosts = new DisposableStore();
+        var services = new ServiceCollection();
+        services.AddHttpContextAccessor();
+        services.Configure<DeliveryResponseCacheOptions>(options => options.Enabled = enabled);
+        services.AddSingleton<IOutputCacheStore>(hosts);
+        DeliveryOutputCacheStore.Register(services);
+
+        await using (var provider = services.BuildServiceProvider())
+            provider.GetRequiredService<IOutputCacheStore>().Should().NotBeNull();
+
+        hosts.Disposed.Should().BeFalse();
     }
 }

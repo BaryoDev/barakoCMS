@@ -3,8 +3,11 @@ namespace barakoCMS.Infrastructure.Caching;
 /// <summary>One delivery read, noted before it loads anything.</summary>
 /// <param name="TenantSlot">Where its tenant's reads are counted.</param>
 /// <param name="Stamp">The last eviction before the read began.</param>
-/// <param name="MayShare">Whether it may take an answer that another request made.</param>
-internal sealed record DeliveryRead(int TenantSlot, long Stamp, bool MayShare);
+/// <param name="SharedSince">
+/// Set while a read from before the tenant's last eviction is running: that eviction. This read shares
+/// answers only with reads that began after the same one.
+/// </param>
+internal sealed record DeliveryRead(int TenantSlot, long Stamp, long? SharedSince);
 
 /// <summary>
 /// What was evicted while delivery reads were running, so a read cannot keep or pass on an answer a
@@ -12,7 +15,7 @@ internal sealed record DeliveryRead(int TenantSlot, long Stamp, bool MayShare);
 /// </summary>
 /// <remarks>
 /// Both tables have a fixed size, so memory does not grow with tenants or entries. Two tags or
-/// tenants in one slot only cause an answer not to be stored or shared, never a stale one to be.
+/// tenants in one slot only cost a cache miss, never a stale answer.
 /// </remarks>
 internal sealed class DeliveryEvictions
 {
@@ -33,7 +36,8 @@ internal sealed class DeliveryEvictions
         lock (_gate)
         {
             ref var tenant = ref _tenants[slot];
-            var read = new DeliveryRead(slot, _count, MayShare: tenant.Older == 0);
+            long? since = tenant.Older > 0 ? tenant.LastEviction : null;
+            var read = new DeliveryRead(slot, _count, since);
             tenant.Current++;
             return read;
         }

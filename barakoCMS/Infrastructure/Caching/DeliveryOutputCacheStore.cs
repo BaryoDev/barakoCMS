@@ -11,7 +11,8 @@ namespace barakoCMS.Infrastructure.Caching;
 /// <remarks>
 /// The output cache stores a response after the endpoint has read its data, with no look at what was
 /// evicted in between. The tags are only known by then, so each one is compared here with the stamp
-/// the read took when it began.
+/// the read took when it began. A store registered after <c>AddBarakoCMS</c> replaces this one and has
+/// no such check.
 /// </remarks>
 internal sealed class DeliveryOutputCacheStore(
     IOutputCacheStore inner,
@@ -26,9 +27,10 @@ internal sealed class DeliveryOutputCacheStore(
         services.Remove(registered);
         services.AddSingleton<IOutputCacheStore>(provider =>
         {
-            var store = (IOutputCacheStore)(registered.ImplementationInstance
-                ?? registered.ImplementationFactory?.Invoke(provider)
-                ?? ActivatorUtilities.CreateInstance(provider, registered.ImplementationType!));
+            var store = registered.ImplementationInstance is IOutputCacheStore hosts
+                ? LeftToTheHost(hosts)
+                : (IOutputCacheStore)(registered.ImplementationFactory?.Invoke(provider)
+                    ?? ActivatorUtilities.CreateInstance(provider, registered.ImplementationType!));
 
             return provider.GetRequiredService<IOptions<DeliveryResponseCacheOptions>>().Value.Enabled
                 ? new DeliveryOutputCacheStore(
@@ -90,5 +92,22 @@ internal sealed class DeliveryOutputCacheStore(
             await disposable.DisposeAsync();
         else
             Dispose();
+    }
+
+    // The container disposes what a factory returns, and never disposed an instance the host registered.
+    private static IOutputCacheStore LeftToTheHost(IOutputCacheStore store) =>
+        store is IDisposable or IAsyncDisposable ? new NotOwned(store) : store;
+
+    private sealed class NotOwned(IOutputCacheStore inner) : IOutputCacheStore
+    {
+        public ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken) =>
+            inner.GetAsync(key, cancellationToken);
+
+        public ValueTask SetAsync(
+            string key, byte[] value, string[]? tags, TimeSpan validFor, CancellationToken cancellationToken) =>
+            inner.SetAsync(key, value, tags, validFor, cancellationToken);
+
+        public ValueTask EvictByTagAsync(string tag, CancellationToken cancellationToken) =>
+            inner.EvictByTagAsync(tag, cancellationToken);
     }
 }
