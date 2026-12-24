@@ -140,7 +140,12 @@ What we assumed, until the school or DepEd says otherwise:
   learner moved, the school head says in a `moved-term-decision` whose scores count, and until then there is no grade.
 - The attendance on a card is empty until every class day of the term has a mark. A learner who came or left within a
   term has fewer marks than class days, so that line stays empty and the answer says so.
-- A card can be issued before the terms on it are locked. The answer warns about it.
+- Locking a term keeps its grades as they are at that moment, with the steps. If the records behind one change later,
+  the grade stays and staff see what they would give now. Reopening the term uses them.
+- Every grade on a card comes from a locked term. A card can go out with blanks for terms that are still open, and the
+  answer says which class has not locked. No average, promotion or award comes from an open term.
+- A learner moves to another section on a day of the school year. Until `EnrolmentOpensOn` and `EndsOn` are set, that
+  is any day from January of the year it starts to July of the year it ends.
 - A learner with one or two failed learning areas goes to the Summer Remedial Class. The registrar enters its mark in
   a `remedial-mark`.
 - The school head enters `head-decision` for absences, for retention from Kindergarten to Grade 2, and where the

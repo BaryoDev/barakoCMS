@@ -19,7 +19,7 @@ internal static class SectionChange
         }
     }
 
-    public static IEnumerable<string> Record(IContentHookContext context, EntryReader before, EntryReader entry, EnrolmentStatus status, DateOnly today)
+    public static IEnumerable<string> Record(IContentHookContext context, EntryReader before, EntryReader entry, EnrolmentStatus status, DateOnly today, (DateOnly First, DateOnly Last) year)
     {
         var (from, to) = (before.Reference("Section"), entry.Reference("Section"));
         var day = entry.Date(SectionMoves.Day);
@@ -49,6 +49,11 @@ internal static class SectionChange
         if (moved < came)
         {
             return [$"Field '{SectionMoves.Day}' is before {came:yyyy-MM-dd}, the day the learner came to the section they leave."];
+        }
+
+        if (moved < year.First || moved > year.Last)
+        {
+            return [$"Field '{SectionMoves.Day}' is {moved:yyyy-MM-dd}, outside the school year, which is from {year.First:yyyy-MM-dd} to {year.Last:yyyy-MM-dd}."];
         }
 
         Put(context, SectionMoves.Day, moved.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));

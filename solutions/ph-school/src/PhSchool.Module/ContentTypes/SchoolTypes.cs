@@ -55,8 +55,8 @@ public static class SchoolTypes
     public const string AwardClearance = "award-clearance";
     public const string ReportCardIssue = "report-card-issue";
 
-    /// <summary>What a class has about one learner that a grade or rating is made of.</summary>
-    internal static readonly string[] RecordsOfLearners = [Score, ScoreExcuse, OutsideGrade, LearningRating, YearEndRating];
+    /// <summary>What a class has about one learner that a grade or rating comes from.</summary>
+    internal static readonly string[] RecordsOfLearners = [Score, ScoreExcuse, OutsideGrade, LearningRating, YearEndRating, MovedTermDecision];
 }
 
 /// <summary>What the money of a tuition increase was spent on, as RA 12327 Sec. 4 divides it.</summary>

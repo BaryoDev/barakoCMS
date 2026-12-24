@@ -61,7 +61,7 @@ internal sealed class Endpoint(GradeAccess access, GradeSheets sheets) : Endpoin
     private static AreaTermGrade Grade(SheetClass taught, SheetTerm term, TermOutcome outcome) => new(
         taught.Id, taught.Area, term.Number, outcome.State.ToString(), outcome.Mark.Grade, outcome.Reasons,
         outcome.Rating is { } rating ? new RatingAnswer(rating.Code, rating.Narrative) : null,
-        outcome.From is { } from ? EarlierClass.From(from) : null, outcome.NeedsDecision);
+        outcome.From, outcome.NeedsDecision, outcome.ChangedSince);
 
     private static YearEndAnswer YearEnd(YearEnd year) => new(
         [

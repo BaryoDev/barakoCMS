@@ -24,7 +24,7 @@ internal sealed class HeadDecisionHook(IDocumentSession session, TimeProvider cl
 
         var enrolment = await FollowAsync(context, entry, "Enrolment", SchoolTypes.Enrolment, ct);
         var year = await FollowAsync(context, enrolment, "SchoolYear", SchoolTypes.SchoolYear, ct);
-        var (policy, _) = await new GradeSheets(session).PolicyAsync(year.EntryId, new(year.RequiredInt("StartYear")), enrolment.RequiredGradeLevel("GradeLevel"), ct);
+        var (policy, _, _) = await new GradeSheets(session).PolicyAsync(year.EntryId, new(year.RequiredInt("StartYear")), enrolment.RequiredGradeLevel("GradeLevel"), ct);
         errors.AddRange(policy.IsGiven ? Problems(policy.Value, entry) : policy.Reasons);
         return errors;
     }

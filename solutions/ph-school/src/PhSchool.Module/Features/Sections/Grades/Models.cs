@@ -35,10 +35,11 @@ internal sealed record SectionLearner(
 /// <para><c>Grade</c>: Null exactly when <c>Reasons</c> says why.</para>
 /// <para><c>LearningArea</c>: Also one this section does not teach, when the learner was graded in it before.</para>
 /// <para><c>BroughtFrom</c>: The section the learner was in before, when the grade is from there.</para>
+/// <para><c>ChangedAfterLock</c>: Set when the term is locked and the records of today would give another grade.</para>
 /// </remarks>
 internal sealed record AreaTermGrade(
     Guid ClassId, string LearningArea, int Term, string State, int? Grade, IReadOnlyList<string> Reasons, RatingAnswer? Rating, EarlierClass? BroughtFrom,
-    bool NeedsDecision);
+    bool NeedsDecision, string? ChangedAfterLock);
 
 internal sealed record YearEndAnswer(IReadOnlyList<FinalAnswer> Finals, int? GeneralAverage, IReadOnlyList<string> Reasons, IReadOnlyList<OpenAnswer> Open);
 

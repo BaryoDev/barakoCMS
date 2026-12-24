@@ -12,23 +12,22 @@ namespace PhSchool.Module.Features;
 /// <para><c>BroughtFrom</c>: The section the learner was in before, when the grade is from there. It is read only here.</para>
 /// <para><c>NeedsDecision</c>: The learner moved within the term, and the school head has to say which scores count.</para>
 /// <para><c>Decision</c>: What the school head said about it.</para>
+/// <para><c>ChangedAfterLock</c>: Set when the term is locked and the records of today would give another grade.</para>
 /// <para><c>Open</c>: What another answer to a question nobody has settled would give.</para>
 /// </remarks>
 internal sealed record GradeAnswer(
     int Term, string State, int? Grade, IReadOnlyList<string> Reasons, string? Descriptor, bool LowestGradeUsed, string? FromSchool,
     GradeSteps? Steps, IReadOnlyList<OpenAnswer> Open, IReadOnlyList<OpenQuestion> Assumptions, IReadOnlyList<string> Warnings, RatingAnswer? Rating, Guid? RatingId,
-    EarlierClass? BroughtFrom, bool NeedsDecision, MovedDecision? Decision)
+    EarlierClass? BroughtFrom, bool NeedsDecision, MovedDecision? Decision, string? ChangedAfterLock)
 {
     public static GradeAnswer From(SheetTerm term, TermOutcome outcome, Guid? ratingId)
     {
-        var result = outcome.Result;
         return new GradeAnswer(
-            term.Number, outcome.State.ToString(), outcome.Mark.Grade, outcome.Reasons, result?.Descriptor?.English, outcome.Mark.FloorUsed,
-            outcome.Mark.Outside?.School, result is null ? null : GradeSteps.From(result), OpenAnswer.From(result?.OtherReadings ?? []),
-            OpenQuestion.From(result?.Assumptions ?? []), result?.Warnings ?? [],
+            term.Number, outcome.State.ToString(), outcome.Mark.Grade, outcome.Reasons, outcome.Work?.Descriptor, outcome.Mark.FloorUsed,
+            outcome.Mark.Outside?.School, outcome.Work?.Steps, outcome.Work?.Open ?? [], outcome.Work?.Assumptions ?? [], outcome.Work?.Warnings ?? [],
             outcome.Rating is { } rating ? new RatingAnswer(rating.Code, rating.Narrative) : null, ratingId,
-            outcome.From is { } from ? EarlierClass.From(from) : null, outcome.NeedsDecision,
-            outcome.Decision is { } decision ? new MovedDecision(Choices.MovedTermChoices.Single(c => c.Value == decision.Choice).Key, decision.Reason) : null);
+            outcome.From, outcome.NeedsDecision,
+            outcome.Decision is { } decision ? new MovedDecision(Choices.MovedTermChoices.Single(c => c.Value == decision.Choice).Key, decision.Reason) : null, outcome.ChangedSince);
     }
 }
 

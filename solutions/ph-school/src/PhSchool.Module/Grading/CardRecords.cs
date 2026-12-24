@@ -10,8 +10,11 @@ namespace PhSchool.Module.Grading;
 /// <param name="Remedials">Marks of the Summer Remedial Class by the name of the learning area.</param>
 /// <param name="Attendance">One line for each term, blank until every class day is marked.</param>
 /// <param name="AttendanceNotes">Why a line is blank.</param>
+/// <param name="Absent">Every day marked absent, also of a term whose line is blank.</param>
+/// <param name="ClassDays">The class days of the whole year, or null while one term has none entered.</param>
 internal sealed record CardRecord(
-    Decisions Decisions, IReadOnlyDictionary<string, int> Remedials, IReadOnlyList<TermAttendance> Attendance, IReadOnlyList<string> AttendanceNotes);
+    Decisions Decisions, IReadOnlyDictionary<string, int> Remedials, IReadOnlyList<TermAttendance> Attendance, IReadOnlyList<string> AttendanceNotes,
+    int Absent, int? ClassDays);
 
 /// <summary>Days marked for one enrolment in one term.</summary>
 internal sealed record MarkedDays(int Days, int Absent, int Late);
@@ -33,12 +36,15 @@ internal sealed class CardRecords(SchoolEntries entries)
             days[term.Number] = await entries.MarkedDaysAsync(enrolments, term.StartsOn, term.EndsOn, ct);
         }
 
+        int? wholeYear = terms.Count == sheet.Policy.Value.Terms.Value && terms.TrueForAll(t => t.ClassDays is not null) ? terms.Sum(t => t.ClassDays!.Value) : null;
         return enrolments.ToDictionary(e => e, e =>
         {
-            var lines = terms.Select(t => Line(t, days[t.Number].GetValueOrDefault(e, new MarkedDays(0, 0, 0)))).ToList();
+            var marked = terms.Select(t => (Term: t, Days: days[t.Number].GetValueOrDefault(e, new MarkedDays(0, 0, 0)))).ToList();
+            var lines = marked.Select(m => Line(m.Term, m.Days)).ToList();
             return new CardRecord(
                 new Decisions([.. decisions[e]]), remedials[e].GroupBy(r => r.Area, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Last().Mark, StringComparer.OrdinalIgnoreCase),
-                [.. lines.Select(l => l.Line)], [.. lines.Select(l => l.Note).OfType<string>()]);
+                [.. lines.Select(l => l.Line)], [.. lines.Select(l => l.Note).OfType<string>()],
+                marked.Sum(m => m.Days.Absent), wholeYear);
         });
     }
 

@@ -40,6 +40,8 @@ public class AwardTests(SchoolHost host)
         await With("Wala", 93, 95, null);
         await With("Baba", 90, 80, false);
         await With("Kulang", 100, 79, false);
+        (await ReadAsync(year.School.Principal, "/api/schools/awards?schoolYear=2027&gradeLevel=7")).GetProperty("awardees").GetArrayLength().Should().Be(0, "no term is locked");
+        await year.LockAsync();
 
         var awards = await ReadAsync(year.School.Principal, "/api/schools/awards?schoolYear=2027&gradeLevel=7");
 
@@ -74,6 +76,7 @@ public class AwardTests(SchoolHost host)
         await year.GradeAsync(learner, Reading, 95, 95, 95);
         await year.School.AddAsync(year.School.Principal, SchoolTypes.AwardClearance, new { Enrolment = learner, HasDerogatoryRecord = false });
         await year.GradeAsync(await year.EnrolAsync("Kulang"), Reading, 96, 96);
+        await year.LockAsync();
 
         var awards = await ReadAsync(year.School.Registrar, "/api/schools/awards?schoolYear=2027&gradeLevel=7");
 
@@ -104,6 +107,7 @@ public class AwardTests(SchoolHost host)
         var learner = await year.EnrolAsync();
         await year.GradeAsync(learner, Reading, 85, 90, 88);
         await year.GradeAsync(learner, Numbers, 80, 82);
+        await year.LockAsync();
 
         var all = await ReadAsync(year.School.Teacher, $"/api/schools/sections/{year.Section}/grades");
         all.GetProperty("learningAreas").GetArrayLength().Should().Be(2);
