@@ -5,11 +5,33 @@
   const TABS = [
     ['home', 'Class sheet'], ['learners', 'Learners'], ['tuition', 'Tuition'], ['attendance', 'Attendance'],
     ['class-record', 'Class record'], ['report-card', 'Report card'], ['forms', 'School forms'], ['vouchers', 'Voucher check'],
-    ['needs', 'What I need'],
+    ['real', 'The real system'], ['needs', 'What I need'],
   ];
-  const NO_RULES_NEEDED = ['needs'];
+  const NO_RULES_NEEDED = ['real', 'needs'];
   const BLANK = { lastName: '', firstName: '', middleName: '', sex: null, birthDate: '', lrn: '', plan: 'Monthly', hasSibling: false, hasVoucher: false, documents: ['BIRTH', 'CARD'] };
   const UNPAID_VOUCHER = 'An unpaid voucher never holds back enrolment, exams or the report card (RA 12327, section 14a). There is no setting to turn that on.';
+
+  // File name, title, one line, and what the picture shows.
+  const PICTURES = [
+    ['learner', 'A learner’s page', 'Details, parents, papers and this year’s enrolment in one place.', 'The page of the made-up learner Andoy Bakya, with his details and his enrolment in Grade 7 Sampaguita.'],
+    ['payments', 'Payments', 'What the family owes, apart from what the voucher program owes.', 'The account of Andoy Bakya, with what the family owes, what falls due and each entry.'],
+    ['attendance', 'Attendance', 'The adviser marks who is absent or late, and the rest with one button.', 'The class list for one day, with Present, Absent and Late for each learner.'],
+    ['scores', 'Scores', 'The teacher types raw scores. The grade is never typed.', 'The Mathematics class of the first term, with a box for each score of each learner.'],
+    ['term-grades', 'Term grades, with the steps', 'Each grade opens up to show how it was worked out. Some rules behind it are not confirmed yet.', 'The first term grades in Mathematics, with the steps of one grade open.'],
+    ['report-card', 'A report card that was given out', 'Every version stays as the family got it. If the records change later, you see it.', 'Two versions of the first term card of Andoy Bakya. Under version 1 it says that the Filipino grade is different now.'],
+    ['awards', 'Awards', 'Who gets the award, who does not, and who cannot be decided on yet.', 'The award list of Grade 7, with one learner still waiting for an answer.'],
+    ['vouchers', 'The voucher check', 'Mistakes on a bill, with the evidence and what to do.', 'The voucher check with the mistakes it found on a made-up bill.'],
+    ['set-up', 'School set-up', 'The principal sets the year, terms, sections, classes and fees.', 'The school year and its three terms on the set-up screen.'],
+  ];
+  const RUN_STEPS = [
+    ['Get the project on that computer. Open a terminal in its first folder, and go to the folder to run from.', 'cd solutions/ph-school/run'],
+    ['Start it. The first start is the slow one. It took about 5 minutes on our busy test computer, which already had Docker’s base files. Downloading those comes on top.', 'docker compose up --build --detach --wait'],
+    ['See the passwords it made for itself.', 'docker compose run --rm passwords'],
+    ['Open this address in a browser on the same computer.', 'http://localhost:8080'],
+    ['As the short name of the school, type this.', 'sample-one'],
+    ['As your sign-in name, type this, with the “sample staff” password. Instead of cashier you can use registrar, teacher, principal or auditor.', 'cashier@sample-one.example'],
+    ['Stop it. Nothing is lost.', 'docker compose stop'],
+  ];
 
   const NO_PAYMENT = { amount: '', method: 'Cash', reference: null };
 
@@ -332,17 +354,39 @@
       ];
     },
 
+    real() {
+      return [
+        top('The real system', 'These are pictures of the screens the staff of a school use. Unlike this page, it keeps everything, and each person signs in. No real school has used it yet.'),
+        h('ol.pictures', null, PICTURES.map(picture)),
+        h('section.gap', { id: 'run' }, h('h3', null, 'Run it on your own computer'),
+          h('p', null, 'It starts with two made-up schools in it. Please do not type in a real child’s details.'),
+          h('p.needs', null, h('b', null, 'What it needs: '), 'Docker Desktop on Windows or Mac, or Docker with the compose plugin on Linux. About 5 GB of free disk space, and the internet for the first start.'),
+          h('ol.run', null, RUN_STEPS.map(([text, code], i) => h('li', null, h('p', null, text), h('div.actions.address', null,
+            h('code', { id: 'run-' + i }, code), h('button', { id: 'copy-run-' + i, type: 'button', 'aria-label': 'Copy ' + code, onclick: copier(() => code) }, 'Copy'))))),
+          h('p.gap', null, 'To try it with one class for one term, follow the guide in the project: ', h('code', { id: 'guide' }, 'solutions/ph-school/docs/first-term.md'), '. It begins with what a school settles before a real learner goes in.')),
+        next('needs', 'What it does, and what is open'),
+      ];
+    },
+
     needs() {
       return [
         top('What I need from you', `Updated ${shortDate(status.updated)}.`),
         h('ul.list', null, status.needs.map(n => h('li', null, h('h3', null, n.title), h('p', null, n.why), h('p', null, h('b', null, 'What to send: '), n.send)))),
+        h('section.gap', { id: 'open' }, h('h3', null, 'What is not done'), h('ul.plain', null, status.open.map(t => h('li', null, t)))),
         h('div.two.even.gap', null,
-          h('section', null, h('h3', null, 'What works'), h('ul.plain', null, status.works.map(t => h('li', null, t)))),
-          h('section', null, h('h3', null, 'What is open'), h('ul.plain', null, status.open.map(t => h('li', null, t))))),
+          h('section', { id: 'real-works' }, h('h3', null, 'What the real system does'), h('ul.plain', null, status.real.map(t => h('li', null, t)))),
+          h('section', { id: 'page-works' }, h('h3', null, 'What this page does'), h('ul.plain', null, status.works.map(t => h('li', null, t))))),
         next('home', 'Back to the class sheet'),
       ];
     },
   };
+
+  function picture([name, title, text, alt]) {
+    const src = size => `pictures/${name}-${size}.webp`;
+    return h('li', { id: 'picture-' + name }, h('div', null, h('h3', null, title), h('p', null, text)),
+      h('picture', null, h('source', { media: '(min-width:900px)', srcset: src('wide'), width: 2200, height: 1576 }),
+        h('img', { src: src('phone'), width: 780, height: 1576, loading: 'lazy', decoding: 'async', alt: alt + ' Made-up learners.' })));
+  }
 
   /* Nobody is left out of the list without a reason. */
   function awards() {
@@ -521,9 +565,21 @@
     }
   };
 
+  // The older way comes first, because a page inside another page may not use the clipboard itself.
+  const copyOldWay = text => {
+    const box = h('textarea', { value: text, readonly: true, 'aria-hidden': 'true', style: 'position:fixed;top:0;left:0;opacity:0' });
+    document.body.append(box);
+    box.select();
+    const copied = document.execCommand('copy');
+    box.remove();
+    return copied;
+  };
   const copier = text => async e => {
     const button = e.currentTarget;
-    try { await navigator.clipboard.writeText(text()); button.textContent = 'Copied'; } catch { button.textContent = 'Copying is blocked here'; }
+    let copied = copyOldWay(text());
+    button.focus({ preventScroll: true });
+    if (!copied) try { await navigator.clipboard.writeText(text()); copied = true; } catch { /* said on the button */ }
+    button.textContent = copied ? 'Copied' : 'Copying is blocked here';
   };
 
   /* An official blank, picked from the visitor's own computer and filled here. */
