@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\PhSchool.Rules\PhSchool.Rules.csproj" />
+    <ProjectReference Include="..\..\tools\PhSchool.GradeRunner\PhSchool.GradeRunner.csproj" />
   </ItemGroup>
 
 </Project>
