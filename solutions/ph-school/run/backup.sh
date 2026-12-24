@@ -35,7 +35,13 @@ done
 cd "$work"
 sha256sum school.dump counts passwords/* > sums
 tar -cf "/backups/.$name.part" school.dump counts sums passwords
-chown "$(stat -c %u:%g /backups)" "/backups/.$name.part"
+# The file is of whoever has the folder. Where the folder was missing Docker made it, for root, so then this script says who.
+owner=$(stat -c %u:%g /backups)
+if [ "$owner" = 0:0 ]; then
+    owner=$(stat -c %u:%g /backup.sh)
+    chown "$owner" /backups
+fi
+chown "$owner" "/backups/.$name.part"
 mv "/backups/.$name.part" "/backups/$name"
 
 echo "Made backups/$name"
