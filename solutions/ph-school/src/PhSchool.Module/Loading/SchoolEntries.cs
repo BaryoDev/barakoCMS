@@ -195,18 +195,24 @@ internal sealed class SchoolEntries(IQuerySession session)
 
     private static IReadOnlyList<HealthRecord> InOrder(IEnumerable<HealthRecord> records) => [.. records.OrderBy(r => r.MeasuredOn).ThenBy(r => r.Id)];
 
-    /// <summary>The attendance entries of a section in one month.</summary>
-    public async Task<IReadOnlyList<Content>> AttendanceOfMonthAsync(Guid section, DateOnly month, CancellationToken ct)
+    /// <summary>The attendance entries of a section in one month, without the cleared ones.</summary>
+    public Task<IReadOnlyList<Content>> AttendanceOfMonthAsync(Guid section, DateOnly month, CancellationToken ct)
     {
-        const int atMost = MostInASection * 31;
         var first = new DateOnly(month.Year, month.Month, 1);
+        return AttendanceAsync(section, first, first.AddMonths(1).AddDays(-1), withCleared: false, ct);
+    }
+
+    /// <summary>The attendance entries of a section from one day to another.</summary>
+    public async Task<IReadOnlyList<Content>> AttendanceAsync(Guid section, DateOnly from, DateOnly to, bool withCleared, CancellationToken ct)
+    {
+        var atMost = MostInASection * (to.DayNumber - from.DayNumber + 1);
         var found = await session.Query<Content>()
             .Where(c => c.ContentType == SchoolTypes.AttendanceDay && c.MatchesSql(
-                "d.data -> 'Data' ->> 'Section' = ? and d.data -> 'Data' ->> 'Day' >= ? and d.data -> 'Data' ->> 'Day' <= ? and " + NotCleared,
-                section.ToString(), Day(first), Day(first.AddMonths(1).AddDays(-1))))
+                "d.data -> 'Data' ->> 'Section' = ? and d.data -> 'Data' ->> 'Day' >= ? and d.data -> 'Data' ->> 'Day' <= ?" + (withCleared ? string.Empty : " and " + NotCleared),
+                section.ToString(), Day(from), Day(to)))
             .Take(atMost + 1)
             .ToListAsync(ct);
-        return found.Count <= atMost ? found : throw new UnreadableRecordException($"More than {atMost} attendance entries were found for one month.");
+        return found.Count <= atMost ? found : throw new UnreadableRecordException($"More than {atMost} attendance entries were found for these days.");
     }
 
     /// <summary>

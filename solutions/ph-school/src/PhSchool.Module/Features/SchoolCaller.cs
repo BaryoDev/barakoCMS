@@ -22,4 +22,18 @@ internal sealed class SchoolCaller(IQuerySession session, IPermissionResolver pe
         caller.TryGetUserId(out var userId)
         && await session.LoadAsync<User>(userId, ct) is { } user
         && await permissions.CanPerformActionAsync(user, entry.ContentType, action, entry, ct);
+
+    /// <summary>
+    /// The fields the caller may read of the entries of a type that point at a class or a section, or null when
+    /// they may read none of those entries. It is asked once for all of them, since the rules of a role go by where an entry points.
+    /// </summary>
+    public async Task<FieldSet?> FieldsOfAsync(ClaimsPrincipal caller, string type, string field, Guid id, CancellationToken ct)
+    {
+        var any = new Content { Id = Guid.NewGuid(), ContentType = type, Data = new() { [field] = id.ToString() } };
+        return caller.TryGetUserId(out var userId)
+            && await session.LoadAsync<User>(userId, ct) is { } user
+            && await permissions.CanPerformActionAsync(user, type, "read", any, ct)
+                ? await permissions.FieldSetAsync(user, type, "read", any, ct)
+                : null;
+    }
 }
