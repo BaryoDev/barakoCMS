@@ -162,6 +162,14 @@ What we assumed about payments:
 - Two receipt numbers are the same when only capital letters, spaces, kinds of dash or invisible characters differ.
   Numbers that start with `PAY-` are the system's own, so nobody types one it did not give.
 
+At a grade level that has ratings, a grade from another school is entered as a rating in `Code`, not as a number.
+
+A learner who moved before is moved again with the section and `MovedOn`, the first day there. Putting an older version
+of the enrolment back does not undo a move.
+
+What a programme paid for a billing line that is already `paid` changes only with a `CorrectionReason` in the same
+save. `ReceivedBefore` then says what it was, who changed it and why.
+
 A completed enrolment that was a mistake is taken back with
 `POST /api/schools/enrolments/{id}/undo-completion` and a reason.
 
@@ -190,9 +198,27 @@ docker compose up --detach --wait
 
 ### Updating
 
-Back up, get the new version of this folder, and start it with the first command again. Then, signed in
-to each school as `admin`, send `POST /api/schools/setup`. It adds the record types and fields the new
-version needs, never changes or removes what is there, and answers with what it added and what it left.
+Back up, get the new version of this folder, and start it with the first command again. As it starts it gives
+every school the record types and fields the new version needs. It never changes or removes what is there, but for a
+field that has to become optional. The log says what each school got, and which school was not brought up to date.
+To see why, sign in there as `admin` and send `POST /api/schools/setup`, which does the same and answers in full.
+
+### Erasing a record
+
+Only the `admin` of the whole computer can erase, with `DELETE /api/contents/{id}/erase`, and it cannot be undone. A
+record is refused while anything else names it, and the answer says what does. These stay in any case: an entry in an
+account, a billing line that was sent, a grant that was active, the due dates of an account that has entries, attendance
+of a closed term, and whatever is behind a locked term. A mistake in one of those is corrected the way its screen says.
+
+So a learner who only applied can be erased, last of all after their guardian, papers and application. A learner with
+charges or in a locked term cannot. What a school has to keep and for how long, and what it answers a family that asks
+for erasure, is for its lawyer. This system decides none of it and has no way to take only a name out. The registrar
+can empty the fields of a learner that are not required, but the history of the entry, the report cards already issued
+and your backups keep what was there.
+
+A locked term keeps, for each learner of the class, more than ids: the grade or rating with its steps, what the teacher
+wrote with a rating, why there was no grade, the section they came from, the other school that gave a grade, and the
+reason of a decision of the school head. It holds no name, LRN or birth date.
 
 ### A school of your own
 

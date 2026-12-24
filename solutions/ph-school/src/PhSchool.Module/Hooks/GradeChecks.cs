@@ -5,6 +5,7 @@ using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Grading;
 using PhSchool.Module.Loading;
 using PhSchool.Module.Mapping;
+using PhSchool.Rules.Grading;
 
 namespace PhSchool.Module.Hooks;
 
@@ -46,6 +47,14 @@ internal abstract class GradeHook(IDocumentSession session) : SchoolHook
     {
         var number = (await FollowAsync(context, termOf, "Term", SchoolTypes.Term, ct)).RequiredInt("Number");
         return SheetClasses.TermsTaughtOf(taught) is { } terms && !terms.Contains(number) ? [$"This class is not taught in term {number}."] : [];
+    }
+
+    /// <summary>The rules for the grade level of a class, as the school adopted them for its year.</summary>
+    protected async Task<Answer<GradingPolicy>> PolicyAsync(IContentHookContext context, EntryReader taught, CancellationToken ct)
+    {
+        var section = await FollowAsync(context, taught, "Section", SchoolTypes.Section, ct);
+        var year = await FollowAsync(context, section, "SchoolYear", SchoolTypes.SchoolYear, ct);
+        return (await new GradeSheets(session).PolicyAsync(year.EntryId, new(year.RequiredInt("StartYear")), section.RequiredGradeLevel("GradeLevel"), ct)).Policy;
     }
 
     protected static async Task<IReadOnlyList<string>> SeatProblemsAsync(IContentHookContext context, EntryReader taught, EntryReader entry, CancellationToken ct) =>

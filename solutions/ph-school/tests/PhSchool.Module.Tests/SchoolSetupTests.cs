@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using barakoCMS.Extensions;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
@@ -131,7 +132,7 @@ public class SchoolSetupTests(SchoolHost host)
             "school-year.PostFrom", "school-year.PostUntil",
             "school-term.ClassDays", "class.WeightGroup", "class.Units", "class.PartOf", "class.TermsTaught",
             "learner.MothersMaidenName", "learner.MotherTongue",
-            "learner-document.Earlier", "enrolment.MovedOn", "enrolment.SectionsBefore", "enrolment.UndoReason", "enrolment.FirstAttendance", "enrolment step UndoCompletion", "attendance-day.Cleared", "attendance-day.ClearReason", "attendance-day.ClearedBy", "attendance-day.ClearedAt",
+            "learner-document.Earlier", "enrolment.MovedOn", "enrolment.SectionsBefore", "enrolment.UndoReason", "enrolment.FirstAttendance", "enrolment step UndoCompletion", "attendance-day.Cleared", "attendance-day.ClearReason", "attendance-day.ClearedBy", "attendance-day.ClearedAt", "billing-line.CorrectionReason", "billing-line.ReceivedBefore",
             "ledger-entry.AcceptUsedReceipt", "ledger-entry.RequestMark",
             "score.Cleared", "score.ClearReason", "score.ClearedBy", "score.ClearedAt");
         Texts(report, "leftAsIs").Should().BeEmpty();
@@ -148,6 +149,31 @@ public class SchoolSetupTests(SchoolHost host)
         await ShouldBeAsync(await school.UpdateAsync(school.Registrar, learner, ("MiddleName", "Katha")), HttpStatusCode.OK);
         (await school.StoredAsync(learner))!.Data["LastName"].Should().Be("Ni\u00f1ohan", "saving it again cleans it");
         await school.AddAsync(school.Registrar, SchoolTypes.TransferRecord, new { Learner = learner, OtherSchoolId = "SAMPLE-9", LastSchoolYear = 2026, GradeLevel = 6 });
+    }
+
+    [Fact]
+    public async Task A_school_of_an_earlier_version_is_brought_up_to_date_when_the_program_starts()
+    {
+        var school = await OpenAsync(host, StoreEarlierTypesAsync);
+        await using (var session = host.OpenSession(school.Slug))
+        {
+            var outside = SchoolTypeDefinitions.All().Single(t => t.Name == SchoolTypes.OutsideGrade);
+            outside.Fields.Single(f => f.Name == "Grade").IsRequired = true;
+            session.Store(outside);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var notASchool = await host.CreateTenantAsync(ct: Ct);
+
+        await host.Services.RunBarakoModuleSeedersAsync(Ct);
+
+        await using var after = host.OpenSession(school.Slug);
+        var types = await after.Query<ContentTypeDefinition>().ToListAsync(Ct);
+        types.Select(t => t.Name).Should().Contain(SchoolTypeDefinitions.All().Select(t => t.Name));
+        types.Single(t => t.Name == SchoolTypes.Enrolment).Fields.Select(f => f.Name).Should().Contain("FirstAttendance");
+        types.Single(t => t.Name == SchoolTypes.OutsideGrade).Fields.Single(f => f.Name == "Grade").IsRequired.Should().BeFalse();
+        await using var other = host.OpenSession(notASchool);
+        (await other.Query<ContentTypeDefinition>().AnyAsync(t => t.Name == SchoolTypes.Enrolment, Ct)).Should().BeFalse("nobody made it a school");
     }
 
     [Fact]

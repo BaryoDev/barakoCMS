@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -159,6 +160,33 @@ public class KeptGradeTests(SchoolHost host)
         (await last.GradeOfAsync(two.Learner)).GetProperty("grade").GetInt32().Should().Be(Grade);
     }
 
+    [Fact]
+    public async Task An_export_of_the_school_takes_the_kept_grades_along()
+    {
+        var two = await LockedAsync("both-sections");
+        var platform = await host.CreateClientAsync(["SuperAdmin"], Ct);
+        var path = $"/api/tenants/{two.School.Slug}/exports";
+        var job = JsonDocument.Parse(await ShouldBeAsync(await platform.PostAsJsonAsync(path, new { }, Ct), HttpStatusCode.Accepted)).RootElement.GetProperty("id").GetGuid();
+        var state = string.Empty;
+        for (var tries = 0; tries < 240 && state is not ("Completed" or "Failed"); tries++)
+        {
+            await Task.Delay(250, Ct);
+            state = (await ReadAsync(platform, $"{path}/{job}")).GetProperty("state").GetString();
+        }
+
+        state.Should().Be("Completed");
+        using var archive = new ZipArchive(await platform.GetStreamAsync($"{path}/{job}/download", Ct));
+        var kept = new List<string>();
+        foreach (var part in archive.Entries.Where(e => e.FullName.Contains("LockedTerm")))
+        {
+            using var reader = new StreamReader(await part.OpenAsync(Ct));
+            kept.Add(await reader.ReadToEndAsync(Ct));
+        }
+
+        kept.Should().NotBeEmpty();
+        string.Concat(kept).Should().Contain(two.Learner.ToString()).And.Contain(two.New.Id.ToString());
+    }
+
     [Theory]
     [InlineData("2026-12-31")]
     [InlineData("2028-08-01")]
@@ -169,7 +197,7 @@ public class KeptGradeTests(SchoolHost host)
         (await ShouldBeAsync(await MovedAsync(two, day), HttpStatusCode.BadRequest)).Should().Contain("MovedOn");
 
         await ShouldBeAsync(await two.School.UpdateAsync(two.School.Registrar, two.School.Year, ("EnrolmentOpensOn", "2027-05-01"), ("EndsOn", "2028-04-07")), HttpStatusCode.OK);
-        (await ShouldBeAsync(await MovedAsync(two, "2028-04-08"), HttpStatusCode.BadRequest)).Should().Contain("outside the school year").And.Contain("2028-04-07");
+        (await ShouldBeAsync(await MovedAsync(two, "2028-04-08"), HttpStatusCode.BadRequest)).Should().Contain("outside the school year").And.Contain("7 Apr 2028");
         await ShouldBeAsync(await MovedAsync(two, "2028-04-07"), HttpStatusCode.OK);
     }
 

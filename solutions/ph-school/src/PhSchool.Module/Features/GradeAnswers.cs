@@ -4,13 +4,13 @@ using PhSchool.Rules.Grading;
 
 namespace PhSchool.Module.Features;
 
-/// <summary>One learner's grade in one learning area and term. <c>Grade</c> is null exactly when <c>Reasons</c> says why.</summary>
+/// <summary>One learner's grade in one learning area and term. Without a grade or a rating <c>Reasons</c> says why.</summary>
 /// <remarks>
 /// <para><c>State</c>: Given, Held while something is missing, or Refused when it cannot be worked out from what was entered.</para>
 /// <para><c>Steps</c>: How the grade was worked out. Left out when it came from another school.</para>
 /// <para><c>RatingId</c>: The entry of the rating in this class, also of one that was cleared. A new rating is an update of it.</para>
 /// <para><c>BroughtFrom</c>: The section the learner was in before, when the grade is from there. It is read only here.</para>
-/// <para><c>NeedsDecision</c>: The learner moved within the term, and the school head has to say which scores count.</para>
+/// <para><c>NeedsDecision</c>: The learner moved within the term, and the school head has to say which scores or ratings count.</para>
 /// <para><c>Decision</c>: What the school head said about it.</para>
 /// <para><c>ChangedAfterLock</c>: Set when the term is locked and the records of today would give another grade.</para>
 /// <para><c>Open</c>: What another answer to a question nobody has settled would give.</para>
@@ -24,7 +24,7 @@ internal sealed record GradeAnswer(
     {
         return new GradeAnswer(
             term.Number, outcome.State.ToString(), outcome.Mark.Grade, outcome.Reasons, outcome.Work?.Descriptor, outcome.Mark.FloorUsed,
-            outcome.Mark.Outside?.School, outcome.Work?.Steps, outcome.Work?.Open ?? [], outcome.Work?.Assumptions ?? [], outcome.Work?.Warnings ?? [],
+            outcome.Mark.Outside?.School ?? outcome.Rating?.School, outcome.Work?.Steps, outcome.Work?.Open ?? [], outcome.Work?.Assumptions ?? [], outcome.Work?.Warnings ?? [],
             outcome.Rating is { } rating ? new RatingAnswer(rating.Code, rating.Narrative) : null, ratingId,
             outcome.From, outcome.NeedsDecision,
             outcome.Decision is { } decision ? new MovedDecision(Choices.MovedTermChoices.Single(c => c.Value == decision.Choice).Key, decision.Reason) : null, outcome.ChangedSince);

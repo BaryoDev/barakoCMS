@@ -80,11 +80,16 @@ public class GradingSettingTests(SchoolHost host)
 
         await ShouldBeAsync(await CreateAsync(school.Teacher, SchoolTypes.LearningRating, Rating("DV")), HttpStatusCode.BadRequest);
         await ShouldBeAsync(await CreateAsync(await school.SignInAsync(SchoolRoles.Teacher), SchoolTypes.LearningRating, Rating("B")), HttpStatusCode.BadRequest);
-        var id = await school.AddAsync(school.Teacher, SchoolTypes.LearningRating, Rating("B"));
+        async Task<JsonElement> AnswerAsync() => (await ReadAsync(school.Teacher, $"/api/schools/classes/{taught}/grades?termId={school.Term}")).GetProperty("learners")[0].GetProperty("grades")[0];
+        var none = await AnswerAsync();
+        none.GetProperty("state").GetString().Should().Be("Held");
+        none.GetProperty("reasons")[0].GetString().Should().Be("No rating is recorded for this term.");
+        var id = await school.AddAsync(school.Teacher, SchoolTypes.LearningRating, Rating(" b"));
+        (await school.StoredAsync(id))!.Data["Code"].Should().Be("B", "it is kept as the rules write it");
 
-        var answer = (await ReadAsync(school.Teacher, $"/api/schools/classes/{taught}/grades?termId={school.Term}")).GetProperty("learners")[0].GetProperty("grades")[0];
+        var answer = await AnswerAsync();
         answer.GetProperty("grade").ValueKind.Should().Be(JsonValueKind.Null);
-        answer.GetProperty("reasons").GetArrayLength().Should().BePositive();
+        answer.GetProperty("state").GetString().Should().Be("Given");
         answer.GetProperty("rating").GetProperty("code").GetString().Should().Be("B");
         answer.GetProperty("rating").GetProperty("narrative").GetString().Should().StartWith("Sample: reads");
 
@@ -94,6 +99,34 @@ public class GradingSettingTests(SchoolHost host)
             .Should().Contain("locked", "the only term of the year is the last one");
     }
 
+    [Theory]
+    [InlineData(1, "b", "B")]
+    [InlineData(0, "co", "CO")]
+    public async Task A_rating_from_another_school_is_a_code_of_the_grade_level_and_never_a_number(int grade, string typed, string code)
+    {
+        var school = await OpenAsync(host);
+        var section = await school.AddSectionAsync("Sample Sampaguita", school.Teacher, grade: grade);
+        var taught = await school.AddClassAsync(section, school.Teacher, "SAMPLE-R", null, ("WeightGroup", "academic"));
+        var learner = await school.EnrolAsync(await school.AddLearnerAsync(), section, grade);
+        async Task<HttpResponseMessage> BringAsync(params (string Field, object Value)[] what)
+        {
+            var data = new Dictionary<string, object> { ["Class"] = taught, ["Term"] = school.Term, ["Enrolment"] = learner, ["School"] = "Sample Other School", ["Evidence"] = "Sample report card" };
+            what.ToList().ForEach(w => data[w.Field] = w.Value);
+            return await CreateAsync(school.Registrar, SchoolTypes.OutsideGrade, data);
+        }
+
+        (await ShouldBeAsync(await BringAsync(("Grade", 88)), HttpStatusCode.BadRequest)).Should().Contain("has ratings and no numbers").And.Contain(code);
+        await ShouldBeAsync(await BringAsync(("Grade", 88), ("Code", code)), HttpStatusCode.BadRequest);
+        await ShouldBeAsync(await BringAsync(("Code", "Z")), HttpStatusCode.BadRequest);
+        await ShouldBeAsync(await BringAsync(("Code", typed)), HttpStatusCode.OK);
+
+        var answer = (await ReadAsync(school.Teacher, $"/api/schools/classes/{taught}/grades?termId={school.Term}")).GetProperty("learners")[0].GetProperty("grades")[0];
+        answer.GetProperty("rating").GetProperty("code").GetString().Should().Be(code);
+        answer.GetProperty("fromSchool").GetString().Should().Be("Sample Other School");
+        (await ShouldBeAsync(await CreateAsync(school.Teacher, SchoolTypes.LearningRating, new { Class = taught, school.Term, Enrolment = learner, Code = code }), HttpStatusCode.BadRequest))
+            .Should().Contain("another school");
+    }
+
     [Fact]
     public async Task A_numerical_grade_level_takes_no_descriptive_rating()
     {
@@ -101,5 +134,9 @@ public class GradingSettingTests(SchoolHost host)
         var learner = await school.EnrolAsync(await school.AddLearnerAsync());
 
         await ShouldBeAsync(await CreateAsync(school.Teacher, SchoolTypes.LearningRating, new { school.Class, school.Term, Enrolment = learner, Code = "A" }), HttpStatusCode.BadRequest);
+        (await ShouldBeAsync(await CreateAsync(school.Registrar, SchoolTypes.OutsideGrade, new
+        {
+            school.Class, school.Term, Enrolment = learner, School = "Sample Other School", Code = "A", Evidence = "Sample report card",
+        }), HttpStatusCode.BadRequest)).Should().Contain("graded with numbers");
     }
 }

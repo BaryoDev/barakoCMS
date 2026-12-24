@@ -75,6 +75,9 @@ internal sealed class TestSchool
 
     public Task<HttpClient> SignInAsync(SeededRole role) => _host.CreateClientAsync([role.Name], Slug, Ct);
 
+    /// <summary>Somebody who may do everything core lets anybody do.</summary>
+    public Task<HttpClient> SuperAdminAsync() => _host.CreateClientAsync(["SuperAdmin"], Slug, Ct);
+
     public Task<Guid> AddSectionAsync(string name, HttpClient adviser, int capacity = 40, int grade = 7) => AddAsync(Registrar, SchoolTypes.Section, new
     {
         Name = name, GradeLevel = grade, SchoolYear = Year, Adviser = UserIdOf(adviser), Capacity = capacity,
