@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using barakoCMS.Features.Screens;
 using barakoCMS.Features.Tenants.Erase;
+using barakoCMS.Features.Tenants.TenantDocuments;
 using barakoCMS.Infrastructure.Caching.Purge;
 using barakoCMS.Infrastructure.Filters;
 using barakoCMS.Infrastructure.Links;
@@ -28,13 +29,21 @@ namespace BarakoCMS.Tests.Features.Tenants;
 /// After an erase (#897), every ordinary table in the database is read as text for the tenant's id and slug. The
 /// list of tables comes from the database catalog and not from the list the erase itself works from.
 /// </summary>
-[Collection("Integration1")]
+[Collection("IntegrationSerial")]
 public class TenantEraseEveryTableTests : IAsyncLifetime
 {
     private readonly IntegrationTestFixture _fixture;
     private readonly List<string> _seeded = [];
     private readonly List<Guid> _flags = [];
     private readonly string _mark = $"mk{Guid.NewGuid():N}"[..12];
+
+    /// <summary>Tenant data this host cannot be given a row of, by the name the erase counts it under, and why.</summary>
+    private static readonly Dictionary<string, string> NotSeeded = new()
+    {
+        [typeof(BarakoCMS.Pages.PagesSettings).FullName!] =
+            "the fixture does not register the Pages schema, so a stored row would map it with no export policy "
+            + "and every later export on this store would be refused",
+    };
 
     public TenantEraseEveryTableTests(IntegrationTestFixture fixture) => _fixture = fixture;
 
@@ -55,6 +64,7 @@ public class TenantEraseEveryTableTests : IAsyncLifetime
             shared.DeleteWhere<Tenant>(x => x.Slug == slug);
             shared.DeleteWhere<AuditEvent>(x => x.TenantSlug == slug || x.TargetId == slug);
             shared.DeleteWhere<OtpCode>(x => x.TenantSlug == slug);
+            shared.DeleteWhere<ScratchRun>(x => x.RealTenant == slug);
             await shared.SaveChangesAsync();
         }
 
@@ -67,6 +77,7 @@ public class TenantEraseEveryTableTests : IAsyncLifetime
         }
 
         await cleanup.SaveChangesAsync();
+        await TenantEraseSeed.DropTableSetsAsync(_fixture.ConnectionString, Schema);
     }
 
     private async Task EraseWhatIsLeftAsync(string slug)
@@ -83,16 +94,19 @@ public class TenantEraseEveryTableTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task After_an_erase_only_the_tombstone_the_erase_audit_and_a_pending_code_name_the_tenant()
+    public async Task After_an_erase_only_the_rows_kept_by_design_name_the_tenant()
     {
         var slug = await SeedAsync();
         var other = await SeedAsync();
+        await TenantEraseSeed.ScratchRunAsync(Store, slug, Ct);
         var id = (await TenantProfileSeed.StoredAsync(_fixture, slug, Ct)).Id;
         var otherId = (await TenantProfileSeed.StoredAsync(_fixture, other, Ct)).Id;
         var before = await RowsNamingAsync(slug, id);
         var otherBefore = await RowsNamingAsync(other, otherId);
         before.Keys.Should().Contain(SeededTables(), "the search has to see each kind of row for its absence to mean something");
         otherBefore.Keys.Should().Contain(SeededTables());
+        EverySourceShouldHaveARowIn(before.Keys);
+        before[TableOf<Tenant>()].Single().Should().Contain($"{_mark}-name").And.Contain(".export.test");
 
         await EraseThroughTheApiAsync(slug);
 
@@ -106,9 +120,13 @@ public class TenantEraseEveryTableTests : IAsyncLifetime
             // A one-time code names the tenant it was issued in, only to refuse it elsewhere. It expires within
             // ten minutes and TokenCleanupService removes it (see NotTenantOwned<OtpCode>).
             [TableOf<OtpCode>()] = 1,
+            // A scratch run that has not been cleaned names the tenant it was for. It is how the scratch tenant
+            // gets cleaned, so removing it sooner would leave that tenant with nothing to clean it.
+            [TableOf<ScratchRun>()] = 1,
         };
         after.Keys.Except(allowed.Keys).Should().BeEmpty("no other table may hold a row naming the erased tenant");
         after.ToDictionary(t => t.Key, t => t.Value.Count).Should().BeEquivalentTo(allowed);
+        after[TableOf<Tenant>()].Single().Should().NotContain(_mark).And.NotContain(".export.test", "the tombstone keeps no name and no domain");
         after[TableOf<AuditEvent>()].Single().Should().Contain(TenantEraser.AuditAction);
         (await RowsNamingAsync(other, otherId)).Should().BeEquivalentTo(otherBefore, "another tenant's rows keep their content");
     }
@@ -116,16 +134,38 @@ public class TenantEraseEveryTableTests : IAsyncLifetime
     private async Task EraseThroughTheApiAsync(string slug)
     {
         var client = await _fixture.CreateClientAsync("SuperAdmin");
+        var last = HttpStatusCode.Accepted;
         var complete = false;
         for (var call = 0; call < 10 && !complete; call++)
         {
             var response = await client.PostAsJsonAsync($"/api/tenants/{slug}/erase", new { confirm = slug }, Ct);
-            response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(Ct));
+            last = response.StatusCode;
+            last.Should().BeOneOf([HttpStatusCode.OK, HttpStatusCode.Accepted], await response.Content.ReadAsStringAsync(Ct));
             complete = (await response.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("complete").GetBoolean();
         }
 
         complete.Should().BeTrue("the erase has to finish before the tables are read");
+        last.Should().Be(HttpStatusCode.OK, "the call that finishes the erase says so");
     }
+
+    private void EverySourceShouldHaveARowIn(IReadOnlyCollection<string> tables)
+    {
+        var sources = _fixture.Services.GetRequiredService<TenantDocumentWalker>().Inventory().Sources
+            // Other test classes map probe documents of their own on this shared store.
+            .Where(s => s.DocumentType?.Assembly != GetType().Assembly)
+            .ToList();
+        sources.Should().NotBeEmpty();
+        var unseen = sources.Where(s => !NotSeeded.ContainsKey(s.Name) && !tables.Any(t => IsTableOf(s, t))).Select(s => s.Name);
+        unseen.Should().BeEmpty("each needs a row before the erase: seed it in TenantEraseSeed, or add it to NotSeeded with why");
+    }
+
+    private bool IsTableOf(TenantRowSource source, string table) => source switch
+    {
+        { DocumentType: { } type } => table == TableOf(type),
+        { Name: "events" } => table == $"{Schema}.mt_events",
+        _ when source.Name.EndsWith('*') => table.StartsWith($"{Schema}.{source.Name[..^1]}", StringComparison.Ordinal),
+        _ => table == $"{Schema}.{source.Name}",
+    };
 
     /// <summary>Every row of every ordinary table that holds the slug or the id as text, by table, in a stable order.</summary>
     private async Task<Dictionary<string, List<string>>> RowsNamingAsync(string slug, Guid id)
@@ -182,8 +222,10 @@ public class TenantEraseEveryTableTests : IAsyncLifetime
         return tables;
     }
 
-    private string TableOf<T>() =>
-        Store.Options.AllKnownDocumentTypes().Single(m => m.DocumentType == typeof(T)).TableName.QualifiedName;
+    private string TableOf<T>() => TableOf(typeof(T));
+
+    private string TableOf(Type type) =>
+        Store.Options.AllKnownDocumentTypes().Single(m => m.DocumentType == type).TableName.QualifiedName;
 
     private string[] SeededTables() =>
     [
@@ -202,78 +244,26 @@ public class TenantEraseEveryTableTests : IAsyncLifetime
         TableOf<MagicLinkToken>(), TableOf<PasskeyCredential>(), TableOf<PasskeyChallenge>(), TableOf<PendingRegistration>(),
         TableOf<DeadLetterEvent>(), TableOf<OtpCode>(), TableOf<ExternalRoleMap>(), TableOf<ExternalProviderSettings>(),
         TableOf<ClientError>(), TableOf<FeatureFlag>(),
+        TableOf<ActionLinkUse>(), TableOf<ContentTypeSourcingPolicy>(), TableOf<JobRecord>(), TableOf<PendingBuild>(),
+        TableOf<barakoCMS.Features.Workflows.MissedWorkflowTrigger>(), TableOf<barakoCMS.Features.Workflows.ScheduleClaim>(),
+        TableOf<PendingCdnPurge>(), TableOf<RollupSweepState>(), TableOf<WorkflowFieldApplyMarker>(),
+        TableOf<BarakoCMS.AI.ContentEmbedding>(), TableOf<BarakoCMS.AI.ReindexJob>(),
+        TableOf<BarakoCMS.Import.ImportJob>(), TableOf<BarakoCMS.Import.StoredSheet>(),
+        $"{Schema}.{TenantEraseSeed.VectorTable}", $"{Schema}.{TenantEraseSeed.KeptDeliveriesTable}",
         $"{Schema}.mt_events", $"{Schema}.mt_streams", $"{Schema}.mt_event_projection_floors", $"{Schema}.barako_number_counters",
     ];
 
-    /// <summary>A switched off tenant with a row in every place this test knows of. The export seed fills most of them.</summary>
+    /// <summary>A switched off tenant with a row in every place this test knows of. The export seed fills many of them.</summary>
     private async Task<string> SeedAsync()
     {
         // Long and random, so a row that holds it by chance is not possible.
         var slug = $"zq{Guid.NewGuid():N}";
         _seeded.Add(slug);
         await TenantExportSeed.SeedAsync(Store, slug, 2, _mark, TenantStatus.Suspended, secrets: true, Ct);
-        await SeedPartitionAsync(slug);
-        await SeedSharedAsync(slug);
+        await TenantEraseSeed.PartitionAsync(Store, slug, Ct);
+        await TenantEraseSeed.BackgroundWorkAsync(Store, slug, Ct);
+        _flags.Add(await TenantEraseSeed.SharedAsync(Store, slug, _mark, Ct));
+        await TenantEraseSeed.TableSetsAsync(_fixture.ConnectionString, Schema, slug, Ct);
         return slug;
-    }
-
-    private async Task SeedPartitionAsync(string slug)
-    {
-        await using var session = Store.LightweightSession(slug);
-        session.Store(new barakoCMS.Features.Config.TestCases.ConfigTestCase { Id = Guid.NewGuid(), Key = "erase-case" });
-        session.Store(new barakoCMS.Features.Tenants.Exports.TenantExportJob
-        {
-            Id = Guid.NewGuid(), State = barakoCMS.Features.Tenants.Exports.TenantExportState.Completed, FinishedAt = DateTimeOffset.UtcNow,
-        });
-        session.Store(new barakoCMS.Features.Tenants.Imports.TenantImportJob
-        {
-            Id = Guid.NewGuid(), State = barakoCMS.Features.Tenants.Imports.TenantImportState.Completed, FinishedAt = DateTimeOffset.UtcNow,
-        });
-        session.Store(new SiteShareLink { Id = Guid.NewGuid(), KeyHash = $"{slug}-share", ExpiresAt = DateTimeOffset.UtcNow.AddHours(1) });
-        session.Store(new SignedLinkUse { Id = $"{slug}-link" });
-        session.Store(new ScreenDefinition { Id = Guid.NewGuid(), Slug = $"erase-{Guid.NewGuid():N}" });
-        session.Store(new UserGroup { Id = Guid.NewGuid() });
-        session.Store(new LocaleSettings());
-        session.Store(new BlockSchema());
-        session.Store(new BlockPreset { Id = Guid.NewGuid(), Props = JsonSerializer.SerializeToElement(new { }) });
-        session.Store(new BlockBinding { Id = Guid.NewGuid() });
-        session.Store(new QueryDefinition { Id = Guid.NewGuid(), Slug = $"erase-{Guid.NewGuid():N}" });
-        session.Store(new FieldChange { Id = Guid.NewGuid() });
-        session.Store(new RollupMark { Id = Guid.NewGuid() });
-        session.Store(new ExternalNumberUse { Id = Guid.NewGuid() });
-        session.Store(new ModuleSeededType { Id = Guid.NewGuid() });
-        session.Store(new CollectionSync { Id = Guid.NewGuid(), Slug = $"erase-{Guid.NewGuid():N}", Enabled = false });
-        await session.SaveChangesAsync(Ct);
-    }
-
-    private async Task SeedSharedAsync(string slug)
-    {
-        var expires = DateTime.UtcNow.AddMinutes(10);
-        var flag = new FeatureFlag { Key = $"erase-{Guid.NewGuid():N}", Enabled = true, TenantSlugs = [slug] };
-        _flags.Add(flag.Id);
-
-        await using var shared = Store.LightweightSession();
-        shared.Store(flag);
-        shared.Store(new IdempotencyRecord { Key = $"{IdempotencyKeyScope.TenantPrefix(slug)}anon" });
-        shared.Store(new ServicePrincipal { TenantSlug = slug, Name = "erase-principal" });
-        shared.Store(new MagicLinkToken { Email = $"link@{_mark}.test", TenantSlug = slug, TokenHash = $"{slug}-magic", ExpiresAt = expires });
-        shared.Store(new PasskeyCredential { CredentialId = $"{slug}-passkey", PublicKey = "k", UserId = Guid.NewGuid(), TenantSlug = slug, Name = "erase" });
-        shared.Store(new PasskeyChallenge { Id = $"{slug}-challenge", Purpose = PasskeyChallenge.SignInPurpose, TenantSlug = slug, OptionsJson = "{}", ExpiresAt = expires });
-        shared.Store(new PendingRegistration
-        {
-            Username = $"erase-{Guid.NewGuid():N}", Email = $"{Guid.NewGuid():N}@{_mark}.test",
-            TokenHash = $"{slug}-pending", TenantSlug = slug, ExpiresAt = expires,
-        });
-        shared.Store(new DeadLetterEvent
-        {
-            Id = Guid.NewGuid(), ProjectionName = "erase", ShardName = "all", Timestamp = DateTimeOffset.UtcNow,
-            ExceptionMessage = "seeded", ExceptionType = "Seeded", EventSequence = 1, TenantId = TenantScopes.TenantIdFor(slug),
-        });
-        shared.Store(new OtpCode { Email = $"code@{_mark}.test", CodeHash = "h", TenantSlug = slug, ExpiresAt = expires });
-        shared.Store(new ExternalRoleMap { Id = slug, Claim = "groups" });
-        shared.Store(new ExternalProviderSettings { Id = slug, Providers = ["oauth:google"] });
-        shared.Store(new ClientError { Fingerprint = $"{slug}-error", Message = "seeded", Tenant = slug });
-        shared.QueueSqlCommand($"insert into {Schema}.mt_event_projection_floors (name, tenant_id, floor) values (?, ?, 1)", "erase", slug);
-        await shared.SaveChangesAsync(Ct);
     }
 }

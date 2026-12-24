@@ -904,6 +904,7 @@ internal static class IntegrationClassLists
         "BarakoCMS.Tests.Features.Tenants.ScratchExclusionTests",
         "BarakoCMS.Tests.Features.Tenants.ScratchTenantJanitorTests",
         "BarakoCMS.Tests.Features.Tenants.ScratchTenantRunTests",
+        "BarakoCMS.Tests.Features.Tenants.TenantEraseEveryTableTests",
         "BarakoCMS.Tests.Features.Tenants.TenantExportTests",
         "BarakoCMS.Tests.Features.Tenants.TenantImportEntryTests",
         "BarakoCMS.Tests.Features.Tenants.TenantImportFileTests",
