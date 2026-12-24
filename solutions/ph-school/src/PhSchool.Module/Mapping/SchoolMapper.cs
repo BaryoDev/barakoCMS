@@ -79,11 +79,14 @@ public static class SchoolMapper
         new AgeCutOff(new EntryReader(schoolYear, SchoolTypes.SchoolYear).RequiredDate("AgeCutOff"), SetBySchool));
 
     /// <summary>A waived document counts as received: a person decided the school does not need it.</summary>
-    public static IReadOnlyCollection<string> ToDocumentsReceived(IEnumerable<Content> documents) =>
+    /// <param name="documents">The learner's documents.</param>
+    /// <param name="schoolYear">The year they are asked for. A paper of another year does not count.</param>
+    public static IReadOnlyCollection<string> ToDocumentsReceived(IEnumerable<Content> documents, Guid schoolYear) =>
     [
         .. documents
             .Select(d => new EntryReader(d, SchoolTypes.LearnerDocument))
             .Where(d => d.RequiredText("Status") is "received" or "waived")
+            .Where(d => d.Reference("SchoolYear") is not { } year || year == schoolYear)
             .Select(d => d.RequiredText("Kind")),
     ];
 

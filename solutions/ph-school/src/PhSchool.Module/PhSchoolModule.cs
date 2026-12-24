@@ -6,13 +6,17 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Features;
+using PhSchool.Module.Features.Assessment.GradeLevel;
 using PhSchool.Module.Features.Ledger;
 using PhSchool.Module.Guards;
 using PhSchool.Module.Hooks;
+using PhSchool.Module.Install;
 using PhSchool.Module.Loading;
 using PhSchool.Module.Roles;
+using PhSchool.Module.Vouchers;
 
 namespace PhSchool.Module;
 
@@ -41,6 +45,15 @@ public sealed class PhSchoolModule : IBarakoModule
         services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.Section, "SchoolYear", "GradeLevel"));
         services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.Class, "Section", "Subject"));
 
+        services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.SubsidyGrant, "Enrolment", "Program"));
+        services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.BillingStatement, "SchoolYear", "Program"));
+        services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.Instalment, "Enrolment", "Number"));
+        services.AddScoped<IContentLifecycleHook, ProgrammeTermHook>();
+        services.AddScoped<IContentLifecycleHook, BillingLineHook>();
+
+        services.AddScoped<SchoolInstaller>();
+        services.AddScoped<VoucherLoader>();
+        services.AddScoped<GradeLevelAssessment>();
         services.AddScoped<EnrolmentChecks>();
         services.AddScoped<LedgerPosting>();
         services.AddScoped<SchoolEntries>();
@@ -56,9 +69,10 @@ public sealed class PhSchoolModule : IBarakoModule
     public async Task SeedAsync(IModuleSeedContext context, CancellationToken ct)
     {
         // Seeds the default tenant only. Every other school gets its types from POST /api/schools/setup.
-        foreach (var type in SchoolTypeDefinitions.All())
+        var report = await context.Services.GetRequiredService<SchoolInstaller>().StageAsync(ct);
+        foreach (var refused in report.Refused)
         {
-            await context.EnsureContentTypeAsync(type, ct);
+            context.Services.GetRequiredService<ILogger<PhSchoolModule>>().LogWarning("School types were not installed in the default tenant: {Reason}", refused);
         }
 
         // The session the host commits after this returns.

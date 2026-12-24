@@ -11,7 +11,8 @@ namespace PhSchool.Module.Hooks;
 /// </summary>
 /// <remarks>
 /// It takes the learner's lock and then the section's, always in that order. The section's is what
-/// keeps two people from both taking the last seat: the second waits, then counts the first.
+/// keeps two people from both taking the last seat: the second waits, then counts the first. A step
+/// that seats nobody leaves it alone, so assessing a grade level never waits on a section.
 /// </remarks>
 internal sealed class EnrolmentHook(EnrolmentChecks checks) : SchoolHook
 {
@@ -23,7 +24,7 @@ internal sealed class EnrolmentHook(EnrolmentChecks checks) : SchoolHook
     protected override async Task<IReadOnlyList<string>> CheckAsync(IContentHookContext context, EntryReader entry, CancellationToken ct)
     {
         await LockLearnerAsync(context, entry.RequiredReference("Learner"), ct);
-        if (entry.Reference("Section") is { } section)
+        if (entry.Reference("Section") is { } section && context.Transition is null or { ToState: nameof(EnrolmentStatus.Enrolled) })
         {
             await context.LockAsync($"phschool:section:{section}", ct);
         }

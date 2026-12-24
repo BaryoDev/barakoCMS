@@ -1,0 +1,42 @@
+using barakoCMS.Infrastructure.Auth;
+using barakoCMS.Models;
+using FastEndpoints;
+using PhSchool.Module.ContentTypes;
+using PhSchool.Module.Loading;
+using PhSchool.Module.Mapping;
+using PhSchool.Module.Vouchers;
+using PhSchool.Rules.Model;
+using PhSchool.Rules.Vouchers;
+
+namespace PhSchool.Module.Features.Vouchers.Check;
+
+/// <summary>GET /api/schools/vouchers/check?schoolYear=2027. The mistakes in a year's voucher records. It changes nothing.</summary>
+internal sealed class Endpoint(SchoolCaller caller, SchoolEntries entries, VoucherLoader loader, TimeProvider clock) : Endpoint<Request, Response>
+{
+    public override void Configure()
+    {
+        Get("/api/schools/vouchers/check");
+        Definition.RequireCapability(SchoolCapabilities.CheckVouchers);
+    }
+
+    public override async Task HandleAsync(Request req, CancellationToken ct)
+    {
+        // The capability opens the route. The role's own rule on billing lines still has to grant reading them.
+        if (!await caller.MayAsync(User, "read", new Content { ContentType = SchoolTypes.BillingLine }, ct)
+            || await entries.YearAsync(req.SchoolYear, ct) is not { } year)
+        {
+            await Send.NotFoundAsync(ct);
+            return;
+        }
+
+        try
+        {
+            var records = await loader.LoadAsync(year, req.AsOf ?? clock.Today(), ct);
+            await Send.OkAsync(Response.From(records, VoucherCheck.Run(records)), ct);
+        }
+        catch (UnreadableRecordException e)
+        {
+            ThrowError(e.Message, 409);
+        }
+    }
+}

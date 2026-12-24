@@ -1,0 +1,92 @@
+using barakoCMS.Models;
+using Marten;
+using PhSchool.Module.ContentTypes;
+using PhSchool.Module.Loading;
+using PhSchool.Module.Mapping;
+using PhSchool.Rules.Model;
+using PhSchool.Rules.Vouchers;
+
+namespace PhSchool.Module.Vouchers;
+
+/// <summary>Everything one school holds that the voucher check reads, for a year and the one before it.</summary>
+internal sealed class VoucherLoader(IQuerySession session, SchoolEntries entries)
+{
+    /// <remarks><c>asOf</c>: The day the check is made for.</remarks>
+    public async Task<VoucherRecords> LoadAsync(Content year, DateOnly asOf, CancellationToken ct)
+    {
+        var schoolYear = SchoolMapper.ToSchoolYear(year);
+        var before = await entries.YearAsync(schoolYear.StartYear - 1, ct);
+        Guid[] years = before is null ? [year.Id] : [before.Id, year.Id];
+
+        var enrolmentEntries = await entries.PointingAtAnyAsync(SchoolTypes.Enrolment, "SchoolYear", years, SchoolEntries.MostInASchool, ct);
+        var enrolments = await entries.EnrolmentsAsync(enrolmentEntries, ct);
+        var enrolmentById = enrolments.ToDictionary(e => Guid.Parse(e.Id));
+        var grants = await entries.PointingAtAnyAsync(SchoolTypes.SubsidyGrant, "Enrolment", [.. enrolmentById.Keys], SchoolEntries.MostInASchool, ct);
+
+        var statements = await entries.PointingAtAnyAsync(SchoolTypes.BillingStatement, "SchoolYear", years, SchoolEntries.MostInASchool, ct);
+        var lines = await LinesAsync(statements, year, before, ct);
+        var programmes = await entries.PointingAtAsync(SchoolTypes.VoucherProgramme, "SchoolYear", year.Id, SchoolEntries.MostPerLearner, ct);
+
+        // A learner a bill names and the school no longer holds is left out here, and the check reports it.
+        Guid[] learnerIds = [.. enrolments.Select(e => e.LearnerId).Union(lines.Select(l => l.LearnerId)).Select(Guid.Parse)];
+        var learners = await session.LoadManyAsync<Content>(ct, learnerIds);
+
+        Guid[] thisYear = [.. enrolments.Where(e => e.SchoolYear == schoolYear).Select(e => Guid.Parse(e.Id))];
+        var ledger = await entries.LedgerAsync([.. thisYear.Select(id => enrolmentById[id])], SchoolEntries.MostInALedgerYear, ct);
+
+        return new VoucherRecords(
+            schoolYear,
+            VoucherMapper.ToProgrammes(schoolYear, programmes, await TermsAsync(programmes, ct)),
+            [.. learners.Select(SchoolMapper.ToLearner)],
+            enrolments,
+            [.. grants.Select(g => VoucherMapper.ToGrant(g, enrolmentById[new EntryReader(g, SchoolTypes.SubsidyGrant).RequiredReference("Enrolment")]))],
+            lines)
+        {
+            Attendance = await entries.MonthlyAttendanceAsync([.. thisYear.Select(id => enrolmentById[id])], ct),
+            // A school that keeps no accounts here has not supplied them, which is not the same as having charged nobody.
+            Charges = ledger.Count == 0 ? null : VoucherMapper.ToCharges(ledger, await entries.FeesAsync(ledger, ct)),
+            SubsidyCredits = ledger.Count == 0 ? null : VoucherMapper.ToSubsidyCredits(ledger),
+            Documents = await DocumentsAsync(learnerIds, ct),
+            Slots = await SlotsAsync(schoolYear, programmes, ct),
+            Receivables = [.. statements.Where(s => IsSent(s, lines) && PointsAt(s, year)).Select(VoucherMapper.ToReceivable)],
+            AsOf = asOf,
+        };
+    }
+
+    private async Task<IReadOnlyList<VoucherBillingLine>> LinesAsync(IReadOnlyList<Content> statements, Content year, Content? before, CancellationToken ct)
+    {
+        var byId = statements.ToDictionary(s => s.Id);
+        var lines = await entries.PointingAtAnyAsync(SchoolTypes.BillingLine, "Statement", [.. byId.Keys], SchoolEntries.MostInASchool, ct);
+        return
+        [
+            .. from line in lines
+               let statement = byId[new EntryReader(line, SchoolTypes.BillingLine).RequiredReference("Statement")]
+               select VoucherMapper.ToBillingLine(line, statement, SchoolMapper.ToSchoolYear(PointsAt(statement, year) ? year : before!)),
+        ];
+    }
+
+    private Task<IReadOnlyList<Content>> TermsAsync(IReadOnlyList<Content> programmes, CancellationToken ct) =>
+        entries.PointingAtAnyAsync(SchoolTypes.ProgrammeTerm, "Programme", [.. programmes.Select(p => p.Id)], SchoolEntries.MostInASection, ct);
+
+    private async Task<IReadOnlyList<DocumentOnFile>?> DocumentsAsync(Guid[] learners, CancellationToken ct)
+    {
+        var documents = await entries.PointingAtAnyAsync(SchoolTypes.LearnerDocument, "Learner", learners, SchoolEntries.MostInALedgerYear, ct);
+        return documents.Count == 0 ? null : VoucherMapper.ToDocumentsOnFile(documents, await entries.TargetsAsync(documents, "SchoolYear", ct));
+    }
+
+    private async Task<IReadOnlyList<SlotAllotment>?> SlotsAsync(SchoolYear year, IReadOnlyList<Content> programmes, CancellationToken ct)
+    {
+        var codes = programmes.ToDictionary(p => p.Id, p => VoucherMapper.ProgrammeId(new EntryReader(p, SchoolTypes.VoucherProgramme).RequiredText("Code")));
+        var slots = await entries.PointingAtAnyAsync(SchoolTypes.SlotAllotment, "Programme", [.. codes.Keys], SchoolEntries.MostInASection, ct);
+        return slots.Count == 0
+            ? null
+            : [.. slots.Select(s => new EntryReader(s, SchoolTypes.SlotAllotment)).Select(s => new SlotAllotment(
+                codes[s.RequiredReference("Programme")], year, s.Int("GradeLevel") is null ? null : s.RequiredGradeLevel("GradeLevel"), s.RequiredInt("Slots")))];
+    }
+
+    private static bool PointsAt(Content statement, Content year) =>
+        new EntryReader(statement, SchoolTypes.BillingStatement).RequiredReference("SchoolYear") == year.Id;
+
+    private static bool IsSent(Content statement, IEnumerable<VoucherBillingLine> lines) =>
+        lines.Any(l => l.BillingId == statement.Id.ToString() && l.Status is BillingLineStatus.Sent or BillingLineStatus.Paid);
+}

@@ -14,7 +14,7 @@ public class SchoolRoleTests(SchoolHost host)
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     // Written out by hand and not read from SchoolRoleRules, so a slip there shows up here.
-    // R reads, W reads, creates and updates, P reads and creates, a dash is nothing.
+    // R reads, W reads, creates and updates, P reads and creates, U reads and updates, a dash is nothing.
     private static readonly (string Type, string Registrar, string Cashier, string Teacher, string Principal, string Auditor)[] Matrix =
     [
         ("school-profile",    "R", "R", "R", "W", "R"),
@@ -33,7 +33,14 @@ public class SchoolRoleTests(SchoolHost host)
         ("attendance-day",    "R", "-", "W", "R", "R"),
         ("fee-schedule-line", "R", "R", "-", "W", "R"),
         ("subsidy-grant",     "W", "R", "-", "R", "R"),
-        ("billing-line",      "R", "W", "-", "R", "R"),
+        ("billing-statement", "W", "U", "-", "R", "R"),
+        ("billing-line",      "W", "U", "-", "R", "R"),
+        ("voucher-programme", "W", "R", "-", "W", "R"),
+        ("programme-term",    "W", "R", "-", "W", "R"),
+        ("slot-allotment",    "W", "R", "-", "W", "R"),
+        ("payment-plan",      "-", "R", "-", "W", "R"),
+        ("payment-plan-date", "-", "R", "-", "W", "R"),
+        ("instalment",        "-", "W", "-", "R", "R"),
         ("ledger-entry",      "-", "P", "-", "R", "R"),
     ];
 
@@ -42,7 +49,7 @@ public class SchoolRoleTests(SchoolHost host)
     {
         var school = await OpenAsync(host);
         var entries = await OneOfEachAsync(school);
-        entries.Keys.Should().BeEquivalentTo(Matrix.Select(m => m.Type)).And.HaveCount(18);
+        entries.Keys.Should().BeEquivalentTo(Matrix.Select(m => m.Type)).And.HaveCount(25);
 
         var wrong = new List<string>();
         foreach (var row in Matrix)
@@ -58,7 +65,7 @@ public class SchoolRoleTests(SchoolHost host)
                 await NoteAsync(wrong, $"{role} reading {row.Type}", may != "-", await caller.GetAsync($"/api/contents/{id}", Ct), HttpStatusCode.Forbidden);
                 // The same entry again: allowed means core got past the role and answered on the content.
                 await NoteAsync(wrong, $"{role} creating {row.Type}", may is "W" or "P", await CreateAsync(caller, row.Type, data), HttpStatusCode.Forbidden);
-                await NoteAsync(wrong, $"{role} updating {row.Type}", may == "W",
+                await NoteAsync(wrong, $"{role} updating {row.Type}", may is "W" or "U",
                     await caller.PutAsJsonAsync($"/api/contents/{id}", new { data = Named(data) }, Ct), HttpStatusCode.Forbidden);
                 await NoteAsync(wrong, $"{role} erasing {row.Type}", false, await caller.DeleteAsync($"/api/contents/{id}/erase", Ct), HttpStatusCode.Forbidden);
             }
@@ -166,9 +173,12 @@ public class SchoolRoleTests(SchoolHost host)
         var school = await OpenAsync(host);
         await school.AddLearnerAsync("Lihim", "999900000012");
 
-        var response = await school.Teacher.GetAsync("/api/contents?contentType=learner&filter[Lrn]=999900000012", Ct);
+        const string filter = "/api/contents?contentType=learner&filter[Lrn][eq]=999900000012";
+        (await ReadAsync(school.Registrar, filter)).GetProperty("items").GetArrayLength().Should().Be(1, "the filter works for one who sees the field");
+        var response = await school.Teacher.GetAsync(filter, Ct);
 
-        (await response.Content.ReadAsStringAsync(Ct)).Should().NotContain("999900000012");
+        var body = await response.Content.ReadAsStringAsync(Ct);
+        body.Should().NotContain("999900000012").And.NotContain("Lihim");
     }
 
     [Fact]
@@ -246,9 +256,19 @@ public class SchoolRoleTests(SchoolHost host)
         var item = await Add(school.Teacher, "class-record-item", school.ItemData(school.Class));
         await Add(school.Teacher, "score", new { Item = item, school.Class, Enrolment = enrolment, Points = 12.5 });
         await Add(school.Teacher, "attendance-day", new { Enrolment = enrolment, school.Section, Day = "2027-06-15", Mark = "present" });
-        await Add(school.Principal, "fee-schedule-line", new { SchoolYear = school.Year, GradeLevel = 7, Code = "TUITION", Name = "Sample tuition", Amount = 1000.50 });
-        var grant = await Add(school.Registrar, "subsidy-grant", new { Enrolment = enrolment, Program = "sample-voucher", Amount = 500 });
-        await Add(school.Cashier, "billing-line", new { Grant = grant, Batch = "SAMPLE-BATCH-1", Amount = 500 });
+        await Add(school.Principal, "fee-schedule-line", new { SchoolYear = school.Year, GradeLevel = 7, Code = "TUITION", Name = "Sample tuition", Amount = 1000.50, Category = "tuition" });
+        var programme = await Add(school.Principal, "voucher-programme", new { SchoolYear = school.Year, Code = "sample-voucher", Name = "Sample voucher" });
+        await Add(school.Principal, "programme-term", new
+        {
+            Programme = programme, Term = "lrn-required", Yes = true, SourceStatus = "school-policy", SourceTitle = "Sample rule",
+        });
+        await Add(school.Principal, "slot-allotment", new { Programme = programme, GradeLevel = 7, Slots = 5 });
+        await Add(school.Registrar, "subsidy-grant", new { Enrolment = enrolment, Program = "sample-voucher", Amount = 500, Status = "active" });
+        var bill = await Add(school.Registrar, "billing-statement", new { SchoolYear = school.Year, Program = "sample-voucher", Number = "SAMPLE-BATCH-1" });
+        await Add(school.Registrar, "billing-line", new { Statement = bill, Learner = learner, GradeLevel = 7, Amount = 500, Status = "draft" });
+        var plan = await Add(school.Principal, "payment-plan", new { SchoolYear = school.Year, Code = "SAMPLE", Name = "Sample plan", Remainder = "last-instalment" });
+        await Add(school.Principal, "payment-plan-date", new { Plan = plan, Number = 1, DueOn = "2027-08-15" });
+        await Add(school.Cashier, "instalment", new { Enrolment = enrolment, Number = 1, DueOn = "2027-08-15", Amount = 20 });
         await Add(school.Cashier, "ledger-entry", Entry(enrolment, "charge", 20m));
         return made;
     }

@@ -14,17 +14,18 @@ internal sealed record PostResult(int Status, IReadOnlyList<string> Errors, Post
 
 internal sealed record PostedLedgerEntry(Guid Id, string? Number, IReadOnlyList<Flag> Flags);
 
-/// <summary>Posts one ledger entry through core's create path, so an endpoint is held to the hook like any other caller.</summary>
+/// <summary>Writes to a learner's account through core's create path, so an endpoint is held to the hooks and roles like any other caller.</summary>
 internal sealed class LedgerPoster(IDocumentSession session, IContentCreator creator, SchoolCaller caller, LedgerPosting posting)
 {
-    public async Task<PostResult> PostAsync(HttpContext http, Dictionary<string, object> data, CancellationToken ct)
+    public Task<PostResult> PostAsync(HttpContext http, Dictionary<string, object> data, CancellationToken ct) =>
+        CreateAsync(http, SchoolTypes.LedgerEntry, data, ct);
+
+    public Task<PostResult> PlanAsync(HttpContext http, Dictionary<string, object> instalment, CancellationToken ct) =>
+        CreateAsync(http, SchoolTypes.Instalment, instalment, ct);
+
+    private async Task<PostResult> CreateAsync(HttpContext http, string type, Dictionary<string, object> data, CancellationToken ct)
     {
-        var request = new ContentCreateRequest
-        {
-            ContentType = SchoolTypes.LedgerEntry,
-            Data = data,
-            Permitted = (r, token) => MayPostAsync(http.User, r, token),
-        };
+        var request = new ContentCreateRequest { ContentType = type, Data = data, Permitted = (r, token) => MayPostAsync(http.User, r, token) };
         http.User.TryGetUserId(out var userId);
         var errors = await creator.CheckAsync(request, userId, http, null, ct);
         if (errors.Count > 0)
