@@ -60,7 +60,7 @@ async function officialBlanks(page, on, frame, shot) {
     await on('#blank-problem', { hasText: words }).waitFor();
     assert.equal(await on('#filled').count(), 0);
   };
-  const fill = async (name, expected) => {
+  const fill = async (name, expected, emptied, lostNames) => {
     const blank = fs.readFileSync(path.join(blanks, name));
     await pick(name, blank);
     await on('#filled').waitFor();
@@ -73,6 +73,8 @@ async function officialBlanks(page, on, frame, shot) {
     assert.ok(result.compared > 500, `only ${result.compared} cells compared`);
     assert.deepEqual(result.changed, expected);
     assert.deepEqual(result.other, []);
+    assert.deepEqual(result.emptied, emptied);
+    assert.deepEqual(result.lostNames, lostNames);
     const seen = await on('.paper.tall td.line').allTextContents();
     assert.deepEqual([...seen].sort(), Object.values(expected).sort());
     assert.match(await on('.filled-count').textContent(), new RegExp(`^${seen.length} boxes filled in`));
@@ -90,10 +92,10 @@ async function officialBlanks(page, on, frame, shot) {
   await refused('other.xlsx', fs.readFileSync(path.join(shots, 'saved.xlsx')), 'not one of the two blanks');
   await shot('blank-refused');
   if (blanks) {
-    const sf5 = await fill('sf5.xlsx', SF5);
+    const sf5 = await fill('sf5.xlsx', SF5, [], ['docProps/core.xml', 'xl/comments1.xml', 'xl/workbook.xml']);
     assert.match(await on('#filled-notes').textContent(), /Suklay, Perlita S\. has no LRN yet/);
     await refused('sf5-again.xlsx', sf5, 'already has something typed');
-    await fill('sf10-jhs.xlsx', SF10);
+    await fill('sf10-jhs.xlsx', SF10, ['xl/worksheets/sheet2.xml A11'], ['docProps/core.xml', 'xl/sharedStrings.xml', 'xl/workbook.xml']);
   }
   assert.deepEqual(asked, [], 'the page asked the network for something while it had the file');
 }

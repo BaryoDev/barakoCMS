@@ -28,6 +28,10 @@ internal static class OfficialBlanks
         "This form already has something typed in it, so it was left alone.",
         "Pick a fresh blank. This page never writes over anybody's work.");
 
+    private static readonly FormProblem UnknownVersion = new(
+        "This is another version of the form, with something in it that nobody has checked yet.",
+        "Pick the blank from the address on this page.");
+
     private static readonly OfficialForm[] Forms =
     [
         new("SF5", "School Form 5 (SF 5)", false, "sf5.json",
@@ -70,7 +74,12 @@ internal static class OfficialBlanks
         }
         catch (WorkbookException error)
         {
-            return FilledForm.Refused(error.Message.StartsWith("The blank is not blank", StringComparison.Ordinal) ? AlreadyFilled : NotAWorkbook);
+            return FilledForm.Refused(error.Message switch
+            {
+                string message when message.StartsWith("The blank is not blank", StringComparison.Ordinal) => AlreadyFilled,
+                string message when message.StartsWith("This version of the", StringComparison.Ordinal) => UnknownVersion,
+                _ => NotAWorkbook,
+            });
         }
     }
 
