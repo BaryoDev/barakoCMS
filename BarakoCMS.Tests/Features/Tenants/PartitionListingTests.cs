@@ -72,6 +72,26 @@ public class PartitionListingTests
         active.Should().BeEquivalentTo("kept", "no-status");
     }
 
+    [Theory]
+    [InlineData(TenancyMode.Single)]
+    [InlineData(TenancyMode.Multi)]
+    public async Task The_active_list_reads_a_stored_IsActive_flag_as_the_tenant_model_does(TenancyMode mode)
+    {
+        var jobs = await JobsAsync(mode);
+        await StoredAsync(jobs, "off-no-status", """{"IsActive": false}""");
+        await StoredAsync(jobs, "off-status-0", """{"IsActive": false, "Status": 0}""");
+        await StoredAsync(jobs, "on-status-0", """{"IsActive": true, "Status": 0}""");
+        await StoredAsync(jobs, "neither", "{}");
+        await StoredAsync(jobs, "on-status-1", """{"IsActive": true, "Status": 1}""");
+
+        var active = await TenantPartitions.ActiveSlugsAsync(jobs.Store, Ct);
+
+        await using var session = jobs.Store.QuerySession();
+        var loaded = await session.Query<Tenant>().ToListAsync(Ct);
+        active.Should().BeEquivalentTo(loaded.Where(t => t.Status == TenantStatus.Active).Select(t => t.Slug));
+        active.Should().BeEquivalentTo("on-status-0", "neither");
+    }
+
     [Fact]
     public async Task With_enforcement_on_erased_tenants_are_left_out_of_the_registry_list()
     {
@@ -109,6 +129,20 @@ public class PartitionListingTests
         {
             await jobs.StoreAsync(partition, TenantJobs.Run());
         }
+    }
+
+    /// <summary>A tenant document holding these status fields and no others.</summary>
+    private static async Task StoredAsync(TenantJobs jobs, string slug, string fields)
+    {
+        await jobs.TenantAsync(slug);
+        await using var connection = jobs.Store.Storage.Database.CreateConnection();
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(
+            "update public.mt_doc_tenants set data = (data - 'Status' - 'IsActive') || @fields::jsonb "
+            + "where data ->> 'Slug' = @slug", connection);
+        command.Parameters.AddWithValue("fields", fields);
+        command.Parameters.AddWithValue("slug", slug);
+        (await command.ExecuteNonQueryAsync(Ct)).Should().Be(1);
     }
 
     /// <summary>A tenant document as one stored before tenants had a status.</summary>
