@@ -64,6 +64,7 @@ public static class EnrolmentRules
             problems.AddRange(CheckEntry(enrolment, step.To, context));
         }
 
+        problems.AddRange(CheckDate(enrolment, step, context));
         problems.AddRange(CheckNeeds(transition.Needs, enrolment, step, context));
         return Decide(Apply(enrolment, step, context), context, problems);
     }
@@ -129,6 +130,44 @@ public static class EnrolmentRules
         }
     }
 
+    private static IEnumerable<EnrolmentProblem> CheckDate(Enrolment enrolment, EnrolmentStep step, EnrolmentContext context)
+    {
+        if (step.To == EnrolmentStatus.Cancelled && enrolment.EnrolledOn is null)
+        {
+            // An application that is cancelled keeps no date.
+            yield break;
+        }
+
+        SchoolYearDates? dates = context.Policy.Dates;
+        if (dates is null)
+        {
+            yield return Flag(EnrolmentCodes.DatesNotSet, "The dates of the school year are not set, so the date of this step is only roughly checked.");
+        }
+
+        int startYear = enrolment.SchoolYear.StartYear;
+        var endOfNextYear = new DateOnly(startYear + 1, 12, 31);
+        DateOnly first = dates?.EnrolmentOpens ?? new DateOnly(startYear, 1, 1);
+
+        // A school closes its records after the last day of the year.
+        DateOnly last = dates is null || step.To == EnrolmentStatus.Completed ? endOfNextYear : dates.LastDay;
+        if (step.On < first || step.On > last)
+        {
+            yield return Blocking(EnrolmentCodes.DateOutsideYear, "The date is outside the school year.");
+        }
+
+        if (step.On < enrolment.EnrolledOn)
+        {
+            yield return Blocking(EnrolmentCodes.LeftBeforeEnrolled, "The date is before the date of enrolment.");
+        }
+
+        // A cancelled enrolment was a mistake, so its dates hold nothing back.
+        if (step.To == EnrolmentStatus.Enrolled && Others(enrolment, context).Any(other =>
+            other.LearnerId == enrolment.LearnerId && other.Status != EnrolmentStatus.Cancelled && other.LeftOn > step.On))
+        {
+            yield return Blocking(EnrolmentCodes.BeforeEarlierEnded, "The date is before the learner's earlier enrolment ended.");
+        }
+    }
+
     private static IEnumerable<EnrolmentProblem> CheckNeeds(
         StepNeeds needs,
         Enrolment enrolment,
@@ -143,11 +182,6 @@ public static class EnrolmentRules
         if (needs.HasFlag(StepNeeds.Reason) && string.IsNullOrWhiteSpace(step.Reason))
         {
             yield return Blocking(EnrolmentCodes.ReasonMissing, "This step needs a reason.");
-        }
-
-        if (step.On < enrolment.EnrolledOn)
-        {
-            yield return Blocking(EnrolmentCodes.LeftBeforeEnrolled, "The date is before the date of enrolment.");
         }
 
         if (needs.HasFlag(StepNeeds.Section) && CheckSection(enrolment, context) is EnrolmentProblem problem)

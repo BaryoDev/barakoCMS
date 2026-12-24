@@ -91,8 +91,9 @@ public static class Assessments
         foreach (string code in discount.LineCodes)
         {
             WorkingLine line = working[code];
-            Centavos basis = policy.PercentageBase == PercentageBase.FullAmount ? line.Fee.Amount : line.Left;
-            fits &= line.Take(discount, Percentages.Of(basis, percent, policy.Rounding));
+            fits &= policy.PercentageBase == PercentageBase.FullAmount
+                ? line.TakeOfFullAmount(discount, percent, policy.Rounding)
+                : line.Take(discount, Percentages.Of(line.Left, percent, policy.Rounding));
         }
 
         return fits;
@@ -123,6 +124,11 @@ public static class Assessments
         if (schedule.Lines.Any(line => string.IsNullOrWhiteSpace(line.Code) || line.Amount.IsNegative))
         {
             problems.Add(Problem(LedgerCodes.FeeLineInvalid, "Every fee line needs a code and an amount that is not negative."));
+        }
+
+        if (!LedgerLimits.CanAddUp(schedule.Lines.Select(line => line.Amount)))
+        {
+            problems.Add(Problem(LedgerCodes.AmountTooLarge, "The fees add up to more than the system can hold."));
         }
 
         if (HasDuplicates(schedule.Lines.Select(line => line.Code)))
@@ -168,11 +174,26 @@ public static class Assessments
 
     private sealed class WorkingLine(FeeLine fee)
     {
-        public FeeLine Fee { get; } = fee;
+        private decimal _exactLeft = fee.Amount.Value;
 
         public Centavos Left { get; private set; } = fee.Amount;
 
         public List<AssessedDiscount> Discounts { get; } = [];
+
+        public bool TakeOfFullAmount(DiscountRule discount, decimal percent, CentavoRounding rounding)
+        {
+            decimal exactAfter = _exactLeft - Percentages.ExactOf(fee.Amount, percent);
+            if (exactAfter < 0m)
+            {
+                return false;
+            }
+
+            Centavos rounded = Percentages.Of(fee.Amount, percent, rounding);
+            bool takesTheRest = exactAfter == 0m || rounded > Left;
+            bool taken = Take(discount, takesTheRest ? Left : rounded);
+            _exactLeft = exactAfter;
+            return taken;
+        }
 
         public bool Take(DiscountRule discount, Centavos amount)
         {
@@ -184,6 +205,7 @@ public static class Assessments
             if (amount > Centavos.Zero)
             {
                 Left -= amount;
+                _exactLeft -= amount.Value;
                 Discounts.Add(new AssessedDiscount(discount.Code, discount.Name, amount));
             }
 

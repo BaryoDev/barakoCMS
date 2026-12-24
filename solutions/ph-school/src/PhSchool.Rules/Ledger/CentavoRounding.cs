@@ -24,7 +24,7 @@ public static class Percentages
             throw new ArgumentOutOfRangeException(nameof(percent), "The percentage cannot be negative.");
         }
 
-        decimal exact = amount.Value * percent / 100m;
+        decimal exact = ExactOf(amount, percent);
         decimal rounded = rounding switch
         {
             CentavoRounding.HalfUp => decimal.Round(exact, 0, MidpointRounding.AwayFromZero),
@@ -35,4 +35,6 @@ public static class Percentages
         };
         return new Centavos(decimal.ToInt64(rounded));
     }
+
+    internal static decimal ExactOf(Centavos amount, decimal percent) => amount.Value * percent / 100m;
 }

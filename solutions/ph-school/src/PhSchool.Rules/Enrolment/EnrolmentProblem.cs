@@ -23,5 +23,8 @@ public static class EnrolmentCodes
     public const string SectionMismatch = "enrolment.section.mismatch";
     public const string SectionFull = "enrolment.section.full";
     public const string SectionCapacityUnknown = "enrolment.section.capacity-unknown";
+    public const string DatesNotSet = "enrolment.policy.dates-not-set";
+    public const string DateOutsideYear = "enrolment.date.outside-school-year";
+    public const string BeforeEarlierEnded = "enrolment.date.before-earlier-ended";
     public const string LeftBeforeEnrolled = "enrolment.date.before-enrolled";
 }

@@ -53,8 +53,32 @@ public class ReconciliationTests
         ReconciliationReport report = Reconciliation.Compare(ledger, [Cash("R-1", 350)]).Value!;
 
         report.Difference.Should().Be(Centavos.Zero);
-        report.AmountDifferences.Should().BeEmpty();
-        Names(report.DuplicatesInLedger).Should().Equal("R-1");
+        report.Agrees.Should().BeTrue();
+        report.DuplicatesInLedger.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_shared_reference_is_a_duplicate_when_the_total_differs_or_a_learner_repeats()
+    {
+        LedgerEntry first = Entry("p1", LedgerEntryKind.Payment, 100, reference: "R-1");
+        LedgerEntry other = Entry("p2", LedgerEntryKind.Payment, 250, learner: "learner-b", reference: "R-1");
+
+        ReconciliationReport shortPaid = Reconciliation.Compare([first, other], [Cash("R-1", 349)]).Value!;
+        ReconciliationReport repeated = Reconciliation.Compare([first, other with { LearnerId = first.LearnerId }], [Cash("R-1", 350)]).Value!;
+
+        Names(shortPaid.DuplicatesInLedger).Should().Equal("R-1");
+        Names(shortPaid.AmountDifferences).Should().Equal("R-1");
+        Names(repeated.DuplicatesInLedger).Should().Equal("R-1");
+        repeated.Agrees.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Collections_that_cannot_be_added_up_are_refused()
+    {
+        LedgerResult<ReconciliationReport> result = Reconciliation.Compare([], [Cash("A", long.MaxValue), Cash("B", long.MaxValue)]);
+
+        result.Value.Should().BeNull();
+        result.Problems.Should().ContainSingle().Which.Code.Should().Be(LedgerCodes.AmountTooLarge);
     }
 
     [Fact]

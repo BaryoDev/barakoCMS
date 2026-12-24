@@ -14,11 +14,19 @@ public sealed record ReferenceComparison(
     public Centavos CollectionTotal => Collections.Aggregate(Centavos.Zero, (sum, collection) => sum + collection.Amount);
 
     public Centavos Difference => LedgerTotal - CollectionTotal;
+
+    /// <summary>One sum of money posted to several learners, one payment each, that adds up to what came in.</summary>
+    public bool IsSharedByLearners =>
+        Payments.Count > 1
+        && Payments.DistinctBy(payment => payment.LearnerId).Count() == Payments.Count
+        && Collections.Count > 0
+        && Difference == Centavos.Zero;
 }
 
 /// <summary>
 /// The payments of a ledger against the collection list. One reference can appear in more than one list,
-/// for example as a duplicate whose totals also differ.
+/// for example as a duplicate whose totals also differ. A reference that several learners share is a
+/// duplicate only when the total does not agree or a learner has it twice.
 /// </summary>
 public sealed record ReconciliationReport(
     Centavos LedgerTotal,
@@ -55,6 +63,12 @@ public static class Reconciliation
             return new LedgerResult<ReconciliationReport>(null, problems);
         }
 
+        if (!LedgerLimits.CanAddUp(collections.Select(collection => collection.Amount)))
+        {
+            var tooLarge = new LedgerProblem(LedgerCodes.AmountTooLarge, true, "The collections add up to more than the system can hold.");
+            return new LedgerResult<ReconciliationReport>(null, [.. problems, tooLarge]);
+        }
+
         List<LedgerEntry> payments = [.. Statements.LiveEntries(all).Where(entry => entry.Kind == LedgerEntryKind.Payment)];
         List<ReferenceComparison> references = Pair(payments, collections);
         List<ReferenceComparison> matched = [.. references.Where(item => item.Payments.Count > 0 && item.Collections.Count > 0)];
@@ -64,7 +78,7 @@ public static class Reconciliation
             references.Aggregate(Centavos.Zero, (sum, item) => sum + item.CollectionTotal),
             [.. references.Where(item => item.Collections.Count == 0)],
             [.. references.Where(item => item.Payments.Count == 0)],
-            [.. references.Where(item => item.Payments.Count > 1)],
+            [.. references.Where(item => item.Payments.Count > 1 && !item.IsSharedByLearners)],
             [.. references.Where(item => item.Collections.Count > 1)],
             [.. matched.Where(item => item.Difference != Centavos.Zero)],
             [.. matched.Where(DatesDiffer)]);

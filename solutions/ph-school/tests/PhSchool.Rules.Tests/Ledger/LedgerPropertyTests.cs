@@ -12,15 +12,17 @@ public class LedgerPropertyTests
     public void Every_statement_equals_an_independent_sum_of_the_entries()
     {
         var random = new Random(20270603);
-        int notEmpty = 0, withVoid = 0, withSubsidy = 0;
-        for (int run = 0; run < 10_000; run++)
+        int notEmpty = 0, withVoid = 0, withSubsidy = 0, withRestored = 0;
+        for (int run = 0; run < 20_000; run++)
         {
             List<LedgerEntry> ledger = RandomLedger(random);
             DateOnly asOf = Day(random.Next(1, 361));
             string learner = $"learner-{random.Next(5)}";
             InstalmentPlan? plan = random.Next(2) == 0 ? null : RandomPlan(random);
 
-            StatementOfAccount statement = Statements.Build(ledger, learner, Year, asOf, plan).Value!;
+            RestoredSubsidyPolicy? restored = random.Next(2) == 0 ? null : RestoredSubsidyPolicy.DaysAfter(random.Next(0, 90));
+
+            StatementOfAccount statement = Statements.Build(ledger, learner, Year, asOf, plan, restored).Value!;
 
             (long family, long subsidy) = NaiveSum(ledger, learner, asOf, 2027);
             (long oldFamily, long oldSubsidy) = NaiveSum(ledger, learner, asOf, 2026);
@@ -28,7 +30,9 @@ public class LedgerPropertyTests
             Assert.Equal((oldFamily, oldSubsidy), (statement.EarlierYears.Family.Value, statement.EarlierYears.Subsidy.Value));
             Assert.Equal((family, subsidy), (statement.Totals.FamilyOwes.Value, statement.Totals.SubsidyOwes.Value));
             Assert.Equal(subsidy, statement.Subsidies.Sum(program => program.Owes.Value));
-            Assert.Equal(family, statement.Dues.Sum(due => due.Remaining.Value) - statement.FamilyCredit.Value);
+            long undecided = statement.DueDateNotDecided?.Remaining.Value ?? 0;
+            Assert.Equal(family, statement.Dues.Sum(due => due.Remaining.Value) + undecided - statement.FamilyCredit.Value);
+            Assert.True(undecided == 0 || (restored is null && statement.FamilyCredit == Centavos.Zero));
             Assert.Equal(
                 statement.Dues.Sum(due => due.Remaining.Value),
                 statement.Overdue.Value + statement.Dues.Where(due => due.Due.DueDate >= asOf).Sum(due => due.Remaining.Value));
@@ -37,9 +41,36 @@ public class LedgerPropertyTests
             notEmpty += statement.Lines.Count > 0 ? 1 : 0;
             withVoid += statement.Lines.Any(line => line.IsVoided) ? 1 : 0;
             withSubsidy += subsidy != 0 ? 1 : 0;
+            withRestored += undecided != 0 ? 1 : 0;
         }
 
-        Assert.True(notEmpty > 5_000 && withVoid > 1_500 && withSubsidy > 1_500, $"The samples are too thin: {notEmpty}, {withVoid}, {withSubsidy}.");
+        Assert.True(notEmpty > 10_000 && withVoid > 3_000 && withSubsidy > 3_000 && withRestored > 50, $"The samples are too thin: {notEmpty}, {withVoid}, {withSubsidy}, {withRestored}.");
+    }
+
+    [Fact]
+    public void Withdrawing_a_subsidy_never_makes_more_overdue_until_the_school_sets_a_date()
+    {
+        var random = new Random(20270606);
+        int restoredSomething = 0, wasOverdue = 0;
+        for (int run = 0; run < 10_000; run++)
+        {
+            LedgerEntry subsidy = Entry("sub", LedgerEntryKind.SubsidyCredit, random.NextInt64(1, 5_000_000), random.Next(1, 100), "learner-0", "ESC");
+            LedgerEntry[] before = [.. RandomLedger(random).Where(entry => entry.Date <= Day(100)), subsidy];
+            before = [.. before.Where(entry => entry.VoidsEntryId is null || before.Any(other => other.Id == entry.VoidsEntryId))];
+            LedgerEntry[] after = [.. before, VoidOf(subsidy, "out", 101)];
+            InstalmentPlan? plan = random.Next(2) == 0 ? null : RandomPlan(random);
+            DateOnly asOf = Day(random.Next(101, 361));
+
+            StatementOfAccount with = Statements.Build(before, "learner-0", Year, asOf, plan).Value!;
+            StatementOfAccount without = Statements.Build(after, "learner-0", Year, asOf, plan).Value!;
+
+            Assert.True(without.Overdue <= with.Overdue, $"Run {run}: {with.Overdue} became {without.Overdue}.");
+            Assert.Equal(with.Closing.Family + subsidy.Amount, without.Closing.Family);
+            restoredSomething += without.DueDateNotDecided is null ? 0 : 1;
+            wasOverdue += with.Overdue > Centavos.Zero ? 1 : 0;
+        }
+
+        Assert.True(restoredSomething > 1_000 && wasOverdue > 500, $"The samples are too thin: {restoredSomething}, {wasOverdue}.");
     }
 
     [Fact]
