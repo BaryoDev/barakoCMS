@@ -95,6 +95,11 @@ public static class WorkbookComparer
 
             CellValue? a = first.Cells.GetValueOrDefault(at);
             CellValue? b = second.Cells.GetValueOrDefault(at);
+            if (a is not null && b is not null && a.Formula is not null && a.Formula == b.Formula && (IsWaiting(a) || IsWaiting(b)))
+            {
+                continue;
+            }
+
             string left = Shown(a, options);
             string right = Shown(b, options);
             bool mixed = (a?.Number is not null && b?.Text is not null) || (a?.Text is not null && b?.Number is not null);
@@ -113,6 +118,9 @@ public static class WorkbookComparer
             }
         }
     }
+
+    /// <summary>A formula without a stored result, as in a filled workbook nobody has opened yet.</summary>
+    private static bool IsWaiting(CellValue value) => value.Text is null && value.Number is null;
 
     private static string Shown(CellValue? value, CompareOptions options)
     {
@@ -134,31 +142,42 @@ public static class WorkbookComparer
 
     private static void CompareColumns(SheetContents first, SheetContents second, double tolerance, List<WorkbookDifference> found)
     {
-        // A width is often set for thousands of columns at once, so whole runs are compared and not single columns.
-        SortedSet<int> starts = [1];
-        foreach (ColumnWidth width in first.Columns.Concat(second.Columns))
+        // A width is often set for thousands of columns at once, so columns that differ the same way are named together.
+        double[] a = Widths(first);
+        double[] b = Widths(second);
+        int next;
+        for (int from = 1; from < a.Length; from = next)
         {
-            starts.Add(width.From);
-            starts.Add(width.To + 1);
-        }
-
-        int[] from = [.. starts.Where(column => column <= CellAddress.MaxColumn), CellAddress.MaxColumn + 1];
-        for (int i = 0; i < from.Length - 1; i++)
-        {
-            double a = first.WidthOf(from[i]);
-            double b = second.WidthOf(from[i]);
-            if (Math.Abs(a - b) > tolerance)
+            next = from + 1;
+            while (next < a.Length && a[next] == a[from] && b[next] == b[from])
             {
-                string start = CellAddress.ColumnName(from[i]);
-                string end = CellAddress.ColumnName(from[i + 1] - 1);
+                next++;
+            }
+
+            if (Math.Abs(a[from] - b[from]) > tolerance)
+            {
+                string start = CellAddress.ColumnName(from);
+                string end = CellAddress.ColumnName(next - 1);
                 found.Add(new WorkbookDifference(
                     first.Name,
                     start == end ? start : $"{start}:{end}",
                     WorkbookDifferenceKind.ColumnWidth,
-                    a.ToString("0.##", CultureInfo.InvariantCulture),
-                    b.ToString("0.##", CultureInfo.InvariantCulture)));
+                    a[from].ToString("0.##", CultureInfo.InvariantCulture),
+                    b[from].ToString("0.##", CultureInfo.InvariantCulture)));
             }
         }
+    }
+
+    private static double[] Widths(SheetContents sheet)
+    {
+        double[] widths = new double[CellAddress.MaxColumn + 1];
+        Array.Fill(widths, sheet.DefaultColumnWidth);
+        foreach (ColumnWidth column in sheet.Columns)
+        {
+            widths.AsSpan(column.From, column.To - column.From + 1).Fill(column.Width);
+        }
+
+        return widths;
     }
 }
 

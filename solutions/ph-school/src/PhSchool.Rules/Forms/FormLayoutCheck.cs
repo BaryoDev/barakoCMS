@@ -1,4 +1,5 @@
 using System.Globalization;
+using PhSchool.Rules.Forms.Workbooks;
 
 namespace PhSchool.Rules.Forms;
 
@@ -64,9 +65,13 @@ internal sealed class FormLayoutCheck(FormLayout layout)
     {
         Require(sheet.PageRows is null or >= 1, "a page has at least one row");
         Require(sheet.Page.Scale is null or (>= 10 and <= 400), "the scale is 10 to 400");
+        List<(int From, int To)> widths = [];
         foreach (ColumnLayout column in sheet.Columns)
         {
-            Require(FormLayoutGeometry.TryParseColumns(column.Columns, out _), $"'{column.Columns}' is not a column or a range of columns");
+            bool parsed = FormLayoutGeometry.TryParseColumns(column.Columns, out (int From, int To) range);
+            Require(parsed, $"'{column.Columns}' is not a column or a range of columns");
+            Require(!parsed || !widths.Any(other => other.From <= range.To && range.From <= other.To), $"{column.Columns} gives a column two widths");
+            widths.Add(range);
             Require(column.Width is >= 0 and <= 255, $"the width of {column.Columns} is not 0 to 255");
         }
 
@@ -144,7 +149,15 @@ internal sealed class FormLayoutCheck(FormLayout layout)
                 continue;
             }
 
-            CheckPlace(at, at, sheet, block, cell.At);
+            if (block is null && FormLayoutGeometry.BlockAt(sheet, at.Row) is { KeepEmptyRows: true } beside)
+            {
+                CheckBeside(cell, at, beside);
+            }
+            else
+            {
+                CheckPlace(at, at, sheet, block, cell.At);
+            }
+
             CheckContent(cell, sheet);
             CheckStyleNames(cell.Style, cell.At);
             bool fits = cell.Across >= 1 && at.Column + (long)cell.Across - 1 <= CellAddress.MaxColumn;
@@ -164,6 +177,7 @@ internal sealed class FormLayoutCheck(FormLayout layout)
         int contents = (cell.Text is null ? 0 : 1) + (cell.Bind is null ? 0 : 1)
             + (cell.Template is null ? 0 : 1) + (cell.Total is null ? 0 : 1);
         Require(contents <= 1, $"{cell.At} has more than one of text, bind, template and total");
+        Require(cell.Text is null || cell.Text.Length <= SpreadsheetText.MaxLength, $"{cell.At} has more text than a cell holds");
         Require(cell.Bind is null || cell.Bind.Length > 0, $"{cell.At} has an empty binding");
         Require(
             cell.Template is null || TemplateText.Split(cell.Template) is not null,
@@ -218,6 +232,21 @@ internal sealed class FormLayoutCheck(FormLayout layout)
             $"{what} is in the rows of a block, so it belongs in the block");
         Require(to.Row <= FormLayoutGeometry.PageRows(sheet), $"{what} is below the last row of the page");
     }
+
+    /// <summary>A block whose rows always stay may have fixed cells next to it, such as a summary beside a list of learners.</summary>
+    private void CheckBeside(CellLayout cell, CellAddress at, BlockLayout block)
+    {
+        CellAddress inFirstItem = at.Offset(0, block.FirstRow + ((at.Row - block.FirstRow) % block.RowsPerItem) - at.Row);
+        IEnumerable<CellRange> taken = block.Cells
+            .Where(other => CellAddress.TryParse(other.At, out _))
+            .Select(other => Wide(CellAddress.Parse(other.At), other.Across))
+            .Concat(block.Merges.Where(merge => CellRange.TryParse(merge, out _)).Select(CellRange.Parse));
+        CellRange place = Wide(inFirstItem, cell.Across);
+        Require(!taken.Any(place.Intersects), $"{cell.At} is where block '{block.Name}' puts its items");
+    }
+
+    private static CellRange Wide(CellAddress first, int across) =>
+        new(first, new CellAddress((int)Math.Clamp(first.Column + (long)across - 1, first.Column, CellAddress.MaxColumn), first.Row));
 
     private void CheckRanges(IReadOnlyList<string> merges, IReadOnlyList<StyledRange> styled, SheetLayout sheet, BlockLayout? block)
     {

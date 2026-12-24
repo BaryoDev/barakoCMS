@@ -105,19 +105,20 @@ internal sealed class XlsxSheetWriter(XmlWriter xml, SheetModel sheet, XlsxStyle
 
     private void WriteCell(CellModel cell)
     {
+        CellContent content = SpreadsheetText.Storable(cell.Content);
         Start("c");
         xml.WriteAttributeString("r", cell.At.ToString());
-        int style = styles.IndexOf(cell.Style, cell.Content);
+        int style = styles.IndexOf(cell.Style, content);
         if (style > 0)
         {
             xml.WriteAttributeString("s", XlsxWriter.Text(style));
         }
 
-        if (cell.Content is NumberContent number)
+        if (content is NumberContent number)
         {
-            xml.WriteElementString("v", XlsxWriter.Main, SpreadsheetText.Number(number.Value, $"{sheet.Name}!{cell.At}"));
+            xml.WriteElementString("v", XlsxWriter.Main, SpreadsheetText.Number(number.Value));
         }
-        else if (cell.Content is TextContent text)
+        else if (content is TextContent text)
         {
             SpreadsheetText.CheckLength(text.Value, $"{sheet.Name}!{cell.At}");
             xml.WriteAttributeString("t", "inlineStr");

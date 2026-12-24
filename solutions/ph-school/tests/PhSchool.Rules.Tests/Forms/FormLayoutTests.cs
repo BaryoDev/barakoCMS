@@ -60,7 +60,7 @@ public class FormLayoutTests
     [Theory]
     [InlineData("\"style\": \"tall\"", "\"style\": \"tal\"", "style 'tal'")]
     [InlineData("\"at\": \"A9\"", "\"at\": \"9A\"", "'9A' is not a cell address")]
-    [InlineData("\"at\": \"A4\"", "\"at\": \"A5\"", "A5 is in the rows of a block")]
+    [InlineData("\"at\": \"A4\"", "\"at\": \"A5\"", "A5 is where block 'boys' puts its items")]
     [InlineData("\"at\": \"A5\"", "\"at\": \"A6\"", "A6 is outside the first item")]
     [InlineData("\"on\": \"Continued\"", "\"on\": \"Last\"", "A1 is described twice")]
     [InlineData("\"at\": \"A2\"", "\"at\": \"C1\"", "A1:F1 would hide a cell")]
@@ -86,6 +86,15 @@ public class FormLayoutTests
         FormLayout layout = SampleForm.With(new SheetLayout("One", SampleForm.A4, Merges: ["A1:C2", "C2:D3"]));
 
         layout.Check().Should().ContainSingle().Which.Should().Contain("C2:D3 overlaps");
+    }
+
+    [Fact]
+    public void Two_widths_for_one_column_are_refused()
+    {
+        FormLayout layout = SampleForm.With(new SheetLayout(
+            "One", SampleForm.A4, Columns: [new ColumnLayout("A:C", 5), new ColumnLayout("C", 6)]));
+
+        layout.Check().Should().ContainSingle().Which.Should().Contain("two widths");
     }
 
     [Fact]
@@ -121,5 +130,18 @@ public class FormLayoutTests
     public void Text_that_is_not_a_cell_is_not_an_address(string text)
     {
         CellAddress.TryParse(text, out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_fixed_cell_may_stand_beside_a_list_whose_rows_always_stay()
+    {
+        string json = SampleForm.Json.Replace("{ \"at\": \"A4\", \"text\": \"No.\" }", "{ \"at\": \"A4\", \"text\": \"No.\" }, { \"at\": \"H6\", \"text\": \"Summary\" }", StringComparison.Ordinal);
+        json.Should().Contain("Summary");
+
+        DrawnForm form = FormDrawer.Draw(FormLayout.Parse(json), SampleForm.Data(2));
+
+        form.Workbook.Sheets[0].Cell("H6").Content.Should().Be(CellContent.Text("Summary"));
+        Action leavesRowsOut = () => FormLayout.Parse(json.Replace("\"itemsPerPage\": 3", "\"itemsPerPage\": 3, \"keepEmptyRows\": false", StringComparison.Ordinal));
+        leavesRowsOut.Should().Throw<FormLayoutException>().Which.Message.Should().Contain("H6 is in the rows of a block");
     }
 }

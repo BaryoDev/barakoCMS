@@ -48,6 +48,11 @@ internal static class TemplateText
         return parts;
     }
 
+    public static string Join(IEnumerable<Part> parts, Func<string, string> changePath) => string.Concat(parts.Select(part =>
+        part.IsPath
+            ? $"{{{changePath(part.Value)}}}"
+            : part.Value.Replace("{", "{{", StringComparison.Ordinal).Replace("}", "}}", StringComparison.Ordinal)));
+
     private static void AddText(List<Part> parts, StringBuilder text)
     {
         if (text.Length > 0)

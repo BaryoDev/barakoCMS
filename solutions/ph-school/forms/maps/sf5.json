@@ -1,0 +1,134 @@
+{
+  "form": "SF5",
+  "title": "School Form 5, Report on Promotion and Learning Progress and Achievement",
+  "blank": {
+    "name": "sf5.xlsx",
+    "sha256": "579976cab9f6b8384f87ddd7c4cec46d4a6aa47c4c67a5df730393a7570401c8",
+    "sourcePage": "https://support.lis.deped.gov.ph/support/downloads/"
+  },
+  "source": {
+    "instrument": "DepEd Order No. 8, s. 2015, as printed on the blank",
+    "paragraph": null,
+    "effectiveFrom": null,
+    "status": "SecondarySource"
+  },
+  "drawnFor": "The end of a school year under DepEd Order No. 8, s. 2015. The descriptors and their ranges are printed on the blank, so it fits another grading order only if that order keeps them.",
+  "anchors": [
+    { "sheet": "School Form 5 (SF5)", "at": "A1", "text": "School Form 5 (SF 5) Report on Promotion and Learning Progress & Achievement" },
+    { "sheet": "School Form 5 (SF5)", "at": "A2", "text": "Revised to conform with the instructions of Deped Order 8, s. 2015" },
+    { "sheet": "School Form 5 (SF5)", "at": "B3", "text": "Region" },
+    { "sheet": "School Form 5 (SF5)", "at": "D3", "text": "Division" },
+    { "sheet": "School Form 5 (SF5)", "at": "I3", "text": "District" },
+    { "sheet": "School Form 5 (SF5)", "at": "A5", "text": "School ID" },
+    { "sheet": "School Form 5 (SF5)", "at": "E5", "text": "School Year" },
+    { "sheet": "School Form 5 (SF5)", "at": "I5", "text": "Curriculum" },
+    { "sheet": "School Form 5 (SF5)", "at": "A7", "text": "School Name" },
+    { "sheet": "School Form 5 (SF5)", "at": "I7", "text": "Grade Level" },
+    { "sheet": "School Form 5 (SF5)", "at": "L7", "text": "Section" },
+    { "sheet": "School Form 5 (SF5)", "at": "A9", "text": "LRN" },
+    { "sheet": "School Form 5 (SF5)", "at": "B9", "text": "LEARNER'S NAME (Last Name, First Name, Middle Name)" },
+    { "sheet": "School Form 5 (SF5)", "at": "F9", "text": "GENERAL AVERAGE (Whole numbers for non-honor)" },
+    { "sheet": "School Form 5 (SF5)", "at": "G9", "text": "ACTION TAKEN: PROMOTED, CONDITIONAL, or RETAINED" },
+    { "sheet": "School Form 5 (SF5)", "at": "I9", "text": "Did Not Meet Expectations of the ff. Learning Area/s as of end of current School Year" },
+    { "sheet": "School Form 5 (SF5)", "at": "L14", "text": "STATUS" },
+    { "sheet": "School Form 5 (SF5)", "at": "M14", "text": "MALE" },
+    { "sheet": "School Form 5 (SF5)", "at": "N14", "text": "FEMALE" },
+    { "sheet": "School Form 5 (SF5)", "at": "O14", "text": "TOTAL" },
+    { "sheet": "School Form 5 (SF5)", "at": "L15", "text": "PROMOTED" },
+    { "sheet": "School Form 5 (SF5)", "at": "L17", "text": "*Conditional" },
+    { "sheet": "School Form 5 (SF5)", "at": "L19", "text": "RETAINED" },
+    { "sheet": "School Form 5 (SF5)", "at": "L23", "text": "Descriptors & Grading Scale" },
+    { "sheet": "School Form 5 (SF5)", "at": "L24", "text": "Did Not Meet Expectations ( 74 and below)" },
+    { "sheet": "School Form 5 (SF5)", "at": "L26", "text": "Fairly Satisfactory ( 75-79)" },
+    { "sheet": "School Form 5 (SF5)", "at": "L28", "text": "Satisfactory ( 80-84)" },
+    { "sheet": "School Form 5 (SF5)", "at": "L30", "text": "Very Satisfactory ( 85 -89)" },
+    { "sheet": "School Form 5 (SF5)", "at": "L32", "text": "Outstanding ( 90 -100)" },
+    { "sheet": "School Form 5 (SF5)", "at": "B33", "text": "TOTAL MALE" },
+    { "sheet": "School Form 5 (SF5)", "at": "C60", "text": "TOTAL FEMALE" },
+    { "sheet": "School Form 5 (SF5)", "at": "C61", "text": "COMBINED" },
+    { "sheet": "School Form 5 (SF5)", "at": "L35", "text": "PREPARED BY:" },
+    { "sheet": "School Form 5 (SF5)", "at": "L37", "text": "Class Adviser" },
+    { "sheet": "School Form 5 (SF5)", "at": "L40", "text": "CERTIFIED CORRECT & SUBMITTED:" },
+    { "sheet": "School Form 5 (SF5)", "at": "L42", "text": "School Head" },
+    { "sheet": "School Form 5 (SF5)", "at": "L45", "text": "REVIEWED BY:" }
+  ],
+  "sheets": [
+    {
+      "name": "School Form 5 (SF5)",
+      "cells": [
+        { "at": "C3", "bind": "school.region", "fits": 10 },
+        { "at": "E3", "bind": "school.division", "fits": 36 },
+        { "at": "J3", "bind": "school.district", "fits": 10 },
+        { "at": "C5", "bind": "school.id", "fits": 10 },
+        { "at": "G5", "bind": "schoolYear", "fits": 20 },
+        { "at": "J5", "bind": "curriculum", "fits": 10 },
+        { "at": "C7", "bind": "school.name", "fits": 60 },
+        { "at": "J7", "bind": "gradeLevel", "fits": 10 },
+        { "at": "M7", "bind": "section", "fits": 8 },
+        { "at": "A33", "bind": "learnerCount.boys", "on": "Last" },
+        { "at": "A60", "bind": "learnerCount.girls", "on": "Last" },
+        { "at": "A61", "bind": "learnerCount.all", "on": "Last" },
+        { "at": "M15", "bind": "summary.promoted.male", "on": "Last" },
+        { "at": "N15", "bind": "summary.promoted.female", "on": "Last" },
+        { "at": "O15", "bind": "summary.promoted.total", "on": "Last" },
+        { "at": "M17", "bind": "summary.conditional.male", "on": "Last" },
+        { "at": "N17", "bind": "summary.conditional.female", "on": "Last" },
+        { "at": "O17", "bind": "summary.conditional.total", "on": "Last" },
+        { "at": "M19", "bind": "summary.retained.male", "on": "Last" },
+        { "at": "N19", "bind": "summary.retained.female", "on": "Last" },
+        { "at": "O19", "bind": "summary.retained.total", "on": "Last" },
+        { "at": "M24", "bind": "summary.didNotMeetExpectations.male", "on": "Last" },
+        { "at": "N24", "bind": "summary.didNotMeetExpectations.female", "on": "Last" },
+        { "at": "O24", "bind": "summary.didNotMeetExpectations.total", "on": "Last" },
+        { "at": "M26", "bind": "summary.fairlySatisfactory.male", "on": "Last" },
+        { "at": "N26", "bind": "summary.fairlySatisfactory.female", "on": "Last" },
+        { "at": "O26", "bind": "summary.fairlySatisfactory.total", "on": "Last" },
+        { "at": "M28", "bind": "summary.satisfactory.male", "on": "Last" },
+        { "at": "N28", "bind": "summary.satisfactory.female", "on": "Last" },
+        { "at": "O28", "bind": "summary.satisfactory.total", "on": "Last" },
+        { "at": "M30", "bind": "summary.verySatisfactory.male", "on": "Last" },
+        { "at": "N30", "bind": "summary.verySatisfactory.female", "on": "Last" },
+        { "at": "O30", "bind": "summary.verySatisfactory.total", "on": "Last" },
+        { "at": "M32", "bind": "summary.outstanding.male", "on": "Last" },
+        { "at": "N32", "bind": "summary.outstanding.female", "on": "Last" },
+        { "at": "O32", "bind": "summary.outstanding.total", "on": "Last" },
+        { "at": "L36", "bind": "adviser", "fits": 54 },
+        { "at": "L41", "bind": "schoolHead", "fits": 54 }
+      ],
+      "blocks": [
+        {
+          "name": "boys",
+          "list": "boys",
+          "firstRow": 13,
+          "itemsPerPage": 20,
+          "cells": [
+            { "at": "A13", "bind": "lrn", "fits": 12 },
+            { "at": "B13", "bind": "name", "fits": 48 },
+            { "at": "F13", "bind": "generalAverage" },
+            { "at": "G13", "bind": "actionTaken", "fits": 25 },
+            { "at": "I13", "bind": "areasNotMet", "fits": 28 }
+          ]
+        },
+        {
+          "name": "girls",
+          "list": "girls",
+          "firstRow": 34,
+          "itemsPerPage": 26,
+          "cells": [
+            { "at": "A34", "bind": "lrn", "fits": 12 },
+            { "at": "B34", "bind": "name", "fits": 48 },
+            { "at": "F34", "bind": "generalAverage" },
+            { "at": "G34", "bind": "actionTaken", "fits": 25 },
+            { "at": "I34", "bind": "areasNotMet", "fits": 28 }
+          ]
+        }
+      ]
+    }
+  ],
+  "open": [
+    { "sheet": "School Form 5 (SF5)", "range": "F33:J33", "reason": "The blank does not say what goes beside the total of the boys." },
+    { "sheet": "School Form 5 (SF5)", "range": "F60:J61", "reason": "The blank does not say what goes beside the last two totals." },
+    { "sheet": "School Form 5 (SF5)", "range": "L46:O46", "reason": "The division representative signs here." },
+    { "sheet": "School Form 5 (SF5)", "range": "L61:O61", "reason": "The page numbers are blanks inside printed text, so they are written by hand." }
+  ]
+}

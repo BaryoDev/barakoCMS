@@ -14,6 +14,10 @@ public sealed record WorkbookContents(IReadOnlyList<SheetContents> Sheets)
         return new WorkbookContents([.. map.Sheets.Select(sheet => SheetReader.Read(sheet.Name, package.ReadXml(sheet.Part), strings))]);
     }
 
+    /// <summary>The sheet of that name, or null.</summary>
+    public SheetContents? Sheet(string name) =>
+        Sheets.FirstOrDefault(sheet => string.Equals(sheet.Name, name, StringComparison.OrdinalIgnoreCase));
+
     private static List<string> ReadStrings(XDocument document) =>
         [.. WorkbookMap.Children(document.Root, "si").Select(SheetReader.RichText)];
 }
@@ -68,20 +72,32 @@ internal static class SheetReader
             }
         }
 
+        string? standard = (string?)WorkbookMap.Children(root, "sheetFormatPr").FirstOrDefault()?.Attribute("defaultColWidth");
+        return new SheetContents(name, cells, Merges(root), Columns(root), standard is null ? StandardWidth : Real(standard, "a column width"));
+    }
+
+    private static List<ColumnWidth> Columns(XElement? root)
+    {
         List<ColumnWidth> columns = [];
+        bool[] taken = new bool[CellAddress.MaxColumn + 1];
         foreach (XElement column in WorkbookMap.Children(WorkbookMap.Children(root, "cols").FirstOrDefault(), "col"))
         {
             int from = Whole(column, "min");
             int to = Whole(column, "max");
+            if (from < 1 || to < from || to > CellAddress.MaxColumn || taken.AsSpan(from, to - from + 1).Contains(true))
+            {
+                throw new WorkbookException("A sheet sets a column that does not exist, or one column twice.");
+            }
+
+            taken.AsSpan(from, to - from + 1).Fill(true);
             bool hidden = (string?)column.Attribute("hidden") is "1" or "true";
-            if (from >= 1 && to >= from && (hidden || column.Attribute("width") is not null))
+            if (hidden || column.Attribute("width") is not null)
             {
                 columns.Add(new ColumnWidth(from, to, hidden ? 0 : Real((string?)column.Attribute("width"), "a column width")));
             }
         }
 
-        string? standard = (string?)WorkbookMap.Children(root, "sheetFormatPr").FirstOrDefault()?.Attribute("defaultColWidth");
-        return new SheetContents(name, cells, Merges(root), columns, standard is null ? StandardWidth : Real(standard, "a column width"));
+        return columns;
     }
 
     /// <summary>Rows and cells may leave out their address, and then follow the one before.</summary>
@@ -124,10 +140,17 @@ internal static class SheetReader
     }
 
     /// <summary>The text of plain and styled runs, without the pronunciation notes that may follow them.</summary>
-    public static string RichText(XElement holder) => SpreadsheetText.Decode(string.Concat(holder.Elements()
+    public static string RichText(XElement holder) => PlainText(string.Concat(holder.Elements()
         .Where(element => element.Name.LocalName is "t" or "r")
         .SelectMany(element => element.Name.LocalName == "t" ? [element] : WorkbookMap.Children(element, "t"))
         .Select(text => text.Value)));
+
+    private static string PlainText(string stored)
+    {
+        string text = SpreadsheetText.Decode(stored);
+        SpreadsheetText.CheckLength(text, "a cell in the file");
+        return text;
+    }
 
     private static CellValue? ReadValue(XElement cell, CellAddress at, IReadOnlyList<string> strings)
     {
@@ -148,7 +171,7 @@ internal static class SheetReader
                 text = raw == "1" ? "TRUE" : "FALSE";
                 break;
             case "str" or "e" or "d" when raw is not null:
-                text = SpreadsheetText.Decode(raw);
+                text = PlainText(raw);
                 break;
             case null or "n" when !string.IsNullOrWhiteSpace(raw):
                 number = Real(raw, $"cell {at}");

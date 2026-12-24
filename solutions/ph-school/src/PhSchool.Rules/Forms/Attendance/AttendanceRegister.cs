@@ -19,16 +19,29 @@ public enum AttendanceMark
 /// <summary>A mark for one school day. A day without a mark is a day present.</summary>
 public sealed record AttendanceEntry(DateOnly Date, AttendanceMark Mark);
 
-/// <param name="FirstDay">The first day on the register, counted.</param>
-/// <param name="LastDay">The last day on the register, counted. Null while the learner is still on it.</param>
+/// <summary>
+/// One unbroken time on the register, both days counted. They mean what <c>EnrolledOn</c> and
+/// <c>LeftOn</c> mean on an <see cref="Enrolment"/>. <c>LastDay</c> is null while the learner is still there.
+/// </summary>
+public sealed record RegisterStay(DateOnly FirstDay, DateOnly? LastDay)
+{
+    public bool Includes(DateOnly day) => FirstDay <= day && (LastDay is null || day <= LastDay);
+}
+
+/// <param name="Stays">One for most learners, and one more for each time a learner came back.</param>
+/// <param name="Entries">The marks of the month, whichever stay they fall in.</param>
 public sealed record RegisteredLearner(
     string LearnerId,
     Sex Sex,
-    DateOnly FirstDay,
-    DateOnly? LastDay,
+    IReadOnlyList<RegisterStay> Stays,
     IReadOnlyList<AttendanceEntry> Entries)
 {
-    public bool IsOnRegister(DateOnly day) => FirstDay <= day && (LastDay is null || day <= LastDay);
+    public RegisteredLearner(string learnerId, Sex sex, DateOnly firstDay, DateOnly? lastDay, IReadOnlyList<AttendanceEntry> entries)
+        : this(learnerId, sex, [new RegisterStay(firstDay, lastDay)], entries)
+    {
+    }
+
+    public bool IsOnRegister(DateOnly day) => Stays.Any(stay => stay.Includes(day));
 }
 
 /// <summary>What the counting needs and cannot decide by itself.</summary>
@@ -70,8 +83,8 @@ public sealed record AverageDailyAttendance(decimal Male, decimal Female, decima
 /// that have not been read yet. Every number they could need is.
 /// </summary>
 /// <param name="RegisteredAtEndOfMonth">Learners on the register on the last calendar day.</param>
-/// <param name="Joined">Learners whose first day is in the month.</param>
-/// <param name="Left">Learners whose last day is in the month.</param>
+/// <param name="Joined">Stays whose first day is in the month, so a learner who came back is counted again.</param>
+/// <param name="Left">Stays whose last day is in the month.</param>
 /// <param name="TotalAttendance">The attendance of every school day added up.</param>
 /// <param name="Average">Null when the month has no school day, since there is nothing to divide by.</param>
 public sealed record MonthlyAttendance(
@@ -121,8 +134,8 @@ public static class AttendanceRegister
             days,
             [.. learners.Select(learner => CountLearner(learner, dates, marks[learner.LearnerId], policy))],
             Count(learners, learner => learner.IsOnRegister(monthEnd)),
-            Count(learners, learner => learner.FirstDay >= monthStart && learner.FirstDay <= monthEnd),
-            Count(learners, learner => learner.LastDay >= monthStart && learner.LastDay <= monthEnd),
+            CountStays(learners, stay => stay.FirstDay >= monthStart && stay.FirstDay <= monthEnd),
+            CountStays(learners, stay => stay.LastDay >= monthStart && stay.LastDay <= monthEnd),
             total,
             days.Count == 0
                 ? null
@@ -141,6 +154,12 @@ public static class AttendanceRegister
         }
 
         return new BySex<int>(male, female);
+    }
+
+    private static BySex<int> CountStays(IReadOnlyList<RegisteredLearner> learners, Func<RegisterStay, bool> include)
+    {
+        int Of(Sex sex) => learners.Where(learner => learner.Sex == sex).Sum(learner => learner.Stays.Count(include));
+        return new BySex<int>(Of(Sex.Male), Of(Sex.Female));
     }
 
     private static DayAttendance CountDay(
@@ -222,7 +241,7 @@ public static class AttendanceRegister
         {
             if (!ids.Add(learner.LearnerId))
             {
-                problems.Add($"Learner {learner.LearnerId} is listed twice.");
+                problems.Add($"Learner {learner.LearnerId} is listed twice. Give every stay of a learner in one entry.");
             }
 
             CheckLearner(learner, days, problems);
@@ -233,9 +252,20 @@ public static class AttendanceRegister
 
     private static void CheckLearner(RegisteredLearner learner, HashSet<DateOnly> days, List<string> problems)
     {
-        if (learner.LastDay < learner.FirstDay)
+        if (learner.Stays.Count == 0)
+        {
+            problems.Add($"Learner {learner.LearnerId} has no days on the register.");
+        }
+
+        if (learner.Stays.Any(stay => stay.LastDay < stay.FirstDay))
         {
             problems.Add($"Learner {learner.LearnerId} leaves the register before joining it.");
+        }
+
+        RegisterStay[] stays = [.. learner.Stays.OrderBy(stay => stay.FirstDay)];
+        if (stays.Zip(stays.Skip(1)).Any(pair => pair.First.Includes(pair.Second.FirstDay)))
+        {
+            problems.Add($"Learner {learner.LearnerId} joins the register again before leaving it.");
         }
 
         HashSet<DateOnly> marked = [];

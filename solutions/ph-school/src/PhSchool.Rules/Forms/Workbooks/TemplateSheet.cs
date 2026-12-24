@@ -14,6 +14,8 @@ internal sealed class TemplateSheet
     private readonly Dictionary<int, SortedDictionary<int, XElement>> _cells = [];
     private readonly List<CellRange> _merges;
 
+    private bool _rowsHaveNumbers;
+
     /// <summary>Ranges one formula fills together. Only the first cell shows that it holds a formula.</summary>
     private readonly List<CellRange> _formulaRanges = [];
 
@@ -95,7 +97,7 @@ internal sealed class TemplateSheet
             return false;
         }
 
-        Write(cell ?? Insert(at), content, where);
+        Write(cell ?? Insert(at), SpreadsheetText.Storable(content), where);
         return hasFormula;
     }
 
@@ -144,7 +146,7 @@ internal sealed class TemplateSheet
         cell.SetAttributeValue("vm", null);
         if (content is NumberContent number)
         {
-            cell.AddFirst(new XElement(_ns + "v", SpreadsheetText.Number(number.Value, where)));
+            cell.AddFirst(new XElement(_ns + "v", SpreadsheetText.Number(number.Value)));
         }
         else if (content is TextContent text)
         {
@@ -183,7 +185,15 @@ internal sealed class TemplateSheet
         }
 
         // spans says which columns the row uses. It is optional, and wrong once a cell is added outside it.
-        row.SetAttributeValue("spans", null);
+        string[] spans = ((string?)row.Attribute("spans"))?.Split(':') ?? [];
+        bool inside = spans.Length == 2
+            && int.TryParse(spans[0], NumberStyles.None, CultureInfo.InvariantCulture, out int first) && first <= at.Column
+            && int.TryParse(spans[1], NumberStyles.None, CultureInfo.InvariantCulture, out int last) && at.Column <= last;
+        if (!inside)
+        {
+            row.SetAttributeValue("spans", null);
+        }
+
         cells[at.Column] = cell;
         WidenDimension(at);
         return cell;
@@ -196,9 +206,14 @@ internal sealed class TemplateSheet
             return row;
         }
 
-        foreach ((int known, XElement line) in _rows)
+        if (!_rowsHaveNumbers)
         {
-            line.SetAttributeValue("r", known.ToString(CultureInfo.InvariantCulture));
+            foreach ((int known, XElement line) in _rows)
+            {
+                line.SetAttributeValue("r", known.ToString(CultureInfo.InvariantCulture));
+            }
+
+            _rowsHaveNumbers = true;
         }
 
         row = new XElement(_ns + "row", new XAttribute("r", number.ToString(CultureInfo.InvariantCulture)));

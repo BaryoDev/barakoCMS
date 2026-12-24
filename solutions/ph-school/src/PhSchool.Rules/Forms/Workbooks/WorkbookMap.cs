@@ -28,6 +28,7 @@ internal sealed class WorkbookMap
             byId[(string?)link.Attribute("Id") ?? ""] = link;
         }
 
+        HashSet<string> parts = new(StringComparer.OrdinalIgnoreCase);
         foreach (XElement sheet in Child(Workbook.Root, "sheets").Elements())
         {
             string name = (string?)sheet.Attribute("name") ?? "";
@@ -40,7 +41,13 @@ internal sealed class WorkbookMap
             _all.Add(name);
             if (IsType(link, "/worksheet"))
             {
-                Sheets.Add(new SheetEntry(name, Resolve(WorkbookPart, (string?)link.Attribute("Target"))));
+                string part = Resolve(WorkbookPart, (string?)link.Attribute("Target"));
+                if (!parts.Add(part))
+                {
+                    throw new WorkbookException($"Sheet '{name}' is kept in the same part as another sheet.");
+                }
+
+                Sheets.Add(new SheetEntry(name, part));
             }
         }
 

@@ -77,11 +77,32 @@ public class XlsxWriterTests
     }
 
     [Fact]
-    public void A_number_a_spreadsheet_would_change_is_refused()
+    public void A_fraction_that_never_ends_is_stored_to_the_digits_a_spreadsheet_keeps()
     {
-        Action write = () => WriteCells(("A1", CellContent.Number(1234567890123456m)));
+        CellStyle twoPlaces = new(Decimals: 2);
+        CellModel cell = new(CellAddress.Parse("A1"), CellContent.Number(2m / 3m), twoPlaces);
 
-        write.Should().Throw<WorkbookException>().Which.Message.Should().Contain("One!A1").And.NotContain("1234567890123456");
+        byte[] file = XlsxWriter.Write(new WorkbookModel([new SheetModel("One", SampleForm.A4, [], [new RowModel(1, null, [cell])], [], [])]));
+
+        cell.DisplayText.Should().Be("0.67");
+        WorkbookFiles.PartText(file, "xl/worksheets/sheet1.xml").Should().Contain("<v>0.666666666666667</v>");
+        WorkbookFiles.PartText(file, "xl/styles.xml").Should().Contain("formatCode=\"0.00\"");
+    }
+
+    [Theory]
+    [InlineData("-0.0000123456789012345678", "-0.0000123456789012346", true)]
+    [InlineData("1234567890.123456789", "1234567890.12346", true)]
+    [InlineData("999999999999999.9", "1000000000000000", true)]
+    [InlineData("123456789012345", "123456789012345", true)]
+    [InlineData("1234567890123456", "1234567890123456", false)]
+    [InlineData("-1234567890123456.75", "-1234567890123456.75", false)]
+    public void A_number_with_too_many_digits_is_rounded_after_the_point_and_never_before_it(string value, string stored, bool isNumber)
+    {
+        decimal number = decimal.Parse(value, System.Globalization.CultureInfo.InvariantCulture);
+
+        string sheet = WorkbookFiles.PartText(WriteCells(("A1", CellContent.Number(number))), "xl/worksheets/sheet1.xml");
+
+        sheet.Should().Contain(isNumber ? $"<v>{stored}</v>" : $">{stored}</t>");
     }
 
     [Fact]
