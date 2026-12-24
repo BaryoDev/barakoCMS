@@ -228,7 +228,7 @@ internal sealed class ReceiptChecks
         [
             .. claim.Paid.Where(l => !IsTheBillsOwnDay(l.BillingId, l.ReceivedOn!.Value)).Select(l => (l.ReceivedOn!.Value, BilledOn(l))),
             .. claim.Account
-                .Where(p => !p.Amount.IsNegative && !takenBack.Contains(p.Id) && !claim.Paid.Any(l => IsTheBillsOwnDay(l.BillingId, p.ReceivedOn)))
+                .Where(p => !p.Amount.IsNegative && p.TakesBackId is null && !takenBack.Contains(p.Id) && !claim.Paid.Any(l => IsTheBillsOwnDay(l.BillingId, p.ReceivedOn)))
                 .Select(p => (p.ReceivedOn, claim.Paid.Select(BilledOn).Min())),
         ];
         if (_index.Records.AsOf is { } today && days.Any(d => d.On > today))

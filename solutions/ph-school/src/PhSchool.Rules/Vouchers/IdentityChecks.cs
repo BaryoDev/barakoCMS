@@ -5,6 +5,8 @@ namespace PhSchool.Rules.Vouchers;
 /// <summary>Who is on the bill, and whether the same child is there twice.</summary>
 internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFinder finder, Receipts receipts)
 {
+    private const int MostSentences = 5;
+
     private readonly ILookup<string, string> _notBilledByLrn = index.Learners.Keys
         .Where(id => index.CaseOf(id) is null && index.WellFormedLrn(id) is not null)
         .ToLookup(id => index.WellFormedLrn(id)!, StringComparer.Ordinal);
@@ -49,6 +51,12 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
             _ => "certificate number",
         };
 
+        if (sameLrn && !sameCertificate && AreSwapped(group))
+        {
+            ReportSwapped(group);
+            return;
+        }
+
         LearnerCase kept = group.OrderBy(c => c.Enrolments.Count > 0 ? 0 : 1).ThenBy(c => HasGrant(c) ? 0 : 1).First();
         bool samePerson = false;
         foreach (LearnerCase learner in group)
@@ -63,14 +71,64 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
             }
         }
 
+        string? whose = samePerson ? null : WhoseLrn(group);
         log.Add(
             sameLrn ? VoucherCodes.SameLrn : VoucherCodes.SameCertificate,
             FindingSeverity.Error,
             Ref.Cases(group),
             $"The same {number} is billed for {group.Count} different learner records.",
             $"Learners {Text.Ids(group.Select(c => c.LearnerId))}, on lines {Text.Lines(group.SelectMany(c => c.Lines))}. "
-            + (samePerson ? "Name and birth date also match, so this looks like one child entered twice." : "Names or birth dates differ, so one number was probably typed wrong."),
-            samePerson ? $"Keep one record, cancel the other line, and check again. Learner {kept.LearnerId} is the more complete one." : "Compare each number with the original paper and correct the wrong one, then check again.");
+            + (samePerson ? "Name and birth date also match, so this looks like one child entered twice." : whose ?? "Names or birth dates differ, so one number was probably typed wrong."),
+            samePerson ? $"Keep one record, cancel the other line, and check again. Learner {kept.LearnerId} is the more complete one."
+            : whose is null ? "Compare each number with the original paper and correct the wrong one, then check again."
+            : "Check it with each learner's official record. Then put the learner's own LRN on the line, and check again.");
+    }
+
+    /// <summary>Says whose LRN a line carries, or null when no line carries the number on record for another learner of the group.</summary>
+    private static string? WhoseLrn(List<LearnerCase> members)
+    {
+        ILookup<string?, LearnerCase> byRecord = members.ToLookup(c => Number.Normal(c.Learner?.Lrn), StringComparer.Ordinal);
+        List<string> sentences =
+        [
+            .. from learner in members
+               from line in learner.Lines
+               let billed = Number.Normal(line.Lrn)
+               where billed is not null && billed != Number.Normal(learner.Learner?.Lrn)
+               let owner = byRecord[billed].FirstOrDefault()
+               where owner is not null
+               group line.Id by (Learner: learner.LearnerId, Owner: owner.LearnerId) into lines
+               select $"Line(s) {Text.Ids(lines)} of learner {lines.Key.Learner} carry the LRN that is on record for learner {lines.Key.Owner}.",
+        ];
+        return sentences.Count switch
+        {
+            0 => null,
+            <= MostSentences => string.Join(' ', sentences),
+            _ => $"{string.Join(' ', sentences.Take(MostSentences))} The same is true of {sentences.Count - MostSentences} more.",
+        };
+    }
+
+    /// <summary>Learners who are each billed with the LRN of another of them, and nobody with a number from outside.</summary>
+    private static bool AreSwapped(List<LearnerCase> group)
+    {
+        List<string?> recorded = [.. group.Select(c => Number.Normal(c.Learner?.Lrn))];
+        List<string?> billed = [.. group.Select(c => c.Lines.Select(l => Number.Normal(l.Lrn)).Distinct().ToList() is [var one] ? one : null)];
+        return !billed.Contains(null)
+            && !recorded.Contains(null)
+            && recorded.Distinct().Count() == group.Count
+            && billed.ToHashSet().SetEquals(recorded)
+            && !billed.Zip(recorded).Any(pair => pair.First == pair.Second);
+    }
+
+    private void ReportSwapped(List<LearnerCase> group)
+    {
+        group.ForEach(c => c.SharesANumber = true);
+        log.Add(
+            VoucherCodes.LrnSwapped,
+            FindingSeverity.Error,
+            Ref.Cases(group),
+            $"Learners {Text.Ids(group.Select(c => c.LearnerId))} are billed with each other's LRN.",
+            WhoseLrn(group)!,
+            "Check the numbers with each learner's official record. If the learner records are right, exchange the numbers on the bill. If the bill is right, exchange them on the learner records.");
     }
 
     private bool HasGrant(LearnerCase learner) => learner.ProgrammeIds.Any(p => index.ActiveGrantsOf(learner.LearnerId, p).Count > 0);
@@ -158,6 +216,51 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
         }
     }
 
+    /// <summary>
+    /// Records that are almost one child: a letter, a second first name or the surname is different. Twins and
+    /// children who only share a birthday are not asked about.
+    /// </summary>
+    public void LookAlikes()
+    {
+        var sameDay = index.OpenCases
+            .Where(c => !c.NeverAttended && !c.CountedElsewhere)
+            .GroupBy(c => (c.Learner!.BirthDate, c.Learner.Sex))
+            .Where(g => g.Count() > 1);
+        foreach (var day in sameDay)
+        {
+            // Records with one name are already one finding, so one of them is enough here.
+            List<LearnerCase> learners = [.. day.DistinctBy(c => (index.People[c.LearnerId].Key, index.People[c.LearnerId].MiddleName))];
+            for (int i = 0; i < learners.Count; i++)
+            {
+                for (int j = i + 1; j < learners.Count; j++)
+                {
+                    AskAbout(learners[i], learners[j]);
+                }
+            }
+        }
+    }
+
+    private void AskAbout(LearnerCase a, LearnerCase b)
+    {
+        if ((a.SharesANumber && b.SharesANumber) || index.People[a.LearnerId].AlmostLike(index.People[b.LearnerId]) is not { } likeness)
+        {
+            return;
+        }
+
+        if (likeness.IsStrong)
+        {
+            index.Corrected.Drop(b.Lines);
+        }
+
+        log.Add(
+            VoucherCodes.MaybeSameChild,
+            likeness.IsStrong ? FindingSeverity.Warning : FindingSeverity.Info,
+            Ref.Cases([a, b]),
+            $"Are learners {Text.Ids([a.LearnerId, b.LearnerId])} the same child?",
+            $"Both are billed, with the same birth date and sex. {likeness.Words}",
+            "Compare the birth certificates. If it is one child, keep one record and cancel the other line. If they are two children, nothing has to change.");
+    }
+
     public void LearnerReferenceNumbers()
     {
         foreach (LearnerCase learner in index.OpenCases.Where(c => !c.SharesANumber))
@@ -177,7 +280,7 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
                 FindingSeverity.Error,
                 Ref.Lines(different).Append(Ref.Learner(learner.LearnerId)),
                 $"The LRN on the bill is not the LRN on record for learner {learner.LearnerId}.",
-                $"Line(s) {Text.Lines(different)} carry another number.",
+                $"Line(s) {Text.Lines(different)} carry {OwnerOf(learner, different)}.",
                 "Check the LRN against the learner's official record and correct the wrong one.");
             return;
         }
@@ -204,6 +307,14 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
         }
 
         ReportLrnOnAnotherRecord(learner, recorded);
+    }
+
+    private string OwnerOf(LearnerCase learner, List<VoucherBillingLine> lines)
+    {
+        List<string> owners = [.. lines.SelectMany(l => _notBilledByLrn[Number.Normal(l.Lrn)!]).Distinct().Where(id => id != learner.LearnerId)];
+        return owners.Count == 0
+            ? "another number, and no other learner of the school has it"
+            : $"the LRN of learner(s) {Text.Ids(owners)}, who are not billed";
     }
 
     private void ReportLrnOnAnotherRecord(LearnerCase learner, string lrn)

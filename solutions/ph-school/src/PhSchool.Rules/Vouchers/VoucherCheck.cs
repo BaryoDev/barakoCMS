@@ -21,6 +21,7 @@ public static class VoucherCheck
         ContinuingChecks continuing = new(index, log, grants);
         MoneyChecks money = new(index, log, grants, receipts);
         ReceiptChecks received = new(index, log, grants, receipts);
+        DocumentChecks documents = new(index, log, grants);
         CoverageChecks coverage = new(index, log, continuing, attendance);
         ReadinessChecks readiness = new(index, log);
 
@@ -45,9 +46,11 @@ public static class VoucherCheck
         grants.CertificateNumbers();
         identity.LearnerReferenceNumbers();
         identity.ProbableDuplicates();
+        identity.LookAlikes();
         continuing.Repeaters();
         continuing.Transferees();
-        new DocumentChecks(index, log, grants).Missing();
+        documents.Missing();
+        documents.WhenTheyCame();
         new UnclaimedMoney(index, log, receipts).Report();
         money.AgainstTheGrant();
         received.AgainstTheLines();

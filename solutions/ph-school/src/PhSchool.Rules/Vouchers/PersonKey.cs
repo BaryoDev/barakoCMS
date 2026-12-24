@@ -10,6 +10,8 @@ namespace PhSchool.Rules.Vouchers;
 /// <remarks><c>Key</c>: Name and birth date, with day and month in one order so that a swap still matches.</remarks>
 internal sealed record PersonKey(string Key, string MiddleName, string Suffix, DateOnly BirthDate)
 {
+    private const int LongEnoughForATypingError = 4;
+
     private static readonly Dictionary<string, string> Spellings = new(StringComparer.Ordinal)
     {
         ["MA"] = "MARIA",
@@ -38,7 +40,99 @@ internal sealed record PersonKey(string Key, string MiddleName, string Suffix, D
         int low = Math.Min(born.Month, born.Day);
         int high = Math.Max(born.Month, born.Day);
         return new PersonKey(
-            $"{Squash(last)}|{Squash(first)}|{born.Year}-{low}-{high}", Squash(Words(learner.MiddleName)), suffix, born);
+            $"{Squash(last)}|{Squash(first)}|{born.Year}-{low}-{high}", Squash(Words(learner.MiddleName)), suffix, born)
+        {
+            LastName = Squash(last),
+            FirstNames = [.. first.Where(w => !Suffixes.Contains(w))],
+        };
+    }
+
+    private string LastName { get; init; } = string.Empty;
+
+    private IReadOnlyList<string> FirstNames { get; init; } = [];
+
+    /// <summary>
+    /// How two children with one birth date and sex are almost the same, or null when they are not, or when they are
+    /// simply the same. A weak likeness is one that twins or strangers can have too.
+    /// </summary>
+    public Likeness? AlmostLike(PersonKey other)
+    {
+        if (LooksLike(other) || !Agree(Suffix, other.Suffix))
+        {
+            return null;
+        }
+
+        string mine = string.Concat(FirstNames);
+        string theirs = string.Concat(other.FirstNames);
+        bool sameFirst = mine == theirs;
+        bool sameMiddle = MiddleName.Length > 0 && MiddleName == other.MiddleName;
+        if (LastName == other.LastName)
+        {
+            return !Agree(Initial(MiddleName), Initial(other.MiddleName)) ? null
+                : IsPartOf(FirstNames, other.FirstNames) || IsPartOf(other.FirstNames, FirstNames)
+                    ? new Likeness("One of them has a first name more than the other, and the rest of the name is the same.", IsStrong: true)
+                : IsOneLetterApart(mine, theirs) ? new Likeness("Their first names are one letter apart, and the rest of the name is the same. Twins can have names this close.", IsStrong: false)
+                : null;
+        }
+
+        if (!sameFirst)
+        {
+            return null;
+        }
+
+        if (Agree(Initial(MiddleName), Initial(other.MiddleName)) && IsOneLetterApart(LastName, other.LastName))
+        {
+            return new Likeness("Their surnames are one letter apart, and the rest of the name is the same.", IsStrong: true);
+        }
+
+        // A child who takes the surname of the father often had the one of the mother, which then becomes the middle name.
+        if (sameMiddle || LastName == other.MiddleName || other.LastName == MiddleName)
+        {
+            return new Likeness("Their first and middle names fit and the surname is another one, as after a change of surname.", IsStrong: true);
+        }
+
+        return MiddleName.Length == 0 || other.MiddleName.Length == 0
+            ? new Likeness("Their first names are the same and the surname is another one. One record has no middle name to compare.", IsStrong: false)
+            : null;
+    }
+
+    /// <summary>True when the shorter list is the longer one with some names left out.</summary>
+    private static bool IsPartOf(IReadOnlyList<string> some, IReadOnlyList<string> all)
+    {
+        int next = 0;
+        foreach (string name in all)
+        {
+            if (next < some.Count && some[next] == name)
+            {
+                next++;
+            }
+        }
+
+        return some.Count > 0 && some.Count < all.Count && next == some.Count;
+    }
+
+    /// <summary>One letter typed wrong, left out or added, or two neighbours exchanged.</summary>
+    private static bool IsOneLetterApart(string a, string b)
+    {
+        (string shorter, string longer) = a.Length <= b.Length ? (a, b) : (b, a);
+        if (a == b || longer.Length < LongEnoughForATypingError || longer.Length - shorter.Length > 1)
+        {
+            return false;
+        }
+
+        int start = 0;
+        while (start < shorter.Length && shorter[start] == longer[start])
+        {
+            start++;
+        }
+
+        if (shorter.Length < longer.Length)
+        {
+            return shorter[start..] == longer[(start + 1)..];
+        }
+
+        return shorter[(start + 1)..] == longer[(start + 1)..]
+            || (start + 1 < shorter.Length && shorter[start] == longer[start + 1] && shorter[start + 1] == longer[start] && shorter[(start + 2)..] == longer[(start + 2)..]);
     }
 
     /// <summary>
@@ -89,3 +183,7 @@ internal sealed record PersonKey(string Key, string MiddleName, string Suffix, D
         _ => c,
     };
 }
+
+/// <summary>In what two records are almost one child.</summary>
+/// <remarks><c>IsStrong</c>: False when twins or strangers can be this alike.</remarks>
+internal sealed record Likeness(string Words, bool IsStrong);
