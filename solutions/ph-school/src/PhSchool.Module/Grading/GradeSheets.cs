@@ -1,3 +1,4 @@
+using System.Text.Json;
 using barakoCMS.Models;
 using Marten;
 using PhSchool.Module.ContentTypes;
@@ -31,6 +32,7 @@ internal sealed class GradeSheets(IQuerySession session)
         var records = new SheetRecords(_entries, classes, [.. earlier.SelectMany(e => e)]);
         var ratings = await records.OfLearnersAsync(SchoolTypes.LearningRating, ct);
         var yearEnd = await records.OfLearnersAsync(SchoolTypes.YearEndRating, ct);
+        var states = await TermStates.OfAsync(_entries, records.Classes, ct);
         return new GradeSheet
         {
             SectionId = entry.Id,
@@ -57,8 +59,16 @@ internal sealed class GradeSheets(IQuerySession session)
             YearEndRatings = yearEnd.Where(r => !Clearing.IsCleared(r)).ToDictionary(
                 r => (r.RequiredReference("Class"), r.RequiredReference("Enrolment")), r => r.RequiredText("Code")),
             RatingEntries = ratings.Concat(yearEnd).ToDictionary(r => (r.RequiredReference("Class"), r.Reference("Term"), r.RequiredReference("Enrolment")), r => r.EntryId),
-            States = await TermStates.OfAsync(_entries, records.Classes, ct),
+            States = states,
+            Locked = await LockedAsync(states, ct),
+            Rules = adoption.Rules,
         };
+    }
+
+    private async Task<IReadOnlyDictionary<(Guid Class, Guid Term), KeptGrades>> LockedAsync(IReadOnlyDictionary<(Guid Class, Guid Term), TermState> states, CancellationToken ct)
+    {
+        Guid[] ids = [.. states.Where(s => s.Value.Locked).Select(s => LockedTerm.IdOf(s.Key.Class, s.Key.Term, s.Value.Steps))];
+        return (await session.LoadManyAsync<LockedTerm>(ct, ids)).ToDictionary(l => (l.Class, l.Term), l => KeptGrades.Parse(l.Grades));
     }
 
     private async Task<IReadOnlyDictionary<(Guid Class, Guid Term, Guid Enrolment), MovedTermDecision>> DecisionsAsync(Guid[] enrolments, CancellationToken ct) =>
@@ -69,17 +79,17 @@ internal sealed class GradeSheets(IQuerySession session)
                 d => new MovedTermDecision(d.RequiredChoice("Choice", Choices.MovedTermChoices), d.Reference("FromClass"), d.RequiredText("Reason"), d.Reference("By")));
 
     /// <summary>The rules for a grade level as this school adopted them. Nothing recorded means as they are written.</summary>
-    public async Task<(Answer<GradingPolicy> Policy, bool Recorded)> PolicyAsync(Guid year, SchoolYear schoolYear, GradeLevel gradeLevel, CancellationToken ct)
+    public async Task<(Answer<GradingPolicy> Policy, bool Recorded, string Rules)> PolicyAsync(Guid year, SchoolYear schoolYear, GradeLevel gradeLevel, CancellationToken ct)
     {
         var recorded = await _entries.PointingAtAsync(SchoolTypes.GradingPolicy, "SchoolYear", year, 1, ct);
         if (recorded is not [var entry])
         {
-            return (GradingPolicyTable.For(schoolYear, gradeLevel), false);
+            return (GradingPolicyTable.For(schoolYear, gradeLevel), false, string.Empty);
         }
 
         var weights = await _entries.PointingAtAsync(SchoolTypes.ApprovedWeights, "Policy", entry.Id, SchoolEntries.MostPerLearner, ct);
         var adopted = AdoptedPolicy.Read(new EntryReader(entry, SchoolTypes.GradingPolicy), [.. weights.Select(w => new EntryReader(w, SchoolTypes.ApprovedWeights))]);
-        return (GradingPolicyTable.For(schoolYear, gradeLevel, adopted.Adoption, adopted.Choices, adopted.Changes), true);
+        return (GradingPolicyTable.For(schoolYear, gradeLevel, adopted.Adoption, adopted.Choices, adopted.Changes), true, JsonSerializer.Serialize(new { Policy = entry.Data, Weights = weights.Select(w => w.Data) }));
     }
 
     public async Task<IReadOnlyList<SheetTerm>> TermsAsync(Guid year, CancellationToken ct) =>

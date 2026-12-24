@@ -103,6 +103,12 @@ public sealed class PhSchoolModule : IBarakoModule
         services.ConfigureMarten(options => options.Listeners.Add(new SchoolRecordGuard()));
     }
 
+    public void ConfigureSchema(IModuleSchema schema)
+    {
+        schema.For<LockedTerm>().MultiTenanted().DocumentAlias("phschool_locked_terms");
+        schema.TenantExport<LockedTerm>(TenantExportMode.Include);
+    }
+
     public void ConfigureApp(IApplicationBuilder app)
     {
         NoStore.Use(app);

@@ -1,4 +1,7 @@
+using System.Globalization;
+using System.Text.Json.Serialization;
 using barakoCMS.Models;
+using PhSchool.Module.Features;
 using PhSchool.Module.Forms;
 using PhSchool.Rules.Grading;
 using PhSchool.Rules.Model;
@@ -17,12 +20,12 @@ internal sealed record SheetRating(string Code, string? Narrative);
 /// <param name="Mark">The grade as the rules read it.</param>
 /// <param name="State">Whether there is one.</param>
 /// <param name="Reasons">Why there is none.</param>
-/// <param name="Result">The steps, when the grade was worked out from scores.</param>
+/// <param name="Work">The steps, when the grade was worked out from scores.</param>
 /// <param name="Rating">The descriptive rating, where a grade level has one instead.</param>
-internal sealed record TermOutcome(TermMark Mark, AnswerState State, IReadOnlyList<string> Reasons, TermGradeResult? Result = null, SheetRating? Rating = null)
+internal sealed record TermOutcome(TermMark Mark, AnswerState State, IReadOnlyList<string> Reasons, GradeWork? Work = null, SheetRating? Rating = null)
 {
     /// <summary>The class the learner was in before, when the grade is from there.</summary>
-    public EarlierRecord? From { get; init; }
+    public EarlierClass? From { get; init; }
 
     /// <summary>What the head decided about this term.</summary>
     public MovedTermDecision? Decision { get; init; }
@@ -30,7 +33,32 @@ internal sealed record TermOutcome(TermMark Mark, AnswerState State, IReadOnlyLi
     /// <summary>True when the learner moved and nobody has decided yet what counts.</summary>
     public bool NeedsDecision { get; init; }
 
+    /// <summary>True when the term is locked where the grade is from. Only such a grade goes on a card or into the end of the year.</summary>
+    [JsonIgnore]
+    public bool IsLocked { get; init; }
+
+    /// <summary>Set when the records of today would give another grade than the locked one.</summary>
+    [JsonIgnore]
+    public string? ChangedSince { get; init; }
+
+    [JsonIgnore]
     public bool HasMark => Mark.Grade is not null || Rating is not null;
+
+    /// <summary>This outcome as it was locked, beside what the records give now.</summary>
+    public TermOutcome Kept(TermOutcome? today) => this with
+    {
+        IsLocked = true,
+        ChangedSince = today is null || (today.Mark.Grade == Mark.Grade && today.Rating == Rating) ? null
+            : $"The records behind this grade changed after the lock: today they give {today.Mark.Grade?.ToString(CultureInfo.InvariantCulture) ?? today.Rating?.Code ?? "no grade"}. Reopen the term to use them.",
+    };
+}
+
+/// <summary>How a grade was worked out, in the words and numbers that are shown.</summary>
+internal sealed record GradeWork(
+    string? Descriptor, GradeSteps Steps, IReadOnlyList<OpenAnswer> Open, IReadOnlyList<OpenQuestion> Assumptions, IReadOnlyList<string> Warnings)
+{
+    public static GradeWork From(TermGradeResult result) => new(
+        result.Descriptor?.English, GradeSteps.From(result), OpenAnswer.From(result.OtherReadings), OpenQuestion.From(result.Assumptions), result.Warnings);
 }
 
 /// <summary>The end of the year for one learner: a final grade for each area, or why there is none.</summary>
@@ -40,8 +68,8 @@ internal sealed record YearEnd(IReadOnlyList<YearEndFinal> Areas, Answer<General
 internal sealed record YearEndFinal(string Area, Answer<FinalGradeResult> Final, bool Counts);
 
 /// <summary>
-/// The records behind the grades of one section, and the grades worked out from them. Nothing computed is
-/// ever stored, so a grade cannot disagree with its scores.
+/// The records behind the grades of one section, and the grades worked out from them. The grades of a locked term
+/// are the ones that were kept with the lock, whatever became of the records since.
 /// </summary>
 internal sealed partial class GradeSheet
 {
@@ -90,18 +118,39 @@ internal sealed partial class GradeSheet
 
     public required IReadOnlyDictionary<(Guid Class, Guid Term), TermState> States { get; init; }
 
+    /// <summary>What was kept by each lock that stands. A term locked before grades were kept has none.</summary>
+    public required IReadOnlyDictionary<(Guid Class, Guid Term), KeptGrades> Locked { get; init; }
+
+    /// <summary>What the school recorded about the rules it adopted, as it was entered.</summary>
+    public required string Rules { get; init; }
+
     public bool IsDescriptive => Policy.IsGiven && Policy.Value.Descriptive is not null;
 
     public TermState StateOf(Guid taught, Guid term) => States.GetValueOrDefault((taught, term), TermState.NeverLocked);
 
-    /// <summary>Every taught term of an area, held ones with their reason.</summary>
+    /// <summary>Whether every class that teaches in a term has locked it.</summary>
+    /// <param name="term">The term.</param>
+    /// <param name="besides">A class that counts as locked, because it is being locked now.</param>
+    public bool IsClosed(SheetTerm term, Guid? besides = null)
+    {
+        var teaching = Classes.Where(c => c.TermsTaught?.Contains(term.Number) != false).ToList();
+        return teaching.Count > 0 && teaching.TrueForAll(c => c.Id == besides || StateOf(c.Id, term.Id).Locked);
+    }
+
+    /// <summary>
+    /// Every taught term of an area for a card and the end of the year. A grade of a term that is not locked is not
+    /// one of them, and a held one has its reason.
+    /// </summary>
     public IReadOnlyList<TermMark> MarksOf(SheetClass taught, Guid enrolment) =>
     [
         .. (taught.TermsTaught ?? [.. Enumerable.Range(1, Policy.Value.Terms.Value)]).Select(number =>
             Terms.FirstOrDefault(t => t.Number == number) is { } term
-                ? TermOf(taught, enrolment, term).Mark
+                ? Final(TermOf(taught, enrolment, term))
                 : new TermMark(number, null, $"The school has not entered term {number}.")),
     ];
+
+    private static TermMark Final(TermOutcome outcome) =>
+        outcome.IsLocked || outcome.Mark.Grade is null ? outcome.Mark : new TermMark(outcome.Mark.Term, null, "The term is not locked yet.");
 
     /// <summary>The areas in the order they are listed, each with its parts. An area taught as one class has none.</summary>
     public IEnumerable<(string Area, IReadOnlyList<SheetClass> Classes, bool HasParts)> Areas(Guid enrolment) => Classes.Concat(NotTaughtHere(enrolment))

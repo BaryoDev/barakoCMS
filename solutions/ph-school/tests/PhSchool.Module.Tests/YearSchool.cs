@@ -67,6 +67,23 @@ internal sealed class YearSchool
         }
     }
 
+    /// <summary>Locks the first terms for every class. Nothing of an open term is on a card.</summary>
+    public async Task LockAsync(int terms = 3)
+    {
+        foreach (var taught in Classes.Values)
+        {
+            foreach (var term in Terms.Take(terms))
+            {
+                await ShouldBeAsync(await LockAsync(taught, term), HttpStatusCode.OK);
+            }
+        }
+    }
+
+    public Task<HttpResponseMessage> LockAsync(Guid taught, Guid term) => School.Teacher.PostAsync($"/api/schools/classes/{taught}/terms/{term}/lock", null, Ct);
+
+    public Task<HttpResponseMessage> ReopenAsync(Guid taught, Guid term) =>
+        School.Principal.PostAsJsonAsync($"/api/schools/classes/{taught}/terms/{term}/reopening", new { reason = "Sample correction" }, Ct);
+
     /// <summary>Marks both class days of every term, the first ones absent.</summary>
     public async Task AttendAsync(Guid enrolment, int absent = 0)
     {

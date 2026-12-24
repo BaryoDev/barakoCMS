@@ -27,15 +27,17 @@ public class ReportCardTests(SchoolHost host)
         var learner = await year.EnrolAsync();
         var record = await ClassRecord.StartAsync(school, taught: year.Classes[Reading]);
         await record.FillAsync(learner);
+        await ShouldBeAsync(await record.LockAsync(school.Teacher), HttpStatusCode.OK);
 
         var issued = await AnswerAsync(await IssueAsync(school.Registrar, learner, 1, "Sample comment"));
         issued.GetProperty("version").GetInt32().Should().Be(1);
         issued.GetProperty("by").GetGuid().Should().Be(UserIdOf(school.Registrar));
         Texts(RowOf(issued.GetProperty("card"), Reading), "terms").Should().Equal("85", "", "");
         issued.GetProperty("card").GetProperty("comment").GetString().Should().Be("Sample comment");
-        Texts(issued, "forStaff").Should().Contain(n => n.StartsWith("Term 1 is not locked for Sample Reading"));
 
+        await ShouldBeAsync(await record.ReopenAsync(school.Principal), HttpStatusCode.OK);
         await ShouldBeAsync(await record.SaveAsync(school.Teacher, ClassRecord.Row(record.Items[2], learner, 50m, 45m)), HttpStatusCode.OK);
+        await ShouldBeAsync(await record.LockAsync(school.Teacher), HttpStatusCode.OK);
         var after = (await ReadAsync(school.Auditor, $"/api/schools/enrolments/{learner}/report-cards")).GetProperty("issued").EnumerateArray().Should().ContainSingle().Subject;
         Texts(RowOf(after.GetProperty("card"), Reading), "terms").Should().Equal("85", "", "");
         var difference = after.GetProperty("differences").EnumerateArray().Should().ContainSingle().Subject;
@@ -80,6 +82,10 @@ public class ReportCardTests(SchoolHost host)
         stored["By"].ToString().Should().Be(UserIdOf(school.Registrar).ToString());
         stored["Card"].ToString().Should().StartWith("{").And.NotContain("forged");
         stored["At"].ToString().Should().NotStartWith("2020");
+
+        // Core drops a hidden field a registrar sends. An administrator may send one, and the server still writes its own.
+        var byAdmin = await school.AddAsync(school.Admin, SchoolTypes.ReportCardIssue, new { Enrolment = learner, ThroughTerm = 1, Card = "Sample forged card" });
+        (await school.StoredAsync(byAdmin))!.Data["Card"].ToString().Should().StartWith("{").And.NotContain("forged");
 
         await ShouldBeAsync(await school.UpdateAsync(school.Registrar, id, ("Comment", "Sample")), HttpStatusCode.Forbidden);
         (await school.UpdateAsync(school.Admin, id, ("Comment", "Sample"))).IsSuccessStatusCode.Should().BeFalse();
@@ -143,6 +149,7 @@ public class ReportCardTests(SchoolHost host)
         await year.GradeAsync(learner, Reading, 85, 90, 88);
         await year.GradeAsync(learner, Numbers, 80, 82, 84);
         await year.AttendAsync(learner, absent: 1);
+        await year.LockAsync();
 
         var card = (await year.DraftAsync(learner, 3)).GetProperty("card");
 
@@ -152,6 +159,89 @@ public class ReportCardTests(SchoolHost host)
         card.GetProperty("generalAverage").GetString().Should().Be("85");
         card.GetProperty("remark").GetString().Should().Be("Promoted");
         card.GetProperty("attendance").EnumerateArray().Select(t => (t.GetProperty("present").GetDecimal(), t.GetProperty("absent").GetDecimal())).Should().Equal((1m, 1m), (2m, 0m), (2m, 0m));
+    }
+
+    [Fact]
+    public async Task Nothing_of_a_term_that_is_not_locked_is_on_a_card_and_no_average_or_promotion_comes_from_it()
+    {
+        var year = await StartAsync(host, 7, Reading, Numbers);
+        var learner = await year.EnrolAsync();
+        await year.GradeAsync(learner, Reading, 85, 90, 88);
+        await year.GradeAsync(learner, Numbers, 80, 82, 84);
+        await year.LockAsync(2);
+        await ShouldBeAsync(await year.LockAsync(year.Classes[Reading], year.Terms[2]), HttpStatusCode.OK);
+
+        var issued = await AnswerAsync(await IssueAsync(year.School.Registrar, learner, 3));
+
+        var card = issued.GetProperty("card");
+        Texts(RowOf(card, Numbers), "terms").Should().Equal("80*", "82*", "");
+        RowOf(card, Numbers).GetProperty("final").GetString().Should().BeEmpty();
+        RowOf(card, Reading).GetProperty("final").GetString().Should().Be("88");
+        card.GetProperty("generalAverage").GetString().Should().BeEmpty();
+        card.GetProperty("remark").GetString().Should().BeEmpty();
+        Texts(issued, "forStaff").Should().Contain("Term 3 is not locked for Sample Numbers, so no grade of it is on this card.");
+        var end = (await ReadAsync(year.School.Teacher, $"/api/schools/sections/{year.Section}/grades")).GetProperty("learners")[0].GetProperty("yearEnd");
+        end.GetProperty("generalAverage").ValueKind.Should().Be(JsonValueKind.Null);
+
+        await ShouldBeAsync(await year.LockAsync(year.Classes[Numbers], year.Terms[2]), HttpStatusCode.OK);
+        (await year.DraftAsync(learner, 3)).GetProperty("card").GetProperty("generalAverage").GetString().Should().Be("85");
+        await ShouldBeAsync(await year.ReopenAsync(year.Classes[Reading], year.Terms[0]), HttpStatusCode.OK);
+        (await year.DraftAsync(learner, 3)).GetProperty("card").GetProperty("generalAverage").GetString().Should().BeEmpty("one term is open again");
+    }
+
+    [Fact]
+    public async Task The_remark_is_blank_while_a_decision_is_not_used_or_the_absences_are_already_too_many()
+    {
+        var year = await StartAsync(host, 7, Reading);
+        var school = year.School;
+        var (decided, absent, fine) = (await year.EnrolAsync("Pasya"), await year.EnrolAsync("Liban"), await year.EnrolAsync("Ayos"));
+        foreach (var learner in new[] { decided, absent, fine })
+        {
+            await year.GradeAsync(learner, Reading, 85, 85, 85);
+        }
+
+        async Task MarkAsync(Guid learner, string day, string mark) => await school.AddAsync(school.Teacher, SchoolTypes.AttendanceDay, new { Enrolment = learner, year.Section, Day = day, Mark = mark });
+        await MarkAsync(decided, "2027-07-01", "present");
+        await MarkAsync(absent, "2027-07-01", "absent");
+        await MarkAsync(absent, "2027-07-02", "absent");
+        await MarkAsync(fine, "2027-07-01", "absent");
+        await year.LockAsync();
+        var decision = JsonDocument.Parse(await ShouldBeAsync(await year.DecideAsync(decided, "absences", ("Exempted", false)), HttpStatusCode.OK)).RootElement.GetProperty("id").GetGuid();
+        async Task<(string? Remark, string Staff)> OfAsync(Guid learner)
+        {
+            var draft = await year.DraftAsync(learner, 3);
+            return (draft.GetProperty("card").GetProperty("remark").GetString(), string.Join('\n', Texts(draft, "forStaff")));
+        }
+
+        // No credit was decided, and only one of six class days is marked.
+        var one = await OfAsync(decided);
+        one.Remark.Should().BeEmpty();
+        one.Staff.Should().Contain("decision about absences is not used until the attendance of every term is complete");
+        // Two of six are over a fifth, whatever the four days without a mark are.
+        var two = await OfAsync(absent);
+        two.Remark.Should().BeEmpty();
+        two.Staff.Should().Contain("absent on 2 of 6 class days");
+        // One of six is not.
+        (await OfAsync(fine)).Remark.Should().Be("Promoted");
+
+        await ShouldBeAsync(await school.UpdateAsync(school.Principal, decision, ("Cancelled", true)), HttpStatusCode.OK);
+        (await OfAsync(decided)).Remark.Should().Be("Promoted");
+    }
+
+    [Fact]
+    public async Task A_decision_the_attendance_does_not_need_leaves_the_remark_blank_and_says_why()
+    {
+        var year = await StartAsync(host, 7, Reading);
+        var learner = await year.EnrolAsync();
+        await year.GradeAsync(learner, Reading, 85, 85, 85);
+        await year.AttendAsync(learner);
+        await year.LockAsync();
+        await ShouldBeAsync(await year.DecideAsync(learner, "absences", ("Exempted", false)), HttpStatusCode.OK);
+
+        var draft = await year.DraftAsync(learner, 3);
+
+        draft.GetProperty("card").GetProperty("remark").GetString().Should().BeEmpty();
+        Texts(draft, "forStaff").Should().Contain(n => n.Contains("not over the limit") && n.Contains("cancels it"));
     }
 
     [Fact]
@@ -176,6 +266,7 @@ public class ReportCardTests(SchoolHost host)
         await year.GradeAsync(learner, Reading, 85, 85, 85);
         // Two of six class days are a third, and the limit is a fifth.
         await year.AttendAsync(learner, absent: 2);
+        await year.LockAsync();
         async Task<string?> RemarkAsync() => (await year.DraftAsync(learner, 3)).GetProperty("card").GetProperty("remark").GetString();
         (await RemarkAsync()).Should().Be("For the school head to decide");
 
@@ -197,6 +288,7 @@ public class ReportCardTests(SchoolHost host)
         var learner = await year.EnrolAsync();
         await year.GradeAsync(learner, Reading, 85, 85, 85);
         await year.GradeAsync(learner, Numbers, 70, 72);
+        await year.LockAsync(2);
         async Task<HttpResponseMessage> MarkAsync(string area) => await CreateAsync(school.Registrar, SchoolTypes.RemedialMark, new
         {
             Enrolment = learner, Subject = (await school.StoredAsync(year.Classes[area]))!.Data["Subject"], Mark = 80, CompletedOn = "2028-05-30",
@@ -206,6 +298,9 @@ public class ReportCardTests(SchoolHost host)
         {
             Class = year.Classes[Numbers], Term = year.Terms[2], Enrolment = learner, School = "Sample Other School", Grade = 74, Evidence = "Sample report card",
         });
+        (await ShouldBeAsync(await MarkAsync(Numbers), HttpStatusCode.BadRequest)).Should().Contain("not locked yet");
+        await ShouldBeAsync(await year.LockAsync(year.Classes[Numbers], year.Terms[2]), HttpStatusCode.OK);
+        await ShouldBeAsync(await year.LockAsync(year.Classes[Reading], year.Terms[2]), HttpStatusCode.OK);
         (await year.DraftAsync(learner, 3)).GetProperty("card").GetProperty("remark").GetString().Should().Be("For the Summer Remedial Class: Sample Numbers");
         (await ShouldBeAsync(await MarkAsync(Reading), HttpStatusCode.BadRequest)).Should().Contain("passed Sample Reading");
 
@@ -229,6 +324,11 @@ public class ReportCardTests(SchoolHost host)
         }
 
         await school.AddAsync(school.Teacher, SchoolTypes.YearEndRating, new { Class = year.Classes[Reading], Enrolment = learner, Code = "A" });
+        await year.LockAsync(2);
+        var open = RowOf((await year.DraftAsync(learner, 3)).GetProperty("card"), Reading);
+        Texts(open, "terms").Should().Equal("B", "D", "");
+        open.GetProperty("final").GetString().Should().BeEmpty("the last term is open");
+        await ShouldBeAsync(await year.LockAsync(year.Classes[Reading], year.Terms[2]), HttpStatusCode.OK);
         var draft = await year.DraftAsync(learner, 3);
         var row = RowOf(draft.GetProperty("card"), Reading);
         Texts(row, "terms").Should().Equal("B", "D", "A");

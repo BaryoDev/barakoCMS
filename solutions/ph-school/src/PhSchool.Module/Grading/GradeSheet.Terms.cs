@@ -1,3 +1,4 @@
+using PhSchool.Module.Features;
 using PhSchool.Rules.Grading;
 using PhSchool.Rules.Model;
 
@@ -23,11 +24,33 @@ internal sealed partial class GradeSheet
     /// </summary>
     public TermOutcome TermOf(SheetClass taught, Guid enrolment, SheetTerm term)
     {
+        var today = Today(taught, enrolment, term);
+        return KeptHere(taught, enrolment, term) is { } kept
+            ? kept.Outcome.Kept(today)
+            : today with { IsLocked = StateOf(today.From?.ClassId ?? taught.Id, term.Id).Locked };
+    }
+
+    /// <summary>
+    /// What was kept for a learner of this section, also in a learning area that only an earlier section taught. For
+    /// one who was away at the lock and came back, what they did in between is not in it.
+    /// </summary>
+    private KeptGrade? KeptHere(SheetClass taught, Guid enrolment, SheetTerm term) =>
+        Classes.Any(c => c.Id == taught.Id) ? KeptBy(taught, enrolment, term) is { } own && !(own.WasAway && EarlierIn(taught, enrolment, term).Count > 0) ? own : null
+        : IsClosed(term)
+            ? Classes.Select(c => Locked.GetValueOrDefault((c.Id, term.Id))).Where(l => l?.Elsewhere is not null).MaxBy(l => l!.At, StringComparer.Ordinal)
+                ?.Elsewhere!.FirstOrDefault(k => k.Class == taught.Id && k.Enrolment == enrolment)
+        : null;
+
+    private KeptGrade? KeptBy(SheetClass taught, Guid enrolment, SheetTerm term) => Locked.GetValueOrDefault((taught.Id, term.Id))?.Of(enrolment);
+
+    /// <summary>What the records give now. A grade another class locked is taken as it was locked there.</summary>
+    private TermOutcome Today(SheetClass taught, Guid enrolment, SheetTerm term)
+    {
         var before = EarlierIn(taught, enrolment, term);
         var isTaughtHere = Classes.Any(c => c.Id == taught.Id);
         if (!Policy.IsGiven || (before.Count == 0 && isTaughtHere))
         {
-            return OfClass(taught, enrolment, term);
+            return Alone(taught, enrolment, term);
         }
 
         if (before.Count == 0)
@@ -53,10 +76,23 @@ internal sealed partial class GradeSheet
         [.. Earlier[enrolment].Where(e => e.Class.TeachesSameAs(taught) && HasRecords(e, term))];
 
     /// <summary>What an earlier class by itself gives, whether it counts or not.</summary>
-    public TermOutcome OfEarlier(EarlierRecord record, SheetTerm term) => WorkOut(record.Class, term, [new Part(record.Class, record.Enrolment, Until: record.GoneOn)]);
+    public TermOutcome OfEarlier(EarlierRecord record, SheetTerm term)
+    {
+        var today = WorkOut(record.Class, term, [new Part(record.Class, record.Enrolment, Until: record.GoneOn)]);
+        return KeptBy(record.Class, record.Enrolment, term) is { } kept ? Beside(kept.Outcome, today) : today;
+    }
 
     /// <summary>What this class by itself gives.</summary>
-    public TermOutcome OfClass(SheetClass taught, Guid enrolment, SheetTerm term) =>
+    public TermOutcome OfClass(SheetClass taught, Guid enrolment, SheetTerm term)
+    {
+        var today = Alone(taught, enrolment, term);
+        return KeptBy(taught, enrolment, term) is { } kept ? Beside(kept.Outcome, today) : today;
+    }
+
+    /// <summary>One class alone cannot say what a grade that came from another one, or that the head decided on, would be today.</summary>
+    private static TermOutcome Beside(TermOutcome kept, TermOutcome today) => kept.Kept(kept.From is null && kept.Decision is null ? today : null);
+
+    private TermOutcome Alone(SheetClass taught, Guid enrolment, SheetTerm term) =>
         WorkOut(taught, term, [new Part(taught, enrolment, Until: GoneOn.TryGetValue(enrolment, out var gone) ? gone : null)]);
 
     /// <summary>The assessments of an earlier class that were the learner's, with what is recorded for each.</summary>
@@ -81,6 +117,11 @@ internal sealed partial class GradeSheet
     /// </summary>
     public string? YearEndRatingOf(SheetClass taught, Guid enrolment)
     {
+        if (KeptHere(taught, enrolment, Terms[^1]) is { } kept)
+        {
+            return kept.YearEndRating;
+        }
+
         if (Classes.Any(c => c.Id == taught.Id) && YearEndRatings.GetValueOrDefault((taught.Id, enrolment)) is { } own)
         {
             return own;
@@ -89,7 +130,8 @@ internal sealed partial class GradeSheet
         List<string> before =
         [
             .. Earlier[enrolment].Where(e => e.Class.TeachesSameAs(taught) && StateOf(e.Class.Id, Terms[^1].Id).Locked)
-                .Select(e => YearEndRatings.GetValueOrDefault((e.Class.Id, e.Enrolment))).OfType<string>(),
+                .Select(e => KeptBy(e.Class, e.Enrolment, Terms[^1]) is { } locked ? locked.YearEndRating : YearEndRatings.GetValueOrDefault((e.Class.Id, e.Enrolment)))
+                .OfType<string>(),
         ];
         return before is [var only] ? only : null;
     }
@@ -101,20 +143,26 @@ internal sealed partial class GradeSheet
     {
         var terms = Terms.Where(t => EarlierIn(taught, enrolment, t).Count > 0).ToList();
         return !Classes.Any(c => c.Id == taught.Id) && terms.Count > 0
-            && terms.All(t => Decisions.GetValueOrDefault((taught.Id, t.Id, enrolment)) is { Choice: MovedTermChoice.NotCounted });
+            && terms.TrueForAll(t => TermOf(taught, enrolment, t).Decision is { Choice: MovedTermChoice.NotCounted });
     }
 
     private bool HasRecords(EarlierRecord e, SheetTerm term) =>
         Outside.ContainsKey((e.Class.Id, term.Id, e.Enrolment)) || Ratings.ContainsKey((e.Class.Id, term.Id, e.Enrolment))
-        || Items[(e.Class.Id, term.Id)].Any(i => IsAnswered(i, e.Enrolment));
+        || Items[(e.Class.Id, term.Id)].Any(i => IsAnswered(i, e.Enrolment)) || HasOwnGrade(KeptBy(e.Class, e.Enrolment, term));
+
+    /// <summary>A grade that another class locked and that only came along is not one more grade.</summary>
+    private static bool HasOwnGrade(KeptGrade? kept) => kept is { WasAway: false, Outcome: { HasMark: true } outcome } && (outcome.From is null || outcome.Decision is not null);
 
     private bool IsAnswered(SheetItem item, Guid enrolment) => Scores.ContainsKey((item.Id, enrolment)) || Excuses.ContainsKey((item.Id, enrolment));
 
-    /// <summary>The one locked grade among the earlier classes, or null when there is none or more than one.</summary>
+    /// <summary>
+    /// The one locked grade among the earlier classes, or null when there is none or more than one. Of several, the one
+    /// the head had decided on already took the others into account.
+    /// </summary>
     private TermOutcome? Brought(IReadOnlyList<EarlierRecord> before, SheetTerm term)
     {
-        var locked = before.Where(e => StateOf(e.Class.Id, term.Id).Locked).Select(e => OfEarlier(e, term) with { From = e }).Where(o => o.HasMark).ToList();
-        return locked is [var only] ? only : null;
+        var locked = before.Where(e => StateOf(e.Class.Id, term.Id).Locked).Select(e => OfEarlier(e, term) with { From = EarlierClass.From(e) }).Where(o => o.HasMark).ToList();
+        return locked is [var only] ? only : locked.Where(o => o.Decision is not null).ToList() is [var decided] ? decided : null;
     }
 
     private TermOutcome Undecided(IReadOnlyList<EarlierRecord> before, SheetTerm term) => None(
@@ -133,9 +181,9 @@ internal sealed partial class GradeSheet
         switch (decision.Choice)
         {
             case MovedTermChoice.ThisSection:
-                return OfClass(taught, enrolment, term);
+                return Alone(taught, enrolment, term);
             case MovedTermChoice.EarlierSection when before.FirstOrDefault(e => e.Class.Id == decision.FromClass) is { } chosen:
-                return OfEarlier(chosen, term) with { From = chosen };
+                return OfEarlier(chosen, term) with { From = EarlierClass.From(chosen) };
             case MovedTermChoice.BothSections:
                 var came = before.Max(e => e.GoneOn);
                 return WorkOut(taught, term, [new Part(taught, enrolment, came), .. before.Select(e => new Part(e.Class, e.Enrolment, Until: e.GoneOn))]);
@@ -180,7 +228,7 @@ internal sealed partial class GradeSheet
         }
 
         var result = TermGrading.FromScores(Policy.Value, group, ScoresOf(asked));
-        return new TermOutcome(TermMark.From(term.Number, result), result.State, result.Reasons, result);
+        return new TermOutcome(TermMark.From(term.Number, result), result.State, result.Reasons, GradeWork.From(result));
     }
 
     private TermOutcome OutsideOf(SheetTerm term, IReadOnlyList<Part> parts)
