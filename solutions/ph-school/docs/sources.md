@@ -1,7 +1,7 @@
 # Where each rule comes from
 
 One table per instrument. "Read" says what was actually opened. A rule read in anything but the order
-or the law itself is `SecondarySource` in code.
+or the law itself is `SecondarySource` in code. The grading rules have their own table in [grading.md](grading.md).
 
 ## Republic Act No. 12327, Basic Education Voucher Assistance Act
 

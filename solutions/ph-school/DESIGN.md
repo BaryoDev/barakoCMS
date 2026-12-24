@@ -12,7 +12,8 @@ own repository without a change.
 | `src/PhSchool.Rules` | Every rule: money, enrolment, grading, forms, voucher checks. Pure C#, no I/O, no clock, no database. | the .NET base library only |
 | `src/PhSchool.Module` | The barakoCMS module: content types, roles, hooks, endpoints. It loads entries, calls the rules and returns the answer. It decides nothing itself. | Rules, BarakoCMS.Abstractions, barakoCMS |
 | `src/PhSchool.Demo` | The same Rules assembly compiled to WebAssembly, behind a page anyone can try. No server, made-up learners only. | Rules |
-| `tests/PhSchool.Rules.Tests` | Unit and property tests. No Docker. | Rules |
+| `tools/PhSchool.GradeRunner` | Runs the grading rules on a file of cases, so an outsider can check them. | Rules |
+| `tests/PhSchool.Rules.Tests` | Unit and property tests. No Docker. | Rules, GradeRunner |
 | `tests/PhSchool.Module.Tests` | Tests on a real barakoCMS host over PostgreSQL. Needs Docker. | Module, BarakoCMS.Testing |
 
 A school is one tenant (D25). Nothing reads across tenants.

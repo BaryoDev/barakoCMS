@@ -133,6 +133,20 @@ public class GradingPolicyTableTests
             .State.Should().Be(AnswerState.Refused);
 
     [Fact]
+    public void An_open_question_starts_with_the_recommended_answer()
+    {
+        NumericalGrading rules = Policy().Numerical!;
+
+        rules.CompositeOrder.Value.Should().Be(CompositeOrder.TermsFirst);
+        rules.IntermediateRounding.Value.Should().Be(IntermediateRounding.None);
+        rules.HalfRounding.Value.Should().Be(HalfRounding.Up);
+        rules.FloorPlace.Value.Should().Be(FloorPlace.TermGrade);
+        rules.Promotion.RemedialGradeIsRounded.Value.Should().BeTrue();
+        rules.Promotion.RemedialGradeEntersGeneralAverage.Value.Should().BeFalse();
+        rules.CompositeAreas.Value.Single(area => area.Name == "MAPEH").Parts.Should().Equal("Music and Arts", "PE and Health");
+    }
+
+    [Fact]
     public void The_schools_answer_to_an_open_question_leaves_it_open()
     {
         Setting<HalfRounding> half = Policy(choices: new(HalfRounding: HalfRounding.Down)).Numerical!.HalfRounding;
