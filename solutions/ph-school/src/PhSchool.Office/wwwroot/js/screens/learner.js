@@ -32,6 +32,7 @@ export async function learnerPage(office, id) {
   return [
     h('p', null, back(office)),
     top(h('span.name', { id: 'learner-name' }, name), null, h('div.actions', null,
+      me.can('read_all_grades') && steps?.current?.Section && button('Report card', () => office.go('cards', { section: steps.current.Section, enrolment: steps.current.id })),
       me.can('read_statement_of_account') && button('Open the account', () => office.go('payments', { learner: id })))),
     h('div.two.even', null,
       h('div.stacked', null, steps, papers, outside),

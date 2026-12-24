@@ -1,31 +1,7 @@
+const { hands } = require('./hands.cjs');
+
 // Two small sections of their own with one subject, so terms can be locked and learners moved in every run.
 const KINDS = [['written-work', 20], ['performance-task', 50], ['summative-test-1', 30], ['summative-test-2', 30], ['term-examination', 50]];
-
-// Who does the set-up of a part, and a way to add an entry that must work.
-async function hands(t) {
-  const api = await t.signInToApi('sample-one', 'registrar');
-  const teacher = await t.signInToApi('sample-one', 'teacher');
-  const cashier = await t.signInToApi('sample-one', 'cashier');
-  const made = async (as, contentType, data) => {
-    const answer = await as.ask('POST', '/api/contents', { contentType, data });
-    t.is(`made ${contentType}`, answer.status, 200);
-    return answer.body.id;
-  };
-  const year = (await api.get('/api/contents?contentType=school-year&filter[StartYear][eq]=2027')).items[0].id;
-  const Teacher = (await teacher.get('/api/me')).userId;
-  const enrol = async (section, level, names) => {
-    const learners = [];
-    for (const LastName of names) {
-      const learner = await made(api, 'learner', { LastName, FirstName: 'Subok', Sex: 'male', BirthDate: '2015-03-04' });
-      learners.push(await made(api, 'enrolment', { Learner: learner, SchoolYear: year, GradeLevel: level, Origin: 'new', Section: section }));
-    }
-    t.is('charged', (await cashier.ask('POST', '/api/schools/assessments', { schoolYear: 2027, gradeLevel: level, on: '2027-06-10' })).status, 200);
-    for (const id of learners) t.is('enrolled', (await api.ask('POST', `/api/schools/enrolments/${id}/steps`, { to: 'Enrolled', on: '2027-06-14', sectionId: section })).status, 200);
-    return learners;
-  };
-  const terms = (await api.get(`/api/contents?contentType=school-term&filter[SchoolYear][eq]=${year}`)).items.sort((a, b) => a.data.Number - b.data.Number).map(x => x.id);
-  return { api, teacher, made, year, terms, Teacher, enrol };
-}
 
 async function twoClasses(world, t) {
   const { api, teacher, made, year, terms, Teacher, enrol } = await hands(t);
@@ -359,7 +335,8 @@ async function ratings(world, t) {
   t.is('ratings stand in the place of scores', await page.locator('[data-part]').evaluateAll(all => all.map(b => b.dataset.part)), ['ratings', 'grades', 'people']);
   await t.press(page, '[data-term="1"]');
   const line = i => page.locator(`[data-enrolment="${learners[i]}"]`);
-  const fill = async (i, code, words) => { const box = line(i).locator('[data-rating=code]'); if (await box.evaluate(b => b.tagName) === 'SELECT') await box.selectOption(code); else await box.fill(code); if (words !== undefined) await line(i).locator('textarea').fill(words); };
+  const fill = async (i, code, words) => { await line(i).locator('[data-rating=code]').selectOption(code); if (words !== undefined) await line(i).locator('textarea').fill(words); };
+  t.is('the ratings to choose are those of the server', await line(0).locator('[data-rating=code] option').allInnerTexts(), ['None yet', ...(await teacher.get(`/api/schools/classes/${cls}/grades?termId=${terms[0]}`)).ratings.map(r => `${r.code}, ${r.words}`)]);
   await fill(0, codes[0], 'Sample: reads short words aloud');
   await fill(1, codes[1]);
   t.is('no rating for the year in the first term', await page.locator('[data-rating=end]').count(), 0);
@@ -382,17 +359,25 @@ async function ratings(world, t) {
   await t.saved(page);
   t.is('a second press replaces it', (await has('learning-rating'))[0][1], codes.at(-1));
 
+  await fill(0, '');
+  await t.press(page, '#save-ratings');
+  await page.waitForSelector('#outcome .panel');
+  await o.shot('take-back-a-rating');
+  t.is('nothing is taken back by asking', (await has('learning-rating'))[0][1], codes.at(-1));
+  await o.field('reason', 'Sample: meant for the next learner');
+  await t.press(page, '#outcome button[type=submit]');
+  await t.saved(page);
+  const first = async () => (await teacher.get(`/api/contents/${other.id}`)).data;
+  t.is('the rating is taken back and stays on record', [(await first()).Code, (await first()).Cleared, (await first()).ClearReason], [codes.at(-1), true, 'Sample: meant for the next learner']);
+  t.is('the boxes are empty', [await line(0).locator('[data-rating=code]').inputValue(), await line(0).locator('textarea').inputValue()], ['', '']);
+  await fill(0, codes.at(-1));
+  await t.press(page, '#save-ratings');
+  await t.saved(page);
+  t.is('and it can be given again', [(await first()).Code, (await first()).Cleared ?? false], [codes.at(-1), false]);
+
   await t.press(page, '[data-term="3"]');
-  await line(0).locator('[data-rating=code]').fill?.('zz').catch(() => {});
-  if (await line(0).locator('[data-rating=code]').inputValue() === 'zz') {
-    await t.press(page, '#save-ratings');
-    o.refusals += 2;
-    t.ok('a code that is not one is refused, with the ones that are', (await t.text(page, '#outcome')).includes(codes.join(', ')));
-    await o.shot('rating-refused');
-    await line(0).locator('[data-rating=code]').fill('');
-  }
   const end = line(0).locator('[data-rating=end]');
-  if (await end.evaluate(b => b.tagName) === 'SELECT') await end.selectOption(codes[0]); else await end.fill(codes[0]);
+  await end.selectOption(codes[0]);
   await t.press(page, '#save-ratings');
   await t.saved(page);
   t.is('the rating for the whole year', await has('year-end-rating'), [[0, codes[0], '']]);

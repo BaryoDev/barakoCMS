@@ -2,6 +2,7 @@ import { call, get, json } from '../api.js';
 import { done, fill, h, linkButton, message, table, top } from '../dom.js';
 import { byTyping, keepFor, kept } from '../records.js';
 import { byName, count, monthName, sectionName, today, yearName } from '../words.js';
+import { PRIVATE_FILE, saveFile } from '../files.js';
 import { form as entryForm } from '../form.js';
 import { lisPart } from './lis.js';
 import { partButtons } from './parts.js';
@@ -72,15 +73,8 @@ async function one(office, id) {
 
   async function download(values) {
     const response = await send('fill', values);
-    const bytes = await response.blob();
-    const url = URL.createObjectURL(bytes);
-    const kind = bytes.type.includes('zip') ? 'zip' : 'xlsx';
-    // Without the learner's name, since the file name stays in the list of downloads.
-    const link = h('a', { href: url, download: `${f.form}-${yearName(office.year.StartYear)}.${kind}` });
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    const kind = response.headers.get('Content-Type')?.includes('zip') ? 'zip' : 'xlsx';
+    await saveFile(response, `${f.form}-${yearName(office.year.StartYear)}.${kind}`);
   }
 
   function outcome(answer, onfill) {
@@ -89,7 +83,7 @@ async function one(office, id) {
       go.disabled = true;
       try {
         await onfill();
-        fill(told, done(`${f.form} is in your downloads. Look at it before you sign it. It holds private records, so keep it only where your school keeps such files.`));
+        fill(told, done(`${f.form} is in your downloads. Look at it before you sign it. ${PRIVATE_FILE}`));
       } catch (problem) {
         if (!problem.reasons) throw problem;
         fill(told, message('The form was not filled', problem.reasons.map(r => r.text)));

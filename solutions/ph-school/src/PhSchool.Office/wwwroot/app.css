@@ -213,7 +213,7 @@ textarea[aria-invalid=true],select[aria-invalid=true]{border-color:var(--red);ba
 #cover{position:fixed;inset:0;background:var(--paper);overflow:auto;z-index:10}
 #cover .wide{padding-block:48px}
 @media(max-width:600px){.facts{grid-template-columns:minmax(0,1fr);gap:0}.facts dd{margin-bottom:10px}.panel{padding:14px}#tools{width:100%}#tools select{flex:1}}
-@media print{#folder,#last,.actions,.sub,button{display:none!important}}
+@media print{#folder,#last,#clearance,.actions,.sub,button{display:none!important}}
 td>.link{white-space:nowrap}
 .optional{font-weight:400;color:var(--soft)}
 @media(min-width:900px){#roll li{grid-template-columns:minmax(0,1fr) auto}#roll{max-width:900px}}
@@ -248,3 +248,6 @@ td>.link{white-space:nowrap}
 .pair{display:inline-flex;flex-wrap:wrap;gap:4px 18px}
 .finding .what{margin:10px 0 0;padding:0;list-style:none}
 .finding .what li+li{margin-top:12px;padding-top:12px;border-top:1px solid var(--rule)}
+.card-shown{border:1.5px solid var(--rule);border-radius:8px;padding:16px;background:var(--paper)}
+.card-shown .sheet .part{padding-inline-start:20px;font-weight:400}
+@media(max-width:600px){.card-shown{padding:12px}.card-shown .sheet .name{width:29vw;min-width:29vw;max-width:29vw}.card-shown .sheet th,.card-shown .sheet td{padding-inline:3px}}
