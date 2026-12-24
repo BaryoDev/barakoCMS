@@ -81,6 +81,10 @@ public class ReportCardTests(SchoolHost host)
         stored["Card"].ToString().Should().StartWith("{").And.NotContain("forged");
         stored["At"].ToString().Should().NotStartWith("2020");
 
+        // Core drops a hidden field a registrar sends. An administrator may send one, and the server still writes its own.
+        var byAdmin = await school.AddAsync(school.Admin, SchoolTypes.ReportCardIssue, new { Enrolment = learner, ThroughTerm = 1, Card = "Sample forged card" });
+        (await school.StoredAsync(byAdmin))!.Data["Card"].ToString().Should().StartWith("{").And.NotContain("forged");
+
         await ShouldBeAsync(await school.UpdateAsync(school.Registrar, id, ("Comment", "Sample")), HttpStatusCode.Forbidden);
         (await school.UpdateAsync(school.Admin, id, ("Comment", "Sample"))).IsSuccessStatusCode.Should().BeFalse();
         (await school.Admin.DeleteAsync($"/api/contents/{id}/erase", Ct)).IsSuccessStatusCode.Should().BeFalse();

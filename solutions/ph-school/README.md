@@ -16,8 +16,9 @@ The second needs Docker running.
 ## Run it on one computer
 
 This starts the whole system on one computer with two made-up schools in it, so you can try it. It is
-not ready for real learners: grading is not built, and DepEd has not seen it.
-Please do not type in a real child's details.
+not ready for real learners. Classes, scores, term grades, report cards and awards work, but SF5 and SF10 have no
+grades yet, some grading rules are our reading of the DepEd order and are marked as such in every answer, and
+DepEd has not seen it. Please do not type in a real child's details.
 
 You need Docker Desktop (Windows or Mac) or Docker with the compose plugin (Linux), about 5 GB of
 free disk space, and the internet for the first start. In a terminal, go to this folder's `run` folder.
@@ -84,7 +85,7 @@ curl -H "X-Tenant: sample-one" -H "Authorization: Bearer $TOKEN" --data-binary @
 | `sf10-es`, `sf10-jhs` | `learnerId` |
 
 Send the same to `check` instead of `fill` first. It says what stays empty and why, and what does not fit.
-Grades stay empty in this version. The blank is not kept, and a file larger than 2 MB is refused. Only the exact
+Grades stay empty on SF5 and SF10 in this version. The blank is not kept, and a file larger than 2 MB is refused. Only the exact
 file DepEd issued is taken. If you open it and save it, it is another file, and the answer says where to download it again.
 
 On SF2 an empty box means present. `N` marks a class day on which the learner was not in the section. That mark is
@@ -109,6 +110,45 @@ those tests are skipped.
 As `principal`, enter one `tuition-increase` for the year and a `tuition-increase-use` for each thing its money
 was spent on. `GET /api/schools/tuition-increase?schoolYear=2027` then says what RA 12327 Sec. 4 asks for and is
 missing. It stops nothing.
+
+### Grades and report cards
+
+The server works out every grade from the scores. No request can say what a grade is. A grade that cannot be
+worked out is empty, with the reason beside it.
+
+| To do this | Who | Request |
+| --- | --- | --- |
+| Save scores | teacher of the class | `PUT /api/schools/classes/{id}/scores` |
+| See the grades of a class, with the steps | teacher, adviser, registrar, principal, auditor | `GET /api/schools/classes/{id}/grades?termId=` |
+| See every learning area of a section | the same | `GET /api/schools/sections/{id}/grades?termId=` |
+| Lock a term of a class | teacher of the class | `POST /api/schools/classes/{id}/terms/{termId}/lock` |
+| Open it again, with a reason | principal | `POST /api/schools/classes/{id}/terms/{termId}/reopening` |
+| Take back a score or a rating | teacher of the class | `POST /api/schools/scores/{id}/clear`, also `ratings` and `year-end-ratings` |
+| Look at a card before it goes out | adviser, registrar, principal, auditor | `GET /api/schools/enrolments/{id}/report-card?throughTerm=1` |
+| Issue a card | registrar | `POST /api/schools/enrolments/{id}/report-cards` |
+| See the cards issued, and what differs now | registrar, principal, auditor | `GET /api/schools/enrolments/{id}/report-cards` |
+| See the awards, and who is not decided | registrar, principal | `GET /api/schools/awards?schoolYear=2027&gradeLevel=7` |
+
+An issued card is kept as it was given out. A correction later does not change it. It shows as a difference, and
+the next card gets the next version. An unpaid account never stops a card. The answer says what the law lets the
+school withhold.
+
+What we assumed, until the school or DepEd says otherwise:
+
+- Attendance of a term closes when every class of the section has locked that term.
+- A term that was locked with a grade counts wherever the learner is now. For a term that was not locked before the
+  learner moved, the school head says in a `moved-term-decision` whose scores count, and until then there is no grade.
+- The attendance on a card is empty until every class day of the term has a mark. A learner who came or left within a
+  term has fewer marks than class days, so that line stays empty and the answer says so.
+- A card can be issued before the terms on it are locked. The answer warns about it.
+- A learner with one or two failed learning areas goes to the Summer Remedial Class. The registrar enters its mark in
+  a `remedial-mark`.
+- The school head enters `head-decision` for absences, for retention from Kindergarten to Grade 2, and where the
+  grades leave the promotion open. `award-clearance` says whether a learner has a derogatory record. Without one
+  the award is not decided.
+
+A completed enrolment that was a mistake is taken back with
+`POST /api/schools/enrolments/{id}/undo-completion` and a reason.
 
 ### Settings of a school year
 

@@ -21,12 +21,13 @@ internal sealed class RequestValidator : Validator<Request>
     public RequestValidator() => RuleFor(r => r.SchoolYear).InclusiveBetween(1900, 2200);
 }
 
-/// <summary>The findings, worst first. Info lines say what could not be checked, so an empty list of errors is not read as a clean school.</summary>
-internal sealed record Response(string SchoolYear, DateOnly AsOf, int Errors, int Warnings, int Notes, IReadOnlyList<Finding> Findings)
+/// <summary>The findings, worst first. No error means something only beside <c>Checked</c>, which says how much there was to check.</summary>
+internal sealed record Response(string SchoolYear, DateOnly AsOf, WhatWasChecked Checked, int Errors, int Warnings, int Notes, IReadOnlyList<Finding> Findings)
 {
-    public static Response From(VoucherRecords records, IReadOnlyList<VoucherFinding> findings, RecordLabels labels) => new(
+    public static Response From(VoucherRecords records, WhatWasChecked read, IReadOnlyList<VoucherFinding> findings, RecordLabels labels) => new(
         records.SchoolYear.ToString(),
         records.AsOf!.Value,
+        read,
         findings.Count(f => f.Severity == FindingSeverity.Error),
         findings.Count(f => f.Severity == FindingSeverity.Warning),
         findings.Count(f => f.Severity == FindingSeverity.Info),

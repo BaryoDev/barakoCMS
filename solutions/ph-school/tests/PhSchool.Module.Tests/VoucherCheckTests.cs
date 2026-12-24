@@ -25,6 +25,8 @@ public class VoucherCheckTests(SchoolHost host)
         report.GetProperty("errors").GetInt32().Should().Be(0);
         report.GetProperty("warnings").GetInt32().Should().Be(0);
 
+        Checked(report).Should().Be((2, 1, 2, 2));
+
         // Clean because it was checked, not because there was nothing to check.
         var said = Findings(report).Select(f => f.GetProperty("problem").GetString()!).ToList();
         said.Should().NotBeEmpty();
@@ -35,6 +37,49 @@ public class VoucherCheckTests(SchoolHost host)
         var earlier = Findings(await ReadAsync(voucher.School.Auditor, "/api/schools/vouchers/check?schoolYear=2027&asOf=2027-07-01"));
         earlier.Should().Contain(f => Code(f) == "VCH-INFO-AWAITING-PAYMENT" && f.GetProperty("evidence").GetString()!.Contains("which is after the day of this check, "));
         earlier.Should().NotContain(f => f.GetProperty("evidence").GetString()!.Contains("day(s) ago"));
+    }
+
+    [Fact]
+    public async Task A_school_with_nothing_in_it_is_warned_and_not_called_clean()
+    {
+        var school = await TestSchool.OpenAsync(host);
+
+        var report = await CheckAsync(school.Auditor);
+
+        Checked(report).Should().Be((0, 0, 0, 0));
+        report.GetProperty("errors").GetInt32().Should().Be(0);
+        report.GetProperty("warnings").GetInt32().Should().Be(1);
+        Code(Mistakes(report).Should().ContainSingle().Subject).Should().Be("VCH-NOTHING-BILLED");
+    }
+
+    [Fact]
+    public async Task A_school_that_entered_grants_and_no_bill_line_is_warned_with_what_there_is()
+    {
+        var school = await TestSchool.OpenAsync(host);
+        await AddGrantAsync(school, "sample-first", "SAMPLE-CERT-1");
+        var bill = await school.AddAsync(school.Registrar, SchoolTypes.BillingStatement, new { SchoolYear = school.Year, Program = "sample-first", Number = "SAMPLE-1" });
+
+        var empty = await CheckAsync(school.Auditor);
+        Checked(empty).Should().Be((1, 1, 0, 1));
+        var warning = Mistakes(empty).Should().ContainSingle().Subject;
+        Code(warning).Should().Be("VCH-NOTHING-BILLED");
+        warning.GetProperty("evidence").GetString().Should().Be("The year has 1 enrolment(s), 1 grant(s), 1 bill(s) and no billing line.");
+        Records(warning).Should().Equal(("Programme", "sample-first"));
+
+        // A line under the first programme leaves the second as the one with grants and no bill.
+        await AddGrantAsync(school, "sample-second", "SAMPLE-CERT-2");
+        var billed = await school.AddLearnerAsync("Nasingil", "999900008888");
+        await school.AddAsync(school.Registrar, SchoolTypes.BillingLine, new
+        {
+            Statement = bill, Learner = billed, Lrn = "999900008888", CertificateNumber = "SAMPLE-CERT-3", GradeLevel = 7, Amount = 9000, Status = "sent",
+        });
+        var half = await CheckAsync(school.Auditor);
+        Checked(half).Should().Be((2, 1, 1, 2));
+        var second = Mistakes(half).Where(f => Code(f) == "VCH-PROGRAMME-NOT-BILLED").Should().ContainSingle().Subject;
+        Severity(second).Should().Be("Warning");
+        Records(second).Should().Equal(("Programme", "sample-second"));
+        second.GetProperty("evidence").GetString().Should().Be("There are 1 active grant(s).");
+        Mistakes(half).Should().NotContain(f => Code(f) == "VCH-NOTHING-BILLED");
     }
 
     [Fact]
@@ -328,6 +373,18 @@ public class VoucherCheckTests(SchoolHost host)
         var credit = (await StatementOfAsync(school, voucher.Holders[holder].Learner)).GetProperty("lines").EnumerateArray()
             .Single(l => l.GetProperty("kind").GetString() == "SubsidyCredit").GetProperty("entryId").GetGuid();
         return (credit, await school.AddAsync(school.Cashier, SchoolTypes.LedgerEntry, Entry(voucher.Holders[holder].Enrolment, "void", Grant, credit, "Sample reason")));
+    }
+
+    private static async Task AddGrantAsync(TestSchool school, string programme, string certificate) =>
+        await school.AddAsync(school.Registrar, SchoolTypes.SubsidyGrant, new
+        {
+            Enrolment = await school.ApplyAsync(await school.AddLearnerAsync($"Halimbawa {programme}")), Program = programme, CertificateNumber = certificate, Amount = 9000, Status = "active",
+        });
+
+    private static (int Grants, int Billings, int Lines, int Enrolments) Checked(JsonElement report)
+    {
+        var read = report.GetProperty("checked");
+        return (read.GetProperty("grants").GetInt32(), read.GetProperty("billings").GetInt32(), read.GetProperty("billingLines").GetInt32(), read.GetProperty("enrolments").GetInt32());
     }
 
     private static IReadOnlyList<JsonElement> Mistakes(JsonElement report) => [.. Findings(report).Where(f => Severity(f) != "Info")];
