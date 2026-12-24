@@ -91,7 +91,8 @@ internal sealed class SlugKeySchema(StoreOptions options)
                 var enabled = await reader.GetFieldValueAsync<bool>(0, ct);
                 var forced = await reader.GetFieldValueAsync<bool>(1, ct);
                 var policy = await reader.GetFieldValueAsync<bool>(2, ct);
-                var wrong = tenantSetting is null ? policy : !(enabled && forced && policy);
+                // Row security left on with no policy refuses every write, so off means all three gone.
+                var wrong = tenantSetting is null ? policy || enabled || forced : !(enabled && forced && policy);
                 if (wrong)
                 {
                     // Create, so CreateOnly applies it too, as it does for the content table's policy.
