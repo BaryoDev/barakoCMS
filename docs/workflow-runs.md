@@ -424,7 +424,7 @@ cancel answers 409 and can be sent again for what is left.
 
 ## Waiting for an entry
 
-A `Wait` step parks the run until an entry reaches a lifecycle state, until a field of an entry changes or equals a value, until a link for a transition of an entry is confirmed, or until a deadline passes. It is how a workflow says "send the reminder, then wait two days for the approval, and escalate if it never comes" without a step that polls.
+A `Wait` step parks the run until an entry reaches a lifecycle state, until a field of an entry changes or equals a value, until a link for a transition of an entry is confirmed, until a polled outside job is finished, or until a deadline passes. It is how a workflow says "send the reminder, then wait two days for the approval, and escalate if it never comes" without writing a loop.
 
 A `Webhook` step can do the same, with the address in its body: see [A `Webhook` step](#a-webhook-step).
 
@@ -437,10 +437,11 @@ A `Webhook` step can do the same, with the address in its body: see [A `Webhook`
 | Parameter | |
 | --- | --- |
 | `Timeout` | Required. A whole number and `m`, `h` or `d`: `30m`, `48h`, `7d`. At least 1 minute and at most 30 days. A save naming more is refused with a 400, and so is one with no unit. |
-| `Until` | Required. The trigger. Core ships `EntryState`, `EntryField` and `ActionLink`. `GET /api/workflows/actions` lists the step with these parameters. |
+| `Until` | Required. The trigger. Core ships `EntryState`, `EntryField`, `ActionLink` and `Poll`. `GET /api/workflows/actions` lists the step with these parameters. |
 | `State` | Required for `EntryState`. A state the entry's content type declares. |
 | `Field`, `Equals` | `Field` is required for `EntryField`, and `Equals` is optional. See [Waiting for a field](#waiting-for-a-field). |
 | `Transition` | Required for `ActionLink`. A transition the entry's content type declares. See [Waiting for a link](#waiting-for-a-link). |
+| `Request`, `Job`, `Interval`, `Status`, `Done`, `Failed`, `Pending` | For `Poll`. See [Polling a stored request](#polling-a-stored-request). |
 | `Target`, `ContentType` | The entry to watch. Leave `Target` out to watch the entry the run is about, or name another entry by id (or by a placeholder that resolves to one) and give its `ContentType`, as a `Transition` step does. The entry has to be in the same branch. Saving a workflow that names another entry needs the read right on that `ContentType`, and a run that acts as a person is held to that person's read right. A target that is missing, of another type, in another branch or unreadable gets one answer, so the step tells its author nothing about an entry they cannot read. A workflow started only by a schedule has no entry, so it has to name a `Target`, and a save without one is refused. |
 | `OnTimeout` | Optional. A list of child actions as a `Conditional` branch holds, run when the deadline passes first. Without it the step fails when the deadline passes. |
 
@@ -545,9 +546,50 @@ Upgrade every node before a workflow with an `EntryField` wait is saved. A node 
 
 Upgrade every node before a workflow with an `ActionLink` wait is saved. A node from a release without it fails the step with "No wait trigger is registered for Until".
 
+### Polling a stored request
+
+`Until` set to `Poll` is for a service that takes a job and cannot call back. A `Request` step starts the job and lists the job id in its `capture`, and the `Wait` step sends a stored GET request about that id every `Interval` until the answer says the job is finished.
+
+```json
+{ "Type": "Wait", "Parameters": {
+    "Until": "Poll", "Request": "video-job-status", "Job": "{{actions.0.jobId}}", "Interval": "5m",
+    "Status": "$.state", "Done": "[\"done\",\"completed\"]", "Failed": "[\"error\",\"cancelled\"]",
+    "Timeout": "6h",
+    "OnTimeout": "[{\"Type\":\"Email\",\"Parameters\":{\"To\":\"admin@example.com\",\"Subject\":\"Video late\",\"Body\":\"Still not done.\"}}]" } }
+```
+
+| Parameter | |
+| --- | --- |
+| `Request` | Required. The slug of a stored [request](connectors.md), written out. Its method has to be `GET`. |
+| `Job` | Optional. What the request asks about. The request reads it as `{{poll.job}}` in its path, a header or its body. See below. |
+| `Interval` | Required. A whole number and `m`, `h` or `d`, from `1m` to `24h`, and no longer than `Timeout`. |
+| `Status` | Required. The path to the job's state in the answer, such as `$.state`. |
+| `Done` | Required. A JSON list of 1 to 10 values, each at most 64 characters, that mean the job succeeded. |
+| `Failed` | Required. The same, for values that mean the job failed. A value may not be in both. |
+| `Pending` | Optional. The same, for values that mean the job is still running. Without it any other value means that. With it, a value in none of the three lists is a bad poll. |
+
+Values are compared as text, ignoring case.
+
+`Job` is plain text, placeholders for a field of the entry (with a format if it needs one), and `{{actions.N.name}}` for an output an earlier step kept. Expressions, loops and `query.*` are refused, and other placeholders are not filled, so the step fails. A field follows the rule a Request template follows: a Public field passes, a Sensitive or Members field needs the request's connector to grant it (see [Granting fields](connectors.md#granting-fields)), and a Hidden field is never sent. It is checked when the workflow is saved, when the step begins and before every poll, so taking a grant away stops the next poll. A save that reads a granted field needs a saver who may read it. Store the request before the workflow: with no request there is no connector, and only Public fields pass. The value that comes out has to be 1 to 200 characters of letters, digits and `_ - . : = ~ +`, and not `.` or `..` alone.
+
+How each poll goes:
+
+- The state is read from a 2xx answer. The request's own success rule is not asked, so a job that reports its failure in a 200 is a failed job.
+- A `Done` value ends the step. The outputs the request declares are read from that answer only, so declare what the finished answer holds. The step also gets `status`, spelled as the workflow spells it, and `result` set to `ConditionMet`. A request may not declare an output with either name. As with any step, only what `capture` lists is kept.
+- A `Failed` value fails the step, and the message names the value as the workflow spells it. There is no separate branch for a failed job; `onFailure` decides what follows.
+- An answer that is not 2xx, is not JSON, has no value at `Status`, is too large or does not come within 10 seconds is a bad poll. Three in a row fail the step, and a 401 or 403 fails it at once.
+- `Timeout` and `OnTimeout` work as for any wait, with one last poll at the deadline.
+- Nothing in an answer is followed. The step holds no URL, header or secret of its own: the address, the credential and the allowed hosts are the request's and the connector's.
+
+A request that stops being a GET, is deleted, or has its connector disabled fails the step at the next poll. A poll that goes through leaves no row in the [delivery log](connectors.md#the-delivery-log). One that does not leaves a row with no response body.
+
+To see what a poll would send, dry run the request with `POST /api/requests/{slug}/dry-run/{entryId}?poll=true`. It builds the call as a poll does, with `sample-job` for `{{poll.job}}`, and refuses a method other than GET.
+
+A [configuration test](config-tests.md) sends nothing. Its test tenant holds no requests, so a case that reaches such a step is `notRun`, as for a `Request` step.
+
 ### Writing a trigger in a module
 
-`EntryState`, `EntryField` and `ActionLink` are `IWorkflowWaitTrigger`s. A module adds its own the way it adds an action, from `ConfigureWorkflowWaits`:
+`EntryState`, `EntryField`, `ActionLink` and `Poll` are `IWorkflowWaitTrigger`s. A module adds its own the way it adds an action, from `ConfigureWorkflowWaits`:
 
 ```csharp
 public void ConfigureWorkflowWaits(IModuleWorkflowWaits waits) =>
@@ -558,7 +600,7 @@ The kind has to start with the module's name and a dot, and a kind core owns, or
 
 ### Polling for an outside job
 
-A trigger can be polled, for a service that cannot call back. It names `WorkflowWaitTarget.PollEvery`, and the runner asks it how the thing stands every interval until it is final or the deadline comes. This is the plumbing: core's own triggers do not poll, and a module's can.
+A trigger can be polled, for a service that cannot call back. It names `WorkflowWaitTarget.PollEvery`, and the runner asks it how the thing stands every interval until it is final or the deadline comes. Core's `Poll` above is one such trigger, and a module can write its own.
 
 ```csharp
 public Task<WorkflowWaitTarget> OpenAsync(WorkflowContext context, CancellationToken ct) =>
