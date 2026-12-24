@@ -79,7 +79,7 @@ public class PlantedMistakeTests
 
             List<VoucherFinding> problems = school.Problems();
 
-            problems.Select(f => f.Code).Should().BeEquivalentTo(planted.Select(m => m.Code), "seed {0}: {1}", seed, Messages(problems));
+            problems.Select(f => f.Code).Should().BeEquivalentTo(planted.Select(m => m.Code), "seed {0}, planted {1}: {2}", seed, string.Join(", ", planted.Zip(ids).Select(p => $"{p.First.Name} ({p.Second})")), Messages(problems));
             foreach ((PlantedMistake mistake, string id) in planted.Zip(ids))
             {
                 problems.Single(f => f.Code == mistake.Code).Records.Select(r => r.Id).Should().Contain(id);
@@ -149,7 +149,7 @@ public class PlantedMistakeTests
 
         foreach (string part in new[] { finding.Problem, finding.Evidence, finding.Action })
         {
-            part.Should().EndWith(".").And.NotContain("  ").And.NotContainAny("\u2013", "\u2014");
+            part.Should().MatchRegex(part == finding.Problem && finding.Code == VoucherCodes.MaybeSameChild ? "[?]$" : "[.]$").And.NotContain("  ").And.NotContainAny("\u2013", "\u2014");
         }
     }
 
@@ -175,5 +175,5 @@ public class PlantedMistakeTests
     private static List<string> Lines(VoucherRecords records) =>
         [.. VoucherCheck.Run(records).Select(f => $"{f.Severity} {f.Code} {string.Join(',', f.Records)} {f.Message}")];
 
-    private static string Messages(IEnumerable<VoucherFinding> problems) => string.Join(" | ", problems.Select(p => p.Code + ": " + p.Message)).Replace("{", "(").Replace("}", ")");
+    internal static string Messages(IEnumerable<VoucherFinding> problems) => string.Join(" | ", problems.Select(p => p.Code + ": " + p.Message)).Replace("{", "(").Replace("}", ")");
 }

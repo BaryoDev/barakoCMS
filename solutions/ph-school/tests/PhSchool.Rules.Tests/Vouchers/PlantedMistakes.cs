@@ -7,7 +7,7 @@ namespace PhSchool.Rules.Tests.Vouchers;
 /// <param name="Plant">Changes the school and returns the id of the record the finding must name.</param>
 internal sealed record PlantedMistake(string Name, string Code, FindingSeverity Severity, Func<TestSchool, Random, string> Plant);
 
-internal static class PlantedMistakes
+internal static partial class PlantedMistakes
 {
     private const FindingSeverity Error = FindingSeverity.Error;
     private const FindingSeverity Warning = FindingSeverity.Warning;
@@ -16,7 +16,7 @@ internal static class PlantedMistakes
 
     public static IReadOnlyList<PlantedMistake> All { get; } =
     [
-        .. Standing(), .. Identity(), .. Grants(), .. Money(), .. Coverage(),
+        .. Standing(), .. Identity(), .. Grants(), .. Money(), .. MoneyReceived(), .. Records(), .. Coverage(),
     ];
 
     private static PlantedMistake[] Standing() =>
@@ -105,7 +105,7 @@ internal static class PlantedMistakes
             s.MarkSpecial(twin);
             GradeLevel grade = s.GradeOf(id);
             Learner original = s.Learner(id);
-            s.Learners.Add(original with { Id = twin, Lrn = "999977776666", LastName = original.LastName.ToUpperInvariant() + " ", MiddleName = "K." });
+            s.Learners.Add(original with { Id = twin, Lrn = "999977776666", LastName = original.LastName.ToUpperInvariant() + " ", MiddleName = original.MiddleName![..1] + "." });
             s.Enrol(twin, grade);
             s.Attend(twin, 3);
             s.AddGrant(twin, TestSchool.ProgrammeFor(grade), grade, TestSchool.AmountFor(TestSchool.ProgrammeFor(grade), grade));
@@ -147,7 +147,8 @@ internal static class PlantedMistakes
         }),
         new("billed on the wrong learner", VoucherCodes.NoGrant, Error, (s, random) =>
         {
-            string grantee = Pick(s.PlainBilled(TestSchool.Esc), random);
+            HashSet<GradeLevel> grades = [.. s.PlainWithoutGrant().Select(s.GradeOf)];
+            string grantee = Pick([.. s.PlainBilled(TestSchool.Esc).Where(x => grades.Contains(s.GradeOf(x)))], random);
             string wrong = s.PlainWithoutGrant().First(x => s.GradeOf(x) == s.GradeOf(grantee));
             s.MarkSpecial(grantee);
             s.MarkSpecial(wrong);
@@ -200,8 +201,10 @@ internal static class PlantedMistakes
         })),
         new("a second funder pays more than is left", VoucherCodes.AboveCharges, Warning, OnBilled((s, id) =>
         {
-            s.Grants.Add(new VoucherGrant("grant-city-" + id, id, "city-aid", TestSchool.Year, null, Centavos.FromPesos(30_000m), GrantStatus.Active));
-            s.Credits.Add(new SubsidyCredit("credit-city-" + id, id, "city-aid", TestSchool.Year, Centavos.FromPesos(30_000m)));
+            LearnerCharges charged = s.Charges.Single(c => c.LearnerId == id);
+            Centavos aid = charged.Tuition + charged.OtherFees - charged.Discounts - Centavos.FromPesos(100m);
+            s.Grants.Add(new VoucherGrant("grant-city-" + id, id, "city-aid", TestSchool.Year, null, aid, GrantStatus.Active));
+            s.Credits.Add(new SubsidyCredit("credit-city-" + id, id, "city-aid", TestSchool.Year, aid));
         })),
         new("billed too much", VoucherCodes.AmountDiffers, Error, On(TestSchool.Esc, (s, id) =>
             s.EditLines(id, l => l with { Amount = l.Amount + new Centavos(1) }))),
@@ -263,10 +266,14 @@ internal static class PlantedMistakes
 
     private static PlantedMistake[] Coverage() =>
     [
-        new("grantee left off the bill", VoucherCodes.NotBilled, Warning, OnBilled((s, id) => TestSchool.Remove(s.Lines, l => l.LearnerId == id))),
+        new("grantee left off the bill", VoucherCodes.NotBilled, Warning, OnBilled((s, id) =>
+        {
+            TestSchool.Remove(s.Lines, l => l.LearnerId == id);
+            s.Payments.RemoveAll(p => p.LearnerId == id);
+        })),
         new("more grantees than slots", VoucherCodes.OverSlots, Error, (s, _) =>
         {
-            TestSchool.Edit(s.Slots, x => x.GradeLevel == new GradeLevel(8), x => x with { Slots = x.Slots - 4 });
+            TestSchool.Edit(s.Slots, x => x.GradeLevel == new GradeLevel(8), x => x with { Slots = s.PlainBilled(TestSchool.Esc).Count(id => s.GradeOf(id) == new GradeLevel(8)) - 1 });
             return TestSchool.Esc;
         }),
         new("summary off by seven centavos", VoucherCodes.SummaryDiffers, Error, (s, random) => ChangeSummary(s, random, row => row with { Total = row.Total + new Centavos(7) })),
