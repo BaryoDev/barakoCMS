@@ -34,7 +34,14 @@ internal sealed class BuildHookSweepService(
     private const string PartitionsWithPendingBuildsSql =
         "select distinct tenant_id from public.mt_doc_pending_builds";
 
+    // A fired build's row is deleted, so the table holds only waiting ones. A claimed one is left to
+    // SweepTenantAsync to pass over.
+    internal const string PartitionsWithDueBuildsSql =
+        "select distinct tenant_id from public.mt_doc_pending_builds "
+        + "where public.mt_immutable_timestamptz(data ->> 'FireAt') <= @now";
+
     private readonly ILogger _logger = loggers.CreateLogger<BuildHookSweepService>();
+    private readonly NarrowingFailures _narrowing = new(loggers.CreateLogger<BuildHookSweepService>());
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -78,7 +85,11 @@ internal sealed class BuildHookSweepService(
     {
         var fired = 0;
 
-        foreach (var tenantId in await TenantPartitions.ListAsync(store, config, PartitionsWithPendingBuildsSql, ct))
+        var listed = await TenantPartitions.ListAsync(store, config, PartitionsWithPendingBuildsSql, ct);
+        var due = await TenantPartitions.NarrowToDueAsync(
+            store, config, listed, PartitionsWithDueBuildsSql, clock.GetUtcNow(), _narrowing, ct);
+
+        foreach (var tenantId in due)
         {
             await using var session = store.LightweightSession(tenantId);
             fired += await SweepTenantAsync(session, ct);
