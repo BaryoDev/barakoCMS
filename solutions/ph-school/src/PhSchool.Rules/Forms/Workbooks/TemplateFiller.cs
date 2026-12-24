@@ -1,0 +1,205 @@
+using System.Xml.Linq;
+
+namespace PhSchool.Rules.Forms.Workbooks;
+
+/// <summary>A value for one cell of a template, found by address or by the name the workbook gives it.</summary>
+public sealed record CellFill
+{
+    private CellFill(string? sheet, CellAddress? address, string? name, CellContent content) =>
+        (Sheet, Address, Name, Content) = (sheet, address, name, content);
+
+    public string? Sheet { get; }
+
+    public CellAddress? Address { get; }
+
+    public string? Name { get; }
+
+    public CellContent Content { get; }
+
+    public static CellFill At(string sheet, string address, CellContent content) => At(sheet, CellAddress.Parse(address), content);
+
+    public static CellFill At(string sheet, CellAddress address, CellContent content) => new(sheet, address, null, content);
+
+    /// <param name="name">A defined name for one cell or one merged range.</param>
+    /// <param name="content">The value. Empty clears the cell and keeps its style.</param>
+    /// <param name="sheet">Needed only when several sheets define the same name.</param>
+    public static CellFill Named(string name, CellContent content, string? sheet = null) => new(sheet, null, name, content);
+
+    /// <summary>
+    /// The bound cells of one page of a drawn form, for an official blank laid out the same way. The blank
+    /// holds one page, so a form of three pages fills three copies of it.
+    /// </summary>
+    public static IReadOnlyList<CellFill> FromPage(DrawnForm form, int page) =>
+        [.. form.BoundCells.Where(cell => cell.Page == page).Select(cell => At(cell.Sheet, cell.At, cell.Content))];
+}
+
+public enum FormulaCells
+{
+    /// <summary>Filling a cell that holds a formula is an error.</summary>
+    Refuse,
+
+    /// <summary>The formula stays and the value is not written. The result lists the cell.</summary>
+    Keep,
+
+    /// <summary>The value takes the place of the formula. The result lists the cell.</summary>
+    Replace,
+}
+
+public sealed record FillOptions
+{
+    public static FillOptions Default { get; } = new();
+
+    public FormulaCells Formulas { get; init; } = FormulaCells.Refuse;
+
+    /// <summary>
+    /// Takes the stored result out of every formula, on every sheet. Excel recalculates a filled workbook when
+    /// it opens it, but LibreOffice trusts a stored result and would show and print the totals of the empty
+    /// blank. Off by default, because it changes sheets that were not filled.
+    /// </summary>
+    public bool ClearFormulaResults { get; init; }
+
+    public WorkbookLimits Limits { get; init; } = WorkbookLimits.Default;
+}
+
+/// <param name="File">The filled workbook.</param>
+/// <param name="FormulasMet">Cells that held a formula which was kept or replaced, as <c>Sheet!B7</c>.</param>
+public sealed record FilledTemplate(byte[] File, IReadOnlyList<string> FormulasMet);
+
+/// <summary>
+/// Puts values into an existing workbook. Every part it does not have to touch comes out byte for byte,
+/// and in a sheet it touches only the cells it was given change.
+/// </summary>
+public static class TemplateFiller
+{
+    // calcPr comes after these in a workbook, so a new one goes behind the last of them that is there.
+    private static readonly string[] BeforeCalculation =
+        ["sheets", "functionGroups", "externalReferences", "definedNames"];
+
+    public static FilledTemplate Fill(byte[] template, IReadOnlyList<CellFill> fills, FillOptions? options = null)
+    {
+        options ??= FillOptions.Default;
+        WorkbookPackage package = WorkbookPackage.Open(template, options.Limits);
+        WorkbookMap map = new(package);
+        Dictionary<string, TemplateSheet> sheets = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<(string Part, CellAddress At)> filled = [];
+        List<string> met = [];
+        foreach (CellFill fill in fills)
+        {
+            (SheetEntry entry, CellRange target) = Locate(map, fill);
+            if (!sheets.TryGetValue(entry.Part, out TemplateSheet? sheet))
+            {
+                sheet = new TemplateSheet(entry.Name, package.ReadXml(entry.Part));
+                sheets.Add(entry.Part, sheet);
+            }
+
+            CellAddress at = sheet.SingleCell(target)
+                ?? throw new WorkbookException($"The name '{fill.Name}' stands for {target}, which is more than one cell.");
+            if (!filled.Add((entry.Part, at)))
+            {
+                throw new WorkbookException($"{entry.Name}!{at} is filled twice.");
+            }
+
+            if (sheet.Set(at, fill.Content, options.Formulas))
+            {
+                met.Add($"{entry.Name}!{at}");
+            }
+        }
+
+        if (options.ClearFormulaResults)
+        {
+            ClearFormulaResults(package, map, sheets);
+        }
+
+        foreach ((string part, TemplateSheet sheet) in sheets)
+        {
+            package.ReplaceXml(part, sheet.Document);
+        }
+
+        if (met.Count > 0 && options.Formulas == FormulaCells.Replace)
+        {
+            DropCalculationChain(package, map);
+        }
+
+        AskForRecalculation(package, map);
+        return new FilledTemplate(package.ToBytes(), met);
+    }
+
+    private static void ClearFormulaResults(WorkbookPackage package, WorkbookMap map, Dictionary<string, TemplateSheet> sheets)
+    {
+        foreach (SheetEntry entry in map.Sheets)
+        {
+            bool open = sheets.TryGetValue(entry.Part, out TemplateSheet? sheet);
+            sheet ??= new TemplateSheet(entry.Name, package.ReadXml(entry.Part));
+            if (sheet.ClearFormulaResults() && !open)
+            {
+                sheets.Add(entry.Part, sheet);
+            }
+        }
+    }
+
+    private static (SheetEntry Sheet, CellRange Target) Locate(WorkbookMap map, CellFill fill)
+    {
+        if (fill.Address is CellAddress address)
+        {
+            return (SheetNamed(map, fill.Sheet!), new CellRange(address, address));
+        }
+
+        List<DefinedName> names = [.. map.Names.Where(name =>
+            string.Equals(name.Name, fill.Name, StringComparison.OrdinalIgnoreCase)
+            && (fill.Sheet is null || string.Equals(name.Sheet, fill.Sheet, StringComparison.OrdinalIgnoreCase)))];
+        DefinedName? found = names.Count == 1 ? names[0] : names.SingleOrDefault(name => name.Sheet is null);
+        if (found is null)
+        {
+            throw new WorkbookException(names.Count == 0
+                ? $"The workbook has no name '{fill.Name}'."
+                : $"Several sheets define the name '{fill.Name}'. Say which sheet.");
+        }
+
+        if (!SheetReference.TryParse(found.RefersTo, out (string? Sheet, CellRange Range) target) || target.Sheet is null)
+        {
+            throw new WorkbookException($"The name '{fill.Name}' does not stand for a cell.");
+        }
+
+        return (SheetNamed(map, target.Sheet), target.Range);
+    }
+
+    private static SheetEntry SheetNamed(WorkbookMap map, string name) =>
+        map.Sheets.FirstOrDefault(sheet => string.Equals(sheet.Name, name, StringComparison.OrdinalIgnoreCase))
+        ?? throw new WorkbookException($"The workbook has no sheet '{name}'.");
+
+    /// <summary>The chain lists every formula cell. One that is out of date makes Excel report a damaged file.</summary>
+    private static void DropCalculationChain(WorkbookPackage package, WorkbookMap map)
+    {
+        if (map.CalcChainPart is not string chain)
+        {
+            return;
+        }
+
+        package.Remove(chain);
+        XDocument links = package.ReadXml(map.WorkbookRelationships);
+        WorkbookMap.Relationships(links).Where(link => WorkbookMap.IsType(link, "/calcChain")).ToList().ForEach(link => link.Remove());
+        package.ReplaceXml(map.WorkbookRelationships, links);
+
+        const string typesPart = "[Content_Types].xml";
+        XDocument types = package.ReadXml(typesPart);
+        WorkbookMap.Children(types.Root, "Override")
+            .Where(type => string.Equals((string?)type.Attribute("PartName"), "/" + chain, StringComparison.OrdinalIgnoreCase))
+            .ToList()
+            .ForEach(type => type.Remove());
+        package.ReplaceXml(typesPart, types);
+    }
+
+    private static void AskForRecalculation(WorkbookPackage package, WorkbookMap map)
+    {
+        XElement root = map.Workbook.Root!;
+        XElement? settings = WorkbookMap.Children(root, "calcPr").FirstOrDefault();
+        if (settings is null)
+        {
+            settings = new XElement(root.Name.Namespace + "calcPr");
+            root.Elements().Last(element => BeforeCalculation.Contains(element.Name.LocalName)).AddAfterSelf(settings);
+        }
+
+        settings.SetAttributeValue("fullCalcOnLoad", "1");
+        package.ReplaceXml(map.WorkbookPart, map.Workbook);
+    }
+}
