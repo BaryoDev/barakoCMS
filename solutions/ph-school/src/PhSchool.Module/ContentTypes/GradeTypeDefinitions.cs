@@ -1,5 +1,6 @@
 using barakoCMS.Models;
 using PhSchool.Module.Grading;
+using PhSchool.Module.Roles;
 using static PhSchool.Module.ContentTypes.FieldShapes;
 using static PhSchool.Module.ContentTypes.SchoolTypeDefinitions;
 
@@ -12,6 +13,7 @@ internal static class GradeTypeDefinitions
     [
         GradingPolicy(), ApprovedWeights(), ClassRecordItem(), Score(), ScoreExcuse(), LearningRating(), YearEndRating(),
         OutsideGrade(), TermLock(), TermReopening(), MovedTermDecision(),
+        HeadDecision(), RemedialMark(), AwardClearance(), ReportCardIssue(),
     ];
 
     private static ContentTypeDefinition GradingPolicy() => Type(
@@ -86,4 +88,33 @@ internal static class GradeTypeDefinitions
         [OneEach("OneReopeningPerStep", "Class", "Term", "Step")],
         Reference("Class", SchoolTypes.Class).Required(), Reference("Term", SchoolTypes.Term).Required(),
         Text("Reason", 500).Required(), Whole("Step", 1, 10000), UserId("By"), Text("At", 40));
+
+    private static ContentTypeDefinition HeadDecision() => Type(
+        SchoolTypes.HeadDecision, "Decision of the school head",
+        "What the school head decided where the rules leave it to people. About absences it says Exempted, about retention Retain, and about promotion Outcome.",
+        [OneEach("OneDecisionOnEach", "Enrolment", "About")],
+        Reference("Enrolment", SchoolTypes.Enrolment).Required(), Choice("About", Choices.DecisionSubjects.Keys).Required(),
+        YesNo("Exempted"), YesNo("Retain"), Choice("Outcome", Choices.Outcomes.Keys), Date("DecidedOn").Required(), Date("ParentsConsultedOn"),
+        Text("Reason", 1000).Required().OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal),
+        Text("Document", 500).OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal),
+        Text("Interventions", 1000).OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal), YesNo("Cancelled"));
+
+    private static ContentTypeDefinition RemedialMark() => Type(
+        SchoolTypes.RemedialMark, "Summer Remedial Class mark",
+        "What a learner got in the Summer Remedial Class for one learning area. Subject is the whole area, such as MAPEH, and not a part of it.",
+        [OneEach("OneMarkPerArea", "Enrolment", "Subject")],
+        Reference("Enrolment", SchoolTypes.Enrolment).Required(), Reference("Subject", SchoolTypes.Subject).Required(),
+        Whole("Mark", 0, 100).Required(), Date("CompletedOn").Required(), YesNo("Cancelled"));
+
+    private static ContentTypeDefinition AwardClearance() => Type(
+        SchoolTypes.AwardClearance, "Award clearance", "Whether a learner has a derogatory record this school year. Without this entry no award is decided for them.",
+        [OneEach("OneAnswerPerEnrolment", "Enrolment")],
+        Reference("Enrolment", SchoolTypes.Enrolment).Required(), YesNo("HasDerogatoryRecord").Required());
+
+    // No role reads it through the entry routes, because Card holds a whole report card. Its own endpoints do.
+    private static ContentTypeDefinition ReportCardIssue() => Type(
+        SchoolTypes.ReportCardIssue, "Issued report card", "One report card as it was given out. It never changes.",
+        [OneEach("OneIssuePerVersion", "Enrolment", "ThroughTerm", "Version")],
+        Reference("Enrolment", SchoolTypes.Enrolment).Required(), Whole("ThroughTerm", 1, 12).Required(), Text("Comment", 500).OnlyFor(SchoolRoles.Registrar),
+        Whole("Version", 1, 10000), UserId("By"), Text("At", 40), Text("Card", 200000).OnlyFor());
 }

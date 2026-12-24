@@ -75,7 +75,28 @@ internal sealed partial class GradeSheet
         return found;
     }
 
+    /// <summary>
+    /// The year-end rating of a learner. One given in the class the learner was in before counts when that class
+    /// locked the last term, and none counts when two of them did.
+    /// </summary>
+    public string? YearEndRatingOf(SheetClass taught, Guid enrolment)
+    {
+        if (Classes.Any(c => c.Id == taught.Id) && YearEndRatings.GetValueOrDefault((taught.Id, enrolment)) is { } own)
+        {
+            return own;
+        }
+
+        List<string> before =
+        [
+            .. Earlier[enrolment].Where(e => e.Class.TeachesSameAs(taught) && StateOf(e.Class.Id, Terms[^1].Id).Locked)
+                .Select(e => YearEndRatings.GetValueOrDefault((e.Class.Id, e.Enrolment))).OfType<string>(),
+        ];
+        return before is [var only] ? only : null;
+    }
+
     /// <summary>Whether the head decided that nothing the learner did in an area this section does not teach is counted.</summary>
+    public bool IsLeftOut(IReadOnlyList<SheetClass> area, Guid enrolment) => area.All(c => IsLeftOut(c, enrolment));
+
     private bool IsLeftOut(SheetClass taught, Guid enrolment)
     {
         var terms = Terms.Where(t => EarlierIn(taught, enrolment, t).Count > 0).ToList();
@@ -119,7 +140,7 @@ internal sealed partial class GradeSheet
                 var came = before.Max(e => e.GoneOn);
                 return WorkOut(taught, term, [new Part(taught, enrolment, came), .. before.Select(e => new Part(e.Class, e.Enrolment, Until: e.GoneOn))]);
             case MovedTermChoice.NotCounted:
-                return None(term.Number, AnswerState.Refused, [$"The school head decided that it does not count. {decision.Reason}"]);
+                return None(term.Number, AnswerState.Refused, ["The school head decided that it does not count."]);
             default:
                 return Undecided(before, term);
         }

@@ -13,7 +13,7 @@ namespace PhSchool.Module.Tests;
 internal sealed class TestSchool
 {
     /// <summary>How many content types the module has, by hand, so a change is noticed.</summary>
-    public const int TypeCount = 39;
+    public const int TypeCount = 43;
 
     private static int _references;
 
