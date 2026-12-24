@@ -96,7 +96,6 @@ async function one(office, id) {
       told.firstChild.focus();
     } }, answer.copies > 1 ? `Fill and download ${answer.copies} copies` : 'Fill and download');
     return h('div.stacked', { tabindex: '-1' },
-      !answer.isTheMappedBlank && message('This is not the version of the form the system knows', ['It may be newer or older. Compare every box after filling, or get the known version.']),
       answer.problems.length > 0 && h('div.note.bad', { id: 'problems' }, h('b', null, `${count(answer.problems.length, 'place')} to look at in the filled form`), h('ul', null, answer.problems.map(p => h('li', null, `${PROBLEMS[p.kind] ?? p.kind}: ${p.at} on the sheet ${p.sheet.trim()}`)))),
       answer.notes.length > 0 && h('div.note', { id: 'notes' }, answer.notes.map(n => h('p', null, n))),
       table({ id: 'left-blank', caption: 'What stays empty because the system does not have it', empty: 'Everything the system can fill is there.' }, [

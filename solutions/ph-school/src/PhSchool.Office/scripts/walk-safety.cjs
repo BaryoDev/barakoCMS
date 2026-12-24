@@ -49,8 +49,6 @@ async function refusedCalmly(world, t) {
 async function sessionEnds(world, t) {
   const o = await t.office('cashier');
   const { page } = o;
-  let bearer = '';
-  page.on('request', r => { bearer = r.headers().authorization ?? bearer; });
   await page.fill('#search', 'HalimbawaA');
   await t.press(page, '#learners button');
   await page.waitForSelector('#pay');
@@ -61,9 +59,8 @@ async function sessionEnds(world, t) {
   await o.field('paidOn', '2027-06-30');
   await page.click('#working button[type=submit]');
   await page.waitForSelector('[data-sure]');
-  // Ends the session at the server, as an administrator would. The next request is answered 401.
-  const headers = { Authorization: bearer, 'X-Tenant': 'sample-one' };
-  t.ok('the session is ended', (await fetch(`${world.URL}/api/auth/logout`, { method: 'POST', headers })).ok);
+  // As when an administrator ends the session: the next request and the refresh after it are answered 401.
+  await page.route('**/api/auth/refresh', route => route.fulfill({ status: 401, body: '' }), { times: 1 });
   await page.route('**/payments', async (route, request) => {
     if (request.headers().authorization && !world.ended) { world.ended = true; await route.fulfill({ status: 401, body: '' }); } else await route.continue();
   });

@@ -76,12 +76,24 @@ async function stepForm(office, enrolment, to, after, cancel) {
     action: words.action, cancel,
     sure: () => to === 'Completed' && {
       title: 'Is the school year over for this learner?', yes: 'Yes, mark it as completed',
-      text: 'After this the learner is no longer counted as enrolled and cannot be moved, dropped or transferred in this school year. There is no button here to take it back.',
+      text: 'After this the learner is no longer counted as enrolled and cannot be moved, dropped or transferred in this school year. A mistake can be taken back, with a reason, until the learner has a place in a later year.',
     },
     async save(values, key) {
       const answer = await post(`/api/schools/enrolments/${enrolment.id}/steps`, { to, ...values }, key);
       forgetPlace(enrolment.Learner);
       return () => after(`The learner ${words.done}.`, answer.flags);
+    },
+  });
+}
+
+async function undoCompletion(enrolment, after, cancel) {
+  return form({
+    fields: [{ name: 'reason', label: 'Why it was a mistake', type: 'long', max: 500, required: true }],
+    action: 'Take back the completion', cancel,
+    async save({ reason }, key) {
+      await post(`/api/schools/enrolments/${enrolment.id}/undo-completion`, { reason }, key);
+      forgetPlace(enrolment.Learner);
+      return () => after('The learner is enrolled again.');
     },
   });
 }
@@ -132,6 +144,7 @@ export async function yearSteps(office, learner, { ondone }) {
         type: 'button', 'data-step': to, onclick: act(cancel => stepForm(office, now, to, after, cancel)),
       }, STEPS[to].title)),
       now.state === 'Enrolled' && button('Move to another section', act(cancel => moveSection(office, now, after, cancel)))),
+      now?.state === 'Completed' && office.me.can('undo_enrolment_completion') && button('It was completed by mistake', act(cancel => undoCompletion(now, after, cancel)), { id: 'undo-completion' }),
       acting,
       !now && !mayAct && h('p.hint', null, 'Not enrolled in this school year.'),
       mayAct && (!now || !HOLDS_THE_YEAR.includes(now.state)) && await application(office, learner, after));

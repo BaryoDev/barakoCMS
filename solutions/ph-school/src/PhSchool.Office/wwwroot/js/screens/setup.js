@@ -27,8 +27,21 @@ async function years(office) {
       note: 'Teachers type scores for one term at a time.',
       columns: [{ label: 'Term', cell: t => t.Name }, { label: 'Number', cell: t => String(t.Number) }, { label: 'First day', cell: t => shortDate(t.StartsOn) }, { label: 'Last day', cell: t => shortDate(t.EndsOn) }],
     }),
+    office.year && office.me.reads('grading-policy') && await recordList(office, {
+      type: 'grading-policy', title: `How grades are worked out in ${yearName(office.year.StartYear)}`, one: 'the grading rules', most: 1, ...inYear(office),
+      note: 'How the school adopted the DepEd order on grading, and its answers where no official text was found. Ask the division office before you answer one.',
+      empty: 'Not recorded yet. The grades use the order as it is written.',
+      editing: { fixed: { SchoolYear: office.year.id }, labels: GRADING, hints: { ApprovalNumber: 'Only when the school changed something and that was approved.', IntermediateRounding: LEFT_EMPTY, HalfRounding: LEFT_EMPTY, LowestGradePlace: LEFT_EMPTY, PartsOrder: LEFT_EMPTY } },
+      columns: [{ label: 'The order is used', cell: p => plainWords(p.Adoption) }, { label: 'Approved on', cell: p => shortDate(p.ApprovedOn) }, { label: 'Passing grade', cell: p => p.PassMark == null ? '' : String(p.PassMark) }],
+    }),
   ];
 }
+
+const LEFT_EMPTY = 'Left empty, the most likely answer is used and the grades say so.';
+const GRADING = {
+  Adoption: 'How the school uses the order', ApprovalNumber: 'Number of the approval', PassMark: 'Passing grade', IntermediateRounding: 'Round percentages before they are added', HalfRounding: 'A grade of exactly one half goes',
+  LowestGradePlace: 'Where the lowest grade is used', PartsOrder: 'A learning area with parts is averaged', RemedialGradeIsRounded: 'Round the grade after remedial classes',
+};
 
 async function sections(office) {
   const own = await kept('section', { SchoolYear: office.year.id });

@@ -3,14 +3,16 @@ async function teacher(world, t) {
   const o = await t.office('teacher');
   const { page } = o;
   const api = await t.signInToApi('sample-one', 'teacher');
-  t.is('tabs of a teacher', await page.locator('#tabs a').allInnerTexts(), ['Classes', 'Attendance', 'Learners']);
+  t.is('tabs of a teacher', await page.locator('#tabs a').allInnerTexts(), ['Classes', 'Attendance']);
   await o.shot('classes');
-  await t.press(page, '#classes button');
-  await page.waitForSelector('#class-list');
+  await t.press(page, '#classes tr:has-text("Sample Narra") button');
+  await page.waitForSelector('[data-part=scores]');
   const cls = (await page.evaluate(() => history.state.with.cls));
   const learners = (await api.get(`/api/schools/classes/${cls}/learners?pageSize=100`)).items;
+  await t.press(page, '[data-part=people]');
   t.is('the class list', await page.locator('#class-list tbody th').allInnerTexts(), learners.map(l => l.displayName));
 
+  await t.press(page, '[data-part=scores]');
   const title = `Quiz ${world.run}`;
   await t.press(page, '#add-item');
   await o.field('Title', title);
@@ -23,7 +25,7 @@ async function teacher(world, t) {
   const column = page.locator('#scores thead th').filter({ hasText: title });
   const index = await column.evaluate(th => th.cellIndex - 1);
   const boxes = page.locator(`#scores input[data-c="${index}"]`);
-  t.is('one box for each learner', await boxes.count(), learners.length);
+  t.is('one box for each learner who is still in the section', await boxes.count(), learners.filter(l => l.status !== 'Moved').length);
 
   await boxes.nth(0).focus();
   await page.keyboard.type('18');
@@ -51,24 +53,40 @@ async function teacher(world, t) {
   t.is('nothing is left to save', await t.text(page, '#save-scores'), 'Every score is saved');
   await o.shot('scores');
 
-  // A refused batch is sent again one by one, and a score that changed elsewhere is not written over.
-  await page.route('**/api/contents/batch', route => route.fulfill({ status: 400, contentType: 'application/json', body: '{"errors":[]}' }));
+  // What the server refuses is named, the rest is sent again, and a score that changed elsewhere is not written over.
+  await page.route('**/classes/*/scores', route => route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ errors: [{ name: 'scores[1]', reason: 'A made-up reason.' }] }) }), { times: 1 });
   await boxes.nth(3).fill('8');
   await boxes.nth(4).fill('7');
   await t.press(page, '#save-scores');
-  await page.waitForSelector('#outcome .done');
-  t.is('the refused batch is saved one by one', await scores(), [17, 20, 12.5, 8]);
-  await page.unroute('**/api/contents/batch');
+  t.ok('the refused one is named', /1 score saved. 1 score not saved[^]*A made-up reason/.test(await t.text(page, '#outcome')));
+  t.is('and the other one is saved', await scores(), [17, 20, 12.5, 8]);
+  await t.press(page, '#save-scores');
+  await t.saved(page);
   o.refusals++;
   const item = (await api.get(`/api/contents?contentType=class-record-item&filter[Title][eq]=${encodeURIComponent(title)}`)).items[0].id;
   const mine = (await api.get(`/api/contents?contentType=score&filter[Item][eq]=${item}&pageSize=100`)).items.find(s => s.data.Enrolment === learners[0].enrolmentId);
   await api.ask('PUT', `/api/contents/${mine.id}`, { data: { ...mine.data, Points: 5 } });
+  o.refusals++;
   await boxes.nth(0).fill('6');
   await t.press(page, '#save-scores');
   t.ok('a score changed elsewhere is told', (await t.text(page, '#outcome')).includes('Somebody else saved 5 here'));
   t.is('and not written over', (await scores())[0], 5);
   await t.press(page, '#save-scores');
   t.is('a second save replaces it', (await scores())[0], 6);
+
+  // The scores arrive and the answer is lost. Then one is typed anew before the next press.
+  await page.route('**/classes/*/scores', async route => { await route.fetch(); await route.abort(); }, { times: 1 });
+  await boxes.nth(3).fill('3');
+  await t.press(page, '#save-scores');
+  t.ok('a lost answer is told', (await t.text(page, '#outcome')).includes('nobody knows yet whether it was saved'));
+  await boxes.nth(3).fill('4');
+  await t.press(page, '#save-scores');
+  t.ok('the first press had worked', (await t.text(page, '#outcome')).includes('It worked the first time you pressed'));
+  t.is('what is typed now stays', [await boxes.nth(3).inputValue(), (await scores())[3]], ['4', 3]);
+  await t.press(page, '#save-scores');
+  t.is('and is saved by the next press', (await scores())[3], 4);
+  o.log.console = o.log.console.filter(m => !m.includes('ERR_FAILED'));
+  o.refusals++;
 
   await boxes.nth(5).fill('9');
   o.log.dialog = null;
@@ -104,6 +122,23 @@ async function attendance(o, t, api, world) {
   await t.press(page, '#save-day');
   await page.waitForSelector('#outcome .done');
   t.is('a changed mark replaces the old one', [(await marks()).length, (await marks()).filter(m => m === 'absent').length], [people, 0]);
+  await rows.nth(1).locator('[data-mark=late]').click();
+  await t.press(page, '#save-day');
+  await page.waitForSelector('#outcome .panel');
+  await o.shot('take-back-a-mark');
+  await o.field('reason', 'Sample reason');
+  await t.press(page, '#outcome button[type=submit]');
+  await t.saved(page);
+  const cleared = async () => (await api.get(`/api/contents?contentType=attendance-day&filter[Day][eq]=${day}&pageSize=100`)).items.filter(i => i.data.Cleared).map(i => [i.data.Mark, i.data.ClearReason]);
+  t.is('a mark is taken back with its reason', [await cleared(), await page.locator('#counts [data-count=none]').innerText()], [[['late', 'Sample reason']], '1']);
+  await page.click('text="Day before"');
+  await t.quiet(page);
+  await t.press(page, 'text="Day after"');
+  t.is('and is not there when the day is opened again', await page.locator('#counts [data-count=none]').innerText(), '1');
+  await rows.nth(1).locator('[data-mark=present]').click();
+  await t.press(page, '#save-day');
+  await t.saved(page);
+  t.is('and can be marked again', [(await marks()).length, await cleared()], [people, []]);
   await page.reload();
   await page.waitForSelector('#day');
   await page.fill('#day', day);

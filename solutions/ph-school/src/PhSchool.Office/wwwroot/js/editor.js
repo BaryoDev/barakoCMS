@@ -1,6 +1,6 @@
 import { h } from './dom.js';
 import { form } from './form.js';
-import { byTyping, calledOf, change, create, kept, open, shape, staff } from './records.js';
+import { byTyping, calledOf, change, create, kept, open, shape, staff, staffMember } from './records.js';
 import { byName, sectionName, spaced, yearName } from './words.js';
 
 const LABELS = {
@@ -45,6 +45,8 @@ async function learnerField(field, base, office, value) {
   };
 }
 
+const teaches = person => Number(person.roles.some(r => r.includes('Teacher')));
+
 async function toField(field, { office, year = office?.year?.id, labels = {}, hints = {}, choices = {} }, value) {
   const base = { name: field.name, label: labels[field.name] ?? LABELS[field.name] ?? spaced(field.name), hint: hints[field.name] ?? HINTS[field.name], required: field.isRequired, value, max: field.validationRules.maxLength };
   if (choices[field.name]) return { ...base, type: 'choice', options: choices[field.name] };
@@ -62,8 +64,9 @@ async function toField(field, { office, year = office?.year?.id, labels = {}, hi
       return { ...base, type: options.length > 25 ? 'pick' : 'choice', options };
     }
     case 'uuid': {
-      const people = await staff();
-      return people ? { ...base, type: 'choice', gone: 'Somebody who is no longer on the staff list', options: people.map(p => [p.userId, `${p.displayName}, ${p.roles.join(', ') || 'no role'}`]) }
+      const people = (await staff())?.toSorted((a, b) => teaches(b) - teaches(a) || byName(a.displayName, b.displayName));
+      const left = people && value && !people.some(p => p.userId === value) ? await staffMember(value) : null;
+      return people ? { ...base, type: 'choice', gone: left ? `${left.displayName}, who does not work here any more` : 'Somebody who is no longer on the staff list', people, options: people.map(p => [p.userId, `${p.displayName}, ${p.roles.join(', ') || 'no role'}`]) }
         : { ...base, type: 'choice', gone: 'Somebody your role cannot see by name', options: [], hint: 'Your role cannot see the list of staff, so nobody can be chosen here.' };
     }
     default: return { ...base, type: field.type };
@@ -80,8 +83,16 @@ export async function editor({ type, id, fixed = {}, leaveOut = [], lockedAfter 
   const fields = await Promise.all(definition.fields
     .filter(f => !hidden.includes(f.name) && (!only || only.includes(f.name)))
     .map(f => toField(f, words, existing ? existing.data[f.name] : values[f.name])));
-  return form({
-    fields, action: action ?? (id ? 'Save the change' : 'Save'), cancel, wide: true,
+  // Choosing a person also fills in the name that is printed, unless one stands there already.
+  let filled = '';
+  const nameFor = () => {
+    for (const f of fields) {
+      const printed = node.box(`${f.name}Name`);
+      if (f.people && printed && ['', filled].includes(printed.value)) printed.value = filled = f.people.find(p => p.userId === node.box(f.name).value)?.displayName ?? '';
+    }
+  };
+  const node = form({
+    onedit: nameFor, fields, action: action ?? (id ? 'Save the change' : 'Save'), cancel, wide: true,
     async save(typed, key, touched) {
       if (id) {
         const data = { ...existing.data };
@@ -93,6 +104,7 @@ export async function editor({ type, id, fixed = {}, leaveOut = [], lockedAfter 
       return () => after(made, typed);
     },
   });
+  return node;
 }
 
-export const panel = (title, node, note) => h('div.panel.open', null, h('h3', null, title), note && h('p.space-below.hint', null, note), node);
+export const panel = (title, node, note) => h('div.panel.open', { tabindex: '-1' }, h('h3', null, title), note && h('p.space-below.hint', null, note), node);

@@ -33,7 +33,9 @@ export const monthName = month => { const [y, m] = month.split('-').map(Number);
 export const dayAfter = (date, n) => { const [y, m, d] = parts(date); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
 
 // The school's day, whatever the clock of this computer is set to.
-export const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const manila = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit' });
+export const dayOf = moment => manila.format(new Date(moment));
+export const today = () => dayOf(Date.now());
 
 export const grade = level => Number(level) === 0 ? 'Kindergarten' : `Grade ${level}`;
 export const GRADES = Array.from({ length: 13 }, (_, i) => [String(i), grade(i)]);
@@ -44,7 +46,7 @@ export const spaced = name => { const text = name.replace(/([a-z])([A-Z])/g, (_,
 
 const STATUS = {
   Applied: ['Applied, fees not charged yet', 'wait'], Assessed: ['Fees charged, not enrolled yet', 'wait'], Enrolled: ['Enrolled', 'good'],
-  Completed: ['Completed the year', 'good'], TransferredOut: ['Transferred out', 'off'], Dropped: ['Dropped', 'off'], Cancelled: ['Cancelled', 'off'],
+  Completed: ['Completed the year', 'good'], Moved: ['In another section now', 'off'], TransferredOut: ['Transferred out', 'off'], Dropped: ['Dropped', 'off'], Cancelled: ['Cancelled', 'off'],
 };
 export const statusWords = status => STATUS[status]?.[0] ?? status;
 export const statusKind = status => STATUS[status]?.[1] ?? 'off';

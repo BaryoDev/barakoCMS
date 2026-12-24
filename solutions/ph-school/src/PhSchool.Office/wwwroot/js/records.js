@@ -219,6 +219,9 @@ export const staff = () => keepFor('staff', 5 * MINUTE, async () => {
   }
 });
 
+// Somebody by id, also who has left, or null.
+export const staffMember = id => keepFor(`staff:${id}`, 5 * MINUTE, async () => (await get(`/api/schools/staff?ids=${id}`)).items[0] ?? null);
+
 const middleInitial = name => { const letter = /\p{L}/u.exec(name ?? '')?.[0]; return letter && `${letter.toUpperCase()}.`; };
 const plainName = l => `${l.LastName}, ${[l.FirstName, l.NameExtension, middleInitial(l.MiddleName)].filter(Boolean).join(' ')}`;
 export const nameOf = l => l ? l.shown ?? plainName(l) : 'A learner who is not on the list';

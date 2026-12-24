@@ -130,11 +130,27 @@ async function drawPapers(office, id, box, news) {
     }
   };
   const mayMark = office.me.changes('learner-document');
+  const cameIn = row => counted.find(d => d.Kind === row.code && d.Status === 'received');
+  const askDay = row => {
+    const there = cameIn(row);
+    const node = form({
+      fields: [{ name: 'day', label: `Day on which it came in: ${row.name}`, type: 'date', value: there.ReceivedOn, odd: day => day > today() && 'It is after today.', required: true }],
+      action: 'Save the day', cancel: () => fill(trouble),
+      async save({ day }, key) {
+        const now = await open(there.id);
+        await change('learner-document', there.id, { ...now.data, ReceivedOn: day }, now.tag, key);
+        return () => drawPapers(office, id, box, `The day of ${row.name} is saved.`);
+      },
+    });
+    fill(trouble, h('div.panel.open', null, node));
+    node.querySelector('input').focus();
+  };
   const statusOf = row => counted.find(d => d.Kind === row.code)?.Status ?? 'pending';
   fill(box, h('section', { id: 'papers' }, h('h3', null, 'Papers'),
     h('p.hint.space-below', { role: 'status' }, news),
     rows.length === 0 ? h('p.hint', null, 'The school has not listed the papers it asks for in this school year. That is under School set-up.')
-      : h('ul.roll', null, rows.map(row => h('li', { 'data-paper': row.code }, h('span.name', null, row.name, h('small', null, row.need)),
+      : h('ul.roll', null, rows.map(row => h('li', { 'data-paper': row.code }, h('span.name', null, row.name, h('small', null, row.need),
+          cameIn(row) && h('small', null, cameIn(row).ReceivedOn ? `Came in on ${shortDate(cameIn(row).ReceivedOn)}` : 'The day it came in is not known'), cameIn(row) && mayMark && linkButton('Change the day', () => askDay(row), { 'aria-label': `Change the day of ${row.name}` })),
         mayMark ? h('div.mark', { role: 'group', 'aria-label': row.name }, [['pending', 'Missing'], ['received', 'Received'], ['waived', 'Waived']].map(([status, text]) => h('button', {
           type: 'button', class: status === 'pending' ? 'a' : null, 'aria-pressed': String(statusOf(row) === status), onclick: () => mark(row, status),
         }, text))) : h('span', null, statusOf(row) === 'pending' ? 'Missing' : statusOf(row) === 'received' ? 'Received' : 'Waived')))),
