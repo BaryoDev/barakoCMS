@@ -7,6 +7,11 @@
       "send": "A list: yours, not yours, or not sure."
     },
     {
+      "title": "Send DepEd Orders 9, 11 and 15 of 2026",
+      "why": "They hold the rules for the three terms, vouchers and grades. The DepEd site does not open from where this is built.",
+      "send": "The PDF files as DepEd released them."
+    },
+    {
       "title": "Send the official blank school forms, SF1 to SF10",
       "why": "The forms must match cell by cell. A form copied from memory would only look right.",
       "send": "The files your school gets from DepEd for school year 2027-28, or the latest ones you have."
@@ -28,10 +33,10 @@
     }
   ],
   "works": [
-    "Enrol a learner and charge the fees",
-    "Split the fees into instalments that add up to the centavo",
-    "Post a payment, or void one with a reason",
-    "Statement of account with a running balance",
+    "Enrol a learner, with the papers that are still to follow",
+    "Charge the fees, take off a sibling discount, and split the rest into instalments that add up to the centavo",
+    "Post a payment, or void one with a reason. Extra money is kept as credit",
+    "Keep what the family owes apart from what the voucher program owes",
     "Take attendance and see the month sheet",
     "Type raw scores. A score above the highest possible is refused",
     "A first voucher check that finds three kinds of mistakes"
@@ -39,7 +44,7 @@
   "open": [
     "Term grades and the report card. The rules go in last, so the tests stay fair",
     "School forms SF1 to SF10. The list says what each one still needs",
-    "The full enrolment, fees and voucher rules. Simple stand-ins run on this page today",
+    "The full voucher check. Only a few simple checks run on this page today",
     "Saving. This page forgets everything when you close it. The real system will not",
     "Sign-in, and who may see what"
   ]

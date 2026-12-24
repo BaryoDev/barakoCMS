@@ -10,37 +10,37 @@ namespace PhSchool.Demo;
 public static partial class Interop
 {
     [JSExport]
-    internal static string SampleSchool() => Write(Demo.SampleSchool.Create(), Wire.Default.DemoState);
+    internal static string SampleSchool() => Write(SampleData.Create(), Wire.Default.DemoState);
 
     [JSExport]
-    internal static string ClassSheet(string state) => Write(Pending.ClassSheet(State(state)), Wire.Default.ClassSheet);
+    internal static string ClassSheet(string state) => Write(ClassSheets.Build(State(state)), Wire.Default.ClassSheet);
 
     [JSExport]
-    internal static string MoveToday(string state, string date) => Write(Pending.MoveToday(State(state), date), Wire.Default.Change);
+    internal static string MoveToday(string state, string date) => Write(ClassSheets.MoveToday(State(state), date), Wire.Default.Change);
 
     [JSExport]
     internal static string Enrol(string state, string draft) =>
-        Write(Pending.Enrol(State(state), Read(draft, Wire.Default.EnrolmentDraft)), Wire.Default.Change);
+        Write(EnrolmentDesk.Enrol(State(state), Read(draft, Wire.Default.EnrolmentDraft)), Wire.Default.Change);
 
     [JSExport]
     internal static string SetLrn(string state, string learnerId, string lrn) =>
-        Write(Pending.SetLrn(State(state), learnerId, lrn), Wire.Default.Change);
+        Write(EnrolmentDesk.SetLrn(State(state), learnerId, lrn), Wire.Default.Change);
 
     [JSExport]
-    internal static string Statement(string state, string learnerId) =>
-        Write(Pending.Statement(State(state), learnerId), Wire.Default.Statement);
+    internal static string Account(string state, string learnerId) =>
+        Write(Accounts.View(State(state), learnerId), Wire.Default.AccountView);
 
     [JSExport]
     internal static string Pay(string state, string draft) =>
-        Write(Pending.Pay(State(state), Read(draft, Wire.Default.PaymentDraft)), Wire.Default.Change);
+        Write(Accounts.Pay(State(state), Read(draft, Wire.Default.PaymentDraft)), Wire.Default.Change);
 
     [JSExport]
     internal static string VoidPayment(string state, string entryId, string reason) =>
-        Write(Pending.VoidPayment(State(state), entryId, reason), Wire.Default.Change);
+        Write(Accounts.VoidPayment(State(state), entryId, reason), Wire.Default.Change);
 
     [JSExport]
     internal static string CheckScore(string text, string highest) =>
-        Write(Pending.CheckScore(text, highest), Wire.Default.ScoreCheck);
+        Write(ClassSheets.CheckScore(text, highest), Wire.Default.ScoreCheck);
 
     [JSExport]
     internal static string TermGrade() => Write(Pending.TermGrade(), Wire.Default.NotDecided);

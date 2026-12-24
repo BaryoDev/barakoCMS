@@ -13,7 +13,7 @@
 <header>
   <div class="wide">
     <h1>Kunwari Academy</h1>
-    <p id="about">Grade 7 Sampaguita, school year 2027-2028</p>
+    <p id="about">Grade 7 Sampaguita, <span class="whole">school year 2027-2028</span></p>
     <p class="quiet">The learners are made up, and nothing here is approved by DepEd.</p>
   </div>
   <nav aria-label="Parts of the school office" id="tabs"></nav>
@@ -22,8 +22,10 @@
   <div class="wide">
     <div id="bar" hidden>
       <p id="last" role="status"></p>
-      <button id="undo" type="button">Undo</button>
-      <button id="restart" type="button">Start over</button>
+      <div class="actions">
+        <button id="undo" type="button">Undo</button>
+        <button id="restart" type="button">Start over</button>
+      </div>
     </div>
     <div id="view" tabindex="-1">
       <section id="loading">

@@ -8,7 +8,10 @@
     ['needs', 'What I need'],
   ];
   const NO_RULES_NEEDED = ['needs'];
-  const BLANK = { lastName: '', firstName: '', middleName: '', sex: null, birthDate: '', lrn: '', plan: 'Monthly', hasVoucher: false };
+  const BLANK = { lastName: '', firstName: '', middleName: '', sex: null, birthDate: '', lrn: '', plan: 'Monthly', hasSibling: false, hasVoucher: false, documents: ['BIRTH', 'CARD'] };
+  const UNPAID_VOUCHER = 'An unpaid voucher never holds back enrolment, exams or the report card (RA 12327, section 14a). There is no setting to turn that on.';
+
+  const NO_PAYMENT = { amount: '', method: 'Cash', reference: null };
 
   let rules = null;
   let failed = null;
@@ -16,9 +19,9 @@
   let past = [];
   let errors = {};
   let ui = {
-    last: 'Nothing changed yet. This page forgets everything when you close it.',
+    last: 'This page forgets everything when you close it.',
     learner: 'learner-6', day: null, subject: 'Mathematics', term: 1, draft: { ...BLANK },
-    pay: { amount: '', method: 'Cash' }, voiding: null, reason: '', lrns: {}, vouchers: {}, bad: {}, done: {},
+    pay: { ...NO_PAYMENT }, voiding: null, reason: '', lrns: {}, vouchers: {}, bad: {}, done: {},
   };
 
   /* Drawing. Text always goes in as text, never as markup. */
@@ -81,7 +84,7 @@
 
   const go = tab => { errors = {}; if (current() === tab) draw(); else location.hash = tab; };
   const current = () => { const name = location.hash.slice(1); return TABS.some(t => t[0] === name) ? name : 'home'; };
-  const pick = id => { ui.learner = id; ui.pay = { amount: '', method: 'Cash' }; ui.voiding = null; errors = {}; };
+  const pick = id => { ui.learner = id; ui.pay = { ...NO_PAYMENT }; ui.voiding = null; errors = {}; };
   const openFor = (tab, id) => { pick(id); go(tab); };
 
   /* Small pieces used by more than one page. */
@@ -92,9 +95,15 @@
     id, value: bag[key] ?? '', autocomplete: 'off', oninput: e => { bag[key] = e.target.value; },
     'aria-invalid': errors[id] ? 'true' : null, 'aria-describedby': errors[id] ? id + '-error' : null, ...more,
   });
+  // Not a <form>: a sandboxed frame may refuse to submit one, even to script.
+  const entry = (run, ...kids) => h('div.entry', { role: 'group', onkeydown: e => {
+    if (e.key === 'Enter' && e.target.matches('input:not([type=checkbox])')) { e.preventDefault(); run(); }
+  } }, kids);
+  const tick = (id, text, checked, set) => h('label.tick', { for: id }, h('input', { id, type: 'checkbox', checked, onchange: e => set(e.target.checked) }), text);
   const select = (id, options, value, onchange) => h('select', { id, value, onchange: e => onchange(e.target.value) },
     options.map(([v, text]) => h('option', { value: v }, text)));
   const top = (title, text, side) => h('div.top', null, h('div', null, h('h2', null, title), text && h('p', null, text)), side);
+  const figure = (label, value, props) => h('div', null, h('dt', null, label), h('dd', props, value));
   const next = (tab, text) => h('div.next', null, h('span', null, 'Next'), h('a.button.main', { href: '#' + tab }, text));
   const learnerPicker = (id, sheet) => h('div', null, h('label', { for: id }, 'Learner'),
     select(id, sheet.rows.map(r => [r.learnerId, r.name]), ui.learner, v => { pick(v); draw(); }));
@@ -132,13 +141,12 @@
       const d = ui.draft;
       const fill = id => {
         const l = state.learners.find(x => x.id === id);
-        ui.draft = { ...BLANK, lastName: l.lastName, firstName: l.firstName, middleName: l.middleName ?? '', sex: l.sex, birthDate: l.birthDate, lrn: l.lrn ?? '', hasVoucher: true };
+        ui.draft = { ...BLANK, lastName: l.lastName, firstName: l.firstName, middleName: l.middleName ?? '', sex: l.sex, birthDate: l.birthDate, lrn: l.lrn ?? '', hasVoucher: true, documents: ['BIRTH'] };
         errors = {};
         draw();
         $('enrol').focus();
       };
-      const submit = e => {
-        e.preventDefault();
+      const submit = () => {
         const change = askState('Enrol', JSON.stringify(ui.draft));
         if (!apply(change, 'enrol')) return;
         ui.draft = { ...BLANK };
@@ -146,12 +154,12 @@
         go('tuition');
       };
       return [
-        top('Learners', `${count(sheet.enrolled, 'learner')} enrolled in ${sectionName()}.`),
+        top('Learners', `${count(sheet.rows.length, 'learner')} enrolled in ${sectionName()}.`),
         h('section', null, h('h3', null, 'Enrol a learner'),
           sheet.applicants.map(a => h('div.note', { style: 'margin-bottom:18px' },
             h('p', null, h('b', null, a.name), ' has applied and is waiting.'),
             h('div.actions', null, h('button', { id: 'fill-' + a.learnerId, type: 'button', onclick: () => fill(a.learnerId) }, 'Copy the application into the form')))),
-          h('form', { onsubmit: submit, novalidate: true },
+          entry(submit,
             field('lastName', 'Last name', input('lastName', d, 'lastName')),
             field('firstName', 'First name', input('firstName', d, 'firstName')),
             field('middleName', 'Middle name', input('middleName', d, 'middleName'), 'Leave blank if none.'),
@@ -159,9 +167,13 @@
             field('sex', 'Sex', select('sex', [['', 'Choose'], ['Male', 'Male'], ['Female', 'Female']], d.sex ?? '', v => { d.sex = v || null; })),
             field('lrn', 'LRN', input('lrn', d, 'lrn', { inputmode: 'numeric' }), '12 digits. Leave blank if there is none yet.'),
             field('plan', 'How they will pay', select('plan', [['Monthly', 'Down payment, then monthly'], ['Full', 'All at once']], d.plan, v => { d.plan = v; })),
-            h('div', null, h('span.label', null, 'Voucher'), h('label.tick', { for: 'hasVoucher' },
-              h('input', { id: 'hasVoucher', type: 'checkbox', checked: d.hasVoucher, onchange: e => { d.hasVoucher = e.target.checked; } }), 'Has a voucher')),
-            h('div.all.actions', null, h('button.main', { id: 'enrol' }, 'Enrol and charge the fees'),
+            h('div', null, h('span.label', null, 'Papers received'), state.policy.enrolment.documents.map(p => tick('paper-' + p.code, p.name, d.documents.includes(p.code),
+              on => { d.documents = on ? [...d.documents, p.code] : d.documents.filter(c => c !== p.code); }))),
+            h('div', null, h('span.label', null, 'Discount and voucher'),
+              tick('hasSibling', `Sibling here, ${state.policy.siblingDiscountPercent}% off tuition`, d.hasSibling, on => { d.hasSibling = on; }),
+              tick('hasVoucher', 'Has a voucher', d.hasVoucher, on => { d.hasVoucher = on; })),
+            errors.enrol && h('p.error.all', { id: 'enrol-error' }, errors.enrol),
+            h('div.all.actions', null, h('button.main', { id: 'enrol', type: 'button', onclick: submit }, 'Enrol and charge the fees'),
               h('span.hint', { style: 'margin:0' }, 'You will go to the statement of account.')))),
         h('section', null, learnerTable(sheet)),
         next('tuition', 'See tuition'),
@@ -171,13 +183,16 @@
     tuition() {
       const sheet = askState('ClassSheet');
       const row = chosen(sheet);
-      const s = askState('Statement', row.learnerId);
+      const s = askState('Account', row.learnerId);
+      const owed = s.subsidies.find(p => p.isUnpaid);
       return [
         top('Tuition', s.name, h('div', { style: 'flex:0 1 320px' }, learnerPicker('learner', sheet))),
         h('dl.figures', null,
-          h('div', null, h('dt', null, 'Balance'), h('dd', { id: 'balance' }, peso(s.balance))),
-          h('div', null, h('dt', null, 'Overdue today'), h('dd', { class: s.overdue ? 'red' : null }, peso(s.overdue ?? '0.00'))),
-          h('div', null, h('dt', null, 'Paid so far'), h('dd', null, peso(s.payments)))),
+          figure('Family owes', peso(s.familyOwes), { id: 'family-owes' }),
+          figure('Overdue for the family', peso(s.overdue ?? '0.00'), { class: s.overdue ? 'red' : null }),
+          s.familyCredit && figure('Kept as credit', peso(s.familyCredit), { id: 'family-credit' }),
+          s.subsidies.map(p => figure('Voucher program owes', peso(p.owes), { id: 'voucher-owes' }))),
+        owed && h('p.note', { style: 'max-width:none;margin-bottom:24px' }, `The school waits for ${peso(owed.owes)} from the voucher program, not from the family. ${UNPAID_VOUCHER}`),
         h('div.two.even', null,
           h('div', null, payForm(row, s), h('section', null, instalmentTable(s))),
           h('div', null, statementTable(s))),
@@ -258,6 +273,7 @@
             h('thead', null, h('tr', null, ['Subject', 'Term 1', 'Term 2', 'Term 3'].map(t => h('th', { scope: 'col' }, t)))),
             h('tbody', null, subjects.map(s => h('tr', null, h('th', { scope: 'row' }, s), [1, 2, 3].map(() => h('td.slot', { 'aria-label': grade.label })))))),
             h('p', { style: 'margin-top:14px' }, `${grade.label}. ${grade.reason}`))),
+        h('p.hint', { id: 'never-held', style: 'margin-top:24px;max-width:none' }, UNPAID_VOUCHER),
         next('forms', 'Open the school forms'),
       ];
     },
@@ -314,14 +330,17 @@
   });
 
   function classTable(sheet) {
-    return h('table.pad.fit', null,
-      h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Name'), h('th.num', { scope: 'col' }, 'Balance'), h('th.num', { scope: 'col' }, 'Absent'), h('th.num', { scope: 'col' }, 'No score'))),
-      h('tbody', null, bySex(sheet, 4, r => h('tr', null,
+    const heads = [['Family owes'], ['Voucher owes'], ['Absent'], ['No score', 'wide-only']];
+    return [h('table.pad.fit', null,
+      h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Name'), heads.map(([t, c]) => h('th', { scope: 'col', class: 'num ' + (c ?? '') }, t)))),
+      h('tbody', null, bySex(sheet, 5, r => h('tr', null,
         h('th', { scope: 'row' }, r.name, h('small', null, r.lrn ? 'LRN ' + r.lrn : h('span.red', null, 'No LRN yet'))),
-        h('td.num', null, h('a', { href: '#tuition', onclick: () => pick(r.learnerId), 'aria-label': `Balance of ${r.name}, ${r.balance}` }, r.balance), r.overdue && h('small.red', null, r.overdue + ' late')),
+        h('td.num', null, h('a', { href: '#tuition', onclick: () => pick(r.learnerId), 'aria-label': `Family of ${r.name} owes ${r.familyOwes}` }, r.familyOwes), r.overdue && h('small.red', null, r.overdue + ' overdue')),
+        h('td.num', null, r.subsidyOwes),
         h('td.num', null, String(r.absent)),
-        h('td.num', null, String(r.scoresMissing))))),
-      h('tfoot', null, h('tr', null, h('th', { scope: 'row' }, count(sheet.enrolled, 'learner')), h('td.num', null, sheet.totalBalance), h('td'), h('td'))));
+        h('td.num.wide-only', null, String(r.scoresMissing))))),
+      h('tfoot', null, h('tr', null, h('th', { scope: 'row' }, count(sheet.rows.length, 'learner')), h('td.num', null, sheet.familiesOwe), h('td.num', null, sheet.subsidiesOwe), h('td'), h('td.wide-only')))),
+      h('p.hint', null, 'Families and the voucher program are counted apart. A late voucher is never the learner’s debt.')];
   }
 
   function learnerTable(sheet) {
@@ -332,8 +351,8 @@
       delete ui.lrns[id];
       draw();
     };
-    return h('table.stack.pad', null, h('caption', null, 'Class list'),
-      h('thead', null, h('tr', null, ['Name', 'LRN', 'Birth date', 'Open'].map(t => h('th', { scope: 'col' }, t)))),
+    return h('table.stack.pad.mid', null, h('caption', null, 'Class list'),
+      h('thead', null, h('tr', null, ['Name', 'LRN', 'Papers to follow', 'Open'].map(t => h('th', { scope: 'col' }, t)))),
       h('tbody', null, sheet.rows.map(r => {
         const id = 'lrn-' + r.learnerId;
         return h('tr', null,
@@ -342,23 +361,23 @@
             input(id, ui.lrns, r.learnerId, { 'aria-label': 'LRN of ' + r.name, inputmode: 'numeric', placeholder: '12 digits', style: 'flex:1 1 140px;width:auto' }),
             h('button', { id: 'save-' + id, type: 'button', onclick: () => save(r.learnerId) }, 'Save')),
             errors[id] && h('p.error', { id: id + '-error' }, errors[id]))),
-          h('td', { 'data-l': 'Birth date' }, shortDate(state.learners.find(l => l.id === r.learnerId).birthDate)),
+          h('td', { 'data-l': 'To follow' }, r.toFollow.join(', ')),
           h('td', { 'data-l': 'Open' }, h('button.link', { type: 'button', 'aria-label': 'Statement of ' + r.name, onclick: () => openFor('tuition', r.learnerId) }, 'Statement of account')));
       })));
   }
 
   function payForm(row, s) {
-    const submit = e => {
-      e.preventDefault();
+    ui.pay.reference ??= s.nextReference;
+    const submit = () => {
       if (!apply(askState('Pay', JSON.stringify({ learnerId: row.learnerId, ...ui.pay })), 'pay')) return;
-      ui.pay = { amount: '', method: ui.pay.method };
+      ui.pay = { ...NO_PAYMENT, method: ui.pay.method };
       draw();
     };
-    if (s.balance === '0.00') return h('div.note', null, h('p', null, 'Fully paid. There is nothing left to post.'));
-    return h('section', null, h('h3', null, 'Post a payment'), h('form', { onsubmit: submit, novalidate: true },
+    return h('section', null, h('h3', null, 'Post a payment from the family'), entry(submit,
       field('amount', 'Amount in pesos', input('amount', ui.pay, 'amount', { inputmode: 'decimal', placeholder: s.suggestedPayment })),
+      field('reference', 'Reference number', input('reference', ui.pay, 'reference')),
       field('method', 'Paid by', select('method', ['Cash', 'Bank transfer', 'E-wallet', 'Check'].map(m => [m, m]), ui.pay.method, v => { ui.pay.method = v; })),
-      h('div.all.actions', null, h('button.main', { id: 'post' }, 'Post payment'),
+      h('div.all.actions', null, h('button.main', { id: 'post', type: 'button', onclick: submit }, 'Post payment'),
         s.suggestedPayment && h('button', { id: 'suggest', type: 'button', onclick: () => { ui.pay.amount = s.suggestedPayment; errors = {}; draw(); $('post').focus(); } },
           `Use ${s.suggestedPayment}, ${s.overdue ? 'the overdue amount' : 'the next instalment'}`)),
       h('p.hint.all', { style: 'margin:0' }, 'This is a record of a payment. It is not an official receipt.')));
@@ -366,33 +385,34 @@
 
   const INSTALMENT = { Paid: 'Paid', PartlyPaid: 'Partly paid', Overdue: 'Overdue', NotYetDue: 'Not yet due' };
   function instalmentTable(s) {
-    return h('table.fit', null, h('caption', null, s.plan === 'Full' ? 'One payment' : 'Down payment, then monthly'),
+    return h('table.fit', { id: 'instalments' }, h('caption', null, s.plan === 'Full' ? 'One payment' : 'Down payment, then monthly'),
       h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Due'), h('th.num', { scope: 'col' }, 'Amount'), h('th.num', { scope: 'col' }, 'Left to pay'), h('th', { scope: 'col' }, 'Status'))),
       h('tbody', null, s.instalments.map(i => h('tr', null, h('td', null, shortDate(i.due)), h('td.num', null, i.amount), h('td.num', null, i.left),
         h('td', { class: i.status === 'Overdue' ? 'red' : null }, INSTALMENT[i.status])))));
   }
 
   function statementTable(s) {
-    const sign = line => (line.kind === 'Charge' ? '' : '-') + line.amount;
     const copy = async e => {
-      const text = [`Statement of account, ${s.name}`, shortDate(state.today), ...s.lines.map(l => [shortDate(l.date), l.detail + (l.voidReason ? ` (void: ${l.voidReason})` : ''), sign(l), l.balance].join('\t')), `Balance\t${s.balance}`].join('\n');
+      const line = l => [shortDate(l.date), l.detail + (l.voidReason ? ` (${l.voidReason})` : ''), l.fromSubsidy ? `${l.fromSubsidy} from the voucher program` : l.amount, l.familyBalance].join('\t');
+      const text = [`Statement of account, ${s.name}`, shortDate(state.today), ...s.lines.map(line), `Family owes\t${s.familyOwes}`, ...s.subsidies.map(p => `${p.name} program owes\t${p.owes}`)].join('\n');
       const button = e.currentTarget;
       try { await navigator.clipboard.writeText(text); button.textContent = 'Copied'; } catch { button.textContent = 'Copying is blocked here'; }
     };
     const confirmVoid = line => { if (apply(askState('VoidPayment', line.id, ui.reason))) { ui.voiding = null; ui.reason = ''; draw(); } };
-    return h('section', null, h('table.fit', null, h('caption', null, 'Statement of account'),
-      h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Date and detail'), h('th.num', { scope: 'col' }, 'Amount'), h('th.num', { scope: 'col' }, 'Balance'))),
-      h('tbody', null, s.lines.flatMap(l => [
-        h(l.voidReason ? 'tr.off' : 'tr', null,
-          h('td', null, l.detail, h('small', null, shortDate(l.date)), l.voidReason && h('small.red', null, 'Void: ' + l.voidReason),
-            l.kind === 'Payment' && !l.voidReason && ui.voiding !== l.id && h('button.link', { id: 'void-' + l.id, type: 'button', onclick: () => { ui.voiding = l.id; ui.reason = ''; errors = {}; draw(); $('reason').focus(); } }, 'Void this payment')),
-          h('td.num', null, h('span.cross', null, sign(l))), h('td.num', null, l.balance)),
-        ui.voiding === l.id && h('tr', null, h('td', { colspan: 3 }, h('div.note.bad', null,
-          field('reason', `Why void ${l.amount}?`, input('reason', ui, 'reason'), 'The payment stays on the statement, crossed out.'),
-          h('div.actions', { style: 'margin-top:12px' }, h('button.main', { id: 'void-now', type: 'button', onclick: () => confirmVoid(l) }, 'Void it'),
-            h('button', { id: 'void-no', type: 'button', onclick: () => { ui.voiding = null; errors = {}; draw(); } }, 'Keep it'))))),
-      ].filter(Boolean))),
-      h('tfoot', null, h('tr', null, h('th', { scope: 'row', colspan: 2 }, 'Balance'), h('td.num', null, s.balance)))),
+    const voidForm = l => h('tr', null, h('td', { colspan: 3 }, h('div.note.bad', null,
+      field('reason', `Why void ${l.amount.replace('-', '')}?`, input('reason', ui, 'reason'), 'The payment stays on the statement, crossed out.'),
+      h('div.actions', { style: 'margin-top:12px' }, h('button.main', { id: 'void-now', type: 'button', onclick: () => confirmVoid(l) }, 'Void it'),
+        h('button', { id: 'void-no', type: 'button', onclick: () => { ui.voiding = null; errors = {}; draw(); } }, 'Keep it')))));
+    const row = l => h(l.isVoided ? 'tr.off' : 'tr', null,
+      h('td', null, h('span.cross', null, l.detail), h('small', null, shortDate(l.date)), l.voidReason && h('small.red', null, 'Reason: ' + l.voidReason),
+        l.fromSubsidy && h('small', null, 'From the program. The family’s balance stays the same.'),
+        l.canVoid && ui.voiding !== l.id && h('button.link', { id: 'void-' + l.id, type: 'button', onclick: () => { ui.voiding = l.id; ui.reason = ''; errors = {}; draw(); $('reason').focus(); } }, 'Void this payment')),
+      h('td.num', null, l.fromSubsidy ? h('small', { style: 'margin:0' }, `(${l.fromSubsidy})`) : h('span.cross', null, l.amount)), h('td.num', null, l.familyBalance));
+    return h('section', null, h('table.fit', { id: 'statement' }, h('caption', null, 'Statement of account'),
+      h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Date and detail'), h('th.num', { scope: 'col' }, 'Amount'), h('th.num', { scope: 'col' }, 'Family balance'))),
+      h('tbody', null, s.lines.flatMap(l => ui.voiding === l.id ? [row(l), voidForm(l)] : [row(l)])),
+      h('tfoot', null, h('tr', null, h('th', { scope: 'row', colspan: 2 }, 'Family owes'), h('td.num', null, s.familyOwes)),
+        s.subsidies.map(p => h('tr', null, h('th', { scope: 'row', colspan: 2 }, 'Voucher program owes'), h('td.num', null, p.owes))))),
       h('div.actions', { style: 'margin-top:12px' }, h('button', { id: 'copy', type: 'button', onclick: copy }, 'Copy statement')),
       h('p.hint', null, s.feeSource, s.voucherSource && ' ' + s.voucherSource));
   }
@@ -426,7 +446,7 @@
       if (answer.ok) delete ui.bad[key]; else ui.bad[key] = { text: box.value, message: `${row.name}, ${item.name}: ${answer.message} The old score is kept.` };
       $('score-error').textContent = Object.values(ui.bad)[0]?.message ?? '';
       if (!answer.ok || answer.value === before) return;
-      remember(answer.value === null ? `Cleared ${item.name} of ${row.name}.` : `Saved ${answer.value} of ${item.highest} in ${item.name} for ${row.name}.`);
+      remember(answer.value === null ? `${row.name}: ${item.name} cleared.` : `${row.name}: ${item.name} saved, ${answer.value} of ${item.highest}.`);
       record.scores[row.learnerId] ??= record.items.map(() => null);
       record.scores[row.learnerId][i] = answer.value;
       ui.done.score = true;
@@ -454,8 +474,7 @@
   }
 
   function voucherTable(report) {
-    const save = (e, v) => {
-      e.preventDefault();
+    const save = v => {
       const d = ui.vouchers[v.id];
       const change = askState('SetVoucher', v.id, d.referenceNo, d.amount);
       if (change.errors.length) { errors = { [`${v.id}-amount`]: change.errors[0].message }; draw(); $(`${v.id}-amount`).focus(); return; }
@@ -465,11 +484,11 @@
     };
     return [h('h3', null, 'Voucher records'), h('ul.list', null, report.rows.map(v => {
       const d = ui.vouchers[v.id] ??= { referenceNo: v.referenceNo, amount: v.amount };
-      return h('li', null, h('form', { onsubmit: e => save(e, v), novalidate: true },
+      return h('li', null, entry(() => save(v),
         h('div', null, h('b', null, v.name), h('small', null, `On the statement: ${peso(v.credited)}`), v.hasFinding && h('small.red', null, 'See above')),
         field(`${v.id}-ref`, 'Reference number', input(`${v.id}-ref`, d, 'referenceNo')),
         field(`${v.id}-amount`, 'Amount in pesos', input(`${v.id}-amount`, d, 'amount', { inputmode: 'decimal' })),
-        h('div', null, h('span.label', { 'aria-hidden': 'true' }, '\u00a0'), h('button', { id: `${v.id}-save`, 'aria-label': 'Save and check, ' + v.name }, 'Save and check'))));
+        h('div', null, h('span.label.wide-only', { 'aria-hidden': 'true' }, '\u00a0'), h('button', { id: `${v.id}-save`, type: 'button', onclick: () => save(v), 'aria-label': 'Save and check, ' + v.name }, 'Save and check'))));
     }))];
   }
 
@@ -518,7 +537,7 @@
   $('restart').addEventListener('click', () => {
     remember('Started over with the sample class. Press Undo to go back.');
     state = ask('SampleSchool');
-    ui = { ...ui, learner: 'learner-6', day: null, draft: { ...BLANK }, pay: { amount: '', method: 'Cash' }, voiding: null, lrns: {}, vouchers: {}, bad: {}, done: {} };
+    ui = { ...ui, learner: 'learner-6', day: null, draft: { ...BLANK }, pay: { ...NO_PAYMENT }, voiding: null, lrns: {}, vouchers: {}, bad: {}, done: {} };
     errors = {};
     draw();
   });
@@ -535,7 +554,7 @@
         if (line) line.textContent = done < all ? `${megabytes(done)} of ${megabytes(all)} MB downloaded.` : 'Downloaded. Starting up.';
       });
       state = kept?.state ?? ask('SampleSchool');
-      $('about').textContent = `${sectionName()}, school year ${state.section.schoolYear}-${state.section.schoolYear + 1}`;
+      $('about').replaceChildren(sectionName() + ', ', h('span.whole', null, `school year ${state.section.schoolYear}-${state.section.schoolYear + 1}`));
     } catch (error) {
       console.error(error);
       failed = h('div.note.bad', null, h('p', null, h('b', null, 'The school office could not open.')), h('p', null, 'Check your connection, then try again. “What I need” still works.'),

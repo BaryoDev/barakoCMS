@@ -1,10 +1,12 @@
 using PhSchool.Rules;
+using PhSchool.Rules.Enrolments;
+using PhSchool.Rules.Ledger;
 using PhSchool.Rules.Model;
 
 namespace PhSchool.Demo;
 
 /// <summary>One made-up school and one made-up section. The surnames are household things, on purpose.</summary>
-internal static class SampleSchool
+internal static class SampleData
 {
     private static readonly SchoolYear Year = new(2027);
     private static readonly GradeLevel Grade7 = new(7);
@@ -29,10 +31,10 @@ internal static class SampleSchool
     {
         List<Learner> learners = [];
         List<Enrolment> enrolments = [];
-        List<PlanChoice> plans = [];
+        List<LearnerFile> files = [];
         List<LedgerEntry> ledger = [];
         List<VoucherRecord> vouchers = [];
-        FeePolicy fees = Fees();
+        SchoolPolicy policy = Policy();
 
         for (int i = 0; i < Roster.Length; i++)
         {
@@ -41,18 +43,21 @@ internal static class SampleSchool
             DateOnly enrolledOn = new(2027, 5, 10 + i);
             string? lrn = row.Last == "Payong" ? null : $"9999000000{i + 1:00}";
             learners.Add(new Learner(id, lrn, row.Last, row.First, row.Middle, null, row.Sex, row.Born));
-            enrolments.Add(new Enrolment($"enrolment-{i + 1}", id, Year, Grade7, "section-1", EnrolmentStatus.Enrolled, enrolledOn, null));
-            plans.Add(new PlanChoice(id, row.Plan));
-            ledger.AddRange(fees.Items.Select((fee, n) => new LedgerEntry($"charge-{i + 1}-{n + 1}", id, enrolledOn, EntryKind.Charge, fee.Name, fee.Amount)));
+            Enrolment enrolment = new($"enrolment-{i + 1}", id, Year, Grade7, "section-1", EnrolmentStatus.Enrolled, enrolledOn, null);
+            enrolments.Add(enrolment);
+            files.Add(new LearnerFile(id, row.Plan, row.Last == "Suklay" ? ["BIRTH"] : ["BIRTH", "CARD"]));
+            Assessment assessment = Assessments.Assess(enrolment, policy.Fees, EnrolmentDesk.Discounts(policy, row.Last == "Kaldero"), policy.Assessment).Value!;
+            ledger.AddRange(assessment.ToEntries($"SOA-{id}", enrolledOn));
             if (row.Voucher)
             {
-                vouchers.Add(new VoucherRecord($"voucher-{i + 1}", id, $"SAMPLE-{101 + i}", fees.VoucherAmount));
-                ledger.Add(new LedgerEntry($"credit-{i + 1}", id, enrolledOn, EntryKind.Credit, "Voucher", fees.VoucherAmount));
+                vouchers.Add(new VoucherRecord($"voucher-{i + 1}", id, $"SAMPLE-{101 + i}", policy.VoucherAmount));
+                ledger.Add(EnrolmentDesk.VoucherCredit(id, Year, enrolledOn, policy.VoucherAmount));
             }
 
             ledger.AddRange(Payments(i + 1, id, enrolledOn, row.PaidPesos));
         }
 
+        ledger.Add(new LedgerEntry("remittance-1", "learner-1", Year, new(2027, 7, 14), "REMIT-0001", LedgerEntryKind.Payment, policy.VoucherAmount, "Voucher money received") { SubsidyCode = Accounts.VoucherCode });
         learners.Add(new Learner("learner-11", "999900000011", "Duyan", "Ligaya", "Kumot", null, Sex.Female, new(2015, 7, 12)));
         enrolments.Add(new Enrolment("enrolment-11", "learner-11", Year, Grade7, null, EnrolmentStatus.Applied, null, null));
         PlantVoucherMistakes(vouchers);
@@ -62,37 +67,60 @@ internal static class SampleSchool
             PracticeToday,
             new School("school-1", "Kunwari Academy", null, null, null),
             new Section("section-1", "Sampaguita", Grade7, Year, "Gng. Pisara"),
-            fees,
+            40,
+            policy,
             learners,
             enrolments,
-            plans,
+            files,
             ledger,
             Days(),
             Records(),
             vouchers);
     }
 
-    private static FeePolicy Fees() => new(
-        [
-            new FeeItem("Tuition", Centavos.FromPesos(32000m)),
-            new FeeItem("Miscellaneous fees", Centavos.FromPesos(8450m)),
-            new FeeItem("Books", Centavos.FromPesos(5275.50m)),
-            new FeeItem("Aircon and light", Centavos.FromPesos(1200m)),
-        ],
-        Centavos.FromPesos(10000m),
-        [.. Enumerable.Range(0, 9).Select(n => new DateOnly(2027, 7, 15).AddMonths(n))],
-        Centavos.FromPesos(8000m),
-        new RuleSource("Fee list of the made-up school", null, null, RuleStatus.SchoolPolicy),
-        new RuleSource("Voucher amount made up for this page", null, null, RuleStatus.Assumption));
+    private static SchoolPolicy Policy()
+    {
+        RuleSource schoolDecides = new("Fee list of the made-up school", null, null, RuleStatus.SchoolPolicy);
+        RuleSource documentList = new("Enrolment checklist of the made-up school", null, null, RuleStatus.SchoolPolicy);
+        return new SchoolPolicy(
+            new FeeSchedule(
+                "fees-grade-7",
+                Year,
+                Grade7,
+                [
+                    new FeeLine("TUITION", "Tuition", Centavos.FromPesos(32000m)),
+                    new FeeLine("MISC", "Miscellaneous fees", Centavos.FromPesos(8450m)),
+                    new FeeLine("BOOKS", "Books", Centavos.FromPesos(5275.50m)),
+                    new FeeLine("POWER", "Aircon and light", Centavos.FromPesos(1200m)),
+                ]),
+            schoolDecides,
+            7.5m,
+            new AssessmentPolicy(CentavoRounding.HalfUp, PercentageBase.FullAmount),
+            RemainderPlacement.FirstInstalments,
+            Centavos.FromPesos(10000m),
+            [.. Enumerable.Range(0, 9).Select(n => new DateOnly(2027, 7, 15).AddMonths(n))],
+            Centavos.FromPesos(8000m),
+            new RuleSource("Voucher amount made up for this page", null, null, RuleStatus.Assumption),
+            new EnrolmentPolicy(
+                Year,
+                [
+                    new DocumentRequirement("BIRTH", "Birth certificate", EnrolmentStatus.Enrolled, false, [], [], documentList),
+                    new DocumentRequirement("CARD", "Report card from last year", EnrolmentStatus.Enrolled, false, [], [], documentList),
+                ],
+                new AgeCutOff(FirstDay, new RuleSource("First day of class of the made-up school", null, null, RuleStatus.Assumption))));
+    }
 
     private static IEnumerable<LedgerEntry> Payments(int number, string learnerId, DateOnly enrolledOn, long pesos)
     {
         long first = pesos > 40000 ? pesos : Math.Min(pesos, 10000);
-        yield return new LedgerEntry($"payment-{number}-1", learnerId, enrolledOn, EntryKind.Payment, "Cash", Centavos.FromPesos(first));
+        yield return Payment(1, enrolledOn, first, "Cash");
         if (pesos > first)
         {
-            yield return new LedgerEntry($"payment-{number}-2", learnerId, new DateOnly(2027, 7, 12), EntryKind.Payment, "Bank transfer", Centavos.FromPesos(pesos - first));
+            yield return Payment(2, new DateOnly(2027, 7, 12), pesos - first, "Bank transfer");
         }
+
+        LedgerEntry Payment(int n, DateOnly date, long amount, string method) =>
+            new($"payment-{number}-{n}", learnerId, Year, date, $"PR-{n}{number:00}", LedgerEntryKind.Payment, Centavos.FromPesos(amount), method);
     }
 
     private static void PlantVoucherMistakes(List<VoucherRecord> vouchers)

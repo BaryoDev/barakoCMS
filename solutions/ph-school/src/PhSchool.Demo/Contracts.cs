@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using PhSchool.Rules;
+using PhSchool.Rules.Enrolments;
+using PhSchool.Rules.Ledger;
 using PhSchool.Rules.Model;
 
 namespace PhSchool.Demo;
@@ -11,24 +13,28 @@ public sealed record DemoState(
     DateOnly Today,
     School School,
     Section Section,
-    FeePolicy Fees,
+    int SectionCapacity,
+    SchoolPolicy Policy,
     IReadOnlyList<Learner> Learners,
     IReadOnlyList<Enrolment> Enrolments,
-    IReadOnlyList<PlanChoice> Plans,
+    IReadOnlyList<LearnerFile> Files,
     IReadOnlyList<LedgerEntry> Ledger,
     IReadOnlyList<ClassDay> Days,
     IReadOnlyList<ClassRecord> Records,
     IReadOnlyList<VoucherRecord> Vouchers);
 
-public sealed record FeeItem(string Name, Centavos Amount);
-
-public sealed record FeePolicy(
-    IReadOnlyList<FeeItem> Items,
+/// <summary>What the made-up school decided. A real school enters its own.</summary>
+public sealed record SchoolPolicy(
+    FeeSchedule Fees,
+    RuleSource FeeSource,
+    decimal SiblingDiscountPercent,
+    AssessmentPolicy Assessment,
+    RemainderPlacement Remainder,
     Centavos DownPayment,
     IReadOnlyList<DateOnly> MonthlyDueDates,
     Centavos VoucherAmount,
-    RuleSource Source,
-    RuleSource VoucherSource);
+    RuleSource VoucherSource,
+    EnrolmentPolicy Enrolment);
 
 public enum PaymentPlan
 {
@@ -36,23 +42,8 @@ public enum PaymentPlan
     Monthly,
 }
 
-public sealed record PlanChoice(string LearnerId, PaymentPlan Plan);
-
-public enum EntryKind
-{
-    Charge,
-    Credit,
-    Payment,
-}
-
-public sealed record LedgerEntry(
-    string Id,
-    string LearnerId,
-    DateOnly Date,
-    EntryKind Kind,
-    string Detail,
-    Centavos Amount,
-    string? VoidReason = null);
+/// <summary>What the office keeps beside the enrolment itself.</summary>
+public sealed record LearnerFile(string LearnerId, PaymentPlan Plan, IReadOnlyList<string> Documents);
 
 public enum Mark
 {
@@ -83,9 +74,11 @@ public sealed record EnrolmentDraft(
     string? BirthDate,
     string? Lrn,
     PaymentPlan Plan,
-    bool HasVoucher);
+    bool HasSibling,
+    bool HasVoucher,
+    IReadOnlyList<string> Documents);
 
-public sealed record PaymentDraft(string LearnerId, string? Amount, string? Method);
+public sealed record PaymentDraft(string LearnerId, string? Amount, string? Method, string? Reference);
 
 public sealed record FieldError(string Field, string Message);
 
@@ -102,24 +95,35 @@ public sealed record ClassRow(
     string Name,
     string? Lrn,
     Sex Sex,
-    EnrolmentStatus Status,
-    string Balance,
+    string FamilyOwes,
+    string SubsidyOwes,
     string? Overdue,
     int Absent,
     int Late,
-    int ScoresMissing);
+    int ScoresMissing,
+    IReadOnlyList<string> ToFollow);
 
 public sealed record ClassSheet(
     IReadOnlyList<ClassRow> Rows,
-    int Enrolled,
-    string TotalBalance,
+    string FamiliesOwe,
+    string SubsidiesOwe,
     int LearnersOverdue,
     bool TodayTaken,
     IReadOnlyList<Applicant> Applicants);
 
 public sealed record Applicant(string LearnerId, string Name);
 
-public sealed record StatementLine(string Id, DateOnly Date, EntryKind Kind, string Detail, string Amount, string Balance, string? VoidReason);
+/// <summary><c>FromSubsidy</c> is money that moved between the voucher program and the school only.</summary>
+public sealed record StatementRow(
+    string Id,
+    DateOnly Date,
+    string Detail,
+    string Amount,
+    string FamilyBalance,
+    string? FromSubsidy,
+    string? VoidReason,
+    bool IsVoided,
+    bool CanVoid);
 
 public enum InstalmentStatus
 {
@@ -129,21 +133,24 @@ public enum InstalmentStatus
     NotYetDue,
 }
 
-public sealed record InstalmentLine(DateOnly Due, string Amount, string Paid, string Left, InstalmentStatus Status);
+public sealed record InstalmentRow(string Label, DateOnly Due, string Amount, string Left, InstalmentStatus Status);
 
-public sealed record Statement(
+public sealed record AccountView(
     string Name,
     PaymentPlan Plan,
-    IReadOnlyList<StatementLine> Lines,
-    IReadOnlyList<InstalmentLine> Instalments,
-    string Charges,
-    string Credits,
-    string Payments,
-    string Balance,
+    IReadOnlyList<StatementRow> Lines,
+    IReadOnlyList<InstalmentRow> Instalments,
+    string FamilyOwes,
+    string? FamilyCredit,
+    string FamilyPaid,
     string? Overdue,
     string? SuggestedPayment,
+    string NextReference,
+    IReadOnlyList<SubsidyRow> Subsidies,
     string FeeSource,
     string? VoucherSource);
+
+public sealed record SubsidyRow(string Name, string Credited, string Received, string Owes, bool IsUnpaid);
 
 public sealed record ScoreCheck(bool Ok, decimal? Value, string? Message);
 
@@ -195,7 +202,7 @@ public sealed class SchoolYearConverter : JsonConverter<SchoolYear>
 [JsonSerializable(typeof(PaymentDraft))]
 [JsonSerializable(typeof(Change))]
 [JsonSerializable(typeof(ClassSheet))]
-[JsonSerializable(typeof(Statement))]
+[JsonSerializable(typeof(AccountView))]
 [JsonSerializable(typeof(ScoreCheck))]
 [JsonSerializable(typeof(NotDecided))]
 [JsonSerializable(typeof(VoucherReport))]

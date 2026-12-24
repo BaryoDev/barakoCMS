@@ -40,8 +40,9 @@ async function story(browser, base, width, theme) {
   await context.addCookies([{ name: 'theme', value: theme, url: base, sameSite: 'Lax' }]);
   const page = await context.newPage();
   const problems = [];
-  page.on('console', m => { if (['error', 'warning'].includes(m.type())) problems.push(`${m.type()}: ${m.text()}`); });
-  page.on('pageerror', e => problems.push('pageerror: ' + e.message));
+  page.setDefaultTimeout(8000);
+  page.on('console', m => { if (['error', 'warning'].includes(m.type())) { problems.push(`${m.type()}: ${m.text()}`); console.error(m.text()); } });
+  page.on('pageerror', e => { problems.push('pageerror: ' + e.message); console.error(e.stack); });
   await page.goto(base + '/frame');
   const frame = page.frames().find(f => f.url().includes('/site/')) ?? await (await page.waitForSelector('iframe')).contentFrame();
   const on = selector => frame.locator(selector);
@@ -54,10 +55,8 @@ async function story(browser, base, width, theme) {
     await page.screenshot({ path: path.join(shots, `${width}-${theme}-${name}-full.png`) });
     await page.setViewportSize({ width, height: width < 600 ? 800 : 860 });
   };
-  const tab = async name => { await on(`#tabs a[href="#${name}"]`).click(); };
+  const tab = async name => { await on(`#tabs a[href="#${name}"]`).click(); await on(`#tabs a[aria-current][href="#${name}"]`).waitFor(); };
 
-  if (process.env.DEBUG) { await page.waitForTimeout(6000); console.log(problems, page.frames().map(f => f.url()), await frame.evaluate(() => document.body?.innerText.slice(0, 500))); }
-  await on('#loading').waitFor();
   await page.screenshot({ path: path.join(shots, `${width}-${theme}-loading.png`) });
   await on('.pad tbody tr').first().waitFor({ timeout: 60000 });
   assert.equal(await frame.evaluate(() => self.origin), 'null');
@@ -74,33 +73,41 @@ async function story(browser, base, width, theme) {
   await shot('learners');
   await on('#lrn').fill('999900000011');
   await on('#enrol').click();
-  await on('#balance').waitFor();
-  assert.equal(await on('#balance').textContent(), '₱38,925.50');
+  await on('#family-owes').waitFor();
+  assert.equal(await on('#family-owes').textContent(), '₱38,925.50');
   assert.match(await on('#learner option:checked').textContent(), /Duyan, Ligaya </);
 
   await on('#amount').fill('100.005');
   await on('#post').click();
   assert.match(await on('#amount-error').textContent(), /two decimals/);
-  await on('#amount').fill('99,999');
-  await on('#post').click();
-  assert.match(await on('#amount-error').textContent(), /more than the balance/);
+  await on('#reference').fill('');
   await on('#amount').fill('10,000.25');
   await on('#post').click();
-  assert.equal(await on('#balance').textContent(), '₱28,925.25');
+  assert.match(await on('#reference-error').textContent(), /reference number/);
+  await on('#reference').fill('PR-101');
+  await on('#amount').fill('10,000.25');
+  await on('#post').click();
+  assert.equal(await on('#family-owes').textContent(), '₱28,925.25');
+  assert.match(await on('#last').textContent(), /already has this reference/);
+  assert.equal(await on('#voucher-owes').textContent(), '₱8,000.00');
   await shot('tuition');
   await on('button.link', { hasText: 'Void this payment' }).first().click();
   await on('#void-now').click();
-  assert.match(await on('#reason-error').textContent(), /why/);
+  assert.match(await on('#reason-error').textContent(), /needs a reason/);
   await on('#reason').fill('Typed twice');
   await shot('void');
   await on('#void-now').click();
-  assert.equal(await on('#balance').textContent(), '₱38,925.50');
+  assert.equal(await on('#family-owes').textContent(), '₱38,925.50');
   await on('#undo').click();
-  assert.equal(await on('#balance').textContent(), '₱28,925.25');
-  const parts = await on('table:has(caption:text("Down payment")) tbody tr td:nth-child(2)').allTextContents();
-  assert.equal(parts.length, 10);
-  const centavos = parts.reduce((sum, t) => sum + Number(t.replace(/[,.]/g, '')), 0);
-  assert.equal(centavos, 3892550);
+  assert.equal(await on('#family-owes').textContent(), '₱28,925.25');
+  const parts = await on('#instalments tbody tr td:nth-child(2)').allTextContents();
+  assert.equal(parts.length, 9);
+  assert.equal(parts.reduce((sum, t) => sum + Number(t.replace(/[,.]/g, '')), 0), 3892550);
+  await on('#amount').fill('29000');
+  await on('#post').click();
+  assert.equal(await on('#family-owes').textContent(), '₱0.00');
+  assert.equal(await on('#family-credit').textContent(), '₱74.75');
+  await on('#undo').click();
 
   await tab('attendance');
   await on('#Absent-learner-1').click();
@@ -118,11 +125,12 @@ async function story(browser, base, width, theme) {
   await on('#score-0-0').fill('9.5');
   await on('#score-0-0').press('Enter');
   assert.equal(await on('#score-error').textContent(), '');
-  assert.match(await on('#last').textContent(), /Saved 9.5 of 10 in Quiz 1 for Bakya/);
+  assert.match(await on('#last').textContent(), /Bakya, Andoy T.: Quiz 1 saved, 9.5 of 10/);
 
   await tab('report-card');
   assert.equal(await on('.card td.slot').count(), 9);
   assert.match(await on('.card').textContent(), /Not computed yet/);
+  assert.match(await on('#never-held').textContent(), /never holds back/);
   await shot('report-card');
   await tab('forms');
   assert.equal(await on('#forms-table tbody tr').count(), 10);

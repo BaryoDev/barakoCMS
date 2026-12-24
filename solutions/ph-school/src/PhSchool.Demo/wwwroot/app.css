@@ -29,13 +29,15 @@ p{margin:0;max-width:66ch}
 header{background:var(--folder);color:var(--folder-ink);padding-top:22px;border-bottom:2px solid var(--folder-edge)}
 header p{margin-top:4px}
 .quiet{font-size:14px}
+.whole{white-space:nowrap}
 nav{display:flex;gap:4px;overflow-x:auto;scrollbar-width:thin;margin-top:16px;padding:4px max(16px,calc((100vw - 1180px)/2 + 3vw)) 0;margin-bottom:-2px}
 nav a{flex:none;display:flex;align-items:center;min-height:44px;padding:6px 15px 5px;border:2px solid var(--folder-edge);border-radius:10px 10px 0 0;background:color-mix(in srgb,var(--folder) 82%,var(--folder-edge));color:var(--folder-ink);text-decoration:none}
 nav a[aria-current]{background:var(--paper);color:var(--ink);border-bottom-color:var(--paper);font-weight:700}
 
 main{padding-block:14px 56px}
 #bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-block:4px 12px;border-bottom:1px solid var(--rule);margin-bottom:22px}
-#last{flex:1 1 240px;color:var(--soft);font-size:15px}
+#bar .actions{flex:none}
+#last{flex:1 1 240px;max-width:none;color:var(--soft);font-size:15px}
 #view:focus{outline:none}
 #loading{max-width:640px;padding-block:28px}
 #loading p{margin-top:12px}
@@ -66,8 +68,9 @@ input[type=checkbox]{width:24px;min-height:24px;height:24px;margin:0;accent-colo
 .tick{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:400;margin:0}
 input[aria-invalid=true]{border-color:var(--red);background:var(--red-wash)}
 .error{color:var(--red);font-size:15px;margin-top:4px}
-form{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));align-items:start}
-form .all{grid-column:1/-1}
+#score-error{margin-bottom:10px}
+.entry{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));align-items:start}
+.entry .all{grid-column:1/-1}
 .hint{color:var(--soft);font-size:14px;margin-top:4px}
 
 .scroll{overflow-x:auto}
@@ -76,14 +79,17 @@ caption{text-align:start;font-weight:700;font-size:18px;padding-bottom:8px}
 th,td{text-align:start;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--rule)}
 thead th{font-size:14px;color:var(--soft);vertical-align:bottom;border-bottom:2px solid var(--rule)}
 th[scope=row]{font-weight:400}
+.mid th,.mid td{vertical-align:middle}
 .num{text-align:end;white-space:nowrap}
+thead .num{white-space:normal}
 small{display:block;color:var(--soft);font-size:14px}
 .red,td .red,small.red{color:var(--red)}
 .pad{border-top:2px solid var(--rule)}
-.pad tbody tr>:first-child{border-inline-end:3px double var(--red)}
+.pad tbody tr:not(.group)>:first-child{border-inline-end:3px double var(--red)}
 tr.off td{color:var(--soft)}
 tr.off .cross{text-decoration:line-through}
-tfoot td,tfoot th{font-weight:700;border-bottom:0;border-top:2px solid var(--rule)}
+tfoot td,tfoot th[scope=row]{font-weight:700;border-bottom:0}
+tfoot tr:first-child>*{border-top:2px solid var(--rule)}
 .group th{background:var(--wash);font-weight:700;font-size:14px;padding-block:5px}
 
 .steps{list-style:none;margin:0;padding:0}
@@ -144,6 +150,7 @@ tfoot td,tfoot th{font-weight:700;border-bottom:0;border-top:2px solid var(--rul
 .next{margin-top:36px;padding-top:18px;border-top:2px solid var(--rule);display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between}
 
 @media(max-width:600px){
+  .wide-only{display:none}
   .stack thead{display:none}
   .stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}
   .stack th,.stack td{border:0;padding:3px 0;text-align:start;white-space:normal}
@@ -152,7 +159,11 @@ tfoot td,tfoot th{font-weight:700;border-bottom:0;border-top:2px solid var(--rul
   .stack td[data-l]{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:8px}
   .stack td[data-l]::before{content:attr(data-l);color:var(--soft);font-size:14px;line-height:24px}
   .stack td:empty{display:none}
+  .stack .link{justify-self:start;justify-content:start;min-height:44px;padding:0;margin-block:-10px}
+  .entry .label.wide-only{display:none}
   .fit th,.fit td{padding-inline:5px}
+  .fit td,.fit tfoot th{font-size:15px}
+  .fit small{font-size:13px}
   .fit th:first-child,.fit td:first-child{padding-inline-start:0}
 }
 @media(prefers-reduced-motion:no-preference){button,.button{transition:background .12s}}
