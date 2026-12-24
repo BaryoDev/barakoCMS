@@ -82,7 +82,8 @@ A host built from the NuGet packages answers the command when its `Program.cs` e
 `Environment.ExitCode = await app.RunBarakoCommandsAsync(args);`, as both hosts in this repository
 do. That call also runs `db-assert`, `db-patch` and `db-apply`, and serves when no command is named.
 A host that still ends with `app.RunJasperFxCommands(args)` has no `db-migrate`, though its start
-log will name the command: change that line first.
+log will name the command: change that line first. Its `db-assert` also does not report an extra column
+or index on `mt_doc_contents`.
 
 ## What a run does
 
@@ -313,7 +314,7 @@ run parked by a newer node is not resumed by it.
 `slug_key` holds the first 200 characters of the content type and of the slug, lower cased by Postgres when the entry
 was written. An upgrade of the collation library (a new base image under the same data volume, for one) can change what
 `lower()` answers for some characters. An entry whose stored key no longer matches is then not found by its slug until
-its row is written again. To recompute every key, stop the API and run this as the app role:
+its row is written again, and the uniqueness check can accept a second entry with that slug. To recompute every key, stop the API and run this as the app role:
 
 ```sql
 DO $refresh$
