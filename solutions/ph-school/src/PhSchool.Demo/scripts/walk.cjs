@@ -120,7 +120,7 @@ async function officialBlanks(page, on, frame, shot, tab, averages) {
     return copy;
   };
 
-  assert.equal(await on('#address').textContent(), 'https://support.lis.deped.gov.ph/support/downloads/');
+  assert.equal(await on('#address').textContent(), 'https://support.lis.deped.gov.ph/support/');
   assert.match(await on('#stays').textContent(), /stays in your browser/);
   assert.match(await on('#stays-empty').textContent(), /grading order of 2015.*four quarters.*have not seen an official blank for three terms/);
   assert.match(await on('#other-maps').textContent(), /do not fit a Grade 7 class/);
@@ -130,7 +130,7 @@ async function officialBlanks(page, on, frame, shot, tab, averages) {
   await shot('blank-refused');
   if (blanks) {
     const narrow = /"Sampaguita" is there in full, but the box is narrow/;
-    const names = { sf5: ['docProps/core.xml', 'xl/comments1.xml', 'xl/workbook.xml'], sf6: ['docProps/core.xml', 'xl/workbook.xml'], sf8: ['docProps/core.xml', 'xl/sharedStrings.xml', 'xl/workbook.xml'], sf10: ['docProps/core.xml', 'xl/sharedStrings.xml', 'xl/workbook.xml'] };
+    const names = { sf5: ['docProps/app.xml', 'docProps/core.xml', 'xl/comments1.xml', 'xl/workbook.xml'], sf6: ['docProps/app.xml', 'docProps/core.xml', 'xl/workbook.xml'], sf8: ['docProps/app.xml', 'docProps/core.xml', 'xl/sharedStrings.xml', 'xl/workbook.xml'], sf10: ['docProps/app.xml', 'docProps/core.xml', 'xl/sharedStrings.xml', 'xl/workbook.xml'] };
     const sf5 = await fill('sf5.xlsx', SF5, names.sf5, narrow);
     assert.match(await on('#filled-notes').textContent(), /Suklay, Perlita S\. has no LRN yet/);
     assert.match(await on('#filled-notes').textContent(), /11 of 11 learners have no final grades yet/);
