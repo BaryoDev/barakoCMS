@@ -178,7 +178,7 @@ async function chargeFees(world, t) {
   await o.field('on', '2027-06-10');
   await t.press(page, '#view form button[type=submit]');
   await page.waitForSelector('#preview');
-  const row = page.locator('#preview tbody tr', { hasText: world.run });
+  const row = page.locator('#preview tbody tr', { hasText: world.lastName });
   t.is('fees in the preview', (await row.locator('td').allInnerTexts()).map(x => x.trim()), ['₱21,500.15', '₱0.00', '4']);
   await o.shot('charge');
   await t.press(page, '#charge');

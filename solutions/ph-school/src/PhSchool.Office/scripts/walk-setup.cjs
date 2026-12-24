@@ -90,7 +90,7 @@ async function leaving(world, t) {
     t.is(`${to} starts enrolled`, await step('Enrolled', { on: '2027-06-14' }), 'Enrolled');
     if (i === 0) {
       await t.press(page, 'text="Move to another section"');
-      await o.field('Section', { label: (await page.locator('[data-field=Section] option').allInnerTexts()).find(x => x.includes(world.run)) });
+      await o.field('Section', { label: (await page.locator('[data-field=Section] option').allInnerTexts()).find(x => x.includes(`Moved ${world.run}`)) });
       await t.press(page, '#this-year button[type=submit]');
       await t.saved(page);
       t.ok('the section changed', (await t.text(page, '#this-year .facts')).includes(`Moved ${world.run}`));

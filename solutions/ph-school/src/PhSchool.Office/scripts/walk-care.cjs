@@ -292,6 +292,22 @@ async function busyOffice(world, t) {
   await o.end();
 }
 
+// A whole office is one address to the server, so what one person asks for has to stay small.
+async function fewRequests(world, t) {
+  const cost = async (o, run) => { const before = o.log.urls.length; await run(); await t.quiet(o.page); return o.log.urls.length - before; };
+  const within = (what, n, most) => t.ok(`${what} takes ${n} requests, at most ${most}`, n > 0 && n <= most);
+  for (const [role, most] of [['registrar', 13], ['cashier', 6]]) {
+    const o = await t.office(role);
+    within(`finding and opening a learner as ${role}`, await cost(o, async () => { await o.page.fill('#search', 'HalimbawaA'); await t.press(o.page, '#learners button'); await o.page.waitForSelector('#learner-name, #pay'); }), most);
+    await o.end();
+  }
+  const o = await t.office('teacher');
+  within('opening a class', await cost(o, () => t.press(o.page, '#classes button')), 8);
+  within('another term', await cost(o, () => t.press(o.page, '[data-term="2"]')), 1);
+  t.is('back to the first term', await cost(o, () => t.press(o.page, '[data-term="1"]')), 0);
+  await o.end();
+}
+
 async function measuredWrong(world, t) {
   const { api, made, year } = await start(world, t);
   const learner = await made('learner', { LastName: `Sukat${world.run}`, FirstName: 'Subok', Sex: 'male', BirthDate: '2015-01-05' });
@@ -331,8 +347,14 @@ async function anotherPerson(world, t) {
   await t.quiet(page);
   t.is('one sign-in is enough for somebody else', await page.locator('[data-field=password]').count(), 0);
   t.ok('and opens their own school', (await t.text(page, '#school')).includes('Two') && await page.locator('#search').count() === 1);
+  await page.unrouteAll();
+  await page.context().unrouteAll();
+  const refreshToken = await page.evaluate(() => JSON.parse(sessionStorage.getItem('school-office')).refresh);
   await page.click('#sign-out');
   await page.waitForSelector('[data-field=password]');
+  await t.quiet(page);
+  const again = await fetch(`${world.URL}/api/auth/refresh`, { method: 'POST', headers: { 'X-Tenant': 'sample-two', 'Content-Type': 'application/json' }, body: JSON.stringify({ refreshToken }) });
+  t.is('a sign-out ends the session at the server', [Boolean(refreshToken), again.status], [true, 401]);
 
   let code = null;
   await page.route('**/api/auth/login', route => route.fulfill({ json: { requiresMfa: true, mfaChallengeToken: 'sample' } }));
@@ -360,4 +382,4 @@ async function tabLeftBehind(world, t) {
   t.is('and forgets the session', await page.evaluate(() => sessionStorage.length), 0);
 }
 
-module.exports = { keepsWhatIsStored, rightChild, postedOnce, usedReceipt, steppedOnce, strangeDates, busyOffice, measuredWrong, anotherPerson, tabLeftBehind };
+module.exports = { keepsWhatIsStored, rightChild, postedOnce, usedReceipt, steppedOnce, strangeDates, busyOffice, fewRequests, measuredWrong, anotherPerson, tabLeftBehind };
