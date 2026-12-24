@@ -4,6 +4,7 @@ import { classList, kept } from '../records.js';
 import { byName, count, sectionName, statusWords, today, yearName } from '../words.js';
 import { forgetAll, mayLeave } from '../work.js';
 import { gradesPart } from './grades.js';
+import { hasRatings, ratingsPart } from './ratings.js';
 import { scoresPart } from './scores.js';
 
 async function classesOf(office) {
@@ -33,7 +34,8 @@ const peoplePart = async page => h('section', { id: 'class-list' }, table({ capt
 ], page.learners));
 
 const PARTS = [
-  { id: 'scores', label: 'Scores', draw: scoresPart, byTerm: true },
+  { id: 'scores', label: 'Scores', draw: scoresPart, byTerm: true, when: page => !hasRatings(page) },
+  { id: 'ratings', label: 'Ratings', draw: ratingsPart, byTerm: true, when: hasRatings },
   { id: 'grades', label: 'Term grades', draw: gradesPart, byTerm: true, shows: me => me.can('read_grades') },
   { id: 'people', label: 'Class list', draw: peoplePart },
 ];
@@ -44,12 +46,14 @@ const PARTS = [
  */
 function pageOf(office, cls, terms) {
   const box = h('div');
-  const parts = PARTS.filter(p => !p.shows || p.shows(office.me));
+  const parts = () => PARTS.filter(p => (!p.shows || p.shows(office.me)) && (!p.when || p.when(page)));
   let drawing = 0;
   const page = {
-    office, cls, terms, box, term: null, part: parts[0], learners: [], scores: null, items: new Map(), sheet: null,
+    office, cls, terms, box, term: null, part: PARTS[0], learners: [], scores: null, excuses: null, items: new Map(), sheet: null,
     mayWrite: office.me.creates('score') && cls.Teacher === office.me.userId,
     isLocked: () => page.sheet?.answer?.terms.find(t => t.termId === page.term.id)?.locked === true,
+    // The grade of this term came with the learner, from the section before or from another school.
+    cameWithGrade: () => new Set((page.sheet?.answer?.learners ?? []).filter(l => l.grades.some(g => g.term === page.term.Number && !g.decision && (g.broughtFrom || g.fromSchool))).map(l => l.enrolmentId)),
     async readSheet() {
       if (page.sheet || !office.me.can('read_grades')) return;
       try {
@@ -64,13 +68,14 @@ function pageOf(office, cls, terms) {
       box.classList.add('busy');
       try {
         if (page.part.byTerm) await page.readSheet();
+        if (!parts().includes(page.part)) page.part = parts()[0];
         const inner = await page.part.draw(page);
         if (mine !== drawing) return;
-        fill(box, choices(page, parts), news && h('div.space-below', null, done(news)), inner);
+        fill(box, choices(page, parts()), news && h('div.space-below', null, done(news)), inner);
         box.querySelector('.done')?.focus();
       } catch (problem) {
         if (!(problem instanceof Refused)) throw problem;
-        if (mine === drawing) fill(box, choices(page, parts), message('This could not be opened', problem.reasons.map(r => r.text)));
+        if (mine === drawing) fill(box, choices(page, parts()), message('This could not be opened', problem.reasons.map(r => r.text)));
       } finally {
         if (mine === drawing) box.classList.remove('busy');
       }

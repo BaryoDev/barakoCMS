@@ -7,6 +7,7 @@ import { once } from '../once.js';
 import { calledOf, change, create, enrolmentsOf, kept, learner, open } from '../records.js';
 import { byName, grade, recordCode, shortDate, today, yearName } from '../words.js';
 import { statusTag } from './learners.js';
+import { outsideGrades } from './outside.js';
 import { releaseAdvice, yearSteps } from './steps.js';
 
 // Not a rule of anybody, only wide enough for a child in school, to catch weight and height typed in each other's box.
@@ -21,10 +22,11 @@ export async function learnerPage(office, id) {
   const papers = h('div');
   const past = h('div.stacked');
   const drawPast = async () => { if (me.can('read_learner_record')) fill(past, await history(id), await releaseAdvice(id)); };
-  const [name, steps, told, people, moved, measured] = await Promise.all([
+  const [name, steps, told, people, moved, measured, outside] = await Promise.all([
     calledOf(id, office.year, me.reads('learner')),
     office.year && me.reads('enrolment') && yearSteps(office, id, { ondone: () => Promise.all([drawPapers(office, id, papers), drawPast()]) }),
     details(office, id), me.reads('guardian') && family(office, id), me.reads('transfer-record') && transfers(id, office), me.can('read_health_records') && measurings(office, id),
+    office.year && me.reads('outside-grade') && me.reads('class') && me.reads('enrolment') && outsideGrades(office, id),
     drawPast(), me.reads('learner-document') && office.year && drawPapers(office, id, papers),
   ]);
   return [
@@ -32,7 +34,7 @@ export async function learnerPage(office, id) {
     top(h('span.name', { id: 'learner-name' }, name), null, h('div.actions', null,
       me.can('read_statement_of_account') && button('Open the account', () => office.go('payments', { learner: id })))),
     h('div.two.even', null,
-      h('div.stacked', null, steps, papers),
+      h('div.stacked', null, steps, papers, outside),
       h('div.stacked', null, told, people, past, moved, measured)),
   ];
 }
@@ -55,7 +57,7 @@ async function details(office, id) {
     fill(box, h('h3', null, 'Details'), news && h('div.space-below', null, done(news)), facts([
       ['Last name', data.LastName], ['First name', data.FirstName], row('Middle name', 'MiddleName'), row('Name extension', 'NameExtension'),
       row('LRN', 'Lrn') ?? (office.me.creates('learner') ? ['LRN', 'None yet'] : null),
-      ['Sex', data.Sex === 'male' ? 'Male' : 'Female'], row('Birth date', 'BirthDate', shortDate), row('Address', 'Address'), row('Health notes', 'HealthNotes'),
+      ['Sex', data.Sex === 'male' ? 'Male' : 'Female'], row('Birth date', 'BirthDate', shortDate), row('Mother\u2019s maiden name', 'MothersMaidenName'), row('Mother tongue', 'MotherTongue'), row('Address', 'Address'), row('Health notes', 'HealthNotes'),
       ['In this system', recordCode(id)],
     ]), office.me.changes('learner') && h('p.space-above', null, button('Change the details', edit, { id: 'edit-details' })));
     if (news) box.querySelector('.done').focus();

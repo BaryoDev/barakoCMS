@@ -1,8 +1,9 @@
-import { post } from '../api.js';
+import { Refused, post } from '../api.js';
 import { button, fill, h, linkButton, message, table } from '../dom.js';
 import { panel } from '../editor.js';
 import { form } from '../form.js';
-import { create, staffMember } from '../records.js';
+import { all, change, create, open, staffMember } from '../records.js';
+import { hasRatings } from './ratings.js';
 import { count, dayOf, shortDate, spaced, statusWords } from '../words.js';
 
 const isMissing = l => l.status !== 'Moved' && l.grade.state !== 'Given' && !l.grade.rating;
@@ -20,9 +21,9 @@ export async function gradesPart(page) {
   const working = h('div', { id: 'grade-work' });
   const who = office.me.can('read_staff_list') && state.by ? (await staffMember(state.by))?.displayName : null;
   return h('div', { id: 'grades' }, lockBar(page, state, rows, working, who), working, behind(sheet.answer, rows),
-    table({ id: 'term-grades', caption: `Grades of the ${term.Name.toLowerCase()}`, empty: 'Nobody is enrolled in this section yet.' }, [
+    table({ id: 'term-grades', caption: `${hasRatings(page) ? 'Ratings' : 'Grades'} of the ${term.Name.toLowerCase()}`, empty: 'Nobody is enrolled in this section yet.' }, [
       { label: 'Learner', cell: l => [l.displayName, l.status !== 'Enrolled' && h('small', null, `${statusWords(l.status)}${l.leftOn ? `, ${shortDate(l.leftOn)}` : ''}`)] },
-      { label: 'Grade', cell: l => h('b', { 'data-grade': l.enrolmentId, class: `grade ${l.grade.state}` }, shownGrade(l.grade)) },
+      { label: hasRatings(page) ? 'Rating' : 'Grade', cell: l => h('b', { 'data-grade': l.enrolmentId, class: `grade ${l.grade.state}` }, shownGrade(l.grade)) },
       { label: 'About it', cell: l => about(page, l, working) },
     ], rows),
     cls.PartOf && sheet.answer.partOf && h('p.hint.space-above', null, `This is one part of ${sheet.answer.partOf}.`));
@@ -36,7 +37,7 @@ function lockBar(page, state, rows, working, who) {
   const mayOpen = state.locked && me.can('reopen_term');
   return h('div.lock.space-below', { 'data-locked': String(state.locked) },
     h('p', null, state.locked ? [h('b', null, `The ${when} is locked`), by && ` ${by}`, '. Nothing in it can change.']
-      : [h('b', null, `The ${when} is open.`), ' Grades follow the scores until it is locked.', state.reason && h('small', null, `Opened again ${by}: ${state.reason}`)]),
+      : [h('b', null, `The ${when} is open.`), hasRatings(page) ? ' Its ratings can change until it is locked.' : ' Grades follow the scores until it is locked.', state.reason && h('small', null, `Opened again ${by}: ${state.reason}`)]),
     mayLock && button(`Lock the ${when}`, () => ask(working, lockForm(page, rows, working)), { id: 'lock' }),
     mayOpen && button('Open it again', () => ask(working, reopenForm(page, working)), { id: 'reopen' }));
 }
@@ -106,9 +107,10 @@ function about(page, l, working) {
   const question = key => g.assumptions.find(a => a.key === key)?.question;
   return [
     lines.map(text => h('p', null, text)),
-    g.reasons.length > 0 && h('ul.plain', { 'data-reasons': l.enrolmentId }, g.reasons.map(r => h('li', null, r))),
+    g.reasons.length > 0 && !g.rating && h('ul.plain', { 'data-reasons': l.enrolmentId }, g.reasons.map(r => h('li', null, r))),
     g.open.map(o => h('p.hint', null, `Not confirmed: ${question(o.key) ?? ''} With "${o.ifTheAnswerIs}" the grade is ${o.grade}${o.passed == null ? '' : o.passed ? ', which passes' : ', which does not pass'}.`)),
-    g.needsDecision && page.office.me.creates('moved-term-decision') && linkButton('Decide which scores count', () => ask(working, decision(page, l, working)), { 'data-decide': l.enrolmentId }),
+    g.needsDecision && page.office.me.creates('moved-term-decision') && linkButton('Decide which scores count', () => decide(page, l, working), { 'data-decide': l.enrolmentId }),
+    g.decision && !page.isLocked() && l.status !== 'Moved' && page.office.me.changes('moved-term-decision') && linkButton('Change the decision', () => decide(page, l, working), { 'data-decide': l.enrolmentId }),
     g.steps && h('details', { 'data-steps': l.enrolmentId }, h('summary', null, g.grade == null ? 'What is there so far' : 'How it was worked out'), steps(g)),
     l.earlier.map(earlierScores),
   ];
@@ -137,17 +139,30 @@ const earlierScores = e => h('details', null, h('summary', null, `Scores in ${e.
 
 const DECIDED = { 'this-section': 'only the scores of this section count', 'earlier-section': 'only the scores of the section before count', 'both-sections': 'the scores of both sections count together', 'not-counted': 'it does not count' };
 
-function decision(page, l, working) {
+async function decide(page, l, working) {
+  try {
+    const kept = l.grade.decision && (await all('moved-term-decision', { Class: page.cls.id, Term: page.term.id, Enrolment: l.enrolmentId }))[0];
+    ask(working, decision(page, l, working, kept && { ...await open(kept.id), id: kept.id }));
+  } catch (problem) {
+    if (!(problem instanceof Refused)) throw problem;
+    ask(working, message('The decision could not be opened', problem.reasons.map(r => r.text)));
+  }
+}
+
+// `made` is the decision that stands. The one before stays in the history of the entry.
+function decision(page, l, working, made) {
   const before = [...new Map(l.earlier.map(e => [e.class.classId, e.class.section]))];
   const options = [['this-section', 'Only the scores of this section'], ['both-sections', 'The scores of both sections together'], ...before.map(([id, section]) => [`earlier-section ${id}`, `Only the scores of ${section}`])];
-  return panel(`Which scores count for ${l.displayName}?`, form({
-    fields: [{ name: 'choice', label: 'What counts', type: 'choice', options, required: true }, { name: 'reason', label: 'Why', type: 'long', max: 500, required: true }],
-    action: 'Save the decision', cancel: () => fill(working),
+  const value = made && [made.data.Choice, made.data.FromClass].filter(Boolean).join(' ');
+  return panel(made ? `Change the decision for ${l.displayName}` : `Which scores count for ${l.displayName}?`, form({
+    fields: [{ name: 'choice', label: 'What counts', type: 'choice', options, value, required: true }, { name: 'reason', label: made ? 'Why it changes' : 'Why', type: 'long', max: 500, required: true }],
+    action: made ? 'Save the new decision' : 'Save the decision', cancel: () => fill(working),
     async save({ choice, reason }, key) {
       const [Choice, FromClass] = choice.split(' ');
-      await create('moved-term-decision', { Class: page.cls.id, Term: page.term.id, Enrolment: l.enrolmentId, Choice, FromClass, Reason: reason }, key);
+      const said = { Class: page.cls.id, Term: page.term.id, Enrolment: l.enrolmentId, Choice, FromClass, Reason: reason };
+      if (made) await change('moved-term-decision', made.id, said, made.tag, key); else await create('moved-term-decision', said, key);
       page.sheet = null;
-      return () => page.draw('The decision is saved.');
+      return () => page.draw(made ? 'The new decision is saved.' : 'The decision is saved.');
     },
-  }), 'The learner changed section before this term was locked, and both sections have scores.');
+  }), made ? `The reason until now: ${made.data.Reason}` : 'The learner changed section before this term was locked, and both sections have scores.');
 }

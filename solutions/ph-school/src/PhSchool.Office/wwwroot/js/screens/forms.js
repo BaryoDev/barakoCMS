@@ -3,6 +3,8 @@ import { done, fill, h, linkButton, message, table, top } from '../dom.js';
 import { byTyping, keepFor, kept } from '../records.js';
 import { byName, count, monthName, sectionName, today, yearName } from '../words.js';
 import { form as entryForm } from '../form.js';
+import { lisPart } from './lis.js';
+import { partButtons } from './parts.js';
 
 // The blank stays on the office's own computer. It is kept here so it is chosen once for a pile of learners.
 const blanks = new Map();
@@ -114,6 +116,14 @@ async function one(office, id) {
   ];
 }
 
+const PARTS = [{ id: 'fill', label: 'Fill a form', draw: list }, { id: 'lis', label: 'Check for the LIS', draw: lisPart }];
+
+async function parted(office, more) {
+  if (!office.year) return list(office);
+  const open = PARTS.find(p => p.id === more.part) ?? PARTS[0];
+  return [partButtons(office, 'forms', PARTS, open), await open.draw(office, more)];
+}
+
 const partName = part => part.split('.').map(w => w.replace(/([a-z])([A-Z])/g, (_, a, b) => `${a} ${b.toLowerCase()}`)).join(', ').replace(/^./, c => c.toUpperCase());
 
-export const forms = { id: 'forms', label: 'Official forms', shows: me => me.can('fill_official_forms'), draw: (office, { form }) => form ? one(office, form) : list(office) };
+export const forms = { id: 'forms', label: 'Official forms', shows: me => me.can('fill_official_forms'), draw: (office, more) => more.form ? one(office, more.form) : parted(office, more) };

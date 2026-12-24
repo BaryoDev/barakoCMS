@@ -4,6 +4,7 @@ import { button, done, fill, h, linkButton, mainButton, message } from '../dom.j
 import { editor, panel } from '../editor.js';
 import { once } from '../once.js';
 import { all } from '../records.js';
+import { excusedCells, excusesOf, readExcuses } from './excuses.js';
 import { byName, count, readNumber, shortDate, statusWords, today } from '../words.js';
 import { changed, mayLeave, settled } from '../work.js';
 
@@ -18,10 +19,12 @@ const cellName = (item, enrolment) => `${item}/${enrolment}`;
 // what was there, so the server tells when somebody else changed a score meanwhile.
 async function read(page) {
   const { cls, term } = page;
-  const [items, scores] = await Promise.all([
+  const [items, scores, excuses] = await Promise.all([
     page.items.get(term.id) ?? all('class-record-item', { Class: cls.id, Term: term.id }),
     page.scores ? null : all('score', { Class: cls.id }),
+    page.excuses ?? readExcuses(page),
   ]);
+  page.excuses = excuses;
   if (scores) page.scores = new Map(standing(scores).map(s => [cellName(s.Item, s.Enrolment), String(s.Points)]));
   items.sort((a, b) => a.GivenOn < b.GivenOn ? -1 : a.GivenOn > b.GivenOn ? 1 : byName(a.Title, b.Title));
   page.items.set(term.id, items);
@@ -51,12 +54,15 @@ export async function scoresPart(page) {
     working.querySelector('input,select').focus();
   };
   const when = term.Name.toLowerCase();
+  const came = page.cameWithGrade();
+  const mayBeExcused = page.learners.filter(l => l.status === 'Enrolled' && !came.has(l.enrolmentId));
   return [
     page.isLocked() && page.mayWrite && h('p.note.space-below', { id: 'locked' }, `The ${when} is locked for this class, so its scores cannot change. The principal can open it again.`),
     mayWrite && h('p.actions.space-below', null, button('Add an item', edit(null), { id: 'add-item' })),
     working,
     items.length ? grid(page, items, mayWrite && edit)
       : h('p.hint', { id: 'no-items' }, mayWrite ? `No quiz, exam or other item in the ${when} yet. Add one, then type the scores.` : `No scores in the ${when} yet.`),
+    await excusesOf(page, items, mayBeExcused, working),
   ];
 }
 
@@ -74,8 +80,8 @@ function grid(page, items, edit) {
   const go = mainButton('', save, { id: 'save-scores' });
   const send = once((rows, key) => put(`/api/schools/classes/${page.cls.id}/scores`, { scores: rows.map(({ itemId, enrolmentId, points, was }) => ({ itemId, enrolmentId, points, was })) }, key));
 
-  // The grade of this term came with the learner, from the section before or from another school.
-  const cameWithGrade = new Set((page.sheet?.answer?.learners ?? []).filter(l => l.grades.some(g => g.term === page.term.Number && !g.decision && (g.broughtFrom || g.fromSchool))).map(l => l.enrolmentId));
+  const cameWithGrade = page.cameWithGrade();
+  const excused = excusedCells(page.excuses, cellName);
 
   const showCount = () => {
     for (const one of boxes) one[1].box.toggleAttribute('data-changed', differs(one));
@@ -87,6 +93,7 @@ function grid(page, items, edit) {
 
   const cell = (item, learner, c) => {
     const name = cellName(item.id, learner.enrolmentId);
+    if (excused.has(name)) return h('td.excused', null, 'Excused');
     if (!edit || learner.status === 'Moved' || cameWithGrade.has(learner.enrolmentId)) return h('td', null, were.get(name) ?? '');
     const box = h('input', {
       inputmode: 'decimal', autocomplete: 'off', value: were.get(name) ?? '', 'aria-label': `${learner.displayName}, ${item.Title}, out of ${item.HighestPossibleScore}`, 'data-c': c,
@@ -149,7 +156,7 @@ function grid(page, items, edit) {
 
   // An answer was lost, and the scores of that press are the ones that were saved. The boxes keep what is typed now.
   async function readAgain() {
-    page.sheet = page.scores = null;
+    page.sheet = page.scores = page.excuses = null;
     await read(page);
     were = page.scores;
     throw new Refused(409, [{ text: 'It worked the first time you pressed. What you changed after that is not saved yet. Press Save once more.' }]);

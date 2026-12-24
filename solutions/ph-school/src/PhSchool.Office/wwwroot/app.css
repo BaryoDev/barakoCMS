@@ -236,3 +236,15 @@ td>.link{white-space:nowrap}
   .stack .steps .num{text-align:end;white-space:nowrap;overflow-wrap:normal}
   .stack .steps th[scope=row]{font-weight:400}
 }
+.excused{font-size:14px;color:var(--soft)}
+.roll li.rated{grid-template-columns:minmax(0,1fr) minmax(0,2fr);align-items:start}
+.rating{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:flex-start}
+.rating label.words{flex:1 1 260px}
+.rating input,.rating select{display:block;width:auto;max-width:220px}
+.rating input,.rating select,.rating textarea{font-weight:400}
+.rating textarea{min-height:66px}
+.rating [aria-invalid=true]{border-color:var(--red);background:var(--red-wash)}
+@media(max-width:600px){.roll li.rated{grid-template-columns:minmax(0,1fr)}}
+.pair{display:inline-flex;flex-wrap:wrap;gap:4px 18px}
+.finding .what{margin:10px 0 0;padding:0;list-style:none}
+.finding .what li+li{margin-top:12px;padding-top:12px;border-top:1px solid var(--rule)}

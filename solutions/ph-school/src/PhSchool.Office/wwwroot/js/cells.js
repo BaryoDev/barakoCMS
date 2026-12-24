@@ -8,7 +8,7 @@ const PER_BATCH = 100;
  * to { was, now, data }. The sheet is read again first, so pressing Save after a lost answer adds nothing
  * twice, and a cell somebody else changed is reported and not written over.
  */
-export async function saveCells({ type, load, nameOf, valueOf, changes }) {
+export async function saveCells({ type, load, nameOf, valueOf, say = valueOf, changes }) {
   const there = new Map((await load()).map(row => [nameOf(row), row]));
   const uncleared = ({ Cleared, ClearReason, ClearedBy, ClearedAt, ...rest }) => rest;
   const saved = new Map();
@@ -19,7 +19,7 @@ export async function saveCells({ type, load, nameOf, valueOf, changes }) {
     const row = there.get(name);
     const value = row ? valueOf(row) : '';
     if (value === cell.now) saved.set(name, value);
-    else if (value !== cell.was) problems.set(name, { text: `Somebody else saved ${value} here. Look, then save again to replace it.`, was: value });
+    else if (value !== cell.was) problems.set(name, { text: `Somebody else saved ${row ? say(row) : 'nothing'} here. Look, then save again to replace it.`, was: value });
     else if (row) edited.push([name, cell, row]);
     else added.push([name, cell]);
   }
