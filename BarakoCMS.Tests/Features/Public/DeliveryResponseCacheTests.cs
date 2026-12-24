@@ -846,7 +846,8 @@ public class DeliveryResponseCacheTests(IntegrationTestFixture fixture)
 
     private async Task<(Host Host, Gate Gate, string Tenant, string Type)> GatedAsync(params IStartupFilter[] more)
     {
-        var cached = Cached();
+        // The private site answer is kept, so a later request reaches the output cache without waiting.
+        var cached = Cached(("Delivery:PrivateSite:CacheSeconds", "3600"));
         var gate = new Gate();
         var factory = cached.Factory.WithWebHostBuilder(b =>
             b.ConfigureServices(s =>
@@ -1002,6 +1003,33 @@ public class DeliveryResponseCacheTests(IntegrationTestFixture fixture)
         Reads(host, type).Should().Be(0, "the newest answer is shared too");
 
         gate.Release();
+        await held;
+    }
+
+    [Fact]
+    public async Task A_read_after_a_second_publish_does_not_wait_for_one_that_began_after_the_first()
+    {
+        var leading = new Gate("X-Test-Lead");
+        var (host, gate, tenant, type) = await GatedAsync(leading);
+        await using var factory = host.Factory;
+        var id = await EntryAsync(host, tenant, type, "between", "before-publish");
+        using var client = In(host, tenant);
+        var url = $"/api/public/{type}/between";
+
+        var held = HeldReadAsync(client, url);
+        await gate.Held.WaitAsync(Bound, Ct);
+        await EntryAsync(host, tenant, type, "between", "second-version", id: id);
+        var between = HeldReadAsync(client, url, "X-Test-Lead");
+        await leading.Held.WaitAsync(Bound, Ct);
+        await EntryAsync(host, tenant, type, "between", "third-version", id: id);
+
+        var later = BodyAsync(client, url);
+        await Task.WhenAny(later, Task.Delay(Bound, Ct));
+        gate.Release();
+        leading.Release();
+
+        (await later).Should().Contain("third-version");
+        (await between).Should().Contain("second-version", "the control: it was still running at the second publish");
         await held;
     }
 

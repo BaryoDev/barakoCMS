@@ -24,6 +24,7 @@ public class DeliveryOutputCacheStoreTests
         public readonly ConcurrentDictionary<string, (byte[] Value, string[] Tags)> Entries = new();
         public Func<Task> BeforeSet = () => Task.CompletedTask;
         public Func<Task> BeforeEvict = () => Task.CompletedTask;
+        public Func<Task> AfterEvict = () => Task.CompletedTask;
 
         public ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken) =>
             ValueTask.FromResult(Entries.TryGetValue(key, out var entry) ? entry.Value : null);
@@ -40,6 +41,7 @@ public class DeliveryOutputCacheStoreTests
             await BeforeEvict();
             foreach (var entry in Entries.Where(e => e.Value.Tags.Contains(tag)).ToList())
                 Entries.TryRemove(entry.Key, out _);
+            await AfterEvict();
         }
     }
 
@@ -144,16 +146,42 @@ public class DeliveryOutputCacheStoreTests
     {
         var cache = NewCache();
         var read = cache.Evictions.Begin(TenantTag);
-        long? during = null;
+        var stillStored = false;
+        DeliveryRead? during = null;
         cache.Inner.BeforeSet = async () =>
         {
             await cache.Store.EvictByTagAsync(Tags[1], Ct);
-            during = cache.Evictions.Begin(TenantTag).SharedSince;
+            // The next eviction is the store taking the late entry back.
+            cache.Inner.BeforeEvict = () =>
+            {
+                stillStored = cache.Inner.Entries.ContainsKey("key");
+                during = cache.Evictions.Begin(TenantTag);
+                return Task.CompletedTask;
+            };
         };
 
         await cache.SetAsync(read, 1);
 
-        during.Should().NotBeNull();
+        stillStored.Should().BeTrue("the control: the late entry is in the store at this point");
+        during!.SharedSince.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task An_older_read_is_not_stored_while_the_eviction_is_still_removing()
+    {
+        var cache = NewCache();
+        var older = cache.Evictions.Begin(TenantTag);
+        var ran = false;
+        cache.Inner.AfterEvict = async () =>
+        {
+            ran = true;
+            await cache.SetAsync(older, 1);
+        };
+
+        await cache.Store.EvictByTagAsync(Tags[1], Ct);
+
+        ran.Should().BeTrue("the control: the older read finished inside the eviction");
+        (await cache.GetAsync()).Should().BeNull();
     }
 
     [Fact]

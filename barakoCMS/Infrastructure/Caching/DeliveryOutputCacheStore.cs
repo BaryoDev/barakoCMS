@@ -98,6 +98,7 @@ internal sealed class DeliveryOutputCacheStore(
     private static IOutputCacheStore LeftToTheHost(IOutputCacheStore store) =>
         store is IDisposable or IAsyncDisposable ? new NotOwned(store) : store;
 
+    // A buffer store behind this is written through the byte array call.
     private sealed class NotOwned(IOutputCacheStore inner) : IOutputCacheStore
     {
         public ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken) =>

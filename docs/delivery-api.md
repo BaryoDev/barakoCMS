@@ -842,7 +842,7 @@ Limits of the window:
   that starts after the write has returned is not handed its answer. While any read that began
   before the tenant's last commit is still running, new requests share cached answers only with
   others that started after that commit, so an answer the commit did not touch is read from
-  Postgres once more.
+  Postgres once more. With the response cache on, the redirect lookup has the same check.
 - The response also depends on things no commit tag names: a public file's visibility (read from
   the file store), and a site settings change. Those show after `ExpireSeconds`, not at once.
 - A reference field with no target type is tagged so any content commit in the tenant evicts the
