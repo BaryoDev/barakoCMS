@@ -58,6 +58,12 @@ public sealed record FillOptions
     /// </summary>
     public bool ClearFormulaResults { get; init; } = true;
 
+    /// <summary>Values to take out before anything is filled, for a template somebody left data in.</summary>
+    public IReadOnlyList<CellsToClear> Clear { get; init; } = [];
+
+    /// <summary>Takes out the author, last editor, company, folders and comment authors that the template names.</summary>
+    public bool StripPersonalProperties { get; init; }
+
     public WorkbookLimits Limits { get; init; } = WorkbookLimits.Default;
 }
 
@@ -83,15 +89,26 @@ public static class TemplateFiller
         Dictionary<string, TemplateSheet> sheets = new(StringComparer.OrdinalIgnoreCase);
         HashSet<(string Part, CellAddress At)> filled = [];
         List<string> met = [];
-        foreach (CellFill fill in fills)
+        TemplateSheet Open(SheetEntry entry)
         {
-            (SheetEntry entry, CellRange target) = Locate(map, fill);
             if (!sheets.TryGetValue(entry.Part, out TemplateSheet? sheet))
             {
-                sheet = new TemplateSheet(entry.Name, package.ReadXml(entry.Part));
+                sheet = new TemplateSheet(entry.Label, package.ReadXml(entry.Part));
                 sheets.Add(entry.Part, sheet);
             }
 
+            return sheet;
+        }
+
+        if (options.Clear.Count > 0)
+        {
+            TemplateCleaner.Clear(package, map, options.Clear, Open);
+        }
+
+        foreach (CellFill fill in fills)
+        {
+            (SheetEntry entry, CellRange target) = Locate(map, fill);
+            TemplateSheet sheet = Open(entry);
             CellAddress at = sheet.SingleCell(target)
                 ?? throw new WorkbookException($"The name '{fill.Name}' stands for {target}, which is more than one cell.");
             if (!filled.Add((entry.Part, at)))
@@ -122,6 +139,11 @@ public static class TemplateFiller
             AskForRecalculation(package, map);
         }
 
+        if (options.StripPersonalProperties)
+        {
+            TemplateCleaner.StripPersonalProperties(package, map);
+        }
+
         return new FilledTemplate(package.ToBytes(), met);
     }
 
@@ -132,7 +154,7 @@ public static class TemplateFiller
         foreach (SheetEntry entry in map.Sheets)
         {
             bool open = sheets.TryGetValue(entry.Part, out TemplateSheet? sheet);
-            sheet ??= new TemplateSheet(entry.Name, package.ReadXml(entry.Part));
+            sheet ??= new TemplateSheet(entry.Label, package.ReadXml(entry.Part));
             bool hasFormulas = sheet.ClearFormulaResults();
             any |= hasFormulas;
             if (hasFormulas && !open)
@@ -171,8 +193,7 @@ public static class TemplateFiller
     }
 
     private static SheetEntry SheetNamed(WorkbookMap map, string name) =>
-        map.Sheets.FirstOrDefault(sheet => string.Equals(sheet.Name, name, StringComparison.OrdinalIgnoreCase))
-        ?? throw new WorkbookException($"The workbook has no sheet '{name}'.");
+        map.Find(name);
 
     /// <summary>The chain lists every formula cell. One that is out of date makes Excel report a damaged file.</summary>
     private static void DropCalculationChain(WorkbookPackage package, WorkbookMap map)

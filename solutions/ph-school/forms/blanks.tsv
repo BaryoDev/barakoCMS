@@ -1,3 +1,9 @@
-# name	sha256	url (a dash until the address is confirmed)	title
+# name	sha256	url (a dash where the address is not known)	title
 sf5.xlsx	579976cab9f6b8384f87ddd7c4cec46d4a6aa47c4c67a5df730393a7570401c8	-	School Form 5 (SF 5) Report on Promotion and Learning Progress & Achievement
 sf10-jhs.xlsx	1c7a9430cb2e967f0d6b9fca003205568c7d84b67ce5048a655385f22ab9676e	-	School Form 10 for Junior High School, revised 2025
+sf5k.xlsx	9e96d787c772703f76a79654310b731fa7fd2c8d77453b469821b027b6c9e17b	https://support.lis.deped.gov.ph/support/downloads/schoolforms/School%20Form%205%20SF5K%20Report%20on%20Promotion%20and%20Level%20of%20Proficiency%20for%20Kinder.xlsx	School Form 5 (SF5-K) Report on Promotion and Level of Proficiency for Kinder
+sf6.xlsx	7b6237fac142e3a1e036e4b9a4a86cc66b19b40fa31f81d0994293e2656817df	https://support.lis.deped.gov.ph/support/downloads/School%20Form%206%20Summarized%20Report%20on%20Promotion%20and%20Learning%20Progress%20Achievement.xlsx	School Form 6 (SF6) Summarized Report on Promotion and Learning Progress & Achievement
+sf8.xlsx	6f883238c07fadecc36fb23effd25add212ffb44af691681fc76b3878e4b867d	https://support.lis.deped.gov.ph/support/downloads/schoolforms/School%20Form%208%20SF8%20Learner%20Basic%20Health%20and%20Nutrition%20Report.xlsx	School Form 8 (SF8) Learner Basic Health and Nutrition Report
+sf10-es.xlsx	9fe76439112510c0c063dc30a47049ba498f62fe842cb859d8c0b69001b651f0	https://support.lis.deped.gov.ph/support/downloads/schoolforms/School-Form-10-ES-Learners-Academic%20Permanent-Record%20.xlsx	School Form 10 for Elementary School
+shsf1-7.xlsx	15d4d1dbbe7c8e05bd307f4179cbc26e7073a005e8d0fccc3db90a20665d655f	https://support.lis.deped.gov.ph/support/downloads/schoolforms/Senior%20High%20School%20Forms.xlsx	Senior High School Forms (SF1 to SF7)
+sf10-sshs-2026.xlsx	a08ae34ba7f8e54d19389ba45c61d0ce18b347d877bcd8dd796d66c372ce6774	https://support.lis.deped.gov.ph/support/downloads/schoolforms/SSHS%20SF%2010%20v2026_corrected.xlsx	SSHS SF 10 v2026 corrected
