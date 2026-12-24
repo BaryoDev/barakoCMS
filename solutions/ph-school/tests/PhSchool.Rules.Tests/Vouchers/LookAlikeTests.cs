@@ -27,6 +27,7 @@ public class LookAlikeTests
         { "Halimbawa", "Bituin Ligaya", "Kunwari", "a twin with one name in common" },
         { "Lipunan", "Ligaya", "Hulma", "born on the same day" },
         { "Lipunan", "Bituin Tala", "Hulma", "born on the same day with the same first names" },
+        { "Lipunan", "Ligaya", "Kunwari", "born on the same day with the same middle name" },
         { "Halimbava", "Bituin Tala", "Hulma", "a close surname and another mother" },
     };
 
@@ -60,11 +61,34 @@ public class LookAlikeTests
         Findings("Halimbava", "Bituin Tala", "Kunwari", l => l with { Sex = Sex.Male }).Should().BeEmpty();
     }
 
-    private static List<VoucherFinding> Findings(string last, string first, string? middle, Func<Learner, Learner>? change = null)
+    [Theory]
+    [InlineData("Jr.", "Sr.")]
+    [InlineData("II", "III")]
+    public void Another_suffix_is_another_child(string one, string two) =>
+        Findings("Halimbava", "Bituin Tala", "Kunwari", l => l with { NameExtension = two }, one).Should().BeEmpty();
+
+    [Fact]
+    public void One_surname_and_another_mother_is_another_child() =>
+        Findings("Halimbawa", "Bituin", "Hulma").Should().BeEmpty();
+
+    [Fact]
+    public void A_question_does_not_hide_that_the_summary_leaves_one_of_them_out()
     {
         TestSchool school = TestSchool.Clean(60);
         string id = school.PlainBilled(TestSchool.Esc)[0];
-        TestSchool.Edit(school.Learners, l => l.Id == id, l => Child with { Id = id, Lrn = l.Lrn });
+        List<BillingSummaryLine> before = [.. school.Summary];
+        PlantedMistakes.AddLookAlike(school, id, l => l with { LastName = l.LastName + "h" });
+        school.Summary.Clear();
+        school.Summary.AddRange(before);
+
+        school.Problems().Select(f => f.Code).Should().BeEquivalentTo(VoucherCodes.MaybeSameChild, VoucherCodes.SummaryDiffers);
+    }
+
+    private static List<VoucherFinding> Findings(string last, string first, string? middle, Func<Learner, Learner>? change = null, string? suffix = null)
+    {
+        TestSchool school = TestSchool.Clean(60);
+        string id = school.PlainBilled(TestSchool.Esc)[0];
+        TestSchool.Edit(school.Learners, l => l.Id == id, l => Child with { Id = id, Lrn = l.Lrn, NameExtension = suffix });
         PlantedMistakes.AddLookAlike(school, id, l => (change ?? (x => x))(l with { LastName = last, FirstName = first, MiddleName = middle }));
         return [.. VoucherCheck.Run(school.ToRecords()).Where(f => f.Severity != FindingSeverity.Info || f.Code == VoucherCodes.MaybeSameChild)];
     }

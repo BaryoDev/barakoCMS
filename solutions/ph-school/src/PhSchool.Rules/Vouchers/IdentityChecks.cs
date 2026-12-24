@@ -115,8 +115,7 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
         return !billed.Contains(null)
             && !recorded.Contains(null)
             && recorded.Distinct().Count() == group.Count
-            && billed.ToHashSet().SetEquals(recorded)
-            && !billed.Zip(recorded).Any(pair => pair.First == pair.Second);
+            && billed.ToHashSet().SetEquals(recorded);
     }
 
     private void ReportSwapped(List<LearnerCase> group)
@@ -245,11 +244,6 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
         if ((a.SharesANumber && b.SharesANumber) || index.People[a.LearnerId].AlmostLike(index.People[b.LearnerId]) is not { } likeness)
         {
             return;
-        }
-
-        if (likeness.IsStrong)
-        {
-            index.Corrected.Drop(b.Lines);
         }
 
         log.Add(

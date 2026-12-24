@@ -47,6 +47,20 @@ public class ReviewWordingTests
     }
 
     [Fact]
+    public void A_learner_with_the_LRN_of_one_who_has_a_strange_number_is_not_a_swap()
+    {
+        string? theirs = _school.Learner(_other).Lrn;
+        _school.EditLines(_learner, l => l with { Lrn = theirs });
+        _school.EditLines(_other, l => l with { Lrn = "999911112222" });
+
+        List<VoucherFinding> problems = _school.Problems();
+
+        problems.Should().NotBeEmpty();
+        problems.Select(f => f.Code).Should().NotContain(VoucherCodes.LrnSwapped);
+        problems.SelectMany(f => f.Records).Select(r => r.Id).Should().Contain([_learner, _other]);
+    }
+
+    [Fact]
     public void An_LRN_of_another_billed_learner_names_that_learner()
     {
         _school.EditLines(_learner, l => l with { Lrn = _school.Learner(_other).Lrn });
@@ -92,6 +106,15 @@ public class ReviewWordingTests
     }
 
     [Fact]
+    public void Unlinked_charges_do_not_matter_where_the_subsidy_may_pay_every_fee()
+    {
+        Unlink(_learner);
+        TestSchool.Edit(_school.Programmes, p => p.Id == TestSchool.Esc, p => p with { Ceiling = PolicyValue<SubsidyCeiling>.Known(SubsidyCeiling.TuitionAndOtherFees, p.Ceiling.Source) });
+
+        _school.Problems().Should().BeEmpty();
+    }
+
+    [Fact]
     public void A_school_that_links_no_charge_is_told_once()
     {
         foreach (string id in _school.Charges.Select(c => c.LearnerId).ToList())
@@ -133,6 +156,21 @@ public class ReviewWordingTests
         GiveOn("signed-grant-form", new DateOnly(2027, 10, 5));
         _school.Documents.Add(new DocumentOnFile(_learner, "signed-grant-form", TestSchool.Year, TestSchool.FirstDay));
         _school.Problems().Should().BeEmpty();
+
+        _school.Documents.RemoveAll(d => d.LearnerId == _learner && d.ReceivedOn == TestSchool.FirstDay && d.Kind == "signed-grant-form");
+        _school.Problems().Should().ContainSingle();
+        _school.Documents.Add(new DocumentOnFile(_learner, "signed-grant-form", TestSchool.Year));
+        _school.Problems().Should().BeEmpty("nobody knows when the other copy came");
+    }
+
+    [Fact]
+    public void A_paper_that_came_in_today_is_not_one_that_is_still_to_come()
+    {
+        _school.Documents.Add(new DocumentOnFile(_learner, "sample-other-paper", TestSchool.Year, _school.AsOf));
+        _school.Problems().Should().BeEmpty();
+
+        _school.Documents.Add(new DocumentOnFile(_learner, "sample-other-paper", TestSchool.Year, _school.AsOf.AddDays(1)));
+        Only(VoucherCodes.DateNotPossible);
     }
 
     [Fact]
