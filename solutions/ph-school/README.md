@@ -275,6 +275,7 @@ What we tried: on Linux, with containers as the other computers and a browser th
 and vouchers, what they paid, what they still owe, and for how long. `section=` gives one section, `asOf=` another
 day than today, and `page=` and `pageSize=` a page. The cashier, the principal and the auditor can read it, as they
 can a statement. The most overdue come first, and `totals` is of all of them and not of the page.
+On the screens it is the tab **Balances**, which also prints the whole list.
 
 - Every amount is the one on that learner's statement, and the totals are their sum to the centavo.
 - What is overdue is split into 1 to 30, 31 to 60, 61 to 90 and more than 90 days. These ages are our own choice, not
