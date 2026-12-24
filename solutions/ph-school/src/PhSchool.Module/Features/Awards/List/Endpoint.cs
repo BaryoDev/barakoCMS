@@ -37,7 +37,7 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolEntries entries, Grade
             var cleared = (await entries.PointingAtAnyAsync(SchoolTypes.AwardClearance, "Enrolment", enrolments, SchoolEntries.MostInASchool, ct))
                 .Select(c => new EntryReader(c, SchoolTypes.AwardClearance))
                 .ToDictionary(c => c.RequiredReference("Enrolment"), c => c.RequiredYesNo("HasDerogatoryRecord"));
-            var (policy, recorded) = await sheets.PolicyAsync(year.Id, SchoolMapper.ToSchoolYear(year), new(req.GradeLevel), ct);
+            var (policy, recorded, _) = await sheets.PolicyAsync(year.Id, SchoolMapper.ToSchoolYear(year), new(req.GradeLevel), ct);
             await Send.OkAsync(new AwardRound(loaded, policy, cleared).Answer($"{req.SchoolYear}-{req.SchoolYear + 1}", req.GradeLevel, recorded ? [] : [GradeSheet.NoAdoption]), ct);
         }
         catch (UnreadableRecordException e)

@@ -72,7 +72,7 @@ internal sealed class EnrolmentHook(EnrolmentChecks checks, TimeProvider clock) 
             errors.AddRange(await checks.SeatAsync(enrolment, entry, ct));
         }
 
-        errors.AddRange(SectionChange.Record(context, before, entry, enrolment.Status, clock.Today()));
+        errors.AddRange(SectionChange.Record(context, before, entry, enrolment.Status, clock.Today(), SchoolMapper.ToSpan(new EntryReader(year, SchoolTypes.SchoolYear))));
 
         return errors;
     }

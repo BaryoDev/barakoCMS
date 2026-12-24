@@ -32,7 +32,7 @@ internal abstract class RatingHook(IDocumentSession session) : GradeHook(session
     {
         var section = await FollowAsync(context, taught, "Section", SchoolTypes.Section, ct);
         var year = await FollowAsync(context, section, "SchoolYear", SchoolTypes.SchoolYear, ct);
-        var (policy, _) = await Sheets.PolicyAsync(year.EntryId, new(year.RequiredInt("StartYear")), section.RequiredGradeLevel("GradeLevel"), ct);
+        var (policy, _, _) = await Sheets.PolicyAsync(year.EntryId, new(year.RequiredInt("StartYear")), section.RequiredGradeLevel("GradeLevel"), ct);
         return policy.IsGiven ? KeyStageOne.Problems(policy.Value, record(entry.RequiredText("Code"))) : policy.Reasons;
     }
 }

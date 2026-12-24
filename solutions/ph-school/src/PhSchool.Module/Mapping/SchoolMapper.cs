@@ -119,6 +119,11 @@ public static class SchoolMapper
     internal static SchoolYearDates? ToDates(EntryReader schoolYear) =>
         (schoolYear.Date("EnrolmentOpensOn"), schoolYear.Date("EndsOn")) is ({ } opens, { } last) ? new SchoolYearDates(opens, last, SetBySchool) : null;
 
+    /// <summary>The first and last day of a year. Without dates of the school it is any day classes could be held, which is our reading.</summary>
+    internal static (DateOnly First, DateOnly Last) ToSpan(EntryReader schoolYear) =>
+        (schoolYear.Date("EnrolmentOpensOn") ?? new DateOnly(schoolYear.RequiredInt("StartYear"), 1, 1),
+            schoolYear.Date("EndsOn") ?? new DateOnly(schoolYear.RequiredInt("StartYear") + 1, 7, 31));
+
     /// <summary>A waived document counts as received: a person decided the school does not need it.</summary>
     /// <param name="documents">The learner's documents.</param>
     /// <param name="schoolYear">The year they are asked for. A paper of another year does not count.</param>

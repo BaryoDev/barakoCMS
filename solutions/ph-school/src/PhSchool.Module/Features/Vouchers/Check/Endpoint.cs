@@ -31,10 +31,11 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolEntries entries, Vouch
 
         try
         {
-            var records = await loader.LoadAsync(year, req.AsOf ?? clock.Today(), ct);
-            var findings = VoucherCheck.Run(records);
+            var loaded = await loader.LoadAsync(year, req.AsOf ?? clock.Today(), ct);
+            var read = WhatWasChecked.In(loaded);
+            var findings = read.Warn(loaded.Records, VoucherCheck.Run(loaded.Records));
             await labels.ReadAsync(User, findings, ct);
-            await Send.OkAsync(Response.From(records, findings, labels), ct);
+            await Send.OkAsync(Response.From(loaded.Records, read, findings, labels), ct);
         }
         catch (UnreadableRecordException e)
         {

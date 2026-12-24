@@ -118,6 +118,20 @@ The report card takes only term grades, attendance and decisions of people. It w
 average and the remark itself, so it cannot contradict its own rows. Whatever cannot be worked out is blank with a note.
 Names sort in Filipino order: ñ after n, other accents ignored.
 
+## Our own rules
+
+DepEd does not say these. They are choices of this system, and a school should know them.
+
+- Every number and every rating on an issued report card comes from a locked term. A grade of a term that is not locked
+  is not printed, and the staff see which class has not locked it. No final grade, general average, promotion, remedial
+  mark or award comes from a term that is not locked. A term card with blanks may still be issued.
+- Locking a term keeps the grade of every learner of the class as it is at that moment, with its steps, its reasons and
+  the rules that were used. Whatever shows that term reads what was kept. Records that change later change nothing, and
+  staff see what they would give now. Reopening sets the kept grades aside, with who, when and why, and the next lock
+  keeps new ones. A learner whose grade was held or undecided at the lock has none until the term is reopened.
+- The remark is blank while a recorded decision of the school head is not being used, and when the days marked absent
+  are over the limit already, whatever the days without a mark turn out to be.
+
 ## Not here
 
 - Weights of Grade 12 in 2026-27. They followed an older order that is not held here, so the program refuses them.
