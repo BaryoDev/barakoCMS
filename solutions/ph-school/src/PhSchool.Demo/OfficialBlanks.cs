@@ -9,7 +9,7 @@ namespace PhSchool.Demo;
 internal static class OfficialBlanks
 {
     private const string FourQuarters = "This blank was made for four quarters. The new school year has three terms, and we have not seen an official blank for three terms.";
-    private const string NoGradeRules = "The grade rules are not in yet.";
+    private const string NoGradeRules = "Grades are not put in this form yet.";
     private const string NoneInTheSample = "The made-up school has none of these.";
 
     private static readonly FormProblem TooBig = new(

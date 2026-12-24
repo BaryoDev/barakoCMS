@@ -98,6 +98,75 @@ async function officialBlanks(page, on, frame, shot) {
   assert.deepEqual(asked, [], 'the page asked the network for something while it had the file');
 }
 
+// The numbers are the page's own made-up scores put through the rules. They are not official examples.
+async function grades(on, frame, shot) {
+  const grade = id => on('#grade-' + id).textContent();
+  const open = async id => { await on('#grade-' + id).click(); assert.equal(await frame.evaluate(() => document.activeElement.id), 'workings-title'); };
+  assert.equal(await on('.grade').count(), 11);
+  // One learner's scores land on an exact half, so the open rounding rule would change the grade.
+  assert.equal(await grade('learner-6'), '86or 85');
+  await open('learner-6');
+  assert.equal(await on('#steps tbody tr').count(), 6);
+  assert.match(await on('#steps tfoot').textContent(), /Added up85\.5Term grade86/);
+  assert.match(await on('#open-rules').textContent(), /This rule is not confirmed yet\. .*exact half.*85, with this answer instead/);
+  await shot('grade-steps');
+  await open('learner-2');
+  assert.equal(await on('#open-rules .other').count(), 0);
+  assert.equal(await on('#open-rules details[open]').count(), 0);
+  assert.match(await on('#open-rules summary').textContent(), /2 rules used here are not confirmed yet/);
+  // The grade answers to the score at once, and the box keeps the cursor.
+  const before = await grade('learner-2');
+  await on('#score-1-3').fill('0');
+  await on('#score-1-3').press('Enter');
+  assert.equal(await frame.evaluate(() => document.activeElement.id), 'score-2-3');
+  assert.ok(parseInt(await grade('learner-2'), 10) < parseInt(before, 10));
+  await on('#undo').click();
+  assert.equal(await grade('learner-2'), before);
+  // A blank is not a zero.
+  await open('learner-4');
+  assert.equal(await grade('learner-4'), 'Held');
+  assert.match(await on('#held').textContent(), /Quiz 2 is not recorded yet/);
+  assert.equal(await on('#term-grade').count(), 0);
+  await shot('grade-held');
+  await open('learner-3');
+  assert.match(await on('#floor').textContent(), /The scores give 52\./);
+  await on('#fill-term').click();
+  assert.equal(await on('.grade.Held').count(), 0);
+  assert.equal(await on('#fill-term').count(), 0);
+  await on('#subject').selectOption('Music and Arts');
+  assert.match(await on('#part-of').textContent(), /part of MAPEH/);
+  assert.equal(await on('.grade.Held').count(), 11);
+  await on('#subject').selectOption('Mathematics');
+}
+
+async function reportCard(on, frame, shot) {
+  const line = async area => (await on('#card tr', { hasText: area }).first().locator('td').allTextContents()).map(t => t.trim());
+  assert.match(await on('#card').textContent(), /school layout, not the official SF9/);
+  assert.match(await on('.top').textContent(), /School layout, not the official SF9/);
+  assert.match(await on('#never-held').textContent(), /never holds back/);
+  await on('#card-learner').selectOption('learner-6');
+  assert.deepEqual((await line('Mathematics')).slice(0, 5), ['Mathematics', '86', '', '', '']);
+  assert.match(await on('#card').textContent(), /Filipino, Term 1: no grade yet/);
+  await shot('report-card-term-1');
+  await on('#fill-year').click();
+  await on('#through').selectOption('3');
+  const maths = await line('Mathematics');
+  assert.ok(maths.slice(1, 5).every(t => /^\d\d$/.test(t)), maths.join());
+  assert.equal(maths[6], 'Passed');
+  assert.equal(await on('#card tr', { hasText: 'PE and Health' }).count(), 1);
+  assert.match(await on('#results').textContent(), /General average: \d\d.*Promoted\./);
+  assert.match(await on('#open-rules').textContent(), /The official SF9 for three terms/);
+  await shot('report-card-year');
+  await on('#save-card').click();
+  await on('#save-card', { hasText: 'Saved' }).waitFor();
+  const file = Buffer.from(await frame.evaluate(() => window.savedFile), 'base64');
+  assert.equal(file.subarray(0, 2).toString(), 'PK');
+  fs.writeFileSync(path.join(shots, 'report-card.xlsx'), file);
+  await on('#card-learner').selectOption('learner-5');
+  assert.match(await on('#results').textContent(), /Summer Remedial Class: Mathematics, Science/);
+  await on('#card-learner').selectOption('learner-6');
+}
+
 async function story(browser, base, width, theme) {
   const context = await browser.newContext({ viewport: { width, height: width < 600 ? 800 : 860 }, hasTouch: width < 600 });
   await context.addCookies([{ name: 'theme', value: theme, url: base, sameSite: 'Lax' }]);
@@ -230,12 +299,11 @@ async function story(browser, base, width, theme) {
   await on('#score-0-0').press('Enter');
   assert.equal(await on('#score-error').textContent(), '');
   assert.match(await on('#last').textContent(), /Bakya, Andoy T.: Quiz 1 saved, 9.5 of 10/);
+  await grades(on, frame, shot);
 
   await tab('report-card');
-  assert.equal(await on('.card td.slot').count(), 9);
-  assert.match(await on('.card').textContent(), /Not computed yet/);
-  assert.match(await on('#never-held').textContent(), /never holds back/);
-  await shot('report-card');
+  await reportCard(on, frame, shot);
+  await on('#undo').click();
   await tab('forms');
   assert.match(await on('#paper').textContent(), /July 2027, 11 school days counted/);
   assert.equal(await on('#paper tr').count(), 21);

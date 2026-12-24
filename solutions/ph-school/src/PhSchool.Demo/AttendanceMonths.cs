@@ -27,26 +27,28 @@ internal static class AttendanceMonths
             result.Problems);
     }
 
-    public static SheetView Sheet(DemoState state, string month)
-    {
-        DrawnForm drawn = Draw(state, month);
-        SheetModel sheet = drawn.Workbook.Sheets[0];
-        int columns = sheet.Rows.SelectMany(r => r.Cells).Max(c => c.At.Column);
-        return new SheetView(
-            drawn.Layout.Title,
-            Say.Source(drawn.Layout.Source),
-            drawn.Layout.ComparedWithOfficialBlank,
-            [.. Enumerable.Range(1, columns).Select(c => sheet.Columns.FirstOrDefault(w => w.From <= c && c <= w.To)?.Width ?? 9)],
-            [.. Enumerable.Range(1, sheet.Rows.Max(r => r.Number)).Select(n => Row(sheet, n, columns))],
-            [.. drawn.Problems.Select(p => $"{p.Kind} at {p.At}: {p.Path}")]);
-    }
+    public static SheetView Sheet(DemoState state, string month) => SheetViews.Of(Draw(state, month));
 
     public static string Workbook(DemoState state, string month) => Convert.ToBase64String(XlsxWriter.Write(Draw(state, month).Workbook));
+
+    /// <summary>The finished class days of one learner from one day to another, or null when there are none.</summary>
+    public static (int ClassDays, int Absent, int Late)? Between(DemoState state, string learnerId, DateOnly first, DateOnly last)
+    {
+        List<(Learner Learner, DateOnly FirstDay)> register = Register(state);
+        DateOnly from = register.First(x => x.Learner.Id == learnerId).FirstDay;
+        List<ClassDay> days = [.. state.Days.Where(d => d.Date >= first && d.Date <= last && d.Date >= from && IsFinished(d, register))];
+        return days.Count == 0
+            ? null
+            : (days.Count, days.Count(d => d.Marks[learnerId] == Mark.Absent), days.Count(d => d.Marks[learnerId] == Mark.Late));
+    }
+
+    private static List<(Learner Learner, DateOnly FirstDay)> Register(DemoState state) =>
+        [.. ClassSheets.ClassList(state).Select(x => (x.Learner, ClassSheets.FirstDay(state, x.Enrolment)))];
 
     private static (DateOnly First, List<ClassDay> Days, AttendanceResult Result) Count(DemoState state, string month)
     {
         DateOnly first = DateOnly.ParseExact(month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture);
-        List<(Learner Learner, DateOnly FirstDay)> register = [.. ClassSheets.ClassList(state).Select(x => (x.Learner, ClassSheets.FirstDay(state, x.Enrolment)))];
+        List<(Learner Learner, DateOnly FirstDay)> register = Register(state);
         List<ClassDay> days = [.. state.Days.Where(d => SameMonth(d.Date, first) && IsFinished(d, register))];
         AttendanceResult result = AttendanceRegister.Compute(
             first.Year,
@@ -97,35 +99,6 @@ internal static class AttendanceMonths
             ("present", FormData.Number(l.DaysPresent)))));
 
     private static FormLayout Layout() => FormLayout.Parse(Resources.Text(LayoutFile));
-
-    private static SheetRow Row(SheetModel sheet, int number, int columns)
-    {
-        RowModel? row = sheet.Rows.FirstOrDefault(r => r.Number == number);
-        List<SheetCell> cells = [];
-        for (int column = 1; column <= columns; column++)
-        {
-            CellAddress at = new(column, number);
-            if (sheet.IsCoveredByMerge(at))
-            {
-                continue;
-            }
-
-            CellModel? cell = row?.Cells.FirstOrDefault(c => c.At == at);
-            CellRange? merge = sheet.MergeStartingAt(at);
-            CellStyle style = cell?.Style ?? CellStyle.Plain;
-            cells.Add(new SheetCell(
-                cell?.DisplayText ?? "",
-                merge?.Columns ?? 1,
-                merge?.Rows ?? 1,
-                style.Bold == true,
-                style.Horizontal ?? HorizontalAlignment.Left,
-                style.Border is not null and not BorderLine.None,
-                style.Fill,
-                style.FontSize));
-        }
-
-        return new SheetRow(row?.Height, cells);
-    }
 
     private static bool SameMonth(DateOnly date, DateOnly first) => date.Year == first.Year && date.Month == first.Month;
 

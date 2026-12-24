@@ -52,12 +52,13 @@
     "Take attendance and see the month sheet",
     "See a month of attendance as a drawn sheet, and save it as an Excel file where this page allows it",
     "Fill in the official SF5 and the SF10 for junior high school. You pick the blank from your own computer, and only the boxes for this class are written",
-    "Type raw scores. A score above the highest possible is refused",
+    "Type raw scores and see the term grade with every step. A grade with a score missing waits, and says what it waits for",
+    "Draw a report card after any term, with MAPEH in its two parts, the general average and the promotion remark at the end of the year. Save it as an Excel file for one A4 page, where this page allows it. It is a school layout, not the official SF9",
     "Run the voucher check. The clean school shows no mistakes, and each of eighteen planted cases is found, with the evidence, what to do and the rule it rests on"
   ],
   "open": [
-    "Term grades and the report card. The rules go in last, so the tests stay fair",
-    "Grades in SF5 and SF10. Those boxes stay empty. Both blanks are from before the three terms, and no official blank for three terms has been seen",
+    "Grades are not proven yet. The rules come from slides and articles about the DepEd order, not from the order itself, and they have not been tested against official examples. Where a rule is not confirmed, the page says so, and shows the other grade when it would change",
+    "Grades in SF5 and SF10. They are not put in yet. Both blanks are from before the three terms, and no official blank for three terms has been seen",
     "The other school forms: SF1, SF2, SF3, SF4, SF6, SF7, SF8 and SF9. The attendance sheet drawn today uses a made-up layout",
     "Voucher rules that nobody here has read: the amounts, the billing cut-off date, repeaters and transferees. The check only warns about these, or says it cannot check them yet",
     "Saving. This page forgets everything when you close it. The real system will not",

@@ -36,7 +36,8 @@ public sealed record SchoolPolicy(
     IReadOnlyList<DateOnly> MonthlyDueDates,
     Centavos VoucherAmount,
     RuleSource VoucherSource,
-    EnrolmentPolicy Enrolment);
+    EnrolmentPolicy Enrolment,
+    IReadOnlyList<DateOnly> TermEnds);
 
 public enum PaymentPlan
 {
@@ -57,7 +58,17 @@ public enum Mark
 /// <summary>A weekday. <c>NoClassReason</c> is set when classes were suspended.</summary>
 public sealed record ClassDay(DateOnly Date, IReadOnlyDictionary<string, Mark> Marks, string? NoClassReason = null);
 
-public sealed record ScoreItem(string Name, decimal Highest);
+/// <summary>Which part of the term grade a column of scores goes into.</summary>
+public enum ScoreKind
+{
+    Written,
+    Performance,
+    FirstSummative,
+    SecondSummative,
+    TermExam,
+}
+
+public sealed record ScoreItem(string Name, decimal Highest, ScoreKind Kind);
 
 public sealed record ClassRecord(
     string Id,
@@ -200,11 +211,57 @@ public sealed record SheetCell(
     HorizontalAlignment Align,
     bool Border,
     string? Fill,
-    double? FontSize);
+    double? FontSize,
+    bool OnlyUnderline = false,
+    bool Top = false);
 
 public sealed record ScoreCheck(bool Ok, decimal? Value, string? Message);
 
-public sealed record NotDecided(string Label, string Reason);
+public enum GradeState
+{
+    Given,
+    Held,
+    Refused,
+}
+
+/// <summary>One line of the working, as text. <c>IsPart</c> marks an examination inside the examinations.</summary>
+public sealed record GradeStep(string Name, bool IsPart, string? Raw, string? Percentage, string Share, string? Weighted);
+
+/// <summary>A rule nobody has confirmed. <c>Others</c> say what the grade would be, and are empty when nothing changes.</summary>
+public sealed record OpenRule(string Question, IReadOnlyList<string> Others);
+
+/// <summary>The term grade of one learner. <c>Reasons</c> say why there is none. <c>Or</c> holds other grades an open rule could give.</summary>
+public sealed record TermGradeView(
+    string LearnerId,
+    string Name,
+    GradeState State,
+    string? Grade,
+    IReadOnlyList<string> Or,
+    string? Descriptor,
+    IReadOnlyList<string> Reasons,
+    IReadOnlyList<GradeStep> Steps,
+    string? Initial,
+    string? Floor,
+    IReadOnlyList<OpenRule> Open,
+    IReadOnlyList<string> Warnings);
+
+public sealed record ScoreGroup(string Name, string? Share, int Columns);
+
+public sealed record ClassRecordView(
+    string? PartOf,
+    IReadOnlyList<ScoreGroup> Groups,
+    IReadOnlyList<TermGradeView> Learners,
+    bool HasBlanks,
+    string? WeightSource);
+
+/// <summary>Either a problem, or the card. <c>Results</c> are said on the page and not only on the card.</summary>
+public sealed record ReportCardView(
+    IReadOnlyList<string> Problems,
+    SheetView? Sheet,
+    string FileName,
+    IReadOnlyList<string> Results,
+    IReadOnlyList<OpenRule> Open,
+    bool HasBlanks);
 
 /// <summary>One finding with the learner's name in it, and the rule it rests on in words. <c>Heading</c> is the code in plain words.</summary>
 public sealed record Finding(string Code, string? Heading, FindingSeverity Severity, string Problem, string Evidence, string Action, string? RestsOn);
@@ -275,7 +332,8 @@ public sealed class SchoolYearConverter : JsonConverter<SchoolYear>
 [JsonSerializable(typeof(ClassSheet))]
 [JsonSerializable(typeof(AccountView))]
 [JsonSerializable(typeof(ScoreCheck))]
-[JsonSerializable(typeof(NotDecided))]
+[JsonSerializable(typeof(ClassRecordView))]
+[JsonSerializable(typeof(ReportCardView))]
 [JsonSerializable(typeof(VoucherReport))]
 [JsonSerializable(typeof(FormSlot[]))]
 [JsonSerializable(typeof(BlankChoices))]

@@ -53,7 +53,22 @@ public static partial class Interop
     internal static string Workbook(string state, string month) => AttendanceMonths.Workbook(State(state), month);
 
     [JSExport]
-    internal static string TermGrade() => Write(Pending.TermGrade(), Wire.Default.NotDecided);
+    internal static string ClassRecord(string state, string recordId) =>
+        Write(Grades.ClassRecord(State(state), recordId), Wire.Default.ClassRecordView);
+
+    [JSExport]
+    internal static string ReportCard(string state, string learnerId, int throughTerm) =>
+        Write(Grades.ReportCard(State(state), learnerId, throughTerm), Wire.Default.ReportCardView);
+
+    /// <summary>The same card as an .xlsx file, in base64.</summary>
+    [JSExport]
+    internal static string ReportCardWorkbook(string state, string learnerId, int throughTerm) =>
+        Grades.ReportCardWorkbook(State(state), learnerId, throughTerm);
+
+    /// <summary>Fills the blank scores of one class record, or of every record when <paramref name="recordId"/> is empty.</summary>
+    [JSExport]
+    internal static string FillScores(string state, string recordId) =>
+        Write(PracticeScores.Fill(State(state), recordId), Wire.Default.Change);
 
     [JSExport]
     internal static string CheckVouchers(string state, string planted) => Write(VoucherDesk.Check(State(state), planted), Wire.Default.VoucherReport);
