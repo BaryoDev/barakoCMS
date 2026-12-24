@@ -327,11 +327,16 @@ public class TenantImportWriteTests : IAsyncLifetime
     // ---------------------------------------------------------------- a real export, an erase and an import
 
     /// <summary>Exports a seeded tenant, copies the archive to the import folder (the erase removes the export folder) and erases the handle.</summary>
-    private async Task<(string Handle, string File, string Path)> ExportAndEraseAsync(string mark, int scale = 3)
+    private async Task<(string Handle, string File, string Path)> ExportAndEraseAsync(string mark, int scale = 3, params Content[] more)
     {
         var handle = NewHandle();
         _handles.Add(handle);
         await TenantExportSeed.SeedAsync(Store, handle, scale, mark, TenantStatus.Suspended, secrets: true, Ct);
+        await using (var extra = Store.LightweightSession(handle))
+        {
+            extra.Store(more);
+            await extra.SaveChangesAsync(Ct);
+        }
 
         var exported = await ExportAsync(handle);
         var file = $"{handle}.tenant-export.zip";
@@ -483,6 +488,33 @@ public class TenantImportWriteTests : IAsyncLifetime
             (folded.ContentType, folded.Status, folded.CreatedAt, folded.UpdatedAt, folded.CreatedBy, folded.LastModifiedBy)
                 .Should().Be((entry.ContentType, entry.Status, entry.CreatedAt, entry.UpdatedAt, entry.CreatedBy, entry.LastModifiedBy));
         }
+    }
+
+    [Fact]
+    public async Task An_erase_drops_the_stored_list_totals_and_an_import_counts_them_again()
+    {
+        Content Published(SensitivityLevel sensitivity) => new()
+        {
+            Id = Guid.NewGuid(), ContentType = "export_0", Status = ContentStatus.Published, Sensitivity = sensitivity,
+            Data = new() { ["v"] = "totals-mark" },
+        };
+        var (handle, file, path) = await ExportAndEraseAsync(
+            "totals-mark", 3, Published(SensitivityLevel.Public), Published(SensitivityLevel.Members));
+        var schema = Store.Options.DatabaseSchemaName;
+        async Task<int> CountAsync(string sql)
+        {
+            await using var session = Store.QuerySession();
+            return (await session.QueryAsync<int>(sql, Ct, handle)).Single();
+        }
+
+        var rows = $"select count(*)::int from {schema}.barako_list_counts where tenant_id = ?";
+        var stored = $"select coalesce(sum(n), 0)::int from {schema}.barako_list_counts where tenant_id = ?";
+        (await CountAsync(rows)).Should().Be(0, "an erase leaves no row that names the tenant");
+
+        var job = await RunToEndAsync(await CreateJobAsync(handle, file, path, enableWorkflows: false));
+
+        job.State.Should().Be(TenantImportState.Completed, job.Message);
+        (await CountAsync(stored)).Should().Be(2, "the imported drafts are not counted");
     }
 
     [Fact]
