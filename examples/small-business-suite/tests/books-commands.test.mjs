@@ -235,6 +235,10 @@ test('Days of a closed month that are not in the books are listed, marked as clo
   await business.do(addCost, { project, kind: 'Material', description: 'Cement', qty: 1, rate: 500, paidFrom: 'Cash', date: '2026-01-20' });
   await business.do(books.closeMonth, { period: '2026-01' });
   await business.do(addCost, { project, kind: 'Material', description: 'Sand', qty: 1, rate: 200, paidFrom: 'Cash' });
-  const rows = await daysLeft(business.store, { from: '2026-01-01', to: '2026-02-28' }, { ...business.ctx, tenant: null });
+  const { store } = business;
+  let asked = 0;
+  const counting = { definition: (type) => store.definition(type), can: (...what) => store.can(...what), get: (id) => store.get(id), list: (...what) => { asked += 1; return store.list(...what); } };
+  const rows = await daysLeft(counting, { from: '2026-01-01', to: '2026-02-28' }, { ...business.ctx, tenant: null });
+  assert.ok(asked < 20, `59 days are read together, not one by one: ${asked} questions`);
   assert.deepEqual(rows, [{ date: '2026-01-20', closed: true, parts: ['Projects'], total: 500 }, { date: '2026-02-03', closed: false, parts: ['Projects'], total: 200 }]);
 });

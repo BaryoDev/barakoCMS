@@ -32,7 +32,9 @@ async function openPage(browser, site, { name, width, role, start, business, ser
   const page = await context.newPage();
   page.setDefaultTimeout(server ? 60000 : 12000);
   const problems = [];
-  page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/404/.test(m.text())) problems.push(m.text()); });
+  // Two widths work on one server at once. A refusal for coming second is tried again by the app, and each step checks what came of it.
+  const expected = server ? /404|status of 4(09|22)/ : /404/;
+  page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !expected.test(m.text())) problems.push(m.text()); });
   page.on('pageerror', (e) => problems.push(e.stack));
   const main = page.locator('main');
   const dialog = page.getByRole('dialog');
@@ -85,6 +87,8 @@ export async function check(name, title, steps, { role = 'Owner', start = 'const
     const at = await openPage(browser, site, { name, width, role, start, business, server });
     try {
       await steps(at);
+      // A slow server makes the page keep its work and send it later, and what was never sent proves nothing.
+      if (server) await at.page.waitForFunction(() => !document.querySelector('.waiting-count'), null, { timeout: 120_000 });
       assert.deepEqual(at.problems, []);
       console.log(`ok   ${title} at ${width} px`);
     } catch (error) {

@@ -6,6 +6,7 @@ import { lastCosts, readReceipts, readStock } from './data.mjs';
 import { ItemDialog } from './item-dialog.mjs';
 import { ShortTable } from './list.mjs';
 import { PriceDialog, percent } from './price-dialog.mjs';
+import { SuggestedPrices } from './suggested-prices.mjs';
 
 const what = (r) => [MOVES[r.kind] ?? r.kind, r.reason && reasonText(r.reason).toLowerCase()].filter(Boolean).join(', ');
 const columns = [
@@ -36,11 +37,12 @@ export function Item({ store, ctx, run, navigate, params }) {
   const [changing, setChanging] = useState('');
   if (read.value === null && !read.loading && !read.error) return html`<${Page} title="Stock card"><${Notice} tone="wait" title="This item is not here" action=${html`<${Button} onClick=${() => navigate('inventory-stock')}>See all stock<//>`} /><//>`;
   const { item, row } = read.value ?? {};
+  const maySetPrice = store.can('update', 'item') && store.can('create', 'itemPrice');
   const mayMove = store.can('create', 'stockMove') && store.can('create', 'receipt');
   return html`<${Page} title=${item?.Name ?? 'Stock card'} sub=${item && [item.Code, item.Barcode, row?.category].filter(Boolean).join(', ')}
     main=${mayMove && row && html`<${Button} main onClick=${() => navigate('inventory-adjust', { item: item.id, location: params.location })}>Correct the stock<//>`}
-    more=${html`<${Button} icon="left" onClick=${() => navigate('inventory-stock')}>All stock<//>${item && store.can('update', 'item') && html`<${Button} icon="edit" onClick=${() => setChanging('item')}>Change the item<//>`}${item && store.can('update', 'item') && store.can('create', 'itemPrice') && html`<${Button} onClick=${() => setChanging('price')}>Set the price<//>`}`}>
-    <${Loading} of=${read}>${() => item && html`<${Card} ...${{ store, ctx, navigate, params }} ...${read.value} />`}<//>
+    more=${html`<${Button} icon="left" onClick=${() => navigate('inventory-stock')}>All stock<//>${item && store.can('update', 'item') && html`<${Button} icon="edit" onClick=${() => setChanging('item')}>Change the item<//>`}${item && (maySetPrice || store.can('create', 'priceSuggestion')) && html`<${Button} onClick=${() => setChanging('price')}>${maySetPrice ? 'Set the price' : 'Suggest a price'}<//>`}`}>
+    <${Loading} of=${read}>${() => item && html`<${Stack}><${SuggestedPrices} ...${{ store, ctx, run }} item=${item.id} /><${Card} ...${{ store, ctx, navigate, params }} ...${read.value} /><//>`}<//>
     ${changing === 'item' && html`<${ItemDialog} ...${{ store, ctx, run, id: params.id }} onClose=${() => setChanging('')} />`}
     ${changing === 'price' && html`<${PriceDialog} ...${{ store, ctx, run, item, units: read.value.lists.units }} onSaved=${read.reload} onClose=${() => setChanging('')} />`}
   <//>`;

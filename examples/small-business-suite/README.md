@@ -117,7 +117,7 @@ Choose a quiet hour. Nobody can work from step 2 to step 6, so the new screens n
 6. When it says Ready, open the door: `docker compose --env-file settings.txt up -d --wait`.
 
 If step 5 says Stopped, it also says what it found and that nothing was changed, or that it was put back. Bring the repository back to the edition
-you wrote down (`git checkout` and that number), then do step 4 and step 6. If it says that something could not be put back, restore the
+you wrote down (`git checkout` and that number), then do step 4 and step 6. If it says that something could not be put back, or it was cut off, restore the
 backup of step 2 before step 6.
 
 ### When something is wrong

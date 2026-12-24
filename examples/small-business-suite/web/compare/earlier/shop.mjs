@@ -45,7 +45,7 @@ function roundBinary(value) {
  * binary numbers. A quantity below zero became 1, which is a change too. The senior price is the shelf price less 20 percent, with the VAT left in.
  */
 function tillLine({ price, quantity, vatable, senior_discountable: eligible, scanned_after_senior_box: late }, { senior_box_ticked: ticked, vat_rate: vatRate, senior_pwd_rate: seniorRate }, off) {
-  const shelf = dec(price).round(2);
+  const shelf = off.has('priceAsTyped') ? dec(price) : dec(price).round(2);
   const qty = dec(quantity).cmp(0) < 0 ? dec(1) : dec(quantity);
   const isSenior = Boolean(ticked && eligible && (!late || off.has('seniorAllGoods')));
   const withVat = dec(1).add(vatRate);
@@ -81,17 +81,19 @@ function slipFigure(value) {
 
 /** The slip and the list of sales multiply the saved price and quantity again, both cut to two decimals. */
 export function posSale({ lines, tendered, ...sale }, off = NONE) {
+  const cash = tendered || 0;
   const worked = lines.map((line) => tillLine(line, sale, off));
   const total = sum(worked, (line) => line.amount);
   const withVat = worked.filter((line) => line.isTaxed);
   const taxed = sum(withVat, (line) => line.amount);
-  const accepted = lines.length > 0 && dec(tendered).cmp(total) >= 0;
+  const isCash = !off.has('wholeCentavos') || dec(cash).eq(dec(cash).round(2));
+  const accepted = lines.length > 0 && isCash && dec(cash).cmp(total) >= 0;
   const vatable = off.has('vatSplitAddsUp') ? sum(withVat, (line) => line.amount.sub(line.vat)) : taxed.div(dec(1).add(sale.vat_rate));
   const answer = { total_due: money(total), vatable_sales: money(vatable), vat: money(sum(worked, (line) => line.vat)), non_vat_sales: money(total.sub(taxed)), accepted: yesNo(accepted) };
   if (!accepted) return answer;
   const saved = worked.map((line) => savedLine(line, off));
   return {
-    ...answer, line_totals: worked.map((line) => money(line.amount)), change: money(dec(tendered).sub(total)),
+    ...answer, line_totals: worked.map((line) => money(line.amount)), change: money(dec(cash).sub(total)),
     receipt_unit_prices: saved.map((line) => (off.has('slipPriceInFull') ? money : slipFigure)(off.has('slipShowsDiscount') ? line.shelf : line.unit)),
     receipt_line_amounts: saved.map((line) => (off.has('slipAmountInFull') ? money : slipFigure)(line.amount)),
     item_count: money(sum(saved, (line) => line.qty)), sales_list_amount: money(sum(saved, (line) => (off.has('amountFromLines') ? line.amount.round(2) : line.amount))),
@@ -99,7 +101,7 @@ export function posSale({ lines, tendered, ...sale }, off = NONE) {
 }
 
 function savedLine({ shelf, unit, qty, amount }, off) {
-  const saved = { shelf, unit: off.has('priceKept') ? unit : cut(unit), qty: savedQty(qty, off) };
+  const saved = { shelf, unit: off.has('priceKept') || unit.eq(shelf) ? unit : cut(unit), qty: savedQty(qty, off) };
   const isWhole = saved.unit.eq(unit) && saved.qty.eq(qty);
   const isAsCharged = isWhole && (off.has('grossRounded') || !unit.eq(cut(unit)));
   return { ...saved, amount: isAsCharged ? amount : saved.unit.mul(saved.qty) };
@@ -109,7 +111,8 @@ function savedLine({ shelf, unit, qty, amount }, off) {
 export function creditLimit({ credit_limit: limit, credit_sales_oldest_first: sales }, off = NONE) {
   const step = off.has('exactCredit') ? (value) => dec(value) : wholePeso;
   const owed = sales.filter((sale) => !sale.paid && !(sale.voided && off.has('voidFreesCredit')));
-  return { credit_left: money(owed.reduce((left, sale) => step(left.sub(sale.total)), step(limit))) };
+  const amount = (sale) => (off.has('exactCredit') ? dec(sale.total).round(2) : sale.total);
+  return { credit_left: money(owed.reduce((left, sale) => step(left.sub(amount(sale))), step(limit))) };
 }
 
 /** Voiding a sale did not bring its goods back, and a quantity below zero was sold as 1. */
@@ -181,7 +184,7 @@ export function xReading({ sales, reading_date: day, cashier }, off = NONE) {
 
 /** The cost of today, not of the day of the sale. */
 function costOf(items, item, off) {
-  const cost = items[item]?.cost ?? 0;
+  const cost = items[item]?.cost || 0;
   return off.has('costKept') ? dec(cost) : cut(cost);
 }
 
@@ -193,11 +196,20 @@ function lineCosts(items, lines, off) {
   });
 }
 
+/** The tax inside an amount, whatever the goods. */
+const taxInside = (amount) => dec(amount).mul(TAX_IN_REPORTS).div('1.12');
+
+function taxOf(sales, gross, off) {
+  const isCounted = (line) => !off.has('noTaxOnVatFree') || line.free.isZero();
+  if (off.has('taxByLine')) return sum(sales.flatMap((sale) => sale.lines).filter(isCounted), (line) => taxInside(line.amount).round(2));
+  return taxInside(off.has('noTaxOnVatFree') ? gross.sub(sum(sales, (sale) => sale.non_vat)) : gross);
+}
+
 /** Tax is taken as 12/112 of all sales, goods without VAT included, and the cash line shows gross sales. */
 function salesStatus(own, everyone, items, off) {
   if (own.length === 0) return BLANK;
   const gross = totals(own);
-  const tax = off.has('vatOfLines') ? taxes(own) : gross.mul(TAX_IN_REPORTS).div('1.12');
+  const tax = taxOf(own, gross, off);
   const cost = lineCosts(items, own.flatMap((sale) => sale.lines), off);
   const paidBy = (sales, type) => sales.filter((sale) => sale.pay_type === type);
   const charged = paidBy(off.has('ownCharges') ? own : everyone, 'credit');
@@ -228,8 +240,9 @@ export function salesPerCashier({ sales, from_date: from, to_date: to }) {
   };
 }
 
-export function paymentTypes({ sales, report_date: day }) {
-  const groups = groupBy(soldOn(sales, day), (sale) => [sale.pay_type, sale.cashier]);
+export function paymentTypes({ sales, report_date: day }, off = NONE) {
+  const listed = soldOn(sales, day).filter((sale) => !off.has('nothingPaid') || !dec(sale.total).isZero());
+  const groups = groupBy(listed, (sale) => [sale.pay_type, sale.cashier]);
   return { rows: groups.map((list) => ({ pay_type: list[0].pay_type, cashier: list[0].cashier, total: money(totals(list)) })) };
 }
 

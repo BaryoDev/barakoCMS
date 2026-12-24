@@ -5,7 +5,6 @@ import { STEP_LIMIT, ZERO, dec, fail, isBlank, orZero, stored } from './common.m
 import { inTurn, turnsOf } from '../../shared/turns.mjs';
 import { linesOf, nightsOf } from './history.mjs';
 
-const TOO_LONG = 'This changes too much at once. Do it in smaller parts.';
 const isNew = (step, type) => step.op === 'create' && step.contentType === type;
 const isVoid = (step) => step.op === 'transition' && step.transition === 'Void';
 const isRelease = (step) => step.op === 'transition' && step.transition === 'Release';
@@ -21,20 +20,20 @@ export const onBill = (command) => async (store, input, ctx) => {
   const made = await command(store, input, ctx);
   const book = new Book(store, ctx, made.steps);
   const steps = inTurn(ctx, await changedBy(made.steps, book), await complete(store, input, ctx, book, made.steps), seen);
-  if (steps.length > STEP_LIMIT) fail(TOO_LONG);
+  if (steps.length > STEP_LIMIT) fail(made.tooMany);
   return { ...made, steps };
 };
 
 /** The bills these steps change, and the shift they put money in or take it out of. */
 async function changedBy(steps, book) {
-  const found = { bills: [], shift: null };
+  const found = { bills: [], shifts: [] };
   await Promise.all(steps.map(async (step) => {
-    if (step.transition === 'Close') found.shift = step.id;
+    if (step.transition === 'Close') found.shifts.push(step.id);
     else if (ENDS.includes(step.transition)) found.bills.push(step.id);
     else if (isVoid(step) || isRelease(step) || CHANGES.includes(step.contentType)) {
       const { Booking, Shift, MethodKind } = step.data?.Booking ? step.data : await (isRelease(step) ? book.night(step.id) : book.line(step.id));
       found.bills.push(Booking);
-      if (MethodKind) found.shift = Shift;
+      if (MethodKind) found.shifts.push(Shift);
     }
   }));
   return found;

@@ -112,8 +112,9 @@ export class Shop {
     return this.do(stock.createOrder, { supplier, location: this.place, lines, approvedBy: this.staff.get(OWNER.name).id });
   }
 
+  /** Goods without a cost are marked as free, which says nothing about goods that have one. */
   receive(lines, more = {}) {
-    return this.do(stock.receiveDelivery, { supplier: this.supplier, location: this.place, lines, ...more });
+    return this.do(stock.receiveDelivery, { supplier: this.supplier, location: this.place, lines: lines.map((line) => ({ ...line, free: true })), ...more });
   }
 
   /** A delivery goes to the orders still waiting for this item, oldest first. What no order asked for is received by itself. */

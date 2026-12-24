@@ -1,4 +1,4 @@
-import { html, Dialog, Form, Loading, Stack, dec, useForm, useLoad, useToast } from '../../../shell/kit.mjs';
+import { html, Dialog, Form, Loading, Notice, Stack, dec, useForm, useLoad, useToast } from '../../../shell/kit.mjs';
 import { checkItem, itemFields, itemForm, saveItem } from '../../hotel/screens/setup-item-form.mjs';
 import { staffOf } from '../../hotel/commands/rooms.mjs';
 import { setPrice } from '../commands.mjs';
@@ -27,17 +27,22 @@ async function keepPrice({ store, ctx, run, item, values: { Price, Cost } }) {
 
 function ItemForm({ store, ctx, run, entry, all, lists, name, onSaved, onClose }) {
   const toast = useToast();
+  const maySetPrice = store.can('create', 'itemPrice');
   const form = useForm({
     draft: entry || name ? undefined : 'stock-item',
     initial: { ...itemForm(entry ? flat(entry) : null, lists), ...(!entry && { Name: name }) },
     check: (v) => checkItem(v, { all: all.filter((r) => r.id !== entry?.id), lists }),
     submit: async (v) => {
       if (entry) await keepPrice({ store, ctx, run, item: flat(entry), values: v });
-      const saved = await saveItem({ store, ctx, run, entry, values: v, lists });
-      toast.good({ title: `${v.Name.trim()} is saved`, detail: entry ? 'Papers already made keep the old cost and price.' : 'To put stock in, receive a delivery or count it.' });
+      const staff = (await staffOf(store, ctx))?.id;
+      const saved = await saveItem({ store, ctx, run: (command, input) => run(command, { ...input, staff }), entry, values: v, lists });
+      const next = maySetPrice || !v.Price ? 'To put stock in, receive a delivery or count it.' : 'It has no price until the owner or a supervisor accepts the one you suggested.';
+      toast.good({ title: `${v.Name.trim()} is saved`, detail: entry ? 'Papers already made keep the old cost and price.' : next });
       onSaved?.(entry?.id ?? saved.result.id, v);
       onClose();
     },
   });
-  return html`<${Form} form=${form} submitLabel="Save the item" onCancel=${onClose}><${Stack}>${itemFields(form, lists, entry, store)}<//><//>`;
+  return html`<${Form} form=${form} submitLabel="Save the item" onCancel=${onClose}><${Stack}>
+    ${!maySetPrice && html`<${Notice} tone="info" title="The price is only suggested">The owner or a supervisor sets it. Other units with a price are theirs to add too.<//>`}
+    ${itemFields(form, lists, entry, store)}<//><//>`;
 }

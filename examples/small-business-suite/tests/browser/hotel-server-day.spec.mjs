@@ -6,6 +6,7 @@ import { agreedBy, allOnDevice, charge, isLive, meantToHappen, oneAddress, passw
 
 const REPORTS = ['Front desk', 'Supervisor'];
 const NO_ACCOUNTS = 403;
+const A_MINUTE = 61000;
 
 async function offlineHours(hotel) {
   const { page, main, dialog, keep, button, box, sees, closed, text } = hotel;
@@ -64,10 +65,21 @@ async function offlineHours(hotel) {
   await keep('approved');
 }
 
-const everyPage = (role) => async ({ page, main, go, keep, problems }) => {
-  const all = await page.locator('nav a[href^="#"]').evaluateAll((links) => links.map((a) => a.getAttribute('href')));
-  const wanted = [...new Set(all)].filter((h) => /^#(hotel|reports|setup)/.test(h));
-  assert.ok(wanted.length > 10, `${role} has ${wanted.length} pages`);
+const everyPage = (role) => async ({ page, main, dialog, go, keep, problems }) => {
+  const links = () => page.locator('nav a[href^="#"]').evaluateAll((found) => found.map((a) => a.getAttribute('href')));
+  const wanted = [];
+  await main.locator('h1').first().waitFor();
+  for (const part of (await links()).filter((h) => /^#(hotel|reports|setup)-/.test(h))) {
+    await go(part);
+    // The menu follows a moment after the address.
+    await page.waitForTimeout(1500);
+    await main.locator('h1').first().waitFor();
+    const menu = page.getByRole('button', { name: /^All .* screens$/ });
+    if (await menu.isVisible()) await menu.click();
+    wanted.push(...(await links()).filter((h) => h.startsWith(`${part.split('-')[0]}-`) && !wanted.includes(h)));
+    if (await dialog.count()) await page.keyboard.press('Escape');
+  }
+  assert.ok(wanted.length > 20, `${role} has ${wanted.length} pages`);
   for (const hash of wanted) {
     await go(hash);
     await page.waitForFunction((h) => location.hash === h, hash);
@@ -98,10 +110,15 @@ async function ownPassword({ problems, page, go, keep, button, box, sees, main }
   meantToHappen(problems, /401/);
   await keep('my-account');
   for (const [from, to] of [[old, another], [another, old]]) {
+    // The server takes only so many sign-ins a minute.
+    await page.waitForTimeout(A_MINUTE);
     await change(from, to);
-    await sees('Your password is changed', page);
-    await page.waitForEvent('load');
+    await sees('Your password is changed');
+    // What the page was reading while its session ended is refused, and nothing else.
+    if (problems.length) meantToHappen(problems, /401|Please sign in again/);
+    await page.reload();
     await main.getByLabel(/^Present password/).waitFor();
+    assert.equal(await main.getByText('Your password is changed').count(), 0, 'It says so once.');
   }
   await go('#hotel-bookings');
   await sees(/booking/);

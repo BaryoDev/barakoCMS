@@ -5,16 +5,47 @@
 import { create, transition } from '../hotel/commands/common.mjs';
 
 /**
- * Puts the turns around the steps of one save, which changes these bills or sales and puts money in this shift. `seen` is a Map with, for a bill
- * that was read as a whole, the number of turns before reading (see turnsOf). The store then refuses the save when somebody came in between.
+ * Puts the turns around the steps of one save, which changes these bills or sales and puts money in or takes it out of these shifts. `seen` is a
+ * Map with, for a bill that was read as a whole, the number of turns before reading (see turnsOf). The store then refuses the save when somebody
+ * came in between.
  */
-export function inTurn(ctx, { bills = [], shift }, steps, seen = new Map()) {
-  // Always in the same order, so that two saves never each hold what the other one waits for.
-  const wanted = [...new Set(bills)].filter(Boolean).sort().map((bill) => ({ Bill: bill, After: seen.get(bill) }));
-  if (shift) wanted.push({ ...wanted.pop(), Shift: shift });
+export function inTurn(ctx, { bills = [], shifts = [] }, steps, seen = new Map()) {
+  // Always bills before shifts and each in the same order, so that two saves never each hold what the other one waits for.
+  const wanted = inOrder(bills).map((bill) => ({ Bill: bill, After: seen.get(bill) }));
+  const [first, ...others] = inOrder(shifts);
+  if (first) wanted.push({ ...wanted.pop(), Shift: first }, ...others.map((shift) => ({ Shift: shift })));
   const turns = wanted.map((data) => create('turn', ctx.id(), data));
   return [...turns, ...turns.map((turn) => transition(turn.id, 'Take')), ...steps, ...turns.map((turn) => transition(turn.id, 'Done'))];
 }
 
-/** How often this bill was changed until now. Read it before anything else. */
-export const turnsOf = async (store, bill) => (await store.list('turn', { where: { Bill: bill }, limit: 1 })).total;
+const inOrder = (ids) => [...new Set(ids)].filter(Boolean).sort();
+
+/**
+ * How often this bill was changed until now, or undefined when only this device answers or something of ours still waits to be sent: then nobody can
+ * say, and the server decides by its rules alone. Read it before anything else.
+ */
+export async function turnsOf(store, bill) {
+  const found = await store.list('turn', { where: { Bill: bill }, limit: 1 });
+  return found.fromDevice || found[0]?.pending ? undefined : found.total;
+}
+
+const DRAWER_MONEY = ['payment', 'supplierPayment', 'cashVoucher', 'bankDeposit'];
+
+/**
+ * For a command outside the hotel that puts money in a drawer, takes it out, voids it or closes the shift: takes the turns its steps need.
+ *
+ *   export const sell = onDrawer(commands.sell);
+ */
+export const onDrawer = (command) => async (store, input, ctx) => {
+  const made = await command(store, input, ctx);
+  const found = await Promise.all(made.steps.map(async ({ op, contentType, transition: name, id, data }) => {
+    if (op === 'create') return DRAWER_MONEY.includes(contentType) ? data : {};
+    if (name === 'Close') return { Shift: id };
+    return name === 'Void' ? (await store.get(id))?.data ?? {} : {};
+  }));
+  // A sale that is made in this save cannot be changed by anyone else yet. Money given back belongs to the sale that was paid.
+  const isNew = new Set(made.steps.filter((step) => step.op === 'create').map((step) => step.id));
+  const paid = await Promise.all(found.map(async ({ RefundOf }) => (RefundOf ? (await store.get(RefundOf))?.data.Sale : null)));
+  const bills = [...found.flatMap(({ Booking, Sale }) => [Booking, Sale]), ...paid].filter((id) => !isNew.has(id));
+  return { ...made, steps: inTurn(ctx, { bills, shifts: found.map(({ Shift }) => Shift) }, made.steps) };
+};

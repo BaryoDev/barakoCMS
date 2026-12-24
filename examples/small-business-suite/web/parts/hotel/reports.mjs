@@ -7,3 +7,4 @@ export { pastBookings, salesByBooking } from './reports/bookings.mjs';
 export { customerAccounts, customerStatement } from './reports/accounts.mjs';
 export { registrationCard, eventContract } from './reports/papers.mjs';
 export { activityLog, multiShiftSummary } from './reports/activity.mjs';
+export { keepsOldRates } from './reports/rates.mjs';

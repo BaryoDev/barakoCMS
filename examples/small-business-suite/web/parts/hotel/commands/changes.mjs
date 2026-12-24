@@ -63,12 +63,23 @@ function nightsToChange(folio, room, input, first) {
   return chosen.length > 0 ? chosen : fail(`Room ${room.Code} has no nights to come on this booking.`, 'nights');
 }
 
+/** The key of a room whose nights are over comes back while the guests in the other rooms of the bill stay. */
+async function giveBack(store, ctx, { booking, lines, payments }, room) {
+  const [back, all] = await Promise.all([leaveRooms(store, ctx, booking.id, room.id), leaveRooms(store, ctx, booking.id)]);
+  if (back.length === 0) fail(`Room ${room.Code} was already given back.`, 'room');
+  if (all.length === back.length) fail('This is the last room of the stay. Check the guest out instead.', 'room');
+  const { balance } = owedOn(lines, payments);
+  return command(ctx, [...back, markRoom(ctx, room.id, 'Dirty', { Note: 'Guest gave up this room' })], { id: booking.id, booking: booking.id, room: room.id, nightsReleased: 0, balance: stored(balance), warnings: [] });
+}
+
 /** Takes a room, or some of its days, off a booking while the rest stays. */
 export async function removeRoom(store, input, ctx) {
   const [folio, room] = await Promise.all([openFolio(store, input), getRoom(store, input.room, 'room')]);
   const reason = reasonOf(input, 'taking this room off');
   const { booking } = folio;
   const first = booking.state === 'InHouse' ? clockDay(ctx) : today(ctx);
+  const isOver = isBlank(input.nights) && !folio.nights.some((n) => n.Room === room.id && n.Night >= first);
+  if (booking.state === 'InHouse' && isOver && folio.nights.some((n) => n.Room === room.id)) return giveBack(store, ctx, folio, room);
   const chosen = nightsToChange(folio, room, input, first);
   const rest = folio.nights.filter((n) => !chosen.includes(n));
   if (!rest.some((n) => n.Night >= first)) {

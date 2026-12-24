@@ -22,6 +22,8 @@ export function ReceiveForm({ store, ctx, run, navigate, order, lists }) {
   const nowOf = (v, row) => v[`now-${row.key}`] ?? (row.free ? '' : String(row.left));
   const costFor = (v, row) => v[`cost-${row.key}`] ?? cost2(row.cost);
   const overBy = (v, row) => (row.free ? dec(0) : read(nowOf(v, row)).sub(row.left));
+  const amountOf = (v, row) => lineTotal(store, nowOf(v, row), costFor(v, row), v.cheaper ? v[`off-${row.key}`] : '');
+  const atNoCost = (v, row) => above(read(nowOf(v, row))) && amountOf(v, row) !== '' && dec(amountOf(v, row)).isZero();
   const form = useForm({
     draft: `stock-receive-${order?.id ?? 'free'}`,
     initial: { supplier: order?.Supplier ?? '', place: order?.Location ?? lists.home, extra: [], invoice: '', terms: order ? String(order.TermsDays ?? 0) : '', vat: 'yes', by: '', note: '', cheaper: false },
@@ -30,12 +32,12 @@ export function ReceiveForm({ store, ctx, run, navigate, order, lists }) {
       const came = rows.filter((row) => above(read(nowOf(v, row))));
       return {
         supplier: !v.supplier && 'Choose the supplier.', lines: came.length === 0 && 'Type how many came of at least one item.',
-        ...Object.fromEntries(came.flatMap((row) => [[`cost-${row.key}`, !costFor(v, row) && 'Type the cost.'], [`why-${row.key}`, overBy(v, row).cmp(0) > 0 && !v[`why-${row.key}`]?.trim() && 'Say why more is accepted.']])),
+        ...Object.fromEntries(came.flatMap((row) => [[`cost-${row.key}`, !costFor(v, row) ? 'Type the cost.' : atNoCost(v, row) && !v[`gift-${row.key}`] && 'Type the cost, or tick that it came free.'], [`why-${row.key}`, overBy(v, row).cmp(0) > 0 && !v[`why-${row.key}`]?.trim() && 'Say why more is accepted.']])),
       };
     },
     submit: async (v) => {
       const lines = linesOf(order, v.extra, lists).filter((row) => above(read(nowOf(v, row)))).map((row) => ({
-        ...(row.free ? { item: row.item.id, unit: v[`unit-${row.key}`] } : { orderLine: row.line.id }), qty: nowOf(v, row), unitCost: costFor(v, row), amountOff: (v.cheaper && v[`off-${row.key}`]) || undefined, overReason: overBy(v, row).cmp(0) > 0 ? v[`why-${row.key}`].trim() : undefined,
+        ...(row.free ? { item: row.item.id, unit: v[`unit-${row.key}`] } : { orderLine: row.line.id }), qty: nowOf(v, row), unitCost: costFor(v, row), amountOff: (v.cheaper && v[`off-${row.key}`]) || undefined, overReason: overBy(v, row).cmp(0) > 0 ? v[`why-${row.key}`].trim() : undefined, free: Boolean(v[`gift-${row.key}`]),
       }));
       const supplier = lists.suppliers.find((s) => s.id === v.supplier);
       const input = { order: order?.id, supplier: v.supplier, location: v.place, supplierInvoice: v.invoice.trim() || undefined, termsDays: v.terms === '' ? undefined : Number(v.terms), receivedBy: v.by || me.value?.id, note: v.note.trim() || undefined, includesVat: v.vat === 'yes', lines };
@@ -50,7 +52,7 @@ export function ReceiveForm({ store, ctx, run, navigate, order, lists }) {
   const v = form.values;
   const rows = linesOf(order, v.extra, lists);
   const supplier = lists.suppliers.find((s) => s.id === v.supplier);
-  const amount = (row) => lineTotal(store, nowOf(v, row), costFor(v, row), v.cheaper ? v[`off-${row.key}`] : '');
+  const amount = (row) => amountOf(v, row);
   const all = (value) => form.set(Object.fromEntries(rows.filter((row) => !row.free).map((row) => [`now-${row.key}`, value(row)])));
   const add = (item) => {
     if (!v.extra.includes(item.id)) form.set({ extra: [...v.extra, item.id], [`unit-${item.id}`]: item.Unit, [`now-${item.id}`]: '', [`cost-${item.id}`]: cost2(item.Cost) });
@@ -62,7 +64,7 @@ export function ReceiveForm({ store, ctx, run, navigate, order, lists }) {
     ${!order && html`<${Narrow}><${Select} label="Supplier" required options=${asOptions(inUse(lists.suppliers))} ...${form.field('supplier')} onValue=${(id) => form.set({ supplier: id, terms: String(lists.suppliers.find((s) => s.id === id)?.TermsDays ?? '') })} /><//>`}
     <${Panel} title="What came" action=${html`<strong>${money(sum(rows.map(amount)), { currency: true })}</strong>`}><${Stack}>
       ${order && html`<${Row}><${Button} onClick=${() => all((row) => String(row.left))}>All of it came<//><${Button} onClick=${() => all(() => '')}>Clear, I will type it<//><//>`}
-      <${LineList} title="What came" rows=${rows} columns=${columnsFor({ form, order, lists, nowOf, costFor, amount, setUnit })} name=${(row) => row.name} sub=${(row) => subOf(row, lists, v)} detail=${(row) => detailOf(row, { form, over: overBy(v, row) })}
+      <${LineList} title="What came" rows=${rows} columns=${columnsFor({ form, order, lists, nowOf, costFor, amount, setUnit })} name=${(row) => row.name} sub=${(row) => subOf(row, lists, v)} detail=${(row) => detailOf(row, { form, over: overBy(v, row), isFree: atNoCost(v, row) })}
         onRemove=${rows.some((row) => row.free) ? (row) => (row.free ? form.set({ extra: v.extra.filter((id) => id !== row.key) }) : form.set({ [`now-${row.key}`]: '' })) : undefined} empty=${{ title: 'No items yet', body: 'Find the first one below.' }} />
       ${form.errors.lines && html`<${Notice} tone="bad" live title=${form.errors.lines} />`}
       <${Narrow}><${ItemPicker} label=${order ? 'Something else came too' : 'Add an item'} items=${inUse(lists.items).filter((item) => !order?.lines.some((line) => line.Item === item.id))} units=${lists.units} onPick=${add} onNew=${store.can('create', 'item') && ((name) => setFresh(name))} />
@@ -84,9 +86,10 @@ function subOf(row, lists, v) {
   return [row.item?.Code, row.free ? holds(row.item, lists.units, unit) : unit, !row.free && holds(row.item, lists.units, unit)].filter(Boolean).join(', ');
 }
 
-function detailOf(row, { form, over }) {
-  if (over.cmp(0) <= 0) return null;
-  return html`<${Notice} tone="wait" title=${`${qty(over)} more than was still to come`}><div style=${{ maxWidth: '460px' }}><${TextInput} label=${`Why take more ${row.name}?`} ...${form.field(`why-${row.key}`)} required /></div><//>`;
+function detailOf(row, { form, over, isFree }) {
+  const gift = isFree && html`<${Checkbox} label=${`${row.name} came free`} hint="Free goods bring the average cost down." ...${form.field(`gift-${row.key}`)} />`;
+  if (over.cmp(0) <= 0) return gift || null;
+  return html`${gift}<${Notice} tone="wait" title=${`${qty(over)} more than was still to come`}><div style=${{ maxWidth: '460px' }}><${TextInput} label=${`Why take more ${row.name}?`} ...${form.field(`why-${row.key}`)} required /></div><//>`;
 }
 
 function columnsFor({ form, order, lists, nowOf, costFor, amount, setUnit }) {

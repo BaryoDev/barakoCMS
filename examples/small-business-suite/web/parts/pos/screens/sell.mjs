@@ -148,6 +148,30 @@ export function Sell({ store, ctx, run, navigate }) {
     ${() => goods.catalog && html`<${Till} ...${{ store, ctx, run, navigate, till, goods }} />`}<//>`;
 }
 
+/** What a scan or a pressed item does: a new line, or the reason why not. */
+function picking({ ctx, catalog, latest, change, setLast, setProblem }) {
+  return (option) => {
+    setProblem('');
+    if (option.missing) return setProblem(`No item has the code or name "${option.missing}". Look at the code, or type part of the name.`);
+    if (option.price === undefined || option.price === null) return setProblem(`${option.title} has no price yet. A supervisor can set it in Setup, Items.`);
+    if (isNearlyFull(latest.current, (item) => catalog.items.get(item)?.TrackStock) && !latest.current.lines.some((l) => l.item === option.item)) {
+      return setProblem('This sale is as long as one sale can be. Take the payment, then start a second sale for the rest.');
+    }
+    setLast(null);
+    return change((now) => addLine(now, option, ctx.id()));
+  };
+}
+
+function OpenDialog({ open, setOpen, dialog, line, waiting, canPay, finish, takeOff, onHeld, onTake }) {
+  return html`
+    ${open === 'line' && line && html`<${LineDialog} ...${dialog} line=${line} onTakeOff=${() => { dialog.onClose(); takeOff(line.key); }} />`}
+    ${open === 'discount' && html`<${DiscountDialog} ...${dialog} />`}
+    ${open === 'customer' && html`<${CustomerDialog} ...${dialog} />`}
+    ${open === 'hold' && html`<${HoldDialog} ...${dialog} onHeld=${onHeld} />`}
+    ${open === 'held' && html`<${HeldDialog} ...${dialog} rows=${waiting} onTake=${onTake} />`}
+    ${open === 'pay' && canPay && html`<${PayDialog} ...${dialog} onFinish=${finish} onCustomer=${() => setOpen('customer')} />`}`;
+}
+
 function Till({ store, ctx, run, navigate, till, goods }) {
   const { catalog, onHand } = goods;
   const { ticket, change, latest, keptFrom, clear } = useTicket();
@@ -171,17 +195,7 @@ function Till({ store, ctx, run, navigate, till, goods }) {
   const close = () => setOpen('');
   const ready = () => { if (!isTouch()) box.current?.focus(); };
 
-  const pick = (option) => {
-    setProblem('');
-    if (option.missing) return setProblem(`No item has the code or name "${option.missing}". Look at the code, or type part of the name.`);
-    if (option.price === undefined || option.price === null) return setProblem(`${option.title} has no price yet. A supervisor can set it in Setup, Items.`);
-    if (isNearlyFull(latest.current, (item) => catalog.items.get(item)?.TrackStock) && !latest.current.lines.some((l) => l.item === option.item)) {
-      return setProblem('This sale is as long as one sale can be. Take the payment, then start a second sale for the rest.');
-    }
-    setLast(null);
-    return change((now) => addLine(now, option, ctx.id()));
-  };
-
+  const pick = picking({ ctx, catalog, latest, change, setLast, setProblem });
   useFastScan(box, options, pick);
 
   const { finish, cancel, takeOff } = useSaving({ store, run, me: till.me?.id, ticket, latest, change, clear, sums, account, goods, ask, setLast, close });
@@ -199,7 +213,7 @@ function Till({ store, ctx, run, navigate, till, goods }) {
   const actions = {
     onCustomer: () => setOpen('customer'), onDiscount: () => setOpen('discount'), onHold: () => setOpen('hold'), onHeld: () => setOpen('held'), onCancel: cancel, held: waiting.length,
   };
-  const dialog = { store, ctx, run, staff: till.staff, me: till.me, ticket, change, sums, catalog, onHand, account, onClose: () => { close(); } };
+  const dialog = { store, ctx, run, staff: till.staff, me: till.me, ticket, change, sums, catalog, onHand, account, onClose: close };
   return html`<${Screen} title="Sell" wide sub=${till.shift ? `${till.shift.Drawer}, ${till.me?.Name ?? ctx.user.name}` : ''}
     main=${narrow && any && html`<div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--gap)' }}><div><span class="hint">${qty(itemsIn(sums.value?.lines ?? []))} items</span>
       <strong role="status" style=${{ display: 'block', fontSize: '1.75rem', lineHeight: 1.1 }}>${money(total)}</strong></div>${pay}</div>`}>
@@ -219,12 +233,7 @@ function Till({ store, ctx, run, navigate, till, goods }) {
           : html`<${TotalPanel} ...${{ ticket, sums, account, narrow, any, total, actions, pay }} />`}
       </div>
     </div>
-    ${open === 'line' && line && html`<${LineDialog} ...${dialog} line=${line} onTakeOff=${() => { close(); takeOff(line.key); }} />`}
-    ${open === 'discount' && html`<${DiscountDialog} ...${dialog} />`}
-    ${open === 'customer' && html`<${CustomerDialog} ...${dialog} />`}
-    ${open === 'hold' && html`<${HoldDialog} ...${dialog} onHeld=${() => { clear(); close(); }} />`}
-    ${open === 'held' && html`<${HeldDialog} ...${dialog} rows=${waiting} onTake=${(sale) => { setLast(null); clear(fromHeld(sale, catalog.options)); close(); }} />`}
-    ${open === 'pay' && canPay && html`<${PayDialog} ...${dialog} onFinish=${finish} onCustomer=${() => setOpen('customer')} />`}
+    <${OpenDialog} ...${{ open, setOpen, dialog, line, waiting, canPay, finish, takeOff }} onHeld=${() => { clear(); close(); }} onTake=${(sale) => { setLast(null); clear(fromHeld(sale, catalog.options)); close(); }} />
     ${askBox}
     ${printing && html`<${SlipPrint} store=${store} ctx=${ctx} sale=${printing.id} onClose=${() => { setPrinting(null); ready(); }} />`}
   <//>`;

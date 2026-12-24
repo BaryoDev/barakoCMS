@@ -72,9 +72,9 @@ function MoveDialog({ item, from, connection, onClose }) {
   return html`<${Dialog} open title="Enter in an open shift" onClose=${onClose}><${Loading} of=${places}>${({ value: open }) => (open.length === 0
     ? html`<${Notice} tone="wait" title="No shift is open">Open a shift, then come back here.<//>`
     : html`<${Form} form=${form} submitLabel="Enter again" onCancel=${onClose}><${Stack}>
-      <p>The shift of ${item.title.toLowerCase()} was closed on another device. Everything here from that shift is entered into the shift you choose, with a note of what happened.</p>
+      <p>This was made in a shift that was closed on another device. Everything on this device from that shift is entered into the shift you choose, with a note of what happened.</p>
       <p>If the money was already counted when that shift was closed, that shift shows it as over and this one will show the same amount as short.</p>
-      <${Select} label="Enter them into" options=${open} ...${form.field('shift')} value=${form.values.shift || open[0].value} />
+      <${Select} label="Enter them into" required options=${open} ...${form.field('shift')} value=${form.values.shift || open[0].value} />
       <${TextInput} label="Anything to add to the note" ...${form.field('reason')} />
     <//><//>`)}<//><//>`;
 }
@@ -131,7 +131,7 @@ function AccountDialog({ open, onClose, connection }) {
     const left = waiting + refused;
     if (left === 0 || await askConfirm({
       title: `Sign out with ${left} ${left === 1 ? 'entry' : 'entries'} not sent?`, confirmLabel: 'Sign out', danger: true,
-      body: 'They stay on this device and are sent when you sign in here again. Nobody else can send them, and a guest\'s ID number and birth date that wait with them are removed. If you can, go where there is internet and send them first.',
+      body: 'They stay on this device and are sent when you sign in here again. Only you or a supervisor can send them, and a guest\'s ID number and birth date that wait with them are removed. If you can, go where there is internet and send them first.',
     })) await signOut();
   };
   return html`<${Dialog} open=${open} title=${user.name || 'You'} onClose=${onClose}

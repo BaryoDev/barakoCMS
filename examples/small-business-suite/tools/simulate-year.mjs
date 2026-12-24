@@ -202,13 +202,9 @@ class Record {
   }
 
   /** The booking whose guest is in the room now, whether or not their nights are over. */
-  /** A guest with several rooms whose nights in this one are over, and go on in another, has left it. */
-  guestIn(room, today) {
-    return [...this.bookings.values()].find((booking) => {
-      if (booking.state !== 'InHouse' || !booking.rooms.includes(room)) return false;
-      const last = (nights) => nights.map((night) => night.night).filter((night) => night <= today).sort().at(-1);
-      return last(booking.nights.filter((night) => night.room === room)) === last(booking.nights);
-    }) ?? null;
+  /** Who took a key and has not given it back, also when the nights in that room are over. */
+  guestIn(room) {
+    return [...this.bookings.values()].find((booking) => booking.state === 'InHouse' && booking.rooms.includes(room)) ?? null;
   }
 }
 
@@ -661,7 +657,7 @@ export class Simulation {
   async book({ arrival, count, now, source }) {
     const { chance, record } = this;
     const nights = nightsFrom(arrival, count);
-    const ready = (id) => !now || (record.rooms.get(id).state === 'Clean' && !record.guestIn(id, this.today));
+    const ready = (id) => !now || (record.rooms.get(id).state === 'Clean' && !record.guestIn(id));
     const rooms = this.freeRooms(nights).filter(ready).slice(0, chance.weighted([[1, 88], [2, 9], [3, 3]])).slice(0, count > 12 ? 1 : 3);
     if (rooms.length === 0) return null;
     const wanted = rooms.map((room) => {
@@ -720,7 +716,7 @@ export class Simulation {
     const { record } = this;
     const rooms = [...new Set(booking.nights.filter((night) => night.night === later(this.today, firstNight(booking))).map((night) => night.room))];
     for (const room of rooms) {
-      const inside = record.guestIn(room, this.today);
+      const inside = record.guestIn(room);
       if (inside) {
         if (this.wants('check-room-is-empty')) await this.wouldRefuse('a second guest checks in to a room whose guest has not left', 'checkIn', { booking: booking.id });
         return false;
@@ -771,7 +767,7 @@ export class Simulation {
       const [newest] = await this.store.list('roomState', { where: { Room: id }, limit: 1 });
       const room = this.record.rooms.get(id);
       const isDirty = newest?.data.State === 'Dirty';
-      const inside = this.record.guestIn(id, this.today);
+      const inside = this.record.guestIn(id);
       if (isDirty && room.state !== 'Dirty' && inside && inside !== booking) this.differs('a room goes to housekeeping while another guest is in it', room.code, { booking: booking.id, inside: inside.id });
       room.state = isDirty ? 'Dirty' : 'Clean';
     }
@@ -848,7 +844,7 @@ export class Simulation {
     const moving = booking.nights.filter((night) => night.room === room && night.night >= from);
     if (moving.length === 0) return;
     const inHouse = booking.state === 'InHouse';
-    const to = this.freeRooms(moving.map((night) => night.night)).find((id) => !inHouse || (record.rooms.get(id).state === 'Clean' && !record.guestIn(id, this.today)));
+    const to = this.freeRooms(moving.map((night) => night.night)).find((id) => !inHouse || (record.rooms.get(id).state === 'Clean' && !record.guestIn(id)));
     if (!to) return;
     const keepPrice = chance.is(0.5);
     const prices = this.prices[record.rooms.get(to).type];
@@ -921,7 +917,7 @@ export class Simulation {
     const { chance, record } = this;
     const nights = nightsFrom(later(this.today, firstNight(booking)), 60).filter((night) => night <= lastNight(booking)).slice(0, 10);
     const inHouse = booking.state === 'InHouse';
-    const room = this.freeRooms(nights).find((id) => !inHouse || (record.rooms.get(id).state === 'Clean' && !record.guestIn(id, this.today)));
+    const room = this.freeRooms(nights).find((id) => !inHouse || (record.rooms.get(id).state === 'Clean' && !record.guestIn(id)));
     if (!room || nights.length === 0) return;
     const prices = this.prices[record.rooms.get(room).type];
     const plan = { nights: [], lines: [] };
@@ -1027,7 +1023,7 @@ export class Simulation {
     const { chance, record } = this;
     const from = plus(this.today, chance.from(0, 10));
     const nights = nightsFrom(from, chance.from(1, 5));
-    const [room] = this.freeRooms(nights).filter((id) => from > this.today || !record.guestIn(id, this.today));
+    const [room] = this.freeRooms(nights).filter((id) => from > this.today || !record.guestIn(id));
     if (!room) return;
     await this.act('blockRoom', { room, from, to: plus(from, nights.length), note: 'Repairs' }, { nights: nights.map((night) => ({ room, night })) });
     if (!chance.is(0.4)) return;

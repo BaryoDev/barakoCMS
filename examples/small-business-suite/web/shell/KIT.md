@@ -84,6 +84,7 @@ html`<${Screen} title="Arrivals" sub="Thu 24 Dec 2026"
 - `Button`: `main` (the one amber action; one per screen), `danger` (only for removing or voiding), `quiet` (text only), `big`, `icon`, `busy`, `disabled`,
   `hotkey` (`'F2'`, `'Ctrl+Enter'`; shown on the button and active while the button is on screen; behind an open dialog it is off).
 - `useHotkeys({ F4: fn })` for a key with no button.
+- `OtherDevices { store }` goes above the form that closes a shift: what another device still holds is not in the figures.
 - `Panel { title, action }`, `Stack` (vertical gap), `Row` (wraps on a phone), `Columns { min: 280 }`, `Notice { tone, title }`, `Empty { title, body, action }`, `Icon { name, label }`.
 - Tones everywhere: `neutral`, `good`, `wait`, `info`, `bad`. `bad` is red: only for something wrong.
 

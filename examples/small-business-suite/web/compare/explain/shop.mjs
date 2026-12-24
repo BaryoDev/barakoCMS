@@ -28,19 +28,38 @@ const same = (a, b) => {
   return JSON.stringify(plain(a)) === JSON.stringify(plain(b));
 };
 
+const classes = new WeakMap(); // Worked out once for the sales of an input, however often the reason is looked for.
+
+function ofSales(method) {
+  return (input, off) => {
+    if (!classes.has(input.sales)) classes.set(input.sales, vatClasses(input.sales));
+    return method({ ...input, sales: restated(input.sales, classes.get(input.sales), off) }, off);
+  };
+}
+
+/** The earlier method of each calculation: (input, off), where `off` is the set of its faults to leave out. */
+export const EARLIER = {
+  pos_line: before.posLine, pos_sale: before.posSale, pos_credit_limit: before.creditLimit, pos_stock_balance: before.stockBalance, pos_unit_conversion: before.unitConversion, pos_markup_price: before.markupPrice,
+  pos_x_reading: ofSales(before.xReading), pos_daily_sales_status_report: ofSales(before.dailyStatus), pos_cashier_sales_status_report: ofSales(before.cashierStatus),
+  pos_sales_per_cashier_report: ofSales(before.salesPerCashier), pos_payment_type_report: ofSales(before.paymentTypes), pos_transaction_list_report: ofSales(before.transactionList),
+  pos_product_sales_report: ofSales(before.productSales), pos_credit_charge_report: ofSales(before.creditCharges),
+  biz_purchase_order: before.order, biz_receiving_report: before.receiving, biz_sales_order: before.order, biz_stock_adjustment: before.stockAdjustment, biz_inventory_report: before.inventoryList,
+  biz_supplier_balance_report: before.supplierBalances, suite_purchase_order: before.typedOrder,
+};
+
 /**
- * `work(off)` is the earlier method without the faults in `off`. A field the suite gives no figure for becomes null. `refused` is the reason when the suite
- * takes none of the input, and `otherwise` the one for a difference that no fault explains.
+ * A field the suite gives no figure for becomes null. `refused` is the reason when the suite
+ * takes none of the input.
  */
-function compared(calc, work, suite, { refused, otherwise } = {}) {
+function compared(calc, input, suite, { refused } = {}) {
+  const work = (off) => EARLIER[calc](input, off);
   const earlier = work(new Set());
   const answer = { ...Object.fromEntries(Object.keys(earlier).map((field) => [field, null])), ...suite };
   const differing = Object.keys(answer).filter((field) => isMissing(answer[field]) || !same(earlier[field], answer[field]));
   const isRefusedPaper = 'accepted' in answer && earlier.accepted !== answer.accepted;
   const reasonFor = (field) => {
     const asked = isRefusedPaper && (isMissing(answer[field]) || isMissing(earlier[field])) ? 'accepted' : field;
-    const cause = causeOf(CAUSES[calc][asked] ?? CAUSES[calc].all, work, (figures) => (isMissing(answer[asked]) ? isMissing(figures[asked]) : same(figures[asked], answer[asked])));
-    return cause === 'causeNotFound' ? otherwise ?? cause : cause;
+    return causeOf(CAUSES[calc][asked] ?? CAUSES[calc].all, work, (figures) => (isMissing(answer[asked]) ? isMissing(figures[asked]) : same(figures[asked], answer[asked])));
   };
   return { earlier, suite: answer, reasons: Object.fromEntries(differing.map((field) => [field, refused ?? reasonFor(field)])) };
 }
@@ -52,36 +71,37 @@ const isAboveZero = (row) => dec(row.quantity).cmp(0) > 0;
 const hasTooFine = (rows) => rows.some((row) => !dec(row.quantity).eq(dec(row.quantity).round(4)));
 const refusal = (rows) => (rows.length === 0 ? 'nothingToSave' : !rows.every(isAboveZero) ? 'aboveZero' : hasTooFine(rows) ? 'fourDecimals' : 'causeNotFound');
 
+/** The price list has two decimals. A price with more is typed on the line. */
+const typedPrice = (price) => (isMissing(listPrice(price)) ? price : undefined);
+
 /** The lines of a ticket, each with an item of its own, and what they would come to. A ticket the suite refuses has no `priced`. */
 async function tillWith(lines, { senior_box_ticked: ticked, vat_rate: vatRate, senior_pwd_rate: seniorRate }) {
   const shop = await Shop.open({ vatRate, seniorRate });
   await shop.openShift();
   const discount = ticked ? SENIOR : undefined;
   const basket = [];
-  for (const row of lines) basket.push({ item: await shop.addItem({ name: row.item, price: row.price, vatable: row.vatable, senior: row.senior_discountable }), qty: row.quantity });
+  for (const row of lines) basket.push({ item: await shop.addItem({ name: row.item, price: listPrice(row.price), vatable: row.vatable, senior: row.senior_discountable }), qty: row.quantity, price: typedPrice(row.price) });
   const price = (wanted) => quote(shop.store, { lines: wanted, discount }, { now: shop.now, businessDate: shop.day });
   return { shop, basket, discount, price, priced: await attempt(() => price(basket)) };
 }
 
 async function posLine(input) {
   const { basket: [wanted], price, priced } = await tillWith([input.line], input);
-  const work = (off) => before.posLine(input, off);
-  if (!priced) return compared('pos_line', work, {}, { refused: refusal([input.line]) });
+  if (!priced) return compared('pos_line', input, {}, { refused: refusal([input.line]) });
   const [line] = priced.lines;
   const [one] = (await price([{ ...wanted, qty: 1 }])).lines;
-  return compared('pos_line', work, { unit_price: money(one.LineTotal), line_vat: money(line.VatAmount), line_total: money(line.LineTotal) });
+  return compared('pos_line', input, { unit_price: money(one.LineTotal), line_vat: money(line.VatAmount), line_total: money(line.LineTotal) });
 }
 
 async function posSale(input) {
   const { shop, basket, discount, priced } = await tillWith(input.lines, input);
-  const work = (off) => before.posSale(input, off);
-  if (!priced) return compared('pos_sale', work, { accepted: 'no' }, { refused: refusal(input.lines) });
+  if (!priced) return compared('pos_sale', input, { accepted: 'no' }, { refused: refusal(input.lines) });
   const split = vatSummary(priced.lines);
-  const sold = await attempt(() => shop.sell(basket, { discount, payments: [{ method: 'Cash', tendered: number(input.tendered) }] }));
+  const sold = await attempt(() => shop.sell(basket, { discount, payments: [{ method: 'Cash', tendered: number(input.tendered || 0) }] }));
   const suite = {
     total_due: money(priced.totals.total), vatable_sales: money(split.vatable), vat: money(split.vat), non_vat_sales: money(split.exempt), accepted: sold ? 'yes' : 'no', ...(sold && await slipOf(shop, sold.sale)),
   };
-  return compared('pos_sale', work, suite);
+  return compared('pos_sale', input, suite);
 }
 
 async function slipOf(shop, sale) {
@@ -97,25 +117,26 @@ async function posCreditLimit(input) {
   await shop.openShift();
   const customer = await shop.customer();
   for (const row of input.credit_sales_oldest_first) {
-    const { sale, onAccount } = await shop.sell([{ item: await shop.addItem({ name: 'Goods', price: row.total }), qty: 1 }], { payType: 'credit', customer });
+    const { sale, onAccount } = await shop.sell([{ item: await shop.addItem({ name: 'Goods', price: listPrice(row.total) }), qty: 1, price: typedPrice(row.total) }], { payType: 'credit', customer });
     if (row.paid && onAccount > 0) await shop.do(collect, { sale, method: 'Cash' });
     if (row.voided) await shop.voidSale(sale);
   }
   const { data } = await shop.store.get(customer);
   await shop.store.update(customer, { ...data, CreditLimit: number(input.credit_limit) });
   const { left } = await customerCredit(shop.store, { customer });
-  return compared('pos_credit_limit', (off) => before.creditLimit(input, off), { credit_left: money(left) });
+  return compared('pos_credit_limit', input, { credit_left: money(left) });
 }
 
 async function posStockBalance(input) {
   const { opening_quantity: opening, events } = input;
+  if (hasTooFine([{ quantity: opening }])) return compared('pos_stock_balance', input, {}, { refused: 'fourDecimals' });
   const shop = await Shop.open();
   await shop.openShift();
   const item = await shop.addItem({ name: 'Goods', cost: 1, price: 1, tracked: true });
   const sold = [];
   const sell = async (quantity) => sold.push({ quantity: dec(quantity), sale: (await shop.sell([{ item, qty: quantity }])).sale });
   const voided = events.filter((event, index) => event.what === 'sale_voided' && isAboveZero(event) && !soldBefore(events, index));
-  for (const { quantity } of voided) await sell(quantity);
+  for (const { quantity } of voided) await attempt(() => sell(quantity));
   await shop.setStock(item, opening);
 
   const doing = {
@@ -127,8 +148,7 @@ async function posStockBalance(input) {
     await attempt(() => doing[what](quantity));
     after.push(money((await shop.inStock(item)).qty));
   }
-  const work = (off) => before.stockBalance(input, off);
-  return compared('pos_stock_balance', work, { quantity_after_each_event: after, quantity_on_hand: money((await shop.inStock(item)).qty) }, { otherwise: hasTooFine(events) ? 'fourDecimals' : undefined });
+  return compared('pos_stock_balance', input, { quantity_after_each_event: after, quantity_on_hand: money((await shop.inStock(item)).qty) });
 }
 
 /** Whether the sale voided here is one of the events, and not one made before the first of them. */
@@ -140,6 +160,7 @@ function soldBefore(events, index) {
 /** A factor is how many of a unit make one of the largest, so a box is 1 where a piece is 12. The unit with the smaller factor is the pack. */
 async function posUnitConversion(input) {
   const { from_on_hand: fromHas, to_on_hand: toHas, pieces_per_from_unit: a, pieces_per_to_unit: b, quantity_converted: quantity } = input;
+  if (hasTooFine([{ quantity: fromHas }, { quantity: toHas }])) return compared('pos_unit_conversion', input, {}, { refused: 'fourDecimals' });
   const shop = await Shop.open();
   await shop.openShift();
   const [from, to] = [await shop.addItem({ name: 'First unit', cost: 1, price: 1, tracked: true }), await shop.addItem({ name: 'Second unit', cost: 1, price: 1, tracked: true })];
@@ -151,14 +172,14 @@ async function posUnitConversion(input) {
     return isOpened ? shop.do(openPack, { pack, packs: quantity }) : shop.do(makePack, { pack, pieces: quantity });
   });
   const [left, right] = [await shop.inStock(from), await shop.inStock(to)];
-  return compared('pos_unit_conversion', (off) => before.unitConversion(input, off), { from_on_hand_after: money(left.qty), to_on_hand_after: money(right.qty) });
+  return compared('pos_unit_conversion', input, { from_on_hand_after: money(left.qty), to_on_hand_after: money(right.qty) });
 }
 
 async function posMarkupPrice(input) {
   const shop = await Shop.open();
   const item = await shop.addItem({ name: 'Goods', cost: input.cost });
   const { price, saved } = await attempt(() => shop.priceFromMarkup(item, input.markup_percent)) ?? {};
-  return compared('pos_markup_price', (off) => before.markupPrice(input, off), isMissing(price) ? {} : { selling_price_on_screen: money(price), selling_price_saved: money(saved) });
+  return compared('pos_markup_price', input, isMissing(price) ? {} : { selling_price_on_screen: money(price), selling_price_saved: money(saved) });
 }
 
 // The till reports.
@@ -168,7 +189,6 @@ async function keyedIn({ items = {}, sales }) {
   const inOrder = [...sales].sort((a, b) => (a.sold_at < b.sold_at ? -1 : a.sold_at > b.sold_at ? 1 : 0));
   const shop = await Shop.open();
   const taxed = vatClasses(sales);
-  const isTooFine = (sale) => hasTooFine(sale.lines);
   const known = new Map(); // An item sold at two prices is entered once for each, so each price is the one on the price list.
   shop.names = new Map();
   for (const sale of inOrder) {
@@ -176,9 +196,9 @@ async function keyedIn({ items = {}, sales }) {
     await shop.openShift(sale.cashier);
     const lines = [];
     for (const line of sale.lines.filter(isAboveZero)) {
-      const key = `${money(line.price_charged)} ${line.item}`;
-      if (!known.has(key)) known.set(key, await shop.addItem({ name: line.item, cost: items[line.item]?.cost, price: line.price_charged, vatable: taxed(line.item) }));
-      lines.push({ item: known.get(key), qty: line.quantity });
+      const key = `${line.price_charged} ${taxed(sale, line.item)} ${line.item}`;
+      if (!known.has(key)) known.set(key, await shop.addItem({ name: line.item, cost: items[line.item]?.cost, price: listPrice(line.price_charged), vatable: taxed(sale, line.item) }));
+      lines.push({ item: known.get(key), qty: line.quantity, price: typedPrice(line.price_charged) });
     }
     if (lines.length === 0) continue;
     const { sale: id } = await attempt(async () => shop.sell(lines, { payType: sale.pay_type, customer: sale.pay_type === 'credit' ? await shop.customer() : undefined })) ?? {};
@@ -186,28 +206,30 @@ async function keyedIn({ items = {}, sales }) {
     shop.names.set(id, sale.sale);
     if (sale.voided) await shop.voidSale(id);
   }
-  shop.explained = (calc, method, input, suite) => compared(calc, (off) => method({ ...input, sales: restated(sales, taxed, off) }, off), suite, { otherwise: sales.some(isTooFine) ? 'fourDecimals' : undefined });
   return shop;
 }
 
-/** A stored sale says how much of it had no VAT, not which lines. The items are those that come closest to that amount. */
+/**
+ * A stored sale says how much of it had no VAT, not which lines. The items are those that come closest to that amount, and where two choices come as
+ * close, those that agree with the sales that hold only goods with VAT or only goods without.
+ */
 function vatClasses(sales) {
-  const free = new Set();
-  const taxed = new Set();
-  const hasVatFree = (sale) => !dec(sale.non_vat).isZero();
-  const worth = (line) => dec(line.quantity).mul(line.price_charged);
-  for (const sale of sales) if (!hasVatFree(sale)) for (const line of sale.lines) taxed.add(line.item);
-  for (const sale of sales.filter(hasVatFree)) {
-    const unsure = [...new Set(sale.lines.map((line) => line.item))].filter((item) => !taxed.has(item) && !free.has(item)).slice(0, 12);
-    const off = (chosen) => sale.lines.filter((line) => free.has(line.item) || chosen.includes(line.item)).reduce((left, line) => left.sub(worth(line)), dec(sale.non_vat)).abs();
-    let best = [];
-    for (let mask = 1; mask < 2 ** unsure.length; mask++) {
-      const chosen = unsure.filter((item, index) => mask & (2 ** index));
-      if (off(chosen).cmp(off(best)) < 0) best = chosen;
-    }
-    for (const item of best) free.add(item);
-  }
-  return (item) => !free.has(item);
+  const isWithoutVat = (sale) => dec(sale.non_vat).eq(sale.total);
+  const itemsOf = (list) => new Set(list.flatMap((sale) => sale.lines.map((line) => line.item)));
+  const mixed = sales.filter((sale) => !dec(sale.non_vat).isZero() && !isWithoutVat(sale));
+  const known = { free: itemsOf(sales.filter((sale) => !dec(sale.non_vat).isZero() && isWithoutVat(sale))), taxed: itemsOf(sales.filter((sale) => dec(sale.non_vat).isZero())) };
+  const freeIn = new Map(mixed.map((sale) => [sale, closest(sale, known)]));
+  return (sale, item) => (freeIn.has(sale) ? !freeIn.get(sale).includes(item) : dec(sale.non_vat).isZero());
+}
+
+function closest({ lines, non_vat: free }, known) {
+  const items = [...new Set(lines.map((line) => line.item))].slice(0, 12);
+  const worth = (item) => lines.filter((line) => line.item === item).reduce((sum, line) => sum.add(dec(line.quantity).mul(line.price_charged)), dec(0));
+  const worths = new Map(items.map((item) => [item, worth(item)]));
+  const choices = Array.from({ length: 2 ** items.length }, (none, mask) => items.filter((item, index) => mask & (2 ** index))).map((chosen) => ({
+    chosen, off: chosen.reduce((left, item) => left.sub(worths.get(item)), dec(free)).abs(), against: items.filter((item) => (chosen.includes(item) ? known.taxed : known.free).has(item)).length,
+  }));
+  return choices.reduce((best, choice) => ((choice.off.cmp(best.off) || choice.against - best.against) < 0 ? choice : best)).chosen;
 }
 
 const shiftsOn = (shop, day) => Promise.all([...shop.shifts.values()].filter((row) => row.day === day).map(async (row) => ({ ...row, report: await shiftReport(shop.store, { shift: row.shift }) })));
@@ -217,7 +239,7 @@ async function posXReading(input) {
   const { reading_date: day, cashier } = input;
   const shop = await keyedIn(input);
   const own = (await salesByCashier(shop.store, { from: day, to: day })).rows.find((row) => row.name === cashier);
-  const answer = (suite) => shop.explained('pos_x_reading', before.xReading, input, suite);
+  const answer = (suite) => compared('pos_x_reading', input, suite);
   if (!own) return answer({ report_shows: BLANK });
   const { lines } = await soldIn(shop.store, { from: day, to: day });
   const split = vatSummary(lines.filter((line) => line.sale.Cashier === own.cashier));
@@ -238,13 +260,13 @@ async function posDailyStatus(input) {
   const shop = await keyedIn(input);
   const day = await dayReport(shop.store, { date: input.report_date });
   const suite = day.counts.sales === 0 ? { report_shows: BLANK } : status(day, { cash: paidBy(day.byMeans, 'Cash'), charged: day.account.added, ...day.counts });
-  return shop.explained('pos_daily_sales_status_report', before.dailyStatus, input, suite);
+  return compared('pos_daily_sales_status_report', input, suite);
 }
 
 async function posCashierStatus(input) {
   const { report_date: day, cashier } = input;
   const shop = await keyedIn(input);
-  const answer = (suite) => shop.explained('pos_cashier_sales_status_report', before.cashierStatus, input, suite);
+  const answer = (suite) => compared('pos_cashier_sales_status_report', input, suite);
   const own = (await salesByCashier(shop.store, { from: day, to: day })).rows.find((row) => row.name === cashier);
   if (!own) return answer({ report_shows: BLANK });
   const { report } = (await shiftsOn(shop, day)).find((row) => row.cashier === cashier);
@@ -254,7 +276,7 @@ async function posCashierStatus(input) {
 async function posSalesPerCashier(input) {
   const shop = await keyedIn(input);
   const { rows } = await salesByCashier(shop.store, { from: input.from_date, to: input.to_date });
-  return shop.explained('pos_sales_per_cashier_report', before.salesPerCashier, input, {
+  return compared('pos_sales_per_cashier_report', input, {
     rows: rows.map((row) => ({ cashier: row.name, transactions: count(row.sales), sales: money(row.total), tax: money(row.vat), net_sales: money(row.net) })),
   });
 }
@@ -263,14 +285,14 @@ async function posPaymentTypes(input) {
   const shop = await keyedIn(input);
   const shifts = await shiftsOn(shop, input.report_date);
   const rows = shifts.flatMap(({ cashier, report }) => report.byMeans.map((row) => ({ pay_type: payTypeOf(row.means), cashier, total: money(row.net) })));
-  return shop.explained('pos_payment_type_report', before.paymentTypes, input, { rows });
+  return compared('pos_payment_type_report', input, { rows });
 }
 
 async function posTransactionList(input) {
   const shop = await keyedIn(input);
   const range = { from: input.report_date, to: input.report_date };
   const [{ sales }, { total }] = await Promise.all([soldIn(shop.store, range), salesByDay(shop.store, range)]);
-  return shop.explained('pos_transaction_list_report', before.transactionList, input, {
+  return compared('pos_transaction_list_report', input, {
     rows: sales.map((sale) => ({ sale: shop.names.get(sale.id), amount: money(sale.Total) })), rows_shown: count(total.sales), total: money(total.total),
   });
 }
@@ -279,7 +301,7 @@ async function posProductSales(input) {
   const shop = await keyedIn(input);
   const { rows, total } = await salesByItem(shop.store, { from: input.report_date, to: input.report_date, byPrice: true });
   const share = (margin) => (margin === null ? BLANK : money(dec(margin).mul(100)));
-  return shop.explained('pos_product_sales_report', before.productSales, input, {
+  return compared('pos_product_sales_report', input, {
     rows: rows.map((row) => ({
       item: row.name, price: money(row.price), quantity: money(row.qty), cost_total: money(row.cost), sales_total: money(row.total), profit: money(row.profit), gross_profit_percent: share(row.margin),
     })),
@@ -291,7 +313,7 @@ async function posCreditCharges(input) {
   const shop = await keyedIn(input);
   const { rows } = await receivables(shop.store, { date: shop.day });
   const open = rows.flatMap((row) => row.sales);
-  return shop.explained('pos_credit_charge_report', before.creditCharges, input, { rows: open.map((sale) => ({ sale: shop.names.get(sale.id), amount: money(sale.owed) })), rows_shown: count(open.length) });
+  return compared('pos_credit_charge_report', input, { rows: open.map((sale) => ({ sale: shop.names.get(sale.id), amount: money(sale.owed) })), rows_shown: count(open.length) });
 }
 
 // Purchasing and stock.
@@ -301,14 +323,14 @@ const paper = ({ total, lines, printed }) => ({
 });
 
 /** Keys in the lines with `save`, which gives the figures of the paper, or null when the suite refuses them. */
-async function documentOf(calc, method, { lines }, save) {
-  const work = (off) => method({ lines }, off);
+async function documentOf(calc, input, save) {
+  const { lines } = input;
   const shop = await Shop.open();
   const items = new Map();
   const keyOf = ({ item, cost }) => `${cost} ${item}`;
   for (const line of lines) if (!items.has(keyOf(line))) items.set(keyOf(line), await shop.addItem({ name: line.item, cost: line.cost, price: listPrice(line.cost) }));
   const saved = await attempt(() => save(shop, lines.map((line) => ({ ...line, item: items.get(keyOf(line)) }))));
-  return saved ? compared(calc, work, paper(saved)) : compared(calc, work, { accepted: 'no' }, { refused: refusal(lines) });
+  return saved ? compared(calc, input, paper(saved)) : compared(calc, input, { accepted: 'no' }, { refused: refusal(lines) });
 }
 
 const asBought = (lines) => lines.map((line) => ({ item: line.item, qty: line.quantity, unitCost: line.cost }));
@@ -329,21 +351,21 @@ async function received(shop, lines) {
 /** The amount on the order is the price the customer is charged, so it is typed as the price of the line. */
 async function soldOnAccount(shop, lines) {
   await shop.openShift();
-  const { sale, total } = await shop.sell(lines.map((line) => ({ item: line.item, qty: line.quantity, price: isMissing(listPrice(line.cost)) ? line.cost : undefined })), { payType: 'credit', customer: await shop.customer() });
+  const { sale, total } = await shop.sell(lines.map((line) => ({ item: line.item, qty: line.quantity, price: typedPrice(line.cost) })), { payType: 'credit', customer: await shop.customer() });
   const slip = await ticket(shop.store, { sale });
   return { total, lines: slip.lines, printed: slip.totals.total };
 }
 
-const purchaseOrder = (input) => documentOf('biz_purchase_order', before.order, input, (shop, lines) => ordered(shop, asBought(lines)));
-const receivingReport = (input) => documentOf('biz_receiving_report', before.receiving, input, (shop, lines) => received(shop, asBought(lines)));
-const salesOrder = (input) => documentOf('biz_sales_order', before.order, input, soldOnAccount);
+const purchaseOrder = (input) => documentOf('biz_purchase_order', input, (shop, lines) => ordered(shop, asBought(lines)));
+const receivingReport = (input) => documentOf('biz_receiving_report', input, (shop, lines) => received(shop, asBought(lines)));
+const salesOrder = (input) => documentOf('biz_sales_order', input, soldOnAccount);
 
 /** The movements of the input made one after another. Gives the shop with `ids`, the items by name. */
 async function withMovements({ items, movements }) {
   const shop = await Shop.open();
   await shop.openShift();
   shop.ids = new Map();
-  for (const { item, cost } of items) shop.ids.set(item, await shop.addItem({ name: item, cost, price: listPrice(cost), tracked: true, reorderLevel: ALWAYS_LISTED }));
+  for (const { item, cost } of items) shop.ids.set(item, await shop.addItem({ name: item, cost, price: 1, tracked: true, reorderLevel: ALWAYS_LISTED }));
   const doing = {
     adjustment: (item, qty) => shop.do(adjustStock, { reason: 'Correction', lines: [{ item, qty: number(qty) }] }), received: (item, qty) => shop.receiveAgainstOrders(item, qty),
     purchase_order: (item, qty) => shop.order([{ item, qty }]), sold: (item, qty) => shop.sell([{ item, qty }]),
@@ -365,9 +387,9 @@ async function stockAdjustment(input) {
   const { rows, total } = await adjustments(shop.store, { from: shop.day, to: shop.day });
   const after = [];
   for (const [name, item] of shop.ids) after.push({ item: name, on_hand: money((await shop.inStock(item)).qty) });
-  return compared('biz_stock_adjustment', (off) => before.stockAdjustment(input, off), {
+  return compared('biz_stock_adjustment', input, {
     changes: rows.map((row) => ({ item: row.name, current_shown: money(onHand.get(row.name)), change: money(row.qty) })), adjustment_value: money(total), inventory_list_after: after,
-  }, { otherwise: hasTooFine(input.movements) ? 'fourDecimals' : undefined });
+  });
 }
 
 async function inventoryReport(input) {
@@ -378,7 +400,7 @@ async function inventoryReport(input) {
     const { qty, onOrder, expected } = listed.get(item);
     rows.push({ item: name, on_hand: money(qty), on_order: money(onOrder), expected: money(expected), value: money((await shop.inStock(item)).value) });
   }
-  return compared('biz_inventory_report', (off) => before.inventoryList(input, off), { rows }, { otherwise: hasTooFine(input.movements) ? 'fourDecimals' : undefined });
+  return compared('biz_inventory_report', input, { rows });
 }
 
 async function supplierBalances(input) {
@@ -396,16 +418,15 @@ async function supplierBalances(input) {
     const { closing } = await supplierStatement(shop.store, { supplier: id });
     rows.push({ supplier: name, purchase_cost: null, received_cost: money(bought.find((row) => row.supplier === id)?.received ?? 0), balance: money(closing) });
   }
-  return compared('biz_supplier_balance_report', (off) => before.supplierBalances(input, off), { rows }, { otherwise: hasTooFine(input.transactions.flatMap((entry) => entry.lines)) ? 'fourDecimals' : undefined });
+  return compared('biz_supplier_balance_report', input, { rows });
 }
 
 async function typedOrder(input) {
   const shop = await Shop.open();
   const item = await shop.addItem({ name: 'Goods' });
   const saved = await attempt(() => ordered(shop, input.lines.map((line) => ({ item, qty: line.quantity_typed, unitCost: line.unit_price }))));
-  const work = (off) => before.typedOrder(input, off);
-  if (!saved) return compared('suite_purchase_order', work, {}, { refused: whyRefused(input.lines) });
-  return compared('suite_purchase_order', work, { quantities_used: saved.lines.map((line) => (hasTwoDecimals(line.qty) ? money(line.qty) : count(line.qty))), total_amount: money(saved.printed) });
+  if (!saved) return compared('suite_purchase_order', input, {}, { refused: whyRefused(input.lines) });
+  return compared('suite_purchase_order', input, { quantities_used: saved.lines.map((line) => (hasTwoDecimals(line.qty) ? money(line.qty) : count(line.qty))), total_amount: money(saved.printed) });
 }
 
 function whyRefused(lines) {

@@ -48,8 +48,8 @@ export class Rush {
   reports = [];
   requests = 0;
 
-  constructor({ baseUrl, password, username = 'admin', as = 'clerk', seed = 1, clerks = 200, crowd = 50, roomCount = 40 }) {
-    Object.assign(this, { roomCount, baseUrl, password, username, as, clerks, crowd, pick: chance(seed), today: dateOf(Date.now()), mark: randomUUID().slice(0, 6), ids: {} });
+  constructor({ baseUrl, password, username = 'admin', as = 'clerk', seed = 1, clerks = 200, crowd = 50, roomCount = 40, sends = 1 }) {
+    Object.assign(this, { roomCount, sends, baseUrl, password, username, as, clerks, crowd, pick: chance(seed), today: dateOf(Date.now()), mark: randomUUID().slice(0, 6), ids: {} });
   }
 
   // Set-up
@@ -59,7 +59,9 @@ export class Rush {
     const { Owner, Supervisor, 'Front desk': desk } = await prepareServer({ baseUrl, packageDocument, roles: ['Owner', 'Supervisor', 'Front desk'], username, password });
     const admin = new ApiStore({ baseUrl, packageDocument });
     await admin.login(username, password);
-    Object.assign(this, { owner: Owner, supervisor: Supervisor, crew: { owner: Owner, clerk: desk, admin }[this.as] });
+    // A busy server is slow to answer, and that is no reason to stop
+    const [owner, supervisor] = [this.device(Owner), this.device(Supervisor)];
+    Object.assign(this, { owner, supervisor, crew: { owner, clerk: desk, admin }[this.as] });
     await this.#settings();
     this.shift = (await this.do('openShift', { drawer: `Front ${this.mark}`, openingCash: 1000, cashier: this.ids['Front desk'] }, { store: this.crew })).shift;
   }
@@ -92,9 +94,14 @@ export class Rush {
 
   /** Each clerk works on a device of their own: another store object on the same sign-in. */
   device(store = this.crew) {
-    const counting = (...args) => {
-      this.requests += 1;
-      return fetch(...args);
+    // With more than one send, what met a server that is too busy goes out again under the same key, as the queue of the suite does
+    const counting = async (...args) => {
+      for (let left = this.sends; ; left--) {
+        this.requests += 1;
+        const response = await fetch(...args);
+        if (response.status < 500 || left <= 1) return response;
+        this.resent = (this.resent ?? 0) + 1;
+      }
     };
     const own = new ApiStore({ baseUrl: this.baseUrl, packageDocument, fetch: counting, timeoutMs: 120_000 });
     own.resume(store.session);

@@ -63,3 +63,60 @@ await check('price', 'a price is worked out from a mark-up, and a typed one show
   await sees('23.01%');
   await keep('card');
 });
+
+await check('suggest', 'a stock clerk suggests a price and adds an item without one, and the owner accepts or declines', async (shop) => {
+  const { as, box, button, closed, dialog, go, keep, main, page, sees, text } = shop;
+  await as('Stock clerk');
+  await go('#inventory-stock');
+  await main.getByText('Bleach 500 ml').first().click();
+  await button('Suggest a price').waitFor();
+  assert.equal(await button('Change the item').count(), 0);
+  await button('Suggest a price').click();
+  await dialog.getByRole('radio', { name: 'I type the price' }).check();
+  await box('Price', dialog).fill('44');
+  await box('Reason', dialog).fill('Others sell it for more');
+  await button('Suggest this price', dialog).click();
+  await sees(/You suggested PHP 44\.00/, page.locator('body'));
+  await closed();
+  await sees('Waiting for the owner or a supervisor.');
+  await keep('waiting');
+  await go('#inventory-stock');
+  await button('New item').click();
+  await sees('The price is only suggested', dialog);
+  await box('Name', dialog).fill('Pail');
+  await box('Code', dialog).fill('PAIL-1');
+  await box('Cost', dialog).fill('50');
+  await box('Price', dialog).fill('75');
+  await keep('new-item');
+  await button('Save the item', dialog).click();
+  await closed();
+  await sees(/Pail, one piece/);
+
+  await as('Owner');
+  await go('#inventory-stock');
+  await sees('Suggested prices');
+  await keep('owner');
+  await button('Use this price for Bleach 500 ml').click();
+  await sees(/Bleach 500 ml now costs PHP 44\.00 for one/, page.locator('body'));
+  await button('Decline the price of Pail').click();
+  await main.getByText('Suggested prices').waitFor({ state: 'detached' });
+  await main.getByText('Bleach 500 ml').first().click();
+  await sees('Prices set before');
+  assert.match(await text(), /Price PHP 44\.00/);
+});
+
+await check('free', 'goods that came at no cost are taken in only when that is ticked', async (shop) => {
+  const { box, button, go, keep, main, page, pick, sees } = shop;
+  await go('#inventory-receive');
+  await button('Receive without an order').click();
+  await box('Supplier').selectOption({ label: 'Bohol Grocers Supply' });
+  await pick('Add an item', 'bleach');
+  await box(/^Came now: Bleach/).fill('3');
+  await box(/^Cost of Bleach/).fill('0');
+  await button('Save the delivery').click();
+  await sees('Type the cost, or tick that it came free.', page.locator('body'));
+  await keep('asked');
+  await main.getByRole('checkbox', { name: /came free/ }).check();
+  await button('Save the delivery').click();
+  await sees(/Delivery .* saved/, page.locator('body'));
+});

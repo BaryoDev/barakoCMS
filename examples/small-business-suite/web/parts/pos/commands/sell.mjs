@@ -95,7 +95,9 @@ async function onAccount(store, at, settings, input, credit) {
   return { DueDate: input.dueDate ?? dueAfter(at, customer.DaysToPay ?? settings.CreditDays), CreditSeq: before.length + 1, over };
 }
 
+/** Nobody typed that this sale passes the limit, so an owner at the till is told as well, and has to say yes by name. */
 async function creditApproval(store, input, at, { sale, amount, text }) {
+  if (isBlank(input.approvedBy)) fail(`${text} It needs the approval of the owner or a supervisor.`, 'approvedBy');
   const { approve } = await approvalFor(store, input, at, `${text} It`);
   return approve({ action: 'Credit', subject: sale, amount, reason: text });
 }

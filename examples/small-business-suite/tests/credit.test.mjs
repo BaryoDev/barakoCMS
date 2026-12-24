@@ -54,6 +54,17 @@ test('What a merged entry owes counts for the one that stays', async () => {
   await assert.rejects(buy(3), /PHP 150\.00 over the credit limit/);
 });
 
+test('An owner at the till is told of the credit limit too, and passes it only by saying so', async () => {
+  const { shop, buy, owner } = await both();
+  const { sale } = await buy(9);
+  shop.as('owner');
+  await assert.rejects(buy(2), /PHP 150\.00 over the credit limit.*needs the approval/);
+  const over = await buy(2, { approvedBy: owner });
+  const given = await shop.rows('approval', { Subject: over.sale });
+  assert.deepEqual(given.map(({ Action, Amount, ApprovedBy }) => [Action, Amount, ApprovedBy]), [['Credit', 150, owner]]);
+  assert.notEqual(over.sale, sale);
+});
+
 test('The owner takes goods back without naming anyone else, and a cashier cannot', async () => {
   const { shop, owner } = await both();
   const back = async () => shop.run(till.returnGoods, { sale: (await shop.sell([shop.line('sack', 1)])).id, reason: 'Torn', lines: 'all', refunds: [shop.pay('Cash')] });

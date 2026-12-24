@@ -63,6 +63,32 @@ async function openShop(browser, site, { name, width, role, first }) {
   };
 }
 
+export const CORD = 'Extension cord 3 m';
+/** Pesos in centavos, and back, for amounts that depend on what the demo shop sold and bought before. */
+export const cents = (amount) => Math.round(Number(amount.replaceAll(',', '')) * 100);
+export const pesos = (amount) => (amount / 100).toLocaleString('en-PH', { minimumFractionDigits: 2 });
+
+export async function onHand({ go, page, sees, text }, item, unit) {
+  await go('#inventory-stock');
+  await page.getByPlaceholder('Scan, or type a name or code').fill(item);
+  await sees(item);
+  return Number(new RegExp(`${literal(item)}.*?(-?\\d+) ${unit}`).exec(await text())?.[1]);
+}
+
+/** Leaves two extension cords on the shelf, which is where the shop buys more. */
+export async function runLow(shop) {
+  const { box, button, go, main, page, pick, sees } = shop;
+  const extra = (await onHand(shop, CORD, 'piece')) - 2;
+  if (extra <= 0) return;
+  await go('#inventory-adjust');
+  await main.getByRole('radio', { name: 'Damaged' }).check();
+  await pick('Add an item', 'extension');
+  await box(`How many are gone: ${CORD}`).fill(String(extra));
+  await box('Note').fill('Frayed');
+  await button('Correct the stock').click();
+  await sees(/Stock of 1 item corrected in Store/, page.locator('body'));
+}
+
 /** Runs the steps on the demo shop once at a desk and once on a phone. The page must report no fault of its own. */
 export async function check(name, title, steps, { role = 'Owner', first = 'inventory-stock', widths = [1280, 390] } = {}) {
   const site = await serve({ roots: [process.env.OVERLAY, WEB].filter(Boolean) });

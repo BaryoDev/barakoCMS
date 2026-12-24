@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CAUSES, causeOf } from '../web/compare/explain/shop-causes.mjs';
 import { REASON_TEXTS } from '../web/compare/explain/shop-reasons.mjs';
-import { SHOP, SHOP_REASONS } from '../web/compare/explain/shop.mjs';
+import { dec } from '../web/engine/decimal.mjs';
+import { EARLIER, SHOP, SHOP_REASONS } from '../web/compare/explain/shop.mjs';
 
 /** Each case is [what it shows, input, what the earlier method gives, what the suite gives, the reasons]. Only the fields named are compared. */
 const only = (whole, part) => Object.fromEntries(Object.keys(part).map((field) => [field, whole[field]]));
@@ -143,7 +144,7 @@ covers('pos_x_reading', 4, [
 const figures = (gross_sales, total_tax, net_sales, total_cost, gross_profit, cash_sales_line, total_charge, sales_count) => ({ gross_sales, total_tax, net_sales, total_cost, gross_profit, cash_sales_line, total_charge, sales_count });
 covers('pos_daily_sales_status_report', 4, [
   ['the shared day', day([FIRST, SECOND, THIRD]), { ...figures('2850.00', '305.36', '2544.64', '2000.00', '544.64', '2850.00', '1120.00', '3'), customers: '3' },
-    { ...figures('2850.00', '300.00', '2550.00', '2000.00', '550.00', '1730.00', '1120.00', '3'), customers: '3' }, { total_tax: 'vatOfLines', cash_sales_line: 'cashIsCash' }],
+    { ...figures('2850.00', '300.00', '2550.00', '2000.00', '550.00', '1730.00', '1120.00', '3'), customers: '3' }, { total_tax: 'noTaxOnVatFree', cash_sales_line: 'cashIsCash' }],
   ['the first sale is voided', day([voided(FIRST), SECOND, THIRD]), { gross_sales: '1680.00' }, { gross_sales: '1680.00' }],
   ['no sale on account', day([THIRD]), { total_charge: 'blank' }, { total_charge: '0.00' }, { total_charge: 'zeroNotBlank' }],
   ['no sale at all', day([YESTERDAY]), NOTHING, NOTHING],
@@ -255,7 +256,7 @@ covers('suite_purchase_order', 6, [
   ['zero', typed(['100.00', '0']), { quantities_used: ['0.00'], total_amount: '0.00' }, { quantities_used: null }, { total_amount: 'aboveZero' }],
 ]);
 
-const REASONS_WRITTEN = 49;
+const REASONS_WRITTEN = 54;
 
 // Each case has something in it that could be taken for the cause and is not: [what it shows, calculation, input, the reasons of the fields named].
 const FINE = '0.33333';
@@ -264,6 +265,8 @@ const TWICE_NINE = [['rice', '9.99', '0.50'], ['rice', '9.99', '0.50']];
 const freeSale = (name, total, lines, more) => sold(name, 'A', 'cash', total, '0.00', '0.00', total, lines, more);
 const counted = (movements, count) => ({ items: X, movements, typed_quantity: { X: count } });
 const north = (kind, ...lines) => ({ kind, supplier: 'North', lines: lines.map(([cost, quantity]) => ({ item: 'X', cost, quantity })) });
+const fives = () => sold('T4', 'A', 'cash', '15.00', '13.39', '1.62', '0.00', Array(3).fill(['soap', '5.00']));
+const seniorCut = (total) => sold('T7', 'A', 'cash', total, '26.72', '3.21', '0.00', [['soap', '9.97', '3.00']], { senior_box_ticked: true });
 const WHY = [
   ['a senior buys goods without VAT, and only the half centavo differs', 'pos_line', line(goods('100.05', '0.5', NO_VAT), true), { line_total: undefined }],
   ['the item is not one for the discount', 'pos_line', line(goods('7.70', '3', PLAIN), true), { line_vat: 'exactHalf', unit_price: undefined }],
@@ -292,7 +295,7 @@ const WHY = [
   ['everything is vatable and paid in cash', 'pos_daily_sales_status_report', day([THIRD]), { total_tax: undefined, gross_profit: undefined, cash_sales_line: undefined }],
   ['a cost of three decimals', 'pos_daily_sales_status_report', day([THIRD], { items: { lamp: { cost: '400.125' } } }), { total_cost: 'costKept', gross_profit: 'costKept+costPerLine' }],
   ['an eighth of a kilo at whole cost', 'pos_daily_sales_status_report', day([freeSale('T1', '12.50', [['rice', '100.00', '0.125']])], { items: { rice: { cost: '80.00' } } }), { total_cost: 'qtyKept' }],
-  ['two halves at an odd cost', 'pos_daily_sales_status_report', day([freeSale('T1', '10.00', [['rice', '10.00', '0.50'], ['rice', '10.00', '0.50']])], { items: { rice: { cost: '9.99' } } }), { total_cost: 'costPerLine', total_tax: 'vatOfLines', gross_profit: 'costPerLine+vatOfLines' }],
+  ['two halves at an odd cost', 'pos_daily_sales_status_report', day([freeSale('T1', '10.00', [['rice', '10.00', '0.50'], ['rice', '10.00', '0.50']])], { items: { rice: { cost: '9.99' } } }), { total_cost: 'costPerLine', total_tax: 'noTaxOnVatFree', gross_profit: 'costPerLine+noTaxOnVatFree' }],
   ['only cash was taken, and a stored total is a centavo off', 'pos_daily_sales_status_report', day([{ ...THIRD, total: '560.01' }]), { cash_sales_line: 'amountFromLines' }],
   ['the whole profit is VAT', 'pos_product_sales_report', day([THIRD], { items: { lamp: { cost: '500.00' } } }), { overall_margin_ratio: 'profitAfterVat' }],
   ['a cashier with sales on account beside those of another', 'pos_cashier_sales_status_report', day([SECOND, { ...THIRD, pay_type: 'credit' }], { cashier: 'B' }), { total_charge: 'ownCharges' }],
@@ -309,11 +312,23 @@ const WHY = [
   ['more came than was ordered, and nothing is left on order', 'biz_inventory_report', { items: X, movements: [move('purchase_order', '10'), move('received', '12'), move('purchase_order', '2')] }, { rows: 'valueOnHand+ordersMatched' }],
   ['a supplier whose lines round', 'biz_supplier_balance_report', { transactions: [north('received', ['10.50', '1.25'], ['10.50', '1.25'])] }, { rows: 'linesAddUp+owedNotOrdered' }],
   ['a supplier order that is not taken', 'biz_supplier_balance_report', { transactions: [north('received', ['100.00', '1']), north('received', ['100.00', '-1'])] }, { rows: 'aboveZero+owedNotOrdered' }],
+  ['three lines of 5.00, all with VAT', 'pos_daily_sales_status_report', day([fives()]), { gross_sales: undefined, total_tax: 'taxByLine', net_sales: 'taxByLine' }],
+  ['three lines of 5.00 beside goods without VAT', 'pos_daily_sales_status_report', day([fives(), freeSale('T5', '50.00', [['rice', '50.00']])]), { total_tax: 'noTaxOnVatFree+taxByLine', net_sales: 'noTaxOnVatFree+taxByLine' }],
+  ['a senior price saved without its last decimals', 'pos_daily_sales_status_report', day([seniorCut('29.93')]), { gross_sales: 'savedPriceCut', cash_sales_line: 'savedPriceCut' }],
+  ['a senior sale that is off by more than was cut', 'pos_daily_sales_status_report', day([seniorCut('30.93')]), { gross_sales: 'amountFromLines' }],
+  ['a sale saved without a line', 'pos_daily_sales_status_report', day([THIRD, sold('T5', 'A', 'cash', '100.00', '89.29', '10.71', '0.00', [])]), { gross_sales: 'nothingToSave', sales_count: 'nothingToSave' }],
+  ['goods given away', 'pos_payment_type_report', day([freeSale('T5', '0.00', [['rice', '0.00']])]), { rows: 'nothingPaid' }],
+  ['an item without VAT in one sale and with VAT in another', 'pos_x_reading', reading([YESTERDAY, FIRST, sold('T6', 'A', 'cash', '50.00', '44.64', '5.36', '0.00', [['rice', '50.00']])], 'A'), { tax: undefined, non_vat: undefined }],
+  ['five decimals are sold beside an eighth', 'pos_stock_balance', stock('10', ['sold', FINE], ['sold', '0.125']), { quantity_on_hand: 'qtyKept+fourDecimals' }],
+  ['a price of three decimals', 'pos_line', line(goods('12.345', '2')), { unit_price: undefined, line_total: 'priceAsTyped' }],
+  ['a price of three decimals on the slip', 'pos_sale', sale([goods('12.345', '2')], '30.00'), { total_due: 'priceAsTyped', receipt_line_amounts: 'priceAsTyped' }],
+  ['cash of a tenth of a centavo', 'pos_sale', sale([goods('12.34')], '20.001'), { accepted: 'wholeCentavos', change: 'wholeCentavos' }],
+  ['a delivery that cost nothing', 'biz_receiving_report', buy(['0.00', '1000']), { accepted: undefined, saved_quantities: undefined, printed_total: undefined }],
   ['a typed total that rounds by line', 'suite_purchase_order', typed(['10.50', '1.25'], ['10.50', '1.25']), { quantities_used: undefined, total_amount: 'linesAddUp' }],
 ];
 
 test('A reason is given only for what causes the difference, and two when it takes two', async () => {
-  assert.equal(WHY.length, 45);
+  assert.equal(WHY.length, 57);
   for (const [what, calc, input, wanted] of WHY) assert.deepEqual(only((await SHOP[calc](input)).reasons, wanted), wanted, what);
 });
 
@@ -332,6 +347,61 @@ test('Every reason is given in some case, and left out in another where it could
   assert.ok(listed.size > 30);
   assert.deepEqual(Object.keys(REASON_TEXTS).filter((id) => !given.has(id)), ['causeNotFound']);
   assert.deepEqual([...listed].filter((id) => !leftOut.has(id)), ANOTHER_MEANING);
+});
+
+/** These reasons are about rounding only, so they can make no more than a centavo for each line. */
+const ROUNDING = ['exactHalf', 'grossRounded', 'vatFromCharged', 'vatSplitAddsUp', 'linesAddUp', 'taxByLine', 'vatPerLine', 'costPerLine', 'priceRounded'];
+/** A paper that is refused has no figures, so there is no difference to add up. */
+const REFUSALS = ['aboveZero', 'fourDecimals', 'nothingToSave', 'numberOnly'];
+const linesOf = (value) => (Array.isArray(value) ? value.reduce((count, each) => count + linesOf(each), value.length) : value && typeof value === 'object' ? linesOf(Object.values(value)) : 0);
+/** The amounts in a field, one after another. A percent is not an amount. */
+const amountsOf = (value, name) => (name === 'gross_profit_percent' ? [] : value && typeof value === 'object' ? Object.entries(value).flatMap(([key, each]) => amountsOf(each, key)) : [value]);
+const sorted = (value) => (typeof value?.[0] === 'object' ? [...value].sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)) : value);
+
+/** What is wrong with the reasons given: a remainder they leave, one that makes no difference, or one about rounding that makes too much. */
+function unaccounted(calc, input, { earlier, suite, reasons }) {
+  const wrong = [];
+  for (const [field, reason] of Object.entries(reasons)) {
+    if (!(field in earlier) || suite[field] === null || (suite.accepted === 'no' && REFUSALS.includes(reason))) continue;
+    const named = reason.split('+');
+    const without = (causes) => EARLIER[calc](input, new Set(causes))[field];
+    const whole = without(named);
+    try {
+      assert.deepEqual(sorted(whole), sorted(suite[field]));
+    } catch {
+      wrong.push(`${calc} ${field}: ${reason} leaves ${JSON.stringify(whole)} against ${JSON.stringify(suite[field])}`);
+    }
+    for (const cause of named) {
+      const kept = without(named.filter((each) => each !== cause));
+      const [more, less] = [kept, whole].map((value) => amountsOf(value));
+      const gaps = more.map((value, at) => (value === less[at] || !/^-?[0-9.]+$/.test(value) || !/^-?[0-9.]+$/.test(less[at]) ? dec(0) : dec(value).sub(less[at]).abs()));
+      if (JSON.stringify(kept) === JSON.stringify(whole)) wrong.push(`${calc} ${field}: ${cause} makes no difference`);
+      if (ROUNDING.includes(cause) && gaps.some((gap) => gap.cmp(dec(linesOf(input)).div(100)) > 0)) wrong.push(`${calc} ${field}: ${cause} is about rounding and makes ${gaps.join(', ')}`);
+    }
+  }
+  return wrong;
+}
+
+test('What the reasons of a field make together is the whole difference, and a rounding reason makes no more than a centavo a line', async () => {
+  const cases = [...EXAMPLES, ...WHY.map(([, calc, input]) => [calc, input])];
+  assert.ok(cases.length > 120);
+  let checked = 0;
+  for (const [calc, input] of cases) {
+    const answer = await SHOP[calc](input);
+    assert.deepEqual(unaccounted(calc, input, answer), []);
+    checked += Object.keys(answer.reasons).length;
+  }
+  assert.ok(checked > 200);
+});
+
+test('A reason that is left out, or that does not belong there, leaves a remainder that is found', async () => {
+  const input = day([fives(), freeSale('T5', '50.00', [['rice', '50.00']])]);
+  const { earlier, suite } = await SHOP.pos_daily_sales_status_report(input);
+  const found = (reason) => unaccounted('pos_daily_sales_status_report', input, { earlier, suite, reasons: { total_tax: reason } });
+  assert.deepEqual(found('noTaxOnVatFree+taxByLine'), []);
+  assert.equal(found('taxByLine').length, 1);
+  assert.equal(found('noTaxOnVatFree').length, 1);
+  assert.equal(found('noTaxOnVatFree+taxByLine+cashIsCash').length, 1);
 });
 
 test('A difference no fault explains is said to be unexplained, and is never given a likely reason', () => {

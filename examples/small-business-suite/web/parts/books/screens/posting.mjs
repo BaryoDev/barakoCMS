@@ -2,6 +2,7 @@
 import { CommandError } from '../../../engine/errors.mjs';
 import { dec, eachDay } from '../../../shell/kit.mjs';
 import { compare, linesOf, monthOf, sumLines } from '../ledger.mjs';
+import { RangeView } from '../range.mjs';
 
 // `reads` is the kind of entry a business has when it uses the part. Projects can say by themselves which days are left.
 const SOURCES = [
@@ -45,11 +46,12 @@ export async function daysLeft(store, { from, to }, ctx) {
   const closed = new Set((await store.list('periodClose', { state: 'Closed' })).map(({ data }) => data.Period));
   const last = to < ctx.businessDate ? to : ctx.businessDate;
   const days = eachDay(from, last);
+  const view = new RangeView(store, { from, to: last });
   const sources = await Promise.all(sourcesOf(store, ctx).map(async (source) => ({ ...source, only: source.days && new Set(await source.days(store, last)) })));
   const rows = [];
   for (let at = 0; at < days.length; at += AT_ONCE) {
     rows.push(...await Promise.all(days.slice(at, at + AT_ONCE).map(async (date) => {
-      const found = await draftDay(store, date, ctx, sources.filter((source) => !source.only || source.only.has(date)));
+      const found = await draftDay(view, date, ctx, sources.filter((source) => !source.only || source.only.has(date)));
       return { date, closed: closed.has(monthOf(date)), parts: found.map((entry) => entry.title), total: found.reduce((sum, entry) => sum.add(dec(entry.total)), dec(0)).toNumber() };
     })));
   }

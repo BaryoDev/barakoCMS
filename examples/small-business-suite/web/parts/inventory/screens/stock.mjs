@@ -5,6 +5,7 @@ import { Filters } from './filters.mjs';
 import { ItemDialog } from './item-dialog.mjs';
 import { ShortTable } from './list.mjs';
 import { StockPrint } from './stock-print.mjs';
+import { SuggestedPrices } from './suggested-prices.mjs';
 
 const amount = (row, value = row.here, note = row.larger) => html`<span>${qty(value)} ${row.unit}${note && html`<br /><small class="hint">${note}</small>`}</span>`;
 const Mark = ({ row }) => row.mark && html`<${StatusTag} tone=${row.mark.tone}>${row.mark.words}<//>`;
@@ -46,6 +47,7 @@ export function Stock({ store, ctx, run, navigate }) {
     main=${mayMove && html`<${Button} main icon="stock" hotkey="F2" onClick=${() => navigate('inventory-receive')}>Receive a delivery<//>`}
     more=${html`${mayMove && html`<${Button} onClick=${() => navigate('inventory-count')}>Count stock<//>`}<${Button} icon="print" disabled=${!value} onClick=${() => setDialog('print')}>Print<//>${store.can('create', 'item') && html`<${Button} icon="plus" disabled=${!value} onClick=${() => setDialog('item')}>New item<//>`}`}>
     <${Loading} of=${read}>${() => places.length === 0 ? html`<${NoPlaces} navigate=${navigate} />` : html`<${Stack}>
+      <${SuggestedPrices} ...${{ store, ctx, run }} />
       <${Filters} find=${find} setFind=${setFind} chosen=${[placeName, category && nameIn(value.categories, category), past && `at the end of ${showDate(past, 'short')}`].filter(Boolean).join(', ')} tools=${html`<${CsvExport} name=${`stock-list-${past ?? ctx.businessDate}`} columns=${columns} rows=${rows} capped=${value.capped} />`}>
         <${PlaceSelect} all places=${places} value=${location} onValue=${setLocation} />
         <${Select} label="Category" value=${category} onValue=${setCategory} options=${[{ value: '', label: 'All categories' }, ...asOptions(value.categories)]} />

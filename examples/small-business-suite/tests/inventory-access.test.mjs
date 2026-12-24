@@ -10,12 +10,13 @@ import { levelId } from '../web/parts/inventory/commands/common.mjs';
 import * as stock from '../web/parts/inventory/commands.mjs';
 import { openSuggestions } from '../web/parts/inventory/reports.mjs';
 import * as till from '../web/parts/pos/commands.mjs';
+import { addDays } from '../web/shell/dates.mjs';
 import { setUpBusiness } from '../tools/setup-business.mjs';
 import { openShop, packageDocument } from './pos-helper.mjs';
 
 const { SUITE_SERVER, SUITE_USER = 'admin', SUITE_PASSWORD = '' } = process.env;
 const STAFF_PASSWORD = 'Stock-Test-2026-xyz!';
-const NAMES = { owner: ['Olga Sy', 'Owner'], supervisor: ['Sergio Tan', 'Supervisor'], cashier: ['Carla Uy', 'Cashier'], clerk: ['Klaro Go', 'Stock clerk'] };
+const NAMES = { owner: ['Olga Sy', 'Owner'], supervisor: ['Sergio Tan', 'Supervisor'], cashier: ['Carla Uy', 'Cashier'], clerk: ['Klaro Go', 'Stock clerk'], bookkeeper: ['Berta Lee', 'Bookkeeper'] };
 const signInOf = (who) => NAMES[who][0].split(' ')[0].toLowerCase();
 const id = () => crypto.randomUUID();
 const make = (contentType, data, own = id()) => ({ op: 'create', contentType, id: own, data });
@@ -160,3 +161,36 @@ test('Only the owner or a supervisor sets a price, and a stock clerk suggests on
   await run('owner', stock.declinePrice, { suggestion: rows[0].id, reason: 'Wait for the next delivery' });
   assert.equal((await openSuggestions(as('owner'), { item: mug })).rows.length, 0);
 });
+
+test('A payment to a supplier is voided by the owner or a supervisor, their own too, and by nobody else or later', async () => {
+  const { as, ctx, run, send, seen, day, cash } = await start();
+  const { id: supplier } = await run('owner', stock.addSupplier, { name: `Supplier ${id()}` });
+  const pay = async (who, more = {}, on = {}) => (await submit(as(who), stock.paySupplier, { supplier, method: cash, amount: 100, advance: true, ...more }, { ...ctx(who), ...on })).id;
+  const undo = (who, payment, data = { VoidReason: 'Wrong supplier' }) => send(who, move(payment, 'Void', data));
+  const byBookkeeper = await pay('bookkeeper');
+  for (const who of ['bookkeeper', 'clerk', 'cashier']) for (const payment of [byBookkeeper, await pay('owner')]) await refused(undo(who, payment), [403]);
+
+  await refused(undo('owner', byBookkeeper, {}), [400]);
+  await undo('owner', byBookkeeper);
+  for (const who of ['owner', 'supervisor']) {
+    const own = await pay(who);
+    await undo(who, own);
+    const { state, VoidReason, Amount } = await seen(own);
+    assert.deepEqual([state, VoidReason, Amount], ['Voided', 'Wrong supplier', 100]);
+    if (SUITE_SERVER) assert.equal(await whoVoided(as(who), own), as(who).user.id);
+  }
+
+  const [fromDrawer, today] = [await pay('owner', { fromDrawer: true }), await pay('owner')];
+  const earlier = await pay('owner', {}, { businessDate: addDays(day, -30) });
+  await refused(undo('owner', earlier), [422], /That day is finished/);
+  await run('cashier', till.closeShift, { counted: { cash: 0 }, note: 'Test' });
+  await refused(undo('owner', fromDrawer), [422], /The shift that paid this is closed/);
+  await undo('owner', today);
+});
+
+async function whoVoided(store, payment) {
+  const answer = await fetch(`${SUITE_SERVER}/api/contents/${payment}/history`, { headers: { authorization: `Bearer ${store.session.token}` } });
+  const changes = (await answer.json()).items.filter((change) => change.data?.VoidReason === 'Wrong supplier');
+  assert.equal(changes.length, 1);
+  return changes[0].lastModifiedBy;
+}

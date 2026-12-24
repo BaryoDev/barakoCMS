@@ -95,7 +95,15 @@ async function setRules(server, name, rules) {
   const { contentTypes, version } = await server.call('GET', `/api/config/export?sections=contentTypes&types=${name}`);
   const [[key, type]] = Object.entries(contentTypes);
   await server.call('POST', '/api/config/apply', { document: { version, contentTypes: { [key]: { ...type, rules } } } });
-  return type.rules;
+}
+
+async function withoutRules(server, { name, stored }, work) {
+  await setRules(server, name, []);
+  try {
+    return await work();
+  } finally {
+    await setRules(server, name, stored.rules);
+  }
 }
 
 /** Writes the own id into every entry that can still change. The rules that forbid an edit are off meanwhile, so nobody else may be working. */
@@ -117,8 +125,7 @@ async function applyChanges(server, changes, tell) {
   const done = [];
   const undo = async () => {
     for (const { name, stored, step, field } of [...done].reverse()) {
-      if (step === 'rules') await setRules(server, name, stored.rules);
-      else if (step === 'readers') await setReaders(server, name, field.name, { ...readersOf(field.before), acknowledgeDisclosure: true });
+      if (step === 'readers') await setReaders(server, name, field.name, { ...readersOf(field.before), acknowledgeDisclosure: true });
       else if (step === 'uniqueness') await setUniqueness(server, name, plainRules(stored.uniqueness));
       else await setLifecycle(server, name, plainLifecycle(stored.lifecycle), await versionOf(server, name));
     }
@@ -128,9 +135,7 @@ async function applyChanges(server, changes, tell) {
       const { name, stored, lifecycle, uniqueness, readers, missing, ownIds } = change;
       for (const field of missing) await addField(server, name, field, false);
       if (ownIds) {
-        done.push({ name, stored, step: 'rules' });
-        await setRules(server, name, []);
-        const count = await fillOwnIds(server, change, lifecycle ?? stored.lifecycle);
+        const count = await withoutRules(server, change, () => fillOwnIds(server, change, lifecycle ?? stored.lifecycle));
         if (count > 0) tell(`${stored.displayName}: ${count} earlier entries prepared for the new rules`);
       }
       if (lifecycle) {

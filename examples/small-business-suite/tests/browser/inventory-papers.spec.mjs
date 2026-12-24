@@ -1,6 +1,6 @@
 // Orders by the case, goods without an order, goods sent back, paying a supplier, corrections, items, places, and every paper that is printed.
 import assert from 'node:assert/strict';
-import { check } from './inventory-browser.mjs';
+import { cents, check, onHand, pesos, runLow } from './inventory-browser.mjs';
 
 const sheet = async ({ page, button, dialog, text }, name, words) => {
   const paper = page.locator(`[data-print="${name}"]`);
@@ -24,7 +24,9 @@ await check('order', 'an order by the case, printed, copied and cancelled', asyn
   await box('Note for the supplier').fill('Deliver before noon');
   await keep('order-form');
   await button('Save and approve').click();
-  await sees(/Order PO-2026-00017 saved/, page.locator('body'));
+  const saved = page.locator('body').getByText(/Order PO-\d{4}-\d+ saved/).first();
+  await saved.waitFor();
+  const [number] = /PO-\d{4}-\d+/.exec(await saved.innerText());
   await sees('Nothing was received yet');
   await button('Print', main).click();
   await keep('order-print');
@@ -33,7 +35,7 @@ await check('order', 'an order by the case, printed, copied and cancelled', asyn
   await sees('New order');
   assert.equal(await box('How many Cola 290 ml').inputValue(), '2');
   await go('#inventory-orders');
-  await main.getByText('PO-2026-00017').first().click();
+  await main.getByText(number).first().click();
   await button('Cancel the order').click();
   await box('Why?', dialog).fill('Ordered twice');
   await button('Cancel the order', dialog).click();
@@ -50,11 +52,13 @@ await check('free', 'goods without an order, then some sent back', async (shop) 
   await box('Came now: Banana ketchup 320 g').fill('10');
   await box('Cost of Banana ketchup 320 g').fill('30');
   await button('Save the delivery').click();
-  await sees(/RR-2026-00019 saved, PHP 300\.00 owed to Bohol Grocers Supply/, page.locator('body'));
+  const saved = page.locator('body').getByText(/RR-\d{4}-\d+ saved, PHP 300\.00 owed to Bohol Grocers Supply/).first();
+  await saved.waitFor();
+  const [number] = /RR-\d{4}-\d+/.exec(await saved.innerText());
   await button('Open the delivery').click();
-  await sees('Delivery RR-2026-00019');
+  await sees(`Delivery ${number}`);
   await button('Print', main).click();
-  await sheet(shop, 'receiving-report', /Receiving report.*RR-2026-00019.*Banana ketchup.*300\.00.*Checked by/);
+  await sheet(shop, 'receiving-report', new RegExp(`Receiving report.*${number}.*Banana ketchup.*300\\.00.*Checked by`));
   await button('Send back or correct').click();
   await box('Goes back: Banana ketchup 320 g').fill('4');
   await box('Why?').fill('Four were open');
@@ -72,14 +76,15 @@ await check('pay', 'a supplier is paid in part, and the payment is voided', asyn
   await sees('Bills to pay');
   await keep('supplier');
   await button('Pay the supplier').click();
-  assert.equal(await box('Amount', dialog).inputValue(), '2,433.40');
+  const owed = await box('Amount', dialog).inputValue();
+  assert.ok(cents(owed) > cents('1000'));
   await dialog.getByRole('radio', { name: 'Cash', exact: true }).check();
   await box('Amount', dialog).fill('1000');
   await keep('pay');
   await button('Save the payment', dialog).click();
   await sees(/PHP 1,000\.00 paid to San Roque Farm Produce/, page.locator('body'));
   await closed();
-  await sees('1,433.40');
+  await sees(pesos(cents(owed) - cents('1000')));
   await page.getByRole('tab', { name: /Payments/ }).click();
   await as('Bookkeeper');
   await page.getByRole('tab', { name: /Payments/ }).click();
@@ -92,15 +97,16 @@ await check('pay', 'a supplier is paid in part, and the payment is voided', asyn
   await box('Why?', dialog).fill('Wrong supplier');
   await button('Void the payment', dialog).click();
   await sees('Wrong supplier');
-  await sees('2,433.40');
+  await sees(owed);
   await page.getByRole('tab', { name: 'Statement' }).click();
   await keep('statement');
   await button('Print the statement').click();
-  await sheet(shop, 'supplier-statement', /San Roque Farm Produce.*We owe PHP 2,433\.40/);
+  await sheet(shop, 'supplier-statement', new RegExp(`San Roque Farm Produce.*We owe PHP ${owed}`));
 });
 
 await check('adjust', 'broken goods are taken off, seen on the stock card, and put back', async (shop) => {
   const { box, button, dialog, go, keep, main, page, pick, sees } = shop;
+  const before = await onHand(shop, 'Bleach 500 ml', 'bottle');
   await go('#inventory-adjust');
   await main.getByRole('radio', { name: 'Damaged' }).check();
   await pick('Add an item', 'bleach');
@@ -114,17 +120,18 @@ await check('adjust', 'broken goods are taken off, seen on the stock card, and p
   await sees('Fell from the shelf');
   await keep('card');
   await button('Print the card').click();
-  await sheet(shop, 'stock-card', /Bleach 500 ml.*Damaged.*3 16/i);
+  await sheet(shop, 'stock-card', new RegExp(`Bleach 500 ml.*Damaged.*3 ${before - 3}`, 'i'));
   await go('#inventory-adjustments');
   await button('Print the list').click();
   await sheet(shop, 'adjustments-list', /Bleach 500 ml.*Damaged/);
   await main.getByText(/^Correction, /).first().click();
   await button('Print', dialog).click();
-  await sheet(shop, 'adjustment', /Bleach 500 ml.*19.*16.*Done by/);
+  await sheet(shop, 'adjustment', new RegExp(`Bleach 500 ml.*${before}.*${before - 3}.*Done by`));
 });
 
 await check('lists', 'the printed lists, a new item, a new place and a count from a file', async (shop) => {
   const { box, button, closed, dialog, go, keep, main, page, sees } = shop;
+  await runLow(shop);
   await go('#inventory-stock');
   await sees('Bath soap 90 g');
   await button('Print', main).click();

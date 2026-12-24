@@ -43,6 +43,14 @@ brings `NSec.Cryptography` (MIT), which calls the native libsodium library (ISC)
 package ships for Windows, macOS and Linux on x64 and arm64, glibc and musl. Nothing has to be
 installed on the host.
 
+## Preact and htm
+
+The browser client in `examples/small-business-suite/` carries copies of
+[Preact](https://github.com/preactjs/preact) 10.29.8 with its hooks (MIT) and
+[htm](https://github.com/developit/htm) 3.1.1 (Apache-2.0). They are in `web/vendor/`, with the licence
+texts beside them as `LICENSE-preact.txt` and `LICENSE-htm.txt` and the way they were made in its
+`README.md`. The example is not part of any package or of the published images.
+
 ## barakoCMS itself
 
 The core (`barakoCMS/`, `BarakoCMS.Abstractions/`) is MPL-2.0 and every other package is MIT, as the

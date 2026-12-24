@@ -19,8 +19,14 @@ const SUPERVISORS = ['Owner', 'Supervisor'];
 // Not left on a shared device by a sign-out, not even in an entry that waits: the server takes each of these entries without it.
 const PERSONAL = ['customer.IdNumber', 'customer.BirthDate', 'booking.IdShown'];
 
-const titleOf = (store, { steps, status }) => {
+// How saves wait for each other says nothing to the person who made the entry.
+const ofPeople = (steps) => {
+  const turns = new Set(steps.filter((step) => step.contentType === 'turn').map((step) => step.id));
+  return steps.filter((step) => !turns.has(step.id));
+};
+const titleOf = (store, { steps: all, status }) => {
   if (status === 'other') return 'An entry of somebody else';
+  const steps = ofPeople(all);
   const made = steps.find((step) => step.op === 'create');
   const name = made ? store.definition(made.contentType)?.displayName ?? made.contentType : 'Change of status';
   return steps.length > 1 ? `${name}, with ${steps.length - 1} more` : name;

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CLERK, Hotel, day, refused, senior } from './hotel-helper.mjs';
-import { activityLog, balances, calendar, departures, housekeeping, multiShiftSummary, pastBookings, salesByBooking } from '../web/parts/hotel/reports.mjs';
+import { activityLog, balances, calendar, departures, housekeeping, keepsOldRates, multiShiftSummary, pastBookings, salesByBooking } from '../web/parts/hotel/reports.mjs';
 
 const guest = (LastName, more = {}) => ({ LastName, ...more });
 
@@ -118,4 +118,25 @@ test('The activity log can be read by person, kind and words', async () => {
   const size = async (options) => (await activityLog(hotel.store, { from: day(0), to: day(0), ...options })).rows.length;
   assert.deepEqual([await size({ staff: hotel.ids['Front desk'] }), await size({ action: 'Deduction' }), await size({ search: 'cold' }), await size({ search: 'ocampo' })], [1, 1, 1, 2]);
   assert.equal((await activityLog(hotel.store, { from: day(1), to: day(2) })).rows.length, 0);
+});
+
+test('A new service charge shows which guests who are here or still to come keep the old one', async () => {
+  const hotel = await Hotel.open({ tax: { ServiceRate: 0.1 } });
+  const staying = await hotel.book({ rooms: ['101'], nights: 4 });
+  const coming = await hotel.book({ rooms: ['102'], from: 3, nights: 2 });
+  const earlier = await hotel.book({ rooms: ['201'], from: 1, nights: 1 });
+  const cancelled = await hotel.book({ rooms: ['201'], from: 5, nights: 1 });
+  await hotel.do('cancelBooking', { booking: cancelled, reason: 'Changed plans' });
+  const setting = { EffectiveFrom: day(2), VatRegistered: true, VatRate: 0.12, PricesIncludeVat: true, SeniorRate: 0.2, PwdRate: 0.2, ServiceRate: 0.05, RoomShare: 'OwnShare' };
+  const before = await keepsOldRates(hotel.store, { setting });
+  assert.deepEqual(before.rows.map((row) => [row.id, row.serviceRate, row.charges, row.first, row.last]), [[staying, 0.1, 2, day(2), day(3)], [coming, 0.1, 2, day(3), day(4)]]);
+  assert.ok(!before.rows.some((row) => row.id === earlier));
+
+  await hotel.store.batch([{ op: 'create', contentType: 'taxSetting', id: crypto.randomUUID(), data: setting }], { key: crypto.randomUUID() });
+  const later = await hotel.book({ rooms: ['201'], from: 3, nights: 1 });
+  const after = await keepsOldRates(hotel.store);
+  assert.deepEqual(after.rows.map((row) => row.id), [staying, coming]);
+  assert.deepEqual([after.from, after.rates.serviceRate], [day(2), 0.05]);
+  assert.equal((await hotel.bill(later)).lines[0].ServiceRate, 0.05);
+  assert.equal((await keepsOldRates(hotel.store, { setting: { ...setting, ServiceRate: 0.1 } })).rows.some((row) => row.id === staying), false);
 });

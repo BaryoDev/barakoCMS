@@ -117,7 +117,7 @@ test('A night added after the senior rate changed has the new rate', async () =>
   assert.equal((await hotel.totals(booking)).charges, 1500);
 });
 
-test('A charge that ends on half a centavo can be taken back the next day', { todo: 'the package refuses the line that takes it back' }, async () => {
+test('A charge that ends on half a centavo can be taken back the next day', async () => {
   const hotel = await Hotel.open();
   const booking = await hotel.book({ nights: 2 });
   // 0.5 of 100.01 is 50.005, kept as 50.01
@@ -125,4 +125,24 @@ test('A charge that ends on half a centavo can be taken back the next day', { to
   await hotel.nextDay(1);
   await hotel.as(OWNER).do('voidCharge', { line, reason: 'Wrong guest' });
   assert.equal((await hotel.totals(booking)).charges, 2240);
+});
+
+const twoRoomsOneOver = async () => {
+  const hotel = await Hotel.open();
+  const booking = await hotel.book({ rooms: ['101'], nights: 3 });
+  await hotel.do('addRoom', { booking, room: hotel.ids['102'], from: day(0), to: day(1) });
+  await hotel.nextDay(1);
+  return { hotel, booking };
+};
+
+test('A second room whose nights are over is still taken until its key comes back', async () => {
+  const { hotel } = await twoRoomsOneOver();
+  await assert.rejects(hotel.book({ rooms: ['102'], from: 1 }).then((booking) => hotel.do('checkIn', { booking })), /still checked in to room 102/);
+});
+
+test('A second room whose nights are over can be given back while the guest stays in the first', async () => {
+  const { hotel, booking } = await twoRoomsOneOver();
+  await hotel.do('removeRoom', { booking, room: hotel.ids['102'], reason: 'The key is back' });
+  await hotel.do('setRoomState', { room: hotel.ids['102'], state: 'Clean' });
+  await hotel.do('checkIn', { booking: await hotel.book({ rooms: ['102'], from: 1 }) });
 });

@@ -63,7 +63,7 @@ const withoutBlanks = (data) => Object.fromEntries(Object.entries(data).filter((
 
 export function command(ctx, steps, result, tooMany = 'This is too much for one step. Do it in smaller parts.') {
   if (steps.length > STEP_LIMIT) fail(tooMany);
-  return { steps, key: ctx.id(), result: { warnings: [], ...result } };
+  return { steps, key: ctx.id(), result: { warnings: [], ...result }, tooMany };
 }
 
 export async function listAll(store, type, query = {}) {

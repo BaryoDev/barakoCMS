@@ -12,6 +12,8 @@ const RULES = {
   OneDefaultPerRoomType: 'This room type already has a normal price. Take the mark off that one first.',
   OneSupplierInvoice: 'This invoice of the supplier was already entered.',
   OncePerMonth: 'This month is already closed.',
+  OneKindInside: 'It is already written what is inside this pack. Change that one instead.',
+  OneContract: 'This project already has an estimate the client agreed to.',
   OncePerItem: 'This item already has its own terms. Change those instead.',
 };
 // Here somebody else was a moment earlier, so looking again tells what is left to do.

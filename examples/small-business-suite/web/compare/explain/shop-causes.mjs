@@ -3,24 +3,26 @@
 import { dec } from '../../engine/decimal.mjs';
 import { REASON_TEXTS } from './shop-reasons.mjs';
 
-const TICKET = ['seniorAllGoods', 'seniorVatOut', 'exactHalf', 'grossRounded'];
-const TICKET_VAT = ['seniorAllGoods', 'seniorExempt', 'exactHalf', 'grossRounded', 'vatFromCharged'];
-const STORED = ['aboveZero', 'amountFromLines'];
+const TICKET = ['priceAsTyped', 'seniorAllGoods', 'seniorVatOut', 'exactHalf', 'grossRounded'];
+const TICKET_VAT = ['priceAsTyped', 'seniorAllGoods', 'seniorExempt', 'exactHalf', 'grossRounded', 'vatFromCharged'];
+const STORED = ['nothingToSave', 'fourDecimals', 'aboveZero', 'savedPriceCut', 'amountFromLines'];
 const STORED_VAT = [...STORED, 'vatPerLine'];
-const STATUS_TAX = [...STORED, 'vatOfLines'];
-const GOODS_COST = ['aboveZero', 'qtyKept', 'costKept', 'costPerLine'];
+const STATUS_TAX = [...STORED, 'noTaxOnVatFree', 'taxByLine'];
+const GOODS_COST = ['nothingToSave', 'fourDecimals', 'aboveZero', 'qtyKept', 'costKept', 'costPerLine'];
 const STATUS = {
-  all: STORED, total_tax: STATUS_TAX, net_sales: STATUS_TAX, total_cost: GOODS_COST, gross_profit: ['amountFromLines', 'vatOfLines', ...GOODS_COST], cash_sales_line: [...STORED, 'cashIsCash'],
-  total_charge: [...STORED, 'zeroNotBlank', 'ownCharges'], sales_count: ['aboveZero'], customers: ['aboveZero'],
+  all: STORED, total_tax: STATUS_TAX, net_sales: STATUS_TAX, total_cost: GOODS_COST, gross_profit: ['savedPriceCut', 'amountFromLines', 'noTaxOnVatFree', 'taxByLine', ...GOODS_COST], cash_sales_line: [...STORED, 'cashIsCash'],
+  total_charge: [...STORED, 'zeroNotBlank', 'ownCharges'], sales_count: ['nothingToSave', 'fourDecimals', 'aboveZero'], customers: ['nothingToSave', 'fourDecimals', 'aboveZero'],
 };
 const PAPER = { all: ['qtyKept', 'linesAddUp', 'zeroLineLeftOut'] };
-const MOVEMENTS = ['qtyKept', 'refusedMovement'];
+const MOVEMENTS = ['qtyKept', 'refusedMovement', 'fourDecimals'];
+
+const without = (cause, causes) => causes.filter((each) => each !== cause);
 
 /** What can make each field differ. `all` stands for every field without a list of its own. */
 export const CAUSES = {
-  pos_line: { unit_price: ['seniorVatOut', 'exactHalf'], line_vat: TICKET_VAT.slice(1), line_total: TICKET.slice(1) },
+  pos_line: { unit_price: ['priceAsTyped', 'seniorVatOut', 'exactHalf'], line_vat: without('seniorAllGoods', TICKET_VAT), line_total: without('seniorAllGoods', TICKET) },
   pos_sale: {
-    all: TICKET, vat: TICKET_VAT, vatable_sales: [...TICKET_VAT, 'vatSplitAddsUp'], non_vat_sales: [...TICKET, 'seniorExempt'], receipt_unit_prices: ['slipShowsDiscount', 'priceKept', 'slipPriceInFull'],
+    all: TICKET, accepted: [...TICKET, 'wholeCentavos'], vat: TICKET_VAT, vatable_sales: [...TICKET_VAT, 'vatSplitAddsUp'], non_vat_sales: [...TICKET, 'seniorExempt'], receipt_unit_prices: ['priceAsTyped', 'slipShowsDiscount', 'priceKept', 'slipPriceInFull'],
     receipt_line_amounts: [...TICKET, 'qtyKept', 'priceKept', 'slipAmountInFull'], sales_list_amount: [...TICKET, 'qtyKept', 'priceKept', 'amountFromLines'], item_count: ['qtyKept'],
   },
   pos_credit_limit: { all: ['exactCredit', 'voidFreesCredit'] },
@@ -31,10 +33,10 @@ export const CAUSES = {
   pos_daily_sales_status_report: STATUS,
   pos_cashier_sales_status_report: STATUS,
   pos_sales_per_cashier_report: { all: STORED_VAT },
-  pos_payment_type_report: { all: STORED },
+  pos_payment_type_report: { all: [...STORED, 'nothingPaid'] },
   pos_transaction_list_report: { all: STORED },
   pos_product_sales_report: {
-    rows: ['profitAfterVat', 'amountFromLines', ...GOODS_COST], total_quantity: ['noMixedQuantity'], total_sales: ['aboveZero', 'qtyKept', 'amountFromLines'],
+    rows: ['profitAfterVat', 'amountFromLines', ...GOODS_COST], total_quantity: ['noMixedQuantity'], total_sales: ['fourDecimals', 'aboveZero', 'qtyKept', 'amountFromLines'],
     overall_margin_ratio: ['profitAfterVat', 'marginOnSales', 'amountFromLines', ...GOODS_COST],
   },
   pos_credit_charge_report: { all: [...STORED, 'onlyWhatIsOwed'] },
@@ -43,7 +45,7 @@ export const CAUSES = {
   biz_sales_order: PAPER,
   biz_stock_adjustment: { all: ['onHandOnly', 'onlyCountedItems', ...MOVEMENTS], adjustment_value: ['onHandOnly', 'onlyCountedItems', ...MOVEMENTS, 'valueKept'] },
   biz_inventory_report: { all: ['valueOnHand', 'ordersMatched', ...MOVEMENTS, 'valueKept'] },
-  biz_supplier_balance_report: { all: ['owedNotOrdered', 'qtyKept', 'linesAddUp', 'aboveZero'] },
+  biz_supplier_balance_report: { all: ['owedNotOrdered', 'qtyKept', 'linesAddUp', 'aboveZero', 'fourDecimals'] },
   suite_purchase_order: { all: ['linesAddUp'] },
 };
 
@@ -80,13 +82,23 @@ export function restated(sales, isTaxed, off) {
   return sales.map((sale) => {
     const lines = sale.lines.map((line) => {
       const amount = dec(line.quantity).mul(line.price_charged).round(2);
-      return { ...line, amount, vat: isTaxed(line.item) ? amount.sub(amount.div('1.12')).round(2) : dec(0), free: isTaxed(line.item) ? dec(0) : amount };
+      const taxed = isTaxed(sale, line.item);
+      return { ...line, amount, vat: taxed ? amount.sub(amount.div('1.12')).round(2) : dec(0), free: taxed ? dec(0) : amount };
     });
+    if (off.has('nothingToSave') && lines.length === 0) return null;
+    if (off.has('fourDecimals') && lines.some((line) => !dec(line.quantity).eq(dec(line.quantity).round(4)))) return null;
     const [kept, refused] = [lines.filter(isAboveZero), lines.filter((line) => !isAboveZero(line))];
     const used = off.has('aboveZero') ? kept : lines;
     if (used.length === 0 && lines.length > 0) return null;
     const figure = (stored, field, isRemade) => (isRemade ? add(used, field) : off.has('aboveZero') ? dec(stored).sub(add(refused, field)) : stored);
-    const isVatRemade = off.has('vatPerLine') || off.has('vatOfLines');
-    return { ...sale, lines: used, total: figure(sale.total, 'amount', off.has('amountFromLines')), non_vat: figure(sale.non_vat, 'free', off.has('amountFromLines')), vat: figure(sale.vat, 'vat', isVatRemade) };
+    const isRemade = off.has('amountFromLines') || (off.has('savedPriceCut') && isPriceCut(sale));
+    return { ...sale, lines: used, total: figure(sale.total, 'amount', isRemade), non_vat: figure(sale.non_vat, 'free', isRemade), vat: figure(sale.vat, 'vat', off.has('vatPerLine')) };
   }).filter(Boolean);
+}
+
+/** A senior price was charged with all its decimals and saved with two, which takes less than a centavo off each piece. */
+function isPriceCut({ senior_box_ticked: ticked, total, lines }) {
+  const short = dec(total).sub(lines.reduce((sum, line) => sum.add(dec(line.quantity).mul(line.price_charged)), dec(0)));
+  const pieces = lines.reduce((sum, line) => sum.add(line.quantity), dec(0));
+  return ticked && short.cmp(0) > 0 && short.cmp(pieces.add(lines.length).div(100)) < 0;
 }

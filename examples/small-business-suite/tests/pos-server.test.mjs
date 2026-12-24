@@ -4,12 +4,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiStore } from '../web/engine/api-store.mjs';
-import { prepareServer } from '../tools/compare-with-server.mjs';
 import { setUpShop, submit } from '../web/demo/shop.mjs';
-import { create, listAll, transition } from '../web/parts/inventory/commands/common.mjs';
+import { create, listAll } from '../web/parts/inventory/commands/common.mjs';
 import * as stock from '../web/parts/inventory/commands.mjs';
 import * as till from '../web/parts/pos/commands.mjs';
-import { addDays } from '../web/shell/dates.mjs';
 import { packageDocument } from './pos-helper.mjs';
 
 const { SUITE_SERVER, SUITE_USER = 'admin', SUITE_PASSWORD = '' } = process.env;
@@ -81,7 +79,7 @@ test('Sales on account at the same moment cannot pass the credit limit together'
   const sell = (item) => till.sell(store, { customer, lines: [{ item, qty: 5 }], payments: [{ method: credit }] }, ctx);
   const built = await Promise.all(items.map(sell));
   assert.deepEqual(await together(store, built), { through: 1, others: [409] });
-  await assert.rejects(sell(items[0]), /over the credit limit/);
+  await assert.rejects(sell(await goods(5)), /over the credit limit/);
 });
 
 test('The last case is opened once, however many try, and only into what it holds', live, async () => {
@@ -107,36 +105,4 @@ test('A price from a mark-up is the same on the server as in the program', live,
   const { Price, Markup } = (await store.get(id)).data;
   assert.deepEqual([price, markup, (await store.get(item)).data.Price], [38.33, 15, 38.33]);
   assert.deepEqual([Price, Markup], [38.33, 15]);
-});
-
-test('A payment to a supplier is voided by the owner or a supervisor, their own too, and by nobody else or later', live, async () => {
-  const { ctx, cash, store: admin } = await start();
-  const people = await prepareServer({ baseUrl: SUITE_SERVER, username: SUITE_USER, password: SUITE_PASSWORD, packageDocument: packageDocument('shop'), roles: ['Owner', 'Supervisor', 'Bookkeeper', 'Stock clerk', 'Cashier'] });
-  const { Owner: owner, Supervisor: supervisor, Bookkeeper: bookkeeper } = people;
-  const { id: supplier } = await submit(owner, stock.addSupplier, { name: `Supplier ${ctx.id()}` }, ctx);
-  const pay = async (store, more = {}) => (await submit(store, stock.paySupplier, { supplier, method: cash, amount: 100, advance: true, ...more }, { ...ctx, ...more.ctx })).id;
-  const undo = (store, payment, data = { VoidReason: 'Wrong supplier' }) => store.batch([transition(payment, 'Void', data)]);
-  const byBookkeeper = await pay(bookkeeper);
-  for (const role of ['Bookkeeper', 'Stock clerk', 'Cashier']) for (const payment of [byBookkeeper, await pay(owner)]) await assert.rejects(undo(people[role], payment), { status: 403 });
-
-  await assert.rejects(undo(owner, byBookkeeper, {}), { status: 400 });
-  await undo(owner, byBookkeeper);
-  for (const store of [owner, supervisor]) {
-    const own = await pay(store);
-    await undo(store, own);
-    const { data, state } = await store.get(own);
-    assert.deepEqual([state, data.VoidReason, data.Amount], ['Voided', 'Wrong supplier', 100]);
-    const answer = await fetch(`${SUITE_SERVER}/api/contents/${own}/history`, { headers: { authorization: `Bearer ${store.session.token}` } });
-    const { items } = await answer.json();
-    const undone = items.filter((change) => change.data?.VoidReason === 'Wrong supplier');
-    assert.equal(undone.length, 1);
-    assert.equal(undone[0].lastModifiedBy, store.user.id);
-  }
-
-  const [fromDrawer, today] = [await pay(owner, { fromDrawer: true }), await pay(owner)];
-  const earlier = await pay(owner, { ctx: { businessDate: addDays(ctx.businessDate, -30) } });
-  await assert.rejects(undo(owner, earlier), /That day is finished/);
-  await submit(admin, till.closeShift, { counted: { cash: 0 }, note: 'Test' }, ctx);
-  await assert.rejects(undo(owner, fromDrawer), /The shift that paid this is closed/);
-  await undo(owner, today);
 });

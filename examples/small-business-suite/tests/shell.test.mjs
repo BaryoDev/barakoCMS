@@ -247,6 +247,7 @@ test('A refusal of a value that is taken names the field, and a place in a list 
   assert.match(refusalWords(taken('OnePlace', 'payment'), definitionOf), /^Another device saved an entry on the same record first\./);
   assert.match(refusalWords(taken('OneGuest', 'roomNight'), definitionOf), /^Another entry already has the same room and night of\./);
   assert.match(errorText({ status: 409, message: taken('OneGuest', 'roomNight') }).detail, /^Another entry already has the same value\./);
+  assert.match(refusalWords('Somebody else changed this at the same moment. Look at it again.'), /^Another device saved an entry on the same record first\./);
   assert.equal(refusalWords('Only 0 left.'), 'Only 0 left.');
   assert.equal(refusalWords(null), null);
 });
@@ -265,7 +266,7 @@ test('What was refused is told in words, with names in place of ids', async () =
 
 test('The status line shows the queue, and stays calm while a save is on its way', () => {
   const tell = {};
-  const steps = [{ op: 'create', contentType: 'payment' }, { op: 'create', contentType: 'folioLine' }];
+  const steps = [{ op: 'create', contentType: 'turn', id: 't1' }, { op: 'transition', id: 't1', transition: 'Take' }, { op: 'create', contentType: 'payment' }, { op: 'create', contentType: 'folioLine' }];
   let state = { online: true, needsSignIn: false, waiting: 0, conflicts: 0 };
   let items = [];
   const store = { get status() { return state; }, queue: () => items, definition: () => ({ displayName: 'Payment' }), on: (what, fn) => { tell[what] = fn; } };

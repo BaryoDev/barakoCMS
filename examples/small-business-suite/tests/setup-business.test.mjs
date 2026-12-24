@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PasswordFile, SetupError, lifecycleSettings, makePassword, readRooms, readStaff, setUpBusiness } from '../tools/setup-business.mjs';
-import { UpgradeStopped } from '../tools/upgrade-package.mjs';
+import { UpgradeStopped, upgradePackage } from '../tools/upgrade-package.mjs';
 import { FakeServer } from './fixtures/fake-server.mjs';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -208,6 +208,33 @@ test('An upgrade the server refuses at the end puts the steps back and says so',
   assert.equal(seen.changes.filter((change) => change === 'save lifecycle shift').length, 2);
   assert.equal(seen.writes, 0);
 }));
+
+test('Entries from before a type had its own id get it, with the rules off only meanwhile', async () => {
+  const lifecycle = { states: ['Posted', 'Voided'], initialState: 'Posted', transitions: [{ name: 'Void', from: 'Posted', to: 'Voided' }] };
+  const rules = [{ name: 'written-once' }];
+  const charge = { name: 'charge', displayName: 'Charge', version: 1, lifecycle, rules, fields: [{ name: 'Amount', type: 'money' }, { name: 'Twice', computed: {} }] };
+  const entries = [['a', 'Posted'], ['b', 'Voided'], ['c', 'Posted']].map(([id, lifecycleState]) => ({ id, lifecycleState, version: 1, data: { Amount: 5, Twice: 10 } }));
+  const calls = [];
+  const answers = {
+    '/api/content-types': () => ({ items: [structuredClone(charge)] }),
+    '/api/contents': () => ({ items: structuredClone(entries), totalPages: 1 }),
+    '/api/config/export': () => ({ version: 1, contentTypes: { charge: { rules: charge.rules } } }),
+    '/api/config/apply': ({ document }) => { charge.rules = document.contentTypes.charge.rules; },
+    '/api/config/packages/plan': () => ({ package: { hash: 'h' }, upgrade: { token: 't', items: [] } }),
+  };
+  const server = { call: async (method, path, body) => {
+    const route = path.split('?')[0];
+    if (method === 'PUT') assert.deepEqual(charge.rules, [], 'The rules are off while entries are written');
+    if (method !== 'GET') calls.push([method, route, body]);
+    return answers[route]?.(body);
+  } };
+  const next = { contentTypes: { charge: { lifecycle, rules, fields: [...charge.fields, { name: 'Key', type: 'string', isRequired: true }] } } };
+  await upgradePackage(server, next, await server.call('POST', '/api/config/packages/plan', {}));
+  const written = calls.filter(([method]) => method === 'PUT');
+  assert.deepEqual(written.map(([, route, body]) => [route, body.data]), [['/api/contents/a', { Amount: 5, Key: 'a' }], ['/api/contents/c', { Amount: 5, Key: 'c' }]]);
+  assert.deepEqual(charge.rules, rules);
+  assert.match(calls.at(-1)[1], /install$/);
+});
 
 test('A mistake in a file names its line', () => {
   assert.throws(() => readRooms('Code,Floor\n101,1'), stops(/no column Type/));

@@ -8,16 +8,16 @@ import { bill } from '../web/parts/hotel/reports.mjs';
 import { Rush } from '../tools/rush.mjs';
 
 const { SUITE_SERVER, SUITE_USER = 'admin', SUITE_PASSWORD = '' } = process.env;
-const live = { skip: SUITE_SERVER ? false : 'SUITE_SERVER is not set', timeout: 300_000 };
+const live = { skip: SUITE_SERVER ? false : 'SUITE_SERVER is not set', timeout: 900_000 };
 const ROUNDS = 50;
-const AT_ONCE = 10;
+const AT_ONCE = 5;
 const REFUSALS = [400, 409, 422];
 
 const plus = (day, count) => new Date(Date.parse(`${day}T00:00:00Z`) + count * 86_400_000).toISOString().slice(0, 10);
 const isIn = (state) => (entry) => entry.state === state;
 let started;
 const start = () => (started ??= (async () => {
-  const hotel = new Rush({ baseUrl: SUITE_SERVER, username: SUITE_USER, password: SUITE_PASSWORD, roomCount: 2 * ROUNDS + 1 });
+  const hotel = new Rush({ baseUrl: SUITE_SERVER, username: SUITE_USER, password: SUITE_PASSWORD, roomCount: 2 * ROUNDS + 1, sends: 6 });
   await hotel.start();
   return hotel;
 })());

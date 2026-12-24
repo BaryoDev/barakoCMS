@@ -163,6 +163,7 @@ async function pricesFromTheLists(desk) {
   await desk.refuses(desk.line({ ...plain, ServiceRate: 0.07 }), rates, 'another service charge');
   await desk.refuses(desk.line({ ...plain, PriceIncludesVat: !desk.tax.PricesIncludeVat }), rates, 'VAT on top');
   await desk.refuses(desk.line({ ...plain, TaxSetting: null }), rates, 'no tax setting');
+  await desk.refuses(desk.line({ ...plain, ApprovedBy: desk.boss }), /comes with an approval/, 'a name without an approval');
   await desk.refuses(desk.line({ ...plain, Item: null }), /Choose the item/, 'no item');
   const held = (data) => ({ op: 'create', contentType: 'roomNight', id: ctx.id(), data: { Room: desk.room.id, Booking: desk.booking, Hold: 'Guest', Night: `2${ctx.departure.slice(1, 3)}9${ctx.departure.slice(4)}`, MadeOn: ctx.businessDate, ...data } });
   await desk.refuses(held({}), /price of this night from the list/, 'a night without a price');
@@ -173,7 +174,11 @@ async function pricesFromTheLists(desk) {
 async function inTurnOnly(desk) {
   const { item, store, ctx } = desk;
   const line = () => desk.line({ Kind: 'Item', Item: item.id, UnitPrice: item.Price });
-  await assert.rejects(store.batch([line()], { key: ctx.id() }), (error) => error.status === 422 && /Take a turn on it first/.test(error.message));
+  const night = { op: 'create', contentType: 'roomNight', id: ctx.id(), data: { Room: desk.room.id, Booking: desk.booking, Hold: 'Guest', Night: ctx.tomorrow, MadeOn: ctx.businessDate, Rate: desk.rate.id } };
+  const release = { op: 'transition', id: desk.night.RoomNight, transition: 'Release', data: { EndedOn: ctx.businessDate } };
+  for (const step of [line(), night, release, desk.void(desk.main.id)]) {
+    await assert.rejects(store.batch([step], { key: ctx.id() }), (error) => error.status === 422 && /Take a turn on it first/.test(error.message), step.transition ?? step.contentType);
+  }
   // Two saves of what was read at the same moment: the later one is told to look again.
   const seen = new Map([[desk.booking, (await store.list('turn', { where: { Bill: desk.booking } })).length]]);
   const both = await Promise.allSettled([1, 2].map(() => store.batch(inTurn(ctx, { bills: [desk.booking] }, [line()], seen), { key: ctx.id() })));
@@ -196,6 +201,9 @@ async function leavingIsSettled(desk) {
   await desk.go('takePayment', { booking, method: desk.cash.id, amount: charge.LineTotal });
   await desk.go('checkOut', { booking });
   await desk.refuses(desk.line({ Kind: 'Item', Item: item.id, UnitPrice: item.Price }), /has checked out/, 'a charge after leaving');
+  await desk.refuses(desk.void(charge.id, { VoidApproval: await desk.agreed(), VoidTakenOff: charge.Gross }), /has checked out/, 'a void after leaving');
+  const more = { Room: ctx.free, Booking: booking, Hold: 'Guest', Night: ctx.tomorrow, MadeOn: ctx.businessDate, Rate: (await store.get(charge.RoomNight)).data.Rate };
+  await desk.refuses({ op: 'create', contentType: 'roomNight', id: ctx.id(), data: more }, /has checked out/, 'another night after leaving');
   assert.equal((await store.get(booking)).state, 'CheckedOut');
 }
 
@@ -228,7 +236,7 @@ test('A refund by hand needs an approval as well', async () => {
   const { payment } = await desk.go('takePayment', { booking: desk.booking, method: desk.cash.id, amount: 100 });
   const step = desk.refund();
   step.data.RefundOf = payment;
-  await assert.rejects(hotel.store.batch(inTurn(hotel.ctx, { bills: [desk.booking], shift: hotel.ctx.shift }, [step]), { key: 'refund' }), NEEDS);
+  await assert.rejects(hotel.store.batch(inTurn(hotel.ctx, { bills: [desk.booking], shifts: [hotel.ctx.shift] }, [step]), { key: 'refund' }), NEEDS);
 });
 
 test('A package below its price needs approval, and its extra guests at their own price do not', async () => {
@@ -265,6 +273,35 @@ test('A finished day with every kind of approved line is taken back in full by t
   const main = (await hotel.bill(booking)).lines.find((l) => l.Night === day(0));
   for (const id of [line, main.id]) await hotel.do('voidCharge', { line: id, reason: 'Wrong guest' });
   assert.equal((await hotel.totals(booking)).charges, 2 * 810);
+});
+
+test('A night that was slept is given up only with an approval', async () => {
+  const hotel = await Hotel.open();
+  const booking = await hotel.book({ nights: 3 });
+  await hotel.nextDay(1);
+  hotel.at(1, '23:30').as(CLERK);
+  const nights = await rows(hotel.store, 'roomNight', { where: { Booking: booking } });
+  const release = (night, more = {}) => hotel.store.batch(inTurn(hotel.ctx, { bills: [booking] }, [{ op: 'transition', id: nights.find((n) => n.Night === night).id, transition: 'Release', data: { EndedOn: day(1), ...more } }]), { key: crypto.randomUUID() });
+  await assert.rejects(release(day(0)), NEEDS);
+  await release(day(2));
+  const approval = { op: 'create', contentType: 'approval', id: crypto.randomUUID(), data: { Action: 'Bill', Subject: booking, Amount: 0, ApprovedBy: hotel.ids.Supervisor, RequestedBy: hotel.ids['Front desk'], Reason: 'Room was flooded', BusinessDate: day(1) } };
+  hotel.as(SUPERVISOR);
+  await hotel.store.batch([approval], { key: crypto.randomUUID() });
+  hotel.as(CLERK);
+  await release(day(0), { ReleaseApproval: approval.id });
+  assert.equal((await rows(hotel.store, 'roomNight', { where: { Booking: booking }, state: 'Released' })).length, 2);
+});
+
+test('A guest cannot come in on the room somebody else took, and the room they took is not changed', async () => {
+  const hotel = await Hotel.open();
+  const first = await hotel.book();
+  const second = await hotel.book({ rooms: ['102'], checkInNow: false });
+  const { RoomTaken } = (await hotel.store.get(first)).data;
+  const enter = { op: 'transition', id: second, transition: 'CheckIn', data: { ActualIn: hotel.ctx.now.toISOString(), Staying: true, RoomTaken } };
+  await assert.rejects(hotel.store.batch([enter], { key: 'enter' }), /must be taken for this booking/);
+  await hotel.do('checkIn', { booking: second });
+  const { data } = await hotel.store.get(second);
+  await assert.rejects(hotel.store.update(second, { ...data, RoomTaken }), /is not edited/);
 });
 
 test('On a running server a clerk is refused by the server itself', live, async (t) => {

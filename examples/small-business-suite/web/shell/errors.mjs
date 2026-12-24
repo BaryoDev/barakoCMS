@@ -20,15 +20,18 @@ const OFFLINE = {
 // Server phrases that say nothing to a cashier; the title already does.
 const EMPTY_WORDS = /^(forbidden|unauthorized|not found|conflict|bad request|one or more errors occurred!?)\.?$/i;
 
+const NO_LONGER_FITS = 'Another device saved an entry on the same record first. Sending this one again will not work: look at the record, take this out, and enter it anew if it is still right.';
+const TOO_LATE = /Somebody else changed this at the same moment/;
 const TAKEN = /^The rule '([^']+)' on '([^']+)' allows one entry per value/;
 
 /** What a refusal says to the person at the counter. definitionOf(type) lets it name the fields of a rule that allows a value once. */
 export function refusalWords(message, definitionOf = () => null) {
+  if (TOO_LATE.test(message ?? '')) return NO_LONGER_FITS;
   const [found, ruleName, typeName] = TAKEN.exec(message ?? '') ?? [];
   if (!found) return message;
   const type = definitionOf(typeName);
   const fields = type?.uniqueness?.find((rule) => rule.name === ruleName)?.fields ?? [];
-  if (fields.some((name) => name.endsWith('Seq'))) return 'Another device saved an entry on the same record first. Sending this one again will not work: look at the record, take this out, and enter it anew if it is still right.';
+  if (fields.some((name) => name.endsWith('Seq'))) return NO_LONGER_FITS;
   const named = fields.map((name) => (type.fields.find((field) => field.name === name)?.displayName ?? name).toLowerCase()).join(' and ');
   return `Another entry already has the same ${named || 'value'}. Correct that one first, or take this out and enter it anew.`;
 }

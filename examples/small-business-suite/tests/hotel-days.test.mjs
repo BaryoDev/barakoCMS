@@ -108,3 +108,24 @@ test('A night whose charge was taken off costs the list price when the stay is m
   await hotel.do('extendStay', { booking, departure: day(2) });
   assert.equal((await hotel.totals(booking)).charges, 1120);
 });
+
+test('A guest who is late in one room keeps it although another room of the same bill is booked for longer', async () => {
+  const hotel = await Hotel.open();
+  const booking = await hotel.book({ rooms: ['101', '102'], nights: 3 });
+  await hotel.do('removeRoom', { booking, room: hotel.ids['101'], nights: [day(1), day(2)], reason: 'One leaves early' });
+  await hotel.nextDay(1);
+  await refused(hotel.book({ rooms: ['101'], from: 1, checkInNow: true }), /is still checked in to room 101/);
+});
+
+test('The key of a room that is over comes back once, and the last room of a stay only at check-out', async () => {
+  const hotel = await Hotel.open();
+  const booking = await hotel.book({ rooms: ['101', '102'], nights: 1 });
+  await hotel.nextDay(1);
+  const giveBack = (room) => hotel.do('removeRoom', { booking, room: hotel.ids[room], reason: 'The key is back' });
+  const { nightsReleased } = await giveBack('102');
+  assert.equal(nightsReleased, 0);
+  assert.deepEqual(await roomUses(hotel), [hotel.ids['101']]);
+  await refused(giveBack('102'), /already given back/);
+  await refused(giveBack('101'), /Check the guest out instead/);
+  assert.equal((await hotel.bill(booking)).lines.length, 2);
+});
