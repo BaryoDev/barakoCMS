@@ -5,6 +5,7 @@ using PhSchool.Rules.Enrolments;
 using PhSchool.Rules.Forms;
 using PhSchool.Rules.Ledger;
 using PhSchool.Rules.Model;
+using PhSchool.Rules.Vouchers;
 
 namespace PhSchool.Demo;
 
@@ -22,7 +23,7 @@ public sealed record DemoState(
     IReadOnlyList<LedgerEntry> Ledger,
     IReadOnlyList<ClassDay> Days,
     IReadOnlyList<ClassRecord> Records,
-    IReadOnlyList<VoucherRecord> Vouchers);
+    VoucherBook VoucherBook);
 
 /// <summary>What the made-up school decided. A real school enters its own.</summary>
 public sealed record SchoolPolicy(
@@ -65,7 +66,13 @@ public sealed record ClassRecord(
     IReadOnlyList<ScoreItem> Items,
     IReadOnlyDictionary<string, decimal?[]> Scores);
 
-public sealed record VoucherRecord(string Id, string LearnerId, string ReferenceNo, Centavos Amount);
+/// <summary>The grants, the draft bill, and its summary. <c>CutOff</c> is made up: the official date has not been read.</summary>
+public sealed record VoucherBook(
+    IReadOnlyList<VoucherGrant> Grants,
+    IReadOnlyList<VoucherBillingLine> Lines,
+    IReadOnlyList<BillingSummaryLine> Summary,
+    int Slots,
+    DateOnly CutOff);
 
 public sealed record EnrolmentDraft(
     string? LastName,
@@ -79,7 +86,8 @@ public sealed record EnrolmentDraft(
     bool HasVoucher,
     IReadOnlyList<string> Documents);
 
-public sealed record PaymentDraft(string LearnerId, string? Amount, string? Method, string? Reference);
+/// <remarks><c>AcceptedReference</c>: The reused reference number the person was warned about and chose to keep.</remarks>
+public sealed record PaymentDraft(string LearnerId, string? Amount, string? Method, string? Reference, string? AcceptedReference = null);
 
 public sealed record FieldError(string Field, string Message);
 
@@ -191,17 +199,20 @@ public sealed record ScoreCheck(bool Ok, decimal? Value, string? Message);
 
 public sealed record NotDecided(string Label, string Reason);
 
-public enum FindingLevel
-{
-    MustFix,
-    Check,
-}
+/// <summary>One finding with the learner's name in it, and the rule it rests on in words.</summary>
+public sealed record Finding(string Code, FindingSeverity Severity, string Problem, string Evidence, string Action, string? RestsOn);
 
-public sealed record Finding(FindingLevel Level, string What, string HowToFix, IReadOnlyList<string> LearnerIds);
+public sealed record VoucherRow(string Id, string Name, string Certificate, string Amount, string Credited);
 
-public sealed record VoucherRow(string Id, string LearnerId, string Name, string ReferenceNo, string Amount, string Credited, bool HasFinding);
+public sealed record MistakeChoice(string Code, string Label);
 
-public sealed record VoucherReport(IReadOnlyList<VoucherRow> Rows, IReadOnlyList<Finding> Findings, string Total);
+public sealed record VoucherReport(
+    IReadOnlyList<MistakeChoice> Choices,
+    string? Planted,
+    IReadOnlyList<VoucherRow> Rows,
+    string Total,
+    string CutOff,
+    IReadOnlyList<Finding> Findings);
 
 public sealed record FormSlot(string Code, string Name, IReadOnlyList<string> Ready, IReadOnlyList<string> Missing);
 

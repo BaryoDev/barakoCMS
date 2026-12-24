@@ -12,6 +12,11 @@
       "send": "The PDF files as DepEd released them."
     },
     {
+      "title": "Send the latest ESC and voucher billing guidelines",
+      "why": "The billing cut-off date and the amounts are not known here. Until then, some checks can only warn, and some cannot run.",
+      "send": "The guidelines your school got from the program office, for the newest school year you have."
+    },
+    {
       "title": "Send the official blank school forms, SF1 to SF10",
       "why": "The forms must match cell by cell. A form copied from memory would only look right.",
       "send": "The files your school gets from DepEd for school year 2027-28, or the latest ones you have."
@@ -37,15 +42,16 @@
     "Charge the fees, take off a sibling discount, and split the rest into instalments that add up to the centavo",
     "Post a payment, or void one with a reason. Extra money is kept as credit",
     "Keep what the family owes apart from what the voucher program owes",
+    "Warn before a payment is posted with a reference number that was used before",
     "Take attendance and see the month sheet",
     "See a month of attendance as a drawn sheet, and save it as an Excel file where this page allows it",
     "Type raw scores. A score above the highest possible is refused",
-    "A first voucher check that finds three kinds of mistakes"
+    "Run the voucher check. The clean school shows no mistakes, and each of six planted mistakes is found once, with the evidence, what to do and the rule it rests on"
   ],
   "open": [
     "Term grades and the report card. The rules go in last, so the tests stay fair",
     "School forms SF1 to SF10. The sheet drawn today uses a made-up layout, and the list says what each real form still needs",
-    "The full voucher check. Only a few simple checks run on this page today",
+    "Voucher rules that nobody here has read: the amounts, the billing cut-off date, repeaters and transferees. The check only warns about these, or says it cannot check them yet",
     "Saving. This page forgets everything when you close it. The real system will not",
     "Sign-in, and who may see what"
   ]

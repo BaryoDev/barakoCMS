@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using PhSchool.Rules;
 using PhSchool.Rules.Model;
 
@@ -8,7 +9,13 @@ namespace PhSchool.Demo;
 internal static class Say
 {
     public static string FullName(Learner learner) =>
-        $"{learner.LastName}, {learner.FirstName}{(learner.MiddleName is null ? "" : $" {learner.MiddleName[..1]}.")}";
+        $"{learner.LastName}, {learner.FirstName}{MiddleInitial(learner.MiddleName)}";
+
+    private static string MiddleInitial(string? middleName)
+    {
+        Rune first = (middleName ?? "").EnumerateRunes().FirstOrDefault(Rune.IsLetter);
+        return first == default ? "" : $" {Rune.ToUpperInvariant(first)}.";
+    }
 
     public static string Day(DateOnly date) => date.ToString("d MMMM yyyy", CultureInfo.InvariantCulture);
 
