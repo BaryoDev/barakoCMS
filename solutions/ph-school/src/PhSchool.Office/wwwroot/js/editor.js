@@ -20,6 +20,9 @@ const HINTS = {
   PostFrom: 'Left empty, it is 1 June of the year before.', PostUntil: 'Left empty, it is 31 May two years after the school year.',
   Remainder: 'When the fees do not split evenly.', AgeCutOff: 'DepEd sets it for each school year. Type the date of your year.',
   Blocks: 'Yes means the learner waits. No means the paper is only reported as missing.', Program: 'The same code everywhere, such as sample-voucher.',
+  ClassDays: 'How many days have classes in this term. A report card tells the attendance only when every one of them is marked.',
+  WeightGroup: 'Only when the grades say that the name of the subject does not tell it.', PartOf: 'Only for a part of a learning area, such as Music in MAPEH.',
+  TermsTaught: 'Such as 1,2. Left empty, it is taught in every term.', Units: 'Only for senior high school.',
   DocumentsCompleteOn: 'The days a programme takes to pay are counted from here.',
 };
 const GRADE_FIELDS = ['GradeLevel', 'FromGrade', 'ToGrade'];
