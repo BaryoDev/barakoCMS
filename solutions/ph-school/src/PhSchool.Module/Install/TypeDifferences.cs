@@ -94,7 +94,7 @@ internal static class TypeDifferences
         && string.Equals(stored.Type, wanted.Type, StringComparison.OrdinalIgnoreCase)
         && string.Equals(stored.ReferenceType ?? string.Empty, wanted.ReferenceType ?? string.Empty, StringComparison.OrdinalIgnoreCase);
 
-    private static bool SameRule(UniquenessRule a, UniquenessRule b) =>
+    public static bool SameRule(UniquenessRule a, UniquenessRule b) =>
         a.WhenState == b.WhenState && a.Fields.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(b.Fields);
 
     private static string Step(StateTransition t) => $"{t.Name}:{t.From}:{t.To}:{string.Join(',', t.RequiredFields ?? [])}";

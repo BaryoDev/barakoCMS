@@ -22,7 +22,32 @@ public static class SchoolTypeDefinitions
             t => (IReadOnlyList<string>)[.. t.Fields.Select(f => f.Name)],
             StringComparer.OrdinalIgnoreCase));
 
-    public static IReadOnlyList<ContentTypeDefinition> All() =>
+    /// <remarks>A rule in <see cref="CheckedHere"/> is not on its type, so that core does not check it as well.</remarks>
+    public static IReadOnlyList<ContentTypeDefinition> All()
+    {
+        var types = Declared();
+        foreach (var type in types.Where(GrowsWithLearners))
+        {
+            type.Uniqueness = null;
+        }
+
+        return types;
+    }
+
+    /// <summary>The rules of one entry for each value that <c>UniqueEntries</c> checks, by type.</summary>
+    internal static IReadOnlyDictionary<string, IReadOnlyList<UniquenessRule>> CheckedHere { get; } =
+        Declared().Where(t => GrowsWithLearners(t) && t.Uniqueness is not null).ToDictionary(t => t.Name, t => (IReadOnlyList<UniquenessRule>)t.Uniqueness!);
+
+    /// <summary>The state an entry without one is in, or null for a type that has no steps.</summary>
+    internal static string? InitialState(string contentType) => InitialStates.GetValueOrDefault(contentType);
+
+    private static readonly Dictionary<string, string> InitialStates =
+        Declared().Where(t => t.Lifecycle is not null).ToDictionary(t => t.Name, t => t.Lifecycle!.InitialState);
+
+    // Core reads every entry of a type to check its rules, which only a short list can bear.
+    private static bool GrowsWithLearners(ContentTypeDefinition type) => type.Fields.Exists(f => f.Name is "Enrolment" or "Learner" or "Class");
+
+    private static IReadOnlyList<ContentTypeDefinition> Declared() =>
     [
         Profile(), SchoolYear(), Term(), Section(), Subject(), Class(),
         DocumentRequirement(), Learner(), Guardian(), LearnerDocument(), Enrolment(),

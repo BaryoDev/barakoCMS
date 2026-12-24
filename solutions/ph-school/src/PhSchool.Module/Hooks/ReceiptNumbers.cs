@@ -24,6 +24,12 @@ internal static class ReceiptNumbers
 
     private const int MostOfOneNumber = 2000;
 
+    /// <summary>The number of a payment without blanks and in capitals. The index on it is made from this same text.</summary>
+    public const string NumberSql =
+        "upper(regexp_replace(coalesce(d.data -> 'Data' ->> 'ReferenceNumber', d.data -> 'Data' ->> 'Number'), '[\\s\u00a0\u2007\u202f]', '', 'g'))";
+
+    public const string IsPaymentSql = "d.data -> 'Data' ->> 'Kind' = 'payment'";
+
     public static LedgerProblem Shared { get; } = new(
         LedgerCodes.ReferenceSharedBySubsidy, false, "This subsidy reference is used for more than one learner. That is normal for one remittance that covers many.");
 
@@ -39,11 +45,8 @@ internal static class ReceiptNumbers
     {
         var number = Plain(payment.Reference);
         await SchoolLock.HoldAsync(session, $"receipt:{number}", ct);
-        const string blanks = "[\\s\u00a0\u2007\u202f]";
         var used = await session.Query<Content>()
-            .Where(c => c.ContentType == SchoolTypes.LedgerEntry && c.MatchesSql(
-                "d.data -> 'Data' ->> 'Kind' = 'payment' and upper(regexp_replace(coalesce(d.data -> 'Data' ->> 'ReferenceNumber', d.data -> 'Data' ->> 'Number'), ?, '', 'g')) = upper(?)",
-                blanks, number))
+            .Where(c => c.ContentType == SchoolTypes.LedgerEntry && c.MatchesSql($"{IsPaymentSql} and {NumberSql} = upper(?)", number))
             .OrderBy(c => c.Id)
             .Take(MostOfOneNumber)
             .ToListAsync(ct);

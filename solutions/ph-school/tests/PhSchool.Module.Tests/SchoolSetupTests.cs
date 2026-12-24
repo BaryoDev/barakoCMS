@@ -94,7 +94,8 @@ public class SchoolSetupTests(SchoolHost host)
         {
             after[name].DisplayName.Should().Be(was.DisplayName);
             JsonSerializer.Serialize(after[name].Fields.Take(was.Fields.Count)).Should().Be(JsonSerializer.Serialize(was.Fields), name);
-            JsonSerializer.Serialize(after[name].Uniqueness).Should().Be(JsonSerializer.Serialize(was.Uniqueness), name);
+            var kept = SchoolTypeDefinitions.CheckedHere.ContainsKey(name) ? null : was.Uniqueness;
+            JsonSerializer.Serialize(after[name].Uniqueness).Should().Be(JsonSerializer.Serialize(kept), name);
         }
 
         var saved = await admin.PutAsJsonAsync($"/api/contents/{fee}", new { data = Named(data) }, Ct);
