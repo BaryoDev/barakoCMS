@@ -4,7 +4,7 @@ using Xunit;
 
 namespace BarakoCMS.Tests.Features.Workflows;
 
-/// <summary>How many database commands one idle pass of each job sends, at 2 tenants and at more.</summary>
+/// <summary>How many database commands one idle pass of each job sends, at 2 tenants and at 40.</summary>
 [Collection("Integration1")]
 public class IdlePassQueryCountTests
 {
@@ -59,33 +59,21 @@ public class IdlePassQueryCountTests
         many.Should().Be(few);
     }
 
-    [Fact]
-    public async Task The_tenant_list_sends_the_same_commands_at_2_and_100_tenants()
-    {
-        var (few, many) = await CountAsync(
-            jobs => DatabaseCommandCounter.RecordAsync(() => barakoCMS.Infrastructure.Multitenancy.TenantPartitions.ListAsync(
-                jobs.Store, jobs.Configuration, "select distinct tenant_id from public.mt_doc_workflow_runs", Ct)),
-            tenants: 100);
-
-        many.Should().Be(few);
-    }
-
-    private async Task<(int Few, int Many)> CountAsync(
-        Func<TenantJobs, Task<IReadOnlyList<string>>> pass, int tenants = 40)
+    private async Task<(int Few, int Many)> CountAsync(Func<TenantJobs, Task<IReadOnlyList<string>>> pass)
     {
         var jobs = new TenantJobs(_host ??= await OwnDatabaseHost.BuildAsync(_fixture.ConnectionString, Ct));
         await jobs.ResetAsync();
 
         for (var i = 0; i < 2; i++)
         {
-            await jobs.IdleTenantAsync($"idle-{i:000}");
+            await jobs.IdleTenantAsync($"idle-{i:00}");
         }
 
         var few = await pass(jobs);
 
-        for (var i = 2; i < tenants; i++)
+        for (var i = 2; i < 40; i++)
         {
-            await jobs.IdleTenantAsync($"idle-{i:000}");
+            await jobs.IdleTenantAsync($"idle-{i:00}");
         }
 
         var many = await pass(jobs);

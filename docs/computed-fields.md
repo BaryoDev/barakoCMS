@@ -196,7 +196,9 @@ every type that has any rollup. The marks go through the same drain a write uses
 
 It runs 500 headers per transaction, keeps its place in a `RollupSweepState` document, and picks
 up where it stopped after a restart. A lock per tenant keeps two instances from sweeping at once.
-A tenant that has no rollups costs one small read and one state write per day.
+With `Tenancy:DatabaseEnforcement` off, a tenant with no rollups and no unfinished sweep is not
+visited, unless it is the only partition. Otherwise it costs a small read each tick and one state write
+per day.
 
 ### Cost
 

@@ -54,6 +54,16 @@ internal static class TenantPartitions
     // with no Status has not been erased: without the coalesce, negating this would drop it.
     private const string LeftAloneSql = "(d.data ->> 'Erasure' is not null or coalesce(d.data ->> 'Status', '0') = '3')";
 
+    // 0 is Active, which is also what a document with no Status reads as.
+    private const string ActiveSql = "coalesce(d.data ->> 'Status', '0') = '0'";
+
+    /// <summary>The slugs of the Active tenants, asked for without loading a tenant document.</summary>
+    public static async Task<IReadOnlyList<string>> ActiveSlugsAsync(IDocumentStore store, CancellationToken ct)
+    {
+        await using var session = store.QuerySession();
+        return await session.Query<Tenant>().Where(t => t.MatchesSql(ActiveSql)).Select(t => t.Slug).ToListAsync(ct);
+    }
+
     public static async Task<IReadOnlyList<string>> ListAsync(
         IDocumentStore store, IConfiguration configuration, string distinctTenantIdsSql, CancellationToken ct)
     {

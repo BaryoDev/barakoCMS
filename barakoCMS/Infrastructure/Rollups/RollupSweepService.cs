@@ -1,5 +1,4 @@
 using barakoCMS.Infrastructure.Multitenancy;
-using barakoCMS.Models;
 using JasperFx;
 using Marten;
 
@@ -103,9 +102,7 @@ internal sealed class RollupSweepService(
             partitions.Add(null);
         }
 
-        await using var query = store.QuerySession();
-        var tenants = await query.Query<Tenant>().ToListAsync(ct);
-        partitions.AddRange(tenants.Where(t => t.Status == TenantStatus.Active).Select(t => (string?)t.Slug));
+        partitions.AddRange(await TenantPartitions.ActiveSlugsAsync(store, ct));
         return partitions.Distinct().ToList();
     }
 }

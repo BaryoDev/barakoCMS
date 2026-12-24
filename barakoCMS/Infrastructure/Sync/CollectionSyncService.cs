@@ -154,11 +154,7 @@ internal sealed class CollectionSyncService(
         if (TenantPartitions.ServesDefaultPartition(configuration))
             partitions.Add(null);
 
-        await using (var query = store.QuerySession())
-        {
-            var tenants = await query.Query<Tenant>().ToListAsync(ct);
-            partitions.AddRange(tenants.Where(t => t.Status == TenantStatus.Active).Select(t => (string?)t.Slug));
-        }
+        partitions.AddRange(await TenantPartitions.ActiveSlugsAsync(store, ct));
 
         var due = await TenantPartitions.NarrowAsync(
             store, configuration, partitions.Distinct().ToList(),

@@ -50,6 +50,18 @@ public class IdleRollupSweepTests
         many.Count.Should().Be(few.Count);
     }
 
+    [Fact]
+    public async Task A_tick_reads_no_tenant_document()
+    {
+        var (jobs, service) = await StartAsync(TenancyMode.Multi);
+
+        var commands = await DatabaseCommandCounter.RecordAsync(() => service.SweepAllAsync(Ct));
+
+        var registry = commands.Where(sql => sql.Contains("mt_doc_tenants")).ToList();
+        registry.Should().NotBeEmpty();
+        registry.Should().OnlyContain(sql => sql.Contains("Status"));
+    }
+
     [Theory]
     [InlineData(TenancyMode.Single)]
     [InlineData(TenancyMode.Multi)]

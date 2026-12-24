@@ -58,6 +58,20 @@ public class PartitionListingTests
             : [.. registered, "unregistered", StorageConstants.DefaultTenantId]);
     }
 
+    [Theory]
+    [InlineData(TenancyMode.Single)]
+    [InlineData(TenancyMode.Multi)]
+    public async Task The_active_list_holds_active_tenants_and_those_stored_without_a_status(TenancyMode mode)
+    {
+        var jobs = await JobsAsync(mode);
+        await SeedAsync(jobs);
+        await WithoutStatusAsync(jobs, "no-status");
+
+        var active = await TenantPartitions.ActiveSlugsAsync(jobs.Store, Ct);
+
+        active.Should().BeEquivalentTo("kept", "no-status");
+    }
+
     [Fact]
     public async Task With_enforcement_on_erased_tenants_are_left_out_of_the_registry_list()
     {
