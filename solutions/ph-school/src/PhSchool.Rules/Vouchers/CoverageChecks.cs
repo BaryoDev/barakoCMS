@@ -3,8 +3,11 @@ using PhSchool.Rules.Model;
 namespace PhSchool.Rules.Vouchers;
 
 /// <summary>What only shows when the whole list is looked at: who is missing, too many, or added up wrong.</summary>
-internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, ContinuingChecks continuing, AttendanceView attendance)
+internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, GrantChecks grants, ContinuingChecks continuing, AttendanceView attendance, Receipts receipts)
 {
+    private const int EnoughToBlameTheBill = 5;
+
+    private readonly PapersOnFile _papers = new(index);
     private readonly ILookup<string, VoucherBillingLine> _byProgramme = index.LiveLines.ToLookup(l => l.ProgrammeId, StringComparer.Ordinal);
     private readonly ILookup<(string Learner, string Programme), string> _cancelled = index.Records.BillingLines
         .Where(l => l.Status == BillingLineStatus.Cancelled && l.SchoolYear == index.Year)
@@ -25,14 +28,131 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, Continu
                     FindingSeverity.Info,
                     [Ref.Programme(programme.Key)],
                     $"Nothing has been billed under {programme.Key} for {index.Year}.",
-                    $"There are {programme.Count()} active grant(s).",
+                    $"There {Text.Verb(programme.Count())} {Text.Count(programme.Count(), "active grant")}.",
                     "Learners left off the bill are looked for once there is a bill.");
                 continue;
             }
 
             List<VoucherGrant> missing = [.. programme.Where(g => !index.IsBilled(g.LearnerId, g.ProgrammeId) && ShouldBeBilled(g))];
-            ReportNotBilled(programme.Key, missing, lines);
+            Dictionary<string, List<RequiredDocument>> waiting = missing.ToDictionary(g => g.Id, WaitsFor);
+            ReportWaiting(programme.Key, [.. missing.Where(g => waiting[g.Id].Count > 0)], waiting);
+            ReportNotBilled(programme.Key, [.. missing.Where(g => waiting[g.Id].Count == 0)], lines);
         }
+    }
+
+    /// <summary>
+    /// Papers the learner still has to bring. One that no billed learner has on file was never entered, so it explains
+    /// nothing, and one that was waived is not coming.
+    /// </summary>
+    private List<RequiredDocument> WaitsFor(VoucherGrant grant)
+    {
+        if (!_papers.IsKept || index.Programmes.GetValueOrDefault(grant.ProgrammeId)?.RequiredDocuments is not { IsKnown: true } required)
+        {
+            return [];
+        }
+
+        List<GradeLevel> grades = [.. index.EnrolmentsOf(grant.LearnerId).Select(e => e.GradeLevel)];
+        return
+        [
+            .. required.Value.Where(d =>
+                PapersOnFile.Needs(grades, d)
+                && !_papers.Has(grant.LearnerId, d)
+                && !_papers.IsWaived(grant.LearnerId, d)
+                && _byProgramme[grant.ProgrammeId].Any(l => _papers.Has(l.LearnerId, d))),
+        ];
+    }
+
+    private void ReportWaiting(string programme, List<VoucherGrant> waiting, Dictionary<string, List<RequiredDocument>> papers)
+    {
+        if (waiting.Count == 0)
+        {
+            return;
+        }
+
+        List<string> each = [.. waiting.OrderBy(g => g.LearnerId, StringComparer.Ordinal).Select(g => $"{g.LearnerId}: {PapersOnFile.Names(papers[g.Id])}")];
+        log.Add(
+            VoucherCodes.WaitingForPaper,
+            FindingSeverity.Info,
+            waiting.SelectMany(g => new[] { Ref.Grant(g), Ref.Learner(g.LearnerId) }).Append(Ref.Programme(programme)),
+            $"{Text.Count(waiting.Count, "learner")} with a grant under {programme} {Text.Verb(waiting.Count)} not billed and {Text.Verb(waiting.Count, "has", "have")} a paper missing.",
+            $"Not on file yet: {Text.List(each)}.{(index.Programmes.TryGetValue(programme, out VoucherProgramme? rules) ? PapersOnFile.Doubt(rules, waiting.SelectMany(g => papers[g.Id]).DistinctBy(d => d.Kind)) : string.Empty)}",
+            "Bill the learner when the paper comes.");
+    }
+
+    /// <summary>An instalment with a cut-off of its own that has passed, and that is on no bill.</summary>
+    public void InstalmentsNotBilled()
+    {
+        foreach (string id in _byProgramme.Select(p => p.Key).Order(StringComparer.Ordinal))
+        {
+            if (index.Records.AsOf is not { } today || !index.Programmes.TryGetValue(id, out VoucherProgramme? programme) || !programme.CutOffs.IsKnown)
+            {
+                continue;
+            }
+
+            int most = programme.InstalmentsPerYear.IsKnown ? programme.InstalmentsPerYear.Value : int.MaxValue;
+            foreach (BillingCutOff cutOff in programme.CutOffs.Value.Where(c => c.Instalment >= 1 && c.Instalment <= most && c.On < today).OrderBy(c => c.Instalment))
+            {
+                CheckInstalment(programme, cutOff);
+            }
+        }
+    }
+
+    private void CheckInstalment(VoucherProgramme programme, BillingCutOff cutOff)
+    {
+        HashSet<string> billed =
+        [
+            .. index.LiveLines.Concat(index.AllLiveLines)
+                .Where(l => l.ProgrammeId == programme.Id && (l.Instalment is null || l.Instalment == cutOff.Instalment))
+                .Select(l => l.LearnerId),
+        ];
+        List<LearnerCase> without = [.. grants.Claims().Where(c => c.Programme == programme.Id && !billed.Contains(c.Learner.LearnerId) && IsOwed(c.Learner, programme.Id, cutOff.On)).Select(c => c.Learner)];
+        foreach (LearnerCase learner in without)
+        {
+            index.Corrected.AddMissing(programme.Id, learner.Grades[0], index.GrantFor(learner, programme.Id)!.Amount);
+        }
+
+        if (without.Count >= EnoughToBlameTheBill || (without.Count > 0 && billed.Count == 0))
+        {
+            AddInstalment(
+                programme,
+                without,
+                billed.Count == 0
+                    ? $"Instalment {cutOff.Instalment} of {programme.Id} was never billed, and its cut-off has passed."
+                    : $"{without.Count} learners billed under {programme.Id} are not on the bill of instalment {cutOff.Instalment}.",
+                $"The cut-off was {Text.Day(cutOff.On)}. {Text.Count(without.Count, "learner")} with a grant {Text.Verb(without.Count, "was", "were")} enrolled that day and {Text.Verb(without.Count, "is", "are")} billed for another instalment only.");
+            return;
+        }
+
+        foreach (LearnerCase learner in without)
+        {
+            AddInstalment(
+                programme,
+                [learner],
+                $"Learner {learner.LearnerId} is billed under {programme.Id}, and not for instalment {cutOff.Instalment}.",
+                $"The cut-off was {Text.Day(cutOff.On)}, and the learner was enrolled that day. The claim is on {Text.Lines(learner.LinesOf(programme.Id))} only.");
+        }
+    }
+
+    private void AddInstalment(VoucherProgramme programme, List<LearnerCase> learners, string problem, string evidence) =>
+        log.AddByRule(
+            VoucherCodes.InstalmentNotBilled,
+            programme.CutOffs,
+            "billing cut-off",
+            [Ref.Programme(programme.Id), .. learners.SelectMany(c => Ref.Lines(c.LinesOf(programme.Id)).Append(Ref.Learner(c.LearnerId)))],
+            problem,
+            evidence,
+            "Look whether it was billed under another number or on paper only. If not, bill it, or ask the programme office whether it may still be billed.",
+            FindingSeverity.Warning);
+
+    private bool IsOwed(LearnerCase learner, string programme, DateOnly cutOff)
+    {
+        VoucherGrant grant = index.GrantFor(learner, programme)!;
+        return learner is { StandingReported: false, BilledTwice: false, AmountReported: false, TwoProgrammesReported: false, CountedElsewhere: false }
+            && !receipts.IsReported(learner.LearnerId, programme)
+            && learner.Enrolments.Any(e => !VoucherIndex.HasNoKnownEnd(e) && VoucherIndex.Covers(e, cutOff))
+            && (grant.Status == GrantStatus.Active || grant.EndedOn >= cutOff)
+            && learner.LinesOf(programme).Sum(l => l.Amount.Value) < grant.Amount.Value
+            && !continuing.MayNotBeBilledHere(learner.LearnerId, programme);
     }
 
     private void ReportNotBilled(string programme, List<VoucherGrant> missing, List<VoucherBillingLine> lines)
@@ -66,9 +186,9 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, Continu
             FindingSeverity.Warning,
             grants.SelectMany(g => new[] { Ref.Grant(g), Ref.Learner(g.LearnerId) }),
             problem,
-            $"Grant(s) {Text.Ids(grants.Select(g => g.Id))} come to PHP {amount}, and the learner(s) are enrolled."
-            + (cancelled.Count == 0 ? string.Empty : $" Line(s) {Text.Ids(cancelled)} were cancelled and not replaced."),
-            "Add the learner(s) to the billing, or end the grant if they may not be billed.");
+            $"{Text.Named("Grant", grants.Select(g => g.Id))} {Text.Verb(grants.Count, "comes", "come")} to PHP {amount}, and {Text.Verb(grants.Count, "the learner is", "the learners are")} enrolled."
+            + (cancelled.Count == 0 ? string.Empty : $" {Text.Named("Line", cancelled)} {Text.Verb(cancelled.Count, "was", "were")} cancelled and not replaced."),
+            $"Look why {Text.Verb(grants.Count, "the learner was", "they were")} left off. Add {Text.Verb(grants.Count, "the learner", "them")} to the billing, or end the grant if {Text.Verb(grants.Count, "the learner", "they")} may not be billed.");
     }
 
     private bool ShouldBeBilled(VoucherGrant grant)
@@ -171,7 +291,7 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, Continu
                 continue;
             }
 
-            over.Add($"{part.Key?.ToString() ?? "All grades"} has {allotted} slot(s), {holders.Count} grantee(s) now enrolled and {lines.Count} billed");
+            over.Add($"{part.Key?.ToString() ?? "All grades"} has {Text.Count(allotted, "slot")}, {Text.Count(holders.Count, "grantee")} now enrolled and {lines.Count} billed");
             learners.UnionWith(lines.Count > allotted ? lines : holders);
             billedOver |= billed.Count(b => b.Stays && (part.Key is null || b.Grade == part.Key)) > allotted;
         }
@@ -238,7 +358,7 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, Continu
             List<Centavos> billed = [.. lines.Where(l => l.GradeLevel == grade).Select(l => l.Amount)];
             if (!index.Corrected.CanGive(billing, programme, lines, grade, learners, total.Value, isOnlyBill))
             {
-                different.Add($"{grade}: the summary says {learners} learner(s) and PHP {total}, the lines say {billed.Count} and PHP {Total(billed)}");
+                different.Add($"{grade}: the summary says {Text.Count(learners, "learner")} and PHP {total}, the lines say {billed.Count} and PHP {Total(billed)}");
             }
         }
 

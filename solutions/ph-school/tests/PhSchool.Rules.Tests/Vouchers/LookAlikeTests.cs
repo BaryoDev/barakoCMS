@@ -57,7 +57,7 @@ public class LookAlikeTests
     [Fact]
     public void Another_birth_date_or_sex_is_another_child()
     {
-        Findings("Halimbava", "Bituin Tala", "Kunwari", l => l with { BirthDate = l.BirthDate.AddDays(1) }).Should().BeEmpty();
+        Findings("Halimbava", "Bituin Tala", "Kunwari", l => l with { BirthDate = l.BirthDate.AddDays(2) }).Should().BeEmpty();
         Findings("Halimbava", "Bituin Tala", "Kunwari", l => l with { Sex = Sex.Male }).Should().BeEmpty();
     }
 

@@ -43,6 +43,9 @@ internal sealed class LearnerCase(
 
     public bool CreditReported { get; set; }
 
+    /// <summary>What was paid above the charges is already explained.</summary>
+    public bool ExcessReported { get; set; }
+
     /// <summary>Programmes whose ended grant is already reported, so a credit taken back for it is no second mistake.</summary>
     public HashSet<string> GrantEndReported { get; } = new(StringComparer.Ordinal);
 

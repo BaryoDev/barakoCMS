@@ -57,6 +57,7 @@ public static class VoucherCodes
     public const string TwoEnrolments = "VCH-TWO-ENROLMENTS";
     public const string AttendanceNotPossible = "VCH-ATTENDANCE-NOT-POSSIBLE";
 
+    public const string BillRepeats = "VCH-BILL-REPEATS";
     public const string SameLearnerTwice = "VCH-BILLED-TWICE";
     public const string SameLrn = "VCH-SAME-LRN";
     public const string SameCertificate = "VCH-SAME-CERTIFICATE";
@@ -110,6 +111,7 @@ public static class VoucherCodes
     public const string MoneyWithoutClaim = "VCH-MONEY-WITHOUT-CLAIM";
 
     public const string NotBilled = "VCH-NOT-BILLED";
+    public const string InstalmentNotBilled = "VCH-INSTALMENT-NOT-BILLED";
     public const string OverSlots = "VCH-OVER-SLOTS";
     public const string SummaryDiffers = "VCH-SUMMARY-DIFFERS";
 
@@ -125,5 +127,10 @@ public static class VoucherCodes
     public const string AwaitingPayment = "VCH-INFO-AWAITING-PAYMENT";
     public const string PaidLate = "VCH-INFO-PAID-LATE";
     public const string PaymentNotPosted = "VCH-INFO-PAYMENT-NOT-POSTED";
+    public const string PartPaid = "VCH-INFO-PART-PAID";
+    public const string WaitingForPaper = "VCH-INFO-WAITING-FOR-PAPER";
+    public const string GrantAfterBill = "VCH-INFO-GRANT-AFTER-BILL";
+    public const string BillBeforeCutOff = "VCH-INFO-BILL-BEFORE-CUT-OFF";
+    public const string OtherSchoolsNotCompared = "VCH-INFO-OTHER-SCHOOLS";
     public const string PaperAfterCutOff = "VCH-INFO-PAPER-AFTER-CUT-OFF";
 }

@@ -27,9 +27,9 @@ public class ReviewWordingTests
 
         VoucherFinding finding = Only(VoucherCodes.LrnSwapped);
 
-        finding.Problem.Should().Be($"Learners {_learner}, {_other} are billed with each other's LRN.");
-        finding.Evidence.Should().Contain($"of learner {_learner} carry the LRN that is on record for learner {_other}")
-            .And.Contain($"of learner {_other} carry the LRN that is on record for learner {_learner}").And.NotContain("typed wrong");
+        finding.Problem.Should().Be($"Learners {_learner} and {_other} are billed with each other's LRN.");
+        finding.Evidence.Should().Contain($"of learner {_learner} carries the LRN that is on record for learner {_other}")
+            .And.Contain($"of learner {_other} carries the LRN that is on record for learner {_learner}").And.NotContain("typed wrong");
     }
 
     [Fact]
@@ -67,7 +67,7 @@ public class ReviewWordingTests
 
         VoucherFinding finding = Only(VoucherCodes.SameLrn);
 
-        finding.Evidence.Should().Contain($"of learner {_learner} carry the LRN that is on record for learner {_other}").And.NotContain("typed wrong");
+        finding.Evidence.Should().Contain($"of learner {_learner} carries the LRN that is on record for learner {_other}").And.NotContain("typed wrong");
     }
 
     [Fact]
@@ -75,7 +75,7 @@ public class ReviewWordingTests
     {
         string unbilled = _school.PlainWithoutGrant()[0];
         _school.EditLines(_learner, l => l with { Lrn = _school.Learner(unbilled).Lrn });
-        Only(VoucherCodes.LrnDiffers).Evidence.Should().Contain($"the LRN of learner(s) {unbilled}");
+        Only(VoucherCodes.LrnDiffers).Evidence.Should().Contain($"the LRN of learner {unbilled}");
 
         _school.EditLines(_learner, l => l with { Lrn = "999911112222" });
         Only(VoucherCodes.LrnDiffers).Evidence.Should().Contain("no other learner of the school has it");
@@ -90,7 +90,7 @@ public class ReviewWordingTests
         VoucherFinding finding = Only(VoucherCodes.NoGrant);
 
         finding.Problem.Should().Be($"Learner {_learner} is billed in two programmes, {TestSchool.Esc} and {TestSchool.Senior}, and has a grant only in {TestSchool.Esc}.");
-        finding.Action.Should().Contain($"Keep the programme the learner was awarded, {TestSchool.Esc}").And.Contain("goes back: PHP 8,750.25");
+        finding.Action.Should().Contain($"If the learner was awarded {TestSchool.Esc} only, keep that programme").And.Contain("goes back: PHP 8,750.25");
     }
 
     [Fact]
@@ -144,7 +144,7 @@ public class ReviewWordingTests
         VoucherFinding finding = Only(VoucherCodes.PaperAfterBill);
 
         finding.Problem.Should().Contain("Bill bill-esc");
-        finding.Evidence.Should().Contain("2027-10-04").And.Contain($"{_learner}: signed-grant-form on 2027-10-05");
+        finding.Evidence.Should().Contain("2027-10-04").And.Contain($"{_learner}: signed grant form on 2027-10-05");
     }
 
     [Fact]

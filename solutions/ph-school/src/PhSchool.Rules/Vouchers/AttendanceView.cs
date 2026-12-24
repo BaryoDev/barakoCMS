@@ -35,6 +35,14 @@ internal sealed class AttendanceView
 
     public string SectionOf(string learnerId) => SectionsOf(learnerId).FirstOrDefault() ?? string.Empty;
 
+    /// <summary>The group of <see cref="SectionOf"/> in words. A learner without a section goes by the grade.</summary>
+    public string SectionInWords(string learnerId) => _index.EnrolmentsOf(learnerId) switch
+    {
+        [] => "learners without an enrolment",
+        [{ SectionId: null } first, ..] => $"{first.GradeLevel} learners without a section",
+        [var first, ..] => $"section {first.SectionId}",
+    };
+
     public DateOnly? LastMonthPresent(string learnerId) =>
         _own.TryGetValue(learnerId, out SortedDictionary<DateOnly, (int SchoolDays, int Present)>? months)
             ? months.Where(m => m.Value.Present > 0).Select(m => (DateOnly?)m.Key).LastOrDefault()

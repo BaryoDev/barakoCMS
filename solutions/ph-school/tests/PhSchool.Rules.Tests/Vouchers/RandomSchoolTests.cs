@@ -46,6 +46,11 @@ public class RandomSchoolTests(ITestOutputHelper output)
         schools.SelectMany(s => s.Learners.GroupBy(l => l.BirthDate)).Count(g => g.Count() > 1).Should().BeGreaterThan(100);
         schools.SelectMany(s => s.Lines).Select(l => l.Status).Distinct().Should().HaveCount(4);
         schools.SelectMany(s => s.Payments).Should().Contain(p => p.Amount.IsNegative);
+        schools.SelectMany(s => s.CheckedPairs).Should().HaveCountGreaterThan(20);
+        List<string> notes = [.. schools.SelectMany(s => VoucherCheck.Run(s.ToRecords())).Select(f => f.Code)];
+        notes.Count(c => c == VoucherCodes.PartPaid).Should().BeGreaterThan(5);
+        notes.Count(c => c == VoucherCodes.WaitingForPaper).Should().BeGreaterThan(20);
+        notes.Count(c => c == VoucherCodes.GrantAfterBill).Should().BeGreaterThan(20);
     }
 
     [Theory]
