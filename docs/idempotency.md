@@ -143,14 +143,21 @@ A key claimed by a request that then failed (validation error, thrown exception,
 outside 2xx) is released as part of handling that failure, so the very next request with the same
 key runs as a fresh attempt.
 
-A caller that hangs up, or loses its connection, does not cancel a keyed write. The write runs to its own
-answer and its key is settled as if the caller had waited, so a resend of the same request gets the first
-response back, or runs as a fresh attempt when the first one failed. While the first is still running the
-resend gets the "still in progress" 409 below. A request without the header is still cancelled when its
-caller goes away.
+A caller that hangs up, or loses its connection, does not cancel a keyed write. The write runs on to its
+own answer and its key is settled as if the caller had waited, so a resend is answered as in the table
+above: usually with the first response, and with a 409 on a route that never replays, for an
+unauthenticated caller or for a response over the size limit. While the first is still running the resend
+gets the "still in progress" 409 below. Three limits:
 
-The one exception is a request that claims a key and then the process dies before it can succeed or
-fail, an in-progress claim with nothing to release it. That claim is treated as orphaned, and may be
+- A write whose caller has gone is cancelled 9 minutes after it started. Its key then stays "in progress"
+  until it may be reclaimed as below, and what the write had already stored by then stays stored.
+- A caller that goes before its whole body has arrived has sent nothing: no key is claimed.
+- A request timeout that the host adds with `UseRequestTimeouts` reads as a caller that has gone, so it no
+  longer ends a keyed write early.
+
+A request without the header is still cancelled when its caller goes away.
+
+A key is left behind when a request claims it and then the process dies before it can succeed or fail, an in-progress claim with nothing to release it. That claim is treated as orphaned, and may be
 reclaimed, once it is more than 10 minutes old. Until then a retry gets:
 
 ```
@@ -196,7 +203,7 @@ above.
 answers from the stored record, before the handler runs. `IdempotencyFinalizer`
 (`barakoCMS/Infrastructure/Filters/IdempotencyFinalizer.cs`) completes it with the response or
 releases it afterwards. `IdempotencyRequestBuffering` makes a keyed request's body readable a second
-time for the hash and detaches the write from its caller's connection, and `IdempotencyRetentionService`
+time for the hash and lets the write outlive its caller's connection, and `IdempotencyRetentionService`
 runs the sweep. The filter and finalizer are
 registered globally, so the behaviour above applies to every `POST`, `PUT` and `PATCH` on the
 authoring API, not only content creation.

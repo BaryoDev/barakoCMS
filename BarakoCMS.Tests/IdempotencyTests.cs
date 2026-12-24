@@ -9,6 +9,7 @@ using Marten;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 using Xunit;
 
@@ -739,10 +740,53 @@ public class IdempotencyTests
         {
             await connection.CancelAsync();
             cancelled = inner.RequestAborted.IsCancellationRequested;
-        }).InvokeAsync(context);
+        }, TimeProvider.System).InvokeAsync(context);
 
         cancelled.Should().Be(endsWithIt);
         context.RequestAborted.IsCancellationRequested.Should().BeTrue("whatever runs after the endpoint sees the connection again");
+    }
+
+    /// <summary>
+    /// Ten minutes after the claim a resend takes the key over. A write still running for a caller that
+    /// left has to be over by then, or both would store the entry.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    [InlineData(20)]
+    public async Task a_write_whose_caller_left_ends_before_a_resend_may_take_its_key_over(int minutesUntilTheHangUp)
+    {
+        var clock = new FakeTimeProvider();
+        using var connection = new CancellationTokenSource();
+        var context = new DefaultHttpContext { RequestAborted = connection.Token };
+        context.Request.Method = "POST";
+        context.Request.Headers["Idempotency-Key"] = "k-1";
+        var limit = IdempotencyFilter.StaleAfter - TimeSpan.FromMinutes(1);
+        var ran = false;
+
+        await new IdempotencyRequestBuffering(async inner =>
+        {
+            clock.Advance(TimeSpan.FromMinutes(minutesUntilTheHangUp));
+            inner.RequestAborted.IsCancellationRequested.Should().BeFalse("its caller is still waiting");
+
+            await connection.CancelAsync();
+            var left = limit - TimeSpan.FromMinutes(minutesUntilTheHangUp);
+            if (left > TimeSpan.Zero)
+            {
+                clock.Advance(left - TimeSpan.FromSeconds(1));
+                inner.RequestAborted.IsCancellationRequested.Should().BeFalse("no resend can take the key yet");
+                clock.Advance(TimeSpan.FromSeconds(1));
+            }
+            else
+            {
+                clock.Advance(TimeSpan.FromMilliseconds(1));
+            }
+
+            inner.RequestAborted.IsCancellationRequested.Should().BeTrue();
+            ran = true;
+        }, clock).InvokeAsync(context);
+
+        ran.Should().BeTrue();
     }
 
     private static async Task HangUpAsync(CancellationTokenSource caller, Task<HttpResponseMessage> request)

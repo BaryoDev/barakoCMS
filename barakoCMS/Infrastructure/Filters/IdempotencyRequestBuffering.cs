@@ -15,22 +15,37 @@ namespace barakoCMS.Infrastructure.Filters;
 /// <para>
 /// A keyed write cancelled halfway cannot say whether it was stored, and its key can be neither
 /// completed nor released safely: releasing the key of a stored write lets the resend store it twice.
-/// Detached from the connection it runs to its own answer, which the resend then gets. The token is
-/// swapped before FastEndpoints reads it, because that is the one it hands to the endpoint and the
-/// processors.
+/// So once the connection goes, the write runs on to its own answer, which the resend then gets. The
+/// token is swapped before FastEndpoints reads it, because that is the one it hands to the endpoint
+/// and the processors.
+/// </para>
+/// <para>
+/// It runs on until <see cref="LongestWithoutCaller"/> after it started and is cancelled then: past
+/// <see cref="IdempotencyFilter.StaleAfter"/> a resend takes the key over, and the two would run side
+/// by side.
 /// </para>
 /// </remarks>
-internal sealed class IdempotencyRequestBuffering(RequestDelegate next)
+internal sealed class IdempotencyRequestBuffering(RequestDelegate next, TimeProvider clock)
 {
-    public Task InvokeAsync(HttpContext context) =>
-        IdempotencyFilter.IsKeyedWrite(context.Request) ? RunToItsEndAsync(context) : next(context);
+    internal static readonly TimeSpan LongestWithoutCaller = IdempotencyFilter.StaleAfter - TimeSpan.FromMinutes(1);
 
-    private async Task RunToItsEndAsync(HttpContext context)
+    public Task InvokeAsync(HttpContext context) =>
+        IdempotencyFilter.IsKeyedWrite(context.Request) ? OutliveCallerAsync(context) : next(context);
+
+    private async Task OutliveCallerAsync(HttpContext context)
     {
         context.Request.EnableBuffering();
 
+        var started = clock.GetTimestamp();
         var connection = context.RequestAborted;
-        context.RequestAborted = CancellationToken.None;
+        using var work = new CancellationTokenSource(Timeout.InfiniteTimeSpan, clock);
+        await using var hangUp = connection.Register(() =>
+        {
+            var left = LongestWithoutCaller - clock.GetElapsedTime(started);
+            work.CancelAfter(left > TimeSpan.Zero ? left : TimeSpan.Zero);
+        });
+
+        context.RequestAborted = work.Token;
         try
         {
             await next(context);
