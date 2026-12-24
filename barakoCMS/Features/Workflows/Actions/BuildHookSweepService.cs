@@ -41,6 +41,7 @@ internal sealed class BuildHookSweepService(
         + "where public.mt_immutable_timestamptz(data ->> 'FireAt') <= @now";
 
     private readonly ILogger _logger = loggers.CreateLogger<BuildHookSweepService>();
+    private readonly NarrowingFailures _narrowing = new(loggers.CreateLogger<BuildHookSweepService>());
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -86,7 +87,7 @@ internal sealed class BuildHookSweepService(
 
         var listed = await TenantPartitions.ListAsync(store, config, PartitionsWithPendingBuildsSql, ct);
         var due = await TenantPartitions.NarrowToDueAsync(
-            store, config, listed, PartitionsWithDueBuildsSql, clock.GetUtcNow(), _logger, ct);
+            store, config, listed, PartitionsWithDueBuildsSql, clock.GetUtcNow(), _narrowing, ct);
 
         foreach (var tenantId in due)
         {

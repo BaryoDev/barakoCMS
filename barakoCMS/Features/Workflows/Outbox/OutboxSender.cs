@@ -31,6 +31,8 @@ internal sealed class OutboxSender(
     ILogger<OutboxSender> logger,
     ISecretProtector? protector = null) : BackgroundService
 {
+    private readonly NarrowingFailures _narrowing = new(logger);
+
     public const string MaxAttemptsKey = "Outbox:MaxAttempts";
     public const int DefaultMaxAttempts = 10;
     public const string PollSecondsKey = "Outbox:PollSeconds";
@@ -41,8 +43,9 @@ internal sealed class OutboxSender(
     private const int BatchSize = 50;
     private const string PartitionsWithMessagesSql = "select distinct tenant_id from public.mt_doc_outbox_messages";
 
-    // Pending is 0. The Status cast is the indexed expression, so sent and dead messages are not read.
-    // NextAttemptAt is cast plainly, so the index on it, which holds those too, is not picked instead.
+    // Pending is 0. The Status cast is written as the indexed expression, so that index can serve it.
+    // NextAttemptAt is cast plainly, so it does not match the index on it, which holds sent and dead
+    // messages too. Which plan is used is the planner's choice.
     // A leased message is left to DeliverDueAsync to pass over.
     internal const string PartitionsWithDueMessagesSql =
         "select distinct tenant_id from public.mt_doc_outbox_messages "
@@ -85,7 +88,7 @@ internal sealed class OutboxSender(
         var sent = 0;
 
         var listed = await TenantPartitions.ListAsync(store, config, PartitionsWithMessagesSql, ct);
-        var due = await TenantPartitions.NarrowToDueAsync(store, config, listed, PartitionsWithDueMessagesSql, now, logger, ct);
+        var due = await TenantPartitions.NarrowToDueAsync(store, config, listed, PartitionsWithDueMessagesSql, now, _narrowing, ct);
 
         foreach (var tenantId in due)
         {

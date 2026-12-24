@@ -2,7 +2,6 @@ using JasperFx;
 using barakoCMS.Models;
 using Marten;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Logging;
 
 namespace barakoCMS.Infrastructure.Multitenancy;
 
@@ -30,7 +29,8 @@ namespace barakoCMS.Infrastructure.Multitenancy;
 /// A partition holding rows with no registry entry is not reached.
 ///
 /// With enforcement off, a job that can say in one query which tenants have work due narrows the list
-/// with <see cref="NarrowToDueAsync"/>, so a pass over idle tenants costs the same at any number of them.
+/// with <see cref="NarrowToDueAsync"/>, so a pass over idle tenants sends the same number of queries at any
+/// number of them. What those queries read still grows with the rows and the registry.
 ///
 /// A tenant that is being erased, or was, is left out of every list (<see cref="IsLeftAlone"/>): a pass
 /// that visited it would claim work in it, or write into the partition after the erase removed what was there.
@@ -62,17 +62,18 @@ internal static class TenantPartitions
     /// from <paramref name="listed"/> and keeps its order, so a tenant the list leaves out stays out.
     /// </summary>
     /// <remarks>
-    /// Under enforcement a query across tenants cannot be asked, and the list comes back as it is. So
-    /// does a list whose narrowing failed, which is logged, so one bad query cannot stop the job.
+    /// Under enforcement a query across tenants cannot be asked, and the list comes back as it is. So does
+    /// a list of one or none, where asking saves no visit worth having, and a list whose narrowing failed,
+    /// which is logged, so one bad query cannot stop the job.
     ///
     /// <c>dueTenantIdsSql</c> selects the tenant ids with work due at <c>@now</c>. It may name too many
     /// tenants and never too few.
     /// </remarks>
     public static async Task<IReadOnlyList<string>> NarrowToDueAsync(
         IDocumentStore store, IConfiguration configuration, IReadOnlyList<string> listed,
-        string dueTenantIdsSql, DateTimeOffset now, ILogger logger, CancellationToken ct)
+        string dueTenantIdsSql, DateTimeOffset now, NarrowingFailures failures, CancellationToken ct)
     {
-        if (listed.Count == 0 || Enforced(configuration))
+        if (listed.Count <= 1 || Enforced(configuration))
         {
             return listed;
         }
@@ -80,11 +81,12 @@ internal static class TenantPartitions
         try
         {
             var due = (await FromRowsAsync(store, dueTenantIdsSql, ct, now)).ToHashSet(StringComparer.Ordinal);
+            failures.Succeeded();
             return listed.Where(due.Contains).ToList();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogWarning(ex, "Narrowing the tenants to those with work due failed; every listed tenant is visited this pass");
+            failures.Note(ex);
             return listed;
         }
     }

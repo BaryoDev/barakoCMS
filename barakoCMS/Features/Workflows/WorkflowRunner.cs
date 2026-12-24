@@ -107,8 +107,16 @@ internal sealed partial class WorkflowRunner(
     private readonly int _concurrency = ReadConcurrency(config);
 
     private string[]? _partitions;
+    private string[] _due = [];
     private long _scannedAt;
     private string? _lastServed;
+    private readonly NarrowingFailures _narrowing = new(logger);
+
+    /// <summary>
+    /// How long a scan is kept: the partitions it listed and which of them had work due. A test sets it,
+    /// so none of its assertions rests on how long the test took.
+    /// </summary>
+    internal TimeSpan ScanKeptFor { get; set; } = Idle;
 
     /// <summary>How many times this runner has listed the partitions.</summary>
     internal int PartitionScans { get; private set; }
@@ -216,16 +224,17 @@ internal sealed partial class WorkflowRunner(
     /// whether there was anything to do.
     /// </summary>
     /// <remarks>
-    /// The partition list is kept between passes for up to <see cref="Idle"/>, so draining a backlog
-    /// does not scan for partitions once per action. A pass that finds nothing in a kept list scans
-    /// again before it reports idle, so false always means a fresh scan found nothing due.
+    /// The partition list, and which of its partitions have work due, are kept between passes for up to
+    /// <see cref="ScanKeptFor"/>, so draining a backlog does not scan once per action. A tenant that becomes
+    /// due while others still have work waits for that age. A pass that finds nothing in a kept answer
+    /// scans and asks again before it reports idle, so false always means a fresh scan found nothing due.
     /// </remarks>
     internal async Task<bool> RunOnceAsync(CancellationToken ct)
     {
         using var scope = services.CreateScope();
         var store = scope.ServiceProvider.GetRequiredService<IDocumentStore>();
 
-        var fresh = _partitions is null || Stopwatch.GetElapsedTime(_scannedAt) >= Idle;
+        var fresh = _partitions is null || Stopwatch.GetElapsedTime(_scannedAt) >= ScanKeptFor;
         if (fresh) await ScanPartitionsAsync(store, ct);
 
         if (await RunDueAsync(store, ct)) return true;
@@ -240,7 +249,13 @@ internal sealed partial class WorkflowRunner(
         var listed = await TenantPartitions.ListAsync(store, config, PartitionsWithWorkSql, ct);
 
         // Sorted, because Postgres promises no order and the rotation below needs a stable one.
-        _partitions = listed.OrderBy(slug => slug, StringComparer.Ordinal).ToArray();
+        var partitions = listed.OrderBy(slug => slug, StringComparer.Ordinal).ToArray();
+
+        // Kept with the list: the question reads every unfinished run, too much to ask once per action.
+        var due = await WithDueWorkAsync(store, partitions, DateTimeOffset.UtcNow, ct);
+
+        _partitions = partitions;
+        _due = due.ToArray();
         _scannedAt = Stopwatch.GetTimestamp();
         PartitionScans++;
     }
@@ -251,12 +266,9 @@ internal sealed partial class WorkflowRunner(
     /// cannot share one. Only the claiming loop of its pass reads or writes it. The actions it
     /// starts are handed what they need and never touch it.
     /// </remarks>
-    private sealed class Pass(int slots, string[] partitions)
+    private sealed class Pass(int slots)
     {
         public int Free = slots;
-
-        /// <summary>The partitions this pass visits, in the order of the kept list.</summary>
-        public readonly string[] Partitions = partitions;
 
         public readonly List<Task> Running = [];
 
@@ -284,9 +296,7 @@ internal sealed partial class WorkflowRunner(
     /// </remarks>
     private async Task<bool> RunDueAsync(IDocumentStore store, CancellationToken ct)
     {
-        // Asked every pass, not kept with the list, so work that became due since the last scan is seen.
-        var due = await WithDueWorkAsync(store, _partitions!, DateTimeOffset.UtcNow, ct);
-        var pass = new Pass(_concurrency, due.ToArray());
+        var pass = new Pass(_concurrency);
 
         try
         {
@@ -308,7 +318,7 @@ internal sealed partial class WorkflowRunner(
     }
 
     /// <summary>
-    /// One round over the kept partitions, starting after the one served last.
+    /// One round over the partitions the kept scan found due, starting after the one served last.
     /// </summary>
     /// <remarks>
     /// Always starting from the top let a tenant that sorts early and always has work keep every
@@ -320,7 +330,7 @@ internal sealed partial class WorkflowRunner(
     /// </remarks>
     private async Task ClaimRoundAsync(IDocumentStore store, Pass pass, CancellationToken ct)
     {
-        var partitions = pass.Partitions;
+        var partitions = _due;
         var start = 0;
 
         if (_lastServed is not null)
@@ -533,17 +543,20 @@ internal sealed partial class WorkflowRunner(
 
     private Task<IReadOnlyList<string>> WithDueWorkAsync(
         IDocumentStore store, IReadOnlyList<string> partitions, DateTimeOffset now, CancellationToken ct) =>
-        TenantPartitions.NarrowToDueAsync(store, config, partitions, PartitionsWithDueWorkSql, now, logger, ct);
+        TenantPartitions.NarrowToDueAsync(store, config, partitions, PartitionsWithDueWorkSql, now, _narrowing, ct);
 
     /// <summary>The partitions holding a run that <see cref="DueAt"/> matches at <c>@now</c>, whoever its executor is.</summary>
     /// <remarks>
-    /// The Status test is the expression the Status indexes are declared on, so finished runs are not read.
+    /// The Status test is written as the expression the Status indexes are declared on, so one of them can
+    /// serve it. Which plan is used is the planner's choice.
     /// The due test is the one of <see cref="DueAt"/>: a run with no NextDueAt is due when Pending or
     /// Running, and a parked one only when its time has passed.
     /// </remarks>
     internal const string PartitionsWithDueWorkSql =
-        "select distinct tenant_id from public.mt_doc_workflow_runs "
-        + "where (data ->> 'Status')::integer in (0, 1, 6) "
+        "select distinct tenant_id from public.mt_doc_workflow_runs where " + DueWorkFilter;
+
+    internal const string DueWorkFilter =
+        "(data ->> 'Status')::integer in (0, 1, 6) "
         + "and ((data ->> 'NextDueAt')::timestamptz <= @now "
         + "or ((data ->> 'Status')::integer in (0, 1) and (data ->> 'NextDueAt') is null))";
 

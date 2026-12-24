@@ -11,13 +11,14 @@ using Npgsql;
 namespace BarakoCMS.Tests;
 
 /// <summary>
-/// A host in Multi mode on a database of its own with database enforcement off, so the registry holds
-/// only the tenants a test put there.
+/// A host on a database of its own with database enforcement off, so the registry holds only the tenants
+/// a test put there. In Multi mode unless the test asks for another.
 /// </summary>
 /// <remarks>The host is never started, so no hosted service polls the database behind a test's back.</remarks>
 internal static class OwnDatabaseHost
 {
-    public static async Task<WebApplication> BuildAsync(string adminConnectionString, CancellationToken ct)
+    public static async Task<WebApplication> BuildAsync(
+        string adminConnectionString, CancellationToken ct, TenancyMode mode = TenancyMode.Multi)
     {
         var database = "barako_own_" + Guid.NewGuid().ToString("N")[..12];
 
@@ -40,7 +41,7 @@ internal static class OwnDatabaseHost
             ["JWT:Audience"] = "BarakoClient",
             ["Connectors:Key"] = "test-connectors-key-that-is-its-own-and-long-enough",
             ["Seed:DemoContent"] = "false",
-            [TenancyOptions.ModeKey] = "Multi",
+            [TenancyOptions.ModeKey] = mode.ToString(),
         });
 
         builder.Services.AddBarakoCMS(builder.Configuration, modules => modules.Discover = false);

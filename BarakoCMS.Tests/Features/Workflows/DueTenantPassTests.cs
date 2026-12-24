@@ -7,6 +7,7 @@ using FluentAssertions;
 using JasperFx;
 using Marten;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -26,6 +27,8 @@ public class DueTenantPassTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static WebApplication? _host;
+
+    private static WebApplication? _single;
 
     private static DateTimeOffset Past => DateTimeOffset.UtcNow.AddMinutes(-1);
 
@@ -149,9 +152,30 @@ public class DueTenantPassTests
     {
         var jobs = await JobsAsync();
 
-        var due = await NarrowAsync(jobs, ["one", "two"], "select tenant_id from public.no_such_table where @now is null");
+        var due = await NarrowAsync(jobs, ["one", "two"], FailingSql);
 
         due.Should().Equal("one", "two");
+    }
+
+    [Fact]
+    public async Task A_narrowing_that_keeps_failing_is_warned_about_once_and_without_the_message()
+    {
+        var jobs = await JobsAsync();
+        var logger = new ListLogger();
+        var failures = new NarrowingFailures(logger);
+
+        for (var i = 0; i < 3; i++)
+        {
+            await NarrowAsync(jobs, ["one", "two"], FailingSql, failures);
+        }
+
+        logger.Lines.Should().ContainSingle()
+            .Which.Should().Contain("PostgresException").And.NotContain("no_such_table");
+
+        await NarrowAsync(jobs, ["one", "two"], WorkflowRunner.PartitionsWithDueWorkSql, failures);
+        await NarrowAsync(jobs, ["one", "two"], FailingSql, failures);
+
+        logger.Lines.Should().HaveCount(2, "a success ends the row of failures, so the next one is told");
     }
 
     [Fact]
@@ -191,21 +215,138 @@ public class DueTenantPassTests
     }
 
     [Fact]
-    public async Task A_tenant_that_becomes_due_after_the_list_was_read_is_served_on_the_next_pass()
+    public async Task A_tenant_that_becomes_due_while_others_have_work_is_served_once_the_kept_answer_ages_out()
     {
         var jobs = await JobsAsync();
         await jobs.TenantAsync("kept-a");
         await jobs.TenantAsync("kept-b");
-        await jobs.StoreAsync("kept-a", TenantJobs.Run(), TenantJobs.Run());
+        await jobs.StoreAsync("kept-a", TenantJobs.Run(), TenantJobs.Run(), TenantJobs.Run());
         var runner = jobs.Runner();
+        runner.ScanKeptFor = TimeSpan.FromHours(1);
         await runner.RunOnceAsync(Ct);
 
         var late = TenantJobs.Run();
         await jobs.StoreAsync("kept-b", late);
+        (await runner.RunOnceAsync(Ct)).Should().BeTrue();
+
+        (await AttemptsAsync(jobs, "kept-b", late.Id)).Should().Be(0, "the kept answer names only the tenant with work");
+        runner.PartitionScans.Should().Be(1);
+
+        runner.ScanKeptFor = TimeSpan.Zero;
+        (await runner.RunOnceAsync(Ct)).Should().BeTrue();
+
+        (await AttemptsAsync(jobs, "kept-b", late.Id)).Should().Be(1);
+        runner.PartitionScans.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task A_tenant_that_becomes_due_is_served_straight_away_when_the_kept_work_runs_out()
+    {
+        var jobs = await JobsAsync();
+        await jobs.TenantAsync("kept-a");
+        await jobs.TenantAsync("kept-b");
+        await jobs.StoreAsync("kept-a", TenantJobs.Run());
+        var runner = jobs.Runner();
+        runner.ScanKeptFor = TimeSpan.FromHours(1);
         await runner.RunOnceAsync(Ct);
 
-        runner.PartitionScans.Should().Be(1, "the second pass has to run on the kept list to prove anything");
+        var late = TenantJobs.Run();
+        await jobs.StoreAsync("kept-b", late);
+        (await runner.RunOnceAsync(Ct)).Should().BeTrue();
+
         (await AttemptsAsync(jobs, "kept-b", late.Id)).Should().Be(1);
+        runner.PartitionScans.Should().Be(2, "the kept answer had nothing left, so the same pass scanned again");
+    }
+
+    [Fact]
+    public async Task A_drain_asks_which_tenants_are_due_twice_however_many_runs_it_claims()
+    {
+        var jobs = await JobsAsync();
+        foreach (var tenant in new[] { "drain-a", "drain-b" })
+        {
+            await jobs.TenantAsync(tenant);
+            await jobs.StoreAsync(tenant, TenantJobs.Run(), TenantJobs.Run(), TenantJobs.Run());
+        }
+
+        var runner = jobs.Runner();
+        runner.ScanKeptFor = TimeSpan.FromHours(1);
+        var claims = 0;
+
+        var commands = await DatabaseCommandCounter.RecordAsync(async () =>
+        {
+            while (await runner.RunOnceAsync(Ct))
+            {
+                (++claims).Should().BeLessThan(20, "the runner should drain rather than find work forever");
+            }
+        });
+
+        claims.Should().Be(6, "one action is claimed a pass");
+        commands.Where(IsDueRunQuery).Should().HaveCount(2, "one with the first scan and one with the scan that finds nothing left");
+    }
+
+    [Fact]
+    public async Task An_idle_pass_asks_once_whether_its_scan_is_new_or_kept()
+    {
+        var jobs = await JobsAsync();
+        await jobs.IdleTenantAsync("once-a");
+        await jobs.IdleTenantAsync("once-b");
+        var runner = jobs.Runner();
+        runner.ScanKeptFor = TimeSpan.FromHours(1);
+
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var commands = await DatabaseCommandCounter.RecordAsync(
+                async () => (await runner.RunOnceAsync(Ct)).Should().BeFalse());
+
+            commands.Where(IsDueRunQuery).Should().HaveCount(1);
+        }
+
+        runner.PartitionScans.Should().Be(2, "the second pass found nothing in the kept answer and scanned again");
+    }
+
+    [Fact]
+    public async Task A_single_listed_partition_is_visited_without_asking_which_are_due()
+    {
+        var jobs = await JobsAsync();
+        await jobs.TenantAsync("only");
+        var run = TenantJobs.Run();
+        await jobs.StoreAsync("only", run);
+        var runner = jobs.Runner();
+
+        var commands = await DatabaseCommandCounter.RecordAsync(async () =>
+        {
+            (await runner.RunOnceAsync(Ct)).Should().BeTrue();
+            (await runner.MeasureBacklogAsync(Ct)).Should().BeTrue();
+        });
+
+        commands.Should().NotBeEmpty();
+        commands.Where(IsDueRunQuery).Should().BeEmpty();
+        (await AttemptsAsync(jobs, "only", run.Id)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task In_single_mode_due_work_in_the_default_partition_is_found_beside_idle_tenants()
+    {
+        var jobs = new TenantJobs(_single ??= await OwnDatabaseHost.BuildAsync(
+            _fixture.ConnectionString, Ct, TenancyMode.Single));
+        await jobs.ResetAsync();
+        await jobs.IdleTenantAsync("single-a");
+        await jobs.IdleTenantAsync("single-b");
+        var home = StorageConstants.DefaultTenantId;
+        var run = TenantJobs.Run();
+        await jobs.StoreAsync(home, run);
+        await jobs.StoreAsync(home, TenantJobs.Message(home, Past));
+        await jobs.StoreAsync(home, TenantJobs.Build(home, Past));
+        var runner = jobs.Runner();
+
+        var commands = await DatabaseCommandCounter.RecordAsync(
+            async () => (await runner.RunOnceAsync(Ct)).Should().BeTrue());
+
+        commands.Where(IsDueRunQuery).Should().HaveCount(1, "three partitions are listed, so the list is narrowed");
+        (await AttemptsAsync(jobs, home, run.Id)).Should().Be(1);
+        (await jobs.Outbox().SweepAllTenantsAsync(DateTimeOffset.UtcNow, Ct)).Should().Be(1);
+        (await jobs.BuildHooks().SweepAllTenantsAsync(Ct)).Should().Be(1);
+        jobs.Sent.Should().HaveCount(2);
     }
 
     [Fact]
@@ -323,9 +464,17 @@ public class DueTenantPassTests
         return jobs;
     }
 
-    private static Task<IReadOnlyList<string>> NarrowAsync(TenantJobs jobs, string[] listed, string sql) =>
+    private static Task<IReadOnlyList<string>> NarrowAsync(
+        TenantJobs jobs, string[] listed, string sql, NarrowingFailures? failures = null) =>
         TenantPartitions.NarrowToDueAsync(
-            jobs.Store, jobs.Configuration, listed, sql, DateTimeOffset.UtcNow, NullLogger.Instance, Ct);
+            jobs.Store, jobs.Configuration, listed, sql, DateTimeOffset.UtcNow,
+            failures ?? new NarrowingFailures(NullLogger.Instance), Ct);
+
+    private const string FailingSql = "select tenant_id from public.no_such_table where @now is null";
+
+    /// <summary>The runner's due query, and not its partition list, which tests no value for null.</summary>
+    private static bool IsDueRunQuery(string sql) =>
+        sql.Contains("distinct tenant_id") && sql.Contains("'NextDueAt') is null");
 
     private static WorkflowRun Shaped(RunStatus status, DateTimeOffset? nextDueAt)
     {
@@ -341,5 +490,22 @@ public class DueTenantPassTests
         var run = await session.LoadAsync<WorkflowRun>(runId, Ct);
         run.Should().NotBeNull();
         return run!.Actions[0].Attempts;
+    }
+
+    /// <summary>Each line logged, and the text of any exception passed with it.</summary>
+    private sealed class ListLogger : ILogger
+    {
+        public List<string> Lines { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            Lines.Add(formatter(state, exception));
+            if (exception is not null) Lines.Add(exception.ToString());
+        }
     }
 }
