@@ -89,6 +89,7 @@ public static class VoucherCodes
     public const string ChargesNotPossible = "VCH-CHARGES-NOT-POSSIBLE";
     public const string NoCharges = "VCH-NO-CHARGES";
     public const string NeverCredited = "VCH-NEVER-CREDITED";
+    public const string CreditVoided = "VCH-CREDIT-VOIDED";
     public const string CreditDiffers = "VCH-CREDIT-DIFFERS";
     public const string CreditWithoutGrant = "VCH-CREDIT-WITHOUT-GRANT";
 
@@ -97,6 +98,7 @@ public static class VoucherCodes
     public const string SummaryDiffers = "VCH-SUMMARY-DIFFERS";
 
     public const string NoBillingYet = "VCH-INFO-NO-BILLING-YET";
+    public const string CreditNotPosted = "VCH-INFO-CREDIT-NOT-POSTED";
     public const string NoSummary = "VCH-INFO-NO-SUMMARY";
     public const string InputMissing = "VCH-INFO-NOT-SUPPLIED";
     public const string RuleUnknown = "VCH-INFO-RULE-UNKNOWN";

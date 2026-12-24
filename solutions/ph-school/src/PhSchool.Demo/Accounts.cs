@@ -21,10 +21,12 @@ internal static class Accounts
         Centavos suggested = account.Overdue > Centavos.Zero ? account.Overdue : account.NextDue?.Amount ?? Centavos.Zero;
         bool hasVoucher = account.Subsidies.Count > 0;
         return new AccountView(
-            Say.FullName(state.Learners.First(l => l.Id == learnerId)),
+            PersonNames.Display(state.Learners.First(l => l.Id == learnerId)),
             state.Files.First(f => f.LearnerId == learnerId).Plan,
             [.. account.Lines.Select(Row)],
             [.. account.Dues.Select(due => new InstalmentRow(due.Due.Label, due.Due.DueDate, due.Due.Amount.ToString(), due.Remaining.ToString(), Status(due, state.Today)))],
+            account.DueDateNotDecided?.Remaining.ToString(),
+            account.Dues.Aggregate(account.DueDateNotDecided?.Remaining ?? Centavos.Zero, (sum, due) => sum + due.Remaining).ToString(),
             Owed(account.Closing.Family),
             account.FamilyCredit > Centavos.Zero ? account.FamilyCredit.ToString() : null,
             (account.Totals.FamilyPayments - account.Totals.FamilyRefunds).ToString(),
@@ -63,7 +65,9 @@ internal static class Accounts
         LedgerEntry target = state.Ledger.First(e => e.Id == entryId);
         string id = $"entry-{state.Ledger.Count + 1}";
         LedgerEntry entry = LedgerEntry.VoidOf(target, id, state.Today, $"VOID-{state.Ledger.Count + 1:0000}", reason.Trim());
-        return Post(state, entry, account => $"Voided the payment of {target.Amount}. The family now owes {Owed(account.Closing.Family)}.");
+        return Post(state, entry, account => target.Kind == LedgerEntryKind.SubsidyCredit
+            ? $"Took back the voucher of {target.Amount}. The family now owes {Owed(account.Closing.Family)}. The line is still on the draft voucher bill."
+            : $"Voided the payment of {target.Amount}. The family now owes {Owed(account.Closing.Family)}.");
     }
 
     private static Change Post(DemoState state, LedgerEntry entry, Func<StatementOfAccount, string> describe, string? acceptedReference = null)
@@ -87,7 +91,7 @@ internal static class Accounts
     {
         LedgerEntry earlier = state.Ledger.Last(e => e.Kind == entry.Kind && SameReference(e.Reference, entry.Reference));
         bool isVoided = state.Ledger.Any(e => e.VoidsEntryId == earlier.Id);
-        return $"{entry.Reference} is already on a payment of {earlier.Amount} from {Say.FullName(state.Learners.First(l => l.Id == earlier.LearnerId))}, "
+        return $"{entry.Reference} is already on a payment of {earlier.Amount} from {PersonNames.Display(state.Learners.First(l => l.Id == earlier.LearnerId))}, "
             + $"{Say.Day(earlier.Date)}{(isVoided ? ", which was voided" : "")}. Nothing is posted yet.";
     }
 
@@ -105,7 +109,13 @@ internal static class Accounts
         SchoolPolicy policy = state.Policy;
         DateOnly enrolledOn = state.Enrolments.First(e => e.LearnerId == learnerId && e.Status == EnrolmentStatus.Enrolled).EnrolledOn!.Value;
         LedgerEntry[] live = [.. Statements.LiveEntries(state.Ledger.Where(e => e.LearnerId == learnerId))];
-        Centavos total = Total(live, LedgerEntryKind.Charge) - Total(live, LedgerEntryKind.Discount) - Total(live, LedgerEntryKind.SubsidyCredit);
+
+        // The plan stays as agreed when a voucher is taken back, and the statement shows that amount on its own.
+        // Taken back on the day it was posted, it was a mistake and never part of the plan.
+        Centavos vouchers = Total(
+            state.Ledger.Where(e => e.LearnerId == learnerId && !state.Ledger.Any(v => v.VoidsEntryId == e.Id && v.Date == e.Date)),
+            LedgerEntryKind.SubsidyCredit);
+        Centavos total = Total(live, LedgerEntryKind.Charge) - Total(live, LedgerEntryKind.Discount) - vouchers;
         if (state.Files.First(f => f.LearnerId == learnerId).Plan == PaymentPlan.Full)
         {
             return InstalmentPlan.Split(total, [enrolledOn], policy.Remainder);
@@ -134,7 +144,8 @@ internal static class Accounts
             subsidyOnly ? entry.Amount.ToString() : null,
             entry.Reason,
             line.IsVoided,
-            entry.Kind == LedgerEntryKind.Payment && !line.IsVoided && entry.SubsidyCode is null);
+            !line.IsVoided && (entry.Kind == LedgerEntryKind.SubsidyCredit || (entry.Kind == LedgerEntryKind.Payment && entry.SubsidyCode is null)),
+            entry.Kind == LedgerEntryKind.SubsidyCredit);
     }
 
     private static InstalmentStatus Status(DueStatus due, DateOnly today) =>

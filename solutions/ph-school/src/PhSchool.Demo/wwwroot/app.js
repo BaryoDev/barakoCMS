@@ -16,6 +16,9 @@
   let rules = null;
   let failed = null;
   let downloads = null;
+  // The picked file stays out of the state, so it is never kept with it.
+  let picked = null;
+  let filled = null;
   let state = null;
   let past = [];
   let errors = {};
@@ -285,16 +288,16 @@
       const months = [...new Set(state.days.map(d => d.date.slice(0, 7)))].reverse();
       const month = months.includes(ui.month) ? ui.month : months[0];
       return [
-        top('School forms', 'One trial sheet is drawn below from your attendance. No official form is ready yet.', h('div', null, h('label', { for: 'sheet-month' }, 'Month'),
-          select('sheet-month', months.map(m => [m, `${MONTHS[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`]), month, v => { ui.month = v; draw(); }))),
-        drawnSheet(month),
+        top('School forms', 'Two official blanks can be filled in from this class. Grades are still missing from both.'),
+        blankSection(askState('ClassSheet')),
+        drawnSheet(month, months),
         h('table.stack.gap', { id: 'forms-table' }, h('caption', null, 'What each school form still needs'),
           h('thead', null, h('tr', null, ['Form', 'Ready', 'Still missing', 'Layout'].map(t => h('th', { scope: 'col' }, t)))),
           h('tbody', null, forms.map(f => h('tr', null,
             h('th', { scope: 'row' }, h('b', null, f.code), h('small', null, f.name)),
             h('td', { 'data-l': 'Ready' }, h('span', null, f.ready.join('. ') || 'Nothing yet')),
             h('td', { 'data-l': 'Missing' }, h('span', null, f.missing.join('. ') || 'Nothing')),
-            h('td', { 'data-l': 'Layout' }, h('span', null, 'Waiting for the official blank')))))),
+            h('td', { 'data-l': 'Layout' }, h('span', null, f.layout)))))),
         next('vouchers', 'Run the voucher check'),
       ];
     },
@@ -302,13 +305,16 @@
     vouchers() {
       const report = askState('CheckVouchers', ui.planted);
       const plant = code => { ui.planted = code; ui.checked = false; draw(); };
+      const choices = (label, list) => h('div.choices', { role: 'group', 'aria-label': label }, list.map(c => h('button', {
+        id: 'plant-' + (c.code || 'none'), type: 'button', 'aria-pressed': String(ui.planted === c.code), onclick: () => plant(c.code),
+      }, c.label)));
       const run = () => { ui.checked = true; ui.done.voucher = true; draw(); $('findings').focus(); };
       return [
         top('Voucher check', `${count(report.rows.length, 'learner')} on the draft bill to the government, ${peso(report.total)} in all.`),
         h('section', null, h('h3', null, 'Plant a mistake'),
-          h('div.choices', { role: 'group', 'aria-label': 'Plant a mistake' }, [{ code: '', label: 'No mistake' }, ...report.choices].map(c => h('button', {
-            id: 'plant-' + (c.code || 'none'), type: 'button', 'aria-pressed': String(ui.planted === c.code), onclick: () => plant(c.code),
-          }, c.label))),
+          choices('Plant a mistake', [{ code: '', label: 'No mistake' }, ...report.choices.filter(c => !c.isRare)]),
+          h('h4', null, h('b', null, 'Harder to see')),
+          choices('Harder to see', report.choices.filter(c => c.isRare)),
           h('p', { id: 'planted', style: 'margin:12px 0' }, report.planted ?? 'These are the school’s own records.'),
           h('div.actions', null, h('button.main', { id: 'run-check', type: 'button', onclick: run }, 'Run the check'),
             h('span.hint', { style: 'margin:0' }, 'A planted mistake goes into a copy. Tuition and attendance stay as they are.'))),
@@ -402,59 +408,136 @@
     return h('table.fit', { id: 'instalments' }, h('caption', null, s.plan === 'Full' ? 'One payment' : 'Down payment, then monthly'),
       h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Due'), h('th.num', { scope: 'col' }, 'Amount'), h('th.num', { scope: 'col' }, 'Left to pay'), h('th', { scope: 'col' }, 'Status'))),
       h('tbody', null, s.instalments.map(i => h('tr', null, h('td', null, shortDate(i.due)), h('td.num', null, i.amount), h('td.num', null, i.left),
-        h('td', { class: i.status === 'Overdue' ? 'red' : null }, INSTALMENT[i.status])))));
+        h('td', { class: i.status === 'Overdue' ? 'red' : null }, INSTALMENT[i.status]))),
+        s.dueDateNotDecided && h('tr', { id: 'undecided' }, h('td', null, 'No date yet', h('small', null, 'The voucher was taken back')), h('td'), h('td.num', null, s.dueDateNotDecided), h('td', null, 'Due date not decided'))),
+      h('tfoot', null, h('tr', null, h('th', { scope: 'row', colspan: 2 }, 'All that is left to pay'), h('td.num', { id: 'left-in-all' }, s.leftOnInstalments), h('td'))));
   }
 
   function statementTable(s) {
-    const copy = async e => {
+    const text = () => {
       const line = l => [shortDate(l.date), l.detail + (l.voidReason ? ` (${l.voidReason})` : ''), l.fromSubsidy ? `${l.fromSubsidy} from the voucher program` : l.amount, l.familyBalance].join('\t');
-      const text = [`Statement of account, ${s.name}`, shortDate(state.today), ...s.lines.map(line), `Family owes\t${s.familyOwes}`, ...s.subsidies.map(p => `${p.name} program owes\t${p.owes}`)].join('\n');
-      const button = e.currentTarget;
-      try { await navigator.clipboard.writeText(text); button.textContent = 'Copied'; } catch { button.textContent = 'Copying is blocked here'; }
+      return [`Statement of account, ${s.name}`, shortDate(state.today), ...s.lines.map(line), `Family owes\t${s.familyOwes}`, ...s.subsidies.map(p => `${p.name} program owes\t${p.owes}`)].join('\n');
     };
     const confirmVoid = line => { if (apply(askState('VoidPayment', line.id, ui.reason))) { ui.voiding = null; ui.reason = ''; draw(); } };
     const voidForm = l => h('tr', null, h('td', { colspan: 3 }, h('div.note.bad', null,
-      field('reason', `Why void ${l.amount.replace('-', '')}?`, input('reason', ui, 'reason'), 'The payment stays on the statement, crossed out.'),
-      h('div.actions', { style: 'margin-top:12px' }, h('button.main', { id: 'void-now', type: 'button', onclick: () => confirmVoid(l) }, 'Void it'),
+      field('reason', `Why ${l.isVoucher ? 'take back the voucher of' : 'void'} ${l.amount.replace('-', '')}?`, input('reason', ui, 'reason'), 'The line stays on the statement, crossed out.'),
+      h('div.actions', { style: 'margin-top:12px' }, h('button.main', { id: 'void-now', type: 'button', onclick: () => confirmVoid(l) }, l.isVoucher ? 'Take it back' : 'Void it'),
         h('button', { id: 'void-no', type: 'button', onclick: () => { ui.voiding = null; errors = {}; draw(); } }, 'Keep it')))));
     const row = l => h(l.isVoided ? 'tr.off' : 'tr', null,
       h('td', null, h('span.cross', null, l.detail), h('small', null, shortDate(l.date)), l.voidReason && h('small.red', null, 'Reason: ' + l.voidReason),
         l.fromSubsidy && h('small', null, 'From the program. The family’s balance stays the same.'),
-        l.canVoid && ui.voiding !== l.id && h('button.link', { id: 'void-' + l.id, type: 'button', onclick: () => { ui.voiding = l.id; ui.reason = ''; errors = {}; draw(); $('reason').focus(); } }, 'Void this payment')),
+        l.canVoid && ui.voiding !== l.id && h('button.link', { id: 'void-' + l.id, type: 'button', onclick: () => { ui.voiding = l.id; ui.reason = ''; errors = {}; draw(); $('reason').focus(); } }, l.isVoucher ? 'Take the voucher back' : 'Void this payment')),
       h('td.num', null, l.fromSubsidy ? h('small', { style: 'margin:0' }, `(${l.fromSubsidy})`) : h('span.cross', null, l.amount)), h('td.num', null, l.familyBalance));
     return h('section', null, h('table.fit', { id: 'statement' }, h('caption', null, 'Statement of account'),
       h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Date and detail'), h('th.num', { scope: 'col' }, 'Amount'), h('th.num', { scope: 'col' }, 'Family balance'))),
       h('tbody', null, s.lines.flatMap(l => ui.voiding === l.id ? [row(l), voidForm(l)] : [row(l)])),
       h('tfoot', null, h('tr', null, h('th', { scope: 'row', colspan: 2 }, 'Family owes'), h('td.num', null, s.familyOwes)),
         s.subsidies.map(p => h('tr', null, h('th', { scope: 'row', colspan: 2 }, 'Voucher program owes'), h('td.num', null, p.owes))))),
-      h('div.actions', { style: 'margin-top:12px' }, h('button', { id: 'copy', type: 'button', onclick: copy }, 'Copy statement')),
+      h('div.actions', { style: 'margin-top:12px' }, h('button', { id: 'copy', type: 'button', onclick: copier(text) }, 'Copy statement')),
       h('p.hint', null, s.feeSource, s.voucherSource && ' ' + s.voucherSource));
   }
 
   /* The sheet is paper, so it stays black on white in both themes. */
-  function drawnSheet(month) {
-    const sheet = askState('Sheet', month);
-    const px = n => Math.round(n * 7 + 5);
+  function paper(sheet, id, label, kind) {
+    const px = n => n ? Math.round(n * 7 + 5) : 0;
     const cell = c => h('td', {
       colspan: c.colSpan > 1 ? c.colSpan : null, rowspan: c.rowSpan > 1 ? c.rowSpan : null, class: c.border ? 'line' : null,
       style: `text-align:${{ Left: 'left', Centre: 'center', Right: 'right' }[c.align]};font-weight:${c.bold ? 700 : 400};font-size:${Math.round((c.fontSize ?? 11) * 1.25)}px${/^#[0-9a-f]{6}$/i.test(c.fill ?? '') ? ';background:' + c.fill : ''}`,
     }, c.text);
-    const save = async e => {
-      const button = e.currentTarget;
+    return h('div.scroll.paper' + (kind ?? ''), { id, tabindex: 0, role: 'region', 'aria-label': label }, h('table', { style: `width:${sheet.widths.reduce((sum, w) => sum + px(w), 0)}px` },
+      h('colgroup', null, sheet.widths.map(w => h('col', { style: `width:${px(w)}px` }))),
+      h('tbody', null, sheet.rows.map(r => h('tr', { style: r.height ? `height:${Math.round(r.height * 4 / 3)}px` : null }, r.cells.map(cell))))));
+  }
+
+  const saver = (filename, base64) => async e => {
+    const button = e.currentTarget;
+    try {
+      await downloads.save({ filename, data: Uint8Array.from(atob(base64()), c => c.charCodeAt(0)) });
+      button.textContent = 'Saved';
+    } catch (error) {
+      button.textContent = error?.code === 'declined' ? 'Not saved. Press to try again' : 'Saving does not work here';
+    }
+  };
+
+  const copier = text => async e => {
+    const button = e.currentTarget;
+    try { await navigator.clipboard.writeText(text()); button.textContent = 'Copied'; } catch { button.textContent = 'Copying is blocked here'; }
+  };
+
+  /* An official blank, picked from the visitor's own computer and filled here. */
+  function pickBlank(blanks) {
+    const refuse = problem => { filled = { problem, copies: [], notes: [] }; draw(); $('blank-problem').focus(); };
+    return async e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      picked = null;
+      if (file.size > blanks.maxBytes) { refuse(blanks.tooBig); return; }
+      filled = null;
+      $('blank-status').textContent = 'Filling in the form. This takes a few seconds.';
       try {
-        const bytes = Uint8Array.from(atob(rules.Workbook(JSON.stringify(state), month)), c => c.charCodeAt(0));
-        await downloads.save({ filename: `monthly-attendance-${month}.xlsx`, data: bytes });
-        button.textContent = 'Saved';
+        const [bytes] = await Promise.all([new Uint8Array(await file.arrayBuffer()), new Promise(done => setTimeout(done, 60))]);
+        let text = '';
+        for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+        const answer = askState('FillBlank', ui.learner, btoa(text));
+        if (answer.problem) { refuse(answer.problem); return; }
+        picked = { name: file.name, data: btoa(text) };
+        filled = { ...answer, from: state, asked: ui.learner };
       } catch (error) {
-        button.textContent = error?.code === 'declined' ? 'Not saved. Press to try again' : 'Saving does not work here';
+        console.error(error);
+        refuse(blanks.unreadable);
+        return;
       }
+      if (current() !== 'forms') return;
+      draw();
+      $('filled').focus();
     };
-    return h('section', null, h('h3', null, sheet.title), h('p.hint', { style: 'margin:-6px 0 10px' }, 'Slide the sheet sideways to see all of it.'),
-      h('div.scroll.paper', { id: 'paper', tabindex: 0, role: 'region', 'aria-label': sheet.title }, h('table', { style: `width:${sheet.widths.reduce((sum, w) => sum + px(w), 0)}px` },
-        h('colgroup', null, sheet.widths.map(w => h('col', { style: `width:${px(w)}px` }))),
-        h('tbody', null, sheet.rows.map(r => h('tr', { style: r.height ? `height:${Math.round(r.height * 4 / 3)}px` : null }, r.cells.map(cell)))))),
+  }
+
+  function filledForm(blanks, sheet) {
+    if (filled.from !== state || (filled.learnerId && filled.asked !== ui.learner)) filled = { ...askState('FillBlank', ui.learner, picked.data), from: state, asked: ui.learner };
+    const form = blanks.forms.find(f => f.code === filled.code);
+    return h('div.gap', null,
+      h('h3', { id: 'filled', tabindex: -1 }, `${filled.code} is filled in`),
+      h('p.hint', null, `From your file ${picked.name}.`),
+      form.needsLearner && h('div', { style: 'max-width:320px;margin:10px 0' }, learnerPicker('blank-learner', sheet)),
+      filled.copies.map((copy, i) => [
+        h('p', { class: 'filled-count' }, filled.copies.length > 1 && `Copy ${i + 1} of ${filled.copies.length}. `, `${count(copy.boxes, 'box', 'boxes')} filled in. They are yellow below, but not in the file. Nothing else in the file was changed.`),
+        h('div.actions', { style: 'margin:12px 0' }, downloads
+          ? h('button.main', { id: 'save-form-' + i, type: 'button', onclick: saver(copy.fileName, () => copy.data) }, 'Save the filled form')
+          : h('p.hint', { style: 'margin:0' }, 'This view cannot save files. You can still see here what goes into the form.')),
+        copy.sheets.map((s, n) => paper(s, `filled-${i}-${n}`, `${filled.code}, what was filled in`, '.tall')),
+      ]),
+      h('p.hint', null, 'This drawing leaves out the lines and logos of the form. Slide it up or sideways to see the rest.'),
+      filled.notes.length > 0 && h('ul.plain', { id: 'filled-notes' }, filled.notes.map(n => h('li', null, n))));
+  }
+
+  function blankSection(sheet) {
+    const blanks = ask('OfficialBlanks');
+    const shown = filled?.code ? blanks.forms.filter(f => f.code === filled.code) : blanks.forms;
+    return h('section', { id: 'official' }, h('h3', null, 'Fill in an official blank'),
+      h('p', null, 'Pick a blank SF5 or SF10 for junior high school from your computer. You get the same file back with this made-up class in it.'),
+      h('div.address', null, h('span.label', null, 'Where DepEd keeps the blanks'),
+        h('div.actions', null, h('code', { id: 'address' }, blanks.address), h('button', { id: 'copy-address', type: 'button', onclick: copier(() => blanks.address) }, 'Copy the address')),
+        h('p.hint', null, 'Look there for ', blanks.forms.map((f, i) => [i > 0 && ' or ', `“${f.nameOnTheSite}”`]), '.')),
+      h('div.pick', null, h('label', { for: 'blank' }, 'Your blank form'),
+        h('input', { id: 'blank', type: 'file', accept: '.xlsx', 'aria-describedby': 'stays', onchange: pickBlank(blanks) }),
+        h('p.hint', { id: 'stays' }, 'The file stays in your browser. It is not sent anywhere.')),
+      h('p', { id: 'blank-status', role: 'status' }),
+      filled?.problem && h('div.note.bad', { id: 'blank-problem', tabindex: -1, role: 'alert' }, h('p', null, h('b', null, filled.problem.what)), h('p', null, filled.problem.toDo)),
+      filled?.code && filledForm(blanks, sheet),
+      h('div.gap.two.even', { id: 'stays-empty' }, shown.map(f => h('section', null, h('h4', null, h('b', null, `What stays empty in ${f.code}, and why`)),
+        h('ul.plain', null, f.staysEmpty.map(p => h('li', null, h('b', null, p.what + '. '), p.why)))))));
+  }
+
+  function drawnSheet(month, months) {
+    const sheet = askState('Sheet', month);
+    return h('section', null, h('h3', null, sheet.title),
+      h('div', { style: 'max-width:320px;margin-bottom:12px' }, h('label', { for: 'sheet-month' }, 'Month'),
+        select('sheet-month', months.map(m => [m, `${MONTHS[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`]), month, v => { ui.month = v; draw(); })),
+      h('p.hint', { style: 'margin:0 0 10px' }, 'Slide the sheet sideways to see all of it.'),
+      paper(sheet, 'paper', sheet.title),
       sheet.problems.map(p => h('p.error', null, p)),
-      h('div.actions', { style: 'margin-top:12px' }, downloads && h('button', { id: 'save-xlsx', type: 'button', onclick: save }, 'Save as an Excel file'),
+      h('div.actions', { style: 'margin-top:12px' }, downloads && h('button', { id: 'save-xlsx', type: 'button', onclick: saver(`monthly-attendance-${month}.xlsx`, () => rules.Workbook(JSON.stringify(state), month)) }, 'Save as an Excel file'),
         h('p.hint', { style: 'margin:0' }, sheet.source, sheet.comparedWithOfficialBlank ? '' : ' It was never compared with an official blank.')));
   }
 
@@ -534,7 +617,8 @@
       return found.length > 0 && [
         h('h4', null, h('span.tag.' + severity, null, `${name}: ${found.length}`), ` ${meaning}.`),
         found.map(f => h('article.finding.' + severity, { 'data-code': f.code },
-          h('p', null, h('b', null, f.problem)),
+          h('p', null, h('b', null, f.heading ?? f.problem)),
+          f.heading && h('p', null, f.problem),
           h('dl', null,
             h('dt', null, severity === 'Info' ? 'Why' : 'Evidence'), h('dd', null, f.evidence),
             h('dt', null, 'What to do'), h('dd', null, f.action),
@@ -601,7 +685,7 @@
     remember('Started over with the sample class. Press Undo to go back.');
     state = ask('SampleSchool');
     ui = { ...ui, learner: 'learner-6', day: null, draft: { ...BLANK }, pay: { ...NO_PAYMENT }, voiding: null, lrns: {}, planted: '', checked: false, bad: {}, done: {} };
-    errors = {};
+    errors = {}; picked = null; filled = null;
     draw();
   });
 

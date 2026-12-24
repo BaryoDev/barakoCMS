@@ -133,7 +133,8 @@ public sealed record StatementRow(
     string? FromSubsidy,
     string? VoidReason,
     bool IsVoided,
-    bool CanVoid);
+    bool CanVoid,
+    bool IsVoucher);
 
 public enum InstalmentStatus
 {
@@ -145,11 +146,17 @@ public enum InstalmentStatus
 
 public sealed record InstalmentRow(string Label, DateOnly Due, string Amount, string Left, InstalmentStatus Status);
 
+/// <remarks>
+/// <c>DueDateNotDecided</c>: what a withdrawn voucher put back on the family, with no due date yet.
+/// <c>LeftOnInstalments</c>: every instalment and the undecided amount together. It equals what the family owes.
+/// </remarks>
 public sealed record AccountView(
     string Name,
     PaymentPlan Plan,
     IReadOnlyList<StatementRow> Lines,
     IReadOnlyList<InstalmentRow> Instalments,
+    string? DueDateNotDecided,
+    string LeftOnInstalments,
     string FamilyOwes,
     string? FamilyCredit,
     string FamilyPaid,
@@ -199,12 +206,12 @@ public sealed record ScoreCheck(bool Ok, decimal? Value, string? Message);
 
 public sealed record NotDecided(string Label, string Reason);
 
-/// <summary>One finding with the learner's name in it, and the rule it rests on in words.</summary>
-public sealed record Finding(string Code, FindingSeverity Severity, string Problem, string Evidence, string Action, string? RestsOn);
+/// <summary>One finding with the learner's name in it, and the rule it rests on in words. <c>Heading</c> is the code in plain words.</summary>
+public sealed record Finding(string Code, string? Heading, FindingSeverity Severity, string Problem, string Evidence, string Action, string? RestsOn);
 
 public sealed record VoucherRow(string Id, string Name, string Certificate, string Amount, string Credited);
 
-public sealed record MistakeChoice(string Code, string Label);
+public sealed record MistakeChoice(string Code, string Label, bool IsRare);
 
 public sealed record VoucherReport(
     IReadOnlyList<MistakeChoice> Choices,
@@ -214,7 +221,25 @@ public sealed record VoucherReport(
     string CutOff,
     IReadOnlyList<Finding> Findings);
 
-public sealed record FormSlot(string Code, string Name, IReadOnlyList<string> Ready, IReadOnlyList<string> Missing);
+public sealed record FormSlot(string Code, string Name, IReadOnlyList<string> Ready, IReadOnlyList<string> Missing, string Layout);
+
+/// <summary>What the page says about the official blanks before a file is picked.</summary>
+public sealed record BlankChoices(string Address, int MaxBytes, FormProblem TooBig, FormProblem Unreadable, IReadOnlyList<BlankChoice> Forms);
+
+public sealed record BlankChoice(string Code, string NameOnTheSite, bool NeedsLearner, IReadOnlyList<EmptyPart> StaysEmpty);
+
+public sealed record EmptyPart(string What, string Why);
+
+public sealed record FormProblem(string What, string ToDo);
+
+/// <summary>Either a problem, or the filled copies. <c>LearnerId</c> is set for a form about one learner.</summary>
+public sealed record FilledForm(FormProblem? Problem, string? Code, string? LearnerId, IReadOnlyList<FilledCopy> Copies, IReadOnlyList<string> Notes)
+{
+    public static FilledForm Refused(FormProblem problem) => new(problem, null, null, [], []);
+}
+
+/// <summary><c>Data</c> is the .xlsx file in base64. <c>Sheets</c> is the same file drawn for the page.</summary>
+public sealed record FilledCopy(string FileName, string Data, int Boxes, IReadOnlyList<SheetView> Sheets);
 
 public sealed class CentavosConverter : JsonConverter<Centavos>
 {
@@ -253,6 +278,8 @@ public sealed class SchoolYearConverter : JsonConverter<SchoolYear>
 [JsonSerializable(typeof(NotDecided))]
 [JsonSerializable(typeof(VoucherReport))]
 [JsonSerializable(typeof(FormSlot[]))]
+[JsonSerializable(typeof(BlankChoices))]
+[JsonSerializable(typeof(FilledForm))]
 [JsonSerializable(typeof(MonthView))]
 [JsonSerializable(typeof(SheetView))]
 internal sealed partial class Wire : JsonSerializerContext;

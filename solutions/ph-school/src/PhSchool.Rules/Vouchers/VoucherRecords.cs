@@ -105,6 +105,10 @@ public sealed record LearnerCharges(
     Centavos FamilyPaid);
 
 /// <summary>A subsidy posted to a learner's account. A reversal is a second record with a negative amount.</summary>
+/// <remarks>
+/// Supply a voided credit together with its reversal. When both are left out, a void looks like a credit that is not
+/// posted yet, and on a draft bill that is only a note.
+/// </remarks>
 public sealed record SubsidyCredit(
     string Id,
     string LearnerId,

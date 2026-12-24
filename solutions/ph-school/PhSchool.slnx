@@ -11,6 +11,9 @@
     <Project Path="tests/PhSchool.Module.Tests/PhSchool.Module.Tests.csproj" />
     <Project Path="tests/PhSchool.Rules.Tests/PhSchool.Rules.Tests.csproj" />
   </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/PhSchool.GradeRunner/PhSchool.GradeRunner.csproj" />
+  </Folder>
   <Project Path="../../BarakoCMS.Abstractions/BarakoCMS.Abstractions.csproj" />
   <Project Path="../../BarakoCMS.Testing/BarakoCMS.Testing.csproj" />
   <Project Path="../../barakoCMS/barakoCMS.csproj" />

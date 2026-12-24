@@ -19,18 +19,21 @@ internal static class Pending
         int daysTaken = state.Days.Count(d => d.Marks.Count > 0);
         string[] days = [$"{daysTaken} days of attendance"];
         string grades = "Grades, until the grade rules are in";
+        const string waiting = "Waiting for the official blank";
+        const string fillable = "Official blank. Pick it above";
+        const string seen = "Official blank seen. Not set up yet";
         return
         [
-            new("SF1", "School register", classList, [.. lrnGap, "Address, parents and guardian"]),
-            new("SF2", "Daily attendance report", [.. classList, .. days], lrnGap),
-            new("SF3", "Books issued and returned", classList, [.. lrnGap, "List of books given out"]),
-            new("SF4", "Monthly learner movement and attendance", days, ["The other sections of the school"]),
-            new("SF5", "Report on promotion", classList, [.. lrnGap, grades]),
-            new("SF6", "Summary of the report on promotion", [], [grades, "The other sections of the school"]),
-            new("SF7", "School personnel list", [], ["Teachers and their loads"]),
-            new("SF8", "Health and nutrition report", classList, [.. lrnGap, "Height and weight"]),
-            new("SF9", "Report card", [.. classList, .. days], [.. lrnGap, grades]),
-            new("SF10", "Permanent academic record", classList, [.. lrnGap, grades, "Records from earlier schools"]),
+            new("SF1", "School register", classList, [.. lrnGap, "Address, parents and guardian"], waiting),
+            new("SF2", "Daily attendance report", [.. classList, .. days], lrnGap, waiting),
+            new("SF3", "Books issued and returned", classList, [.. lrnGap, "List of books given out"], waiting),
+            new("SF4", "Monthly learner movement and attendance", days, ["The other sections of the school"], waiting),
+            new("SF5", "Report on promotion", classList, [.. lrnGap, grades], fillable),
+            new("SF6", "Summary of the report on promotion", [], [grades, "The other sections of the school"], seen),
+            new("SF7", "School personnel list", [], ["Teachers and their loads"], waiting),
+            new("SF8", "Health and nutrition report", classList, [.. lrnGap, "Height and weight"], seen),
+            new("SF9", "Report card", [.. classList, .. days], [.. lrnGap, grades], waiting),
+            new("SF10", "Permanent academic record", classList, [.. lrnGap, grades, "Records from earlier schools"], fillable),
         ];
     }
 }

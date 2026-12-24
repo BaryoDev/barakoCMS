@@ -9,7 +9,12 @@
     {
       "title": "Send DepEd Orders 9, 11 and 15 of 2026",
       "why": "They hold the rules for the three terms, vouchers and grades. The DepEd site blocks automated visitors, so the files cannot be fetched from here.",
-      "send": "Open deped.gov.ph in your own browser, download the three PDF files with their annexes, and send them."
+      "send": "Open deped.gov.ph in your own browser, download the three PDF files with their annexes, and send them. If you can send only one, send Order 15. It is the most useful file."
+    },
+    {
+      "title": "Send DepEd Order 17 of 2026, Annex E, units table",
+      "why": "The senior high general average needs it.",
+      "send": "The PDF file of the order with Annex E. Only the page with the units table is also fine."
     },
     {
       "title": "Send the latest ESC and voucher billing guidelines",
@@ -42,15 +47,18 @@
     "Charge the fees, take off a sibling discount, and split the rest into instalments that add up to the centavo",
     "Post a payment, or void one with a reason. Extra money is kept as credit",
     "Keep what the family owes apart from what the voucher program owes",
+    "Take a voucher back. The family owes that amount again, and it is shown apart as “due date not decided” until the school sets a date",
     "Warn before a payment is posted with a reference number that was used before",
     "Take attendance and see the month sheet",
     "See a month of attendance as a drawn sheet, and save it as an Excel file where this page allows it",
+    "Fill in the official SF5 and the SF10 for junior high school. You pick the blank from your own computer, and only the boxes for this class are written",
     "Type raw scores. A score above the highest possible is refused",
-    "Run the voucher check. The clean school shows no mistakes, and each of six planted mistakes is found once, with the evidence, what to do and the rule it rests on"
+    "Run the voucher check. The clean school shows no mistakes, and each of fifteen planted cases is found, with the evidence, what to do and the rule it rests on"
   ],
   "open": [
     "Term grades and the report card. The rules go in last, so the tests stay fair",
-    "School forms SF1 to SF10. The sheet drawn today uses a made-up layout, and the list says what each real form still needs",
+    "Grades in SF5 and SF10. Those boxes stay empty. Both blanks are from before the three terms, and no official blank for three terms has been seen",
+    "The other school forms: SF1, SF2, SF3, SF4, SF6, SF7, SF8 and SF9. The attendance sheet drawn today uses a made-up layout",
     "Voucher rules that nobody here has read: the amounts, the billing cut-off date, repeaters and transferees. The check only warns about these, or says it cannot check them yet",
     "Saving. This page forgets everything when you close it. The real system will not",
     "Sign-in, and who may see what"
