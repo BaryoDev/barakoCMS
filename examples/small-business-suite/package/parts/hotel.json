@@ -1,0 +1,911 @@
+{
+ "contentTypes": {
+  "roomType": {
+   "displayName": "Room type",
+   "fields": [
+    {"name":"Name","displayName":"Name","type":"string","isRequired":true},
+    {
+     "name": "Use",
+     "displayName": "Use",
+     "type": "choice",
+     "options": [
+      {"value":"Guest","label":"Guest"},
+      {"value":"Function","label":"Function"}
+     ],
+     "isRequired": true
+    },
+    {
+     "name": "Capacity",
+     "displayName": "Capacity",
+     "type": "int",
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {"name":"Sort","displayName":"Sort","type":"int"},
+    {"name":"Description","displayName":"Description","type":"text"}
+   ],
+   "uniqueness": [
+    {"name":"OneName","fields":["Name"]}
+   ]
+  },
+  "room": {
+   "displayName": "Room",
+   "fields": [
+    {"name":"Code","displayName":"Code","type":"string","isRequired":true},
+    {"name":"RoomType","displayName":"Room type","type":"reference","referenceType":"roomType","isRequired":true},
+    {"name":"Floor","displayName":"Floor","type":"string"},
+    {"name":"Sort","displayName":"Sort","type":"int"},
+    {"name":"Inactive","displayName":"Inactive","type":"bool"},
+    {"name":"Notes","displayName":"Notes","type":"text"}
+   ],
+   "uniqueness": [
+    {"name":"OneCode","fields":["Code"]}
+   ]
+  },
+  "roomRate": {
+   "displayName": "Room price",
+   "fields": [
+    {"name":"RoomType","displayName":"Room type","type":"reference","referenceType":"roomType","isRequired":true},
+    {"name":"Name","displayName":"Name","type":"string","isRequired":true},
+    {
+     "name": "RoomOnly",
+     "displayName": "Room only",
+     "type": "money",
+     "currency": "PHP",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {
+     "name": "WithBreakfast",
+     "displayName": "With breakfast",
+     "type": "money",
+     "currency": "PHP",
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {
+     "name": "ExtraBed",
+     "displayName": "Extra bed",
+     "type": "money",
+     "currency": "PHP",
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {
+     "name": "ExtraBreakfast",
+     "displayName": "Extra breakfast",
+     "type": "money",
+     "currency": "PHP",
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {"name":"DefaultFor","displayName":"Default for room type","type":"string"},
+    {"name":"Inactive","displayName":"Inactive","type":"bool"}
+   ],
+   "uniqueness": [
+    {"name":"OneDefaultPerRoomType","fields":["DefaultFor"]},
+    {"name":"OneNamePerRoomType","fields":["RoomType","Name"]}
+   ]
+  },
+  "agent": {
+   "displayName": "Agent",
+   "fields": [
+    {"name":"Name","displayName":"Name","type":"string","isRequired":true},
+    {
+     "name": "Percent",
+     "displayName": "Percent",
+     "type": "decimal",
+     "validationRules": {
+      "min": 0,
+      "max": 100
+     }
+    },
+    {
+     "name": "Amount",
+     "displayName": "Amount",
+     "type": "money",
+     "currency": "PHP",
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {"name":"Phone","displayName":"Phone","type":"string"}
+   ],
+   "uniqueness": [
+    {"name":"OneName","fields":["Name"]}
+   ]
+  },
+  "hotelPackage": {
+   "displayName": "Package",
+   "fields": [
+    {"name":"Name","displayName":"Name","type":"string","isRequired":true},
+    {
+     "name": "Price",
+     "displayName": "Price",
+     "type": "money",
+     "currency": "PHP",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {
+     "name": "GuestsIncluded",
+     "displayName": "Guests included",
+     "type": "int",
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {
+     "name": "ExtraGuestPrice",
+     "displayName": "Extra guest price",
+     "type": "money",
+     "currency": "PHP",
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {"name":"Inclusions","displayName":"Inclusions","type":"text"},
+    {"name":"Inactive","displayName":"Inactive","type":"bool"}
+   ],
+   "uniqueness": [
+    {"name":"OneName","fields":["Name"]}
+   ]
+  },
+  "booking": {
+   "displayName": "Booking",
+   "fields": [
+    {"name":"Number","displayName":"Number","type":"string"},
+    {"name":"Customer","displayName":"Customer","type":"reference","referenceType":"customer","isRequired":true},
+    {"name":"GuestName","displayName":"Guest name","type":"string","isRequired":true},
+    {"name":"Phone","displayName":"Phone","type":"string"},
+    {"name":"Arrival","displayName":"Arrival","type":"string","isRequired":true},
+    {"name":"Departure","displayName":"Departure","type":"string","isRequired":true},
+    {
+     "name": "Adults",
+     "displayName": "Adults",
+     "type": "int",
+     "isRequired": true,
+     "validationRules": {
+      "min": 1
+     }
+    },
+    {
+     "name": "Children",
+     "displayName": "Children",
+     "type": "int",
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {
+     "name": "Source",
+     "displayName": "Source",
+     "type": "choice",
+     "options": [
+      {"value":"WalkIn","label":"Walk in"},
+      {"value":"Phone","label":"Phone"},
+      {"value":"Online","label":"Online"},
+      {"value":"Agent","label":"Agent"},
+      {"value":"Other","label":"Other"}
+     ]
+    },
+    {"name":"Agent","displayName":"Agent","type":"reference","referenceType":"agent"},
+    {"name":"AgentPercent","displayName":"Agent percent","type":"decimal"},
+    {"name":"AgentAmount","displayName":"Agent amount","type":"money","currency":"PHP"},
+    {"name":"EventName","displayName":"Event name","type":"string"},
+    {"name":"Notes","displayName":"Notes","type":"text"},
+    {"name":"ActualIn","displayName":"Checked in at","type":"datetime"},
+    {"name":"ActualOut","displayName":"Checked out at","type":"datetime"},
+    {"name":"IdShown","displayName":"Id shown","type":"string"},
+    {"name":"EndReason","displayName":"End reason","type":"text"},
+    {"name":"BalanceNote","displayName":"Balance note","type":"text"}
+   ],
+   "lifecycle": {
+    "states": [
+     "Reserved",
+     "InHouse",
+     "CheckedOut",
+     "Cancelled",
+     "NoShow"
+    ],
+    "initialState": "Reserved",
+    "transitions": [
+     {"name":"CheckIn","from":"Reserved","to":"InHouse","requiredFields":["ActualIn"],"optionalFields":["IdShown"]},
+     {"name":"CheckOut","from":"InHouse","to":"CheckedOut","requiredFields":["ActualOut"],"optionalFields":["BalanceNote"]},
+     {"name":"Cancel","from":"Reserved","to":"Cancelled","requiredFields":["EndReason"]},
+     {"name":"MarkNoShow","from":"Reserved","to":"NoShow","requiredFields":["EndReason"]},
+     {"name":"Reopen","from":"CheckedOut","to":"InHouse","requiredFields":["BalanceNote"]}
+    ]
+   },
+   "rules": [
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "Arrival",
+       "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+       "message": "Arrival must be a date written year-month-day."
+      },
+      {
+       "kind": "pattern",
+       "field": "Departure",
+       "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+       "message": "Departure must be a date written year-month-day."
+      },
+      {
+       "kind": "field",
+       "field": "Departure",
+       "op": "gt",
+       "value": "{{Arrival}}",
+       "message": "Departure must be after arrival."
+      }
+     ],
+     "message": "Check the dates."
+    }
+   ]
+  },
+  "roomNight": {
+   "displayName": "Room night",
+   "fields": [
+    {"name":"Room","displayName":"Room","type":"reference","referenceType":"room","isRequired":true},
+    {"name":"Night","displayName":"Night","type":"string","isRequired":true},
+    {"name":"Booking","displayName":"Booking","type":"reference","referenceType":"booking"},
+    {
+     "name": "Hold",
+     "displayName": "Hold",
+     "type": "choice",
+     "options": [
+      {"value":"Guest","label":"Guest"},
+      {"value":"Maintenance","label":"Maintenance"}
+     ],
+     "isRequired": true
+    },
+    {"name":"Rate","displayName":"Rate","type":"reference","referenceType":"roomRate"},
+    {"name":"RateName","displayName":"Rate name","type":"string"},
+    {"name":"Breakfast","displayName":"Breakfast","type":"bool"},
+    {"name":"Note","displayName":"Note","type":"text"}
+   ],
+   "lifecycle": {
+    "states": [
+     "Held",
+     "Released"
+    ],
+    "initialState": "Held",
+    "transitions": [
+     {"name":"Release","from":"Held","to":"Released"}
+    ]
+   },
+   "uniqueness": [
+    {"name":"OneGuestPerRoomNight","fields":["Room","Night"],"whenState":"Held"}
+   ],
+   "rules": [
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "Night",
+       "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+       "message": "Night must be a date written year-month-day."
+      }
+     ],
+     "message": "Check the date."
+    }
+   ]
+  },
+  "folioLine": {
+   "displayName": "Charge on a bill",
+   "use": [
+    "priceLine"
+   ],
+   "fields": [
+    {"name":"Booking","displayName":"Booking","type":"reference","referenceType":"booking","isRequired":true},
+    {
+     "name": "Kind",
+     "displayName": "Kind",
+     "type": "choice",
+     "options": [
+      {"value":"Room","label":"Room"},
+      {"value":"ExtraBed","label":"Extra bed"},
+      {"value":"ExtraBreakfast","label":"Extra breakfast"},
+      {"value":"LateCheckOut","label":"Late check out"},
+      {"value":"Item","label":"Item"},
+      {"value":"Function","label":"Function"},
+      {"value":"Package","label":"Package"},
+      {"value":"Restaurant","label":"Restaurant"},
+      {"value":"Other","label":"Other"},
+      {"value":"Deduction","label":"Deduction"}
+     ],
+     "isRequired": true
+    },
+    {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true},
+    {"name":"Description","displayName":"Description","type":"string","isRequired":true},
+    {"name":"Room","displayName":"Room","type":"reference","referenceType":"room"},
+    {"name":"RoomNight","displayName":"Room night","type":"reference","referenceType":"roomNight"},
+    {"name":"Item","displayName":"Item","type":"reference","referenceType":"item"},
+    {"name":"Package","displayName":"Package","type":"reference","referenceType":"hotelPackage"},
+    {"name":"Night","displayName":"Night","type":"string"},
+    {"name":"Shift","displayName":"Shift","type":"reference","referenceType":"shift"},
+    {"name":"DiscountIds","displayName":"Discount ID numbers","type":"text"},
+    {"name":"DiscountNames","displayName":"Names on the IDs","type":"text"},
+    {"name":"ApprovedBy","displayName":"Approved by","type":"reference","referenceType":"staff"},
+    {"name":"VoidReason","displayName":"Void reason","type":"text"}
+   ],
+   "lifecycle": {
+    "states": [
+     "Posted",
+     "Voided"
+    ],
+    "initialState": "Posted",
+    "transitions": [
+     {"name":"Void","from":"Posted","to":"Voided","requiredFields":["VoidReason"]}
+    ]
+   },
+   "rules": [
+    {
+     "name": "entitled-within-people",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "field",
+       "field": "Entitled",
+       "op": "lte",
+       "value": "{{People}}"
+      }
+     ],
+     "message": "More people are entitled to the discount than are sharing.",
+     "if": [
+      {"kind":"field","field":"Entitled","op":"notEmpty","value":""}
+     ]
+    },
+    {
+     "name": "one-kind-of-discount",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "field",
+       "field": "PercentOff",
+       "op": "lte",
+       "value": "0",
+       "if": [
+        {"kind":"field","field":"PercentOff","op":"notEmpty","value":""}
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "AmountOff",
+       "op": "lte",
+       "value": "0",
+       "if": [
+        {"kind":"field","field":"AmountOff","op":"notEmpty","value":""}
+       ]
+      }
+     ],
+     "message": "A senior or PWD discount cannot be combined with another discount on the same line. Use the one that is better for the guest.",
+     "if": [
+      {"kind":"field","field":"DiscountKind","op":"in","value":"Senior,PWD,Athlete,SoloParent"}
+     ]
+    },
+    {
+     "name": "discount-id",
+     "when": "Save",
+     "all": [
+      {"kind":"field","field":"DiscountIds","op":"notEmpty","value":""}
+     ],
+     "message": "Write the ID number of each person who gets this discount.",
+     "if": [
+      {"kind":"field","field":"DiscountKind","op":"in","value":"Senior,PWD,Athlete,SoloParent"}
+     ]
+    },
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "BusinessDate",
+       "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+       "message": "Business date must be a date written year-month-day."
+      }
+     ],
+     "message": "Check the date."
+    },
+    {
+     "name": "deduction-sign",
+     "when": "Save",
+     "all": [
+      {"kind":"field","field":"UnitPrice","op":"lte","value":"0"}
+     ],
+     "message": "A deduction is written with a minus.",
+     "if": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Deduction"}
+     ]
+    },
+    {
+     "name": "charge-sign",
+     "when": "Save",
+     "all": [
+      {"kind":"field","field":"UnitPrice","op":"gte","value":"0"}
+     ],
+     "message": "Use a deduction for an amount below zero.",
+     "if": [
+      {"kind":"field","field":"Kind","op":"ne","value":"Deduction"}
+     ]
+    }
+   ]
+  },
+  "roomState": {
+   "displayName": "Room condition",
+   "fields": [
+    {"name":"Room","displayName":"Room","type":"reference","referenceType":"room","isRequired":true},
+    {
+     "name": "State",
+     "displayName": "State",
+     "type": "choice",
+     "options": [
+      {"value":"Clean","label":"Clean"},
+      {"value":"Dirty","label":"Dirty"},
+      {"value":"Cleaning","label":"Cleaning"},
+      {"value":"Inspected","label":"Inspected"},
+      {"value":"OutOfOrder","label":"Out of order"}
+     ],
+     "isRequired": true
+    },
+    {"name":"At","displayName":"At","type":"datetime","isRequired":true},
+    {"name":"Staff","displayName":"Staff","type":"reference","referenceType":"staff"},
+    {"name":"Note","displayName":"Note","type":"text"}
+   ]
+  }
+ },
+ "numbering": {
+  "booking": {
+   "field": "Number",
+   "prefix": "BK-",
+   "padding": 5,
+   "reset": "yearly",
+   "timeZoneId": "Asia/Manila",
+   "strategy": "gapless"
+  }
+ },
+ "permissionRules": {
+  "Owner/roomType": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Supervisor/roomType": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Front desk/roomType": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/roomType": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Housekeeping/roomType": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/roomType": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/room": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Supervisor/room": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Front desk/room": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/room": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Housekeeping/room": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/room": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/roomRate": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Supervisor/roomRate": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Front desk/roomRate": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/roomRate": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/agent": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Supervisor/agent": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Front desk/agent": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/agent": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/hotelPackage": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Supervisor/hotelPackage": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Front desk/hotelPackage": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/hotelPackage": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/booking": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   },
+   "transitions": {
+    "CheckIn": {
+     "enabled": true
+    },
+    "CheckOut": {
+     "enabled": true
+    },
+    "Cancel": {
+     "enabled": true
+    },
+    "MarkNoShow": {
+     "enabled": true
+    },
+    "Reopen": {
+     "enabled": true
+    }
+   }
+  },
+  "Supervisor/booking": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   },
+   "transitions": {
+    "CheckIn": {
+     "enabled": true
+    },
+    "CheckOut": {
+     "enabled": true
+    },
+    "Cancel": {
+     "enabled": true
+    },
+    "MarkNoShow": {
+     "enabled": true
+    },
+    "Reopen": {
+     "enabled": true
+    }
+   }
+  },
+  "Front desk/booking": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   },
+   "transitions": {
+    "CheckIn": {
+     "enabled": true
+    },
+    "CheckOut": {
+     "enabled": true
+    },
+    "Cancel": {
+     "enabled": true
+    },
+    "MarkNoShow": {
+     "enabled": true
+    }
+   }
+  },
+  "Cashier/booking": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Housekeeping/booking": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/booking": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/roomNight": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Release": {
+     "enabled": true
+    }
+   }
+  },
+  "Supervisor/roomNight": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Release": {
+     "enabled": true
+    }
+   }
+  },
+  "Front desk/roomNight": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Release": {
+     "enabled": true
+    }
+   }
+  },
+  "Cashier/roomNight": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Housekeeping/roomNight": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/roomNight": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/folioLine": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Void": {
+     "enabled": true
+    }
+   }
+  },
+  "Supervisor/folioLine": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Void": {
+     "enabled": true
+    }
+   }
+  },
+  "Front desk/folioLine": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Void": {
+     "enabled": true
+    }
+   }
+  },
+  "Cashier/folioLine": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/folioLine": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/roomState": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Supervisor/roomState": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Front desk/roomState": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Housekeeping/roomState": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/roomState": {
+   "read": {
+    "enabled": true
+   }
+  }
+ },
+ "selfTransitions": {
+  "booking": [
+   "CheckIn",
+   "CheckOut",
+   "Cancel",
+   "MarkNoShow",
+   "Reopen"
+  ],
+  "roomNight": [
+   "Release"
+  ],
+  "folioLine": [
+   "Void"
+  ]
+ }
+}

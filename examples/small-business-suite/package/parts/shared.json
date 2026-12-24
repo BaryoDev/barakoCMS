@@ -1,0 +1,1173 @@
+{
+ "fieldGroups": {
+  "priceLine": [
+   {"name":"Qty","displayName":"Qty","type":"decimal","isRequired":true},
+   {"name":"UnitPrice","displayName":"Unit price","type":"money","currency":"PHP","isRequired":true,"scale":4},
+   {"name":"PriceIncludesVat","displayName":"Price includes VAT","type":"bool","isRequired":true},
+   {
+    "name": "VatRate",
+    "displayName": "VAT rate",
+    "type": "decimal",
+    "isRequired": true,
+    "validationRules": {
+     "min": 0,
+     "max": 1
+    }
+   },
+   {
+    "name": "ServiceRate",
+    "displayName": "Service charge rate",
+    "type": "decimal",
+    "validationRules": {
+     "min": 0,
+     "max": 1
+    }
+   },
+   {
+    "name": "DiscountKind",
+    "displayName": "Discount kind",
+    "type": "choice",
+    "options": [
+     {"value":"None","label":"None"},
+     {"value":"Senior","label":"Senior"},
+     {"value":"PWD","label":"PWD"},
+     {"value":"Athlete","label":"Athlete"},
+     {"value":"SoloParent","label":"Solo parent"},
+     {"value":"Promo","label":"Promo"},
+     {"value":"Manual","label":"Manual"}
+    ]
+   },
+   {
+    "name": "DiscountRate",
+    "displayName": "Statutory discount rate",
+    "type": "decimal",
+    "validationRules": {
+     "min": 0,
+     "max": 1
+    }
+   },
+   {"name":"RemovesVat","displayName":"Statutory discount removes VAT","type":"bool"},
+   {
+    "name": "People",
+    "displayName": "People sharing",
+    "type": "int",
+    "validationRules": {
+     "min": 1
+    }
+   },
+   {
+    "name": "Entitled",
+    "displayName": "People entitled to the discount",
+    "type": "int",
+    "validationRules": {
+     "min": 0
+    }
+   },
+   {
+    "name": "PercentOff",
+    "displayName": "Other discount, percent",
+    "type": "decimal",
+    "validationRules": {
+     "min": 0,
+     "max": 100
+    }
+   },
+   {
+    "name": "AmountOff",
+    "displayName": "Other discount, amount",
+    "type": "money",
+    "currency": "PHP",
+    "validationRules": {
+     "min": 0
+    }
+   },
+   {
+    "name": "Gross",
+    "displayName": "Gross",
+    "type": "money",
+    "currency": "PHP",
+    "computed": {
+     "expression": "round(Qty * UnitPrice, 2)"
+    }
+   },
+   {
+    "name": "EntitledGross",
+    "displayName": "Entitled gross",
+    "type": "money",
+    "currency": "PHP",
+    "computed": {
+     "expression": "iif(coalesce(Entitled, 0) > 0 and coalesce(DiscountRate, 0) > 0, round(Gross * min(Entitled, coalesce(People, 1)) / coalesce(People, 1), 2), 0)"
+    }
+   },
+   {
+    "name": "EntitledDue",
+    "displayName": "Entitled due",
+    "type": "money",
+    "currency": "PHP",
+    "computed": {
+     "expression": "iif(EntitledGross = 0, 0, iif(coalesce(RemovesVat, false) and PriceIncludesVat, round(EntitledGross / (1 + VatRate) * (1 - DiscountRate), 2), round(EntitledGross * (1 - coalesce(DiscountRate, 0)), 2)))"
+    }
+   },
+   {
+    "name": "LessVat",
+    "displayName": "Less vat",
+    "type": "money",
+    "currency": "PHP",
+    "computed": {
+     "expression": "iif(coalesce(RemovesVat, false) and PriceIncludesVat, EntitledGross - round(EntitledGross / (1 + VatRate), 2), 0)"
+    }
+   },
+   {
+    "name": "StatutoryDiscount",
+    "displayName": "Statutory discount",
+    "type": "money",
+    "currency": "PHP",
+    "computed": {
+     "expression": "EntitledGross - LessVat - EntitledDue"
+    }
+   },
+   {
+    "name": "RestDue",
+    "displayName": "Rest due",
+    "type": "money",
+    "currency": "PHP",
+    "computed": {
+     "expression": "iif(Gross - EntitledGross <= 0, Gross - EntitledGross, max(0, round((Gross - EntitledGross) * (1 - coalesce(PercentOff, 0) / 100) - coalesce(AmountOff, 0), 2)))"
+    }
+   },
+   {
+    "name": "OtherDiscount",
+    "displayName": "Other discount",
+    "type": "money",
+    "currency": "PHP",
+    "computed": {
+     "expression": "Gross - EntitledGross - RestDue"
+    }
+   },
+   {
+    "name": "ExemptSales",
+    "displayName": "Exempt sales",
+    "type": "money",
+    "currency": "PHP",
+    "computed": {
+     "expression": "iif(coalesce(RemovesVat, false), EntitledDue, 0)"
+    }
+   },
+   {
+    "name": "TaxBase",
+    "displayName": "Tax base",
+    "type": "money",
+    "currency": "PHP",
+    "computed": {
+     "expression": "RestDue + EntitledDue - ExemptSales"
+    }
+   },
+   {
+    "name": "VatAmount",
+    "displayName": "Vat amount",
+    "type": "money",
+    "currency": "PHP",
+    "computed": {
+     "expression": "iif(PriceIncludesVat, round(TaxBase - TaxBase / (1 + VatRate), 2), round(TaxBase * VatRate, 2))"
+    }
+   },
+   {
+    "name": "VatableSales",
+    "displayName": "Vatable sales",
+    "type": "money",
+    "currency": "PHP",
+    "computed": {
+     "expression": "iif(PriceIncludesVat, TaxBase - VatAmount, TaxBase)"
+    }
+   },
+   {
+    "name": "ServiceCharge",
+    "displayName": "Service charge",
+    "type": "money",
+    "currency": "PHP",
+    "computed": {
+     "expression": "round((VatableSales + ExemptSales) * coalesce(ServiceRate, 0), 2)"
+    }
+   },
+   {
+    "name": "LineTotal",
+    "displayName": "Line total",
+    "type": "money",
+    "currency": "PHP",
+    "computed": {
+     "expression": "VatableSales + VatAmount + ExemptSales + ServiceCharge"
+    }
+   }
+  ]
+ },
+ "contentTypes": {
+  "business": {
+   "displayName": "Business",
+   "fields": [
+    {"name":"Name","displayName":"Name","type":"string","isRequired":true},
+    {"name":"Address","displayName":"Address","type":"text"},
+    {"name":"Phone","displayName":"Phone","type":"string"},
+    {"name":"TaxId","displayName":"TIN","type":"string"},
+    {
+     "name": "Kind",
+     "displayName": "Kind",
+     "type": "choice",
+     "options": [
+      {"value":"Hotel","label":"Hotel"},
+      {"value":"Shop","label":"Shop"},
+      {"value":"Construction","label":"Construction"},
+      {"value":"Office","label":"Office"}
+     ],
+     "isRequired": true
+    },
+    {"name":"PrintFooter","displayName":"Print footer","type":"text"},
+    {"name":"HouseRules","displayName":"House rules","type":"text"},
+    {"name":"CheckInTime","displayName":"Check in time","type":"string"},
+    {"name":"CheckOutTime","displayName":"Check out time","type":"string"},
+    {"name":"LateUntil","displayName":"Late check-out until","type":"string"},
+    {"name":"LateRate","displayName":"Late check-out, share of the room rate","type":"decimal"}
+   ],
+   "isSingleton": true
+  },
+  "taxSetting": {
+   "displayName": "Tax and discount rates",
+   "fields": [
+    {"name":"EffectiveFrom","displayName":"Effective from","type":"string","isRequired":true},
+    {"name":"VatRegistered","displayName":"VAT registered","type":"bool","isRequired":true},
+    {"name":"VatRate","displayName":"VAT rate","type":"decimal","isRequired":true},
+    {"name":"PricesIncludeVat","displayName":"Prices include VAT","type":"bool","isRequired":true},
+    {"name":"SeniorRate","displayName":"Senior rate","type":"decimal","isRequired":true},
+    {"name":"PwdRate","displayName":"PWD rate","type":"decimal","isRequired":true},
+    {"name":"ServiceRate","displayName":"Service charge rate","type":"decimal","isRequired":true},
+    {
+     "name": "RoomShare",
+     "displayName": "Room share",
+     "type": "choice",
+     "options": [
+      {"value":"OwnShare","label":"Only the share of the people entitled"},
+      {"value":"WholeRoom","label":"The whole room"}
+     ],
+     "isRequired": true
+    },
+    {"name":"ConfirmedBy","displayName":"Confirmed by (accountant)","type":"string"}
+   ],
+   "rules": [
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "EffectiveFrom",
+       "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+       "message": "Effective from must be a date written year-month-day."
+      }
+     ],
+     "message": "Check the date."
+    }
+   ],
+   "uniqueness": [
+    {"name":"OneRatePerDay","fields":["EffectiveFrom"]}
+   ]
+  },
+  "staff": {
+   "displayName": "Staff",
+   "fields": [
+    {"name":"Name","displayName":"Name","type":"string","isRequired":true},
+    {"name":"Position","displayName":"Position","type":"string"},
+    {"name":"UserId","displayName":"User id","type":"string"}
+   ]
+  },
+  "customer": {
+   "displayName": "Guest or customer",
+   "fields": [
+    {"name":"LastName","displayName":"Last name","type":"string","isRequired":true},
+    {"name":"FirstName","displayName":"First name","type":"string"},
+    {"name":"Company","displayName":"Company","type":"string"},
+    {"name":"Phone","displayName":"Phone","type":"string"},
+    {"name":"Email","displayName":"Email","type":"string"},
+    {"name":"Address","displayName":"Address","type":"text"},
+    {"name":"Nationality","displayName":"Nationality","type":"string"},
+    {"name":"BirthDate","displayName":"Birth date","type":"string"},
+    {"name":"IdKind","displayName":"ID shown","type":"string"},
+    {"name":"IdNumber","displayName":"ID number","type":"string"},
+    {
+     "name": "CreditLimit",
+     "displayName": "Credit limit",
+     "type": "money",
+     "currency": "PHP",
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {"name":"Notes","displayName":"Notes","type":"text"},
+    {"name":"MergedInto","displayName":"Merged into","type":"reference","referenceType":"customer"}
+   ],
+   "lifecycle": {
+    "states": [
+     "Active",
+     "Merged"
+    ],
+    "initialState": "Active",
+    "transitions": [
+     {"name":"Merge","from":"Active","to":"Merged","requiredFields":["MergedInto"]}
+    ]
+   }
+  },
+  "itemCategory": {
+   "displayName": "Item category",
+   "fields": [
+    {"name":"Name","displayName":"Name","type":"string","isRequired":true},
+    {"name":"Sort","displayName":"Sort","type":"int"}
+   ],
+   "uniqueness": [
+    {"name":"OneName","fields":["Name"]}
+   ]
+  },
+  "item": {
+   "displayName": "Item or service",
+   "fields": [
+    {"name":"Code","displayName":"Code","type":"string","isRequired":true},
+    {"name":"Barcode","displayName":"Barcode","type":"string"},
+    {"name":"Name","displayName":"Name","type":"string","isRequired":true},
+    {"name":"Category","displayName":"Category","type":"reference","referenceType":"itemCategory"},
+    {
+     "name": "Kind",
+     "displayName": "Kind",
+     "type": "choice",
+     "options": [
+      {"value":"Goods","label":"Goods"},
+      {"value":"Service","label":"Service"},
+      {"value":"Material","label":"Material"}
+     ],
+     "isRequired": true
+    },
+    {"name":"Unit","displayName":"Unit","type":"string","isRequired":true},
+    {
+     "name": "Price",
+     "displayName": "Price",
+     "type": "money",
+     "currency": "PHP",
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {
+     "name": "Cost",
+     "displayName": "Cost",
+     "type": "money",
+     "currency": "PHP",
+     "scale": 4,
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {"name":"TrackStock","displayName":"Track stock","type":"bool"},
+    {"name":"ReorderLevel","displayName":"Reorder level","type":"decimal"},
+    {"name":"DiscountEligible","displayName":"Senior and PWD discount applies","type":"bool"},
+    {"name":"Inactive","displayName":"Inactive","type":"bool"}
+   ],
+   "uniqueness": [
+    {"name":"OneCode","fields":["Code"]},
+    {"name":"OneBarcode","fields":["Barcode"]}
+   ]
+  },
+  "payMethod": {
+   "displayName": "Way to pay",
+   "fields": [
+    {"name":"Name","displayName":"Name","type":"string","isRequired":true},
+    {
+     "name": "Kind",
+     "displayName": "Kind",
+     "type": "choice",
+     "options": [
+      {"value":"Cash","label":"Cash"},
+      {"value":"Card","label":"Card"},
+      {"value":"Cheque","label":"Cheque"},
+      {"value":"EWallet","label":"EWallet"},
+      {"value":"BankTransfer","label":"Bank transfer"},
+      {"value":"OnCredit","label":"On credit"},
+      {"value":"FromDeposit","label":"From deposit"}
+     ],
+     "isRequired": true
+    },
+    {"name":"Sort","displayName":"Sort","type":"int"},
+    {"name":"NeedsReference","displayName":"Needs reference","type":"bool"}
+   ],
+   "uniqueness": [
+    {"name":"OneName","fields":["Name"]}
+   ]
+  },
+  "shift": {
+   "displayName": "Shift",
+   "fields": [
+    {"name":"Number","displayName":"Number","type":"string"},
+    {"name":"Cashier","displayName":"Cashier","type":"reference","referenceType":"staff","isRequired":true},
+    {"name":"Drawer","displayName":"Drawer","type":"string","isRequired":true},
+    {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true},
+    {"name":"OpenedAt","displayName":"Opened at","type":"datetime","isRequired":true},
+    {"name":"OpeningCount","displayName":"Opening count","type":"json"},
+    {
+     "name": "OpeningCash",
+     "displayName": "Opening cash",
+     "type": "money",
+     "currency": "PHP",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {"name":"ClosedAt","displayName":"Closed at","type":"datetime"},
+    {"name":"ClosingCount","displayName":"Closing count","type":"json"},
+    {"name":"CountedCash","displayName":"Counted cash","type":"money","currency":"PHP"},
+    {"name":"CountedCard","displayName":"Counted card","type":"money","currency":"PHP"},
+    {"name":"CountedCheque","displayName":"Counted cheque","type":"money","currency":"PHP"},
+    {"name":"CountedOther","displayName":"Counted other","type":"money","currency":"PHP"},
+    {"name":"ExpectedCash","displayName":"Expected cash","type":"money","currency":"PHP"},
+    {"name":"ExpectedOther","displayName":"Expected other","type":"money","currency":"PHP"},
+    {"name":"OverShort","displayName":"Over (short)","type":"money","currency":"PHP"},
+    {"name":"Report","displayName":"Report","type":"json"},
+    {"name":"CloseNote","displayName":"Close note","type":"text"}
+   ],
+   "lifecycle": {
+    "states": [
+     "Open",
+     "Closed"
+    ],
+    "initialState": "Open",
+    "transitions": [
+     {
+      "name": "Close",
+      "from": "Open",
+      "to": "Closed",
+      "requiredFields": [
+       "ClosedAt",
+       "CountedCash",
+       "ExpectedCash",
+       "OverShort",
+       "Report"
+      ],
+      "optionalFields": [
+       "ClosingCount",
+       "CountedCard",
+       "CountedCheque",
+       "CountedOther",
+       "ExpectedOther",
+       "CloseNote"
+      ]
+     }
+    ]
+   },
+   "uniqueness": [
+    {"name":"OneOpenShiftPerDrawer","fields":["Drawer"],"whenState":"Open"}
+   ],
+   "rules": [
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "BusinessDate",
+       "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+       "message": "Business date must be a date written year-month-day."
+      }
+     ],
+     "message": "Check the date."
+    }
+   ]
+  },
+  "payment": {
+   "displayName": "Payment",
+   "fields": [
+    {"name":"Number","displayName":"Number","type":"string"},
+    {
+     "name": "Kind",
+     "displayName": "Kind",
+     "type": "choice",
+     "options": [
+      {"value":"Payment","label":"Payment"},
+      {"value":"Deposit","label":"Deposit"},
+      {"value":"DepositUse","label":"Deposit use"},
+      {"value":"DepositReturn","label":"Deposit return"},
+      {"value":"Refund","label":"Refund"},
+      {"value":"OnAccount","label":"On account"}
+     ],
+     "isRequired": true
+    },
+    {"name":"Method","displayName":"Method","type":"reference","referenceType":"payMethod"},
+    {
+     "name": "MethodKind",
+     "displayName": "Method kind",
+     "type": "choice",
+     "options": [
+      {"value":"Cash","label":"Cash"},
+      {"value":"Card","label":"Card"},
+      {"value":"Cheque","label":"Cheque"},
+      {"value":"EWallet","label":"EWallet"},
+      {"value":"BankTransfer","label":"Bank transfer"},
+      {"value":"OnCredit","label":"On credit"},
+      {"value":"FromDeposit","label":"From deposit"}
+     ],
+     "isRequired": true
+    },
+    {
+     "name": "Amount",
+     "displayName": "Amount",
+     "type": "money",
+     "currency": "PHP",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0.01
+     }
+    },
+    {"name":"Tendered","displayName":"Tendered","type":"money","currency":"PHP"},
+    {"name":"Change","displayName":"Change","type":"money","currency":"PHP"},
+    {"name":"Booking","displayName":"Booking","type":"reference","referenceType":"booking"},
+    {"name":"Sale","displayName":"Sale","type":"reference","referenceType":"sale"},
+    {"name":"Customer","displayName":"Customer","type":"reference","referenceType":"customer"},
+    {"name":"Shift","displayName":"Shift","type":"reference","referenceType":"shift","isRequired":true},
+    {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true},
+    {"name":"PaidAt","displayName":"Paid at","type":"datetime","isRequired":true},
+    {"name":"Reference","displayName":"Reference","type":"string"},
+    {"name":"Bank","displayName":"Bank","type":"string"},
+    {"name":"ChequeNumber","displayName":"Cheque number","type":"string"},
+    {"name":"Seq","displayName":"Place in the bill","type":"int"},
+    {"name":"RefundOf","displayName":"Refund of","type":"reference","referenceType":"payment"},
+    {"name":"Note","displayName":"Note","type":"text"},
+    {"name":"VoidReason","displayName":"Void reason","type":"text"}
+   ],
+   "lifecycle": {
+    "states": [
+     "Posted",
+     "Voided"
+    ],
+    "initialState": "Posted",
+    "transitions": [
+     {"name":"Void","from":"Posted","to":"Voided","requiredFields":["VoidReason"]}
+    ]
+   },
+   "uniqueness": [
+    {"name":"OnePlaceInTheBill","fields":["Booking","Seq"]},
+    {"name":"OnePlaceInTheSale","fields":["Sale","Seq"]}
+   ],
+   "rules": [
+    {
+     "name": "shift-open",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "state",
+       "ref": "{{Shift}}",
+       "contentType": "shift",
+       "op": "eq",
+       "value": "Open"
+      }
+     ],
+     "message": "This shift is closed. Open a shift first."
+    },
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "BusinessDate",
+       "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+       "message": "Business date must be a date written year-month-day."
+      }
+     ],
+     "message": "Check the date."
+    },
+    {
+     "name": "deposit-left",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"in","value":"DepositUse,DepositReturn"},
+      {"kind":"state","op":"empty"}
+     ],
+     "let": [
+      {
+       "kind": "sum",
+       "contentType": "payment",
+       "where": "Booking={{Booking}};Kind=Deposit",
+       "state": "Posted",
+       "sum": "Amount",
+       "as": "taken"
+      },
+      {
+       "kind": "sum",
+       "contentType": "payment",
+       "where": "Booking={{Booking}};Kind=DepositUse",
+       "state": "Posted",
+       "sum": "Amount",
+       "as": "used"
+      },
+      {
+       "kind": "sum",
+       "contentType": "payment",
+       "where": "Booking={{Booking}};Kind=DepositReturn",
+       "state": "Posted",
+       "sum": "Amount",
+       "as": "returned"
+      },
+      {
+       "kind": "value",
+       "value": "{{= let.taken - let.used - let.returned }}",
+       "as": "left"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "let.left",
+       "op": "gte",
+       "value": "{{Amount}}"
+      }
+     ],
+     "message": "Only {{let.left}} of the deposit is left."
+    },
+    {
+     "name": "refund-within-payment",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Refund"},
+      {"kind":"state","op":"empty"}
+     ],
+     "let": [
+      {
+       "kind": "field",
+       "ref": "{{RefundOf}}",
+       "contentType": "payment",
+       "field": "Amount",
+       "as": "paid"
+      },
+      {
+       "kind": "sum",
+       "contentType": "payment",
+       "where": "RefundOf={{RefundOf}}",
+       "state": "Posted",
+       "sum": "Amount",
+       "as": "refunded"
+      },
+      {
+       "kind": "value",
+       "value": "{{= let.paid - let.refunded }}",
+       "as": "left"
+      }
+     ],
+     "all": [
+      {"kind":"field","field":"RefundOf","op":"notEmpty","value":""},
+      {
+       "kind": "field",
+       "field": "let.left",
+       "op": "gte",
+       "value": "{{Amount}}"
+      }
+     ],
+     "message": "Only {{let.left}} of that payment can still be refunded."
+    }
+   ]
+  },
+  "auditNote": {
+   "displayName": "Log note",
+   "fields": [
+    {"name":"At","displayName":"At","type":"datetime","isRequired":true},
+    {"name":"Staff","displayName":"Staff","type":"reference","referenceType":"staff"},
+    {"name":"Action","displayName":"Action","type":"string","isRequired":true},
+    {"name":"Subject","displayName":"Subject","type":"string"},
+    {"name":"SubjectId","displayName":"Subject id","type":"string"},
+    {"name":"Detail","displayName":"Detail","type":"text"}
+   ]
+  }
+ },
+ "numbering": {
+  "shift": {
+   "field": "Number",
+   "prefix": "SH-",
+   "padding": 5,
+   "reset": "never",
+   "strategy": "gapless"
+  },
+  "payment": {
+   "field": "Number",
+   "prefix": "PAY-",
+   "padding": 6,
+   "reset": "yearly",
+   "timeZoneId": "Asia/Manila",
+   "strategy": "gapless"
+  }
+ },
+ "roles": {
+  "Owner": {
+   "description": "Sees and does everything in this business",
+   "systemCapabilities": []
+  },
+  "Supervisor": {
+   "description": "Approves voids, refunds, discounts and shift closing",
+   "systemCapabilities": []
+  },
+  "Front desk": {
+   "description": "Books, checks in and out, posts charges, takes payments",
+   "systemCapabilities": []
+  },
+  "Cashier": {
+   "description": "Sells at the till and takes payments",
+   "systemCapabilities": []
+  },
+  "Housekeeping": {
+   "description": "Marks rooms clean or dirty",
+   "systemCapabilities": []
+  },
+  "Bookkeeper": {
+   "description": "Keeps the books and reads every report",
+   "systemCapabilities": []
+  }
+ },
+ "permissionRules": {
+  "Owner/business": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Supervisor/business": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Front desk/business": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/business": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Housekeeping/business": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/business": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/taxSetting": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Supervisor/taxSetting": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Front desk/taxSetting": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/taxSetting": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Housekeeping/taxSetting": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/taxSetting": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/staff": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Supervisor/staff": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Front desk/staff": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/staff": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Housekeeping/staff": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/staff": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/payMethod": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Supervisor/payMethod": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Front desk/payMethod": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/payMethod": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Housekeeping/payMethod": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/payMethod": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/customer": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   },
+   "transitions": {
+    "Merge": {
+     "enabled": true
+    }
+   }
+  },
+  "Supervisor/customer": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   },
+   "transitions": {
+    "Merge": {
+     "enabled": true
+    }
+   }
+  },
+  "Front desk/customer": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Cashier/customer": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/customer": {
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Owner/itemCategory": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Supervisor/itemCategory": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Front desk/itemCategory": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/itemCategory": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Housekeeping/itemCategory": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/itemCategory": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/item": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Supervisor/item": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Front desk/item": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/item": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Housekeeping/item": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/item": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/shift": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Close": {
+     "enabled": true
+    }
+   }
+  },
+  "Supervisor/shift": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Close": {
+     "enabled": true
+    }
+   }
+  },
+  "Front desk/shift": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Close": {
+     "enabled": true
+    }
+   }
+  },
+  "Cashier/shift": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Close": {
+     "enabled": true
+    }
+   }
+  },
+  "Bookkeeper/shift": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/payment": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Void": {
+     "enabled": true
+    }
+   }
+  },
+  "Supervisor/payment": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Void": {
+     "enabled": true
+    }
+   }
+  },
+  "Front desk/payment": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/payment": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/payment": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/auditNote": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Supervisor/auditNote": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Front desk/auditNote": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/auditNote": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Housekeeping/auditNote": {
+   "create": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/auditNote": {
+   "read": {
+    "enabled": true
+   }
+  }
+ },
+ "selfTransitions": {
+  "shift": [
+   "Close"
+  ],
+  "customer": [
+   "Merge"
+  ]
+ }
+}
