@@ -9,18 +9,21 @@ namespace barakoCMS.Infrastructure.Schema;
 /// The stored totals of plain public lists: published Public and Members entries counted per tenant,
 /// type and sensitivity, kept by statement triggers in the transaction of each write. A total is the
 /// sum of its rows. Each writer takes a row no other open transaction holds, so two writers never wait
-/// for each other here.
+/// for each other here. Only those triggers and the rebuild write the rows.
 /// </summary>
 /// <remarks>
 /// The check at start cannot see what happens later: a trigger disabled or the table dropped while the
-/// app runs, or writes made with triggers off (session_replication_role = replica, logical
-/// replication, a data-only restore). barako_list_counts_rebuild() counts again from the entries.
+/// app runs, or entries written with triggers off (session_replication_role = replica, logical
+/// replication, a restore of the content table alone with --disable-triggers).
+/// barako_list_counts_rebuild() counts again from the entries.
 /// </remarks>
 internal static class ListTotals
 {
     public const string Table = "barako_list_counts";
 
     private const string Policy = "marten_tenant_isolation";
+
+    private const string Guard = "barako_list_counts_guard";
 
     private static readonly string[] Triggers =
     [
@@ -44,7 +47,7 @@ internal static class ListTotals
     /// <param name="schema">The document schema.</param>
     /// <param name="tenantSetting">The setting the tenant policy reads, or null with the tenant wall off.</param>
     public static string CreateSql(string schema, string? tenantSetting) =>
-        TableSql(schema) + "\n" + SlotSql(schema) + "\n" + AddSql(schema) + "\n" + UpdateSql(schema) + "\n"
+        TableSql(schema) + "\n" + GuardSql(schema) + "\n" + SlotSql(schema) + "\n" + AddSql(schema) + "\n" + UpdateSql(schema) + "\n"
         + TruncateSql(schema) + "\n" + TriggerSql(schema) + "\n" + RebuildSql(schema)
         + (tenantSetting is null ? "" : "\n" + PolicySql(schema, tenantSetting));
 
@@ -53,7 +56,7 @@ internal static class ListTotals
         DROP TABLE IF EXISTS {schema}.{Table};
         DROP FUNCTION IF EXISTS {schema}.barako_list_counts_insert(), {schema}.barako_list_counts_update(),
             {schema}.barako_list_counts_delete(), {schema}.barako_list_counts_truncate(),
-            {schema}.barako_list_counts_rebuild(), {schema}.barako_list_counts_slot();
+            {schema}.barako_list_counts_rebuild(), {schema}.barako_list_counts_slot(), {schema}.{Guard}();
         """;
 
     /// <summary>The tenant policy the content table has with the wall on, or its removal with the wall off.</summary>
@@ -87,6 +90,20 @@ internal static class ListTotals
             n bigint NOT NULL,
             PRIMARY KEY (tenant_id, list_type, list_sensitivity, slot)
         ) WITH (fillfactor = 50);
+        """;
+
+    /// <summary>Skips a row written by anything but the content triggers and the rebuild.</summary>
+    private static string GuardSql(string schema) => $$"""
+        -- A data-only restore loads the counts before the entries, whose triggers then count each again.
+        -- The depth is 0 for a statement sent to this table and 1 for the content triggers' own.
+        CREATE OR REPLACE FUNCTION {{schema}}.{{Guard}}() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            RETURN NULL;
+        END $$;
+        DROP TRIGGER IF EXISTS {{Guard}} ON {{schema}}.{{Table}};
+        CREATE TRIGGER {{Guard}} BEFORE INSERT OR UPDATE ON {{schema}}.{{Table}} FOR EACH ROW
+            WHEN (pg_trigger_depth() = 0 AND current_setting('barako.list_count_rebuild', true) IS DISTINCT FROM 'on')
+            EXECUTE FUNCTION {{schema}}.{{Guard}}();
         """;
 
     private static string SlotSql(string schema) => $$"""
@@ -200,10 +217,13 @@ internal static class ListTotals
                 RAISE EXCEPTION 'barako_list_counts_rebuild() cannot see every tenant''s entries as role %. Run it as the owner of {{schema}}.mt_doc_contents. Nothing was changed.', current_user;
             END IF;
             DELETE FROM {{schema}}.{{Table}};
+            -- The guard lets the rebuild's rows in by this, for this transaction and no longer.
+            PERFORM set_config('barako.list_count_rebuild', 'on', true);
             INSERT INTO {{schema}}.{{Table}} (tenant_id, list_type, list_sensitivity, slot, n)
             SELECT tenant_id, list_type, list_sensitivity, 0, count(*)
             FROM {{schema}}.mt_doc_contents WHERE {{Listed}}
             GROUP BY tenant_id, list_type, list_sensitivity;
+            PERFORM set_config('barako.list_count_rebuild', '', true);
             IF content_forced THEN
                 ALTER TABLE {{schema}}.mt_doc_contents FORCE ROW LEVEL SECURITY;
             END IF;
@@ -214,8 +234,9 @@ internal static class ListTotals
         """;
 
     /// <summary>
-    /// Reads from the catalog, once the schema has been applied, whether all four triggers are on and
-    /// this role can use the table and the slot function. Without them a total is counted as before.
+    /// Reads from the catalog, once the schema has been applied, whether the four content triggers and
+    /// the guard are on and this role can use the table and the slot function. Without them a total is
+    /// counted as before.
     /// </summary>
     public static async Task CheckAsync(IDocumentStore store, CancellationToken ct)
     {
@@ -228,6 +249,8 @@ internal static class ListTotals
         await using var command = new NpgsqlCommand(
             "select (select count(*) from pg_trigger where tgrelid = to_regclass(@content) "
             + "and tgname = any(@triggers) and tgenabled in ('O', 'A')) = @count "
+            + "and exists (select 1 from pg_trigger where tgrelid = to_regclass(@counts) "
+            + "and tgname = @guard and tgenabled in ('O', 'A')) "
             + $"and {usable} "
             + "and coalesce(has_function_privilege(to_regprocedure(@slot), 'execute'), false)",
             connection);
@@ -235,6 +258,7 @@ internal static class ListTotals
         command.Parameters.AddWithValue("triggers", Triggers);
         command.Parameters.AddWithValue("count", Triggers.Length);
         command.Parameters.AddWithValue("counts", $"{schema}.{Table}");
+        command.Parameters.AddWithValue("guard", Guard);
         command.Parameters.AddWithValue("slot", $"{schema}.barako_list_counts_slot()");
 
         if (await command.ExecuteScalarAsync(ct) is true)

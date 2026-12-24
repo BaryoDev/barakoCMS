@@ -21,4 +21,4 @@ DROP TRIGGER IF EXISTS barako_list_counts_trunc ON public.mt_doc_contents;
 DROP TABLE IF EXISTS public.barako_list_counts;
 DROP FUNCTION IF EXISTS public.barako_list_counts_insert(), public.barako_list_counts_update(),
     public.barako_list_counts_delete(), public.barako_list_counts_truncate(),
-    public.barako_list_counts_rebuild(), public.barako_list_counts_slot();
+    public.barako_list_counts_rebuild(), public.barako_list_counts_slot(), public.barako_list_counts_guard();

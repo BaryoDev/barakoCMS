@@ -32,6 +32,17 @@ CREATE TABLE IF NOT EXISTS public.barako_list_counts (
     PRIMARY KEY (tenant_id, list_type, list_sensitivity, slot)
 ) WITH (fillfactor = 50);
 
+-- A data-only restore loads the counts before the entries, whose triggers then count each again.
+-- The depth is 0 for a statement sent to this table and 1 for the content triggers' own.
+CREATE OR REPLACE FUNCTION public.barako_list_counts_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS barako_list_counts_guard ON public.barako_list_counts;
+CREATE TRIGGER barako_list_counts_guard BEFORE INSERT OR UPDATE ON public.barako_list_counts FOR EACH ROW
+    WHEN (pg_trigger_depth() = 0 AND current_setting('barako.list_count_rebuild', true) IS DISTINCT FROM 'on')
+    EXECUTE FUNCTION public.barako_list_counts_guard();
+
 CREATE OR REPLACE FUNCTION public.barako_list_counts_slot() RETURNS integer
     LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
@@ -136,10 +147,13 @@ BEGIN
         RAISE EXCEPTION 'barako_list_counts_rebuild() cannot see every tenant''s entries as role %. Run it as the owner of public.mt_doc_contents. Nothing was changed.', current_user;
     END IF;
     DELETE FROM public.barako_list_counts;
+    -- The guard lets the rebuild's rows in by this, for this transaction and no longer.
+    PERFORM set_config('barako.list_count_rebuild', 'on', true);
     INSERT INTO public.barako_list_counts (tenant_id, list_type, list_sensitivity, slot, n)
     SELECT tenant_id, list_type, list_sensitivity, 0, count(*)
     FROM public.mt_doc_contents WHERE list_status = 1 AND list_sensitivity IN (0, 3) AND list_type IS NOT NULL
     GROUP BY tenant_id, list_type, list_sensitivity;
+    PERFORM set_config('barako.list_count_rebuild', '', true);
     IF content_forced THEN
         ALTER TABLE public.mt_doc_contents FORCE ROW LEVEL SECURITY;
     END IF;
