@@ -762,10 +762,16 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         for (var i = 0; i < (workflow.Actions?.Count ?? 0); i++)
         {
             var action = workflow.Actions![i];
-            if (action is null || !PollWaitTrigger.IsPoll(action)) continue;
+            if (action is null || !PollWaitTrigger.IsPoll(action))
+            {
+                continue;
+            }
 
             var slug = action.Parameters.GetValueOrDefault(PollWaitTrigger.RequestParameter)?.Trim();
-            if (string.IsNullOrEmpty(slug)) continue;
+            if (string.IsNullOrEmpty(slug))
+            {
+                continue;
+            }
 
             var definition = await _session.Query<RequestDefinition>().Live().FirstOrDefaultAsync(r => r.Slug == slug, ct);
             if (definition is not null && PollWaitTrigger.DefinitionProblem(slug, definition) is { } problem)
@@ -815,7 +821,10 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
             foreach (var type in types)
             {
                 var schema = await AccountContentTypes.ResolveAsync(_session, type, ct);
-                if (schema is not null && RequestComposer.JobRefusal(template, schema, grants) is { } refused) return refused;
+                if (schema is not null && RequestComposer.JobRefusal(template, schema, grants) is { } refused)
+                {
+                    return refused;
+                }
             }
         }
         catch (TemplateScanException ex)

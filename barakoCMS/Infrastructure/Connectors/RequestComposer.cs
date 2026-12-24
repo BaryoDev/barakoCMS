@@ -79,17 +79,19 @@ internal interface IPollRequestComposer
 {
     /// <summary>
     /// Renders the step's Job for this entry under the rule of the request's own templates, or null when that
-    /// rule refuses it.
+    /// rule refuses it. <paramref name="template"/> is the Job as the workflow writes it, with its step outputs
+    /// taken out.
     /// </summary>
-    /// <param name="template">The Job as the workflow writes it, with its step outputs taken out.</param>
     Task<PollJobValue?> ReadJobAsync(Connector connector, Content content, string template, CancellationToken ct);
 
     Task<ComposedRequest> ComposePollAsync(
         RequestDefinition definition, Connector connector, Content content, PollJobValue job, CancellationToken ct);
 }
 
-/// <summary>A poll's job as it is sent, empty when the step gives none.</summary>
-/// <param name="Granted">It holds a field the connector was granted, so no delivery row keeps it.</param>
+/// <summary>
+/// A poll's job as it is sent, empty when the step gives none. <c>Granted</c> says it holds a field the
+/// connector was granted, so no delivery row keeps it.
+/// </summary>
 internal sealed record PollJobValue(string Value, bool Granted)
 {
     public static readonly PollJobValue None = new(string.Empty, false);
@@ -270,7 +272,10 @@ internal sealed class RequestComposer(
         // could still be the reason nothing should be sent.
         var grants = ConnectorGrants.SetOf(connector.AllowedFields);
         var query = await ResolveQueryAsync(definition, templates, grants, mayRead, ct);
-        if (query.Refusal is not null) return ComposedRequest.Refused(query.Refusal);
+        if (query.Refusal is not null)
+        {
+            return ComposedRequest.Refused(query.Refusal);
+        }
 
         var refusal = Refuse(templates, schema, grants, content);
         if (refusal is not null) return ComposedRequest.Refused(refusal);
@@ -503,7 +508,10 @@ internal sealed class RequestComposer(
     private static string? Refuse(
         IEnumerable<string> templates, ContentTypeDefinition schema, ISet<string> grants, Content content)
     {
-        if (GrantRefusal(templates, schema, grants) is { } refused) return refused;
+        if (GrantRefusal(templates, schema, grants) is { } refused)
+        {
+            return refused;
+        }
 
         // A granted field never leaves from an entry whose own level is Hidden, the rule a webhook
         // keeps for the same reason.
