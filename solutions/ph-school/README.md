@@ -16,7 +16,7 @@ The second needs Docker running.
 ## Run it on one computer
 
 This starts the whole system on one computer with two made-up schools in it, so you can try it. It is
-not ready for real learners: grading is not built, there are no screens yet, and DepEd has not seen it.
+not ready for real learners: grading is not built, and DepEd has not seen it.
 Please do not type in a real child's details.
 
 You need Docker Desktop (Windows or Mac) or Docker with the compose plugin (Linux), about 5 GB of
@@ -39,14 +39,19 @@ sample-one "errors":0,"warnings":0
 sample-two "errors":1,"warnings":0
 ```
 
-The list of everything it can do is at http://localhost:8080/swagger. If another program uses port
+Open http://localhost:8080 in a browser. Type `sample-one` as the short name of the school, a staff name from
+"Signing in" below such as `cashier@sample-one.example`, and the "sample staff" password. Each person sees only
+the screens of their role: learners and enrolment, payments and fees, classes and scores, attendance, vouchers,
+official forms and school set-up.
+
+The list of everything the server can do is at http://localhost:8080/swagger. If another program uses port
 8080, set `SCHOOL_PORT` to another number before you start it. It answers only on this computer. Do not
 open it to other computers without a web server with HTTPS in front of it.
 
 ### Signing in
 
-Send `POST /api/auth/login` with a username and password, and name the school in an `X-Tenant` header.
-Send that header and the token you get back with every request after it.
+The screens do this for you. A program sends `POST /api/auth/login` with a username and password, and names the
+school in an `X-Tenant` header. It sends that header and the token it gets back with every request after it.
 
 - Schools: `sample-one` and `sample-two`.
 - Staff: `registrar`, `cashier`, `teacher`, `principal` and `auditor`, each followed by `@` and the
@@ -57,7 +62,8 @@ Each computer makes its own passwords on the first start. They are kept by Docke
 
 ### Filling an official form
 
-Download the blank from DepEd yourself. It is not part of this system. As `registrar`:
+Download the blank from DepEd yourself. It is not part of this system. The registrar chooses it under Official
+forms, checks it and downloads the filled one. A program does the same, signed in as `registrar`:
 
 1. `GET /api/schools/forms` lists the forms this version can fill, what each needs, and where its blank comes from.
 2. `GET /api/contents?contentType=section` gives the id of a section, or use `learner` for SF10.
@@ -71,7 +77,7 @@ curl -H "X-Tenant: sample-one" -H "Authorization: Bearer $TOKEN" --data-binary @
 
 | Form | Say after `?` |
 | --- | --- |
-| `sf5`, `sf5-k` | `sectionId` |
+| `sf5`, `sf5k` | `sectionId` |
 | `sf2-shs` | `sectionId` and `month`, such as `2027-07` |
 | `sf8` | `sectionId`. With `asOf`, only measurings up to that day are used |
 | `sf6` | `schoolYear`, such as `2027` |
