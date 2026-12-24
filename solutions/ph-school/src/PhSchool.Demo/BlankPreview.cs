@@ -63,10 +63,14 @@ internal static class BlankPreview
                 continue;
             }
 
-            // Text runs over the empty cells beside it, as it does in Excel. Empty cells become one.
+            // Text runs over the empty cells beside it, as it does in Excel. Empty cells become one. A box that was
+            // filled runs only as far as its text, or the cells beside it would look filled too.
             int span = 1;
-            while (column + span <= columns && IsFree(new CellAddress(column + span, row)))
+            double needs = added.Contains(at) ? sheet.Cells[at].ToString()!.Length : double.MaxValue;
+            double wide = sheet.WidthOf(column);
+            while (wide < needs && column + span <= columns && IsFree(new CellAddress(column + span, row)))
             {
+                wide += sheet.WidthOf(column + span);
                 span++;
             }
 

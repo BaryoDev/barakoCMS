@@ -254,14 +254,24 @@ public sealed record ClassRecordView(
     bool HasBlanks,
     string? WeightSource);
 
-/// <summary>Either a problem, or the card. <c>Results</c> are said on the page and not only on the card.</summary>
+/// <summary>
+/// Either a problem, or the card. <c>Results</c> are said on the page and not only on the card.
+/// <c>StaffNotes</c> are for the school before it issues the card, and are never on the card.
+/// </summary>
 public sealed record ReportCardView(
     IReadOnlyList<string> Problems,
-    SheetView? Sheet,
+    IReadOnlyList<SheetView> Sheets,
     string FileName,
     IReadOnlyList<string> Results,
+    IReadOnlyList<string> StaffNotes,
     IReadOnlyList<OpenRule> Open,
     bool HasBlanks);
+
+/// <summary><c>CouldDiffer</c>: learners whose result another answer to an open rule would change.</summary>
+public sealed record AwardsView(
+    IReadOnlyList<string> Awardees, IReadOnlyList<WaitingLearner> NotDecided, IReadOnlyList<string> CouldDiffer, string? OpenQuestion);
+
+public sealed record WaitingLearner(string Name, string Reason);
 
 /// <summary>One finding with the learner's name in it, and the rule it rests on in words. <c>Heading</c> is the code in plain words.</summary>
 public sealed record Finding(string Code, string? Heading, FindingSeverity Severity, string Problem, string Evidence, string Action, string? RestsOn);
@@ -290,9 +300,11 @@ public sealed record EmptyPart(string What, string Why);
 public sealed record FormProblem(string What, string ToDo);
 
 /// <summary>Either a problem, or the filled copies. <c>LearnerId</c> is set for a form about one learner.</summary>
-public sealed record FilledForm(FormProblem? Problem, string? Code, string? LearnerId, IReadOnlyList<FilledCopy> Copies, IReadOnlyList<string> Notes)
+/// <remarks><c>HadLeftovers</c>: the official file came with something in it that is always emptied.</remarks>
+public sealed record FilledForm(
+    FormProblem? Problem, string? Code, string? LearnerId, bool HadLeftovers, IReadOnlyList<FilledCopy> Copies, IReadOnlyList<string> Notes)
 {
-    public static FilledForm Refused(FormProblem problem) => new(problem, null, null, [], []);
+    public static FilledForm Refused(FormProblem problem) => new(problem, null, null, false, [], []);
 }
 
 /// <summary><c>Data</c> is the .xlsx file in base64. <c>Sheets</c> is the same file drawn for the page.</summary>
@@ -334,6 +346,7 @@ public sealed class SchoolYearConverter : JsonConverter<SchoolYear>
 [JsonSerializable(typeof(ScoreCheck))]
 [JsonSerializable(typeof(ClassRecordView))]
 [JsonSerializable(typeof(ReportCardView))]
+[JsonSerializable(typeof(AwardsView))]
 [JsonSerializable(typeof(VoucherReport))]
 [JsonSerializable(typeof(FormSlot[]))]
 [JsonSerializable(typeof(BlankChoices))]

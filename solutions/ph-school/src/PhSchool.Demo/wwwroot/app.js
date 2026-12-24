@@ -24,7 +24,7 @@
   let errors = {};
   let ui = {
     last: 'This page forgets everything when you close it.',
-    learner: 'learner-6', day: null, subject: 'Mathematics', term: 1, through: 1, draft: { ...BLANK },
+    learner: 'learner-6', day: null, subject: 'Mathematics', term: 1, through: 1, noRecords: false, draft: { ...BLANK },
     pay: { ...NO_PAYMENT }, voiding: null, reason: '', lrns: {}, planted: '', checked: false, bad: {}, done: {},
   };
 
@@ -272,15 +272,18 @@
           h('div', null, h('label', { for: 'through' }, 'Issued after'), select('through', TERMS, String(ui.through), v => { ui.through = Number(v); draw(); })))),
         card.problems.map(p => h('p.error', null, p)),
         h('div.actions', { style: 'margin-bottom:14px' },
-          card.sheet && downloads && h('button.main', { id: 'save-card', type: 'button', onclick: save }, 'Save to print'),
+          card.sheets.length > 0 && downloads && h('button.main', { id: 'save-card', type: 'button', onclick: save }, 'Save to print'),
           fillButton('fill-year', '', 'Fill the whole year', card.hasBlanks)),
-        card.sheet && h('p.hint', { style: 'margin:0 0 10px' }, downloads
-          ? 'You get an Excel file that is set up for one A4 page. Print it from there, because this page cannot print. On a small screen, slide the card sideways.'
+        card.sheets.length > 0 && h('p.hint', { style: 'margin:0 0 10px' }, downloads
+          ? `You get an Excel file that is set up for ${card.sheets.length > 1 ? `${card.sheets.length} A4 pages, because this card has long notes` : 'one A4 page'}. Print it from there, because this page cannot print. On a small screen, slide the card sideways.`
           : 'This view cannot print or save files. You can still see the whole card here.'),
-        card.sheet && paper(card.sheet, 'card', 'Report card'),
-        card.sheet?.problems.map(p => h('p.error', null, p)),
+        card.sheets.flatMap((s, i) => [i > 0 && h('h4', { style: 'margin-top:14px' }, `Page ${i + 1}`), paper(s, i > 0 ? `card-${i + 1}` : 'card', i > 0 ? `Report card, page ${i + 1}` : 'Report card')]),
+        card.sheets[0]?.problems.map(p => h('p.error', null, p)),
         card.results.length > 0 && h('section.gap', { id: 'results' }, h('h3', null, 'At the end of the year'), card.results.map(t => h('p', null, t))),
+        card.staffNotes.length > 0 && h('section.gap', { id: 'staff-notes' }, h('h3', null, 'For the school, before it issues this card'),
+          h('p.hint', { style: 'margin:0 0 8px' }, 'These notes are never on the card.'), h('ul.plain', null, card.staffNotes.map(t => h('li', null, t)))),
         openRules(card.open),
+        ui.through === 3 && awards(),
         h('p.hint', { style: 'margin-top:20px;max-width:none' }, 'Term dates are made up for this page.'),
         h('p.hint', { id: 'never-held', style: 'max-width:none' }, UNPAID_VOUCHER),
         next('forms', 'Open the school forms'),
@@ -292,7 +295,7 @@
       const months = [...new Set(state.days.map(d => d.date.slice(0, 7)))].reverse();
       const month = months.includes(ui.month) ? ui.month : months[0];
       return [
-        top('School forms', 'Two official blanks can be filled in from this class. Grades are not put in them yet.'),
+        top('School forms', 'Four official blanks can be filled in from this class.'),
         blankSection(askState('ClassSheet')),
         drawnSheet(month, months),
         h('table.stack.gap', { id: 'forms-table' }, h('caption', null, 'What each school form still needs'),
@@ -339,6 +342,18 @@
       ];
     },
   };
+
+  /* Nobody is left out of the list without a reason. */
+  function awards() {
+    const list = ask('Awards', JSON.stringify(state), ui.noRecords);
+    const reasons = [...new Set(list.notDecided.map(n => n.reason))];
+    return h('section.gap', { id: 'awards' }, h('h3', null, 'Academic Excellence Award, whole class'),
+      tick('no-records', 'The school says that nobody in this class has a derogatory record this year', ui.noRecords, v => { ui.noRecords = v; draw(); }),
+      h('p', { id: 'awardees' }, list.awardees.length ? `Qualified, in alphabetical order: ${list.awardees.join('; ')}` : list.notDecided.length ? 'Nobody can be named yet.' : 'Nobody qualifies.'),
+      reasons.map(reason => h('p.not-decided', null, h('b', null, 'Not decided yet. '), reason, h('br'), list.notDecided.filter(n => n.reason === reason).map(n => n.name).join('; '))),
+      list.couldDiffer.length > 0 && h('p', { id: 'could-differ' }, `Another answer to an open rule would change this for: ${list.couldDiffer.join('; ')}.`),
+      list.openQuestion && h('p.hint', { style: 'max-width:none' }, 'This rule is not confirmed yet. ' + list.openQuestion));
+  }
 
   const TERMS = [['1', 'Term 1'], ['2', 'Term 2'], ['3', 'Term 3']];
 
@@ -547,7 +562,7 @@
       h('p.hint', null, `From your file ${picked.name}.`),
       form.needsLearner && h('div', { style: 'max-width:320px;margin:10px 0' }, learnerPicker('blank-learner', sheet)),
       filled.copies.map((copy, i) => [
-        h('p', { class: 'filled-count' }, filled.copies.length > 1 && `Copy ${i + 1} of ${filled.copies.length}. `, `${count(copy.boxes, 'box', 'boxes')} filled in. They are yellow below, but not in the file. Names that earlier editors left in the blank are taken out. Nothing else was changed.`),
+        h('p', { class: 'filled-count' }, filled.copies.length > 1 && `Copy ${i + 1} of ${filled.copies.length}. `, `${count(copy.boxes, 'box', 'boxes')} filled in. They are yellow below, but not in the file. Names that earlier editors left in the blank are taken out.${filled.hadLeftovers ? ' Things left over in DepEd’s file are cleared.' : ''} Nothing else was changed.`),
         h('div.actions', { style: 'margin:12px 0' }, downloads
           ? h('button.main', { id: 'save-form-' + i, type: 'button', onclick: saver(copy.fileName, () => copy.data) }, 'Save the filled form')
           : h('p.hint', { style: 'margin:0' }, 'This view cannot save files. You can still see here what goes into the form.')),
@@ -561,10 +576,11 @@
     const blanks = ask('OfficialBlanks');
     const shown = filled?.code ? blanks.forms.filter(f => f.code === filled.code) : blanks.forms;
     return h('section', { id: 'official' }, h('h3', null, 'Fill in an official blank'),
-      h('p', null, 'Pick a blank SF5 or SF10 for junior high school from your computer. You get the same file back with this made-up class in it.'),
+      h('p', null, 'Pick a blank SF5, SF6, SF8, or SF10 for junior high school from your computer. You get the same file back with this made-up class in it.'),
+      h('p.hint', { id: 'other-maps' }, 'The system can also place values on SF2 and SF10 for senior high, SF5 for kindergarten, and SF10 for elementary. They do not fit a Grade 7 class, so this page does not offer them.'),
       h('div.address', null, h('span.label', null, 'Where DepEd keeps the blanks'),
         h('div.actions', null, h('code', { id: 'address' }, blanks.address), h('button', { id: 'copy-address', type: 'button', onclick: copier(() => blanks.address) }, 'Copy the address')),
-        h('p.hint', null, 'Look there for ', blanks.forms.map((f, i) => [i > 0 && ' or ', `“${f.nameOnTheSite}”`]), '.')),
+        h('p.hint', null, 'Look there for ', blanks.forms.map((f, i) => [i > 0 && (i === blanks.forms.length - 1 ? ' or ' : ', '), `“${f.nameOnTheSite}”`]), '.')),
       h('div.pick', null, h('label', { for: 'blank' }, 'Your blank form'),
         h('input', { id: 'blank', type: 'file', accept: '.xlsx', 'aria-describedby': 'stays', onchange: pickBlank(blanks) }),
         h('p.hint', { id: 'stays' }, 'The file stays in your browser. It is not sent anywhere.')),
@@ -740,7 +756,7 @@
   $('restart').addEventListener('click', () => {
     remember('Started over with the sample class. Press Undo to go back.');
     state = ask('SampleSchool');
-    ui = { ...ui, learner: 'learner-6', day: null, draft: { ...BLANK }, pay: { ...NO_PAYMENT }, voiding: null, lrns: {}, planted: '', checked: false, through: 1, bad: {}, done: {} };
+    ui = { ...ui, learner: 'learner-6', day: null, draft: { ...BLANK }, pay: { ...NO_PAYMENT }, voiding: null, lrns: {}, planted: '', checked: false, through: 1, noRecords: false, bad: {}, done: {} };
     errors = {}; picked = null; filled = null;
     draw();
   });

@@ -60,6 +60,10 @@ public static partial class Interop
     internal static string ReportCard(string state, string learnerId, int throughTerm) =>
         Write(Grades.ReportCard(State(state), learnerId, throughTerm), Wire.Default.ReportCardView);
 
+    [JSExport]
+    internal static string Awards(string state, bool nobodyHasARecord) =>
+        Write(Grades.Awards(State(state), nobodyHasARecord), Wire.Default.AwardsView);
+
     /// <summary>The same card as an .xlsx file, in base64.</summary>
     [JSExport]
     internal static string ReportCardWorkbook(string state, string learnerId, int throughTerm) =>

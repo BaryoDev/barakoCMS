@@ -6,9 +6,13 @@ namespace PhSchool.Demo;
 /// <summary>Turns a drawn form into rows of cells for an HTML table.</summary>
 internal static class SheetViews
 {
-    public static SheetView Of(DrawnForm drawn)
+    public static SheetView Of(DrawnForm drawn) => All(drawn)[0];
+
+    /// <summary>A long text goes on to another sheet.</summary>
+    public static IReadOnlyList<SheetView> All(DrawnForm drawn) => [.. drawn.Workbook.Sheets.Select(sheet => View(drawn, sheet))];
+
+    private static SheetView View(DrawnForm drawn, SheetModel sheet)
     {
-        SheetModel sheet = drawn.Workbook.Sheets[0];
         int columns = sheet.Rows.SelectMany(r => r.Cells).Max(c => c.At.Column);
         return new SheetView(
             drawn.Layout.Title,

@@ -32,7 +32,7 @@ internal static class ClassSheets
         state.Enrolments.Where(e => e.Status == EnrolmentStatus.Enrolled && e.SectionId == state.Section.Id)
             .Select(e => (Learner: state.Learners.First(l => l.Id == e.LearnerId), Enrolment: e))
             .OrderBy(x => x.Learner.Sex)
-            .ThenBy(x => PersonNames.Display(x.Learner), StringComparer.OrdinalIgnoreCase);
+            .ThenBy(x => PersonNames.Display(x.Learner), FilipinoNameOrder.Instance);
 
     /// <summary>Someone who enrolled before classes opened is on the register from the first day of class.</summary>
     public static DateOnly FirstDay(DemoState state, Enrolment enrolment) =>

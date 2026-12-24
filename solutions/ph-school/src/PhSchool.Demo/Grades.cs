@@ -37,16 +37,53 @@ internal static class Grades
         bool hasBlanks = state.Records.Any(r => r.Term <= throughTerm && HasBlanks(r, [learnerId]));
         if (!card.IsGiven)
         {
-            return new ReportCardView(card.Reasons, null, "", [], [], hasBlanks);
+            return new ReportCardView(card.Reasons, [], "", [], [], [], hasBlanks);
         }
 
         return new ReportCardView(
             [],
-            SheetViews.Of(ReportCardForm.Draw(card.Value)),
+            SheetViews.All(ReportCardForm.Draw(card.Value)),
             $"report-card-{card.Value.Learner.LastName}-term-{throughTerm}.xlsx".Replace(' ', '-'),
-            throughTerm == policy.Terms.Value ? Results(year) : [],
-            Open(year),
+            throughTerm == policy.Terms.Value ? Results(card.Value) : [],
+            [.. card.Value.StaffNotes.Select(InPlainWords)],
+            Open(year, card.Value),
             hasBlanks);
+    }
+
+    /// <summary>What the report card of the whole year works out, for the forms that ask for it.</summary>
+    public static YearEnd EndOfYear(DemoState state, string learnerId)
+    {
+        GradingPolicy policy = Policy(state);
+        return EndOfYear(state, policy, learnerId, Year(state, policy, learnerId, policy.Terms.Value));
+    }
+
+    /// <param name="state">The school.</param>
+    /// <param name="nobodyHasARecord">False when the school has not said whether anyone has a derogatory record.</param>
+    public static AwardsView Awards(DemoState state, bool nobodyHasARecord)
+    {
+        GradingPolicy policy = Policy(state);
+        List<AwardCandidate> candidates = [];
+        List<NotDecided> waiting = [];
+        foreach (Learner learner in ClassSheets.ClassList(state).Select(x => x.Learner))
+        {
+            YearOfGrades year = Year(state, policy, learner.Id, policy.Terms.Value);
+            string name = PersonNames.Display(learner);
+            if (EndOfYear(state, policy, learner.Id, year).Average is GeneralAverageResult average)
+            {
+                candidates.Add(AwardCandidate.From(name, average, [.. year.Areas.Select(area => area.Final!.Value)], nobodyHasARecord ? false : null));
+            }
+            else
+            {
+                waiting.Add(new NotDecided(name, "There is no general average yet."));
+            }
+        }
+
+        AwardList list = PhSchool.Rules.Grading.Awards.AcademicExcellenceList(policy, candidates);
+        return new AwardsView(
+            list.Awardees,
+            [.. waiting.Concat(list.NotDecided).OrderBy(one => one.Name, FilipinoNameOrder.Instance).Select(one => new WaitingLearner(one.Name, one.Reason))],
+            list.CouldDiffer,
+            policy.Awards.AcademicExcellence.OpenQuestion);
     }
 
     public static string ReportCardWorkbook(DemoState state, string learnerId, int throughTerm)
@@ -54,6 +91,12 @@ internal static class Grades
         GradingPolicy policy = Policy(state);
         ReportCard card = Card(state, policy, learnerId, throughTerm, Year(state, policy, learnerId, throughTerm)).Value;
         return Convert.ToBase64String(XlsxWriter.Write(ReportCardForm.Draw(card).Workbook));
+    }
+
+    private static YearEnd EndOfYear(DemoState state, GradingPolicy policy, string learnerId, YearOfGrades year)
+    {
+        Answer<ReportCard> card = Card(state, policy, learnerId, policy.Terms.Value, year);
+        return card.IsGiven ? new YearEnd(card.Value.AverageResult, card.Value.PromotionResult) : new YearEnd(null, null);
     }
 
     private static GradingPolicy Policy(DemoState state) =>
@@ -178,16 +221,7 @@ internal static class Grades
             }
         }
 
-        if (throughTerm < policy.Terms.Value)
-        {
-            return new YearOfGrades(subjects, areas, null, null);
-        }
-
-        return new YearOfGrades(
-            subjects,
-            areas,
-            GeneralAverages.Compute(policy, [.. areas.Select(a => new GradedArea(a.Name, GradeOf(a.Final)))]),
-            Promotions.Decide(policy, [.. areas.Select(a => new YearEndArea(a.Name, GradeOf(a.Final)))]));
+        return new YearOfGrades(subjects, areas);
     }
 
     /// <summary>The card has room for one line about each grade. The class record names every missing score.</summary>
@@ -213,12 +247,10 @@ internal static class Grades
             throughTerm,
             [
                 .. year.Areas.SelectMany(area => area.Parts
-                    .Select(part => new GradeLine(part.Name, part.Marks, Given(part.Final), IsPart: true))
-                    .Prepend(new GradeLine(area.Name, area.Marks, Given(area.Final)))),
+                    .Select(part => new GradeLine(part.Name, part.Marks, IsPart: true))
+                    .Prepend(new GradeLine(area.Name, area.Parts.Count > 0 ? [] : area.Marks))),
             ],
-            [.. Enumerable.Range(1, throughTerm).Select(term => Attendance(state, learnerId, term))],
-            Given(year.Average),
-            Given(year.Promotion)));
+            [.. Enumerable.Range(1, throughTerm).Select(term => Attendance(state, learnerId, term))]));
 
     private static TermAttendance Attendance(DemoState state, string learnerId, int term)
     {
@@ -228,26 +260,43 @@ internal static class Grades
             : new TermAttendance(term, null, null, null, null);
     }
 
-    private static IReadOnlyList<string> Results(YearOfGrades year) =>
+    /// <summary>The card leaves a result blank with the reason in its notes, so the page says the same reason.</summary>
+    private static IReadOnlyList<string> Results(ReportCard card) =>
     [
-        year.Average is { IsGiven: true } average
-            ? $"General average: {Whole(average.Value.Average)}, {average.Value.Descriptor.English}. The exact average is {Near(average.Value.Mean)}."
-            : "There is no general average yet. It needs a final grade in every learning area.",
-        year.Promotion is { IsGiven: true } promotion
-            ? $"{Words(promotion.Value)} {promotion.Value.Reason}"
-            : "Nothing is said about promotion until every learning area has a final grade.",
+        .. card.AverageResult is GeneralAverageResult average
+            ? [$"General average: {Whole(average.Average)}, {average.Descriptor.English}. The exact average is {Near(average.Mean)}."]
+            : card.Notes.Where(note => note.StartsWith("General average", StringComparison.Ordinal)),
+        .. card.PromotionResult is PromotionResult promotion ? [$"{Words(promotion)} {promotion.Reason}"] : Array.Empty<string>(),
     ];
 
-    private static string Words(PromotionResult promotion) => promotion switch
+    public static string Words(PromotionResult promotion) => promotion switch
     {
         { IsFinal: false } => "For the school head to decide.",
-        { Outcome: PromotionOutcome.Promoted } => "Promoted.",
-        { Outcome: PromotionOutcome.SummerRemedialClass } => $"For the Summer Remedial Class: {string.Join(", ", promotion.FailedAreas)}.",
-        { Outcome: PromotionOutcome.ConditionallyPromoted } => "Conditionally promoted.",
-        _ => "Retained.",
+        { Outcome: PromotionOutcome.SummerRemedialClass } => $"{Words(promotion.Outcome)}: {string.Join(", ", promotion.FailedAreas)}.",
+        _ => $"{Words(promotion.Outcome)}.",
     };
 
-    private static IReadOnlyList<OpenRule> Open(YearOfGrades year)
+    private static string Words(PromotionOutcome outcome) => outcome switch
+    {
+        PromotionOutcome.Promoted => "Promoted",
+        PromotionOutcome.SummerRemedialClass => "For the Summer Remedial Class",
+        PromotionOutcome.ConditionallyPromoted => "Conditionally promoted",
+        _ => "Retained",
+    };
+
+    /// <summary>A note names a rule and an outcome the way the code does. A school office reads words.</summary>
+    private static string InPlainWords(string note)
+    {
+        foreach (PromotionOutcome outcome in Enum.GetValues<PromotionOutcome>())
+        {
+            note = note.Replace($"The promotion would be {outcome} ", $"The remark would be \"{Words(outcome)}\" ", StringComparison.Ordinal);
+        }
+
+        int key = note.LastIndexOf(" (", StringComparison.Ordinal);
+        return key > 0 && note.EndsWith(").", StringComparison.Ordinal) && !note[(key + 2)..^2].Contains(' ') ? note[..key] + "." : note;
+    }
+
+    private static IReadOnlyList<OpenRule> Open(YearOfGrades year, ReportCard card)
     {
         IEnumerable<(TermGradeResult Result, string Where)> terms = year.Subjects.SelectMany(subject =>
             subject.Results.Select((result, i) => (result, $"{subject.Name}, Term {i + 1}: ")));
@@ -256,14 +305,14 @@ internal static class Grades
             .. year.Areas.SelectMany(area => area.Parts.Select(part => (part.Name, part.Final)).Prepend((area.Name, area.Final)))
                 .Where(x => x.Final is { IsGiven: true }).Select(x => (x.Final!.Value, $"{x.Name}, final grade: ")),
         ];
-        GeneralAverageResult? average = Given(year.Average);
+        GeneralAverageResult? average = card.AverageResult;
         return Merge(
             [
                 new AssumptionInForce(ReportCards.Layout.Key, ReportCards.Layout.OpenQuestion!),
                 .. terms.SelectMany(t => t.Result.Assumptions),
                 .. finals.SelectMany(f => f.Final.Assumptions),
                 .. average?.Assumptions ?? [],
-                .. Given(year.Promotion)?.Assumptions ?? [],
+                .. card.PromotionResult?.Assumptions ?? [],
             ],
             [
                 .. terms.SelectMany(t => t.Result.OtherReadings.Select(other => (other, t.Where))),
@@ -271,11 +320,6 @@ internal static class Grades
                 .. (average?.OtherReadings ?? []).Select(other => (other, "General average: ")),
             ]);
     }
-
-    private static T? Given<T>(Answer<T>? answer)
-        where T : class => answer is { IsGiven: true } ? answer.Value : null;
-
-    private static int? GradeOf(Answer<FinalGradeResult>? final) => Given(final)?.Grade;
 
     private static bool HasBlanks(ClassRecord record, IEnumerable<string> learners) =>
         learners.Any(id => record.Scores.GetValueOrDefault(id) is not decimal?[] scores || scores.Contains(null));
@@ -317,9 +361,8 @@ internal static class Grades
 
     private sealed record AreaYear(string Name, IReadOnlyList<TermMark> Marks, Answer<FinalGradeResult>? Final, IReadOnlyList<SubjectYear> Parts);
 
-    private sealed record YearOfGrades(
-        IReadOnlyList<SubjectYear> Subjects,
-        IReadOnlyList<AreaYear> Areas,
-        Answer<GeneralAverageResult>? Average,
-        Answer<PromotionResult>? Promotion);
+    private sealed record YearOfGrades(IReadOnlyList<SubjectYear> Subjects, IReadOnlyList<AreaYear> Areas);
 }
+
+/// <summary>Null while the card leaves it blank.</summary>
+internal sealed record YearEnd(GeneralAverageResult? Average, PromotionResult? Promotion);

@@ -1,7 +1,7 @@
 // Walks the whole story in a sandboxed frame under the page host's content policy, and fails on any
 // console error, any sideways page scroll, or an answer that is not the expected one.
 // Usage: node walk.cjs <site folder> <screenshot folder> [--cors] [--blanks <folder>]
-// --blanks is a folder with the official sf5.xlsx and sf10-jhs.xlsx. They are never part of the repository or
+// --blanks is a folder with the official sf5.xlsx, sf6.xlsx, sf8.xlsx and sf10-jhs.xlsx. They are never part of the repository or
 // the site, so without it the walk says that filling them was not tried.
 // --cors lets the frame fetch its own files, which some hosts allow and some do not.
 const http = require('node:http');
@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
-const { compare } = require('./xlsx-cells.cjs');
+const { compare, words } = require('./xlsx-cells.cjs');
 
 const [site, shots] = process.argv.slice(2);
 const cors = process.argv.includes('--cors');
@@ -51,7 +51,39 @@ const SF10 = {
   E21: 'Kunwari Academy', I22: '7', N22: 'Sampaguita', V22: '2027-2028', AI22: 'Gng. Pisara',
 };
 
-async function officialBlanks(page, on, frame, shot) {
+// Made-up kilos and metres. The last column of BMI is worked out here again, apart from the page.
+const SF8_BOYS = [['999900000001', 'Bakya, Andoy Tabo', '03/14/2015', 12, 38.5, 1.46], ['999900000002', 'Kutsara, Benjo Mangkok', '11/02/2014', 12, 41, 1.5],
+  ['999900000003', 'Parol, Carlito Kandila', '01/27/2015', 12, 36.2, 1.44], ['999900000004', 'Salakot, Dindo Kapote', '09/09/2014', 12, 44.8, 1.53],
+  ['999900000005', 'Walis, Edong Pandakot', '05/21/2015', 12, 39.7, 1.48]];
+const SF8_GIRLS = [['999900000006', 'Banig, Luningning Unan', '02/08/2015', 12, 37.4, 1.45], ['999900000011', 'Duyan, Ligaya Kumot', '07/12/2015'],
+  ['999900000007', 'Kaldero, Mayumi Sandok', '12/19/2014', 12, 42.6, 1.52], ['999900000008', 'Payong, Nenita Bota', '04/03/2015', 12, 40.1, 1.49],
+  ['', 'Suklay, Perlita Salamin', '10/30/2014', 12, 43.3, 1.51], ['999900000010', 'Tsinelas, Rosing Medyas', '06/01/2015', 12, 36.9, 1.43]];
+const health = (first, rows) => rows.flatMap(([lrn, name, born, age, kilos, metres], i) => Object.entries({
+  B: lrn, C: name, G: born, H: age, I: kilos, J: metres, K: metres && Number((metres * metres).toFixed(4)), L: metres && Number((kilos / (metres * metres)).toFixed(2)),
+}).filter(([, value]) => value).map(([column, value]) => [column + (first + i), String(value)]));
+const SF8 = {
+  E5: 'Kunwari Academy', F7: '7', H7: 'Sampaguita', O7: '2027-2028', A119: '06/14/2027',
+  ...Object.fromEntries([...health(12, SF8_BOYS), ...health(65, SF8_GIRLS)]),
+};
+// The rows of SF5 in the order of the class list.
+const ROWS = { 'Bakya, Andoy T.': 13, 'Kutsara, Benjo M.': 14, 'Parol, Carlito K.': 15, 'Salakot, Dindo K.': 16, 'Walis, Edong P.': 17,
+  'Banig, Luningning U.': 34, 'Duyan, Ligaya K.': 35, 'Kaldero, Mayumi S.': 36, 'Payong, Nenita B.': 37, 'Suklay, Perlita S.': 38, 'Tsinelas, Rosing M.': 39 };
+const FOR_SUMMER = ['Parol, Carlito K.', 'Walis, Edong P.'];
+
+const map = name => JSON.parse(fs.readFileSync(path.join(__dirname, '../../../forms/maps', name + '.json'), 'utf8'));
+// The map says which cells of the official file are cleared. Nothing else may be emptied.
+function assertOnlyLeftovers(emptied, code) {
+  const column = letters => [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
+  const [cell, ranges] = [/([A-Z]+)(\d+)/, (map(code).clear ?? []).map(c => c.range.split(':'))];
+  const inside = at => ranges.some(([from, to = from]) => {
+    const [[, c, r], [, c1, r1], [, c2, r2]] = [at, from, to].map(a => cell.exec(a));
+    return column(c) >= column(c1) && column(c) <= column(c2) && +r >= +r1 && +r <= +r2;
+  });
+  assert.equal(emptied.length > 0, ranges.length > 0, code);
+  for (const place of emptied) assert.ok(inside(place.split(' ')[1]), place + ' was emptied');
+}
+
+async function officialBlanks(page, on, frame, shot, tab, averages) {
   const asked = [];
   page.on('request', r => asked.push(r.url()));
   const pick = (name, buffer) => on('#blank').setInputFiles({ name, mimeType: 'application/octet-stream', buffer });
@@ -60,10 +92,10 @@ async function officialBlanks(page, on, frame, shot) {
     await on('#blank-problem', { hasText: words }).waitFor();
     assert.equal(await on('#filled').count(), 0);
   };
-  const fill = async (name, expected, emptied, lostNames) => {
+  const fill = async (name, expected, lostNames, note) => {
     const blank = fs.readFileSync(path.join(blanks, name));
     await pick(name, blank);
-    await on('#filled').waitFor();
+    await on('#filled', { hasText: name.split(/[.-]/)[0].toUpperCase() + ' is filled in' }).waitFor({ timeout: 30000 });
     if (name.startsWith('sf10')) await on('#blank-learner').selectOption('learner-2');
     await on('#save-form-0').click();
     await on('#save-form-0', { hasText: 'Saved' }).waitFor();
@@ -73,12 +105,16 @@ async function officialBlanks(page, on, frame, shot) {
     assert.ok(result.compared > 500, `only ${result.compared} cells compared`);
     assert.deepEqual(result.changed, expected);
     assert.deepEqual(result.other, []);
-    assert.deepEqual(result.emptied, emptied);
+    assertOnlyLeftovers(result.emptied, name.replace('.xlsx', ''));
+    assert.equal(result.recalculated > 0, name === 'sf8.xlsx');
+    assert.equal(/left over in DepEd/.test(await on('.filled-count').textContent()), result.emptied.length > 0);
     assert.deepEqual(result.lostNames, lostNames);
     const seen = await on('.paper.tall td.line').allTextContents();
     assert.deepEqual([...seen].sort(), Object.values(expected).sort());
     assert.match(await on('.filled-count').textContent(), new RegExp(`^${seen.length} boxes filled in`));
-    assert.match(await on('#filled-notes').textContent(), /"Sampaguita" is there in full, but the box is narrow/);
+    // A filled box ends where its text ends, so the empty boxes beside it do not look filled.
+    if (name === 'sf6.xlsx' && expected.E11) assert.equal(await on('.paper.tall td.line', { hasText: /^9$/ }).first().getAttribute('colspan'), null);
+    if (note) assert.match(await on('#filled-notes').textContent(), note);
     await on('#filled').scrollIntoViewIfNeeded();
     await shot('blank-' + name.replace('.xlsx', ''));
     return copy;
@@ -86,16 +122,37 @@ async function officialBlanks(page, on, frame, shot) {
 
   assert.equal(await on('#address').textContent(), 'https://support.lis.deped.gov.ph/support/downloads/');
   assert.match(await on('#stays').textContent(), /stays in your browser/);
-  assert.match(await on('#stays-empty').textContent(), /four quarters.*have not seen an official blank for three terms/);
+  assert.match(await on('#stays-empty').textContent(), /grading order of 2015.*four quarters.*have not seen an official blank for three terms/);
+  assert.match(await on('#other-maps').textContent(), /do not fit a Grade 7 class/);
   await refused('notes.xlsx', Buffer.from('not a workbook'), 'could not be read');
   await refused('big.xlsx', Buffer.alloc(10 * 1024 * 1024 + 1), 'larger than 10 MB');
-  await refused('other.xlsx', fs.readFileSync(path.join(shots, 'saved.xlsx')), 'not one of the two blanks');
+  await refused('other.xlsx', fs.readFileSync(path.join(shots, 'saved.xlsx')), 'not one of the four blanks');
   await shot('blank-refused');
   if (blanks) {
-    const sf5 = await fill('sf5.xlsx', SF5, [], ['docProps/core.xml', 'xl/comments1.xml', 'xl/workbook.xml']);
+    const narrow = /"Sampaguita" is there in full, but the box is narrow/;
+    const names = { sf5: ['docProps/core.xml', 'xl/comments1.xml', 'xl/workbook.xml'], sf6: ['docProps/core.xml', 'xl/workbook.xml'], sf8: ['docProps/core.xml', 'xl/sharedStrings.xml', 'xl/workbook.xml'], sf10: ['docProps/core.xml', 'xl/sharedStrings.xml', 'xl/workbook.xml'] };
+    const sf5 = await fill('sf5.xlsx', SF5, names.sf5, narrow);
     assert.match(await on('#filled-notes').textContent(), /Suklay, Perlita S\. has no LRN yet/);
+    assert.match(await on('#filled-notes').textContent(), /11 of 11 learners have no final grades yet/);
     await refused('sf5-again.xlsx', sf5, 'already has something typed');
-    await fill('sf10-jhs.xlsx', SF10, ['xl/worksheets/sheet2.xml A11'], ['docProps/core.xml', 'xl/sharedStrings.xml', 'xl/workbook.xml']);
+    if (fs.existsSync(path.join(blanks, 'sf10-es.xlsx'))) await refused('sf10-es.xlsx', fs.readFileSync(path.join(blanks, 'sf10-es.xlsx')), 'not one of the four blanks');
+    await fill('sf6.xlsx', { D7: 'Kunwari Academy', V7: '2027-2028' }, names.sf6, /11 of 11 learners have no final grades yet/);
+    const sf8 = await fill('sf8.xlsx', SF8, names.sf8, /made up.*Duyan, Ligaya K\. has no height and weight yet/);
+    await refused('sf8-again.xlsx', sf8, 'already has something typed');
+    await fill('sf10-jhs.xlsx', SF10, names.sf10, narrow);
+
+    // With the year graded, SF5 takes the averages the report cards show, and SF6 counts them.
+    await tab('report-card');
+    await on('#fill-year').click();
+    await tab('forms');
+    const graded = Object.entries(averages).flatMap(([name, average]) => [['F' + ROWS[name], average], ...(FOR_SUMMER.includes(name) ? [] : [['G' + ROWS[name], 'PROMOTED']])]);
+    assert.equal(graded.length, 20);
+    await fill('sf5.xlsx', { ...SF5, ...Object.fromEntries(graded), M15: '3', N15: '6', O15: '9', M19: '0', N19: '0', O19: '0' }, names.sf5,
+      /Parol, Carlito K\.: For the Summer Remedial Class: Mathematics\. The form prints no word for this/);
+    await fill('sf6.xlsx', {
+      D7: 'Kunwari Academy', V7: '2027-2028', C11: '3', D11: '6', E11: '9', U11: '3', V11: '6', W11: '9', C13: '0', D13: '0', E13: '0', U13: '0', V13: '0', W13: '0',
+    }, names.sf6, /is in no count/);
+    await on('#undo').click();
   }
   assert.deepEqual(asked, [], 'the page asked the network for something while it had the file');
 }
@@ -150,8 +207,15 @@ async function reportCard(on, frame, shot) {
   assert.deepEqual((await line('Mathematics')).slice(0, 5), ['Mathematics', '86', '', '', '']);
   assert.match(await on('#card').textContent(), /Filipino, Term 1: no grade yet/);
   await shot('report-card-term-1');
-  await on('#fill-year').click();
+  // With grades missing, the end of the year stays blank and says why, on a second page when the notes are long.
   await on('#through').selectOption('3');
+  assert.match(await on('#results').textContent(), /General average and promotion: not worked out yet, because there is no final grade for Filipino/);
+  assert.deepEqual((await line('General average')).slice(1).filter(Boolean), []);
+  assert.equal(await on('#card-2').count(), 1);
+  assert.equal(await on('#staff-notes').count(), 0);
+  assert.match(await on('#awards').textContent(), /Nobody can be named yet.*Not decided yet\. There is no general average yet\.Bakya, Andoy T\.; Banig/);
+  await shot('report-card-waiting');
+  await on('#fill-year').click();
   const maths = await line('Mathematics');
   assert.ok(maths.slice(1, 5).every(t => /^\d\d$/.test(t)), maths.join());
   assert.equal(maths[6], 'Passed');
@@ -164,9 +228,44 @@ async function reportCard(on, frame, shot) {
   const file = Buffer.from(await frame.evaluate(() => window.savedFile), 'base64');
   assert.equal(file.subarray(0, 2).toString(), 'PK');
   fs.writeFileSync(path.join(shots, 'report-card.xlsx'), file);
+  // What another answer would change is for the school. It is not on the card and not in the file.
+  assert.equal(await on('#card-2').count(), 0);
+  assert.match(await on('#staff-notes').textContent(), /never on the card.*The general average 87 would be 86 with this answer: an exact half goes down\./);
+  assert.doesNotMatch(await on('#staff-notes').textContent(), /\([a-z]+\.\w+\)|SummerRemedialClass/);
+  assert.match(words(file), /Banig, Luningning Unan/);
+  assert.doesNotMatch(words(file) + await on('#card').textContent(), /would be|with this answer|not confirmed/);
+  assert.match(await on('#awards').textContent(), /Nobody can be named yet.*derogatory record this year\./);
+  await on('#no-records').check();
+  assert.equal(await on('#awardees').textContent(), 'Qualified, in alphabetical order: Bakya, Andoy T.; Kaldero, Mayumi S.; Tsinelas, Rosing M.');
+  assert.equal(await on('.not-decided').count(), 0);
+  await shot('awards');
+  const averages = {};
+  for (const option of await on('#card-learner option').all()) {
+    await on('#card-learner').selectOption(await option.getAttribute('value'));
+    averages[await option.textContent()] = /General average: (\d\d)/.exec(await on('#results').textContent())[1];
+  }
+  assert.equal(Object.keys(averages).length, 11);
   await on('#card-learner').selectOption('learner-5');
   assert.match(await on('#results').textContent(), /Summer Remedial Class: Mathematics, Science/);
   await on('#card-learner').selectOption('learner-6');
+  return averages;
+}
+
+// Ñ is its own letter after N, and a space comes before a letter.
+async function sortedNames(on, tab) {
+  const added = ['Nuzog', 'Nuñal', 'Dela Plorera', 'De la Plorera'];
+  for (const lastName of added) {
+    await tab('learners');
+    await on('#lastName').fill(lastName);
+    await on('#firstName').fill('Kunwari');
+    await on('#birthDate').fill('2015-03-03');
+    await on('#sex').selectOption('Female');
+    await on('#enrol').click();
+    await on('#family-owes').waitFor();
+  }
+  await tab('class-record');
+  const names = (await on('#grid tbody th.name').allTextContents()).map(name => name.split(',')[0]).filter(name => added.includes(name));
+  assert.deepEqual(names, ['De la Plorera', 'Dela Plorera', 'Nuñal', 'Nuzog']);
 }
 
 async function story(browser, base, width, theme) {
@@ -174,7 +273,7 @@ async function story(browser, base, width, theme) {
   await context.addCookies([{ name: 'theme', value: theme, url: base, sameSite: 'Lax' }]);
   const page = await context.newPage();
   await page.addInitScript(() => {
-    const save = async ({ data }) => { window.savedFile = btoa(String.fromCharCode(...data)); return { status: 'saved' }; };
+    const save = async ({ data }) => { window.savedFile = btoa(Array.from(data, byte => String.fromCharCode(byte)).join('')); return { status: 'saved' }; };
     window.claude = { use: async name => name === 'downloads' ? { save } : null };
   });
   const problems = [];
@@ -304,7 +403,7 @@ async function story(browser, base, width, theme) {
   await grades(on, frame, shot);
 
   await tab('report-card');
-  await reportCard(on, frame, shot);
+  const averages = await reportCard(on, frame, shot);
   await on('#undo').click();
   await tab('forms');
   assert.match(await on('#paper').textContent(), /July 2027, 11 school days counted/);
@@ -317,7 +416,7 @@ async function story(browser, base, width, theme) {
   fs.writeFileSync(path.join(shots, 'saved.xlsx'), file);
   assert.equal(await on('#forms-table tbody tr').count(), 10);
   await shot('forms');
-  await officialBlanks(page, on, frame, shot);
+  await officialBlanks(page, on, frame, shot, tab, averages);
 
   await tab('vouchers');
   assert.equal(await on('#bill tbody tr').count(), 7);
@@ -409,6 +508,7 @@ async function story(browser, base, width, theme) {
   assert.match(await on('#paper').textContent(), /September 2027, 0 school days counted/);
   await on('#sheet-month').selectOption('2027-06');
   assert.match(await on('#paper').textContent(), /June 2027, 18 school days counted/);
+  await sortedNames(on, tab);
   assert.deepEqual(problems, []);
   await context.close();
   console.log(`ok ${width} ${theme}`);
