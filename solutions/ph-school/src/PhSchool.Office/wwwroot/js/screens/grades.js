@@ -107,6 +107,7 @@ function about(page, l, working) {
   const question = key => g.assumptions.find(a => a.key === key)?.question;
   return [
     lines.map(text => h('p', null, text)),
+    g.changedAfterLock && h('p.note', { 'data-after-lock': l.enrolmentId }, g.changedAfterLock),
     g.reasons.length > 0 && !g.rating && h('ul.plain', { 'data-reasons': l.enrolmentId }, g.reasons.map(r => h('li', null, r))),
     g.open.map(o => h('p.hint', null, `Not confirmed: ${question(o.key) ?? ''} With "${o.ifTheAnswerIs}" the grade is ${o.grade}${o.passed == null ? '' : o.passed ? ', which passes' : ', which does not pass'}.`)),
     g.needsDecision && page.office.me.creates('moved-term-decision') && linkButton('Decide which scores count', () => decide(page, l, working), { 'data-decide': l.enrolmentId }),

@@ -24,7 +24,7 @@ async function twoClasses(world, t) {
   await itemsOf(two.cls, terms[1], '2027-11-22');
   const move = async id => {
     const { data } = await api.get(`/api/contents/${id}`);
-    t.is('moved', (await api.ask('PUT', `/api/contents/${id}`, { data: { ...data, Section: two.id } })).status, 200);
+    t.is('moved', (await api.ask('PUT', `/api/contents/${id}`, { data: { ...data, Section: two.id, MovedOn: '2027-09-20' } })).status, 200);
   };
   return { api, teacher, terms, one, two, learners, second, move };
 }

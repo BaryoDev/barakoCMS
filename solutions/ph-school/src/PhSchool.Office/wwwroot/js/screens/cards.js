@@ -58,10 +58,11 @@ function sheet(office, section, answer, shown) {
   const cell = (l, c) => {
     const g = valueOf(l, c);
     const text = !g ? '' : g.rating ? g.rating.code : g.grade == null ? 'None yet' : String(g.grade);
-    return h('td', { class: g && text === 'None yet' ? 'excused' : null }, text, g?.passed === false && h('small', null, 'Not passed'), atEnd && g && !g.counts && h('small', null, 'Not in the average'), g?.needsDecision && h('small', null, 'Waits for the principal'));
+    return h('td', { class: g && text === 'None yet' ? 'excused' : null }, text, g?.passed === false && h('small', null, 'Not passed'), atEnd && g && !g.counts && h('small', null, 'Not in the average'), g?.needsDecision && h('small', null, 'Waits for the principal'), g?.changedAfterLock && h('small', null, 'Changed since'));
   };
   const names = ownNames(answer.learners.map(l => ({ id: l.enrolmentId, name: l.displayName })), l => l.name);
   const why = answer.learners.map(l => [l, columns.map(c => [c, valueOf(l, c)]).filter(([, g]) => g && g.grade == null && !g.rating && g.reasons.length)]).filter(([, missing]) => missing.length);
+  const later = atEnd ? [] : answer.learners.flatMap(l => columns.map(c => [l, c, valueOf(l, c)?.changedAfterLock]).filter(([, , said]) => said));
   return [
     h('div.scroll', null, h('table.sheet', { id: 'section-sheet' },
       h('thead', null, h('tr', null, h('th.name', { scope: 'col' }, 'Learner'), columns.map(c => h('th.item', { scope: 'col' }, c.name, c.area?.partOf && h('small', null, `Part of ${c.area.partOf}`), c.area?.teacherName && h('small', null, c.area.teacherName), c.lock && h('small', null, c.lock.locked ? 'Locked' : 'Open'))), atEnd && h('th.item', { scope: 'col' }, 'General average'))),
@@ -70,6 +71,7 @@ function sheet(office, section, answer, shown) {
           l.status !== 'Enrolled' && h('small', null, `${statusWords(l.status)}${l.leftOn ? `, ${shortDate(l.leftOn)}` : ''}`)),
         columns.map(c => cell(l, c)), atEnd && h('td', null, h('b', null, l.yearEnd ? l.yearEnd.generalAverage ?? 'None yet' : ''))))))),
     h('p.hint.space-above', null, 'Open a learner to see the report card.'),
+    later.length > 0 && h('div.note.space-above', { id: 'after-lock' }, h('p', null, h('b', null, 'Changed since the lock')), h('ul.plain', null, later.map(([l, c, said]) => h('li', null, `${names.get(l.enrolmentId)}, ${c.name}: ${said}`)))),
     why.length > 0 && h('details.space-above', { id: 'why-missing' }, h('summary', null, `Why ${count(why.length, 'learner')} ${why.length === 1 ? 'has' : 'have'} a grade missing`),
       why.map(([l, missing]) => [h('p.space-above', null, h('b', null, names.get(l.enrolmentId))), h('ul.plain', null, missing.map(([c, g]) => h('li', null, `${c.name}: ${g.reasons.join(' ')}`)))])),
   ];

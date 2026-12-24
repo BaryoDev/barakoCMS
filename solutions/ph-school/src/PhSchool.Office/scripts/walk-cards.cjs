@@ -11,7 +11,8 @@ async function gradedSection(world, t) {
   await made(principal, 'fee-schedule-line', { SchoolYear: year, GradeLevel: 8, Code: `K${world.run}`, Name: 'Sample fee', Amount: 100, Category: 'other' });
   const section = await made(api, 'section', { Name: `Walo ${world.run}`, GradeLevel: 8, SchoolYear: year, Adviser: Teacher, AdviserName: 'Kunwari Guro' });
   const area = `Zampol ${world.run}`;
-  const cls = await made(api, 'class', { Subject: await made(api, 'subject', { Name: area, Code: `k${world.run}` }), Section: section, Teacher, TeacherName: 'Kunwari Guro', WeightGroup: 'academic' });
+  const subject = await made(api, 'subject', { Name: area, Code: `k${world.run}` });
+  const cls = await made(api, 'class', { Subject: subject, Section: section, Teacher, TeacherName: 'Kunwari Guro', WeightGroup: 'academic' });
   const learners = await enrol(section, 8, ['Amihan', 'Bayani', 'Cayetano', 'Dalisay'].map(name => `${name}${world.run}`));
   const exams = [];
   for (const [i, term] of terms.entries()) for (const [k, [Component, HighestPossibleScore]] of KINDS.entries()) {
@@ -21,17 +22,22 @@ async function gradedSection(world, t) {
     const answer = await teacher.ask('POST', '/api/contents/batch', { steps });
     if (answer.status !== 200) throw new Error(JSON.stringify(answer));
   }
-  return { api, principal, teacher, section, area, cls, learners, exam: exams[0], name: `Walo ${world.run}` };
+  const next = await made(api, 'section', { Name: `Walo B ${world.run}`, GradeLevel: 8, SchoolYear: year });
+  const nextClass = await made(api, 'class', { Subject: subject, Section: next, Teacher, TeacherName: 'Kunwari Guro', WeightGroup: 'academic' });
+  return { api, principal, teacher, terms, next, nextClass, section, area, cls, learners, exam: exams[0], name: `Walo ${world.run}` };
 }
 
 async function cards(world, t) {
   const school = await gradedSection(world, t);
+  await stillOpen(t, school);
+  await lockTerms(school);
   await adviser(t, school);
   await clearing(t, school);
   await issuing(t, school);
   await deciding(t, school);
   await remedial(t, school);
   await others(t, school);
+  await afterTheLock(t, school);
 }
 
 const openSection = async (o, t, section) => {
@@ -47,6 +53,22 @@ const openCard = async (o, t, { section, learners }, i, term) => {
 const cellsOf = (page, selector) => page.locator(`${selector} tbody tr`).evaluateAll(rows => rows.map(r => [...r.children].map(c => { const list = [...c.querySelectorAll('li')]; return list.length ? list.map(l => l.textContent).join('\n') : c.innerText.trim(); })));
 const printedRows = card => card.rows.map(r => [[r.area.trim(), r.descriptor].filter(Boolean).join('\n'), ...r.terms, [r.final, r.remark].filter(Boolean).join('\n')]);
 const draftOf = async (as, enrolment, term) => (await as.get(`/api/schools/enrolments/${enrolment}/report-card?throughTerm=${term}`));
+
+const step = async (as, { cls, terms }, i, what, body) => {
+  const answer = await as.ask('POST', `/api/schools/classes/${cls}/terms/${terms[i]}/${what}`, body ?? {});
+  if (answer.status >= 300) throw new Error(JSON.stringify(answer));
+};
+const lockTerms = async school => { for (const i of [0, 1, 2]) await step(school.teacher, school, i, 'lock'); };
+
+async function stillOpen(t, school) {
+  const o = await t.office('teacher');
+  await openCard(o, t, school, 0, 1);
+  const draft = await draftOf(school.teacher, school.learners[0], 1);
+  t.is('a term that is not locked is not on the card', draft.card.rows[0].terms[0], '');
+  t.is('so the card shows none', await cellsOf(o.page, '#card-rows'), printedRows(draft.card));
+  t.ok('and staff see which class is not locked', (await t.text(o.page, '#for-staff')).includes(`Term 1 is not locked for ${school.area}`));
+  await o.end();
+}
 
 async function adviser(t, { teacher, section, area, learners }) {
   const o = await t.office('teacher');
@@ -75,7 +97,6 @@ async function adviser(t, { teacher, section, area, learners }) {
   t.is('what the card prints', await cellsOf(page, '#card-rows'), printedRows(draft.card));
   t.ok('with the grade of the learning area', draft.card.rows[0].area.trim() === area && draft.card.rows[0].terms[0]);
   t.is('what staff look at first', await page.locator('#for-staff li').allInnerTexts(), draft.forStaff);
-  t.ok('such as a term that is not locked', draft.forStaff.some(s => s.includes('not locked')));
   await t.press(page, '#view [data-term="3"]');
   t.is('an adviser gives no card out and decides nothing', await page.locator('#issue, #given-out, #decisions, #list-remedial-mark, [data-file]').count(), 0);
   await o.shot('card');
@@ -113,7 +134,8 @@ async function clearing(t, { principal, name, learners }) {
   await o.end();
 }
 
-async function issuing(t, { api, teacher, exam, cls, section, learners }) {
+async function issuing(t, school) {
+  const { api, teacher, principal, exam, cls, section, learners } = school;
   const o = await t.office('registrar');
   const { page } = o;
   await openCard(o, t, { section, learners }, 0);
@@ -135,8 +157,10 @@ async function issuing(t, { api, teacher, exam, cls, section, learners }) {
   t.is('and is a workbook', bytes.subarray(0, 2).toString(), 'PK');
   await t.saved(page);
 
+  await step(principal, school, 0, 'reopening', { reason: 'Sample reason, a wrong score' });
   const score = (await teacher.get(`/api/contents?contentType=score&filter[Class][eq]=${cls}&filter[Enrolment][eq]=${learners[0]}&pageSize=100`)).items.find(s => s.data.Item === exam);
   t.is('a score is put right later', (await teacher.ask('PUT', `/api/contents/${score.id}`, { data: { ...score.data, Points: 5 } })).status, 200);
+  await step(teacher, school, 0, 'lock');
   await openCard(o, t, { section, learners }, 0);
   const [{ differences }] = await issued();
   t.ok('the records differ now', differences.length > 0);
@@ -188,7 +212,7 @@ async function deciding(t, { principal, section, learners }) {
   await o.end();
 }
 
-async function remedial(t, { api, section, area, learners }) {
+async function remedial(t, { api, principal, section, area, learners }) {
   const o = await t.office('registrar');
   const { page } = o;
   await openCard(o, t, { section, learners }, 3, 3);
@@ -196,6 +220,11 @@ async function remedial(t, { api, section, area, learners }) {
   t.is('every empty place of a card without grades', await page.locator('#blanks li').allInnerTexts(), [...[1, 2, 3].map(n => `${area}: Term ${n}`), `${area}: Final grade`, 'General average', 'Remark', ...[1, 2, 3].map(n => `Attendance of term ${n}`)]);
   await openCard(o, t, { section, learners }, 2, 3);
   t.ok('a registrar reads the decision and changes none', (await t.text(page, '#decided')).includes('no letter') && await page.locator('#decided button, [data-decision]').count() === 0);
+  t.is('the remark is blank while a decision is not used', (await draftOf(api, learners[2], 3)).card.remark, '');
+  t.ok('and staff read why', (await t.text(page, '#for-staff')).includes('The remark is blank until then.'));
+  const [decision] = (await principal.get(`/api/contents?contentType=head-decision&filter[Enrolment][eq]=${learners[2]}`)).items;
+  t.is('without the decision', (await principal.ask('PUT', `/api/contents/${decision.id}`, { data: { ...decision.data, Cancelled: true } })).status, 200);
+  await openCard(o, t, { section, learners }, 2, 3);
   const before = (await draftOf(api, learners[2], 3)).card;
   await t.press(page, '[data-add=remedial-mark]');
   await o.field('Subject', { label: area });
@@ -216,6 +245,32 @@ async function remedial(t, { api, section, area, learners }) {
   await t.press(page, '#list-remedial-mark .panel button[type=submit]');
   o.refusals = 1;
   t.ok('an area that was passed gets none, and the box says why', (await page.locator('[data-field=Subject]').evaluate(b => b.parentNode.querySelector('.error').innerText)).includes('passed'));
+  await o.end();
+}
+
+// The learner brings a locked grade along, and then the old section opens the term again.
+async function afterTheLock(t, school) {
+  const { api, principal, teacher, learners, next, nextClass, terms } = school;
+  const { data } = await api.get(`/api/contents/${learners[1]}`);
+  t.is('moved', (await api.ask('PUT', `/api/contents/${learners[1]}`, { data: { ...data, Section: next, MovedOn: '2027-09-20' } })).status, 200);
+  await step(teacher, { cls: nextClass, terms }, 0, 'lock');
+  await step(principal, school, 0, 'reopening', { reason: 'Sample reason' });
+  const o = await t.office('principal');
+  const { page } = o;
+  await openSection(o, t, next);
+  const grade = (await principal.get(`/api/schools/sections/${next}/grades`)).learners[0].grades.find(g => g.term === 1);
+  t.ok('the locked grade stays, and the server says what changed', grade.grade && grade.changedAfterLock);
+  await t.press(page, '#view [data-term="1"]');
+  t.is('the section shows both', [await page.locator('#section-sheet tbody td').first().innerText(), (await page.locator('#after-lock li').allInnerTexts()).map(x => x.endsWith(grade.changedAfterLock))], [`${grade.grade}\nChanged since`, [true]]);
+  await o.shot('after-lock');
+  await t.press(page, `[data-card="${learners[1]}"]`);
+  t.ok('and so does the card, for staff only', (await t.text(page, '#for-staff')).includes(grade.changedAfterLock) && !(await t.text(page, '#card')).includes(grade.changedAfterLock));
+  await o.tab('Classes');
+  await t.press(page, `[data-class="${nextClass}"]`);
+  await t.press(page, '#view [data-part=grades]');
+  await t.press(page, '#view [data-term="1"]');
+  t.is('and the class', await page.locator('[data-after-lock]').allInnerTexts(), [grade.changedAfterLock]);
+  await o.shot('after-lock-class');
   await o.end();
 }
 

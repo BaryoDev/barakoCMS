@@ -11,7 +11,7 @@ async function principal(world, t) {
   const o = await t.office('principal');
   const { page } = o;
   const api = await t.signInToApi('sample-one', 'principal');
-  t.is('tabs of a principal', await page.locator('#tabs a').allInnerTexts(), ['Learners', 'Enrolment', 'Payments', 'Vouchers', 'Classes', 'Attendance', 'School set-up']);
+  t.is('tabs of a principal', await page.locator('#tabs a').allInnerTexts(), ['Learners', 'Enrolment', 'Payments', 'Vouchers', 'Classes', 'Report cards', 'Attendance', 'School set-up']);
   t.is('a principal adds no learner', await page.locator('#add-learner').count(), 0);
   await page.fill('#search', 'HalimbawaA');
   await t.press(page, '#learners button');
@@ -91,9 +91,15 @@ async function leaving(world, t) {
     if (i === 0) {
       await t.press(page, 'text="Move to another section"');
       await o.field('Section', { label: (await page.locator('[data-field=Section] option').allInnerTexts()).find(x => x.includes(`Moved ${world.run}`)) });
+      await o.field('MovedOn', '2027-06-21');
       await t.press(page, '#this-year button[type=submit]');
       await t.saved(page);
-      t.ok('the section changed', (await t.text(page, '#this-year .facts')).includes(`Moved ${world.run}`));
+      t.ok('the section changed on that day', new RegExp(`Moved ${world.run}[^]*In this section since\\s+21 Jun 2027`).test(await t.text(page, '#this-year .facts')));
+      await t.press(page, '#move-day');
+      await o.field('MovedOn', '2027-06-28');
+      await t.press(page, '#this-year .panel button[type=submit]');
+      await t.saved(page);
+      t.ok('and the day can be put right', (await t.text(page, '#this-year .facts')).includes('28 Jun 2027'));
     }
     if (to === 'Completed') {
       await t.press(page, '[data-step=Completed]');
