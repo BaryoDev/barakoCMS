@@ -1,6 +1,7 @@
 using System.Text.Json;
 using barakoCMS.Extensions;
 using barakoCMS.Features.Public;
+using barakoCMS.Features.Tenants.Erase;
 using barakoCMS.Infrastructure.Schema;
 using barakoCMS.Models;
 using FluentAssertions;
@@ -63,6 +64,15 @@ public class PublicListTotalsTests
     private const string Forced =
         "select string_agg(relname || ' ' || relforcerowsecurity, ',' order by relname) from pg_class "
         + "where oid in ('public.mt_doc_contents'::regclass, 'public.barako_list_counts'::regclass)";
+
+    private const string ContentTriggers =
+        "select count(*)::text from pg_trigger where tgrelid = 'public.mt_doc_contents'::regclass "
+        + "and tgname like 'barako\\_list\\_counts%'";
+
+    /// <summary>The tenants that have a stored row.</summary>
+    private const string Partitions =
+        "select coalesce(string_agg(t, ',' order by t collate \"C\"), '') "
+        + "from (select distinct tenant_id as t from public.barako_list_counts) s";
 
     private readonly IntegrationTestFixture _factory;
 
@@ -465,11 +475,13 @@ public class PublicListTotalsTests
         }
 
         await database.ExecuteAsync(await File.ReadAllTextAsync(PathOf(file), Ct));
+        (await ScalarAsync(database.ConnectionString, ContentTriggers)).Should().Be("0");
 
         await using var after = await SlugLookupIndexTests.StartAsync(database.ConnectionString);
         var store = after.Services.GetRequiredService<IDocumentStore>();
         ListTotals.IsReady(store).Should().BeFalse();
         await Lists.SaveAsync(store, Home, Entry(Type));
+        await SaveChangeDeleteAsync(store);
         await using var session = store.QuerySession();
         (await session.Query<Content>().CountAsync(c => c.ContentType == Type, Ct)).Should().Be(2);
         // Without the columns the list is the plain query, which PublicListColumnsTests covers.
@@ -477,6 +489,162 @@ public class PublicListTotalsTests
         {
             (await TotalAsync(store, Home)).Should().Be(2);
         }
+    }
+
+    /// <summary>The default tenant cannot be erased, so the cleanup is called for it here. It holds two partitions.</summary>
+    [Fact]
+    public async Task The_erase_cleanup_removes_only_the_totals_of_a_tenant_with_no_entries_left()
+    {
+        await using var host = await HostAsync(walled: false);
+        var admin = AdminOf(host);
+        await Lists.SaveAsync(host.Store, Home, Entry(Type));
+        await Lists.SaveAsync(host.Store, Tenant.DefaultSlug, Entry(Type));
+        await Lists.SaveAsync(host.Store, Other, Entry(Type));
+        var cleanup = new ListCountsEraseCleanup(host.Store);
+
+        await cleanup.CleanUpAsync(Other, 100, Ct);
+        (await ScalarAsync(admin, Partitions)).Should().Be($"{Home},{Other},default", "the tenant has an entry");
+
+        await Lists.RawAsync(host.Store, Home, $"delete from public.mt_doc_contents where tenant_id = '{Other}'");
+        await cleanup.CleanUpAsync(Other, 100, Ct);
+        (await ScalarAsync(admin, Partitions)).Should().Be($"{Home},default", "only the erased tenant's rows go");
+
+        await Lists.RawAsync(host.Store, Home, "delete from public.mt_doc_contents");
+        await cleanup.CleanUpAsync(Tenant.DefaultSlug, 100, Ct);
+        (await ScalarAsync(admin, Partitions)).Should().BeEmpty("the default tenant is two partitions");
+    }
+
+    /// <summary>One part of the tenant policy wrong at a time, with the wall on and off.</summary>
+    [Theory]
+    [InlineData(true, "drop policy marten_tenant_isolation on public.barako_list_counts")]
+    [InlineData(true, "alter table public.barako_list_counts disable row level security")]
+    [InlineData(true, "alter table public.barako_list_counts no force row level security")]
+    [InlineData(false, "create policy marten_tenant_isolation on public.barako_list_counts using (false)")]
+    [InlineData(false, "alter table public.barako_list_counts enable row level security")]
+    [InlineData(false, "alter table public.barako_list_counts force row level security")]
+    public async Task A_start_puts_back_each_part_of_the_totals_policy(bool walled, string switched)
+    {
+        await using var host = await HostAsync(walled);
+        var admin = AdminOf(host);
+        var right = await ScalarAsync(admin, Shape);
+        await Lists.RawAsync(host.Store, Home, switched);
+        (await ScalarAsync(admin, Shape)).Should().NotBe(right);
+
+        await host.App.ApplyMartenSchemaAsync();
+
+        (await ScalarAsync(admin, Shape)).Should().Be(right);
+    }
+
+    [Fact]
+    public async Task The_drop_statements_remove_every_totals_object_and_entries_still_save()
+    {
+        await using var host = await HostAsync(walled: true);
+        var admin = AdminOf(host);
+        await Lists.SaveAsync(host.Store, Home, Entry(Type), Entry(Type));
+
+        await Lists.RawAsync(host.Store, Home, ListTotals.DropSql("public"));
+        await Lists.RawAsync(host.Store, Home, ListTotals.DropSql("public"));
+
+        (await ScalarAsync(admin, Shape)).Should().BeEmpty();
+        await ListTotals.CheckAsync(host.Store, Ct);
+        ListTotals.IsReady(host.Store).Should().BeFalse();
+        await SaveChangeDeleteAsync(host.Store);
+        (await TotalAsync(host.Store, Home)).Should().Be(2);
+    }
+
+    /// <summary>With the wall off the rebuild's own lock on the entries is what stops a writer.</summary>
+    [Fact]
+    public async Task A_rebuild_holds_off_writers_and_then_leaves_direct_writes_out()
+    {
+        await using var host = await HostAsync(walled: false);
+        var draft = Entry(Type, ContentStatus.Draft);
+        await Lists.SaveAsync(host.Store, Home, draft, Entry(Type));
+        await using var rebuilder = await OpenAsync(host.Store);
+        await using var transaction = await rebuilder.BeginTransactionAsync(Ct);
+        await RunAsync(rebuilder, "select public.barako_list_counts_rebuild()");
+
+        await WriteRefusedAsync(host.Store, draft.Id);
+        await using var direct = new NpgsqlCommand(
+            $"insert into public.barako_list_counts values ('{Home}', '{Type}', 0, 999, 5)", rebuilder);
+        (await direct.ExecuteNonQueryAsync(Ct)).Should().Be(0, "the rebuild is over, though its transaction is not");
+
+        await transaction.CommitAsync(Ct);
+        (await SameAsync(AdminOf(host), "rebuild")).Should().NotBeEmpty();
+    }
+
+    /// <summary>
+    /// The file up to the first thing it creates. Its triggers stop writers too, but only from where
+    /// they are made.
+    /// </summary>
+    [Fact]
+    public async Task The_migration_holds_off_writers_before_it_creates_anything()
+    {
+        await using var host = await HostAsync(walled: false);
+        var draft = Entry(Type, ContentStatus.Draft);
+        await Lists.SaveAsync(host.Store, Home, draft);
+        var file = await File.ReadAllTextAsync(PathOf("content-list-counts.sql"), Ct);
+        await using var migrator = await OpenAsync(host.Store);
+        await using var transaction = await migrator.BeginTransactionAsync(Ct);
+
+        await RunAsync(migrator, file[..file.IndexOf("CREATE TABLE IF NOT EXISTS", StringComparison.Ordinal)]);
+
+        await WriteRefusedAsync(host.Store, draft.Id);
+    }
+
+    /// <summary>
+    /// A second run waits for a reader of the entries. Holding the totals while it waits would deadlock
+    /// with a list read, which takes the entries and then the totals.
+    /// </summary>
+    [Fact]
+    public async Task A_second_run_of_the_migration_takes_the_entries_before_the_totals()
+    {
+        await using var host = await HostAsync(walled: false);
+        var admin = AdminOf(host);
+        await using var reader = await OpenAsync(host.Store);
+        await using var migrator = await OpenAsync(host.Store);
+        await using var reading = await reader.BeginTransactionAsync(Ct);
+        await RunAsync(reader, "lock table public.mt_doc_contents in access share mode");
+
+        var migrating = RunFileAsync(migrator, "content-list-counts.sql");
+        await WaitForBlockedAsync(admin, migrator.ProcessID);
+        var held = await ScalarAsync(admin,
+            "select coalesce(string_agg(mode, ','), '') from pg_locks "
+            + $"where pid = {migrator.ProcessID} and granted and relation = 'public.barako_list_counts'::regclass");
+        await reading.CommitAsync(Ct);
+        await migrating;
+
+        held.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// With every shared row taken, or in a repeatable read transaction, a writer does not wait and
+    /// takes the row named after its own backend.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_writer_with_no_shared_row_to_take_writes_one_named_after_itself(bool repeatableRead)
+    {
+        await using var host = await HostAsync(walled: false);
+        var draft = Entry(Type, ContentStatus.Draft);
+        await Lists.SaveAsync(host.Store, Home, draft);
+        await using var holder = await OpenAsync(host.Store);
+        if (!repeatableRead)
+        {
+            await RunAsync(holder, "select pg_advisory_lock(1112689475, i) from generate_series(0, 255) i");
+        }
+
+        await using var writer = await OpenAsync(host.Store);
+        await RunAsync(writer, "set lock_timeout = '1s'");
+        await using var transaction = await writer.BeginTransactionAsync(
+            repeatableRead ? System.Data.IsolationLevel.RepeatableRead : System.Data.IsolationLevel.ReadCommitted, Ct);
+        await RunAsync(writer, Publish(draft.Id));
+        await transaction.CommitAsync(Ct);
+        await RunAsync(holder, "select pg_advisory_unlock_all()");
+
+        (await ScalarAsync(AdminOf(host),
+                "select coalesce(string_agg(concat_ws(' ', slot, n), ','), '') from public.barako_list_counts"))
+            .Should().Be($"-{writer.ProcessID} 1");
     }
 
     private async Task<Lists.Host> HostAsync(bool walled)
@@ -586,6 +754,28 @@ public class PublicListTotalsTests
         (await SameAsync(admin, "savepoint rollback")).Should().NotBe(before);
     }
 
+    private static async Task SaveChangeDeleteAsync(IDocumentStore store)
+    {
+        var entry = Entry(Type);
+        await Lists.SaveAsync(store, Home, entry);
+        await Lists.EditAsync(store, entry.Id, c => c.Status = ContentStatus.Draft);
+        await using var session = store.LightweightSession();
+        session.Delete<Content>(entry.Id);
+        await session.SaveChangesAsync(Ct);
+    }
+
+    /// <summary>A change to a draft, which touches no total, so only a lock on the entries can hold it.</summary>
+    private static async Task WriteRefusedAsync(IDocumentStore store, Guid draft)
+    {
+        await using var writer = await OpenAsync(store);
+        await RunAsync(writer, "set lock_timeout = '1s'");
+
+        var write = () => RunAsync(writer, $"update public.mt_doc_contents set data = data where id = '{draft}'");
+
+        (await write.Should().ThrowAsync<PostgresException>())
+            .Which.SqlState.Should().Be(PostgresErrorCodes.LockNotAvailable);
+    }
+
     private static async Task<string> SameAsync(string admin, string what)
     {
         var kept = await ScalarAsync(admin, Kept);
@@ -667,7 +857,7 @@ public class PublicListTotalsTests
             await Task.Delay(TimeSpan.FromMilliseconds(100), Ct);
         }
 
-        throw new Xunit.Sdk.XunitException("The read never waited for a lock.");
+        throw new Xunit.Sdk.XunitException("The statement never waited for a lock.");
     }
 
     /// <summary>The tables read under an aggregate node of the statement's plan.</summary>
