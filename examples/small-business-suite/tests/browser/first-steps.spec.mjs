@@ -125,10 +125,18 @@ async function shop(at) {
   await choose('Aling Nena General Store');
   await open('Till', 'Sell');
   await readyToWork(at);
+  // F9 in the very moment the button can be pressed: a fast cashier must not lose it.
+  await page.evaluate(() => {
+    const ready = () => [...document.querySelectorAll('button[aria-keyshortcuts="F9"]')].some((b) => b.getAttribute('aria-disabled') !== 'true');
+    const watch = new MutationObserver(() => {
+      if (!ready()) return;
+      watch.disconnect();
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true, cancelable: true }));
+    });
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true });
+  });
   await page.getByRole('combobox', { name: 'Scan or type an item' }).fill('CAN-01');
   await page.keyboard.press('Enter');
-  await main.getByRole('list', { name: 'Items in this sale' }).getByRole('listitem').first().waitFor();
-  await page.keyboard.press('F9');
   await dialog.getByText('To pay', { exact: true }).waitFor();
   await page.keyboard.type('100');
   await page.keyboard.press('Enter');

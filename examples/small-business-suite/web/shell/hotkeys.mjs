@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef } from './ui.mjs';
+import { createContext, useContext, useLayoutEffect, useRef } from './ui.mjs';
 
 // Every open dialog is a layer. A shortcut works only on the layer on top, so F9 behind a dialog cannot take a payment.
 const layers = [0];
@@ -47,7 +47,8 @@ export function useHotkeys(map) {
   const latest = useRef(map);
   latest.current = map;
   const names = Object.keys(map).filter((name) => map[name]).join(' ');
-  useEffect(() => {
+  // Bound together with the button on the screen: bound after it, a fast F9 would be lost.
+  useLayoutEffect(() => {
     const drops = names.split(' ').filter(Boolean).map((name) => bindKey(name, layer, (event) => latest.current[name]?.(event)));
     return () => drops.forEach((drop) => drop());
   }, [names, layer]);
