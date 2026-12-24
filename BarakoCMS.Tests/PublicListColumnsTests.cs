@@ -233,9 +233,15 @@ public class PublicListColumnsTests
         }
 
         (await database.IsTrueAsync(Shape)).Should().BeTrue();
-        (await database.LedgerAsync()).Should().Contain("core/6.0.0/content-list-columns applied")
-            .And.Contain("core/6.0.0/content-list-vacuum applied")
-            .And.Contain("core/6.0.0/content-slug-key baselined", "one file rewrote the table and added both");
+        var ledger = await database.LedgerAsync();
+        ledger.Should().Contain("core/6.0.0/content-list-columns applied")
+            .And.Contain("core/6.0.0/content-list-vacuum applied");
+        // Only here was the row removed, so only here can db-migrate have written it.
+        if (change.Contains("slug-key", StringComparison.Ordinal))
+        {
+            ledger.Should().Contain("core/6.0.0/content-slug-key baselined", "one file rewrote the table and added both");
+        }
+
         await using var after = await SlugLookupIndexTests.StartAsync(database.ConnectionString);
         ListColumns.IsReady(after.Services.GetRequiredService<IDocumentStore>()).Should().BeTrue();
     }
