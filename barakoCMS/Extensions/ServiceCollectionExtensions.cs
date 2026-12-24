@@ -3215,6 +3215,7 @@ public static class ServiceCollectionExtensions
             // A lookup by slug and a plain list use their columns only where this database has them.
             await barakoCMS.Infrastructure.Schema.SlugKey.CheckAsync(store, CancellationToken.None);
             await barakoCMS.Infrastructure.Schema.ListColumns.CheckAsync(store, CancellationToken.None);
+            await barakoCMS.Infrastructure.Schema.ListTotals.CheckAsync(store, CancellationToken.None);
 
             // After the table exists, so a fresh database has day partitions before the first write.
             if (barakoCMS.Infrastructure.Partitioning.WebhookDeliveryPartitioning.IsEnabled(applyLockConfiguration))

@@ -8,13 +8,14 @@ namespace barakoCMS.Features.Public;
 
 /// <summary>
 /// The statement a plain public list is read with on a database that has <see cref="ListColumns"/>: one
-/// page and the exact total. A plain list has no filter, sort, near or changedSince.
+/// page and the exact total. A plain list has no filter, sort, near or changedSince. With
+/// <see cref="ListTotals"/> the total is read from the stored rows, and counted here without them.
 /// </summary>
 /// <remarks>
 /// Every condition is an equality on a plain column, so it can be an index condition with row level
-/// security on. The count and the page share those conditions, and the count is on every row, so a page
-/// past the end needs no second statement. Marten adds no tenant condition to a raw statement, so each
-/// read of the table carries its own. The columns decide which entries match, and
+/// security on. The total and the page share those conditions and one snapshot, and the total is on
+/// every row, so a page past the end needs no second statement. Marten adds no tenant condition to a raw
+/// statement, so each read of a table carries its own. The columns decide which entries match, and
 /// <see cref="PublicDelivery.ToPublic"/> still checks each entry it is handed.
 /// </remarks>
 internal static class PublicListSql
@@ -23,7 +24,8 @@ internal static class PublicListSql
         IQuerySession session, string type, bool member, int skip, int take, CancellationToken ct)
     {
         var options = session.DocumentStore.Options;
-        await using var command = new NpgsqlCommand(Statement(options.DatabaseSchemaName, member));
+        await using var command = new NpgsqlCommand(
+            Statement(options.DatabaseSchemaName, member, ListTotals.IsReady(session.DocumentStore)));
         command.Parameters.Add(new NpgsqlParameter { Value = session.TenantId });
         command.Parameters.Add(new NpgsqlParameter { Value = type });
         command.Parameters.Add(new NpgsqlParameter { Value = skip });
@@ -48,19 +50,32 @@ internal static class PublicListSql
         return (page, total);
     }
 
-    private static string Statement(string schema, bool member)
+    private static string Statement(string schema, bool member, bool storedTotal)
     {
         var table = $"{schema}.mt_doc_contents";
         var audience = member
             ? $"(list_sensitivity = {(int)SensitivityLevel.Public} OR list_sensitivity = {(int)SensitivityLevel.Members})"
             : $"list_sensitivity = {(int)SensitivityLevel.Public}";
         var matching = $"tenant_id = $1 AND list_type = $2 AND list_status = {(int)ContentStatus.Published} AND {audience}";
+        var page = $"SELECT id, list_created FROM {table} WHERE {matching} ORDER BY list_created DESC, id OFFSET $3 LIMIT $4";
+
+        // The content table has to be named before the totals table. TRUNCATE locks them in that order
+        // (the trigger truncates the totals), and a statement that locks them the other way round
+        // deadlocks with it. So the page is written first and joined from the right.
+        var rows = storedTotal
+            ? $"""
+                ({page}) p
+                RIGHT JOIN (SELECT coalesce(sum(n), 0)::bigint AS total_rows FROM {schema}.{ListTotals.Table}
+                    WHERE tenant_id = $1 AND list_type = $2 AND {audience}) t ON true
+                """
+            : $"""
+                (SELECT count(*) AS total_rows FROM {table} WHERE {matching}) t
+                LEFT JOIN LATERAL ({page}) p ON true
+                """;
 
         return $"""
             SELECT d.id, d.data, t.total_rows
-            FROM (SELECT count(*) AS total_rows FROM {table} WHERE {matching}) t
-            LEFT JOIN LATERAL (SELECT id, list_created FROM {table} WHERE {matching}
-                ORDER BY list_created DESC, id OFFSET $3 LIMIT $4) p ON true
+            FROM {rows}
             LEFT JOIN {table} d ON d.tenant_id = $1 AND d.id = p.id
             ORDER BY p.list_created DESC, p.id
             """;
