@@ -155,6 +155,12 @@
           "xunit.v3.runner.common": "[4.0.3]"
         }
       },
+      "phschool.graderunner": {
+        "type": "Project",
+        "dependencies": {
+          "PhSchool.Rules": "[1.0.0, )"
+        }
+      },
       "phschool.rules": {
         "type": "Project"
       },
