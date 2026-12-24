@@ -273,7 +273,13 @@ async function story(browser, base, width, theme) {
     ['impossible-amount', 'Warning', 'VCH-AMOUNT-NOT-POSSIBLE', /^The billed amount cannot be right/],
     ['impossible-charges', 'Warning', 'VCH-CHARGES-NOT-POSSIBLE', /^The learner's fees add up to less than zero/],
   ];
-  assert.equal(await on('.choices button').count(), planted.length + 2);
+  const notes = [
+    ['same-grade-last-year', 'VCH-INFO-LEFT-SAME-GRADE-LAST-YEAR', /^In the same grade for part of last yearParol, Carlito K/],
+    ['credit-not-posted', 'VCH-INFO-CREDIT-NOT-POSTED', /^On the draft bill, but not on the account yet.*Parol, Carlito K/],
+    ['no-summary', 'VCH-INFO-NO-SUMMARY', /^The bill has no summary by grade/],
+    ['grant-ended', 'VCH-GRANT-ENDED', /^The grant has endedParol, Carlito K.*The billing cut-off is not known/],
+  ];
+  assert.equal(await on('.choices button').count(), planted.length + notes.length + 1);
   for (const [name, severity, code, rule] of planted) {
     await on('#plant-' + name).click();
     assert.equal(await on('#findings').count(), 0);
@@ -289,13 +295,36 @@ async function story(browser, base, width, theme) {
     assert.doesNotMatch(text, /learner-\d|section-\d|programme|under esc/);
     if (['left-early', 'enrolled-twice'].includes(name)) await shot('vouchers-' + name);
   }
-  await on('#plant-same-grade-last-year').click();
+  for (const [name, code, words] of notes) {
+    await on('#plant-' + name).click();
+    await on('#run-check').click();
+    assert.equal(await on('#findings').textContent(), 'No mistakes found', name);
+    assert.match(await on(`.finding.Info[data-code="${code}"]`).textContent(), words);
+  }
+  const clean = async () => {
+    await tab('vouchers');
+    await on('#plant-none').click();
+    await on('#run-check').click();
+    assert.equal(await on('#findings').textContent(), 'No mistakes found');
+    assert.equal(await on('.finding.Error, .finding.Warning').count(), 0);
+    for (const [, code] of notes) assert.equal(await on(`.finding[data-code="${code}"]`).count(), 0, code);
+  };
+  await clean();
+
+  // Take a voucher back for real, check, undo, check.
+  await tab('tuition');
+  await on('#learner').selectOption('learner-3');
+  await takeBack('36,925.50', 11);
+  await tab('vouchers');
   await on('#run-check').click();
-  assert.equal(await on('#findings').textContent(), 'No mistakes found');
-  assert.match(await on('.finding.Info[data-code="VCH-INFO-LEFT-SAME-GRADE-LAST-YEAR"]').textContent(), /^In the same grade for part of last yearParol/);
-  await on('#plant-none').click();
-  await on('#run-check').click();
-  assert.equal(await on('#findings').textContent(), 'No mistakes found');
+  assert.equal(await on('#findings').textContent(), '1 finding');
+  const back = on('.finding.Warning');
+  assert.equal(await back.count(), 1);
+  assert.equal(await back.getAttribute('data-code'), 'VCH-CREDIT-VOIDED');
+  assert.match(await back.textContent(), /^The voucher was taken back, but it is still on the bill.*Parol, Carlito K.*8,000\.00 was reversed/);
+  await shot('voucher-taken-back');
+  await on('#undo').click();
+  await clean();
 
   await tab('needs');
   assert.ok(await on('.list h3').count() > 0);

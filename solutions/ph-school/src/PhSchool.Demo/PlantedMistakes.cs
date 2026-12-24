@@ -57,6 +57,7 @@ internal static class PlantedMistakes
             $"The proof of income class of {Learner} is now not on file.",
             r => r with { Documents = [.. r.Documents!.Where(d => d.LearnerId != Learner || d.Kind != "proof-of-income-class")] }),
         .. Rare(),
+        .. Notes(),
     ];
 
     /// <summary>These are harder to see in the records. Two of them need a programme rule nobody here has read, so one is made up.</summary>
@@ -135,6 +136,28 @@ internal static class PlantedMistakes
                         Id = "enrolment-3-last-year", SchoolYear = new SchoolYear(2026), Status = EnrolmentStatus.Dropped, EnrolledOn = new DateOnly(2026, 6, 8), LeftOn = new DateOnly(2026, 9, 4),
                     },
                 ],
+            },
+            true),
+    ];
+
+    /// <summary>Nothing is wrong yet. The check only says what to look at before the bill goes out.</summary>
+    private static PlantedMistake[] Notes() =>
+    [
+        new(
+            "credit-not-posted",
+            "Voucher not on the account yet",
+            $"The voucher of {Learner} is on the draft bill and now not on the account.",
+            r => r with { SubsidyCredits = [.. r.SubsidyCredits!.Where(c => c.LearnerId != Learner)] },
+            true),
+        new("no-summary", "No summary by grade", "The draft bill now has no summary by grade.", r => r with { BillingSummary = [] }, true),
+        new(
+            "grant-ended",
+            "Grant ended, cut-off not known",
+            $"The grant of {Learner} now ended on 25 June 2027. The billing cut-off is now not known, only for this trial.",
+            r => r with
+            {
+                Programmes = Edit(r.Programmes, p => p.Id == VoucherDesk.Programme, p => p with { CutOffs = PolicyValue<IReadOnlyList<BillingCutOff>>.Unknown("Taken out for this trial.") }),
+                Grants = Edit(r.Grants, g => g.LearnerId == Learner, g => g with { Status = GrantStatus.Ended, EndedOn = LeftOn }),
             },
             true),
     ];

@@ -16,6 +16,10 @@ internal static class VoucherWords
         VoucherCodes.AmountNotPossible => "The billed amount cannot be right",
         VoucherCodes.ChargesNotPossible => "The learner's fees add up to less than zero",
         VoucherCodes.LeftSameGradeLastYear => "In the same grade for part of last year",
+        VoucherCodes.CreditVoided => "The voucher was taken back, but it is still on the bill",
+        VoucherCodes.CreditNotPosted => "On the draft bill, but not on the account yet",
+        VoucherCodes.NoSummary => "The bill has no summary by grade",
+        VoucherCodes.GrantEnded => "The grant has ended",
         _ => null,
     };
 }
