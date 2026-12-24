@@ -43,17 +43,18 @@
     }
   ],
   "real": [
+    "Work on several computers of one office over a secure connection. This was tried with test computers, not yet in a real office",
     "Keep everything in a database, with who changed what and when. Copying it to a safe place and putting it back are written down step by step",
     "Sign-in for each person. A registrar, cashier, teacher, principal, auditor and health officer each see only what their role needs, and one school cannot see the records of another",
     "Set up a school on the screens: the year, terms, sections, subjects, classes, fees, payment plans and staff",
     "Add learners, parents and papers. Enrol a learner, move one to another section, transfer or drop one, and take back a mistake with a reason",
-    "Charge a whole grade level at once, post payments, and void one with a reason. A voided payment stays in the list, crossed out",
+    "List what each family owes and for how long. Charge a whole grade level at once, post payments, and void one with a reason. A voided payment stays in the list, crossed out",
     "Attendance and raw scores on a phone or a computer. A teacher locks a term, and only the principal opens it again, with a reason",
     "Term grades with every step, worked out by the same rules as this page. Term grades from another school can be typed in",
     "Report cards with versions. The one a family got never changes, and staff see what is different now",
     "The end of the year: averages, remedial marks, decisions of the school head, and the award list",
-    "Keep voucher programs, grants and bills, and run the voucher check on them",
-    "Fill in the official SF2 for senior high school, SF5, SF6, SF8 and SF10 from the blank the school downloads, and check a class before it is typed into LIS"
+    "Keep voucher programs, grants and bills, and run the voucher check on them. It also compares the money received with the bill, to the centavo",
+    "Fill in the official SF2 for senior high school, SF5, SF6, SF8 and SF10 from the blank the school downloads, with the grades of locked terms where the old blank has a box for them. Check a class before it is typed into LIS"
   ],
   "works": [
     "Enrol a learner, with the papers that are still to follow",
@@ -76,7 +77,7 @@
     "Grades match the rules we could read. Nobody here has read the signed order. A separate checker compared the grades with 107 hidden cases: 102 matched, 1 did not, 3 could not run and 1 was withdrawn. Only 2 were full worked examples quoted from the order itself, so this is not proof yet.",
     "No real school has used it yet",
     "DepEd has not seen or approved any of this",
-    "The voucher check does not yet compare the money received with the bill. That part is being built",
+    "The voucher check, with the money received, was tried only on made-up schools where we planted the mistakes. No list of mistakes from a real auditor has been used",
     "One weight for a subject group differs between two sources. The signed order will settle it.",
     "Grades in SF10, and the counts by descriptor in SF5 and SF6. These blanks are from before the three terms. SF10 has four quarter columns, and SF5 and SF6 print the old descriptors. No official blank for three terms has been seen",
     "The official SF1, SF2, SF3, SF4, SF7 and SF9 for kinder to Grade 10. They are drawn in a school layout until an official blank is here",
@@ -84,6 +85,6 @@
     "Nutritional status in SF8. A health worker still reads it from the tables",
     "Grades that a transferee brings from another school. The rules can use them, but this page has no box to type them in",
     "Voucher rules that nobody here has read: the amounts, the billing cut-off date, repeaters and transferees. The check only warns about these, or says it cannot check them yet",
-    "Grades on SF5 and SF10 in the real system. It fills in the rest of the boxes and leaves these empty"
+    "Many people at once. The real system was tried with a few computers and made-up records, not in a busy office"
   ]
 }
