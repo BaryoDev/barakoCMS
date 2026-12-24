@@ -30,7 +30,8 @@ namespace barakoCMS.Infrastructure.Multitenancy;
 /// A partition holding rows with no registry entry is not reached.
 ///
 /// With enforcement off, a job that can say in one query which tenants have work due narrows the list
-/// with <see cref="NarrowToDueAsync"/>, so a pass over idle tenants costs the same at any number of them.
+/// with <see cref="ListDueAsync"/> or <see cref="NarrowToDueAsync"/>, so a pass over idle tenants costs
+/// the same at any number of them.
 ///
 /// A tenant that is being erased, or was, is left out of every list (<see cref="IsLeftAlone"/>): a pass
 /// that visited it would claim work in it, or write into the partition after the erase removed what was there.
@@ -49,53 +50,81 @@ internal static class TenantPartitions
     /// <summary>Whether a background pass leaves the tenant alone: an erase has started on it, or finished.</summary>
     public static bool IsLeftAlone(Tenant tenant) => tenant.Erasure is not null || tenant.Status == TenantStatus.Erased;
 
-    public static async Task<IReadOnlyList<string>> ListAsync(
-        IDocumentStore store, IConfiguration configuration, string distinctTenantIdsSql, CancellationToken ct)
+    /// <summary>
+    /// What <see cref="ListAsync"/> gives, less the tenants with nothing due. With enforcement off the
+    /// due query goes first, so a pass with nothing due anywhere sends that one query and lists no tenant.
+    /// </summary>
+    /// <remarks>
+    /// Where <see cref="ListAsync"/> would read the rows, the tenants with due rows are that list already
+    /// narrowed, so the whole table is not read for it.
+    /// </remarks>
+    /// <param name="store">The store the jobs share.</param>
+    /// <param name="configuration">Says whether the database enforces tenancy, and the tenancy mode.</param>
+    /// <param name="distinctTenantIdsSql">The query for <see cref="ListAsync"/>.</param>
+    /// <param name="dueTenantIdsSql">Selects the tenant ids with work due at <c>@now</c>. Too many is fine, too few is not.</param>
+    /// <param name="now">The time the job tests due work against.</param>
+    /// <param name="logger">Told when the due query fails, which lists every tenant.</param>
+    /// <param name="ct">Ends the pass.</param>
+    public static async Task<IReadOnlyList<string>> ListDueAsync(
+        IDocumentStore store, IConfiguration configuration, string distinctTenantIdsSql,
+        string dueTenantIdsSql, DateTimeOffset now, ILogger logger, CancellationToken ct)
     {
-        var listed = await ListAllAsync(store, configuration, distinctTenantIdsSql, ct);
-        var alone = await LeftAloneAsync(store, ct);
-        return alone.Count == 0 ? listed : listed.Where(id => !alone.Contains(TenantScopes.SlugFor(id))).ToList();
+        if (await DueAsync(store, configuration, dueTenantIdsSql, now, logger, ct) is not { } due)
+        {
+            return await ListAsync(store, configuration, distinctTenantIdsSql, ct);
+        }
+
+        if (due.Count == 0)
+        {
+            return [];
+        }
+
+        return ServesDefaultPartition(configuration)
+            ? await WithoutLeftAloneAsync(store, [.. due], ct)
+            : (await RegisteredInMultiAsync(store, ct)).Where(due.Contains).ToList();
     }
 
     /// <summary>
     /// The listed tenants that have work due, asked in one query. The answer only ever removes tenants
-    /// from <paramref name="listed"/> and keeps its order, so a tenant the list leaves out stays out.
+    /// from the list and keeps its order, so a tenant the list leaves out stays out.
     /// </summary>
     /// <remarks>
-    /// Under enforcement a query across tenants cannot be asked, and the list comes back as it is. So
-    /// does a list whose narrowing failed, which is logged, so one bad query cannot stop the job.
-    ///
-    /// <c>dueTenantIdsSql</c> selects the tenant ids with work due at <c>@now</c>. It may name too many
-    /// tenants and never too few.
+    /// The list comes back as it is under enforcement, where a query across tenants cannot be asked, and
+    /// when the query failed, so one bad query cannot stop the job.
     /// </remarks>
     public static async Task<IReadOnlyList<string>> NarrowToDueAsync(
         IDocumentStore store, IConfiguration configuration, IReadOnlyList<string> listed,
         string dueTenantIdsSql, DateTimeOffset now, ILogger logger, CancellationToken ct)
     {
-        if (listed.Count == 0 || Enforced(configuration))
+        if (listed.Count == 0 || await DueAsync(store, configuration, dueTenantIdsSql, now, logger, ct) is not { } due)
         {
             return listed;
+        }
+
+        return listed.Where(due.Contains).ToList();
+    }
+
+    /// <summary>The tenants with work due, or null when enforcement is on or the query failed, which is logged.</summary>
+    private static async Task<HashSet<string>?> DueAsync(
+        IDocumentStore store, IConfiguration configuration, string dueTenantIdsSql, DateTimeOffset now, ILogger logger, CancellationToken ct)
+    {
+        if (Enforced(configuration))
+        {
+            return null;
         }
 
         try
         {
-            var due = (await FromRowsAsync(store, dueTenantIdsSql, ct, now)).ToHashSet(StringComparer.Ordinal);
-            return listed.Where(due.Contains).ToList();
+            return (await FromRowsAsync(store, dueTenantIdsSql, ct, now)).ToHashSet(StringComparer.Ordinal);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogWarning(ex, "Narrowing the tenants to those with work due failed; every listed tenant is visited this pass");
-            return listed;
+            logger.LogWarning(ex, "Asking which tenants have work due failed; every listed tenant is visited this pass");
+            return null;
         }
     }
 
-    private static async Task<HashSet<string>> LeftAloneAsync(IDocumentStore store, CancellationToken ct)
-    {
-        await using var session = store.QuerySession();
-        return (await session.Query<Tenant>().ToListAsync(ct)).Where(IsLeftAlone).Select(t => t.Slug).ToHashSet(StringComparer.Ordinal);
-    }
-
-    private static async Task<IReadOnlyList<string>> ListAllAsync(
+    public static async Task<IReadOnlyList<string>> ListAsync(
         IDocumentStore store, IConfiguration configuration, string distinctTenantIdsSql, CancellationToken ct)
     {
         // In Multi, registered tenants and nothing else, whether or not Postgres enforces the
@@ -103,21 +132,41 @@ internal static class TenantPartitions
         // are. Inactive tenants stay listed, for the reason given above.
         if (!ServesDefaultPartition(configuration))
         {
-            return (await FromRegistryAsync(store, ct))
-                .Where(slug => slug != StorageConstants.DefaultTenantId && slug != Tenant.DefaultSlug)
-                .ToList();
+            return await RegisteredInMultiAsync(store, ct);
         }
 
-        return Enforced(configuration)
+        // The registry list always holds the default partition, so it too is checked against an erased default tenant.
+        var partitions = Enforced(configuration)
             ? await FromRegistryAsync(store, ct)
             : await FromRowsAsync(store, distinctTenantIdsSql, ct);
+        return await WithoutLeftAloneAsync(store, partitions, ct);
+    }
+
+    private static async Task<IReadOnlyList<string>> RegisteredInMultiAsync(IDocumentStore store, CancellationToken ct) =>
+        (await FromRegistryAsync(store, ct))
+            .Where(slug => slug != StorageConstants.DefaultTenantId && slug != Tenant.DefaultSlug)
+            .ToList();
+
+    private static async Task<IReadOnlyList<string>> WithoutLeftAloneAsync(
+        IDocumentStore store, IReadOnlyList<string> partitions, CancellationToken ct)
+    {
+        var alone = (await TenantsAsync(store, ct)).Where(IsLeftAlone).Select(t => t.Slug).ToHashSet(StringComparer.Ordinal);
+        return alone.Count == 0 ? partitions : partitions.Where(id => !alone.Contains(TenantScopes.SlugFor(id))).ToList();
+    }
+
+    /// <summary>Every tenant with only what a listing reads filled in. The rest of the document is not fetched.</summary>
+    private static async Task<IReadOnlyList<Tenant>> TenantsAsync(IDocumentStore store, CancellationToken ct)
+    {
+        await using var session = store.QuerySession();
+        return await session.Query<Tenant>()
+            .Select(t => new Tenant { Slug = t.Slug, Status = t.Status, Erasure = t.Erasure })
+            .ToListAsync(ct);
     }
 
     /// <summary>Every registered tenant, active or not, and the default partition.</summary>
     public static async Task<IReadOnlyList<string>> FromRegistryAsync(IDocumentStore store, CancellationToken ct)
     {
-        await using var session = store.QuerySession();
-        var slugs = (await session.Query<Tenant>().ToListAsync(ct)).Where(t => !IsLeftAlone(t)).Select(t => t.Slug);
+        var slugs = (await TenantsAsync(store, ct)).Where(t => !IsLeftAlone(t)).Select(t => t.Slug);
 
         return slugs
             .Prepend(StorageConstants.DefaultTenantId)

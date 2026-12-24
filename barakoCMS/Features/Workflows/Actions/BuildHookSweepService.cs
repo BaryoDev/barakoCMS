@@ -84,9 +84,8 @@ internal sealed class BuildHookSweepService(
     {
         var fired = 0;
 
-        var listed = await TenantPartitions.ListAsync(store, config, PartitionsWithPendingBuildsSql, ct);
-        var due = await TenantPartitions.NarrowToDueAsync(
-            store, config, listed, PartitionsWithDueBuildsSql, clock.GetUtcNow(), _logger, ct);
+        var due = await TenantPartitions.ListDueAsync(
+            store, config, PartitionsWithPendingBuildsSql, PartitionsWithDueBuildsSql, clock.GetUtcNow(), _logger, ct);
 
         foreach (var tenantId in due)
         {

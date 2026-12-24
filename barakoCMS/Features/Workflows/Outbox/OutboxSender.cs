@@ -84,8 +84,8 @@ internal sealed class OutboxSender(
     {
         var sent = 0;
 
-        var listed = await TenantPartitions.ListAsync(store, config, PartitionsWithMessagesSql, ct);
-        var due = await TenantPartitions.NarrowToDueAsync(store, config, listed, PartitionsWithDueMessagesSql, now, logger, ct);
+        var due = await TenantPartitions.ListDueAsync(
+            store, config, PartitionsWithMessagesSql, PartitionsWithDueMessagesSql, now, logger, ct);
 
         foreach (var tenantId in due)
         {
