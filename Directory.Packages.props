@@ -25,7 +25,7 @@
   </ItemGroup>
 
   <ItemGroup Label="Persistence and storage">
-    <PackageVersion Include="Marten" Version="9.64.1" />
+    <PackageVersion Include="Marten" Version="9.64.2" />
     <!-- Marten 9 already brings JasperFx transitively; referenced explicitly because the host
          calls RunJasperFxCommands for the db-patch / db-assert / db-apply schema commands, and a
          compile-time dependency should not rest on someone else's dependency graph. -->
@@ -37,7 +37,7 @@
     <PackageVersion Include="WolverineFx.RuntimeCompilation" Version="6.68.4" />
     <!-- Was floating (3.7.*) before central management, so two builds of the same commit could
          resolve different versions. Pinned to what it last resolved to. -->
-    <PackageVersion Include="AWSSDK.S3" Version="4.1.4.3" />
+    <PackageVersion Include="AWSSDK.S3" Version="4.1.100.2" />
     <PackageVersion Include="Talaan" Version="0.5.0" />
   </ItemGroup>
 
@@ -67,10 +67,10 @@
     <PackageVersion Include="AspNetCore.HealthChecks.System" Version="9.0.0" />
     <!-- Tracing. Nothing here is registered unless Tracing:Otlp:Endpoint is set; see
          docs/tracing.md. The two instrumentation packages release on their own version line. -->
-    <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
-    <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
-    <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />
-    <PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.21.0" />
+    <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.22.0" />
+    <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.22.0" />
+    <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.22.0" />
+    <PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.22.0" />
     <PackageVersion Include="prometheus-net.AspNetCore" Version="8.2.1" />
     <PackageVersion Include="Serilog.AspNetCore" Version="10.0.0" />
     <PackageVersion Include="Serilog.Sinks.Console" Version="6.1.2" />
@@ -80,10 +80,10 @@
   <ItemGroup Label="Email">
     <!-- MailKit rather than System.Net.Mail.SmtpClient, which Microsoft's own docs tell you not to
          use for new code. Brings MimeKit.Core with it. -->
-    <PackageVersion Include="MailKit" Version="5.1.0" />
+    <PackageVersion Include="MailKit" Version="5.1.1" />
     <!-- Email template bodies are markdown. Markdig is BSD-2-Clause with no dependencies on
          net10.0, and the pipeline it is used with turns raw HTML off. -->
-    <PackageVersion Include="Markdig" Version="1.6.0" />
+    <PackageVersion Include="Markdig" Version="1.8.0" />
   </ItemGroup>
 
   <ItemGroup Label="Infrastructure">
@@ -94,7 +94,7 @@
          KubernetesClient used to hold the core at 18.1.0, and NSwag alone resolves 16.3.0, so the
          shipped image would have gone back two majors on a parser it feeds untrusted text. Transitive
          pinning is on, so this is the whole fix. -->
-    <PackageVersion Include="YamlDotNet" Version="18.1.0" />
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <!-- Module discovery reads the application's deps.json through this. Already resolved
          transitively (Serilog.Settings.Configuration, Mvc.Testing); referenced directly because
          core now compiles against it. -->
@@ -117,7 +117,7 @@
   <ItemGroup Label="Testing">
     <PackageVersion Include="coverlet.collector" Version="10.1.1" />
     <PackageVersion Include="FastEndpoints.Testing" Version="8.3.0" />
-    <PackageVersion Include="FluentAssertions" Version="8.11.0" />
+    <PackageVersion Include="FluentAssertions" Version="8.12.1" />
     <!-- Test only: an OpenFeature SDK with the stock OFREP provider reads the FeatureFlags module's
          OFREP routes, which is the proof #628 asks for. Nothing shipped references either. -->
     <PackageVersion Include="OpenFeature" Version="2.14.2" />

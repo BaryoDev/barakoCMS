@@ -152,7 +152,9 @@ internal sealed partial class FileStore
             return new FileImportResult(FileImportOutcome.ScannerUnavailable);
         }
 
-        await RecordRefusalAsync(fileName, contentType, size, file.Owner, suppliedBy: null, scan, ct);
+        var once = new Guid(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes($"barakocms:file.refused:{tenant.Slug}:{file.Id:N}"))[..16]);
+        await RecordRefusalAsync(fileName, contentType, size, file.Owner, suppliedBy: null, scan, ct, once);
         return new FileImportResult(FileImportOutcome.SkippedInfected);
     }
 

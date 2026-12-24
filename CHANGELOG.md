@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.10.2] - 2026-12-24
+
+This is a security release. It carries two fixes and nothing else. The API contract version stays at 16 (`ApiContract.Version`), the delivery contract at 10 and the module contract at 1. There are no migrations. Only the core, the contract package, the testing package and the template package change version.
+
+### Security
+
+- **A stack exhaustion advisory in `YamlDotNet` is closed.** The package came in through `KubernetesClient` and `NJsonSchema.Yaml` at 16.3.0. It is pinned to 18.1.2 in `Directory.Packages.props`, the version that fixes GHSA-r5w3-c3gf-w53h (High, CVE-2026-142212). **If your own code uses `YamlDotNet`, this moves it up two major versions.** The `BarakoCMS` package now requires 18.1.2 or later, and a project that references an older version directly fails to restore with NU1605 until it moves to 18.1.2. Check your own YAML code after the update.
+- **The 5.10.1 images carry a glibc with a known advisory.** The `barako-cms` and `barako-cms-decaf` images of this release are built on a newer build of the same .NET runtime base image, with the fix for CVE-2026-136270. `Dockerfile` and `Dockerfile.suite` pin it by digest, on the same tag as before.
+
 ## [5.10.1] - 2026-12-10
 
 This is a security release. It carries two fixes and nothing else. The API contract version stays at 16 (`ApiContract.Version`), the delivery contract at 10 and the module contract at 1. There are no migrations. Only the core, the contract package, the testing package and the template package change version.
