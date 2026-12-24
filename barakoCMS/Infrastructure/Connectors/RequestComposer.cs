@@ -164,12 +164,18 @@ internal sealed class RequestComposer(
         Connector connector, Content content, string template, CancellationToken ct)
     {
         var schema = await AccountContentTypes.ResolveAsync(session, content.ContentType, ct);
-        if (schema is null) return null;
+        if (schema is null)
+        {
+            return null;
+        }
 
         var grants = ConnectorGrants.SetOf(connector.AllowedFields);
         try
         {
-            if ((JobRefusal(template, schema, grants) ?? Refuse([template], schema, grants, content)) is not null) return null;
+            if ((JobRefusal(template, schema, grants) ?? Refuse([template], schema, grants, content)) is not null)
+            {
+                return null;
+            }
 
             return new PollJobValue(
                 Substitute(template, content, [], Escaping.None, Mask.None),
@@ -185,7 +191,10 @@ internal sealed class RequestComposer(
         RequestDefinition definition, Connector connector, Content content, PollJobValue job, CancellationToken ct)
     {
         var composed = await ComposeGuardedAsync(definition, connector, content, null, null, null, job.Value, ct);
-        if (!composed.Ok || !job.Granted) return composed;
+        if (!composed.Ok || !job.Granted)
+        {
+            return composed;
+        }
 
         // A header that reads a granted field is kept out of a delivery row, and so is one Job put it in.
         var held = definition.HeaderTemplates.Where(h => HoldsPollHole(h.Value)).Select(h => h.Key);
