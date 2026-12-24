@@ -1,0 +1,100 @@
+SHSF6!D3	{school.name}	left: School Name | above: School Form 6 Summarized Report of Learner Statu | here:  | below: 
+SHSF6!D5	{semester}	left: Semester | above: School Form 6 Summarized Report of Learner Statu | here:  | below: 
+SHSF6!D13:D20	{grade11.0.semester.complete.male} to {grade11.7.semester.complete.male}	left:  | above: TRACK/STRAND/COURSE / GRADE 11 / MALE | here:  | below: 
+SHSF6!D21	{totals.grade11.semester.complete.male}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 11 / MALE | here:  | below: GRADE 12
+SHSF6!D24:D32	{grade12.0.semester.complete.male} to {grade12.8.semester.complete.male}	left:  | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!D33	{totals.grade12.semester.complete.male}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!D34	{totals.all.semester.complete.male}	left: TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!D36	{schoolHead}	left: Prepared and Submitted By: | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: Signature of School Head over Printed Name
+SHSF6!I3	{school.id}	left: School ID | above: School Form 6 Summarized Report of Learner Statu | here:  | below: 
+SHSF6!I5	{schoolYear}	left: School Year | above: School Form 6 Summarized Report of Learner Statu | here:  | below: 
+SHSF6!I13:I20	{grade11.0.semester.incomplete.total} to {grade11.7.semester.incomplete.total}	left:  | above: TRACK/STRAND/COURSE / GRADE 11 / TOTAL | here:  | below: 
+SHSF6!I21	{totals.grade11.semester.incomplete.total}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 11 / TOTAL | here:  | below: GRADE 12
+SHSF6!I24:I32	{grade12.0.semester.incomplete.total} to {grade12.8.semester.incomplete.total}	left:  | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!I33	{totals.grade12.semester.incomplete.total}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!I34	{totals.all.semester.incomplete.total}	left: TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!L3	{school.district}	left: District | above: School Form 6 Summarized Report of Learner Statu | here:  | below: 
+SHSF6!L13:L20	{grade11.0.semester.total.total} to {grade11.7.semester.total.total}	left:  | above: TRACK/STRAND/COURSE / GRADE 11 / TOTAL | here:  | below: 
+SHSF6!L21	{totals.grade11.semester.total.total}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 11 / TOTAL | here:  | below: GRADE 12
+SHSF6!L24:L32	{grade12.0.semester.total.total} to {grade12.8.semester.total.total}	left:  | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!L33	{totals.grade12.semester.total.total}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!L34	{totals.all.semester.total.total}	left: TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!P3	{school.division}	left: Division | above: School Form 6 Summarized Report of Learner Statu | here:  | below: 
+SHSF6!P13:P20	{grade11.0.schoolYear.irregular.male} to {grade11.7.schoolYear.irregular.male}	left:  | above: TRACK/STRAND/COURSE / GRADE 11 / MALE | here:  | below: 
+SHSF6!P21	{totals.grade11.schoolYear.irregular.male}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 11 / MALE | here:  | below: GRADE 12
+SHSF6!P24:P32	{grade12.0.schoolYear.irregular.male} to {grade12.8.schoolYear.irregular.male}	left:  | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!P33	{totals.grade12.schoolYear.irregular.male}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!P34	{totals.all.schoolYear.irregular.male}	left: TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: Noted By:
+SHSF6!T3	{school.region}	left: Region | above: School Form 6 Summarized Report of Learner Statu | here:  | below: 
+SHSF6!T13:T20	{grade11.0.schoolYear.total.female} to {grade11.7.schoolYear.total.female}	left:  | above: TRACK/STRAND/COURSE / GRADE 11 / FEMALE | here:  | below: 
+SHSF6!T21	{totals.grade11.schoolYear.total.female}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 11 / FEMALE | here:  | below: GRADE 12
+SHSF6!T24:T32	{grade12.0.schoolYear.total.female} to {grade12.8.schoolYear.total.female}	left:  | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!T33	{totals.grade12.schoolYear.total.female}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!T34	{totals.all.schoolYear.total.female}	left: TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!A13:A20	{grade11.0.track} to {grade11.7.track}	left:  | above: TRACK/STRAND/COURSE / GRADE 11 / GRADE LEVEL | here:  | below: 
+SHSF6!A24:A32	{grade12.0.track} to {grade12.8.track}	left:  | above: TRACK/STRAND/COURSE / GRADE 12 / SUB TOTAL | here:  | below: 
+SHSF6!E13:E20	{grade11.0.semester.complete.female} to {grade11.7.semester.complete.female}	left:  | above: TRACK/STRAND/COURSE / GRADE 11 / FEMALE | here:  | below: 
+SHSF6!E21	{totals.grade11.semester.complete.female}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 11 / FEMALE | here:  | below: GRADE 12
+SHSF6!E24:E32	{grade12.0.semester.complete.female} to {grade12.8.semester.complete.female}	left:  | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!E33	{totals.grade12.semester.complete.female}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!E34	{totals.all.semester.complete.female}	left: TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!F13:F20	{grade11.0.semester.complete.total} to {grade11.7.semester.complete.total}	left:  | above: TRACK/STRAND/COURSE / GRADE 11 / TOTAL | here:  | below: 
+SHSF6!F21	{totals.grade11.semester.complete.total}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 11 / TOTAL | here:  | below: GRADE 12
+SHSF6!F24:F32	{grade12.0.semester.complete.total} to {grade12.8.semester.complete.total}	left:  | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!F33	{totals.grade12.semester.complete.total}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!F34	{totals.all.semester.complete.total}	left: TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!G13:G20	{grade11.0.semester.incomplete.male} to {grade11.7.semester.incomplete.male}	left:  | above: TRACK/STRAND/COURSE / GRADE 11 / MALE | here:  | below: 
+SHSF6!G21	{totals.grade11.semester.incomplete.male}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 11 / MALE | here:  | below: GRADE 12
+SHSF6!G24:G32	{grade12.0.semester.incomplete.male} to {grade12.8.semester.incomplete.male}	left:  | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!G33	{totals.grade12.semester.incomplete.male}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!G34	{totals.all.semester.incomplete.male}	left: TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!H13:H20	{grade11.0.semester.incomplete.female} to {grade11.7.semester.incomplete.female}	left:  | above: TRACK/STRAND/COURSE / GRADE 11 / FEMALE | here:  | below: 
+SHSF6!H21	{totals.grade11.semester.incomplete.female}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 11 / FEMALE | here:  | below: GRADE 12
+SHSF6!H24:H32	{grade12.0.semester.incomplete.female} to {grade12.8.semester.incomplete.female}	left:  | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!H33	{totals.grade12.semester.incomplete.female}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!H34	{totals.all.semester.incomplete.female}	left: TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: Reviewed & Validated By:
+SHSF6!J13:J20	{grade11.0.semester.total.male} to {grade11.7.semester.total.male}	left:  | above: TRACK/STRAND/COURSE / GRADE 11 / MALE | here:  | below: 
+SHSF6!J21	{totals.grade11.semester.total.male}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 11 / MALE | here:  | below: GRADE 12
+SHSF6!J24:J32	{grade12.0.semester.total.male} to {grade12.8.semester.total.male}	left:  | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!J33	{totals.grade12.semester.total.male}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!J34	{totals.all.semester.total.male}	left: TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!K13:K20	{grade11.0.semester.total.female} to {grade11.7.semester.total.female}	left:  | above: TRACK/STRAND/COURSE / GRADE 11 / FEMALE | here:  | below: 
+SHSF6!K21	{totals.grade11.semester.total.female}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 11 / FEMALE | here:  | below: GRADE 12
+SHSF6!K24:K32	{grade12.0.semester.total.female} to {grade12.8.semester.total.female}	left:  | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!K33	{totals.grade12.semester.total.female}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!K34	{totals.all.semester.total.female}	left: TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!M13:M20	{grade11.0.schoolYear.regular.male} to {grade11.7.schoolYear.regular.male}	left:  | above: TRACK/STRAND/COURSE / GRADE 11 / MALE | here:  | below: 
+SHSF6!M21	{totals.grade11.schoolYear.regular.male}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 11 / MALE | here:  | below: GRADE 12
+SHSF6!M24:M32	{grade12.0.schoolYear.regular.male} to {grade12.8.schoolYear.regular.male}	left:  | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!M33	{totals.grade12.schoolYear.regular.male}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!M34	{totals.all.schoolYear.regular.male}	left: TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!N13:N20	{grade11.0.schoolYear.regular.female} to {grade11.7.schoolYear.regular.female}	left:  | above: TRACK/STRAND/COURSE / GRADE 11 / FEMALE | here:  | below: 
+SHSF6!N21	{totals.grade11.schoolYear.regular.female}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 11 / FEMALE | here:  | below: GRADE 12
+SHSF6!N24:N32	{grade12.0.schoolYear.regular.female} to {grade12.8.schoolYear.regular.female}	left:  | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!N33	{totals.grade12.schoolYear.regular.female}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!N34	{totals.all.schoolYear.regular.female}	left: TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!O13:O20	{grade11.0.schoolYear.regular.total} to {grade11.7.schoolYear.regular.total}	left:  | above: TRACK/STRAND/COURSE / GRADE 11 / TOTAL | here:  | below: 
+SHSF6!O21	{totals.grade11.schoolYear.regular.total}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 11 / TOTAL | here:  | below: GRADE 12
+SHSF6!O24:O32	{grade12.0.schoolYear.regular.total} to {grade12.8.schoolYear.regular.total}	left:  | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!O33	{totals.grade12.schoolYear.regular.total}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!O34	{totals.all.schoolYear.regular.total}	left: TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!Q13:Q20	{grade11.0.schoolYear.irregular.female} to {grade11.7.schoolYear.irregular.female}	left:  | above: TRACK/STRAND/COURSE / GRADE 11 / FEMALE | here:  | below: 
+SHSF6!Q21	{totals.grade11.schoolYear.irregular.female}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 11 / FEMALE | here:  | below: GRADE 12
+SHSF6!Q24:Q32	{grade12.0.schoolYear.irregular.female} to {grade12.8.schoolYear.irregular.female}	left:  | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!Q33	{totals.grade12.schoolYear.irregular.female}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!Q34	{totals.all.schoolYear.irregular.female}	left: TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!R13:R20	{grade11.0.schoolYear.irregular.total} to {grade11.7.schoolYear.irregular.total}	left:  | above: TRACK/STRAND/COURSE / GRADE 11 / TOTAL | here:  | below: 
+SHSF6!R21	{totals.grade11.schoolYear.irregular.total}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 11 / TOTAL | here:  | below: GRADE 12
+SHSF6!R24:R32	{grade12.0.schoolYear.irregular.total} to {grade12.8.schoolYear.irregular.total}	left:  | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!R33	{totals.grade12.schoolYear.irregular.total}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!R34	{totals.all.schoolYear.irregular.total}	left: TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!S13:S20	{grade11.0.schoolYear.total.male} to {grade11.7.schoolYear.total.male}	left:  | above: TRACK/STRAND/COURSE / GRADE 11 / MALE | here:  | below: 
+SHSF6!S21	{totals.grade11.schoolYear.total.male}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 11 / MALE | here:  | below: GRADE 12
+SHSF6!S24:S32	{grade12.0.schoolYear.total.male} to {grade12.8.schoolYear.total.male}	left:  | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!S33	{totals.grade12.schoolYear.total.male}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!S34	{totals.all.schoolYear.total.male}	left: TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!U13:U20	{grade11.0.schoolYear.total.total} to {grade11.7.schoolYear.total.total}	left:  | above: TRACK/STRAND/COURSE / GRADE 11 / TOTAL | here:  | below: 
+SHSF6!U21	{totals.grade11.schoolYear.total.total}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 11 / TOTAL | here:  | below: GRADE 12
+SHSF6!U24:U32	{grade12.0.schoolYear.total.total} to {grade12.8.schoolYear.total.total}	left:  | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!U33	{totals.grade12.schoolYear.total.total}	left: SUB TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 
+SHSF6!U34	{totals.all.schoolYear.total.total}	left: TOTAL | above: TRACK/STRAND/COURSE / GRADE 12 / GRADE 11 | here:  | below: 

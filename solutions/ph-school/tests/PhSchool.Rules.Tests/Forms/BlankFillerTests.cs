@@ -12,7 +12,7 @@ namespace PhSchool.Rules.Tests.Forms;
 /// <summary>What a map and its filler do, on a made-up blank. OfficialBlankTests does the same on the real ones.</summary>
 public sealed class BlankFillerTests
 {
-    private static readonly byte[] Blank = Sheet();
+    internal static readonly byte[] Blank = Sheet();
 
     [Fact]
     public void A_value_goes_to_its_cell_and_a_repeated_part_to_each_place()
@@ -133,12 +133,12 @@ public sealed class BlankFillerTests
         parse.Should().Throw<FormLayoutException>().WithMessage("*no anchor*");
     }
 
-    private static FormObject Data(int years, int learners = 1) => Object(
+    internal static FormObject Data(int years, int learners = 1) => Object(
         ("school", Text("Invented Academy")),
         ("years", List(Enumerable.Range(0, years).Select(year => (FormData)Object(("grade", Number(7 + year)))))),
         ("learners", List(Enumerable.Range(1, learners).Select(learner => (FormData)Object(("name", Text($"Learner {learner}")))))));
 
-    private static BlankMap Map() => BlankMap.Parse(MapText(""));
+    internal static BlankMap Map(string open = "") => BlankMap.Parse(MapText(open));
 
     private static string MapText(string open) => $$$"""
         {
@@ -149,14 +149,14 @@ public sealed class BlankFillerTests
           "anchors": [ { "sheet": "Form", "at": "A1", "text": "School" }, { "sheet": "Form", "at": "A2", "text": "Grade level" } ],
           "sheets": [ { "name": "Form",
             "cells": [ { "at": "B1", "bind": "school", "fits": 30 } ],
-            "blocks": [ { "name": "learners", "list": "learners", "firstRow": 20, "itemsPerPage": 2, "cells": [ { "at": "A20", "bind": "name" } ] } ] } ],
+            "blocks": [ { "name": "learners", "list": "learners", "firstRow": 20, "itemsPerPage": 2, "cells": [ { "at": "A20", "bind": "name", "fits": 12 } ] } ] } ],
           "repeats": [ { "list": "years", "places": [ { "item": 0, "sheet": "Form" }, { "item": 1, "sheet": "Form", "rowsDown": 10 } ],
             "cells": [ { "at": "B3", "bind": "grade" }, { "at": "C3", "template": "Grade {grade} of {/school} {{x}}" } ] } ],
           "open": [ {{{open}}} ]
         }
         """;
 
-    private static byte[] Sheet(string? a1 = "School", string? a2 = "Grade level") => FakeOfficialBlank.Build(parts =>
+    internal static byte[] Sheet(string? a1 = "School", string? a2 = "Grade level", string more = "", Action<Dictionary<string, byte[]>>? change = null) => FakeOfficialBlank.Build(parts =>
     {
         string Printed(string at, string? text) => text is null ? "" : $"""<c r="{at}" t="inlineStr"><is><t xml:space="preserve">{text}</t></is></c>""";
         parts["xl/workbook.xml"] = Encoding.UTF8.GetBytes("""
@@ -164,7 +164,8 @@ public sealed class BlankFillerTests
             """);
         parts["xl/sharedStrings.xml"] = Encoding.UTF8.GetBytes("""<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>""");
         parts["xl/worksheets/sheet1.xml"] = Encoding.UTF8.GetBytes($"""
-            <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">{Printed("A1", a1)}<c r="B1" s="2"/></row><row r="2">{Printed("A2", a2)}</row></sheetData></worksheet>
+            <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">{Printed("A1", a1)}<c r="B1" s="2"/></row><row r="2">{Printed("A2", a2)}</row>{more}</sheetData></worksheet>
             """);
+        change?.Invoke(parts);
     });
 }

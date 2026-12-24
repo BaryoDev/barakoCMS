@@ -12,16 +12,20 @@ namespace PhSchool.Rules.Forms;
 /// <param name="ComparedWithOfficialBlank">
 /// Stays false until a person has compared the drawn form with the official blank and settled every difference.
 /// </param>
+/// <param name="Open">What nobody has confirmed about this layout, in words for the person who uses it.</param>
 public sealed record FormLayout(
     string Id,
     string Title,
     RuleSource Source,
     IReadOnlyList<SheetLayout> Sheets,
     IReadOnlyDictionary<string, CellStyle>? Styles = null,
-    bool ComparedWithOfficialBlank = false)
+    bool ComparedWithOfficialBlank = false,
+    IReadOnlyList<string>? Open = null)
 {
     public IReadOnlyDictionary<string, CellStyle> Styles { get; init; } =
         Styles ?? new Dictionary<string, CellStyle>();
+
+    public IReadOnlyList<string> Open { get; init; } = Open ?? [];
 
     /// <summary>Reads and checks a layout. A property name the engine does not know is refused.</summary>
     public static FormLayout Parse(string json)

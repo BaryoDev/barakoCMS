@@ -33,33 +33,41 @@ internal sealed class CellEvaluator(
         }
     }
 
-    public CellContent Evaluate(CellLayout cell, int across, ItemScope? scope, PageContext page)
+    public CellContent Evaluate(CellPlace place)
     {
-        if (scope is { Item: null } && cell.Total is null)
+        if (place.Scope is { Item: null } && place.Cell.Total is null)
         {
             return CellContent.Empty;
         }
 
-        CellContent content = EvaluateContent(cell, across, scope, page);
+        CellContent content = EvaluateContent(place);
         int length = content switch
         {
             TextContent text => text.Value.Length,
             NumberContent number => CellStyle.Plain.Format(number.Value).Length,
             _ => 0,
         };
-        if (length > (cell.Fits ?? int.MaxValue))
+        if (length > (place.Cell.Fits ?? int.MaxValue))
         {
-            report(new DrawProblem(DrawProblemKind.DoesNotFit, sheet.Name, cell.At, cell.Bind ?? cell.Template ?? ""));
+            ReportHere(DrawProblemKind.DoesNotFit, place, PathOf(place.Cell));
         }
 
         return content;
     }
 
-    private CellContent EvaluateContent(CellLayout cell, int across, ItemScope? scope, PageContext page)
+    private static string PathOf(CellLayout cell) => cell.Bind ?? cell.Template ?? "";
+
+    /// <summary>For what is wrong with one value. A mistake in the layout is reported once, at the first item.</summary>
+    private void ReportHere(DrawProblemKind kind, CellPlace place, string path) =>
+        report(new DrawProblem(kind, sheet.Name, place.At.ToString(), path, place.Page.Pages > 1 ? place.Page.Page + 1 : null));
+
+    private CellContent EvaluateContent(CellPlace place)
     {
+        CellLayout cell = place.Cell;
         if (cell.Bind is string path)
         {
-            return ToContent(cell, Resolve(cell, path, across, scope, page));
+            FormData value = Resolve(place, path);
+            return value is FormNumber number ? CellContent.Number(number.Value) : Fit(place, ToText(cell, value));
         }
 
         if (cell.Template is string template)
@@ -68,52 +76,53 @@ internal sealed class CellEvaluator(
             bool anyValue = false;
             foreach (TemplateText.Part part in TemplateText.Split(template)!)
             {
-                string value = part.IsPath ? ToText(cell, Resolve(cell, part.Value, across, scope, page)) : part.Value;
+                string value = part.IsPath ? ToText(cell, Resolve(place, part.Value)) : part.Value;
                 anyValue |= part.IsPath && value.Length > 0;
                 text.Append(cell.Printed is not null && value.Length == 0 ? EmptyGap : value);
             }
 
-            return cell.Printed is not null && !anyValue ? CellContent.Empty : Fit(cell, text.ToString());
+            return cell.Printed is not null && !anyValue ? CellContent.Empty : Fit(place, text.ToString());
         }
 
-        return cell.Total is TotalLayout total ? Total(cell, total, across, page) : CellContent.Text(cell.Text ?? "");
+        return cell.Total is TotalLayout total ? Total(place, total) : CellContent.Text(cell.Text ?? "");
     }
 
-    private FormData Resolve(CellLayout cell, string path, int across, ItemScope? scope, PageContext page)
+    private FormData Resolve(CellPlace place, string path)
     {
+        ItemScope? scope = place.Scope;
         switch (path)
         {
             case "#page":
-                return FormData.Number(page.Page + 1);
+                return FormData.Number(place.Page.Page + 1);
             case "#pages":
-                return FormData.Number(page.Pages);
+                return FormData.Number(place.Page.Pages);
             case "#index" when scope is not null:
                 return FormData.Number(scope.Index + 1);
         }
 
         bool fromRoot = scope is null || path.StartsWith('/');
         FormData start = fromRoot ? data : scope!.Item!;
-        return Find(cell, start, path.TrimStart('/'), across);
+        return Find(place, start, path.TrimStart('/'));
     }
 
     /// <summary>Finds a path, with <c>*</c> standing for the column of a cell that is repeated across.</summary>
-    private FormData Find(CellLayout cell, FormData start, string path, int across)
+    private FormData Find(CellPlace place, FormData start, string path)
     {
         string[] steps = path.Split('.');
         int star = Array.IndexOf(steps, "*");
         if (star > 0 && start.Find(string.Join('.', steps[..star])) is FormList list)
         {
-            if (list.Items.Count > cell.Across)
+            if (list.Items.Count > place.Cell.Across)
             {
-                report(new DrawProblem(DrawProblemKind.TooManyItems, sheet.Name, cell.At, path));
+                ReportHere(DrawProblemKind.TooManyItems, place with { At = place.At.Offset(-place.Across, 0) }, path);
             }
 
-            if (across >= list.Items.Count)
+            if (place.Across >= list.Items.Count)
             {
                 return FormData.Blank;
             }
 
-            steps[star] = across.ToString(CultureInfo.InvariantCulture);
+            steps[star] = place.Across.ToString(CultureInfo.InvariantCulture);
         }
 
         if (start.Find(string.Join('.', steps)) is FormData found)
@@ -121,19 +130,16 @@ internal sealed class CellEvaluator(
             return found;
         }
 
-        report(new DrawProblem(DrawProblemKind.MissingPath, sheet.Name, cell.At, path));
+        report(new DrawProblem(DrawProblemKind.MissingPath, sheet.Name, place.Cell.At, path));
         return FormData.Blank;
     }
 
-    private CellContent ToContent(CellLayout cell, FormData value) =>
-        value is FormNumber number ? CellContent.Number(number.Value) : Fit(cell, ToText(cell, value));
-
-    private CellContent Fit(CellLayout cell, string text)
+    private CellContent Fit(CellPlace place, string text)
     {
         string cut = SpreadsheetText.Cut(text);
         if (cut.Length < text.Length)
         {
-            report(new DrawProblem(DrawProblemKind.TooLong, sheet.Name, cell.At, cell.Bind ?? cell.Template ?? ""));
+            ReportHere(DrawProblemKind.TooLong, place, PathOf(place.Cell));
         }
 
         return CellContent.Text(cut);
@@ -152,7 +158,7 @@ internal sealed class CellEvaluator(
             case FormBlank:
                 return "";
             default:
-                report(new DrawProblem(DrawProblemKind.WrongShape, sheet.Name, cell.At, cell.Bind ?? cell.Template ?? ""));
+                report(new DrawProblem(DrawProblemKind.WrongShape, sheet.Name, cell.At, PathOf(cell)));
                 return "";
         }
     }
@@ -160,21 +166,22 @@ internal sealed class CellEvaluator(
     /// <summary>
     /// A total of values that are all blank is blank, because nothing was recorded. A total of no items is 0.
     /// </summary>
-    private CellContent Total(CellLayout cell, TotalLayout total, int across, PageContext page)
+    private CellContent Total(CellPlace place, TotalLayout total)
     {
+        int page = place.Page.Page;
         int count = 0;
         int numbers = 0;
         decimal sum = 0;
         foreach (string name in total.Blocks)
         {
             int perPage = sheet.Blocks.First(block => block.Name == name).ItemsPerPage;
-            int from = total.Scope == TotalScope.Page ? page.Page * perPage : 0;
-            int to = total.Scope == TotalScope.All ? int.MaxValue : (page.Page + 1) * perPage;
+            int from = total.Scope == TotalScope.Page ? page * perPage : 0;
+            int to = total.Scope == TotalScope.All ? int.MaxValue : (page + 1) * perPage;
             IReadOnlyList<FormData> all = items[name];
             for (int i = from; i < Math.Min(to, all.Count); i++)
             {
                 count++;
-                FormData value = total.Field is null ? FormData.Blank : Find(cell, all[i], total.Field, across);
+                FormData value = total.Field is null ? FormData.Blank : Find(place, all[i], total.Field);
                 if (value is FormNumber number)
                 {
                     numbers++;
@@ -182,7 +189,7 @@ internal sealed class CellEvaluator(
                 }
                 else if (value is not FormBlank)
                 {
-                    report(new DrawProblem(DrawProblemKind.NotANumber, sheet.Name, cell.At, total.Field!));
+                    report(new DrawProblem(DrawProblemKind.NotANumber, sheet.Name, place.Cell.At, total.Field!));
                 }
             }
         }

@@ -132,7 +132,7 @@ public sealed class LeftoverTests
     private static string PageCell(string template, string printed = "Page ___ of _______") =>
         $$""", { "at": "A2", "template": "{{template}}", "printed": "{{printed}}" }""";
 
-    private static BlankMap Map(byte[] blank, string clear, string reviewed = "", string cell = "") => BlankMap.Parse($$"""
+    private static BlankMap Map(byte[] blank, string clear, string reviewed = "", string cell = "", string formulas = "Form B6|#2 C2") => BlankMap.Parse($$"""
         {
           "form": "X2", "title": "Invented form",
           "blank": { "name": "x2.xlsx", "sha256": "{{Convert.ToHexString(SHA256.HashData(blank))}}", "sourcePage": "none" },
@@ -141,6 +141,7 @@ public sealed class LeftoverTests
           "anchors": [ { "sheet": "Form", "at": "A1", "text": "School" } ],
           "sheets": [ { "name": "Form", "cells": [ { "at": "B1", "bind": "school" }{{cell}} ] } ],
           "clear": [ {{clear}} ],
+          "formulas": [ {{string.Join(", ", formulas.Split('|').Select(cells => cells.Split(' ')).Select(cells => $$"""{ "sheet": "{{cells[0]}}", "ranges": "{{cells[1]}}" }"""))}} ],
           "reviewed": [ {{reviewed}} ]
         }
         """);

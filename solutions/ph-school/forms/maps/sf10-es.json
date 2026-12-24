@@ -4,7 +4,7 @@
   "blank": {
     "name": "sf10-es.xlsx",
     "sha256": "9fe76439112510c0c063dc30a47049ba498f62fe842cb859d8c0b69001b651f0",
-    "sourcePage": "https://support.lis.deped.gov.ph/support/downloads/"
+    "sourcePage": "https://support.lis.deped.gov.ph/support/"
   },
   "source": {
     "instrument": "None printed on the blank, which is marked SFRT Revised 2017",
@@ -663,7 +663,12 @@
     { "sheet": "Front", "range": "AJ60:AS75", "reason": "Four quarters. How three terms go here is not decided." },
     { "sheet": "Back", "range": "H39:K54", "reason": "Four quarters. How three terms go here is not decided." },
     { "sheet": "Back", "range": "AB39:AF54", "reason": "Four quarters. How three terms go here is not decided." },
-    { "sheet": "Back", "range": "AF1:AI1", "reason": "The number of pages, which depends on how the school prints it." }
+    {
+      "sheet": "Back",
+      "range": "AF1:AI1",
+      "reason": "The number of pages, which depends on how the school prints it.",
+      "printed": { "AF1": "Page 2 of ________" }
+    }
   ],
   "clear": [
     { "sheet": "Front", "range": "V11", "reason": "Left over in the official file." }

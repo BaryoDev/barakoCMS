@@ -53,6 +53,16 @@ internal static class LeftoverBlank
         parts["xl/externalLinks/_rels/externalLink1.xml.rels"] = Text($"""
             <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{Office}/externalLinkPath" Target="/Users/LINKER/Grades.xlsx" TargetMode="External"/></Relationships>
             """);
+        parts["_rels/.rels"] = Text($"""
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{Office}/officeDocument" Target="xl/workbook.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/><Relationship Id="rId3" Type="{Office}/extended-properties" Target="docProps/app.xml"/></Relationships>
+            """);
+        parts["xl/_rels/workbook.xml.rels"] = Text(Encoding.UTF8.GetString(parts["xl/_rels/workbook.xml.rels"])
+            .Replace("</Relationships>", $"""<Relationship Id="rId9" Type="{Office}/externalLink" Target="externalLinks/externalLink1.xml"/></Relationships>""", StringComparison.Ordinal));
+        foreach (string part in new[] { "drawings/drawing1.xml", "drawings/_rels/drawing1.xml.rels", "media/image1.png", "printerSettings/printerSettings1.bin" })
+        {
+            parts.Remove("xl/" + part);
+        }
+
         parts["docProps/core.xml"] = Text("""
             <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Form</dc:title><dc:creator>AUTHOR</dc:creator><cp:lastModifiedBy>EDITOR</cp:lastModifiedBy></cp:coreProperties>
             """);

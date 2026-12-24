@@ -1,0 +1,63 @@
+Tick 22 box 1 is Yes	hasLrn	□ Yes
+Tick 23 box 1 is No	hasLrn	□ No 2. Returning (Balik-Aral) □ Yes □ No
+Tick 23 box 2 is Yes	returning	□ No 2. Returning (Balik-Aral) □ Yes □ No
+Tick 23 box 3 is No	returning	□ No 2. Returning (Balik-Aral) □ Yes □ No
+After 35	learner.birthCertificateNumber	PSA Birth Certificate No. (if available upon registration) Learner Reference No. (LRN) Last Name Birthdate (mm/dd/yyyy) (after: (if available upon registration))
+Boxes 37	learner.lrn	
+Boxes 50	learner.lastName	
+Boxes 71	learner.birthDate	
+Boxes 89	learner.firstName	
+Boxes 110	learner.middleName	
+Boxes 139	learner.nameExtension	
+Under 36	learner.birthPlace	Place of Birth (Municipality/City)
+Under 84	learner.motherTongue	Mother Tongue
+Under 85	learner.age	Age
+Tick 86 box 1 is Male	learner.sex	Sex □ Male
+Tick 87 box 1 is Female	learner.sex	□ Female
+Tick 132 box 1 is Yes	indigenousPeople.member	□ Yes
+Tick 134 box 1 is No	indigenousPeople.member	□ No If Yes, please specify:
+After 134	indigenousPeople.community	□ No If Yes, please specify:
+Tick 135 box 1 is Yes	fourPs.beneficiary	Is your family a beneficiary of 4Ps? □ Yes □ No
+Tick 135 box 2 is No	fourPs.beneficiary	Is your family a beneficiary of 4Ps? □ Yes □ No
+Under 152	currentAddress.street	House No./Street
+Under 153	currentAddress.streetName	Street Name
+Under 154	currentAddress.barangay	Barangay
+Under 156	currentAddress.municipality	Municipality/City
+Under 157	currentAddress.province	Province
+Under 158	currentAddress.country	Country
+Under 159	currentAddress.zipCode	Zip Code
+Tick 163 box 1 is Yes	permanentAddress.sameAsCurrent	□ Yes
+Tick 164 box 1 is No	permanentAddress.sameAsCurrent	□ No
+Under 173	permanentAddress.street	House No./Street
+Under 174	permanentAddress.streetName	Street Name
+Under 178	permanentAddress.barangay	Barangay
+Under 5	permanentAddress.municipality	Municipality/City
+Under 182	permanentAddress.province	Province
+Under 10	permanentAddress.country	Country
+Under 183	permanentAddress.zipCode	Zip Code
+Under 192	father.lastName	Last Name
+Under 194	father.firstName	First Name
+Under 196	father.middleName	Middle Name
+Under 198	father.contactNumber	Contact Number
+Under 206	mother.lastName	Last Name
+Under 208	mother.firstName	First Name
+Under 210	mother.middleName	Middle Name
+Under 212	mother.contactNumber	Contact Number
+Under 220	guardian.lastName	Last Name
+Under 222	guardian.firstName	First Name
+Under 224	guardian.middleName	Middle Name
+Under 226	guardian.contactNumber	Contact Number
+After 230	lastSchool.gradeLevel	Last Grade Level Completed Last School Year Completed (after: Completed)
+After 230	lastSchool.schoolYear	Last Grade Level Completed Last School Year Completed
+After 232	lastSchool.name	Last School Attented School ID (after: Attented)
+Boxes 234	lastSchool.id	
+Tick 243 box 1 is First	semester	Semester □ 1st Sem □ 2nd Sem
+Tick 243 box 2 is Second	semester	Semester □ 1st Sem □ 2nd Sem
+Tick 257 box 1 is Modular (Print)	learningModalities	□ Modular (Print)
+Tick 258 box 1 is Online	learningModalities	□ Online
+Tick 259 box 1 is Radio-Based Instruction	learningModalities	□ Radio-Based Instruction
+Tick 260 box 1 is Blended	learningModalities	□ Blended
+Tick 261 box 1 is Modular (Digital)	learningModalities	□ Modular (Digital)
+Tick 262 box 1 is Educational Television	learningModalities	□ Educational Television
+Tick 263 box 1 is Homeschooling	learningModalities	□ Homeschooling
+Tick 264 box 1 is Face to Face	learningModalities	□ Face to Face

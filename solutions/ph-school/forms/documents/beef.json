@@ -1,10 +1,11 @@
 {
   "form": "BEEF",
   "title": "Enhanced Basic Education Enrollment Form",
-  "blank": {"name": "beef.docx", "sha256": "495da1515593c154eb74f53c7db9bb0cce4092d68f8d6458f3d46e9ea1691dd7", "sourcePage": "https://support.lis.deped.gov.ph/support/downloads/"},
+  "blank": {"name": "beef.docx", "sha256": "495da1515593c154eb74f53c7db9bb0cce4092d68f8d6458f3d46e9ea1691dd7", "sourcePage": "https://support.lis.deped.gov.ph/support/"},
   "source": {"instrument": "None printed on the blank", "paragraph": null, "effectiveFrom": null, "status": "Assumption"},
   "drawnFor": "One learner who enrols, with the questions on distance learning that the form was enhanced with. Senior High School learners give one of two semesters.",
   "capitals": true,
+  "printNote": "The words of this form are in Arial Narrow. Print it from Microsoft Word on a computer that has that font. Without the font, or in another program, its lines and boxes move.",
   "printedSha256": "013a13addb69101e743c8e9f3134340cb45f43256cac715c0b172a3f5e6a816e",
   "fields": [
     { "kind": "Tick", "at": 22, "label": "□ Yes", "bind": "hasLrn", "is": "Yes", "nth": 1 },

@@ -4,7 +4,7 @@
   "blank": {
     "name": "shsf1-7.xlsx",
     "sha256": "15d4d1dbbe7c8e05bd307f4179cbc26e7073a005e8d0fccc3db90a20665d655f",
-    "sourcePage": "https://support.lis.deped.gov.ph/support/downloads/"
+    "sourcePage": "https://support.lis.deped.gov.ph/support/"
   },
   "source": {
     "instrument": "None printed on the form. The last sheet of the same file is marked SFRT 2017",
@@ -218,6 +218,9 @@
   "shorten": [
     { "sheet": "SHSF-3", "range": "D13:AA52", "reason": "The form asks for month, day and year. The columns are too narrow for the year, so only the month and day are written." },
     { "sheet": "SHSF-3", "range": "D54:AA91", "reason": "The form asks for month, day and year. The columns are too narrow for the year, so only the month and day are written." }
+  ],
+  "formulas": [
+    { "sheet": "Nutritional Status", "ranges": "A12:A56 A58:A59 A61 A63 A65:A108" }
   ],
   "reviewed": [
     { "sheet": "SHSF-1", "place": "A11:A50 A52:A91", "reason": "Printed row numbers." },

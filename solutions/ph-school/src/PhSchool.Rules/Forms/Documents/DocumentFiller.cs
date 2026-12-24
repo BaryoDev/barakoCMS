@@ -9,7 +9,8 @@ using PhSchool.Rules.Forms.Workbooks;
 namespace PhSchool.Rules.Forms.Documents;
 
 /// <param name="Problems">What was missing or does not fit. It names places and paths, never a value.</param>
-public sealed record FilledDocument(byte[] File, IReadOnlyList<DrawProblem> Problems, bool IsTheMappedBlank);
+/// <param name="PrintNote">What the person who prints it has to know, in words for that person.</param>
+public sealed record FilledDocument(byte[] File, IReadOnlyList<DrawProblem> Problems, bool IsTheMappedBlank, string? PrintNote = null);
 
 /// <summary>Writes values on a copy of an official blank that is a Word file, and changes nothing else in it.</summary>
 public static class DocumentFiller
@@ -19,6 +20,11 @@ public static class DocumentFiller
 
     // In half points. The labels of the form are 13.
     private const int ValueSize = 18;
+
+    // A letter wider than its box is not drawn at all. In this font and size even a W is within the 10.3 points of a
+    // box, on a computer without the font of the form too: every system has Arial or one of the same widths.
+    private const string BoxFont = "Arial";
+    private const int BoxSize = 16;
 
     private static readonly string[] PartsOfPeople = ["comments", "footnotes", "endnotes", "customXml", "people", "glossary"];
 
@@ -33,6 +39,7 @@ public static class DocumentFiller
         if (!known)
         {
             CheckPrintsTheSame(map, package, text);
+            ForeignParts.Refuse(package, ForeignParts.OfDocuments, []);
         }
 
         List<DrawProblem> problems = [];
@@ -50,9 +57,10 @@ public static class DocumentFiller
             Tick(map, [.. boxes], text, data, problems);
         }
 
+        problems.AddRange(ValuesWithoutABox.Find(map.Fields.SelectMany(field => new[] { field.Bind, field.Bind + ".*" }), data));
         package.ReplaceXml(DocumentText.Part, document);
         TemplateCleaner.EmptyProperties(package);
-        return new FilledDocument(package.ToBytes(), problems, known);
+        return new FilledDocument(package.ToBytes(), problems, known, map.PrintNote);
     }
 
     private static void CheckLabels(DocumentMap map, DocumentText text)
@@ -130,7 +138,7 @@ public static class DocumentFiller
 
         if (field.Kind == DocumentFieldKind.Under)
         {
-            paragraph.Add(Run(word, new XElement(word + "br"), Text(word, value)));
+            paragraph.Add(Run(word, ValueSize, new XElement(word + "br"), Text(word, value)));
             return;
         }
 
@@ -154,6 +162,8 @@ public static class DocumentFiller
             {
                 return piece;
             }
+
+            soFar = soFar.Length > field.After.Length ? soFar[^field.After.Length..] : soFar;
         }
 
         throw new WorkbookException($"The {map.Form} blank does not have the words the value at {field} follows.");
@@ -169,8 +179,11 @@ public static class DocumentFiller
 
         foreach ((int index, XElement box) in boxes.Index().Where(box => box.Index < value.Length && DocumentText.Printed(box.Item).Length == 0))
         {
-            // The boxes have no margin, so the space keeps the letter off the line.
-            box.Add(Run(box.Name.Namespace, Text(box.Name.Namespace, "\u00A0" + value[index])));
+            // The boxes have no margin, so the space keeps the letter off the line. The widest two have no room for it.
+            XNamespace word = box.Name.Namespace;
+            XElement letter = Run(word, BoxSize, Text(word, (value[index] is 'M' or 'W' ? "" : "\u00A0") + value[index]));
+            letter.Element(word + "rPr")!.AddFirst(new XElement(word + "rFonts", new[] { "ascii", "hAnsi", "cs" }.Select(kind => new XAttribute(word + kind, BoxFont))));
+            box.Add(letter);
         }
 
         return true;
@@ -218,9 +231,9 @@ public static class DocumentFiller
         throw new WorkbookException($"The {map.Form} blank has no box to tick at {field}.");
     }
 
-    private static XElement Run(XNamespace word, params XElement[] content) => new(
+    private static XElement Run(XNamespace word, int size, params XElement[] content) => new(
         word + "r",
-        new XElement(word + "rPr", new XElement(word + "b", new XAttribute(word + "val", "0")), new XElement(word + "sz", new XAttribute(word + "val", ValueSize))),
+        new XElement(word + "rPr", new XElement(word + "b", new XAttribute(word + "val", "0")), new XElement(word + "sz", new XAttribute(word + "val", size))),
         content);
 
     private static XElement Text(XNamespace word, string value) =>

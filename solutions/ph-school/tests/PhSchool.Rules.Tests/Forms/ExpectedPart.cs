@@ -5,11 +5,13 @@ namespace PhSchool.Rules.Tests.Forms;
 /// <summary>What may differ in the parts of a filled copy that are not sheets, worked out without the code under test.</summary>
 internal static class ExpectedPart
 {
-    private static readonly string[] Personal = ["creator", "lastModifiedBy", "Company", "Manager", "HyperlinkBase", "lpwstr"];
+    private static readonly string[] SaysNothingOfAPerson =
+        ["created", "modified", "lastPrinted", "revision", "Application", "AppVersion", "DocSecurity", "ScaleCrop", "LinksUpToDate", "SharedDoc", "HyperlinksChanged",
+         "TotalTime", "Pages", "Words", "Characters", "Lines", "Paragraphs", "CharactersWithSpaces"];
 
     public static bool IsAsExpected(string part, byte[] before, byte[] after, bool clears) => part switch
     {
-        "docProps/core.xml" or "docProps/app.xml" or "docProps/custom.xml" => Same(before, after, EmptyPersonal) && !Any(after, element => Personal.Contains(element.Name.LocalName) && element.Value.Length > 0),
+        "docProps/core.xml" or "docProps/app.xml" or "docProps/custom.xml" => Same(before, after, DropPersonal) && Load(after).Root!.Elements().All(element => SaysNothingOfAPerson.Contains(element.Name.LocalName)),
         "xl/workbook.xml" => Same(before, after, DropPathAndRecalculation) && !Any(after, element => element.Name.LocalName == "absPath"),
         "xl/sharedStrings.xml" => clears && OnlyEmptiesTexts(before, after),
         _ when part.StartsWith("xl/comments", StringComparison.Ordinal) => Same(before, after, DropAuthors),
@@ -27,13 +29,8 @@ internal static class ExpectedPart
         return document.ToString(SaveOptions.DisableFormatting);
     }
 
-    private static void EmptyPersonal(XDocument document)
-    {
-        foreach (XElement field in document.Descendants().Where(element => Personal.Contains(element.Name.LocalName)))
-        {
-            field.Value = "";
-        }
-    }
+    private static void DropPersonal(XDocument document) =>
+        document.Root!.Elements().Where(element => !SaysNothingOfAPerson.Contains(element.Name.LocalName)).Remove();
 
     private static void DropPathAndRecalculation(XDocument document)
     {

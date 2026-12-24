@@ -4,7 +4,7 @@
   "blank": {
     "name": "sf10-sshs-2026.xlsx",
     "sha256": "a08ae34ba7f8e54d19389ba45c61d0ce18b347d877bcd8dd796d66c372ce6774",
-    "sourcePage": "https://support.lis.deped.gov.ph/support/downloads/"
+    "sourcePage": "https://support.lis.deped.gov.ph/support/"
   },
   "source": {
     "instrument": "None printed on the blank, which the site names v2026_corrected",
@@ -444,11 +444,36 @@
     }
   ],
   "open": [
-    { "sheet": "FRONT", "range": "B12", "reason": "The blank comes with the first button, High School Completer, already chosen. Choose the right one in Excel on every copy." },
-    { "sheet": "FRONT", "range": "K12", "reason": "The blank comes with the first button, High School Completer, already chosen. Choose the right one in Excel on every copy." },
-    { "sheet": "FRONT", "range": "B15", "reason": "The blank comes with the first button, High School Completer, already chosen. Choose the right one in Excel on every copy." },
-    { "sheet": "FRONT", "range": "K15", "reason": "The blank comes with the first button, High School Completer, already chosen. Choose the right one in Excel on every copy." },
-    { "sheet": "FRONT", "range": "S15", "reason": "The blank comes with the first button, High School Completer, already chosen. Choose the right one in Excel on every copy." },
+    {
+      "sheet": "FRONT",
+      "range": "B12",
+      "reason": "The blank comes with the first button, High School Completer, already chosen. Choose the right one in Excel on every copy.",
+      "printed": { "B12": "High School Completer*" }
+    },
+    {
+      "sheet": "FRONT",
+      "range": "K12",
+      "reason": "The blank comes with the first button, High School Completer, already chosen. Choose the right one in Excel on every copy.",
+      "printed": { "K12": "Junior High School Completer" }
+    },
+    {
+      "sheet": "FRONT",
+      "range": "B15",
+      "reason": "The blank comes with the first button, High School Completer, already chosen. Choose the right one in Excel on every copy.",
+      "printed": { "B15": "PEPT Passer**" }
+    },
+    {
+      "sheet": "FRONT",
+      "range": "K15",
+      "reason": "The blank comes with the first button, High School Completer, already chosen. Choose the right one in Excel on every copy.",
+      "printed": { "K15": "ALS A&E Passer***" }
+    },
+    {
+      "sheet": "FRONT",
+      "range": "S15",
+      "reason": "The blank comes with the first button, High School Completer, already chosen. Choose the right one in Excel on every copy.",
+      "printed": { "S15": "Others (Pls.Specify):" }
+    },
     { "sheet": "FRONT", "range": "R28:S41", "reason": "Two quarters in a semester. How three terms go here is not decided. The form works out the semestral grade, the action and the summary from them." },
     { "sheet": "FRONT", "range": "T28:V34", "reason": "What goes here for a core subject before the end of the year is not decided." },
     { "sheet": "FRONT", "range": "T58:Y58", "reason": "A signature goes here." },
@@ -460,6 +485,12 @@
     { "sheet": "BACK", "range": "R44:S53", "reason": "Two quarters in a semester. How three terms go here is not decided. The form works out the semestral grade, the action and the summary from them." },
     { "sheet": "BACK", "range": "T70:Y70", "reason": "A signature goes here." },
     { "sheet": "BACK", "range": "N99:Y116", "reason": "The school seal goes here." }
+  ],
+  "formulas": [
+    { "sheet": "FRONT", "ranges": "B111:B122 D111 Q104:V122 R28:S28 R67:S67 T35:U41 T53:U56 T74:U80 T92:U95 W35:W41 W74:W80 W104:X123 AC35:AF41 AC53:AC57 AC74:AF80 AC92:AC95 AD111:AD122 AE104:AF122" },
+    { "sheet": "BACK", "ranges": "B77:B88 D77 Q77:V88 T9:U18 T30:U33 T44:U53 T65:U68 W9:W18 W44:W53 W77:X89 W93 AC9:AC19 AC30:AC34 AC44:AC54 AC65:AD68 AC100:AC103 AC119:AC130 AD9:AF18 AD30:AD33 AD44:AF53 AD77:AF88" },
+    { "sheet": "ANNEX", "ranges": "B7:B13 B17:B31 B34:B48 B52:B61 I7:I13 I17:I31 I34:I48 I52:I61" },
+    { "sheet": "#4", "ranges": "E6:E138 H6:H138 I6 L7 N7 O7:O138 P7 Q7:Q138 R7:V7" }
   ],
   "reviewed": [
     { "sheet": "FRONT", "place": "A28 A31:A41 A53:A56 A67 A70:A80 A92:A95 A104 A107:A122 S22 S61 AC12 AD104:AD110", "reason": "Printed row numbers, grade levels and the working numbers of the form." },

@@ -1,0 +1,100 @@
+FRONT!F8	{learner.lastName}	left: LAST NAME: | above: LEARNER'S INFORMATION | here:  | below: 
+FRONT!F88	{semesters.1.remarks}	left: REMARKS: | above: General Ave. for the Semester: / Indicate if Subject is CORE, APPLIED, or SPECIAL / TRACK/STRAND: | here:  | below: 
+FRONT!Y8	{learner.firstName}	left: FIRST NAME: | above: LEARNER'S INFORMATION / SENIOR HIGH SCHOOL STUDENT PERMANENT RECORD / DEPARTMENT OF EDUCATION | here:  | below: Date of Birth (MM/DD/YYYY):
+FRONT!Y49:Y92 every 43 rows	{semesters.0.authorizedPerson} to {semesters.1.authorizedPerson}	left:  | above: Certified True and Correct: / General Ave. for the Semester: / SUBJECTS | here:  | below: Signature of Authorized Person over Printed Name
+FRONT!AZ8	{learner.middleName}	left: MIDDLE NAME: | above: LEARNER'S INFORMATION / SENIOR HIGH SCHOOL STUDENT PERMANENT RECORD / DEPARTMENT OF EDUCATION | here:  | below: Date of SHS Admission (MM/DD/YYYY):
+FRONT!AZ49:AZ92 every 43 rows	{semesters.0.checkedOn} to {semesters.1.checkedOn}	left:  | above: Date Checked (MM/DD/YYYY): / General Ave. for the Semester: / Quarter | here:  | below: 
+FRONT!C9	{learner.lrn}	left: LRN: | above: LAST NAME: / LEARNER'S INFORMATION | here:  | below: ELIGIBILITY FOR SHS ENROLMENT
+FRONT!AA9	{learner.birthDate}	left: Date of Birth (MM/DD/YYYY): | above: LEARNER'S INFORMATION / SENIOR HIGH SCHOOL STUDENT PERMANENT RECORD / DEPARTMENT OF EDUCATION | here:  | below: ELIGIBILITY FOR SHS ENROLMENT
+FRONT!AN9	{learner.sex}	left: Sex: | above: LEARNER'S INFORMATION / SENIOR HIGH SCHOOL STUDENT PERMANENT RECORD / DEPARTMENT OF EDUCATION | here:  | below: ELIGIBILITY FOR SHS ENROLMENT
+FRONT!AN17	{eligibility.learningCenter}	left: Name and Address of Community Learning Center: | above: ELIGIBILITY FOR SHS ENROLMENT / LEARNER'S INFORMATION / SENIOR HIGH SCHOOL STUDENT PERMANENT RECORD | here:  | below: 
+FRONT!BH9	{learner.shsAdmissionDate}	left: Date of SHS Admission (MM/DD/YYYY): | above: LEARNER'S INFORMATION / SF10-SHS | here:  | below: ELIGIBILITY FOR SHS ENROLMENT
+FRONT!A13	{eligibility.highSchool.mark}	left:  | above: ELIGIBILITY FOR SHS ENROLMENT / LRN: / LAST NAME: | here:  | below: Date of Graduation/Completion (MM/DD/YYYY):
+FRONT!A16	{eligibility.pept.mark}	left:  | above: Date of Graduation/Completion (MM/DD/YYYY): / ELIGIBILITY FOR SHS ENROLMENT / LRN: | here:  | below: Date of Examination/Assessment (MM/DD/YYYY):
+FRONT!A31:A42	{semesters.0.subjects.0.kind} to {semesters.0.subjects.11.kind}	left:  | above: Indicate if Subject is CORE, APPLIED, or SPECIAL / TRACK/STRAND: / SCHOOL: | here:  | below: 
+FRONT!A49	{semesters.0.adviser}	left:  | above: Prepared by: / REMARKS: / General Ave. for the Semester: | here:  | below: Signature of Adviser over Printed Name
+FRONT!A58:A61	{semesters.0.remedial.subjects.0.kind} to {semesters.0.remedial.subjects.3.kind}	left:  | above: Indicate if Subject is CORE, APPLIED, or SPECIAL / REMEDIAL CLASSES / Signature of Adviser over Printed Name | here:  | below: 
+FRONT!A74:A85	{semesters.1.subjects.0.kind} to {semesters.1.subjects.11.kind}	left:  | above: Indicate if Subject is CORE, APPLIED, or SPECIAL / TRACK/STRAND: / SCHOOL: | here:  | below: 
+FRONT!A92	{semesters.1.adviser}	left:  | above: Prepared by: / REMARKS: / General Ave. for the Semester: | here:  | below: Signature of Adviser over Printed Name
+FRONT!A101:A104	{semesters.1.remedial.subjects.0.kind} to {semesters.1.remedial.subjects.3.kind}	left:  | above: Indicate if Subject is CORE, APPLIED, or SPECIAL / REMEDIAL CLASSES / Signature of Adviser over Printed Name | here:  | below: 
+FRONT!N13	{eligibility.highSchool.generalAverage}	left: Gen. Ave: | above: ELIGIBILITY FOR SHS ENROLMENT / LEARNER'S INFORMATION | here:  | below: 
+FRONT!S13	{eligibility.juniorHighSchool.mark}	left: Gen. Ave: | above: ELIGIBILITY FOR SHS ENROLMENT / Date of Birth (MM/DD/YYYY): / LEARNER'S INFORMATION | here:  | below: 
+FRONT!S16	{eligibility.als.mark}	left: Rating: | above: ELIGIBILITY FOR SHS ENROLMENT / Date of Birth (MM/DD/YYYY): / LEARNER'S INFORMATION | here:  | below: 
+FRONT!S52:S95 every 43 rows	{semesters.0.remedial.from} to {semesters.1.remedial.from}	left: Conducted from (MM/DD/YYYY): | above: Signature of Adviser over Printed Name / General Ave. for the Semester: / SUBJECTS | here:  | below: SUBJECTS
+FRONT!AH13	{eligibility.juniorHighSchool.generalAverage}	left: Gen. Ave: | above: ELIGIBILITY FOR SHS ENROLMENT / LEARNER'S INFORMATION / SENIOR HIGH SCHOOL STUDENT PERMANENT RECORD | here:  | below: 
+FRONT!AH16	{eligibility.other.mark}	left: Rating: | above: ELIGIBILITY FOR SHS ENROLMENT / LEARNER'S INFORMATION / SENIOR HIGH SCHOOL STUDENT PERMANENT RECORD | here:  | below: Name and Address of Community Learning Center:
+FRONT!P14	{eligibility.completedOn}	left: Date of Graduation/Completion (MM/DD/YYYY): | above: ELIGIBILITY FOR SHS ENROLMENT / LEARNER'S INFORMATION / SENIOR HIGH SCHOOL STUDENT PERMANENT RECORD | here:  | below: 
+FRONT!P17	{eligibility.assessedOn}	left: Date of Examination/Assessment (MM/DD/YYYY): | above: ELIGIBILITY FOR SHS ENROLMENT / LEARNER'S INFORMATION / SENIOR HIGH SCHOOL STUDENT PERMANENT RECORD | here:  | below: 
+FRONT!Z14	{eligibility.school.name}	left: Name of School: | above: ELIGIBILITY FOR SHS ENROLMENT / Date of Birth (MM/DD/YYYY): / LEARNER'S INFORMATION | here:  | below: Rating:
+FRONT!AW14	{eligibility.school.address}	left: School Address: | above: ELIGIBILITY FOR SHS ENROLMENT / Date of SHS Admission (MM/DD/YYYY): / MIDDLE NAME: | here:  | below: 
+FRONT!K16	{eligibility.pept.rating}	left: Rating: | above: Gen. Ave: / ELIGIBILITY FOR SHS ENROLMENT / LEARNER'S INFORMATION | here:  | below: 
+FRONT!AC16	{eligibility.als.rating}	left: Rating: | above: ELIGIBILITY FOR SHS ENROLMENT / LEARNER'S INFORMATION / SENIOR HIGH SCHOOL STUDENT PERMANENT RECORD | here:  | below: Name and Address of Community Learning Center:
+FRONT!AC52:AC95 every 43 rows	{semesters.0.remedial.to} to {semesters.1.remedial.to}	left: to (MM/DD/YYYY): | above: Signature of Authorized Person over Printed Name / Certified True and Correct: / General Ave. for the Semester: | here:  | below: SUBJECTS
+FRONT!AP16	{eligibility.other.text}	left: Others (Pls. Specify): | above: ELIGIBILITY FOR SHS ENROLMENT / LEARNER'S INFORMATION / SENIOR HIGH SCHOOL STUDENT PERMANENT RECORD | here:  | below: 
+FRONT!E23	{semesters.0.school.name}	left: SCHOOL: | above: SCHOLASTIC RECORD / PEPT Passer** / ELIGIBILITY FOR SHS ENROLMENT | here:  | below: TRACK/STRAND:
+FRONT!E45	{semesters.0.remarks}	left: REMARKS: | above: General Ave. for the Semester: / Indicate if Subject is CORE, APPLIED, or SPECIAL / TRACK/STRAND: | here:  | below: Prepared by:
+FRONT!E66	{semesters.1.school.name}	left: SCHOOL: | above: Name of Teacher/Adviser: / Indicate if Subject is CORE, APPLIED, or SPECIAL / Signature of Adviser over Printed Name | here:  | below: TRACK/STRAND:
+FRONT!AF23:AF66 every 43 rows	{semesters.0.school.id} to {semesters.1.school.id}	left: SCHOOL ID: | above: SCHOLASTIC RECORD / Name and Address of Community Learning Center: / ELIGIBILITY FOR SHS ENROLMENT | here:  | below: 
+FRONT!AS23	{semesters.0.gradeLevel}	left: GRADE LEVEL: | above: SCHOLASTIC RECORD / ELIGIBILITY FOR SHS ENROLMENT / Date of SHS Admission (MM/DD/YYYY): | here:  | below: 
+FRONT!AS25	{semesters.0.section}	left: SECTION: | above: SCHOLASTIC RECORD / ELIGIBILITY FOR SHS ENROLMENT / Date of SHS Admission (MM/DD/YYYY): | here:  | below: SUBJECTS
+FRONT!AS66	{semesters.1.gradeLevel}	left: GRADE LEVEL: | above: SUBJECTS / Signature of Authorized Person over Printed Name / General Ave. for the Semester: | here:  | below: 
+FRONT!AS68	{semesters.1.section}	left: SECTION: | above: SUBJECTS / Signature of Authorized Person over Printed Name / General Ave. for the Semester: | here:  | below: SUBJECTS
+FRONT!BA23:BA66 every 43 rows	{semesters.0.schoolYear} to {semesters.1.schoolYear}	left: SY: | above: SCHOLASTIC RECORD / ELIGIBILITY FOR SHS ENROLMENT / Date of SHS Admission (MM/DD/YYYY): | here:  | below: 
+FRONT!BK23	{semesters.0.semester}	left: SEM: | above: SCHOLASTIC RECORD / ELIGIBILITY FOR SHS ENROLMENT / LEARNER'S INFORMATION | here:  | below: 
+FRONT!BK52	{semesters.0.remedial.school.id}	left: SCHOOL ID: | above: ACTION TAKEN / SCHOLASTIC RECORD / ELIGIBILITY FOR SHS ENROLMENT | here:  | below: ACTION TAKEN
+FRONT!BK66	{semesters.1.semester}	left: SEM: | above: ACTION TAKEN / SCHOLASTIC RECORD / ELIGIBILITY FOR SHS ENROLMENT | here:  | below: 
+FRONT!BK95	{semesters.1.remedial.school.id}	left: SCHOOL ID: | above: ACTION TAKEN / SCHOLASTIC RECORD / ELIGIBILITY FOR SHS ENROLMENT | here:  | below: ACTION TAKEN
+FRONT!G25:G68 every 43 rows	{semesters.0.trackStrand} to {semesters.1.trackStrand}	left: TRACK/STRAND: | above: SCHOLASTIC RECORD / PEPT Passer** / ELIGIBILITY FOR SHS ENROLMENT | here:  | below: Indicate if Subject is CORE, APPLIED, or SPECIAL
+FRONT!I31:I42	{semesters.0.subjects.0.name} to {semesters.0.subjects.11.name}	left:  | above: SUBJECTS / SCHOLASTIC RECORD / Rating: | here:  | below: 
+FRONT!I58:I61	{semesters.0.remedial.subjects.0.name} to {semesters.0.remedial.subjects.3.name}	left:  | above: SUBJECTS / Conducted from (MM/DD/YYYY): / Signature of Adviser over Printed Name | here:  | below: 
+FRONT!I74:I85	{semesters.1.subjects.0.name} to {semesters.1.subjects.11.name}	left:  | above: SUBJECTS / Name of Teacher/Adviser: / Conducted from (MM/DD/YYYY): | here:  | below: 
+FRONT!I101:I104	{semesters.1.remedial.subjects.0.name} to {semesters.1.remedial.subjects.3.name}	left:  | above: SUBJECTS / Conducted from (MM/DD/YYYY): / Signature of Adviser over Printed Name | here:  | below: 
+FRONT!AL52:AL95 every 43 rows	{semesters.0.remedial.school.name} to {semesters.1.remedial.school.name}	left: SCHOOL: | above: Signature of Authorized Person over Printed Name / General Ave. for the Semester: / SUBJECTS | here:  | below: SUBJECTS
+FRONT!AT58:AT61	{semesters.0.remedial.subjects.0.failedFinal} to {semesters.0.remedial.subjects.3.failedFinal}	left:  | above: SEM FINAL GRADE / General Ave. for the Semester: / Quarter | here:  | below: 
+FRONT!AT101:AT104	{semesters.1.remedial.subjects.0.failedFinal} to {semesters.1.remedial.subjects.3.failedFinal}	left:  | above: SEM FINAL GRADE / General Ave. for the Semester: / Quarter | here:  | below: 
+FRONT!AY58:AY61	{semesters.0.remedial.subjects.0.mark} to {semesters.0.remedial.subjects.3.mark}	left:  | above: REMEDIAL CLASS MARK / General Ave. for the Semester: / Quarter | here:  | below: 
+FRONT!AY101:AY104	{semesters.1.remedial.subjects.0.mark} to {semesters.1.remedial.subjects.3.mark}	left:  | above: REMEDIAL CLASS MARK / General Ave. for the Semester: / Quarter | here:  | below: 
+FRONT!J63:J106 every 43 rows	{semesters.0.remedial.teacher} to {semesters.1.remedial.teacher}	left: Name of Teacher/Adviser: | above: SUBJECTS / Conducted from (MM/DD/YYYY): / Signature of Adviser over Printed Name | here:  | below: 
+BACK!E4:E46 every 42 rows	{semesters.2.school.name} to {semesters.3.school.name}	left: SCHOOL: | above:  | here:  | below: TRACK/STRAND:
+BACK!AF4:AF46 every 42 rows	{semesters.2.school.id} to {semesters.3.school.id}	left: SCHOOL ID: | above:  | here:  | below: 
+BACK!AS4	{semesters.2.gradeLevel}	left: GRADE LEVEL: | above:  | here:  | below: 
+BACK!AS5	{semesters.2.section}	left: SECTION: | above:  | here:  | below: SUBJECTS
+BACK!AS46	{semesters.3.gradeLevel}	left: GRADE LEVEL: | above: SUBJECTS / Signature of Authorized Person over Printed Name / General Ave. for the Semester: | here:  | below: 
+BACK!AS48	{semesters.3.section}	left: SECTION: | above: SUBJECTS / Signature of Authorized Person over Printed Name / General Ave. for the Semester: | here:  | below: SUBJECTS
+BACK!BA4:BA46 every 42 rows	{semesters.2.schoolYear} to {semesters.3.schoolYear}	left: SY: | above:  | here:  | below: 
+BACK!BK4	{semesters.2.semester}	left: SEM: | above: SF10-SHS | here:  | below: 
+BACK!BK32	{semesters.2.remedial.school.id}	left: SCHOOL ID: | above: ACTION TAKEN / SF10-SHS | here:  | below: ACTION TAKEN
+BACK!BK46	{semesters.3.semester}	left: SEM: | above: ACTION TAKEN / SF10-SHS | here:  | below: 
+BACK!BK75	{semesters.3.remedial.school.id}	left: SCHOOL ID: | above: ACTION TAKEN / SF10-SHS | here:  | below: ACTION TAKEN
+BACK!G5:G48 every 43 rows	{semesters.2.trackStrand} to {semesters.3.trackStrand}	left: TRACK/STRAND: | above:  | here:  | below: Indicate if Subject is CORE, APPLIED, or SPECIAL
+BACK!A11:A22	{semesters.2.subjects.0.kind} to {semesters.2.subjects.11.kind}	left:  | above: Indicate if Subject is CORE, APPLIED, or SPECIAL / TRACK/STRAND: / SCHOOL: | here:  | below: 
+BACK!A29	{semesters.2.adviser}	left:  | above: Prepared by: / REMARKS: / General Ave. for the Semester: | here:  | below: Signature of Adviser over Printed Name
+BACK!A38:A41	{semesters.2.remedial.subjects.0.kind} to {semesters.2.remedial.subjects.3.kind}	left:  | above: Indicate if Subject is CORE, APPLIED, or SPECIAL / REMEDIAL CLASSES / Signature of Adviser over Printed Name | here:  | below: 
+BACK!A54:A65	{semesters.3.subjects.0.kind} to {semesters.3.subjects.11.kind}	left:  | above: Indicate if Subject is CORE, APPLIED, or SPECIAL / TRACK/STRAND: / SCHOOL: | here:  | below: 
+BACK!A72	{semesters.3.adviser}	left:  | above: Prepared by: / REMARKS: / General Ave. for the Semester: | here:  | below: Signature of Adviser over Printed Name
+BACK!A81:A84	{semesters.3.remedial.subjects.0.kind} to {semesters.3.remedial.subjects.3.kind}	left:  | above: Indicate if Subject is CORE, APPLIED, or SPECIAL / REMEDIAL CLASSES / Signature of Adviser over Printed Name | here:  | below: 
+BACK!A94	{certifiedBy}	left:  | above: Certified by: / Awards/Honors Received: / Track/Strand Accomplished: | here:  | below: 
+BACK!A112	{remarks}	left:  | above: REMARKS: (Please indicate the purpose for which  / This permanent record or a photocopy of this per / NOTE: | here:  | below: Date Issued (MM/DD/YYYY):
+BACK!I11:I22	{semesters.2.subjects.0.name} to {semesters.2.subjects.11.name}	left:  | above: SUBJECTS | here:  | below: 
+BACK!I38:I41	{semesters.2.remedial.subjects.0.name} to {semesters.2.remedial.subjects.3.name}	left:  | above: SUBJECTS / Conducted from (MM/DD/YYYY): / Signature of Adviser over Printed Name | here:  | below: 
+BACK!I54:I65	{semesters.3.subjects.0.name} to {semesters.3.subjects.11.name}	left:  | above: SUBJECTS / Name of Teacher/Adviser: / Conducted from (MM/DD/YYYY): | here:  | below: 
+BACK!I81:I84	{semesters.3.remedial.subjects.0.name} to {semesters.3.remedial.subjects.3.name}	left:  | above: SUBJECTS / Conducted from (MM/DD/YYYY): / Signature of Adviser over Printed Name | here:  | below: 
+BACK!I90	{trackAccomplished}	left: Track/Strand Accomplished: | above: Name of Teacher/Adviser: / SUBJECTS / Conducted from (MM/DD/YYYY): | here:  | below: 
+BACK!I91	{awards}	left: Awards/Honors Received: | above: Name of Teacher/Adviser: / SUBJECTS / Conducted from (MM/DD/YYYY): | here:  | below: Certified by:
+BACK!F25:F68 every 43 rows	{semesters.2.remarks} to {semesters.3.remarks}	left: REMARKS: | above: General Ave. for the Semester: / Indicate if Subject is CORE, APPLIED, or SPECIAL / TRACK/STRAND: | here:  | below: 
+BACK!Y29:Y72 every 43 rows	{semesters.2.authorizedPerson} to {semesters.3.authorizedPerson}	left:  | above: Certified True and Correct: / General Ave. for the Semester: / SUBJECTS | here:  | below: Signature of Authorized Person over Printed Name
+BACK!AZ29:AZ72 every 43 rows	{semesters.2.checkedOn} to {semesters.3.checkedOn}	left:  | above: Date Checked (MM/DD/YYYY): / General Ave. for the Semester: / Quarter | here:  | below: 
+BACK!S32:S75 every 43 rows	{semesters.2.remedial.from} to {semesters.3.remedial.from}	left: Conducted from (MM/DD/YYYY): | above: Signature of Adviser over Printed Name / General Ave. for the Semester: / SUBJECTS | here:  | below: SUBJECTS
+BACK!AC32:AC75 every 43 rows	{semesters.2.remedial.to} to {semesters.3.remedial.to}	left: to (MM/DD/YYYY): | above: Signature of Authorized Person over Printed Name / Certified True and Correct: / General Ave. for the Semester: | here:  | below: SUBJECTS
+BACK!AL32:AL75 every 43 rows	{semesters.2.remedial.school.name} to {semesters.3.remedial.school.name}	left: SCHOOL: | above: Signature of Authorized Person over Printed Name / General Ave. for the Semester: / SUBJECTS | here:  | below: SUBJECTS
+BACK!AT38:AT41	{semesters.2.remedial.subjects.0.failedFinal} to {semesters.2.remedial.subjects.3.failedFinal}	left:  | above: SEM FINAL GRADE / General Ave. for the Semester: / Quarter | here:  | below: 
+BACK!AT81:AT84	{semesters.3.remedial.subjects.0.failedFinal} to {semesters.3.remedial.subjects.3.failedFinal}	left:  | above: SEM FINAL GRADE / General Ave. for the Semester: / Quarter | here:  | below: 
+BACK!AY38:AY41	{semesters.2.remedial.subjects.0.mark} to {semesters.2.remedial.subjects.3.mark}	left:  | above: REMEDIAL CLASS MARK / General Ave. for the Semester: / Quarter | here:  | below: 
+BACK!AY81:AY84	{semesters.3.remedial.subjects.0.mark} to {semesters.3.remedial.subjects.3.mark}	left:  | above: REMEDIAL CLASS MARK / General Ave. for the Semester: / Quarter | here:  | below: 
+BACK!J43:J86 every 43 rows	{semesters.2.remedial.teacher} to {semesters.3.remedial.teacher}	left: Name of Teacher/Adviser: | above: SUBJECTS / Conducted from (MM/DD/YYYY): / Signature of Adviser over Printed Name | here:  | below: 
+BACK!J114	{issuedOn}	left: Date Issued (MM/DD/YYYY): | above: REMARKS: (Please indicate the purpose for which  / This permanent record or a photocopy of this per / Signature of School Head over Printed Name | here:  | below: 
+BACK!BI91	{graduatedOn}	left: Date of SHS Graduation (MM/DD/YYYY): | above: SHS General Average: / ACTION TAKEN / SCHOOL ID: | here:  | below: 
+BACK!T94	{certifiedOn}	left:  | above: Certified by: / SUBJECTS / General Ave. for the Semester: | here:  | below: 
+ANNEX!C26:C27	{substitutions.0} to {substitutions.1}	left:  | above: Subject substitutions, if any: / Disaster Readiness and Risk Reduction / Earth Science | here:  | below: 
+ANNEX!C39:C47	{specializedSubjects.0} to {specializedSubjects.8}	left:  | above: SPECIALIZED SUBJECTS (Please write the list of s / Inquiries, Investigations and Immersion / Entrepreneurship | here:  | below: 
+ANNEX!C50:C52	{otherSubjects.0} to {otherSubjects.2}	left:  | above: OTHER SUBJECTS (Please write the list of subject / SPECIALIZED SUBJECTS (Please write the list of s / Inquiries, Investigations and Immersion | here:  | below: 

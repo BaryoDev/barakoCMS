@@ -57,6 +57,7 @@ public static partial class BlankScan
 {
     private const double SmallestRowPoints = 4;
     private const double SmallestColumnCharacters = 0.5;
+    private const int MostPrintAreas = 1_000;
 
     private static readonly string[] PartsWithCopies =
         ["externalLinks/externalLink", "thumbnail", "persons/", "threadedComments/", "pivotCache/", "revisions/", "queryTables/", "connections.xml", "docProps/custom.xml", "customXml/item", "embeddings/"];
@@ -102,6 +103,10 @@ public static partial class BlankScan
         SheetContents contents = SheetReader.Read(sheet.Name, document, strings);
         HashSet<int> hiddenRows = HiddenRows(document);
         List<CellRange> printed = PrintAreas(map, sheet.Name);
+        bool[] smallColumns = SmallColumns(contents);
+
+        // Very many cells may show one long text.
+        Dictionary<string, bool> personal = new(ReferenceEqualityComparer.Instance);
         Dictionary<FindingKind, HashSet<CellAddress>> cells = [];
         void Add(FindingKind kind, CellAddress at)
         {
@@ -137,7 +142,7 @@ public static partial class BlankScan
                     Add(FindingKind.Number, at);
                 }
 
-                if (hiddenRows.Contains(at.Row) || contents.WidthOf(at.Column) < SmallestColumnCharacters)
+                if (hiddenRows.Contains(at.Row) || smallColumns[at.Column])
                 {
                     Add(FindingKind.InHiddenRowOrColumn, at);
                 }
@@ -148,7 +153,17 @@ public static partial class BlankScan
                 }
             }
 
-            if (value.Text is string text && Personal().IsMatch(text))
+            if (value.Text is not string text)
+            {
+                continue;
+            }
+
+            if (!personal.TryGetValue(text, out bool isPersonal))
+            {
+                personal[text] = isPersonal = Personal().IsMatch(text);
+            }
+
+            if (isPersonal)
             {
                 Add(FindingKind.AddressOrLongNumber, at);
             }
@@ -156,6 +171,18 @@ public static partial class BlankScan
 
         found.AddRange(cells.OrderBy(kind => kind.Key).SelectMany(kind =>
             Ranges(kind.Value).Select(range => new BlankFinding(kind.Key, sheet.Label, range.ToString()))));
+    }
+
+    private static bool[] SmallColumns(SheetContents contents)
+    {
+        bool[] small = new bool[CellAddress.MaxColumn + 1];
+        Array.Fill(small, contents.DefaultColumnWidth < SmallestColumnCharacters);
+        foreach (ColumnWidth column in contents.Columns)
+        {
+            small.AsSpan(column.From, column.To - column.From + 1).Fill(column.Width < SmallestColumnCharacters);
+        }
+
+        return small;
     }
 
     private static HashSet<int> HiddenRows(XDocument document)
@@ -180,6 +207,11 @@ public static partial class BlankScan
     {
         string? areas = map.Names.FirstOrDefault(name => name.Name == "_xlnm.Print_Area" && name.Sheet == sheet)?.RefersTo;
         List<CellRange> ranges = [];
+        if (areas?.Count(character => character == ',') > MostPrintAreas)
+        {
+            throw new WorkbookException("A sheet has more areas to print than the limit.");
+        }
+
         foreach (string area in areas?.Split(',') ?? [])
         {
             if (SheetReference.TryParse(area, out (string? Sheet, CellRange Range) reference))
@@ -223,10 +255,10 @@ public static partial class BlankScan
 
     private static void ReadProperties(WorkbookPackage package, WorkbookMap map, List<BlankFinding> found)
     {
-        foreach ((string part, string[] fields) in TemplateCleaner.PersonalProperties.Where(properties => package.Has(properties.Part)))
+        foreach (string part in TemplateCleaner.PropertyParts(package))
         {
-            found.AddRange(package.ReadXml(part).Descendants()
-                .Where(element => fields.Contains(element.Name.LocalName) && element.Value.Trim().Length > 0)
+            found.AddRange(TemplateCleaner.PersonalProperties(package.ReadXml(part))
+                .Where(element => element.Value.Trim().Length > 0)
                 .Select(element => new BlankFinding(FindingKind.PersonalProperty, null, element.Name.LocalName)));
         }
 
@@ -245,6 +277,7 @@ public static partial class BlankScan
     private static List<CellRange> Ranges(HashSet<CellAddress> cells)
     {
         List<CellRange> ranges = [];
+        Dictionary<(int Column, int From, int To), int> endingAt = [];
         foreach (IGrouping<int, CellAddress> column in cells.GroupBy(cell => cell.Column).OrderBy(column => column.Key))
         {
             int[] rows = [.. column.Select(cell => cell.Row).Order()];
@@ -257,16 +290,17 @@ public static partial class BlankScan
                 }
 
                 CellRange run = new(new CellAddress(column.Key, start), new CellAddress(column.Key, rows[i - 1]));
-                int beside = ranges.FindIndex(range => range.To.Column == column.Key - 1 && range.From.Row == run.From.Row && range.To.Row == run.To.Row);
-                if (beside >= 0)
+                if (endingAt.Remove((column.Key - 1, run.From.Row, run.To.Row), out int beside))
                 {
                     ranges[beside] = new CellRange(ranges[beside].From, run.To);
                 }
                 else
                 {
+                    beside = ranges.Count;
                     ranges.Add(run);
                 }
 
+                endingAt[(column.Key, run.From.Row, run.To.Row)] = beside;
                 start = i < rows.Length ? rows[i] : 0;
             }
         }

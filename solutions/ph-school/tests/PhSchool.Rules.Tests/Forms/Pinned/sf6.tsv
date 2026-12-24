@@ -1,0 +1,196 @@
+School Form 6 (SF6) !E5	{school.id}	left: School ID | above: Revised to conform with the instructions of Depe / Summarized Report on Promotion and Learning Prog / School Form 6 (SF6) | here:  | below: 
+School Form 6 (SF6) !E11	{grades.0.promoted.total}	left: PROMOTED | above: TOTAL / GRADE 1 /GRADE 7 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !E12	{grades.0.conditional.total}	left: CONDITIONAL | above: TOTAL / GRADE 1 /GRADE 7 / Revised to conform with the instructions of Depe | here:  | below: TOTAL
+School Form 6 (SF6) !E13	{grades.0.retained.total}	left: RETAINED | above: TOTAL / GRADE 1 /GRADE 7 / Revised to conform with the instructions of Depe | here:  | below: TOTAL
+School Form 6 (SF6) !E15	{grades.0.didNotMeetExpectations.total}	left: Did Not Meet Expectations ( 74 and below) | above: TOTAL / GRADE 1 /GRADE 7 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !E17	{grades.0.fairlySatisfactory.total}	left: Fairly Satisfactory ( 75-79) | above: TOTAL / GRADE 1 /GRADE 7 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !E19	{grades.0.satisfactory.total}	left: Satisfactory ( 80-84) | above: TOTAL / GRADE 1 /GRADE 7 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !E22	{grades.0.verySatisfactory.total}	left: Very Satisfactory ( 85-89) | above: TOTAL / GRADE 1 /GRADE 7 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !E24	{grades.0.outstanding.total}	left: Outstanding (90-100) | above: TOTAL / GRADE 1 /GRADE 7 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !E26	{grades.0.total.total}	left: TOTAL | above: TOTAL / GRADE 1 /GRADE 7 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !J5	{school.region}	left: Region | above: Revised to conform with the instructions of Depe / Summarized Report on Promotion and Learning Prog / School Form 6 (SF6) | here:  | below: 
+School Form 6 (SF6) !J11	{grades.2.promoted.female}	left: PROMOTED | above: FEMALE / GRADE 3 / GRADE 9 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !J12	{grades.2.conditional.female}	left: CONDITIONAL | above: FEMALE / GRADE 3 / GRADE 9 / Revised to conform with the instructions of Depe | here:  | below: FEMALE
+School Form 6 (SF6) !J13	{grades.2.retained.female}	left: RETAINED | above: FEMALE / GRADE 3 / GRADE 9 / Revised to conform with the instructions of Depe | here:  | below: FEMALE
+School Form 6 (SF6) !J15	{grades.2.didNotMeetExpectations.female}	left: Did Not Meet Expectations ( 74 and below) | above: FEMALE / GRADE 3 / GRADE 9 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !J17	{grades.2.fairlySatisfactory.female}	left: Fairly Satisfactory ( 75-79) | above: FEMALE / GRADE 3 / GRADE 9 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !J19	{grades.2.satisfactory.female}	left: Satisfactory ( 80-84) | above: FEMALE / GRADE 3 / GRADE 9 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !J22	{grades.2.verySatisfactory.female}	left: Very Satisfactory ( 85-89) | above: FEMALE / GRADE 3 / GRADE 9 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !J24	{grades.2.outstanding.female}	left: Outstanding (90-100) | above: FEMALE / GRADE 3 / GRADE 9 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !J26	{grades.2.total.female}	left: TOTAL | above: FEMALE / GRADE 3 / GRADE 9 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !O5	{school.division}	left: Division | above: Revised to conform with the instructions of Depe / Summarized Report on Promotion and Learning Prog / School Form 6 (SF6) | here:  | below: 
+School Form 6 (SF6) !O7	{school.district}	left: District | above: Revised to conform with the instructions of Depe / Summarized Report on Promotion and Learning Prog / School Form 6 (SF6) | here:  | below: GRADE 5 / GRADE 11
+School Form 6 (SF6) !O11	{grades.4.promoted.male}	left: PROMOTED | above: MALE / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !O12	{grades.4.conditional.male}	left: CONDITIONAL | above: MALE / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: MALE
+School Form 6 (SF6) !O13	{grades.4.retained.male}	left: RETAINED | above: MALE / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: MALE
+School Form 6 (SF6) !O15	{grades.4.didNotMeetExpectations.male}	left: Did Not Meet Expectations ( 74 and below) | above: MALE / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !O17	{grades.4.fairlySatisfactory.male}	left: Fairly Satisfactory ( 75-79) | above: MALE / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !O19	{grades.4.satisfactory.male}	left: Satisfactory ( 80-84) | above: MALE / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !O22	{grades.4.verySatisfactory.male}	left: Very Satisfactory ( 85-89) | above: MALE / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !O24	{grades.4.outstanding.male}	left: Outstanding (90-100) | above: MALE / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !O26	{grades.4.total.male}	left: TOTAL | above: MALE / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !D7	{school.name}	left: School Name | above: School ID / Revised to conform with the instructions of Depe / Summarized Report on Promotion and Learning Prog | here:  | below: GRADE 1 /GRADE 7
+School Form 6 (SF6) !D11	{grades.0.promoted.female}	left: PROMOTED | above: FEMALE / GRADE 1 /GRADE 7 / School ID | here:  | below: 
+School Form 6 (SF6) !D12	{grades.0.conditional.female}	left: CONDITIONAL | above: FEMALE / GRADE 1 /GRADE 7 / School ID | here:  | below: FEMALE
+School Form 6 (SF6) !D13	{grades.0.retained.female}	left: RETAINED | above: FEMALE / GRADE 1 /GRADE 7 / School ID | here:  | below: FEMALE
+School Form 6 (SF6) !D15	{grades.0.didNotMeetExpectations.female}	left: Did Not Meet Expectations ( 74 and below) | above: FEMALE / GRADE 1 /GRADE 7 / School ID | here:  | below: 
+School Form 6 (SF6) !D17	{grades.0.fairlySatisfactory.female}	left: Fairly Satisfactory ( 75-79) | above: FEMALE / GRADE 1 /GRADE 7 / School ID | here:  | below: 
+School Form 6 (SF6) !D19	{grades.0.satisfactory.female}	left: Satisfactory ( 80-84) | above: FEMALE / GRADE 1 /GRADE 7 / School ID | here:  | below: 
+School Form 6 (SF6) !D22	{grades.0.verySatisfactory.female}	left: Very Satisfactory ( 85-89) | above: FEMALE / GRADE 1 /GRADE 7 / School ID | here:  | below: 
+School Form 6 (SF6) !D24	{grades.0.outstanding.female}	left: Outstanding (90-100) | above: FEMALE / GRADE 1 /GRADE 7 / School ID | here:  | below: 
+School Form 6 (SF6) !D26	{grades.0.total.female}	left: TOTAL | above: FEMALE / GRADE 1 /GRADE 7 / School ID | here:  | below: 
+School Form 6 (SF6) !V7	{schoolYear}	left: School Year | above: Revised to conform with the instructions of Depe / Summarized Report on Promotion and Learning Prog / School Form 6 (SF6) | here:  | below: TOTAL
+School Form 6 (SF6) !V11	{school.totals.promoted.female}	left: PROMOTED | above: FEMALE / TOTAL / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !V12	{school.totals.conditional.female}	left: CONDITIONAL | above: FEMALE / TOTAL / Revised to conform with the instructions of Depe | here:  | below: FEMALE
+School Form 6 (SF6) !V13	{school.totals.retained.female}	left: RETAINED | above: FEMALE / TOTAL / Revised to conform with the instructions of Depe | here:  | below: FEMALE
+School Form 6 (SF6) !V15	{school.totals.didNotMeetExpectations.female}	left: Did Not Meet Expectations ( 74 and below) | above: FEMALE / TOTAL / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !V17	{school.totals.fairlySatisfactory.female}	left: Fairly Satisfactory ( 75-79) | above: FEMALE / TOTAL / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !V19	{school.totals.satisfactory.female}	left: Satisfactory ( 80-84) | above: FEMALE / TOTAL / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !V22	{school.totals.verySatisfactory.female}	left: Very Satisfactory ( 85-89) | above: FEMALE / TOTAL / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !V24	{school.totals.outstanding.female}	left: Outstanding (90-100) | above: FEMALE / TOTAL / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !V26	{school.totals.total.female}	left: TOTAL | above: FEMALE / TOTAL / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !C11	{grades.0.promoted.male}	left: PROMOTED | above: MALE / GRADE 1 /GRADE 7 / School Name | here:  | below: 
+School Form 6 (SF6) !C12	{grades.0.conditional.male}	left: CONDITIONAL | above: MALE / GRADE 1 /GRADE 7 / School Name | here:  | below: MALE
+School Form 6 (SF6) !C13	{grades.0.retained.male}	left: RETAINED | above: MALE / GRADE 1 /GRADE 7 / School Name | here:  | below: MALE
+School Form 6 (SF6) !C15	{grades.0.didNotMeetExpectations.male}	left: Did Not Meet Expectations ( 74 and below) | above: MALE / GRADE 1 /GRADE 7 / School Name | here:  | below: 
+School Form 6 (SF6) !C17	{grades.0.fairlySatisfactory.male}	left: Fairly Satisfactory ( 75-79) | above: MALE / GRADE 1 /GRADE 7 / School Name | here:  | below: 
+School Form 6 (SF6) !C19	{grades.0.satisfactory.male}	left: Satisfactory ( 80-84) | above: MALE / GRADE 1 /GRADE 7 / School Name | here:  | below: 
+School Form 6 (SF6) !C22	{grades.0.verySatisfactory.male}	left: Very Satisfactory ( 85-89) | above: MALE / GRADE 1 /GRADE 7 / School Name | here:  | below: 
+School Form 6 (SF6) !C24	{grades.0.outstanding.male}	left: Outstanding (90-100) | above: MALE / GRADE 1 /GRADE 7 / School Name | here:  | below: 
+School Form 6 (SF6) !C26	{grades.0.total.male}	left: TOTAL | above: MALE / GRADE 1 /GRADE 7 / School Name | here:  | below: 
+School Form 6 (SF6) !C29	{schoolHead}	left: Prepared and Submitted by: | above: MALE / GRADE 1 /GRADE 7 / School Name | here:  | below: 
+School Form 6 (SF6) !F11	{grades.1.promoted.male}	left: PROMOTED | above: MALE / GRADE 2 / GRADE 8 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !F12	{grades.1.conditional.male}	left: CONDITIONAL | above: MALE / GRADE 2 / GRADE 8 / Revised to conform with the instructions of Depe | here:  | below: MALE
+School Form 6 (SF6) !F13	{grades.1.retained.male}	left: RETAINED | above: MALE / GRADE 2 / GRADE 8 / Revised to conform with the instructions of Depe | here:  | below: MALE
+School Form 6 (SF6) !F15	{grades.1.didNotMeetExpectations.male}	left: Did Not Meet Expectations ( 74 and below) | above: MALE / GRADE 2 / GRADE 8 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !F17	{grades.1.fairlySatisfactory.male}	left: Fairly Satisfactory ( 75-79) | above: MALE / GRADE 2 / GRADE 8 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !F19	{grades.1.satisfactory.male}	left: Satisfactory ( 80-84) | above: MALE / GRADE 2 / GRADE 8 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !F22	{grades.1.verySatisfactory.male}	left: Very Satisfactory ( 85-89) | above: MALE / GRADE 2 / GRADE 8 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !F24	{grades.1.outstanding.male}	left: Outstanding (90-100) | above: MALE / GRADE 2 / GRADE 8 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !F26	{grades.1.total.male}	left: TOTAL | above: MALE / GRADE 2 / GRADE 8 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !G11	{grades.1.promoted.female}	left: PROMOTED | above: FEMALE / GRADE 2 / GRADE 8 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !G12	{grades.1.conditional.female}	left: CONDITIONAL | above: FEMALE / GRADE 2 / GRADE 8 / Revised to conform with the instructions of Depe | here:  | below: FEMALE
+School Form 6 (SF6) !G13	{grades.1.retained.female}	left: RETAINED | above: FEMALE / GRADE 2 / GRADE 8 / Revised to conform with the instructions of Depe | here:  | below: FEMALE
+School Form 6 (SF6) !G15	{grades.1.didNotMeetExpectations.female}	left: Did Not Meet Expectations ( 74 and below) | above: FEMALE / GRADE 2 / GRADE 8 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !G17	{grades.1.fairlySatisfactory.female}	left: Fairly Satisfactory ( 75-79) | above: FEMALE / GRADE 2 / GRADE 8 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !G19	{grades.1.satisfactory.female}	left: Satisfactory ( 80-84) | above: FEMALE / GRADE 2 / GRADE 8 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !G22	{grades.1.verySatisfactory.female}	left: Very Satisfactory ( 85-89) | above: FEMALE / GRADE 2 / GRADE 8 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !G24	{grades.1.outstanding.female}	left: Outstanding (90-100) | above: FEMALE / GRADE 2 / GRADE 8 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !G26	{grades.1.total.female}	left: TOTAL | above: FEMALE / GRADE 2 / GRADE 8 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !H11	{grades.1.promoted.total}	left: PROMOTED | above: TOTAL / GRADE 2 / GRADE 8 / Region | here:  | below: 
+School Form 6 (SF6) !H12	{grades.1.conditional.total}	left: CONDITIONAL | above: TOTAL / GRADE 2 / GRADE 8 / Region | here:  | below: TOTAL
+School Form 6 (SF6) !H13	{grades.1.retained.total}	left: RETAINED | above: TOTAL / GRADE 2 / GRADE 8 / Region | here:  | below: TOTAL
+School Form 6 (SF6) !H15	{grades.1.didNotMeetExpectations.total}	left: Did Not Meet Expectations ( 74 and below) | above: TOTAL / GRADE 2 / GRADE 8 / Region | here:  | below: 
+School Form 6 (SF6) !H17	{grades.1.fairlySatisfactory.total}	left: Fairly Satisfactory ( 75-79) | above: TOTAL / GRADE 2 / GRADE 8 / Region | here:  | below: 
+School Form 6 (SF6) !H19	{grades.1.satisfactory.total}	left: Satisfactory ( 80-84) | above: TOTAL / GRADE 2 / GRADE 8 / Region | here:  | below: 
+School Form 6 (SF6) !H22	{grades.1.verySatisfactory.total}	left: Very Satisfactory ( 85-89) | above: TOTAL / GRADE 2 / GRADE 8 / Region | here:  | below: 
+School Form 6 (SF6) !H24	{grades.1.outstanding.total}	left: Outstanding (90-100) | above: TOTAL / GRADE 2 / GRADE 8 / Region | here:  | below: 
+School Form 6 (SF6) !H26	{grades.1.total.total}	left: TOTAL | above: TOTAL / GRADE 2 / GRADE 8 / Region | here:  | below: 
+School Form 6 (SF6) !I11	{grades.2.promoted.male}	left: PROMOTED | above: MALE / GRADE 3 / GRADE 9 / Region | here:  | below: 
+School Form 6 (SF6) !I12	{grades.2.conditional.male}	left: CONDITIONAL | above: MALE / GRADE 3 / GRADE 9 / Region | here:  | below: MALE
+School Form 6 (SF6) !I13	{grades.2.retained.male}	left: RETAINED | above: MALE / GRADE 3 / GRADE 9 / Region | here:  | below: MALE
+School Form 6 (SF6) !I15	{grades.2.didNotMeetExpectations.male}	left: Did Not Meet Expectations ( 74 and below) | above: MALE / GRADE 3 / GRADE 9 / Region | here:  | below: 
+School Form 6 (SF6) !I17	{grades.2.fairlySatisfactory.male}	left: Fairly Satisfactory ( 75-79) | above: MALE / GRADE 3 / GRADE 9 / Region | here:  | below: 
+School Form 6 (SF6) !I19	{grades.2.satisfactory.male}	left: Satisfactory ( 80-84) | above: MALE / GRADE 3 / GRADE 9 / Region | here:  | below: 
+School Form 6 (SF6) !I22	{grades.2.verySatisfactory.male}	left: Very Satisfactory ( 85-89) | above: MALE / GRADE 3 / GRADE 9 / Region | here:  | below: 
+School Form 6 (SF6) !I24	{grades.2.outstanding.male}	left: Outstanding (90-100) | above: MALE / GRADE 3 / GRADE 9 / Region | here:  | below: 
+School Form 6 (SF6) !I26	{grades.2.total.male}	left: TOTAL | above: MALE / GRADE 3 / GRADE 9 / Region | here:  | below: 
+School Form 6 (SF6) !K11	{grades.2.promoted.total}	left: PROMOTED | above: TOTAL / GRADE 3 / GRADE 9 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !K12	{grades.2.conditional.total}	left: CONDITIONAL | above: TOTAL / GRADE 3 / GRADE 9 / Revised to conform with the instructions of Depe | here:  | below: TOTAL
+School Form 6 (SF6) !K13	{grades.2.retained.total}	left: RETAINED | above: TOTAL / GRADE 3 / GRADE 9 / Revised to conform with the instructions of Depe | here:  | below: TOTAL
+School Form 6 (SF6) !K15	{grades.2.didNotMeetExpectations.total}	left: Did Not Meet Expectations ( 74 and below) | above: TOTAL / GRADE 3 / GRADE 9 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !K17	{grades.2.fairlySatisfactory.total}	left: Fairly Satisfactory ( 75-79) | above: TOTAL / GRADE 3 / GRADE 9 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !K19	{grades.2.satisfactory.total}	left: Satisfactory ( 80-84) | above: TOTAL / GRADE 3 / GRADE 9 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !K22	{grades.2.verySatisfactory.total}	left: Very Satisfactory ( 85-89) | above: TOTAL / GRADE 3 / GRADE 9 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !K24	{grades.2.outstanding.total}	left: Outstanding (90-100) | above: TOTAL / GRADE 3 / GRADE 9 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !K26	{grades.2.total.total}	left: TOTAL | above: TOTAL / GRADE 3 / GRADE 9 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !L11	{grades.3.promoted.male}	left: PROMOTED | above: MALE / GRADE 4 / GRADE 10 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !L12	{grades.3.conditional.male}	left: CONDITIONAL | above: MALE / GRADE 4 / GRADE 10 / Revised to conform with the instructions of Depe | here:  | below: MALE
+School Form 6 (SF6) !L13	{grades.3.retained.male}	left: RETAINED | above: MALE / GRADE 4 / GRADE 10 / Revised to conform with the instructions of Depe | here:  | below: MALE
+School Form 6 (SF6) !L15	{grades.3.didNotMeetExpectations.male}	left: Did Not Meet Expectations ( 74 and below) | above: MALE / GRADE 4 / GRADE 10 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !L17	{grades.3.fairlySatisfactory.male}	left: Fairly Satisfactory ( 75-79) | above: MALE / GRADE 4 / GRADE 10 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !L19	{grades.3.satisfactory.male}	left: Satisfactory ( 80-84) | above: MALE / GRADE 4 / GRADE 10 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !L22	{grades.3.verySatisfactory.male}	left: Very Satisfactory ( 85-89) | above: MALE / GRADE 4 / GRADE 10 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !L24	{grades.3.outstanding.male}	left: Outstanding (90-100) | above: MALE / GRADE 4 / GRADE 10 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !L26	{grades.3.total.male}	left: TOTAL | above: MALE / GRADE 4 / GRADE 10 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !M11	{grades.3.promoted.female}	left: PROMOTED | above: FEMALE / GRADE 4 / GRADE 10 / District | here:  | below: 
+School Form 6 (SF6) !M12	{grades.3.conditional.female}	left: CONDITIONAL | above: FEMALE / GRADE 4 / GRADE 10 / District | here:  | below: FEMALE
+School Form 6 (SF6) !M13	{grades.3.retained.female}	left: RETAINED | above: FEMALE / GRADE 4 / GRADE 10 / District | here:  | below: FEMALE
+School Form 6 (SF6) !M15	{grades.3.didNotMeetExpectations.female}	left: Did Not Meet Expectations ( 74 and below) | above: FEMALE / GRADE 4 / GRADE 10 / District | here:  | below: 
+School Form 6 (SF6) !M17	{grades.3.fairlySatisfactory.female}	left: Fairly Satisfactory ( 75-79) | above: FEMALE / GRADE 4 / GRADE 10 / District | here:  | below: 
+School Form 6 (SF6) !M19	{grades.3.satisfactory.female}	left: Satisfactory ( 80-84) | above: FEMALE / GRADE 4 / GRADE 10 / District | here:  | below: 
+School Form 6 (SF6) !M22	{grades.3.verySatisfactory.female}	left: Very Satisfactory ( 85-89) | above: FEMALE / GRADE 4 / GRADE 10 / District | here:  | below: 
+School Form 6 (SF6) !M24	{grades.3.outstanding.female}	left: Outstanding (90-100) | above: FEMALE / GRADE 4 / GRADE 10 / District | here:  | below: 
+School Form 6 (SF6) !M26	{grades.3.total.female}	left: TOTAL | above: FEMALE / GRADE 4 / GRADE 10 / District | here:  | below: 
+School Form 6 (SF6) !N11	{grades.3.promoted.total}	left: PROMOTED | above: TOTAL / GRADE 4 / GRADE 10 / District | here:  | below: 
+School Form 6 (SF6) !N12	{grades.3.conditional.total}	left: CONDITIONAL | above: TOTAL / GRADE 4 / GRADE 10 / District | here:  | below: TOTAL
+School Form 6 (SF6) !N13	{grades.3.retained.total}	left: RETAINED | above: TOTAL / GRADE 4 / GRADE 10 / District | here:  | below: TOTAL
+School Form 6 (SF6) !N15	{grades.3.didNotMeetExpectations.total}	left: Did Not Meet Expectations ( 74 and below) | above: TOTAL / GRADE 4 / GRADE 10 / District | here:  | below: 
+School Form 6 (SF6) !N17	{grades.3.fairlySatisfactory.total}	left: Fairly Satisfactory ( 75-79) | above: TOTAL / GRADE 4 / GRADE 10 / District | here:  | below: 
+School Form 6 (SF6) !N19	{grades.3.satisfactory.total}	left: Satisfactory ( 80-84) | above: TOTAL / GRADE 4 / GRADE 10 / District | here:  | below: 
+School Form 6 (SF6) !N22	{grades.3.verySatisfactory.total}	left: Very Satisfactory ( 85-89) | above: TOTAL / GRADE 4 / GRADE 10 / District | here:  | below: 
+School Form 6 (SF6) !N24	{grades.3.outstanding.total}	left: Outstanding (90-100) | above: TOTAL / GRADE 4 / GRADE 10 / District | here:  | below: 
+School Form 6 (SF6) !N26	{grades.3.total.total}	left: TOTAL | above: TOTAL / GRADE 4 / GRADE 10 / District | here:  | below: 
+School Form 6 (SF6) !P11	{grades.4.promoted.female}	left: PROMOTED | above: FEMALE / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !P12	{grades.4.conditional.female}	left: CONDITIONAL | above: FEMALE / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: FEMALE
+School Form 6 (SF6) !P13	{grades.4.retained.female}	left: RETAINED | above: FEMALE / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: FEMALE
+School Form 6 (SF6) !P15	{grades.4.didNotMeetExpectations.female}	left: Did Not Meet Expectations ( 74 and below) | above: FEMALE / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !P17	{grades.4.fairlySatisfactory.female}	left: Fairly Satisfactory ( 75-79) | above: FEMALE / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !P19	{grades.4.satisfactory.female}	left: Satisfactory ( 80-84) | above: FEMALE / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !P22	{grades.4.verySatisfactory.female}	left: Very Satisfactory ( 85-89) | above: FEMALE / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !P24	{grades.4.outstanding.female}	left: Outstanding (90-100) | above: FEMALE / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !P26	{grades.4.total.female}	left: TOTAL | above: FEMALE / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !Q11	{grades.4.promoted.total}	left: PROMOTED | above: TOTAL / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !Q12	{grades.4.conditional.total}	left: CONDITIONAL | above: TOTAL / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: TOTAL
+School Form 6 (SF6) !Q13	{grades.4.retained.total}	left: RETAINED | above: TOTAL / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: TOTAL
+School Form 6 (SF6) !Q15	{grades.4.didNotMeetExpectations.total}	left: Did Not Meet Expectations ( 74 and below) | above: TOTAL / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !Q17	{grades.4.fairlySatisfactory.total}	left: Fairly Satisfactory ( 75-79) | above: TOTAL / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !Q19	{grades.4.satisfactory.total}	left: Satisfactory ( 80-84) | above: TOTAL / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !Q22	{grades.4.verySatisfactory.total}	left: Very Satisfactory ( 85-89) | above: TOTAL / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !Q24	{grades.4.outstanding.total}	left: Outstanding (90-100) | above: TOTAL / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !Q26	{grades.4.total.total}	left: TOTAL | above: TOTAL / GRADE 5 / GRADE 11 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !R11	{grades.5.promoted.male}	left: PROMOTED | above: MALE / GRADE 6 / GRADE 12 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !R12	{grades.5.conditional.male}	left: CONDITIONAL | above: MALE / GRADE 6 / GRADE 12 / Revised to conform with the instructions of Depe | here:  | below: MALE
+School Form 6 (SF6) !R13	{grades.5.retained.male}	left: RETAINED | above: MALE / GRADE 6 / GRADE 12 / Revised to conform with the instructions of Depe | here:  | below: MALE
+School Form 6 (SF6) !R15	{grades.5.didNotMeetExpectations.male}	left: Did Not Meet Expectations ( 74 and below) | above: MALE / GRADE 6 / GRADE 12 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !R17	{grades.5.fairlySatisfactory.male}	left: Fairly Satisfactory ( 75-79) | above: MALE / GRADE 6 / GRADE 12 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !R19	{grades.5.satisfactory.male}	left: Satisfactory ( 80-84) | above: MALE / GRADE 6 / GRADE 12 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !R22	{grades.5.verySatisfactory.male}	left: Very Satisfactory ( 85-89) | above: MALE / GRADE 6 / GRADE 12 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !R24	{grades.5.outstanding.male}	left: Outstanding (90-100) | above: MALE / GRADE 6 / GRADE 12 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !R26	{grades.5.total.male}	left: TOTAL | above: MALE / GRADE 6 / GRADE 12 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !S11	{grades.5.promoted.female}	left: PROMOTED | above: FEMALE / GRADE 6 / GRADE 12 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !S12	{grades.5.conditional.female}	left: CONDITIONAL | above: FEMALE / GRADE 6 / GRADE 12 / Revised to conform with the instructions of Depe | here:  | below: FEMALE
+School Form 6 (SF6) !S13	{grades.5.retained.female}	left: RETAINED | above: FEMALE / GRADE 6 / GRADE 12 / Revised to conform with the instructions of Depe | here:  | below: FEMALE
+School Form 6 (SF6) !S15	{grades.5.didNotMeetExpectations.female}	left: Did Not Meet Expectations ( 74 and below) | above: FEMALE / GRADE 6 / GRADE 12 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !S17	{grades.5.fairlySatisfactory.female}	left: Fairly Satisfactory ( 75-79) | above: FEMALE / GRADE 6 / GRADE 12 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !S19	{grades.5.satisfactory.female}	left: Satisfactory ( 80-84) | above: FEMALE / GRADE 6 / GRADE 12 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !S22	{grades.5.verySatisfactory.female}	left: Very Satisfactory ( 85-89) | above: FEMALE / GRADE 6 / GRADE 12 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !S24	{grades.5.outstanding.female}	left: Outstanding (90-100) | above: FEMALE / GRADE 6 / GRADE 12 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !S26	{grades.5.total.female}	left: TOTAL | above: FEMALE / GRADE 6 / GRADE 12 / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 6 (SF6) !T11	{grades.5.promoted.total}	left: PROMOTED | above: TOTAL / GRADE 6 / GRADE 12 / School Year | here:  | below: 
+School Form 6 (SF6) !T12	{grades.5.conditional.total}	left: CONDITIONAL | above: TOTAL / GRADE 6 / GRADE 12 / School Year | here:  | below: TOTAL
+School Form 6 (SF6) !T13	{grades.5.retained.total}	left: RETAINED | above: TOTAL / GRADE 6 / GRADE 12 / School Year | here:  | below: TOTAL
+School Form 6 (SF6) !T15	{grades.5.didNotMeetExpectations.total}	left: Did Not Meet Expectations ( 74 and below) | above: TOTAL / GRADE 6 / GRADE 12 / School Year | here:  | below: 
+School Form 6 (SF6) !T17	{grades.5.fairlySatisfactory.total}	left: Fairly Satisfactory ( 75-79) | above: TOTAL / GRADE 6 / GRADE 12 / School Year | here:  | below: 
+School Form 6 (SF6) !T19	{grades.5.satisfactory.total}	left: Satisfactory ( 80-84) | above: TOTAL / GRADE 6 / GRADE 12 / School Year | here:  | below: 
+School Form 6 (SF6) !T22	{grades.5.verySatisfactory.total}	left: Very Satisfactory ( 85-89) | above: TOTAL / GRADE 6 / GRADE 12 / School Year | here:  | below: 
+School Form 6 (SF6) !T24	{grades.5.outstanding.total}	left: Outstanding (90-100) | above: TOTAL / GRADE 6 / GRADE 12 / School Year | here:  | below: 
+School Form 6 (SF6) !T26	{grades.5.total.total}	left: TOTAL | above: TOTAL / GRADE 6 / GRADE 12 / School Year | here:  | below: 
+School Form 6 (SF6) !U11	{school.totals.promoted.male}	left: PROMOTED | above: MALE / TOTAL / School Year | here:  | below: 
+School Form 6 (SF6) !U12	{school.totals.conditional.male}	left: CONDITIONAL | above: MALE / TOTAL / School Year | here:  | below: MALE
+School Form 6 (SF6) !U13	{school.totals.retained.male}	left: RETAINED | above: MALE / TOTAL / School Year | here:  | below: MALE
+School Form 6 (SF6) !U15	{school.totals.didNotMeetExpectations.male}	left: Did Not Meet Expectations ( 74 and below) | above: MALE / TOTAL / School Year | here:  | below: 
+School Form 6 (SF6) !U17	{school.totals.fairlySatisfactory.male}	left: Fairly Satisfactory ( 75-79) | above: MALE / TOTAL / School Year | here:  | below: 
+School Form 6 (SF6) !U19	{school.totals.satisfactory.male}	left: Satisfactory ( 80-84) | above: MALE / TOTAL / School Year | here:  | below: 
+School Form 6 (SF6) !U22	{school.totals.verySatisfactory.male}	left: Very Satisfactory ( 85-89) | above: MALE / TOTAL / School Year | here:  | below: 
+School Form 6 (SF6) !U24	{school.totals.outstanding.male}	left: Outstanding (90-100) | above: MALE / TOTAL / School Year | here:  | below: 
+School Form 6 (SF6) !U26	{school.totals.total.male}	left: TOTAL | above: MALE / TOTAL / School Year | here:  | below: 
+School Form 6 (SF6) !W11	{school.totals.promoted.total}	left: PROMOTED | above: TOTAL / Revised to conform with the instructions of Depe / Summarized Report on Promotion and Learning Prog | here:  | below: 
+School Form 6 (SF6) !W12	{school.totals.conditional.total}	left: CONDITIONAL | above: TOTAL / Revised to conform with the instructions of Depe / Summarized Report on Promotion and Learning Prog | here:  | below: TOTAL
+School Form 6 (SF6) !W13	{school.totals.retained.total}	left: RETAINED | above: TOTAL / Revised to conform with the instructions of Depe / Summarized Report on Promotion and Learning Prog | here:  | below: TOTAL
+School Form 6 (SF6) !W15	{school.totals.didNotMeetExpectations.total}	left: Did Not Meet Expectations ( 74 and below) | above: TOTAL / Revised to conform with the instructions of Depe / Summarized Report on Promotion and Learning Prog | here:  | below: 
+School Form 6 (SF6) !W17	{school.totals.fairlySatisfactory.total}	left: Fairly Satisfactory ( 75-79) | above: TOTAL / Revised to conform with the instructions of Depe / Summarized Report on Promotion and Learning Prog | here:  | below: 
+School Form 6 (SF6) !W19	{school.totals.satisfactory.total}	left: Satisfactory ( 80-84) | above: TOTAL / Revised to conform with the instructions of Depe / Summarized Report on Promotion and Learning Prog | here:  | below: 
+School Form 6 (SF6) !W22	{school.totals.verySatisfactory.total}	left: Very Satisfactory ( 85-89) | above: TOTAL / Revised to conform with the instructions of Depe / Summarized Report on Promotion and Learning Prog | here:  | below: 
+School Form 6 (SF6) !W24	{school.totals.outstanding.total}	left: Outstanding (90-100) | above: TOTAL / Revised to conform with the instructions of Depe / Summarized Report on Promotion and Learning Prog | here:  | below: 
+School Form 6 (SF6) !W26	{school.totals.total.total}	left: TOTAL | above: TOTAL / Revised to conform with the instructions of Depe / Summarized Report on Promotion and Learning Prog | here:  | below: 

@@ -10,6 +10,8 @@ public sealed record CellsToClear(string Sheet, CellRange Range);
 /// <summary>Takes out of a workbook what somebody left in it.</summary>
 internal static class TemplateCleaner
 {
+    private const int MostAuthors = 50;
+
     /// <summary>
     /// Empties the values and links in the ranges, and the text they pointed to: an emptied cell alone would leave its
     /// text in the shared table of the file. Formulas stay, for the caller to refuse.
@@ -46,7 +48,7 @@ internal static class TemplateCleaner
         package.ReplaceXml(part, strings);
     }
 
-    private static void RemoveTargets(WorkbookPackage package, string part, IReadOnlyList<string> ids)
+    private static void RemoveTargets(WorkbookPackage package, string part, IReadOnlySet<string> ids)
     {
         if (ids.Count == 0 || !package.Has(part))
         {
@@ -54,7 +56,8 @@ internal static class TemplateCleaner
         }
 
         XDocument links = package.ReadXml(part);
-        WorkbookMap.Relationships(links).Where(link => ids.Contains((string?)link.Attribute("Id"))).ToList().ForEach(link => link.Remove());
+        XElement[] kept = [.. WorkbookMap.Relationships(links).Where(link => !ids.Contains((string?)link.Attribute("Id") ?? ""))];
+        links.Root!.ReplaceNodes(kept);
         package.ReplaceXml(part, links);
     }
 
@@ -62,11 +65,11 @@ internal static class TemplateCleaner
     public static void StripPersonalProperties(WorkbookPackage package, WorkbookMap map)
     {
         EmptyProperties(package);
-        foreach (XElement path in map.Workbook.Descendants().Where(element => element.Name.LocalName == "absPath").ToList())
+        // The path sits in a pair of wrappers that mean nothing without it.
+        XElement[] around = [.. map.Workbook.Root!.Elements().Where(outer => outer.DescendantsAndSelf().Any(element => element.Name.LocalName == "absPath"))];
+        if (around.Length > 0)
         {
-            // The path sits in a pair of wrappers that mean nothing without it.
-            XElement outer = path.AncestorsAndSelf().TakeWhile(element => element != map.Workbook.Root).Last();
-            outer.Remove();
+            map.Workbook.Root.ReplaceNodes(map.Workbook.Root.Nodes().Except(around).ToArray());
             package.ReplaceXml(map.WorkbookPart, map.Workbook);
         }
 
@@ -90,27 +93,40 @@ internal static class TemplateCleaner
     /// <summary>The part of it that is the same in a Word file.</summary>
     public static void EmptyProperties(WorkbookPackage package)
     {
-        foreach ((string part, string[] fields) in PersonalProperties.Where(properties => package.Has(properties.Part)))
+        foreach (string part in PropertyParts(package))
         {
             XDocument document = package.ReadXml(part);
-            XElement[] filled = [.. document.Descendants().Where(element => fields.Contains(element.Name.LocalName) && element.Value.Length > 0)];
-            foreach (XElement field in filled)
+            XElement[] personal = [.. PersonalProperties(document)];
+            if (personal.Length > 0)
             {
-                field.Value = "";
-            }
-
-            if (filled.Length > 0)
-            {
+                document.Root!.ReplaceNodes(document.Root.Nodes().Except(personal).ToArray());
                 package.ReplaceXml(part, document);
             }
         }
     }
 
-    public static IReadOnlyList<(string Part, string[] Fields)> PersonalProperties { get; } =
+    /// <summary>
+    /// Every property a person can type in or that repeats what a person typed. The list is of the few that stay, so a
+    /// field nobody thought of goes too. The title goes with them, since a title is free text.
+    /// </summary>
+    public static IEnumerable<XElement> PersonalProperties(XDocument document) => document.Root?.Elements()
+        .Where(element => !PropertiesThatStay.Contains(element.Name.LocalName)) ?? [];
+
+    private static readonly HashSet<string> PropertiesThatStay =
     [
-        ("docProps/core.xml", ["creator", "lastModifiedBy"]),
-        ("docProps/app.xml", ["Company", "Manager", "HyperlinkBase"]),
-        ("docProps/custom.xml", ["lpwstr", "lpstr", "bstr"]),
+        "created", "modified", "lastPrinted", "revision", "Application", "AppVersion", "DocSecurity", "ScaleCrop", "LinksUpToDate",
+        "SharedDoc", "HyperlinksChanged", "TotalTime", "Pages", "Words", "Characters", "Lines", "Paragraphs", "CharactersWithSpaces",
+    ];
+
+    /// <summary>Excel keeps them in docProps, another program may not.</summary>
+    public static IReadOnlyList<string> PropertyParts(WorkbookPackage package) =>
+    [
+        .. (package.Has("_rels/.rels") ? WorkbookMap.Relationships(package.ReadXml("_rels/.rels")) : [])
+            .Where(link => WorkbookMap.IsType(link, "/core-properties") || WorkbookMap.IsType(link, "/extended-properties") || WorkbookMap.IsType(link, "/custom-properties"))
+            .Select(link => WorkbookMap.Resolve("", (string?)link.Attribute("Target")))
+            .Concat(["docProps/core.xml", "docProps/app.xml", "docProps/custom.xml"])
+            .Where(package.Has)
+            .Distinct(StringComparer.OrdinalIgnoreCase),
     ];
 
     /// <summary>The parts that say in which folder a linked workbook was, which tends to hold a user name.</summary>
@@ -137,6 +153,11 @@ internal static class TemplateCleaner
     {
         XDocument comments = package.ReadXml(part);
         XElement[] authors = [.. comments.Descendants().Where(element => element.Name.LocalName == "author" && element.Value.Trim().Length > 0)];
+        if (authors.Length > MostAuthors)
+        {
+            throw new WorkbookException("The file has comments by more people than the limit.");
+        }
+
         foreach (XElement author in authors)
         {
             string name = author.Value.Trim();

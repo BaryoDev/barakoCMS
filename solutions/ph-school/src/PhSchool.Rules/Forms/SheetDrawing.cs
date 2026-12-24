@@ -140,7 +140,7 @@ internal sealed class SheetDrawing
             for (int i = 0; i < cell.Across; i++)
             {
                 CellAddress at = first.Offset(i, down);
-                CellContent content = _values.Evaluate(cell, i, scope, page);
+                CellContent content = _values.Evaluate(new CellPlace(cell, at, i, scope, page));
                 CellAddress? drawnAt = Put(page, at, content, style);
                 bool isBound = cell.Bind is not null || cell.Template is not null || cell.Total is not null;
                 if (isBound && drawnAt is CellAddress place)
@@ -201,3 +201,8 @@ internal sealed record PageContext(int Page, int Pages, int[] DrawnRows);
 
 /// <summary>The item a block row is drawn for. <c>Item</c> is null on an unused row.</summary>
 internal sealed record ItemScope(FormData? Item, int Index);
+
+/// <summary>One cell about to be written.</summary>
+/// <param name="At">The address in the layout, which differs from the one the cell gives for a later item or column.</param>
+/// <param name="Across">Counted from 0.</param>
+internal sealed record CellPlace(CellLayout Cell, CellAddress At, int Across, ItemScope? Scope, PageContext Page);

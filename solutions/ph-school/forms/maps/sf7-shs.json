@@ -4,7 +4,7 @@
   "blank": {
     "name": "shsf1-7.xlsx",
     "sha256": "15d4d1dbbe7c8e05bd307f4179cbc26e7073a005e8d0fccc3db90a20665d655f",
-    "sourcePage": "https://support.lis.deped.gov.ph/support/downloads/"
+    "sourcePage": "https://support.lis.deped.gov.ph/support/"
   },
   "source": {
     "instrument": "None printed on the form. The last sheet of the same file is marked SFRT 2017",
@@ -229,6 +229,9 @@
     { "sheet": "SHSF-7", "range": "A14:B14", "reason": "The blank leaves out in this row the merged cells it has in the others." },
     { "sheet": "SHSF-7", "range": "C14:D14", "reason": "The blank leaves out in this row the merged cells it has in the others." },
     { "sheet": "SHSF-7", "range": "F14:H14", "reason": "The blank leaves out in this row the merged cells it has in the others." }
+  ],
+  "formulas": [
+    { "sheet": "Nutritional Status", "ranges": "A12:A56 A58:A59 A61 A63 A65:A108" }
   ],
   "reviewed": [
     { "sheet": "SHSF-1", "place": "A11:A50 A52:A91", "reason": "Printed row numbers." },

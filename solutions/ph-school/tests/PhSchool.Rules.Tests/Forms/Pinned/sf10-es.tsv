@@ -1,0 +1,396 @@
+Front!E9	{learner.lastName}	left: LAST NAME: | above: LEARNER'S PERSONAL INFORMATION | here:  | below: 
+Front!R9	{learner.firstName}	left: FIRST NAME: | above: LEARNER'S PERSONAL INFORMATION / Learner Permanent Academic Record for Elementary / Department of Education | here:  | below: 
+Front!AD9	{learner.nameExtension}	left: NAME EXTN. (Jr,I,II) | above: LEARNER'S PERSONAL INFORMATION / Learner Permanent Academic Record for Elementary / Department of Education | here:  | below: 
+Front!AD24	{records.1.school.division}	left: Division: | above: SCHOLASTIC RECORD / Remark: / ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT | here:  | below: Section:
+Front!AD53	{records.3.school.division}	left: Division: | above: Final Rating / Conducted from: to / General Average | here:  | below: Section:
+Front!AQ9	{learner.middleName}	left: MIDDLE NAME: | above: LEARNER'S PERSONAL INFORMATION | here:  | below: 
+Front!AQ18	{otherCredential.other}	left: Others (Pls. Specify): | above: ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT / LEARNER'S PERSONAL INFORMATION | here:  | below: 
+Front!AQ49:AQ50	{records.1.remedial.areas.0.recomputed} to {records.1.remedial.areas.1.recomputed}	left:  | above: Recomputed Final Grade / Conducted from: to / Quarterly Rating | here:  | below: 
+Front!AQ79:AQ80	{records.3.remedial.areas.0.recomputed} to {records.3.remedial.areas.1.recomputed}	left:  | above: Recomputed Final Grade / Conducted from: to / Quarterly Rating | here:  | below: 
+Front!J10	{learner.lrn}	left: Learner Reference Number (LRN): | above: LEARNER'S PERSONAL INFORMATION / Learner Permanent Academic Record for Elementary / Department of Education | here:  | below: ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT
+Front!J18	{otherCredential.peptRating}	left: PEPT Passer Rating: | above: ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT / LEARNER'S PERSONAL INFORMATION / Learner Permanent Academic Record for Elementary | here:  | below: Name and Address of Testing Center:
+Front!J25	{records.0.section}	left: Section: | above: SCHOLASTIC RECORD / Name and Address of Testing Center: / ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT | here:  | below: 
+Front!J54	{records.2.section}	left: Section: | above: Final Rating / Conducted from: to / General Average | here:  | below: 
+Front!V10	{learner.birthDate}	left: Birthdate (mm/dd/yyyy): | above: LEARNER'S PERSONAL INFORMATION / Learner Permanent Academic Record for Elementary / Department of Education | here:  | below: ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT
+Front!V49:V50	{records.1.remedial.areas.0.name} to {records.1.remedial.areas.1.name}	left:  | above: Learning Areas / Remedial Classes / General Average | here:  | below: 
+Front!V79:V80	{records.3.remedial.areas.0.name} to {records.3.remedial.areas.1.name}	left:  | above: Learning Areas / Remedial Classes / General Average | here:  | below: 
+Front!AT10	{learner.sex}	left: Sex: | above: LEARNER'S PERSONAL INFORMATION | here:  | below: ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT
+Front!AT30	{records.1.areas.motherTongue.final}	left: Mother Tongue | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT31	{records.1.areas.filipino.final}	left: Filipino | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT32	{records.1.areas.english.final}	left: English | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT33	{records.1.areas.mathematics.final}	left: Mathematics | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT34	{records.1.areas.science.final}	left: Science | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT35	{records.1.areas.aralingPanlipunan.final}	left: Araling Panlipunan | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT36	{records.1.areas.eppTle.final}	left: EPP / TLE | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT37	{records.1.areas.mapeh.final}	left: MAPEH | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT38	{records.1.areas.music.final}	left: Music | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT39	{records.1.areas.arts.final}	left: Arts | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT40	{records.1.areas.physicalEducation.final}	left: Physical Education | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT41	{records.1.areas.health.final}	left: Health | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT42	{records.1.areas.edukasyonSaPagpapakatao.final}	left: Eduk. sa Pagpapakatao | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT43	{records.1.areas.arabicLanguage.final}	left: *Arabic Language | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT44	{records.1.areas.islamicValuesEducation.final}	left: *Islamic Values Education | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT45	{records.1.generalAverage}	left: General Average | above: Final Rating / Signature: / School Year: | here:  | below: Conducted from: to
+Front!AT60	{records.3.areas.motherTongue.final}	left: Mother Tongue | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT61	{records.3.areas.filipino.final}	left: Filipino | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT62	{records.3.areas.english.final}	left: English | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT63	{records.3.areas.mathematics.final}	left: Mathematics | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT64	{records.3.areas.science.final}	left: Science | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT65	{records.3.areas.aralingPanlipunan.final}	left: Araling Panlipunan | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT66	{records.3.areas.eppTle.final}	left: EPP / TLE | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT67	{records.3.areas.mapeh.final}	left: MAPEH | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT68	{records.3.areas.music.final}	left: Music | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT69	{records.3.areas.arts.final}	left: Arts | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT70	{records.3.areas.physicalEducation.final}	left: Physical Education | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT71	{records.3.areas.health.final}	left: Health | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT72	{records.3.areas.edukasyonSaPagpapakatao.final}	left: Eduk. sa Pagpapakatao | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT73	{records.3.areas.arabicLanguage.final}	left: *Arabic Language | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT74	{records.3.areas.islamicValuesEducation.final}	left: *Islamic Values Education | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!AT75	{records.3.generalAverage}	left: General Average | above: Final Rating / Signature: / School Year: | here:  | below: Conducted from: to
+Front!F15	{kindergarten.schoolName}	left: Name of School: | above: ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT / LEARNER'S PERSONAL INFORMATION | here:  | below: 
+Front!F25	{records.0.gradeLevel}	left: Classified as Grade: | above: SCHOLASTIC RECORD / Name and Address of Testing Center: / PEPT Passer Rating: | here:  | below: Name of Adviser/Teacher:
+Front!F54	{records.2.gradeLevel}	left: Classified as Grade: | above: Learning Areas / Remedial Classes / General Average | here:  | below: Name of Adviser/Teacher:
+Front!T15	{kindergarten.schoolId}	left: School ID: | above: ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT / LEARNER'S PERSONAL INFORMATION / Learner Permanent Academic Record for Elementary | here:  | below: 
+Front!T24	{records.0.school.region}	left: Region: | above: SCHOLASTIC RECORD / Date of Examination/Assessment (mm/dd/yyyy): / ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT | here:  | below: 
+Front!T53	{records.2.school.region}	left: Region: | above: Remarks / Conducted from: to / SCHOLASTIC RECORD | here:  | below: 
+Front!Z15	{kindergarten.schoolAddress}	left: Address of School: | above: ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT / LEARNER'S PERSONAL INFORMATION / Learner Permanent Academic Record for Elementary | here:  | below: 
+Front!Z25	{records.1.gradeLevel}	left: Classified as Grade: | above: SCHOLASTIC RECORD / ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT / LEARNER'S PERSONAL INFORMATION | here:  | below: 
+Front!Z54	{records.3.gradeLevel}	left: Classified as Grade: | above: Learning Areas / Remedial Classes / General Average | here:  | below: 
+Front!W18	{otherCredential.assessedOn}	left: Date of Examination/Assessment (mm/dd/yyyy): | above: ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT / LEARNER'S PERSONAL INFORMATION / Learner Permanent Academic Record for Elementary | here:  | below: 
+Front!L19	{otherCredential.testingCentre}	left: Name and Address of Testing Center: | above: Date of Examination/Assessment (mm/dd/yyyy): / Kinder Progress Report / ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT | here:  | below: SCHOLASTIC RECORD
+Front!AJ19	{otherCredential.remark}	left: Remark: | above: Others (Pls. Specify): / ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT / MIDDLE NAME: | here:  | below: SCHOLASTIC RECORD
+Front!AJ49:AJ50	{records.1.remedial.areas.0.mark} to {records.1.remedial.areas.1.mark}	left:  | above: Remedial Class Mark / Conducted from: to / Quarterly Rating | here:  | below: 
+Front!AJ79:AJ80	{records.3.remedial.areas.0.mark} to {records.3.remedial.areas.1.mark}	left:  | above: Remedial Class Mark / Conducted from: to / Quarterly Rating | here:  | below: 
+Front!D23	{records.0.school.name}	left: School: | above: SCHOLASTIC RECORD / Name and Address of Testing Center: / PEPT Passer Rating: | here:  | below: 
+Front!D24	{records.0.school.district}	left: District: | above: SCHOLASTIC RECORD / Name and Address of Testing Center: / PEPT Passer Rating: | here:  | below: Name of Adviser/Teacher:
+Front!D52	{records.2.school.name}	left: School: | above: Learning Areas / Remedial Classes / General Average | here:  | below: 
+Front!D53	{records.2.school.district}	left: District: | above: Learning Areas / Remedial Classes / General Average | here:  | below: Name of Adviser/Teacher:
+Front!S23	{records.0.school.id}	left: School ID: | above: SCHOLASTIC RECORD / Date of Examination/Assessment (mm/dd/yyyy): / ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT | here:  | below: Region:
+Front!S25	{records.0.schoolYear}	left: School Year: | above: Region: / SCHOLASTIC RECORD / Date of Examination/Assessment (mm/dd/yyyy): | here:  | below: 
+Front!S30	{records.0.areas.motherTongue.remarks}	left: Mother Tongue | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!S31	{records.0.areas.filipino.remarks}	left: Filipino | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!S32	{records.0.areas.english.remarks}	left: English | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!S33	{records.0.areas.mathematics.remarks}	left: Mathematics | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!S34	{records.0.areas.science.remarks}	left: Science | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!S35	{records.0.areas.aralingPanlipunan.remarks}	left: Araling Panlipunan | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!S36	{records.0.areas.eppTle.remarks}	left: EPP / TLE | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!S37	{records.0.areas.mapeh.remarks}	left: MAPEH | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!S38	{records.0.areas.music.remarks}	left: Music | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!S39	{records.0.areas.arts.remarks}	left: Arts | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!S40	{records.0.areas.physicalEducation.remarks}	left: Physical Education | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!S41	{records.0.areas.health.remarks}	left: Health | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!S42	{records.0.areas.edukasyonSaPagpapakatao.remarks}	left: Eduk. sa Pagpapakatao | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!S43	{records.0.areas.arabicLanguage.remarks}	left: *Arabic Language | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!S44	{records.0.areas.islamicValuesEducation.remarks}	left: *Islamic Values Education | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!S45	{records.0.generalRemarks}	left: General Average | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: Conducted from: to
+Front!S49:S50	{records.0.remedial.areas.0.remarks} to {records.0.remedial.areas.1.remarks}	left:  | above: Remarks / Conducted from: to / Region: | here:  | below: 
+Front!S52	{records.2.school.id}	left: School ID: | above: Remarks / Conducted from: to / Region: | here:  | below: Region:
+Front!S54	{records.2.schoolYear}	left: School Year: | above: Region: / Remarks / Conducted from: to | here:  | below: 
+Front!S60	{records.2.areas.motherTongue.remarks}	left: Mother Tongue | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!S61	{records.2.areas.filipino.remarks}	left: Filipino | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!S62	{records.2.areas.english.remarks}	left: English | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!S63	{records.2.areas.mathematics.remarks}	left: Mathematics | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!S64	{records.2.areas.science.remarks}	left: Science | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!S65	{records.2.areas.aralingPanlipunan.remarks}	left: Araling Panlipunan | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!S66	{records.2.areas.eppTle.remarks}	left: EPP / TLE | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!S67	{records.2.areas.mapeh.remarks}	left: MAPEH | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!S68	{records.2.areas.music.remarks}	left: Music | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!S69	{records.2.areas.arts.remarks}	left: Arts | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!S70	{records.2.areas.physicalEducation.remarks}	left: Physical Education | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!S71	{records.2.areas.health.remarks}	left: Health | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!S72	{records.2.areas.edukasyonSaPagpapakatao.remarks}	left: Eduk. sa Pagpapakatao | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!S73	{records.2.areas.arabicLanguage.remarks}	left: *Arabic Language | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!S74	{records.2.areas.islamicValuesEducation.remarks}	left: *Islamic Values Education | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!S75	{records.2.generalRemarks}	left: General Average | above: Remarks / Region: / Conducted from: to | here:  | below: Conducted from: to
+Front!S79:S80	{records.2.remedial.areas.0.remarks} to {records.2.remedial.areas.1.remarks}	left:  | above: Remarks / Conducted from: to / Region: | here:  | below: 
+Front!X23	{records.1.school.name}	left: School: | above: SCHOLASTIC RECORD / ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT / LEARNER'S PERSONAL INFORMATION | here:  | below: Classified as Grade:
+Front!X24	{records.1.school.district}	left: District: | above: SCHOLASTIC RECORD / ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT / LEARNER'S PERSONAL INFORMATION | here:  | below: Classified as Grade:
+Front!X52	{records.3.school.name}	left: School: | above: Learning Areas / Remedial Classes / General Average | here:  | below: Classified as Grade:
+Front!X53	{records.3.school.district}	left: District: | above: Learning Areas / Remedial Classes / General Average | here:  | below: Classified as Grade:
+Front!AW23	{records.1.school.id}	left: School ID: | above: SCHOLASTIC RECORD / ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT / LEARNER'S PERSONAL INFORMATION | here:  | below: Region:
+Front!AW30	{records.1.areas.motherTongue.remarks}	left: Mother Tongue | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!AW31	{records.1.areas.filipino.remarks}	left: Filipino | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!AW32	{records.1.areas.english.remarks}	left: English | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!AW33	{records.1.areas.mathematics.remarks}	left: Mathematics | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!AW34	{records.1.areas.science.remarks}	left: Science | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!AW35	{records.1.areas.aralingPanlipunan.remarks}	left: Araling Panlipunan | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!AW36	{records.1.areas.eppTle.remarks}	left: EPP / TLE | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!AW37	{records.1.areas.mapeh.remarks}	left: MAPEH | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!AW38	{records.1.areas.music.remarks}	left: Music | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!AW39	{records.1.areas.arts.remarks}	left: Arts | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!AW40	{records.1.areas.physicalEducation.remarks}	left: Physical Education | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!AW41	{records.1.areas.health.remarks}	left: Health | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!AW42	{records.1.areas.edukasyonSaPagpapakatao.remarks}	left: Eduk. sa Pagpapakatao | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!AW43	{records.1.areas.arabicLanguage.remarks}	left: *Arabic Language | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!AW44	{records.1.areas.islamicValuesEducation.remarks}	left: *Islamic Values Education | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Front!AW45	{records.1.generalRemarks}	left: General Average | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: Conducted from: to
+Front!AW49:AW50	{records.1.remedial.areas.0.remarks} to {records.1.remedial.areas.1.remarks}	left:  | above: Remarks / Conducted from: to / Region: | here:  | below: 
+Front!AW52	{records.3.school.id}	left: School ID: | above: Remarks / Conducted from: to / Region: | here:  | below: Region:
+Front!AW60	{records.3.areas.motherTongue.remarks}	left: Mother Tongue | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!AW61	{records.3.areas.filipino.remarks}	left: Filipino | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!AW62	{records.3.areas.english.remarks}	left: English | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!AW63	{records.3.areas.mathematics.remarks}	left: Mathematics | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!AW64	{records.3.areas.science.remarks}	left: Science | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!AW65	{records.3.areas.aralingPanlipunan.remarks}	left: Araling Panlipunan | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!AW66	{records.3.areas.eppTle.remarks}	left: EPP / TLE | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!AW67	{records.3.areas.mapeh.remarks}	left: MAPEH | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!AW68	{records.3.areas.music.remarks}	left: Music | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!AW69	{records.3.areas.arts.remarks}	left: Arts | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!AW70	{records.3.areas.physicalEducation.remarks}	left: Physical Education | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!AW71	{records.3.areas.health.remarks}	left: Health | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!AW72	{records.3.areas.edukasyonSaPagpapakatao.remarks}	left: Eduk. sa Pagpapakatao | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!AW73	{records.3.areas.arabicLanguage.remarks}	left: *Arabic Language | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!AW74	{records.3.areas.islamicValuesEducation.remarks}	left: *Islamic Values Education | above: Remarks / Region: / Conducted from: to | here:  | below: 
+Front!AW75	{records.3.generalRemarks}	left: General Average | above: Remarks / Region: / Conducted from: to | here:  | below: Conducted from: to
+Front!AW79:AW80	{records.3.remedial.areas.0.remarks} to {records.3.remedial.areas.1.remarks}	left:  | above: Remarks / Conducted from: to / Region: | here:  | below: SFRT 2017
+Front!I24	{records.0.school.division}	left: Division | above: SCHOLASTIC RECORD / Name and Address of Testing Center: / ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT | here:  | below: 
+Front!I53	{records.2.school.division}	left: Division | above: Final Rating / Conducted from: to / General Average | here:  | below: 
+Front!AX24	{records.1.school.region}	left: Region: | above: SCHOLASTIC RECORD / ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT / LEARNER'S PERSONAL INFORMATION | here:  | below: 
+Front!AX53	{records.3.school.region}	left: Region: | above: Remarks / Conducted from: to / SCHOLASTIC RECORD | here:  | below: 
+Front!AE25	{records.1.section}	left: Section: | above: SCHOLASTIC RECORD / Others (Pls. Specify): / ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT | here:  | below: 
+Front!AE54	{records.3.section}	left: Section: | above: Final Rating / Conducted from: to / General Average | here:  | below: 
+Front!AU25	{records.1.schoolYear}	left: School Year: | above: Region: / School ID: / SCHOLASTIC RECORD | here:  | below: 
+Front!AU54	{records.3.schoolYear}	left: School Year: | above: Region: / School ID: / Recomputed Final Grade | here:  | below: 
+Front!H26	{records.0.adviser}	left: Name of Adviser/Teacher: | above: SCHOLASTIC RECORD / Name and Address of Testing Center: / PEPT Passer Rating: | here:  | below: LEARNING AREAS
+Front!H55	{records.2.adviser}	left: Name of Adviser/Teacher: | above: Final Rating / Conducted from: to / General Average | here:  | below: 
+Front!AC26	{records.1.adviser}	left: Name of Adviser/Teacher: | above: Section: / SCHOLASTIC RECORD / ELIGIBILITY FOR ELEMENTARY SCHOOL ENROLMENT | here:  | below: Learning Areas
+Front!AC55	{records.3.adviser}	left: Name of Adviser/Teacher: | above: Section: / Final Rating / Conducted from: to | here:  | below: 
+Front!P30	{records.0.areas.motherTongue.final}	left: Mother Tongue | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P31	{records.0.areas.filipino.final}	left: Filipino | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P32	{records.0.areas.english.final}	left: English | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P33	{records.0.areas.mathematics.final}	left: Mathematics | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P34	{records.0.areas.science.final}	left: Science | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P35	{records.0.areas.aralingPanlipunan.final}	left: Araling Panlipunan | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P36	{records.0.areas.eppTle.final}	left: EPP / TLE | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P37	{records.0.areas.mapeh.final}	left: MAPEH | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P38	{records.0.areas.music.final}	left: Music | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P39	{records.0.areas.arts.final}	left: Arts | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P40	{records.0.areas.physicalEducation.final}	left: Physical Education | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P41	{records.0.areas.health.final}	left: Health | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P42	{records.0.areas.edukasyonSaPagpapakatao.final}	left: Eduk. sa Pagpapakatao | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P43	{records.0.areas.arabicLanguage.final}	left: *Arabic Language | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P44	{records.0.areas.islamicValuesEducation.final}	left: *Islamic Values Education | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P45	{records.0.generalAverage}	left: General Average | above: Final Rating / Signature: / School Year: | here:  | below: Conducted from: to
+Front!P60	{records.2.areas.motherTongue.final}	left: Mother Tongue | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P61	{records.2.areas.filipino.final}	left: Filipino | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P62	{records.2.areas.english.final}	left: English | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P63	{records.2.areas.mathematics.final}	left: Mathematics | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P64	{records.2.areas.science.final}	left: Science | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P65	{records.2.areas.aralingPanlipunan.final}	left: Araling Panlipunan | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P66	{records.2.areas.eppTle.final}	left: EPP / TLE | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P67	{records.2.areas.mapeh.final}	left: MAPEH | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P68	{records.2.areas.music.final}	left: Music | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P69	{records.2.areas.arts.final}	left: Arts | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P70	{records.2.areas.physicalEducation.final}	left: Physical Education | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P71	{records.2.areas.health.final}	left: Health | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P72	{records.2.areas.edukasyonSaPagpapakatao.final}	left: Eduk. sa Pagpapakatao | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P73	{records.2.areas.arabicLanguage.final}	left: *Arabic Language | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P74	{records.2.areas.islamicValuesEducation.final}	left: *Islamic Values Education | above: Final Rating / Signature: / School Year: | here:  | below: 
+Front!P75	{records.2.generalAverage}	left: General Average | above: Final Rating / Signature: / School Year: | here:  | below: Conducted from: to
+Front!G47	Conducted from: {records.0.remedial.from} to {records.0.remedial.to}	left: Remedial Classes | above: General Average / *Islamic Values Education / *Arabic Language | here: Conducted from: to | below: Final Rating
+Front!G49:G50	{records.0.remedial.areas.0.final} to {records.0.remedial.areas.1.final}	left:  | above: Final Rating / Conducted from: to / General Average | here:  | below: 
+Front!G77	Conducted from: {records.2.remedial.from} to {records.2.remedial.to}	left: Remedial Classes | above: General Average / *Islamic Values Education / *Arabic Language | here: Conducted from: to | below: Final Rating
+Front!G79:G80	{records.2.remedial.areas.0.final} to {records.2.remedial.areas.1.final}	left:  | above: Final Rating / Conducted from: to / General Average | here:  | below: 
+Front!AA47	Conducted from: {records.1.remedial.from} to {records.1.remedial.to}	left: Remedial Classes | above: General Average / *Islamic Values Education / *Arabic Language | here: Conducted from: to | below: Final Rating
+Front!AA49:AA50	{records.1.remedial.areas.0.final} to {records.1.remedial.areas.1.final}	left:  | above: Final Rating / Conducted from: to / General Average | here:  | below: 
+Front!AA77	Conducted from: {records.3.remedial.from} to {records.3.remedial.to}	left: Remedial Classes | above: General Average / *Islamic Values Education / *Arabic Language | here: Conducted from: to | below: Final Rating
+Front!AA79:AA80	{records.3.remedial.areas.0.final} to {records.3.remedial.areas.1.final}	left:  | above: Final Rating / Conducted from: to / General Average | here:  | below: 
+Front!B49:B50	{records.0.remedial.areas.0.name} to {records.0.remedial.areas.1.name}	left:  | above: Learning Areas / Remedial Classes / General Average | here:  | below: 
+Front!B79:B80	{records.2.remedial.areas.0.name} to {records.2.remedial.areas.1.name}	left:  | above: Learning Areas / Remedial Classes / General Average | here:  | below: 
+Front!K49:K50	{records.0.remedial.areas.0.mark} to {records.0.remedial.areas.1.mark}	left:  | above: Remedial Class Mark / Conducted from: to / Quarterly Rating | here:  | below: 
+Front!K79:K80	{records.2.remedial.areas.0.mark} to {records.2.remedial.areas.1.mark}	left:  | above: Remedial Class Mark / Conducted from: to / Quarterly Rating | here:  | below: 
+Front!O49:O50	{records.0.remedial.areas.0.recomputed} to {records.0.remedial.areas.1.recomputed}	left:  | above: Recomputed Final Grade / Conducted from: to / Quarterly Rating | here:  | below: 
+Front!O79:O80	{records.2.remedial.areas.0.recomputed} to {records.2.remedial.areas.1.recomputed}	left:  | above: Recomputed Final Grade / Conducted from: to / Quarterly Rating | here:  | below: 
+Back!B3	School: {records.4.school.name}	left:  | above: SCHOLASTIC RECORD / SF10-ES | here: School: ______________________________________ | below: District: ______________________ Division: _____
+Back!B4	District: {records.4.school.district} Division: {records.4.school.division}	left:  | above: School: ______________________________________ / SCHOLASTIC RECORD / SF10-ES | here: District: ______________________ Division: _____ | below: Classified as Grade: ______ Section: __________
+Back!B5	Classified as Grade: {records.4.gradeLevel} Section: {records.4.section}	left:  | above: District: ______________________ Division: _____ / School: ______________________________________ / SCHOLASTIC RECORD | here: Classified as Grade: ______ Section: __________ | below: Name of Adviser/Teacher: ______________________
+Back!B6	Name of Adviser/Teacher: {records.4.adviser}	left:  | above: Classified as Grade: ______ Section: __________ / District: ______________________ Division: _____ / School: ______________________________________ | here: Name of Adviser/Teacher: ______________________ | below: LEARNING AREAS
+Back!B29:B30	{records.4.remedial.areas.0.name} to {records.4.remedial.areas.1.name}	left:  | above: Learning Areas / Remedial Classes / General Average | here:  | below: 
+Back!B32	School: {records.6.school.name}	left:  | above: Learning Areas / Remedial Classes / General Average | here: School: ______________________________________ | below: District: ______________________ Division: _____
+Back!B33	District: {records.6.school.district} Division: {records.6.school.division}	left:  | above: School: ______________________________________ / Learning Areas / Remedial Classes | here: District: ______________________ Division: _____ | below: Classified as Grade: ______ Section: __________
+Back!B34	Classified as Grade: {records.6.gradeLevel} Section: {records.6.section}	left:  | above: District: ______________________ Division: _____ / School: ______________________________________ / Learning Areas | here: Classified as Grade: ______ Section: __________ | below: Name of Adviser/Teacher: ______________________
+Back!B35	Name of Adviser/Teacher: {records.6.adviser}	left:  | above: Classified as Grade: ______ Section: __________ / District: ______________________ Division: _____ / School: ______________________________________ | here: Name of Adviser/Teacher: ______________________ | below: Learning Areas
+Back!B58:B59	{records.6.remedial.areas.0.name} to {records.6.remedial.areas.1.name}	left:  | above: Learning Areas / Remedial Classes / General Average | here:  | below: For Transfer Out /Elementary School Completer On
+Back!O3	{records.4.school.id}	left: School ID: | above: SCHOLASTIC RECORD | here:  | below: Region:
+Back!O5	{records.4.schoolYear}	left: School Year: | above: Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!O10	{records.4.areas.motherTongue.remarks}	left: Mother Tongue | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!O11	{records.4.areas.filipino.remarks}	left: Filipino | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!O12	{records.4.areas.english.remarks}	left: English | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!O13	{records.4.areas.mathematics.remarks}	left: Mathematics | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!O14	{records.4.areas.science.remarks}	left: Science | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!O15	{records.4.areas.aralingPanlipunan.remarks}	left: Araling Panlipunan | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!O16	{records.4.areas.eppTle.remarks}	left: EPP / TLE | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!O17	{records.4.areas.mapeh.remarks}	left: MAPEH | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!O18	{records.4.areas.music.remarks}	left: Music | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!O19	{records.4.areas.arts.remarks}	left: Arts | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!O20	{records.4.areas.physicalEducation.remarks}	left: Physical Education | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!O21	{records.4.areas.health.remarks}	left: Health | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!O22	{records.4.areas.edukasyonSaPagpapakatao.remarks}	left: Eduk. sa Pagpapakatao | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!O23	{records.4.areas.arabicLanguage.remarks}	left: *Arabic Language | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!O24	{records.4.areas.islamicValuesEducation.remarks}	left: *Islamic Values Education | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!O25	{records.4.generalRemarks}	left: General Average | above: Remarks / Region: / SCHOLASTIC RECORD | here:  | below: Date Conducted: to
+Back!O29:O30	{records.4.remedial.areas.0.remarks} to {records.4.remedial.areas.1.remarks}	left:  | above: Remarks / Date Conducted: to / Region: | here:  | below: 
+Back!O32	{records.6.school.id}	left: School ID: | above: Remarks / Date Conducted: to / Region: | here:  | below: Region:
+Back!O34	{records.6.schoolYear}	left: School Year: | above: Region: / Remarks / Date Conducted: to | here:  | below: 
+Back!O39	{records.6.areas.motherTongue.remarks}	left: Mother Tongue | above: Remarks / Region: / Date Conducted: to | here:  | below: 
+Back!O40	{records.6.areas.filipino.remarks}	left: Filipino | above: Remarks / Region: / Date Conducted: to | here:  | below: 
+Back!O41	{records.6.areas.english.remarks}	left: English | above: Remarks / Region: / Date Conducted: to | here:  | below: 
+Back!O42	{records.6.areas.mathematics.remarks}	left: Mathematics | above: Remarks / Region: / Date Conducted: to | here:  | below: 
+Back!O43	{records.6.areas.science.remarks}	left: Science | above: Remarks / Region: / Date Conducted: to | here:  | below: 
+Back!O44	{records.6.areas.aralingPanlipunan.remarks}	left: Araling Panlipunan | above: Remarks / Region: / Date Conducted: to | here:  | below: 
+Back!O45	{records.6.areas.eppTle.remarks}	left: EPP / TLE | above: Remarks / Region: / Date Conducted: to | here:  | below: 
+Back!O46	{records.6.areas.mapeh.remarks}	left: MAPEH | above: Remarks / Region: / Date Conducted: to | here:  | below: 
+Back!O47	{records.6.areas.music.remarks}	left: Music | above: Remarks / Region: / Date Conducted: to | here:  | below: 
+Back!O48	{records.6.areas.arts.remarks}	left: Arts | above: Remarks / Region: / Date Conducted: to | here:  | below: 
+Back!O49	{records.6.areas.physicalEducation.remarks}	left: Physical Education | above: Remarks / Region: / Date Conducted: to | here:  | below: 
+Back!O50	{records.6.areas.health.remarks}	left: Health | above: Remarks / Region: / Date Conducted: to | here:  | below: 
+Back!O51	{records.6.areas.edukasyonSaPagpapakatao.remarks}	left: Eduk. sa Pagpapakatao | above: Remarks / Region: / Date Conducted: to | here:  | below: 
+Back!O52	{records.6.areas.arabicLanguage.remarks}	left: *Arabic Language | above: Remarks / Region: / Date Conducted: to | here:  | below: 
+Back!O53	{records.6.areas.islamicValuesEducation.remarks}	left: *Islamic Values Education | above: Remarks / Region: / Date Conducted: to | here:  | below: 
+Back!O54	{records.6.generalRemarks}	left: General Average | above: Remarks / Region: / Date Conducted: to | here:  | below: Date Conducted: to
+Back!O58:O59	{records.6.remedial.areas.0.remarks} to {records.6.remedial.areas.1.remarks}	left:  | above: Remarks / Date Conducted: to / Region: | here:  | below: For Transfer Out /Elementary School Completer On
+Back!S3	School: {records.5.school.name}	left: School ID: | above: SCHOLASTIC RECORD | here: School: ______________________________________ | below: District: ______________________ Division: _____
+Back!S4	District: {records.5.school.district} Division: {records.5.school.division}	left: Region: | above: School: ______________________________________ / SCHOLASTIC RECORD | here: District: ______________________ Division: _____ | below: Classified as Grade: ______ Section: __________
+Back!S5	Classified as Grade: {records.5.gradeLevel} Section: {records.5.section}	left: School Year: | above: District: ______________________ Division: _____ / School: ______________________________________ / SCHOLASTIC RECORD | here: Classified as Grade: ______ Section: __________ | below: Name of Adviser/Teacher: ______________________
+Back!S6	Name of Adviser/Teacher: {records.5.adviser}	left: Signature: | above: Classified as Grade: ______ Section: __________ / District: ______________________ Division: _____ / School: ______________________________________ | here: Name of Adviser/Teacher: ______________________ | below: Learning Areas
+Back!S29:S30	{records.5.remedial.areas.0.name} to {records.5.remedial.areas.1.name}	left:  | above: Learning Areas / Remedial Classes / General Average | here:  | below: 
+Back!S32	School: {records.7.school.name}	left: School ID: | above: Learning Areas / Remedial Classes / General Average | here: School: ______________________________________ | below: District: ______________________ Division: _____
+Back!S33	District: {records.7.school.district} Division: {records.7.school.division}	left: Region: | above: School: ______________________________________ / Learning Areas / Remedial Classes | here: District: ______________________ Division: _____ | below: Classified as Grade: ______ Section: __________
+Back!S34	Classified as Grade: {records.7.gradeLevel} Section: {records.7.section}	left: School Year: | above: District: ______________________ Division: _____ / School: ______________________________________ / Learning Areas | here: Classified as Grade: ______ Section: __________ | below: Name of Adviser/Teacher: ______________________
+Back!S35	Name of Adviser/Teacher: {records.7.adviser}	left: Signature: | above: Classified as Grade: ______ Section: __________ / District: ______________________ Division: _____ / School: ______________________________________ | here: Name of Adviser/Teacher: ______________________ | below: Learning Areas
+Back!S58:S59	{records.7.remedial.areas.0.name} to {records.7.remedial.areas.1.name}	left:  | above: Learning Areas / Remedial Classes / General Average | here:  | below: For Transfer Out /Elementary School Completer On
+Back!S62:S76 every 7 rows	{certifications.0.lrn} to {certifications.2.lrn}	left: with LRN | above: CERTIFICATION / For Transfer Out /Elementary School Completer On / Learning Areas | here:  | below: 
+Back!AG3	{records.5.school.id}	left: School ID: | above: SCHOLASTIC RECORD | here:  | below: Region:
+Back!AG5	{records.5.schoolYear}	left: School Year: | above: Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!AG10	{records.5.areas.motherTongue.final}	left: Mother Tongue | above: Final Rating / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!AG11	{records.5.areas.filipino.final}	left: Filipino | above: Final Rating / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!AG12	{records.5.areas.english.final}	left: English | above: Final Rating / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!AG13	{records.5.areas.mathematics.final}	left: Mathematics | above: Final Rating / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!AG14	{records.5.areas.science.final}	left: Science | above: Final Rating / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!AG15	{records.5.areas.aralingPanlipunan.final}	left: Araling Panlipunan | above: Final Rating / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!AG16	{records.5.areas.eppTle.final}	left: EPP / TLE | above: Final Rating / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!AG17	{records.5.areas.mapeh.final}	left: MAPEH | above: Final Rating / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!AG18	{records.5.areas.music.final}	left: Music | above: Final Rating / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!AG19	{records.5.areas.arts.final}	left: Arts | above: Final Rating / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!AG20	{records.5.areas.physicalEducation.final}	left: Physical Education | above: Final Rating / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!AG21	{records.5.areas.health.final}	left: Health | above: Final Rating / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!AG22	{records.5.areas.edukasyonSaPagpapakatao.final}	left: Eduk. sa Pagpapakatao | above: Final Rating / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!AG23	{records.5.areas.arabicLanguage.final}	left: *Arabic Language | above: Final Rating / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!AG24	{records.5.areas.islamicValuesEducation.final}	left: *Islamic Values Education | above: Final Rating / Region: / SCHOLASTIC RECORD | here:  | below: 
+Back!AG25	{records.5.generalAverage}	left: General Average | above: Final Rating / Region: / SCHOLASTIC RECORD | here:  | below: Date Conducted: to
+Back!AG32	{records.7.school.id}	left: School ID: | above: Recomputed Final Grade / Date Conducted: to / Final Rating | here:  | below: Region:
+Back!AG34	{records.7.schoolYear}	left: School Year: | above: Region: / Recomputed Final Grade / Date Conducted: to | here:  | below: 
+Back!AG39	{records.7.areas.motherTongue.final}	left: Mother Tongue | above: Final Rating / Region: / Recomputed Final Grade | here:  | below: 
+Back!AG40	{records.7.areas.filipino.final}	left: Filipino | above: Final Rating / Region: / Recomputed Final Grade | here:  | below: 
+Back!AG41	{records.7.areas.english.final}	left: English | above: Final Rating / Region: / Recomputed Final Grade | here:  | below: 
+Back!AG42	{records.7.areas.mathematics.final}	left: Mathematics | above: Final Rating / Region: / Recomputed Final Grade | here:  | below: 
+Back!AG43	{records.7.areas.science.final}	left: Science | above: Final Rating / Region: / Recomputed Final Grade | here:  | below: 
+Back!AG44	{records.7.areas.aralingPanlipunan.final}	left: Araling Panlipunan | above: Final Rating / Region: / Recomputed Final Grade | here:  | below: 
+Back!AG45	{records.7.areas.eppTle.final}	left: EPP / TLE | above: Final Rating / Region: / Recomputed Final Grade | here:  | below: 
+Back!AG46	{records.7.areas.mapeh.final}	left: MAPEH | above: Final Rating / Region: / Recomputed Final Grade | here:  | below: 
+Back!AG47	{records.7.areas.music.final}	left: Music | above: Final Rating / Region: / Recomputed Final Grade | here:  | below: 
+Back!AG48	{records.7.areas.arts.final}	left: Arts | above: Final Rating / Region: / Recomputed Final Grade | here:  | below: 
+Back!AG49	{records.7.areas.physicalEducation.final}	left: Physical Education | above: Final Rating / Region: / Recomputed Final Grade | here:  | below: 
+Back!AG50	{records.7.areas.health.final}	left: Health | above: Final Rating / Region: / Recomputed Final Grade | here:  | below: 
+Back!AG51	{records.7.areas.edukasyonSaPagpapakatao.final}	left: Eduk. sa Pagpapakatao | above: Final Rating / Region: / Recomputed Final Grade | here:  | below: 
+Back!AG52	{records.7.areas.arabicLanguage.final}	left: *Arabic Language | above: Final Rating / Region: / Recomputed Final Grade | here:  | below: 
+Back!AG53	{records.7.areas.islamicValuesEducation.final}	left: *Islamic Values Education | above: Final Rating / Region: / Recomputed Final Grade | here:  | below: 
+Back!AG54	{records.7.generalAverage}	left: General Average | above: Final Rating / Region: / Recomputed Final Grade | here:  | below: Date Conducted: to
+Back!P4	{records.4.school.region}	left: Region: | above: SCHOLASTIC RECORD | here:  | below: 
+Back!P33	{records.6.school.region}	left: Region: | above: Remarks / Date Conducted: to / SCHOLASTIC RECORD | here:  | below: 
+Back!AH4	{records.5.school.region}	left: Region: | above: SCHOLASTIC RECORD | here:  | below: 
+Back!AH10	{records.5.areas.motherTongue.remarks}	left: Mother Tongue | above: Remarks / SCHOLASTIC RECORD | here:  | below: 
+Back!AH11	{records.5.areas.filipino.remarks}	left: Filipino | above: Remarks / SCHOLASTIC RECORD | here:  | below: 
+Back!AH12	{records.5.areas.english.remarks}	left: English | above: Remarks / SCHOLASTIC RECORD | here:  | below: 
+Back!AH13	{records.5.areas.mathematics.remarks}	left: Mathematics | above: Remarks / SCHOLASTIC RECORD | here:  | below: 
+Back!AH14	{records.5.areas.science.remarks}	left: Science | above: Remarks / SCHOLASTIC RECORD | here:  | below: 
+Back!AH15	{records.5.areas.aralingPanlipunan.remarks}	left: Araling Panlipunan | above: Remarks / SCHOLASTIC RECORD | here:  | below: 
+Back!AH16	{records.5.areas.eppTle.remarks}	left: EPP / TLE | above: Remarks / SCHOLASTIC RECORD | here:  | below: 
+Back!AH17	{records.5.areas.mapeh.remarks}	left: MAPEH | above: Remarks / SCHOLASTIC RECORD | here:  | below: 
+Back!AH18	{records.5.areas.music.remarks}	left: Music | above: Remarks / SCHOLASTIC RECORD | here:  | below: 
+Back!AH19	{records.5.areas.arts.remarks}	left: Arts | above: Remarks / SCHOLASTIC RECORD | here:  | below: 
+Back!AH20	{records.5.areas.physicalEducation.remarks}	left: Physical Education | above: Remarks / SCHOLASTIC RECORD | here:  | below: 
+Back!AH21	{records.5.areas.health.remarks}	left: Health | above: Remarks / SCHOLASTIC RECORD | here:  | below: 
+Back!AH22	{records.5.areas.edukasyonSaPagpapakatao.remarks}	left: Eduk. sa Pagpapakatao | above: Remarks / SCHOLASTIC RECORD | here:  | below: 
+Back!AH23	{records.5.areas.arabicLanguage.remarks}	left: *Arabic Language | above: Remarks / SCHOLASTIC RECORD | here:  | below: 
+Back!AH24	{records.5.areas.islamicValuesEducation.remarks}	left: *Islamic Values Education | above: Remarks / SCHOLASTIC RECORD | here:  | below: 
+Back!AH25	{records.5.generalRemarks}	left: General Average | above: Remarks / SCHOLASTIC RECORD | here:  | below: Date Conducted: to
+Back!AH29:AH30	{records.5.remedial.areas.0.remarks} to {records.5.remedial.areas.1.remarks}	left:  | above: Remarks / Date Conducted: to / SCHOLASTIC RECORD | here:  | below: 
+Back!AH33	{records.7.school.region}	left: Region: | above: Remarks / Date Conducted: to / SCHOLASTIC RECORD | here:  | below: 
+Back!AH39	{records.7.areas.motherTongue.remarks}	left: Mother Tongue | above: Remarks / Date Conducted: to / SCHOLASTIC RECORD | here:  | below: 
+Back!AH40	{records.7.areas.filipino.remarks}	left: Filipino | above: Remarks / Date Conducted: to / SCHOLASTIC RECORD | here:  | below: 
+Back!AH41	{records.7.areas.english.remarks}	left: English | above: Remarks / Date Conducted: to / SCHOLASTIC RECORD | here:  | below: 
+Back!AH42	{records.7.areas.mathematics.remarks}	left: Mathematics | above: Remarks / Date Conducted: to / SCHOLASTIC RECORD | here:  | below: 
+Back!AH43	{records.7.areas.science.remarks}	left: Science | above: Remarks / Date Conducted: to / SCHOLASTIC RECORD | here:  | below: 
+Back!AH44	{records.7.areas.aralingPanlipunan.remarks}	left: Araling Panlipunan | above: Remarks / Date Conducted: to / SCHOLASTIC RECORD | here:  | below: 
+Back!AH45	{records.7.areas.eppTle.remarks}	left: EPP / TLE | above: Remarks / Date Conducted: to / SCHOLASTIC RECORD | here:  | below: 
+Back!AH46	{records.7.areas.mapeh.remarks}	left: MAPEH | above: Remarks / Date Conducted: to / SCHOLASTIC RECORD | here:  | below: 
+Back!AH47	{records.7.areas.music.remarks}	left: Music | above: Remarks / Date Conducted: to / SCHOLASTIC RECORD | here:  | below: 
+Back!AH48	{records.7.areas.arts.remarks}	left: Arts | above: Remarks / Date Conducted: to / SCHOLASTIC RECORD | here:  | below: 
+Back!AH49	{records.7.areas.physicalEducation.remarks}	left: Physical Education | above: Remarks / Date Conducted: to / SCHOLASTIC RECORD | here:  | below: 
+Back!AH50	{records.7.areas.health.remarks}	left: Health | above: Remarks / Date Conducted: to / SCHOLASTIC RECORD | here:  | below: 
+Back!AH51	{records.7.areas.edukasyonSaPagpapakatao.remarks}	left: Eduk. sa Pagpapakatao | above: Remarks / Date Conducted: to / SCHOLASTIC RECORD | here:  | below: 
+Back!AH52	{records.7.areas.arabicLanguage.remarks}	left: *Arabic Language | above: Remarks / Date Conducted: to / SCHOLASTIC RECORD | here:  | below: 
+Back!AH53	{records.7.areas.islamicValuesEducation.remarks}	left: *Islamic Values Education | above: Remarks / Date Conducted: to / SCHOLASTIC RECORD | here:  | below: 
+Back!AH54	{records.7.generalRemarks}	left: General Average | above: Remarks / Date Conducted: to / SCHOLASTIC RECORD | here:  | below: Date Conducted: to
+Back!AH58:AH59	{records.7.remedial.areas.0.remarks} to {records.7.remedial.areas.1.remarks}	left:  | above: Remarks / Date Conducted: to / SCHOLASTIC RECORD | here:  | below: For Transfer Out /Elementary School Completer On
+Back!AH62:AH76 every 7 rows	{certifications.0.eligibleForGrade} to {certifications.2.eligibleForGrade}	left: and that he/she is eligible for addmision to Gra | above: CERTIFICATION / For Transfer Out /Elementary School Completer On / Remarks | here:  | below: 
+Back!L10	{records.4.areas.motherTongue.final}	left: Mother Tongue | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L11	{records.4.areas.filipino.final}	left: Filipino | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L12	{records.4.areas.english.final}	left: English | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L13	{records.4.areas.mathematics.final}	left: Mathematics | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L14	{records.4.areas.science.final}	left: Science | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L15	{records.4.areas.aralingPanlipunan.final}	left: Araling Panlipunan | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L16	{records.4.areas.eppTle.final}	left: EPP / TLE | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L17	{records.4.areas.mapeh.final}	left: MAPEH | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L18	{records.4.areas.music.final}	left: Music | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L19	{records.4.areas.arts.final}	left: Arts | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L20	{records.4.areas.physicalEducation.final}	left: Physical Education | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L21	{records.4.areas.health.final}	left: Health | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L22	{records.4.areas.edukasyonSaPagpapakatao.final}	left: Eduk. sa Pagpapakatao | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L23	{records.4.areas.arabicLanguage.final}	left: *Arabic Language | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L24	{records.4.areas.islamicValuesEducation.final}	left: *Islamic Values Education | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L25	{records.4.generalAverage}	left: General Average | above: Final Rating / Signature: / School Year: | here:  | below: Date Conducted: to
+Back!L39	{records.6.areas.motherTongue.final}	left: Mother Tongue | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L40	{records.6.areas.filipino.final}	left: Filipino | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L41	{records.6.areas.english.final}	left: English | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L42	{records.6.areas.mathematics.final}	left: Mathematics | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L43	{records.6.areas.science.final}	left: Science | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L44	{records.6.areas.aralingPanlipunan.final}	left: Araling Panlipunan | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L45	{records.6.areas.eppTle.final}	left: EPP / TLE | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L46	{records.6.areas.mapeh.final}	left: MAPEH | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L47	{records.6.areas.music.final}	left: Music | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L48	{records.6.areas.arts.final}	left: Arts | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L49	{records.6.areas.physicalEducation.final}	left: Physical Education | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L50	{records.6.areas.health.final}	left: Health | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L51	{records.6.areas.edukasyonSaPagpapakatao.final}	left: Eduk. sa Pagpapakatao | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L52	{records.6.areas.arabicLanguage.final}	left: *Arabic Language | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L53	{records.6.areas.islamicValuesEducation.final}	left: *Islamic Values Education | above: Final Rating / Signature: / School Year: | here:  | below: 
+Back!L54	{records.6.generalAverage}	left: General Average | above: Final Rating / Signature: / School Year: | here:  | below: Date Conducted: to
+Back!L63:L77 every 7 rows	{certifications.0.schoolId} to {certifications.2.schoolId}	left: School ID | above: CERTIFICATION / For Transfer Out /Elementary School Completer On / Recomputed Final Grade | here:  | below: 
+Back!F27	Date Conducted: {records.4.remedial.from} to {records.4.remedial.to}	left: Remedial Classes | above: General Average / *Islamic Values Education / *Arabic Language | here: Date Conducted: to | below: Final Rating
+Back!F29:F30	{records.4.remedial.areas.0.final} to {records.4.remedial.areas.1.final}	left:  | above: Final Rating / Date Conducted: to / General Average | here:  | below: 
+Back!F56	Date Conducted: {records.6.remedial.from} to {records.6.remedial.to}	left: Remedial Classes | above: General Average / *Islamic Values Education / *Arabic Language | here: Date Conducted: to | below: Final Rating
+Back!F58:F59	{records.6.remedial.areas.0.final} to {records.6.remedial.areas.1.final}	left:  | above: Final Rating / Date Conducted: to / General Average | here:  | below: For Transfer Out /Elementary School Completer On
+Back!W27	Date Conducted: {records.5.remedial.from} to {records.5.remedial.to}	left: Remedial Classes | above: General Average / *Islamic Values Education / *Arabic Language | here: Date Conducted: to | below: Final Rating
+Back!W29:W30	{records.5.remedial.areas.0.final} to {records.5.remedial.areas.1.final}	left:  | above: Final Rating / Date Conducted: to / General Average | here:  | below: 
+Back!W56	Date Conducted: {records.7.remedial.from} to {records.7.remedial.to}	left: Remedial Classes | above: General Average / *Islamic Values Education / *Arabic Language | here: Date Conducted: to | below: Final Rating
+Back!W58:W59	{records.7.remedial.areas.0.final} to {records.7.remedial.areas.1.final}	left:  | above: Final Rating / Date Conducted: to / General Average | here:  | below: For Transfer Out /Elementary School Completer On
+Back!H29:H30	{records.4.remedial.areas.0.mark} to {records.4.remedial.areas.1.mark}	left:  | above: Remedial Class Mark / Date Conducted: to / Quarterly Rating | here:  | below: 
+Back!H58:H59	{records.6.remedial.areas.0.mark} to {records.6.remedial.areas.1.mark}	left:  | above: Remedial Class Mark / Date Conducted: to / Quarterly Rating | here:  | below: For Transfer Out /Elementary School Completer On
+Back!H62:H76 every 7 rows	{certifications.0.learnerName} to {certifications.2.learnerName}	left: I CERTIFY that this is a true record of | above: CERTIFICATION / For Transfer Out /Elementary School Completer On / Remedial Class Mark | here:  | below: 
+Back!K29:K30	{records.4.remedial.areas.0.recomputed} to {records.4.remedial.areas.1.recomputed}	left:  | above: Recomputed Final Grade / Date Conducted: to / Quarterly Rating | here:  | below: 
+Back!K58:K59	{records.6.remedial.areas.0.recomputed} to {records.6.remedial.areas.1.recomputed}	left:  | above: Recomputed Final Grade / Date Conducted: to / Quarterly Rating | here:  | below: For Transfer Out /Elementary School Completer On
+Back!AC29:AC30	{records.5.remedial.areas.0.mark} to {records.5.remedial.areas.1.mark}	left:  | above: Remedial Class Mark / Date Conducted: to / Quarterly Rating | here:  | below: 
+Back!AC58:AC59	{records.7.remedial.areas.0.mark} to {records.7.remedial.areas.1.mark}	left:  | above: Remedial Class Mark / Date Conducted: to / Quarterly Rating | here:  | below: For Transfer Out /Elementary School Completer On
+Back!AF29:AF30	{records.5.remedial.areas.0.recomputed} to {records.5.remedial.areas.1.recomputed}	left:  | above: Recomputed Final Grade / Date Conducted: to / Quarterly Rating | here:  | below: 
+Back!AF58:AF59	{records.7.remedial.areas.0.recomputed} to {records.7.remedial.areas.1.recomputed}	left:  | above: Recomputed Final Grade / Date Conducted: to / Quarterly Rating | here:  | below: For Transfer Out /Elementary School Completer On
+Back!E63	{certifications.0.schoolName}	left: School Name: | above: CERTIFICATION / For Transfer Out /Elementary School Completer On / Learning Areas | here:  | below: 
+Back!E65	{certifications.0.date}	left:  | above: CERTIFICATION / For Transfer Out /Elementary School Completer On / Learning Areas | here:  | below: Date
+Back!E70	{certifications.1.schoolName}	left: School Name: | above: CERTIFICATION / Date / For Transfer Out /Elementary School Completer On | here:  | below: 
+Back!E72	{certifications.1.date}	left:  | above: CERTIFICATION / Date / For Transfer Out /Elementary School Completer On | here:  | below: Date
+Back!E77	{certifications.2.schoolName}	left: School Name: | above: CERTIFICATION / Date / For Transfer Out /Elementary School Completer On | here:  | below: 
+Back!E79	{certifications.2.date}	left:  | above: CERTIFICATION / Date / For Transfer Out /Elementary School Completer On | here:  | below: Date
+Back!Q63:Q77 every 7 rows	{certifications.0.schoolDivision} to {certifications.2.schoolDivision}	left: Division: | above: with LRN / CERTIFICATION / For Transfer Out /Elementary School Completer On | here:  | below: 
+Back!Z63:Z77 every 7 rows	{certifications.0.lastSchoolYear} to {certifications.2.lastSchoolYear}	left: Last School Year Attended: | above: and that he/she is eligible for addmision to Gra / CERTIFICATION / For Transfer Out /Elementary School Completer On | here:  | below: 
+Back!M65:M79 every 7 rows	{certifications.0.schoolHead} to {certifications.2.schoolHead}	left:  | above: CERTIFICATION / For Transfer Out /Elementary School Completer On / Recomputed Final Grade | here:  | below: Signature of Principal/School Head over Printed 

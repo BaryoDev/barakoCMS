@@ -1,0 +1,246 @@
+SHSF-2!F3	{school.name}	left: School Name | above: School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!F5	{semester}	left: Semester | above: School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!F7	{section}	left: Section | above: School Form 2 Daily Attendance Report of Learner | here:  | below: DATE
+SHSF-2!F10	{dates.0}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: M
+SHSF-2!F12:F28	{boys.0.days.0} to {boys.16.days.0}	left:  | above: M / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!F29	{daily.0.male}	left: <=== MALE | TOTAL Per Day ===> | above: M / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!F30:F56	{girls.0.days.0} to {girls.26.days.0}	left:  | above: M / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!F57	{daily.0.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: M / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!F58	{daily.0.total}	left: Combined TOTAL Per Day | above: M / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!V3	{school.id}	left: School ID | above: School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!V5	{schoolYear}	left: School Year | above: School Form 2 Daily Attendance Report of Learner | here:  | below: Course/s (only for TVL)
+SHSF-2!V10	{dates.13}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / Course/s (only for TVL) / School Form 2 Daily Attendance Report of Learner | here:  | below: T
+SHSF-2!V12:V28	{boys.0.days.13} to {boys.16.days.13}	left:  | above: T / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!V29	{daily.13.male}	left: <=== MALE | TOTAL Per Day ===> | above: T / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!V30:V56	{girls.0.days.13} to {girls.26.days.13}	left:  | above: T / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!V57	{daily.13.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: T / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!V58	{daily.13.total}	left: Combined TOTAL Per Day | above: T / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!AF3	{school.district}	left: District | above: School Form 2 Daily Attendance Report of Learner | here:  | below: Grade Level
+SHSF-2!AF10	{dates.20}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / Grade Level / School Form 2 Daily Attendance Report of Learner | here:  | below: W
+SHSF-2!AF12:AF28	{boys.0.days.20} to {boys.16.days.20}	left:  | above: W / DATE / Grade Level | here:  | below: 
+SHSF-2!AF29	{daily.20.male}	left: <=== MALE | TOTAL Per Day ===> | above: W / DATE / Grade Level | here:  | below: 
+SHSF-2!AF30:AF56	{girls.0.days.20} to {girls.26.days.20}	left:  | above: W / DATE / Grade Level | here:  | below: 
+SHSF-2!AF57	{daily.20.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: W / DATE / Grade Level | here:  | below: 
+SHSF-2!AF58	{daily.20.total}	left: Combined TOTAL Per Day | above: W / DATE / Grade Level | here:  | below: 1. CODES FOR CHECKING ATTENDANCE
+SHSF-2!AR3	{school.division}	left: Division | above: School Form 2 Daily Attendance Report of Learner | here:  | below: Track and Strand
+SHSF-2!AR12:AR28	{boys.0.absent} to {boys.16.absent}	left:  | above: ABSENT / Total for the Month / Track and Strand | here:  | below: 
+SHSF-2!AR29	{totals.absent.male}	left: <=== MALE | TOTAL Per Day ===> | above: ABSENT / Total for the Month / Track and Strand | here:  | below: 
+SHSF-2!AR30:AR56	{girls.0.absent} to {girls.26.absent}	left:  | above: ABSENT / Total for the Month / Track and Strand | here:  | below: 
+SHSF-2!AR57	{totals.absent.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: ABSENT / Total for the Month / Track and Strand | here:  | below: 
+SHSF-2!AR58	{totals.absent.total}	left: Combined TOTAL Per Day | above: ABSENT / Total for the Month / Track and Strand | here:  | below: Month:
+SHSF-2!AR61	{month}	left: (blank) - Present; (x) - Absent; Tardy (half sha | above: Month: / ABSENT / Total for the Month | here:  | below: * Enrolment (as of 1st Friday of the semester)
+SHSF-2!AX3	{school.region}	left: Region | above: School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AX62	{summary.enrolment.female}	left: * Enrolment (as of 1st Friday of the semester) | above: F / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AX63	{summary.lateEnrolment.female}	left: Late Enrolment during the month (beyond cut-off) | above: F / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AX64	{summary.registered.female}	left: Registered Learners as of end of the month | above: F / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AX65	{summary.percentOfEnrolment.female}	left: Percentage of Enrolment as of end of the month | above: F / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AX66	{summary.averageDailyAttendance.female}	left: Average Daily Attendance | above: F / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AX67	{summary.percentOfAttendance.female}	left: Percentage of Attendance for the month | above: F / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AX68	{summary.absentFiveDays.female}	left: Number of students absent for 5 consecutive days | above: F / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AX70	{summary.noLongerInSchool.female}	left: No Longer in School (NLS) | above: F / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AX71	{summary.transferredOut.female}	left: Transferred Out | above: F / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AX72	{summary.transferredIn.female}	left: Transferred In | above: F / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AX73	{summary.shiftedOut.female}	left: Shifting Out | above: F / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AX74	{summary.shiftedIn.female}	left: Shifting In | above: F / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AH5	{gradeLevel}	left: Grade Level | above: School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AH10	{dates.22}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: F
+SHSF-2!AH12:AH28	{boys.0.days.22} to {boys.16.days.22}	left:  | above: F / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AH29	{daily.22.male}	left: <=== MALE | TOTAL Per Day ===> | above: F / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AH30:AH56	{girls.0.days.22} to {girls.26.days.22}	left:  | above: F / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AH57	{daily.22.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: F / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AH58	{daily.22.total}	left: Combined TOTAL Per Day | above: F / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 1. CODES FOR CHECKING ATTENDANCE
+SHSF-2!AV5	{trackStrand}	left: Track and Strand | above: School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AV7	{month}	left: Month of | above: School Form 2 Daily Attendance Report of Learner | here:  | below: REMARKS 1. If No Longer in School (NLS), state r
+SHSF-2!AV12:AV28	{boys.0.remarks} to {boys.16.remarks}	left:  | above: REMARKS 1. If No Longer in School (NLS), state r / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AV30:AV56	{girls.0.remarks} to {girls.26.remarks}	left:  | above: REMARKS 1. If No Longer in School (NLS), state r / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!W7	{course}	left: Course/s (only for TVL) | above: School Form 2 Daily Attendance Report of Learner | here:  | below: DATE
+SHSF-2!W10	{dates.14}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: W
+SHSF-2!W12:W28	{boys.0.days.14} to {boys.16.days.14}	left:  | above: W / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!W29	{daily.14.male}	left: <=== MALE | TOTAL Per Day ===> | above: W / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!W30:W56	{girls.0.days.14} to {girls.26.days.14}	left:  | above: W / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!W57	{daily.14.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: W / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!W58	{daily.14.total}	left: Combined TOTAL Per Day | above: W / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!H10	{dates.1}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: T
+SHSF-2!H12:H28	{boys.0.days.1} to {boys.16.days.1}	left:  | above: T / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!H29	{daily.1.male}	left: <=== MALE | TOTAL Per Day ===> | above: T / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!H30:H56	{girls.0.days.1} to {girls.26.days.1}	left:  | above: T / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!H57	{daily.1.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: T / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!H58	{daily.1.total}	left: Combined TOTAL Per Day | above: T / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!I10	{dates.2}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: W
+SHSF-2!I12:I28	{boys.0.days.2} to {boys.16.days.2}	left:  | above: W / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!I29	{daily.2.male}	left: <=== MALE | TOTAL Per Day ===> | above: W / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!I30:I56	{girls.0.days.2} to {girls.26.days.2}	left:  | above: W / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!I57	{daily.2.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: W / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!I58	{daily.2.total}	left: Combined TOTAL Per Day | above: W / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!J10	{dates.3}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: TH
+SHSF-2!J12:J28	{boys.0.days.3} to {boys.16.days.3}	left:  | above: TH / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!J29	{daily.3.male}	left: <=== MALE | TOTAL Per Day ===> | above: TH / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!J30:J56	{girls.0.days.3} to {girls.26.days.3}	left:  | above: TH / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!J57	{daily.3.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: TH / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!J58	{daily.3.total}	left: Combined TOTAL Per Day | above: TH / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!K10	{dates.4}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: F
+SHSF-2!K12:K28	{boys.0.days.4} to {boys.16.days.4}	left:  | above: F / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!K29	{daily.4.male}	left: <=== MALE | TOTAL Per Day ===> | above: F / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!K30:K56	{girls.0.days.4} to {girls.26.days.4}	left:  | above: F / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!K57	{daily.4.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: F / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!K58	{daily.4.total}	left: Combined TOTAL Per Day | above: F / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!L10	{dates.5}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: S
+SHSF-2!L12:L28	{boys.0.days.5} to {boys.16.days.5}	left:  | above: S / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!L29	{daily.5.male}	left: <=== MALE | TOTAL Per Day ===> | above: S / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!L30:L56	{girls.0.days.5} to {girls.26.days.5}	left:  | above: S / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!L57	{daily.5.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: S / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!L58	{daily.5.total}	left: Combined TOTAL Per Day | above: S / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!M10	{dates.6}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: M
+SHSF-2!M12:M28	{boys.0.days.6} to {boys.16.days.6}	left:  | above: M / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!M29	{daily.6.male}	left: <=== MALE | TOTAL Per Day ===> | above: M / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!M30:M56	{girls.0.days.6} to {girls.26.days.6}	left:  | above: M / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!M57	{daily.6.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: M / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!M58	{daily.6.total}	left: Combined TOTAL Per Day | above: M / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!O10	{dates.7}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / Course/s (only for TVL) / School Form 2 Daily Attendance Report of Learner | here:  | below: T
+SHSF-2!O12:O28	{boys.0.days.7} to {boys.16.days.7}	left:  | above: T / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!O29	{daily.7.male}	left: <=== MALE | TOTAL Per Day ===> | above: T / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!O30:O56	{girls.0.days.7} to {girls.26.days.7}	left:  | above: T / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!O57	{daily.7.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: T / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!O58	{daily.7.total}	left: Combined TOTAL Per Day | above: T / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!P10	{dates.8}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / Course/s (only for TVL) / School Form 2 Daily Attendance Report of Learner | here:  | below: W
+SHSF-2!P12:P28	{boys.0.days.8} to {boys.16.days.8}	left:  | above: W / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!P29	{daily.8.male}	left: <=== MALE | TOTAL Per Day ===> | above: W / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!P30:P56	{girls.0.days.8} to {girls.26.days.8}	left:  | above: W / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!P57	{daily.8.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: W / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!P58	{daily.8.total}	left: Combined TOTAL Per Day | above: W / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!Q10	{dates.9}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / Course/s (only for TVL) / School Year | here:  | below: TH
+SHSF-2!Q12:Q28	{boys.0.days.9} to {boys.16.days.9}	left:  | above: TH / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!Q29	{daily.9.male}	left: <=== MALE | TOTAL Per Day ===> | above: TH / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!Q30:Q56	{girls.0.days.9} to {girls.26.days.9}	left:  | above: TH / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!Q57	{daily.9.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: TH / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!Q58	{daily.9.total}	left: Combined TOTAL Per Day | above: TH / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!R10	{dates.10}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / Course/s (only for TVL) / School Year | here:  | below: F
+SHSF-2!R12:R28	{boys.0.days.10} to {boys.16.days.10}	left:  | above: F / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!R29	{daily.10.male}	left: <=== MALE | TOTAL Per Day ===> | above: F / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!R30:R56	{girls.0.days.10} to {girls.26.days.10}	left:  | above: F / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!R57	{daily.10.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: F / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!R58	{daily.10.total}	left: Combined TOTAL Per Day | above: F / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!S10	{dates.11}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / Course/s (only for TVL) / School Year | here:  | below: S
+SHSF-2!S12:S28	{boys.0.days.11} to {boys.16.days.11}	left:  | above: S / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!S29	{daily.11.male}	left: <=== MALE | TOTAL Per Day ===> | above: S / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!S30:S56	{girls.0.days.11} to {girls.26.days.11}	left:  | above: S / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!S57	{daily.11.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: S / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!S58	{daily.11.total}	left: Combined TOTAL Per Day | above: S / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!T10	{dates.12}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / Course/s (only for TVL) / School Year | here:  | below: M
+SHSF-2!T12:T28	{boys.0.days.12} to {boys.16.days.12}	left:  | above: M / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!T29	{daily.12.male}	left: <=== MALE | TOTAL Per Day ===> | above: M / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!T30:T56	{girls.0.days.12} to {girls.26.days.12}	left:  | above: M / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!T57	{daily.12.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: M / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!T58	{daily.12.total}	left: Combined TOTAL Per Day | above: M / DATE / Course/s (only for TVL) | here:  | below: 
+SHSF-2!X10	{dates.15}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: TH
+SHSF-2!X12:X28	{boys.0.days.15} to {boys.16.days.15}	left:  | above: TH / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!X29	{daily.15.male}	left: <=== MALE | TOTAL Per Day ===> | above: TH / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!X30:X56	{girls.0.days.15} to {girls.26.days.15}	left:  | above: TH / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!X57	{daily.15.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: TH / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!X58	{daily.15.total}	left: Combined TOTAL Per Day | above: TH / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!Z10	{dates.16}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: F
+SHSF-2!Z12:Z28	{boys.0.days.16} to {boys.16.days.16}	left:  | above: F / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!Z29	{daily.16.male}	left: <=== MALE | TOTAL Per Day ===> | above: F / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!Z30:Z56	{girls.0.days.16} to {girls.26.days.16}	left:  | above: F / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!Z57	{daily.16.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: F / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!Z58	{daily.16.total}	left: Combined TOTAL Per Day | above: F / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AB10	{dates.17}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: S
+SHSF-2!AB12:AB28	{boys.0.days.17} to {boys.16.days.17}	left:  | above: S / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AB29	{daily.17.male}	left: <=== MALE | TOTAL Per Day ===> | above: S / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AB30:AB56	{girls.0.days.17} to {girls.26.days.17}	left:  | above: S / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AB57	{daily.17.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: S / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AB58	{daily.17.total}	left: Combined TOTAL Per Day | above: S / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AC10	{dates.18}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / Grade Level / District | here:  | below: M
+SHSF-2!AC12:AC28	{boys.0.days.18} to {boys.16.days.18}	left:  | above: M / DATE / Grade Level | here:  | below: 
+SHSF-2!AC29	{daily.18.male}	left: <=== MALE | TOTAL Per Day ===> | above: M / DATE / Grade Level | here:  | below: 
+SHSF-2!AC30:AC56	{girls.0.days.18} to {girls.26.days.18}	left:  | above: M / DATE / Grade Level | here:  | below: 
+SHSF-2!AC57	{daily.18.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: M / DATE / Grade Level | here:  | below: 
+SHSF-2!AC58	{daily.18.total}	left: Combined TOTAL Per Day | above: M / DATE / Grade Level | here:  | below: 1. CODES FOR CHECKING ATTENDANCE
+SHSF-2!AE10	{dates.19}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / Grade Level / District | here:  | below: T
+SHSF-2!AE12:AE28	{boys.0.days.19} to {boys.16.days.19}	left:  | above: T / DATE / Grade Level | here:  | below: 
+SHSF-2!AE29	{daily.19.male}	left: <=== MALE | TOTAL Per Day ===> | above: T / DATE / Grade Level | here:  | below: 
+SHSF-2!AE30:AE56	{girls.0.days.19} to {girls.26.days.19}	left:  | above: T / DATE / Grade Level | here:  | below: 
+SHSF-2!AE57	{daily.19.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: T / DATE / Grade Level | here:  | below: 
+SHSF-2!AE58	{daily.19.total}	left: Combined TOTAL Per Day | above: T / DATE / Grade Level | here:  | below: 1. CODES FOR CHECKING ATTENDANCE
+SHSF-2!AG10	{dates.21}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / Grade Level / School Form 2 Daily Attendance Report of Learner | here:  | below: TH
+SHSF-2!AG12:AG28	{boys.0.days.21} to {boys.16.days.21}	left:  | above: TH / DATE / Grade Level | here:  | below: 
+SHSF-2!AG29	{daily.21.male}	left: <=== MALE | TOTAL Per Day ===> | above: TH / DATE / Grade Level | here:  | below: 
+SHSF-2!AG30:AG56	{girls.0.days.21} to {girls.26.days.21}	left:  | above: TH / DATE / Grade Level | here:  | below: 
+SHSF-2!AG57	{daily.21.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: TH / DATE / Grade Level | here:  | below: 
+SHSF-2!AG58	{daily.21.total}	left: Combined TOTAL Per Day | above: TH / DATE / Grade Level | here:  | below: 1. CODES FOR CHECKING ATTENDANCE
+SHSF-2!AI10	{dates.23}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: S
+SHSF-2!AI12:AI28	{boys.0.days.23} to {boys.16.days.23}	left:  | above: S / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AI29	{daily.23.male}	left: <=== MALE | TOTAL Per Day ===> | above: S / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AI30:AI56	{girls.0.days.23} to {girls.26.days.23}	left:  | above: S / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AI57	{daily.23.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: S / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AI58	{daily.23.total}	left: Combined TOTAL Per Day | above: S / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 1. CODES FOR CHECKING ATTENDANCE
+SHSF-2!AJ10	{dates.24}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: M
+SHSF-2!AJ12:AJ28	{boys.0.days.24} to {boys.16.days.24}	left:  | above: M / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AJ29	{daily.24.male}	left: <=== MALE | TOTAL Per Day ===> | above: M / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AJ30:AJ56	{girls.0.days.24} to {girls.26.days.24}	left:  | above: M / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AJ57	{daily.24.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: M / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AJ58	{daily.24.total}	left: Combined TOTAL Per Day | above: M / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 1. CODES FOR CHECKING ATTENDANCE
+SHSF-2!AK10	{dates.25}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: T
+SHSF-2!AK12:AK28	{boys.0.days.25} to {boys.16.days.25}	left:  | above: T / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AK29	{daily.25.male}	left: <=== MALE | TOTAL Per Day ===> | above: T / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AK30:AK56	{girls.0.days.25} to {girls.26.days.25}	left:  | above: T / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AK57	{daily.25.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: T / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!AK58	{daily.25.total}	left: Combined TOTAL Per Day | above: T / DATE / School Form 2 Daily Attendance Report of Learner | here:  | below: 1. CODES FOR CHECKING ATTENDANCE
+SHSF-2!AM10	{dates.26}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / Division / School Form 2 Daily Attendance Report of Learner | here:  | below: W
+SHSF-2!AM12:AM28	{boys.0.days.26} to {boys.16.days.26}	left:  | above: W / DATE / Division | here:  | below: 
+SHSF-2!AM29	{daily.26.male}	left: <=== MALE | TOTAL Per Day ===> | above: W / DATE / Division | here:  | below: 
+SHSF-2!AM30:AM56	{girls.0.days.26} to {girls.26.days.26}	left:  | above: W / DATE / Division | here:  | below: 
+SHSF-2!AM57	{daily.26.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: W / DATE / Division | here:  | below: 
+SHSF-2!AM58	{daily.26.total}	left: Combined TOTAL Per Day | above: W / DATE / Division | here:  | below: 1. CODES FOR CHECKING ATTENDANCE
+SHSF-2!AN10	{dates.27}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / Track and Strand / Division | here:  | below: TH
+SHSF-2!AN12:AN28	{boys.0.days.27} to {boys.16.days.27}	left:  | above: TH / DATE / Track and Strand | here:  | below: 
+SHSF-2!AN29	{daily.27.male}	left: <=== MALE | TOTAL Per Day ===> | above: TH / DATE / Track and Strand | here:  | below: 
+SHSF-2!AN30:AN56	{girls.0.days.27} to {girls.26.days.27}	left:  | above: TH / DATE / Track and Strand | here:  | below: 
+SHSF-2!AN57	{daily.27.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: TH / DATE / Track and Strand | here:  | below: 
+SHSF-2!AN58	{daily.27.total}	left: Combined TOTAL Per Day | above: TH / DATE / Track and Strand | here:  | below: 1. CODES FOR CHECKING ATTENDANCE
+SHSF-2!AO10	{dates.28}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / Track and Strand / Division | here:  | below: F
+SHSF-2!AO12:AO28	{boys.0.days.28} to {boys.16.days.28}	left:  | above: F / DATE / Track and Strand | here:  | below: 
+SHSF-2!AO29	{daily.28.male}	left: <=== MALE | TOTAL Per Day ===> | above: F / DATE / Track and Strand | here:  | below: 
+SHSF-2!AO30:AO56	{girls.0.days.28} to {girls.26.days.28}	left:  | above: F / DATE / Track and Strand | here:  | below: 
+SHSF-2!AO57	{daily.28.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: F / DATE / Track and Strand | here:  | below: 
+SHSF-2!AO58	{daily.28.total}	left: Combined TOTAL Per Day | above: F / DATE / Track and Strand | here:  | below: 1. CODES FOR CHECKING ATTENDANCE
+SHSF-2!AQ10	{dates.29}	left: NAME (Last Name, First Name, Name Extension, Mid | above: DATE / Track and Strand / Division | here:  | below: S
+SHSF-2!AQ12:AQ28	{boys.0.days.29} to {boys.16.days.29}	left:  | above: S / DATE / Track and Strand | here:  | below: 
+SHSF-2!AQ29	{daily.29.male}	left: <=== MALE | TOTAL Per Day ===> | above: S / DATE / Track and Strand | here:  | below: 
+SHSF-2!AQ30:AQ56	{girls.0.days.29} to {girls.26.days.29}	left:  | above: S / DATE / Track and Strand | here:  | below: 
+SHSF-2!AQ57	{daily.29.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: S / DATE / Track and Strand | here:  | below: 
+SHSF-2!AQ58	{daily.29.total}	left: Combined TOTAL Per Day | above: S / DATE / Track and Strand | here:  | below: 
+SHSF-2!C12:C28	{boys.0.name} to {boys.16.name}	left:  | above: NAME (Last Name, First Name, Name Extension, Mid / School Name / School Form 2 Daily Attendance Report of Learner | here:  | below: 
+SHSF-2!C30:C56	{girls.0.name} to {girls.26.name}	left:  | above: <=== MALE | TOTAL Per Day ===> / NAME (Last Name, First Name, Name Extension, Mid / School Name | here:  | below: 
+SHSF-2!AT12:AT28	{boys.0.tardy} to {boys.16.tardy}	left:  | above: TARDY / Total for the Month / Month of | here:  | below: 
+SHSF-2!AT29	{totals.tardy.male}	left: <=== MALE | TOTAL Per Day ===> | above: TARDY / Total for the Month / Month of | here:  | below: 
+SHSF-2!AT30:AT56	{girls.0.tardy} to {girls.26.tardy}	left:  | above: TARDY / Total for the Month / Month of | here:  | below: 
+SHSF-2!AT57	{totals.tardy.female}	left: <=== FEMALE | TOTAL Per Day ===> | above: TARDY / Total for the Month / Month of | here:  | below: 
+SHSF-2!AT58	{totals.tardy.total}	left: Combined TOTAL Per Day | above: TARDY / Total for the Month / Month of | here:  | below: Month:
+SHSF-2!AU61	{schoolDays}	left: (blank) - Present; (x) - Absent; Tardy (half sha | above: No. of Days of Classes: / TARDY / Total for the Month | here:  | below: * Enrolment (as of 1st Friday of the semester)
+SHSF-2!AW62	{summary.enrolment.male}	left: * Enrolment (as of 1st Friday of the semester) | above: M / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AW63	{summary.lateEnrolment.male}	left: Late Enrolment during the month (beyond cut-off) | above: M / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AW64	{summary.registered.male}	left: Registered Learners as of end of the month | above: M / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AW65	{summary.percentOfEnrolment.male}	left: Percentage of Enrolment as of end of the month | above: M / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AW66	{summary.averageDailyAttendance.male}	left: Average Daily Attendance | above: M / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AW67	{summary.percentOfAttendance.male}	left: Percentage of Attendance for the month | above: M / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AW68	{summary.absentFiveDays.male}	left: Number of students absent for 5 consecutive days | above: M / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AW70	{summary.noLongerInSchool.male}	left: No Longer in School (NLS) | above: M / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AW71	{summary.transferredOut.male}	left: Transferred Out | above: M / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AW72	{summary.transferredIn.male}	left: Transferred In | above: M / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AW73	{summary.shiftedOut.male}	left: Shifting Out | above: M / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AW74	{summary.shiftedIn.male}	left: Shifting In | above: M / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AY62	{summary.enrolment.total}	left: * Enrolment (as of 1st Friday of the semester) | above: TOTAL / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AY63	{summary.lateEnrolment.total}	left: Late Enrolment during the month (beyond cut-off) | above: TOTAL / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AY64	{summary.registered.total}	left: Registered Learners as of end of the month | above: TOTAL / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AY65	{summary.percentOfEnrolment.total}	left: Percentage of Enrolment as of end of the month | above: TOTAL / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AY66	{summary.averageDailyAttendance.total}	left: Average Daily Attendance | above: TOTAL / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AY67	{summary.percentOfAttendance.total}	left: Percentage of Attendance for the month | above: TOTAL / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AY68	{summary.absentFiveDays.total}	left: Number of students absent for 5 consecutive days | above: TOTAL / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AY70	{summary.noLongerInSchool.total}	left: No Longer in School (NLS) | above: TOTAL / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AY71	{summary.transferredOut.total}	left: Transferred Out | above: TOTAL / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AY72	{summary.transferredIn.total}	left: Transferred In | above: TOTAL / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AY73	{summary.shiftedOut.total}	left: Shifting Out | above: TOTAL / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AY74	{summary.shiftedIn.total}	left: Shifting In | above: TOTAL / Summary / REMARKS 1. If No Longer in School (NLS), state r | here:  | below: 
+SHSF-2!AS79	{adviser}	left: d.1. Distance between home and school d.2. Armed | above: Shifting In / Shifting Out / Transferred In | here:  | below: Signature of Class Adviser over Printed Name
+SHSF-2!AS84	{schoolHead}	left:  | above: Signature of Class Adviser over Printed Name / Shifting In / Shifting Out | here:  | below: Signature of School Head over Printed Name

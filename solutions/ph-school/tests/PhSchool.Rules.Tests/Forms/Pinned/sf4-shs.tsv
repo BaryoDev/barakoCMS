@@ -1,0 +1,283 @@
+SHSF-4!C4	{school.name}	left: School Name | above: School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!C6	{school.id}	left: School ID | above: School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!C12:C22	{grade11.0.registered.male} to {grade11.10.registered.male}	left:  | above: M / REGISTERED LEARNERS (As of End of the Month) / School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!C23	{totals.grade11.registered.male}	left: TOTAL FOR GRADE 11 | above: M / REGISTERED LEARNERS (As of End of the Month) / School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!C24:C34	{grade12.0.registered.male} to {grade12.10.registered.male}	left:  | above: M / REGISTERED LEARNERS (As of End of the Month) / School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!C35	{totals.grade12.registered.male}	left: TOTAL FOR GRADE 12 | above: M / REGISTERED LEARNERS (As of End of the Month) / School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!C36	{totals.all.registered.male}	left: GRAND TOTAL | above: M / REGISTERED LEARNERS (As of End of the Month) / School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!P4	{school.district}	left: District | above: School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!P6	{semester}	left: Semester | above: School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!P12:P22	{grade11.0.droppedOut.month.female} to {grade11.10.droppedOut.month.female}	left:  | above: F / (B) Total for the Month / DROPPED OUT | here:  | below: 
+SHSF-4!P23	{totals.grade11.droppedOut.month.female}	left: TOTAL FOR GRADE 11 | above: F / (B) Total for the Month / DROPPED OUT | here:  | below: 
+SHSF-4!P24:P34	{grade12.0.droppedOut.month.female} to {grade12.10.droppedOut.month.female}	left:  | above: F / (B) Total for the Month / DROPPED OUT | here:  | below: 
+SHSF-4!P35	{totals.grade12.droppedOut.month.female}	left: TOTAL FOR GRADE 12 | above: F / (B) Total for the Month / DROPPED OUT | here:  | below: 
+SHSF-4!P36	{totals.all.droppedOut.month.female}	left: GRAND TOTAL | above: F / (B) Total for the Month / DROPPED OUT | here:  | below: 
+SHSF-4!AC4	{school.division}	left: Division | above: School Form 4 Monthly Learners' Movement and Att | here:  | below: School Year
+SHSF-4!AC12:AC22	{grade11.0.transferredOut.toDate.total} to {grade11.10.transferredOut.toDate.total}	left:  | above: T / (A+B) Cumulative Number as of End of the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!AC23	{totals.grade11.transferredOut.toDate.total}	left: TOTAL FOR GRADE 11 | above: T / (A+B) Cumulative Number as of End of the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!AC24:AC34	{grade12.0.transferredOut.toDate.total} to {grade12.10.transferredOut.toDate.total}	left:  | above: T / (A+B) Cumulative Number as of End of the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!AC35	{totals.grade12.transferredOut.toDate.total}	left: TOTAL FOR GRADE 12 | above: T / (A+B) Cumulative Number as of End of the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!AC36	{totals.all.transferredOut.toDate.total}	left: GRAND TOTAL | above: T / (A+B) Cumulative Number as of End of the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!AS4	{school.region}	left: Region | above: School Form 4 Monthly Learners' Movement and Att | here:  | below: For the Month of
+SHSF-4!AS12:AS22	{grade11.0.shiftedOut.toDate.male} to {grade11.10.shiftedOut.toDate.male}	left:  | above: M / (A+B) Cumulative Number as of End of the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AS23	{totals.grade11.shiftedOut.toDate.male}	left: TOTAL FOR GRADE 11 | above: M / (A+B) Cumulative Number as of End of the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AS24:AS34	{grade12.0.shiftedOut.toDate.male} to {grade12.10.shiftedOut.toDate.male}	left:  | above: M / (A+B) Cumulative Number as of End of the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AS35	{totals.grade12.shiftedOut.toDate.male}	left: TOTAL FOR GRADE 12 | above: M / (A+B) Cumulative Number as of End of the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AS36	{totals.all.shiftedOut.toDate.male}	left: GRAND TOTAL | above: M / (A+B) Cumulative Number as of End of the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AF6	{schoolYear}	left: School Year | above: School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!AF12:AF22	{grade11.0.transferredIn.before.total} to {grade11.10.transferredIn.before.total}	left:  | above: T / (A) Cumulative Number as of Previous Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AF23	{totals.grade11.transferredIn.before.total}	left: TOTAL FOR GRADE 11 | above: T / (A) Cumulative Number as of Previous Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AF24:AF34	{grade12.0.transferredIn.before.total} to {grade12.10.transferredIn.before.total}	left:  | above: T / (A) Cumulative Number as of Previous Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AF35	{totals.grade12.transferredIn.before.total}	left: TOTAL FOR GRADE 12 | above: T / (A) Cumulative Number as of Previous Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AF36	{totals.all.transferredIn.before.total}	left: GRAND TOTAL | above: T / (A) Cumulative Number as of Previous Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AW6	{month}	left: For the Month of | above: School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!AW12:AW22	{grade11.0.shiftedIn.before.female} to {grade11.10.shiftedIn.before.female}	left:  | above: F / (A) Cumulative Number as of Previous Month / SHIFTED IN | here:  | below: 
+SHSF-4!AW23	{totals.grade11.shiftedIn.before.female}	left: TOTAL FOR GRADE 11 | above: F / (A) Cumulative Number as of Previous Month / SHIFTED IN | here:  | below: 
+SHSF-4!AW24:AW34	{grade12.0.shiftedIn.before.female} to {grade12.10.shiftedIn.before.female}	left:  | above: F / (A) Cumulative Number as of Previous Month / SHIFTED IN | here:  | below: 
+SHSF-4!AW35	{totals.grade12.shiftedIn.before.female}	left: TOTAL FOR GRADE 12 | above: F / (A) Cumulative Number as of Previous Month / SHIFTED IN | here:  | below: 
+SHSF-4!AW36	{totals.all.shiftedIn.before.female}	left: GRAND TOTAL | above: F / (A) Cumulative Number as of Previous Month / SHIFTED IN | here:  | below: 
+SHSF-4!A12:A22	{grade11.0.track} to {grade11.10.track}	left:  | above: TRACK / School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!A24:A34	{grade12.0.track} to {grade12.10.track}	left:  | above: TOTAL FOR GRADE 11 / TRACK / School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!B12:B22	{grade11.0.strand} to {grade11.10.strand}	left:  | above: STRAND / School ID / School Name | here:  | below: 
+SHSF-4!B24:B34	{grade12.0.strand} to {grade12.10.strand}	left:  | above: TOTAL FOR GRADE 11 / STRAND / School ID | here:  | below: 
+SHSF-4!D12:D22	{grade11.0.registered.female} to {grade11.10.registered.female}	left:  | above: F / REGISTERED LEARNERS (As of End of the Month) / School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!D23	{totals.grade11.registered.female}	left: TOTAL FOR GRADE 11 | above: F / REGISTERED LEARNERS (As of End of the Month) / School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!D24:D34	{grade12.0.registered.female} to {grade12.10.registered.female}	left:  | above: F / REGISTERED LEARNERS (As of End of the Month) / School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!D35	{totals.grade12.registered.female}	left: TOTAL FOR GRADE 12 | above: F / REGISTERED LEARNERS (As of End of the Month) / School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!D36	{totals.all.registered.female}	left: GRAND TOTAL | above: F / REGISTERED LEARNERS (As of End of the Month) / School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!E12:E22	{grade11.0.registered.total} to {grade11.10.registered.total}	left:  | above: T / REGISTERED LEARNERS (As of End of the Month) / School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!E23	{totals.grade11.registered.total}	left: TOTAL FOR GRADE 11 | above: T / REGISTERED LEARNERS (As of End of the Month) / School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!E24:E34	{grade12.0.registered.total} to {grade12.10.registered.total}	left:  | above: T / REGISTERED LEARNERS (As of End of the Month) / School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!E35	{totals.grade12.registered.total}	left: TOTAL FOR GRADE 12 | above: T / REGISTERED LEARNERS (As of End of the Month) / School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!E36	{totals.all.registered.total}	left: GRAND TOTAL | above: T / REGISTERED LEARNERS (As of End of the Month) / School Form 4 Monthly Learners' Movement and Att | here:  | below: 
+SHSF-4!F12:F22	{grade11.0.attendance.dailyAverage.male} to {grade11.10.attendance.dailyAverage.male}	left:  | above: M / Daily Average / ATTENDANCE | here:  | below: 
+SHSF-4!F23	{totals.grade11.attendance.dailyAverage.male}	left: TOTAL FOR GRADE 11 | above: M / Daily Average / ATTENDANCE | here:  | below: 
+SHSF-4!F24:F34	{grade12.0.attendance.dailyAverage.male} to {grade12.10.attendance.dailyAverage.male}	left:  | above: M / Daily Average / ATTENDANCE | here:  | below: 
+SHSF-4!F35	{totals.grade12.attendance.dailyAverage.male}	left: TOTAL FOR GRADE 12 | above: M / Daily Average / ATTENDANCE | here:  | below: 
+SHSF-4!F36	{totals.all.attendance.dailyAverage.male}	left: GRAND TOTAL | above: M / Daily Average / ATTENDANCE | here:  | below: 
+SHSF-4!G12:G22	{grade11.0.attendance.dailyAverage.female} to {grade11.10.attendance.dailyAverage.female}	left:  | above: F / Daily Average / ATTENDANCE | here:  | below: 
+SHSF-4!G23	{totals.grade11.attendance.dailyAverage.female}	left: TOTAL FOR GRADE 11 | above: F / Daily Average / ATTENDANCE | here:  | below: 
+SHSF-4!G24:G34	{grade12.0.attendance.dailyAverage.female} to {grade12.10.attendance.dailyAverage.female}	left:  | above: F / Daily Average / ATTENDANCE | here:  | below: 
+SHSF-4!G35	{totals.grade12.attendance.dailyAverage.female}	left: TOTAL FOR GRADE 12 | above: F / Daily Average / ATTENDANCE | here:  | below: 
+SHSF-4!G36	{totals.all.attendance.dailyAverage.female}	left: GRAND TOTAL | above: F / Daily Average / ATTENDANCE | here:  | below: 
+SHSF-4!H12:H22	{grade11.0.attendance.dailyAverage.total} to {grade11.10.attendance.dailyAverage.total}	left:  | above: T / Daily Average / ATTENDANCE | here:  | below: 
+SHSF-4!H23	{totals.grade11.attendance.dailyAverage.total}	left: TOTAL FOR GRADE 11 | above: T / Daily Average / ATTENDANCE | here:  | below: 
+SHSF-4!H24:H34	{grade12.0.attendance.dailyAverage.total} to {grade12.10.attendance.dailyAverage.total}	left:  | above: T / Daily Average / ATTENDANCE | here:  | below: 
+SHSF-4!H35	{totals.grade12.attendance.dailyAverage.total}	left: TOTAL FOR GRADE 12 | above: T / Daily Average / ATTENDANCE | here:  | below: 
+SHSF-4!H36	{totals.all.attendance.dailyAverage.total}	left: GRAND TOTAL | above: T / Daily Average / ATTENDANCE | here:  | below: 
+SHSF-4!I12:I22	{grade11.0.attendance.percent.male} to {grade11.10.attendance.percent.male}	left:  | above: M / % for the Month / ATTENDANCE | here:  | below: 
+SHSF-4!I23	{totals.grade11.attendance.percent.male}	left: TOTAL FOR GRADE 11 | above: M / % for the Month / ATTENDANCE | here:  | below: 
+SHSF-4!I24:I34	{grade12.0.attendance.percent.male} to {grade12.10.attendance.percent.male}	left:  | above: M / % for the Month / ATTENDANCE | here:  | below: 
+SHSF-4!I35	{totals.grade12.attendance.percent.male}	left: TOTAL FOR GRADE 12 | above: M / % for the Month / ATTENDANCE | here:  | below: 
+SHSF-4!I36	{totals.all.attendance.percent.male}	left: GRAND TOTAL | above: M / % for the Month / ATTENDANCE | here:  | below: 
+SHSF-4!J12:J22	{grade11.0.attendance.percent.female} to {grade11.10.attendance.percent.female}	left:  | above: F / % for the Month / ATTENDANCE | here:  | below: 
+SHSF-4!J23	{totals.grade11.attendance.percent.female}	left: TOTAL FOR GRADE 11 | above: F / % for the Month / ATTENDANCE | here:  | below: 
+SHSF-4!J24:J34	{grade12.0.attendance.percent.female} to {grade12.10.attendance.percent.female}	left:  | above: F / % for the Month / ATTENDANCE | here:  | below: 
+SHSF-4!J35	{totals.grade12.attendance.percent.female}	left: TOTAL FOR GRADE 12 | above: F / % for the Month / ATTENDANCE | here:  | below: 
+SHSF-4!J36	{totals.all.attendance.percent.female}	left: GRAND TOTAL | above: F / % for the Month / ATTENDANCE | here:  | below: 
+SHSF-4!K12:K22	{grade11.0.attendance.percent.total} to {grade11.10.attendance.percent.total}	left:  | above: T / % for the Month / ATTENDANCE | here:  | below: 
+SHSF-4!K23	{totals.grade11.attendance.percent.total}	left: TOTAL FOR GRADE 11 | above: T / % for the Month / ATTENDANCE | here:  | below: 
+SHSF-4!K24:K34	{grade12.0.attendance.percent.total} to {grade12.10.attendance.percent.total}	left:  | above: T / % for the Month / ATTENDANCE | here:  | below: 
+SHSF-4!K35	{totals.grade12.attendance.percent.total}	left: TOTAL FOR GRADE 12 | above: T / % for the Month / ATTENDANCE | here:  | below: 
+SHSF-4!K36	{totals.all.attendance.percent.total}	left: GRAND TOTAL | above: T / % for the Month / ATTENDANCE | here:  | below: 
+SHSF-4!L12:L22	{grade11.0.droppedOut.before.male} to {grade11.10.droppedOut.before.male}	left:  | above: M / (A) Cumulative Number as of Previous Month / DROPPED OUT | here:  | below: 
+SHSF-4!L23	{totals.grade11.droppedOut.before.male}	left: TOTAL FOR GRADE 11 | above: M / (A) Cumulative Number as of Previous Month / DROPPED OUT | here:  | below: 
+SHSF-4!L24:L34	{grade12.0.droppedOut.before.male} to {grade12.10.droppedOut.before.male}	left:  | above: M / (A) Cumulative Number as of Previous Month / DROPPED OUT | here:  | below: 
+SHSF-4!L35	{totals.grade12.droppedOut.before.male}	left: TOTAL FOR GRADE 12 | above: M / (A) Cumulative Number as of Previous Month / DROPPED OUT | here:  | below: 
+SHSF-4!L36	{totals.all.droppedOut.before.male}	left: GRAND TOTAL | above: M / (A) Cumulative Number as of Previous Month / DROPPED OUT | here:  | below: 
+SHSF-4!M12:M22	{grade11.0.droppedOut.before.female} to {grade11.10.droppedOut.before.female}	left:  | above: F / (A) Cumulative Number as of Previous Month / DROPPED OUT | here:  | below: 
+SHSF-4!M23	{totals.grade11.droppedOut.before.female}	left: TOTAL FOR GRADE 11 | above: F / (A) Cumulative Number as of Previous Month / DROPPED OUT | here:  | below: 
+SHSF-4!M24:M34	{grade12.0.droppedOut.before.female} to {grade12.10.droppedOut.before.female}	left:  | above: F / (A) Cumulative Number as of Previous Month / DROPPED OUT | here:  | below: 
+SHSF-4!M35	{totals.grade12.droppedOut.before.female}	left: TOTAL FOR GRADE 12 | above: F / (A) Cumulative Number as of Previous Month / DROPPED OUT | here:  | below: 
+SHSF-4!M36	{totals.all.droppedOut.before.female}	left: GRAND TOTAL | above: F / (A) Cumulative Number as of Previous Month / DROPPED OUT | here:  | below: 
+SHSF-4!N12:N22	{grade11.0.droppedOut.before.total} to {grade11.10.droppedOut.before.total}	left:  | above: T / (A) Cumulative Number as of Previous Month / DROPPED OUT | here:  | below: 
+SHSF-4!N23	{totals.grade11.droppedOut.before.total}	left: TOTAL FOR GRADE 11 | above: T / (A) Cumulative Number as of Previous Month / DROPPED OUT | here:  | below: 
+SHSF-4!N24:N34	{grade12.0.droppedOut.before.total} to {grade12.10.droppedOut.before.total}	left:  | above: T / (A) Cumulative Number as of Previous Month / DROPPED OUT | here:  | below: 
+SHSF-4!N35	{totals.grade12.droppedOut.before.total}	left: TOTAL FOR GRADE 12 | above: T / (A) Cumulative Number as of Previous Month / DROPPED OUT | here:  | below: 
+SHSF-4!N36	{totals.all.droppedOut.before.total}	left: GRAND TOTAL | above: T / (A) Cumulative Number as of Previous Month / DROPPED OUT | here:  | below: 
+SHSF-4!O12:O22	{grade11.0.droppedOut.month.male} to {grade11.10.droppedOut.month.male}	left:  | above: M / (B) Total for the Month / DROPPED OUT | here:  | below: 
+SHSF-4!O23	{totals.grade11.droppedOut.month.male}	left: TOTAL FOR GRADE 11 | above: M / (B) Total for the Month / DROPPED OUT | here:  | below: 
+SHSF-4!O24:O34	{grade12.0.droppedOut.month.male} to {grade12.10.droppedOut.month.male}	left:  | above: M / (B) Total for the Month / DROPPED OUT | here:  | below: 
+SHSF-4!O35	{totals.grade12.droppedOut.month.male}	left: TOTAL FOR GRADE 12 | above: M / (B) Total for the Month / DROPPED OUT | here:  | below: 
+SHSF-4!O36	{totals.all.droppedOut.month.male}	left: GRAND TOTAL | above: M / (B) Total for the Month / DROPPED OUT | here:  | below: 
+SHSF-4!Q12:Q22	{grade11.0.droppedOut.month.total} to {grade11.10.droppedOut.month.total}	left:  | above: T / (B) Total for the Month / DROPPED OUT | here:  | below: 
+SHSF-4!Q23	{totals.grade11.droppedOut.month.total}	left: TOTAL FOR GRADE 11 | above: T / (B) Total for the Month / DROPPED OUT | here:  | below: 
+SHSF-4!Q24:Q34	{grade12.0.droppedOut.month.total} to {grade12.10.droppedOut.month.total}	left:  | above: T / (B) Total for the Month / DROPPED OUT | here:  | below: 
+SHSF-4!Q35	{totals.grade12.droppedOut.month.total}	left: TOTAL FOR GRADE 12 | above: T / (B) Total for the Month / DROPPED OUT | here:  | below: 
+SHSF-4!Q36	{totals.all.droppedOut.month.total}	left: GRAND TOTAL | above: T / (B) Total for the Month / DROPPED OUT | here:  | below: 
+SHSF-4!R12:R22	{grade11.0.droppedOut.toDate.male} to {grade11.10.droppedOut.toDate.male}	left:  | above: M / (A+B) Cumulative Number as of End of the Month / DROPPED OUT | here:  | below: 
+SHSF-4!R23	{totals.grade11.droppedOut.toDate.male}	left: TOTAL FOR GRADE 11 | above: M / (A+B) Cumulative Number as of End of the Month / DROPPED OUT | here:  | below: 
+SHSF-4!R24:R34	{grade12.0.droppedOut.toDate.male} to {grade12.10.droppedOut.toDate.male}	left:  | above: M / (A+B) Cumulative Number as of End of the Month / DROPPED OUT | here:  | below: 
+SHSF-4!R35	{totals.grade12.droppedOut.toDate.male}	left: TOTAL FOR GRADE 12 | above: M / (A+B) Cumulative Number as of End of the Month / DROPPED OUT | here:  | below: 
+SHSF-4!R36	{totals.all.droppedOut.toDate.male}	left: GRAND TOTAL | above: M / (A+B) Cumulative Number as of End of the Month / DROPPED OUT | here:  | below: 
+SHSF-4!S12:S22	{grade11.0.droppedOut.toDate.female} to {grade11.10.droppedOut.toDate.female}	left:  | above: F / (A+B) Cumulative Number as of End of the Month / DROPPED OUT | here:  | below: 
+SHSF-4!S23	{totals.grade11.droppedOut.toDate.female}	left: TOTAL FOR GRADE 11 | above: F / (A+B) Cumulative Number as of End of the Month / DROPPED OUT | here:  | below: 
+SHSF-4!S24:S34	{grade12.0.droppedOut.toDate.female} to {grade12.10.droppedOut.toDate.female}	left:  | above: F / (A+B) Cumulative Number as of End of the Month / DROPPED OUT | here:  | below: 
+SHSF-4!S35	{totals.grade12.droppedOut.toDate.female}	left: TOTAL FOR GRADE 12 | above: F / (A+B) Cumulative Number as of End of the Month / DROPPED OUT | here:  | below: 
+SHSF-4!S36	{totals.all.droppedOut.toDate.female}	left: GRAND TOTAL | above: F / (A+B) Cumulative Number as of End of the Month / DROPPED OUT | here:  | below: 
+SHSF-4!T12:T22	{grade11.0.droppedOut.toDate.total} to {grade11.10.droppedOut.toDate.total}	left:  | above: T / (A+B) Cumulative Number as of End of the Month / DROPPED OUT | here:  | below: 
+SHSF-4!T23	{totals.grade11.droppedOut.toDate.total}	left: TOTAL FOR GRADE 11 | above: T / (A+B) Cumulative Number as of End of the Month / DROPPED OUT | here:  | below: 
+SHSF-4!T24:T34	{grade12.0.droppedOut.toDate.total} to {grade12.10.droppedOut.toDate.total}	left:  | above: T / (A+B) Cumulative Number as of End of the Month / DROPPED OUT | here:  | below: 
+SHSF-4!T35	{totals.grade12.droppedOut.toDate.total}	left: TOTAL FOR GRADE 12 | above: T / (A+B) Cumulative Number as of End of the Month / DROPPED OUT | here:  | below: 
+SHSF-4!T36	{totals.all.droppedOut.toDate.total}	left: GRAND TOTAL | above: T / (A+B) Cumulative Number as of End of the Month / DROPPED OUT | here:  | below: 
+SHSF-4!U12:U22	{grade11.0.transferredOut.before.male} to {grade11.10.transferredOut.before.male}	left:  | above: M / (A) Cumulative Number as of Previous Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!U23	{totals.grade11.transferredOut.before.male}	left: TOTAL FOR GRADE 11 | above: M / (A) Cumulative Number as of Previous Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!U24:U34	{grade12.0.transferredOut.before.male} to {grade12.10.transferredOut.before.male}	left:  | above: M / (A) Cumulative Number as of Previous Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!U35	{totals.grade12.transferredOut.before.male}	left: TOTAL FOR GRADE 12 | above: M / (A) Cumulative Number as of Previous Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!U36	{totals.all.transferredOut.before.male}	left: GRAND TOTAL | above: M / (A) Cumulative Number as of Previous Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!V12:V22	{grade11.0.transferredOut.before.female} to {grade11.10.transferredOut.before.female}	left:  | above: F / (A) Cumulative Number as of Previous Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!V23	{totals.grade11.transferredOut.before.female}	left: TOTAL FOR GRADE 11 | above: F / (A) Cumulative Number as of Previous Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!V24:V34	{grade12.0.transferredOut.before.female} to {grade12.10.transferredOut.before.female}	left:  | above: F / (A) Cumulative Number as of Previous Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!V35	{totals.grade12.transferredOut.before.female}	left: TOTAL FOR GRADE 12 | above: F / (A) Cumulative Number as of Previous Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!V36	{totals.all.transferredOut.before.female}	left: GRAND TOTAL | above: F / (A) Cumulative Number as of Previous Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!W12:W22	{grade11.0.transferredOut.before.total} to {grade11.10.transferredOut.before.total}	left:  | above: T / (A) Cumulative Number as of Previous Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!W23	{totals.grade11.transferredOut.before.total}	left: TOTAL FOR GRADE 11 | above: T / (A) Cumulative Number as of Previous Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!W24:W34	{grade12.0.transferredOut.before.total} to {grade12.10.transferredOut.before.total}	left:  | above: T / (A) Cumulative Number as of Previous Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!W35	{totals.grade12.transferredOut.before.total}	left: TOTAL FOR GRADE 12 | above: T / (A) Cumulative Number as of Previous Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!W36	{totals.all.transferredOut.before.total}	left: GRAND TOTAL | above: T / (A) Cumulative Number as of Previous Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!X12:X22	{grade11.0.transferredOut.month.male} to {grade11.10.transferredOut.month.male}	left:  | above: M / (B) Total for the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!X23	{totals.grade11.transferredOut.month.male}	left: TOTAL FOR GRADE 11 | above: M / (B) Total for the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!X24:X34	{grade12.0.transferredOut.month.male} to {grade12.10.transferredOut.month.male}	left:  | above: M / (B) Total for the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!X35	{totals.grade12.transferredOut.month.male}	left: TOTAL FOR GRADE 12 | above: M / (B) Total for the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!X36	{totals.all.transferredOut.month.male}	left: GRAND TOTAL | above: M / (B) Total for the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!Y12:Y22	{grade11.0.transferredOut.month.female} to {grade11.10.transferredOut.month.female}	left:  | above: F / (B) Total for the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!Y23	{totals.grade11.transferredOut.month.female}	left: TOTAL FOR GRADE 11 | above: F / (B) Total for the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!Y24:Y34	{grade12.0.transferredOut.month.female} to {grade12.10.transferredOut.month.female}	left:  | above: F / (B) Total for the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!Y35	{totals.grade12.transferredOut.month.female}	left: TOTAL FOR GRADE 12 | above: F / (B) Total for the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!Y36	{totals.all.transferredOut.month.female}	left: GRAND TOTAL | above: F / (B) Total for the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!Z12:Z22	{grade11.0.transferredOut.month.total} to {grade11.10.transferredOut.month.total}	left:  | above: T / (B) Total for the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!Z23	{totals.grade11.transferredOut.month.total}	left: TOTAL FOR GRADE 11 | above: T / (B) Total for the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!Z24:Z34	{grade12.0.transferredOut.month.total} to {grade12.10.transferredOut.month.total}	left:  | above: T / (B) Total for the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!Z35	{totals.grade12.transferredOut.month.total}	left: TOTAL FOR GRADE 12 | above: T / (B) Total for the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!Z36	{totals.all.transferredOut.month.total}	left: GRAND TOTAL | above: T / (B) Total for the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!AA12:AA22	{grade11.0.transferredOut.toDate.male} to {grade11.10.transferredOut.toDate.male}	left:  | above: M / (A+B) Cumulative Number as of End of the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!AA23	{totals.grade11.transferredOut.toDate.male}	left: TOTAL FOR GRADE 11 | above: M / (A+B) Cumulative Number as of End of the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!AA24:AA34	{grade12.0.transferredOut.toDate.male} to {grade12.10.transferredOut.toDate.male}	left:  | above: M / (A+B) Cumulative Number as of End of the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!AA35	{totals.grade12.transferredOut.toDate.male}	left: TOTAL FOR GRADE 12 | above: M / (A+B) Cumulative Number as of End of the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!AA36	{totals.all.transferredOut.toDate.male}	left: GRAND TOTAL | above: M / (A+B) Cumulative Number as of End of the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!AA41	{schoolHead}	left:  | above: M / (A+B) Cumulative Number as of End of the Month / TRANSFERRED OUT | here:  | below: Signature of School Head over Printed Name
+SHSF-4!AB12:AB22	{grade11.0.transferredOut.toDate.female} to {grade11.10.transferredOut.toDate.female}	left:  | above: F / (A+B) Cumulative Number as of End of the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!AB23	{totals.grade11.transferredOut.toDate.female}	left: TOTAL FOR GRADE 11 | above: F / (A+B) Cumulative Number as of End of the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!AB24:AB34	{grade12.0.transferredOut.toDate.female} to {grade12.10.transferredOut.toDate.female}	left:  | above: F / (A+B) Cumulative Number as of End of the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!AB35	{totals.grade12.transferredOut.toDate.female}	left: TOTAL FOR GRADE 12 | above: F / (A+B) Cumulative Number as of End of the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!AB36	{totals.all.transferredOut.toDate.female}	left: GRAND TOTAL | above: F / (A+B) Cumulative Number as of End of the Month / TRANSFERRED OUT | here:  | below: 
+SHSF-4!AD12:AD22	{grade11.0.transferredIn.before.male} to {grade11.10.transferredIn.before.male}	left:  | above: M / (A) Cumulative Number as of Previous Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AD23	{totals.grade11.transferredIn.before.male}	left: TOTAL FOR GRADE 11 | above: M / (A) Cumulative Number as of Previous Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AD24:AD34	{grade12.0.transferredIn.before.male} to {grade12.10.transferredIn.before.male}	left:  | above: M / (A) Cumulative Number as of Previous Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AD35	{totals.grade12.transferredIn.before.male}	left: TOTAL FOR GRADE 12 | above: M / (A) Cumulative Number as of Previous Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AD36	{totals.all.transferredIn.before.male}	left: GRAND TOTAL | above: M / (A) Cumulative Number as of Previous Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AE12:AE22	{grade11.0.transferredIn.before.female} to {grade11.10.transferredIn.before.female}	left:  | above: F / (A) Cumulative Number as of Previous Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AE23	{totals.grade11.transferredIn.before.female}	left: TOTAL FOR GRADE 11 | above: F / (A) Cumulative Number as of Previous Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AE24:AE34	{grade12.0.transferredIn.before.female} to {grade12.10.transferredIn.before.female}	left:  | above: F / (A) Cumulative Number as of Previous Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AE35	{totals.grade12.transferredIn.before.female}	left: TOTAL FOR GRADE 12 | above: F / (A) Cumulative Number as of Previous Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AE36	{totals.all.transferredIn.before.female}	left: GRAND TOTAL | above: F / (A) Cumulative Number as of Previous Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AG12:AG22	{grade11.0.transferredIn.month.male} to {grade11.10.transferredIn.month.male}	left:  | above: M / (B) Total for the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AG23	{totals.grade11.transferredIn.month.male}	left: TOTAL FOR GRADE 11 | above: M / (B) Total for the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AG24:AG34	{grade12.0.transferredIn.month.male} to {grade12.10.transferredIn.month.male}	left:  | above: M / (B) Total for the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AG35	{totals.grade12.transferredIn.month.male}	left: TOTAL FOR GRADE 12 | above: M / (B) Total for the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AG36	{totals.all.transferredIn.month.male}	left: GRAND TOTAL | above: M / (B) Total for the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AH12:AH22	{grade11.0.transferredIn.month.female} to {grade11.10.transferredIn.month.female}	left:  | above: F / (B) Total for the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AH23	{totals.grade11.transferredIn.month.female}	left: TOTAL FOR GRADE 11 | above: F / (B) Total for the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AH24:AH34	{grade12.0.transferredIn.month.female} to {grade12.10.transferredIn.month.female}	left:  | above: F / (B) Total for the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AH35	{totals.grade12.transferredIn.month.female}	left: TOTAL FOR GRADE 12 | above: F / (B) Total for the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AH36	{totals.all.transferredIn.month.female}	left: GRAND TOTAL | above: F / (B) Total for the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AI12:AI22	{grade11.0.transferredIn.month.total} to {grade11.10.transferredIn.month.total}	left:  | above: T / (B) Total for the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AI23	{totals.grade11.transferredIn.month.total}	left: TOTAL FOR GRADE 11 | above: T / (B) Total for the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AI24:AI34	{grade12.0.transferredIn.month.total} to {grade12.10.transferredIn.month.total}	left:  | above: T / (B) Total for the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AI35	{totals.grade12.transferredIn.month.total}	left: TOTAL FOR GRADE 12 | above: T / (B) Total for the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AI36	{totals.all.transferredIn.month.total}	left: GRAND TOTAL | above: T / (B) Total for the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AJ12:AJ22	{grade11.0.transferredIn.toDate.male} to {grade11.10.transferredIn.toDate.male}	left:  | above: M / (A+B) Cumulative Number as of End of the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AJ23	{totals.grade11.transferredIn.toDate.male}	left: TOTAL FOR GRADE 11 | above: M / (A+B) Cumulative Number as of End of the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AJ24:AJ34	{grade12.0.transferredIn.toDate.male} to {grade12.10.transferredIn.toDate.male}	left:  | above: M / (A+B) Cumulative Number as of End of the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AJ35	{totals.grade12.transferredIn.toDate.male}	left: TOTAL FOR GRADE 12 | above: M / (A+B) Cumulative Number as of End of the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AJ36	{totals.all.transferredIn.toDate.male}	left: GRAND TOTAL | above: M / (A+B) Cumulative Number as of End of the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AK12:AK22	{grade11.0.transferredIn.toDate.female} to {grade11.10.transferredIn.toDate.female}	left:  | above: F / (A+B) Cumulative Number as of End of the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AK23	{totals.grade11.transferredIn.toDate.female}	left: TOTAL FOR GRADE 11 | above: F / (A+B) Cumulative Number as of End of the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AK24:AK34	{grade12.0.transferredIn.toDate.female} to {grade12.10.transferredIn.toDate.female}	left:  | above: F / (A+B) Cumulative Number as of End of the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AK35	{totals.grade12.transferredIn.toDate.female}	left: TOTAL FOR GRADE 12 | above: F / (A+B) Cumulative Number as of End of the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AK36	{totals.all.transferredIn.toDate.female}	left: GRAND TOTAL | above: F / (A+B) Cumulative Number as of End of the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AL12:AL22	{grade11.0.transferredIn.toDate.total} to {grade11.10.transferredIn.toDate.total}	left:  | above: T / (A+B) Cumulative Number as of End of the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AL23	{totals.grade11.transferredIn.toDate.total}	left: TOTAL FOR GRADE 11 | above: T / (A+B) Cumulative Number as of End of the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AL24:AL34	{grade12.0.transferredIn.toDate.total} to {grade12.10.transferredIn.toDate.total}	left:  | above: T / (A+B) Cumulative Number as of End of the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AL35	{totals.grade12.transferredIn.toDate.total}	left: TOTAL FOR GRADE 12 | above: T / (A+B) Cumulative Number as of End of the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AL36	{totals.all.transferredIn.toDate.total}	left: GRAND TOTAL | above: T / (A+B) Cumulative Number as of End of the Month / TRANSFERRED IN | here:  | below: 
+SHSF-4!AM12:AM22	{grade11.0.shiftedOut.before.male} to {grade11.10.shiftedOut.before.male}	left:  | above: M / (A) Cumulative Number as of Previous Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AM23	{totals.grade11.shiftedOut.before.male}	left: TOTAL FOR GRADE 11 | above: M / (A) Cumulative Number as of Previous Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AM24:AM34	{grade12.0.shiftedOut.before.male} to {grade12.10.shiftedOut.before.male}	left:  | above: M / (A) Cumulative Number as of Previous Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AM35	{totals.grade12.shiftedOut.before.male}	left: TOTAL FOR GRADE 12 | above: M / (A) Cumulative Number as of Previous Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AM36	{totals.all.shiftedOut.before.male}	left: GRAND TOTAL | above: M / (A) Cumulative Number as of Previous Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AN12:AN22	{grade11.0.shiftedOut.before.female} to {grade11.10.shiftedOut.before.female}	left:  | above: F / (A) Cumulative Number as of Previous Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AN23	{totals.grade11.shiftedOut.before.female}	left: TOTAL FOR GRADE 11 | above: F / (A) Cumulative Number as of Previous Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AN24:AN34	{grade12.0.shiftedOut.before.female} to {grade12.10.shiftedOut.before.female}	left:  | above: F / (A) Cumulative Number as of Previous Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AN35	{totals.grade12.shiftedOut.before.female}	left: TOTAL FOR GRADE 12 | above: F / (A) Cumulative Number as of Previous Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AN36	{totals.all.shiftedOut.before.female}	left: GRAND TOTAL | above: F / (A) Cumulative Number as of Previous Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AO12:AO22	{grade11.0.shiftedOut.before.total} to {grade11.10.shiftedOut.before.total}	left:  | above: T / (A) Cumulative Number as of Previous Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AO23	{totals.grade11.shiftedOut.before.total}	left: TOTAL FOR GRADE 11 | above: T / (A) Cumulative Number as of Previous Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AO24:AO34	{grade12.0.shiftedOut.before.total} to {grade12.10.shiftedOut.before.total}	left:  | above: T / (A) Cumulative Number as of Previous Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AO35	{totals.grade12.shiftedOut.before.total}	left: TOTAL FOR GRADE 12 | above: T / (A) Cumulative Number as of Previous Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AO36	{totals.all.shiftedOut.before.total}	left: GRAND TOTAL | above: T / (A) Cumulative Number as of Previous Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AP12:AP22	{grade11.0.shiftedOut.month.male} to {grade11.10.shiftedOut.month.male}	left:  | above: M / (B) Total for the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AP23	{totals.grade11.shiftedOut.month.male}	left: TOTAL FOR GRADE 11 | above: M / (B) Total for the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AP24:AP34	{grade12.0.shiftedOut.month.male} to {grade12.10.shiftedOut.month.male}	left:  | above: M / (B) Total for the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AP35	{totals.grade12.shiftedOut.month.male}	left: TOTAL FOR GRADE 12 | above: M / (B) Total for the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AP36	{totals.all.shiftedOut.month.male}	left: GRAND TOTAL | above: M / (B) Total for the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AQ12:AQ22	{grade11.0.shiftedOut.month.female} to {grade11.10.shiftedOut.month.female}	left:  | above: F / (B) Total for the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AQ23	{totals.grade11.shiftedOut.month.female}	left: TOTAL FOR GRADE 11 | above: F / (B) Total for the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AQ24:AQ34	{grade12.0.shiftedOut.month.female} to {grade12.10.shiftedOut.month.female}	left:  | above: F / (B) Total for the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AQ35	{totals.grade12.shiftedOut.month.female}	left: TOTAL FOR GRADE 12 | above: F / (B) Total for the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AQ36	{totals.all.shiftedOut.month.female}	left: GRAND TOTAL | above: F / (B) Total for the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AR12:AR22	{grade11.0.shiftedOut.month.total} to {grade11.10.shiftedOut.month.total}	left:  | above: T / (B) Total for the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AR23	{totals.grade11.shiftedOut.month.total}	left: TOTAL FOR GRADE 11 | above: T / (B) Total for the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AR24:AR34	{grade12.0.shiftedOut.month.total} to {grade12.10.shiftedOut.month.total}	left:  | above: T / (B) Total for the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AR35	{totals.grade12.shiftedOut.month.total}	left: TOTAL FOR GRADE 12 | above: T / (B) Total for the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AR36	{totals.all.shiftedOut.month.total}	left: GRAND TOTAL | above: T / (B) Total for the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AT12:AT22	{grade11.0.shiftedOut.toDate.female} to {grade11.10.shiftedOut.toDate.female}	left:  | above: F / (A+B) Cumulative Number as of End of the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AT23	{totals.grade11.shiftedOut.toDate.female}	left: TOTAL FOR GRADE 11 | above: F / (A+B) Cumulative Number as of End of the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AT24:AT34	{grade12.0.shiftedOut.toDate.female} to {grade12.10.shiftedOut.toDate.female}	left:  | above: F / (A+B) Cumulative Number as of End of the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AT35	{totals.grade12.shiftedOut.toDate.female}	left: TOTAL FOR GRADE 12 | above: F / (A+B) Cumulative Number as of End of the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AT36	{totals.all.shiftedOut.toDate.female}	left: GRAND TOTAL | above: F / (A+B) Cumulative Number as of End of the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AU12:AU22	{grade11.0.shiftedOut.toDate.total} to {grade11.10.shiftedOut.toDate.total}	left:  | above: T / (A+B) Cumulative Number as of End of the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AU23	{totals.grade11.shiftedOut.toDate.total}	left: TOTAL FOR GRADE 11 | above: T / (A+B) Cumulative Number as of End of the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AU24:AU34	{grade12.0.shiftedOut.toDate.total} to {grade12.10.shiftedOut.toDate.total}	left:  | above: T / (A+B) Cumulative Number as of End of the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AU35	{totals.grade12.shiftedOut.toDate.total}	left: TOTAL FOR GRADE 12 | above: T / (A+B) Cumulative Number as of End of the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AU36	{totals.all.shiftedOut.toDate.total}	left: GRAND TOTAL | above: T / (A+B) Cumulative Number as of End of the Month / SHIFTED OUT | here:  | below: 
+SHSF-4!AV12:AV22	{grade11.0.shiftedIn.before.male} to {grade11.10.shiftedIn.before.male}	left:  | above: M / (A) Cumulative Number as of Previous Month / SHIFTED IN | here:  | below: 
+SHSF-4!AV23	{totals.grade11.shiftedIn.before.male}	left: TOTAL FOR GRADE 11 | above: M / (A) Cumulative Number as of Previous Month / SHIFTED IN | here:  | below: 
+SHSF-4!AV24:AV34	{grade12.0.shiftedIn.before.male} to {grade12.10.shiftedIn.before.male}	left:  | above: M / (A) Cumulative Number as of Previous Month / SHIFTED IN | here:  | below: 
+SHSF-4!AV35	{totals.grade12.shiftedIn.before.male}	left: TOTAL FOR GRADE 12 | above: M / (A) Cumulative Number as of Previous Month / SHIFTED IN | here:  | below: 
+SHSF-4!AV36	{totals.all.shiftedIn.before.male}	left: GRAND TOTAL | above: M / (A) Cumulative Number as of Previous Month / SHIFTED IN | here:  | below: 
+SHSF-4!AX12:AX22	{grade11.0.shiftedIn.before.total} to {grade11.10.shiftedIn.before.total}	left:  | above: T / (A) Cumulative Number as of Previous Month / SHIFTED IN | here:  | below: 
+SHSF-4!AX23	{totals.grade11.shiftedIn.before.total}	left: TOTAL FOR GRADE 11 | above: T / (A) Cumulative Number as of Previous Month / SHIFTED IN | here:  | below: 
+SHSF-4!AX24:AX34	{grade12.0.shiftedIn.before.total} to {grade12.10.shiftedIn.before.total}	left:  | above: T / (A) Cumulative Number as of Previous Month / SHIFTED IN | here:  | below: 
+SHSF-4!AX35	{totals.grade12.shiftedIn.before.total}	left: TOTAL FOR GRADE 12 | above: T / (A) Cumulative Number as of Previous Month / SHIFTED IN | here:  | below: 
+SHSF-4!AX36	{totals.all.shiftedIn.before.total}	left: GRAND TOTAL | above: T / (A) Cumulative Number as of Previous Month / SHIFTED IN | here:  | below: 
+SHSF-4!AY12:AY22	{grade11.0.shiftedIn.month.male} to {grade11.10.shiftedIn.month.male}	left:  | above: M / (B) Total for the Month / SHIFTED IN | here:  | below: 
+SHSF-4!AY23	{totals.grade11.shiftedIn.month.male}	left: TOTAL FOR GRADE 11 | above: M / (B) Total for the Month / SHIFTED IN | here:  | below: 
+SHSF-4!AY24:AY34	{grade12.0.shiftedIn.month.male} to {grade12.10.shiftedIn.month.male}	left:  | above: M / (B) Total for the Month / SHIFTED IN | here:  | below: 
+SHSF-4!AY35	{totals.grade12.shiftedIn.month.male}	left: TOTAL FOR GRADE 12 | above: M / (B) Total for the Month / SHIFTED IN | here:  | below: 
+SHSF-4!AY36	{totals.all.shiftedIn.month.male}	left: GRAND TOTAL | above: M / (B) Total for the Month / SHIFTED IN | here:  | below: 
+SHSF-4!AZ12:AZ22	{grade11.0.shiftedIn.month.female} to {grade11.10.shiftedIn.month.female}	left:  | above: F / (B) Total for the Month / SHIFTED IN | here:  | below: 
+SHSF-4!AZ23	{totals.grade11.shiftedIn.month.female}	left: TOTAL FOR GRADE 11 | above: F / (B) Total for the Month / SHIFTED IN | here:  | below: 
+SHSF-4!AZ24:AZ34	{grade12.0.shiftedIn.month.female} to {grade12.10.shiftedIn.month.female}	left:  | above: F / (B) Total for the Month / SHIFTED IN | here:  | below: 
+SHSF-4!AZ35	{totals.grade12.shiftedIn.month.female}	left: TOTAL FOR GRADE 12 | above: F / (B) Total for the Month / SHIFTED IN | here:  | below: 
+SHSF-4!AZ36	{totals.all.shiftedIn.month.female}	left: GRAND TOTAL | above: F / (B) Total for the Month / SHIFTED IN | here:  | below: 
+SHSF-4!BA12:BA22	{grade11.0.shiftedIn.month.total} to {grade11.10.shiftedIn.month.total}	left:  | above: T / (B) Total for the Month / SHIFTED IN | here:  | below: 
+SHSF-4!BA23	{totals.grade11.shiftedIn.month.total}	left: TOTAL FOR GRADE 11 | above: T / (B) Total for the Month / SHIFTED IN | here:  | below: 
+SHSF-4!BA24:BA34	{grade12.0.shiftedIn.month.total} to {grade12.10.shiftedIn.month.total}	left:  | above: T / (B) Total for the Month / SHIFTED IN | here:  | below: 
+SHSF-4!BA35	{totals.grade12.shiftedIn.month.total}	left: TOTAL FOR GRADE 12 | above: T / (B) Total for the Month / SHIFTED IN | here:  | below: 
+SHSF-4!BA36	{totals.all.shiftedIn.month.total}	left: GRAND TOTAL | above: T / (B) Total for the Month / SHIFTED IN | here:  | below: 
+SHSF-4!BB12:BB22	{grade11.0.shiftedIn.toDate.male} to {grade11.10.shiftedIn.toDate.male}	left:  | above: M / (A+B) Cumulative Number as of End of the Month / SHIFTED IN | here:  | below: 
+SHSF-4!BB23	{totals.grade11.shiftedIn.toDate.male}	left: TOTAL FOR GRADE 11 | above: M / (A+B) Cumulative Number as of End of the Month / SHIFTED IN | here:  | below: 
+SHSF-4!BB24:BB34	{grade12.0.shiftedIn.toDate.male} to {grade12.10.shiftedIn.toDate.male}	left:  | above: M / (A+B) Cumulative Number as of End of the Month / SHIFTED IN | here:  | below: 
+SHSF-4!BB35	{totals.grade12.shiftedIn.toDate.male}	left: TOTAL FOR GRADE 12 | above: M / (A+B) Cumulative Number as of End of the Month / SHIFTED IN | here:  | below: 
+SHSF-4!BB36	{totals.all.shiftedIn.toDate.male}	left: GRAND TOTAL | above: M / (A+B) Cumulative Number as of End of the Month / SHIFTED IN | here:  | below: 
+SHSF-4!BC12:BC22	{grade11.0.shiftedIn.toDate.female} to {grade11.10.shiftedIn.toDate.female}	left:  | above: F / (A+B) Cumulative Number as of End of the Month / SHIFTED IN | here:  | below: 
+SHSF-4!BC23	{totals.grade11.shiftedIn.toDate.female}	left: TOTAL FOR GRADE 11 | above: F / (A+B) Cumulative Number as of End of the Month / SHIFTED IN | here:  | below: 
+SHSF-4!BC24:BC34	{grade12.0.shiftedIn.toDate.female} to {grade12.10.shiftedIn.toDate.female}	left:  | above: F / (A+B) Cumulative Number as of End of the Month / SHIFTED IN | here:  | below: 
+SHSF-4!BC35	{totals.grade12.shiftedIn.toDate.female}	left: TOTAL FOR GRADE 12 | above: F / (A+B) Cumulative Number as of End of the Month / SHIFTED IN | here:  | below: 
+SHSF-4!BC36	{totals.all.shiftedIn.toDate.female}	left: GRAND TOTAL | above: F / (A+B) Cumulative Number as of End of the Month / SHIFTED IN | here:  | below: 
+SHSF-4!BD12:BD22	{grade11.0.shiftedIn.toDate.total} to {grade11.10.shiftedIn.toDate.total}	left:  | above: T / (A+B) Cumulative Number as of End of the Month / SHIFTED IN | here:  | below: 
+SHSF-4!BD23	{totals.grade11.shiftedIn.toDate.total}	left: TOTAL FOR GRADE 11 | above: T / (A+B) Cumulative Number as of End of the Month / SHIFTED IN | here:  | below: 
+SHSF-4!BD24:BD34	{grade12.0.shiftedIn.toDate.total} to {grade12.10.shiftedIn.toDate.total}	left:  | above: T / (A+B) Cumulative Number as of End of the Month / SHIFTED IN | here:  | below: 
+SHSF-4!BD35	{totals.grade12.shiftedIn.toDate.total}	left: TOTAL FOR GRADE 12 | above: T / (A+B) Cumulative Number as of End of the Month / SHIFTED IN | here:  | below: 
+SHSF-4!BD36	{totals.all.shiftedIn.toDate.total}	left: GRAND TOTAL | above: T / (A+B) Cumulative Number as of End of the Month / SHIFTED IN | here:  | below: 
