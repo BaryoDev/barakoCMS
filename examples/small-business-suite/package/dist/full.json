@@ -2,7 +2,7 @@
   "version": 1,
   "package": {
     "name": "small-business-full",
-    "version": "0.3.18",
+    "version": "0.3.19",
     "title": "Small business suite",
     "requires": {
       "core": ">=5.0.0"
@@ -13061,7 +13061,34 @@
               ]
             }
           ],
-          "message": "This supplier puts VAT on top, so the cost alone is less than the bill. Write the VAT rate. If there is no VAT to claim, write what is paid, VAT included."
+          "message": "This supplier puts VAT on top, but a line has none, so the bill would be too low. Say that the costs include VAT, and type them so. If the goods have no VAT, this page is older than the server: close it and open it again, twice if needed, then save once more."
+        },
+        {
+          "name": "names-its-tax-setting",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "ReturnOf",
+              "op": "empty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "VatRate",
+              "op": "gt",
+              "value": "0"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "TaxSetting",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "message": "This page is older than the server, so it did not say which VAT rate is in force. Close it and open it again, twice if needed, then save once more."
         },
         {
           "name": "vat-only-when-registered",
@@ -13071,6 +13098,12 @@
               "kind": "field",
               "field": "ReturnOf",
               "op": "empty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "TaxSetting",
+              "op": "notEmpty",
               "value": ""
             },
             {
@@ -13319,8 +13352,18 @@
             },
             {
               "kind": "value",
-              "value": "{{= round(0 - Qty * UnitCost, 2) }}",
+              "value": "{{= AmountOff + 0 }}",
+              "as": "rest"
+            },
+            {
+              "kind": "value",
+              "value": "{{= round(0 - Qty * UnitCost, 2) + let.rest }}",
               "as": "amount"
+            },
+            {
+              "kind": "value",
+              "value": "{{= 0.01 - Qty * 0.0001 }}",
+              "as": "mostRest"
             },
             {
               "kind": "value",
@@ -13376,9 +13419,15 @@
             },
             {
               "kind": "field",
-              "field": "AmountOff",
-              "op": "empty",
-              "value": ""
+              "field": "let.rest",
+              "op": "gte",
+              "value": "0"
+            },
+            {
+              "kind": "field",
+              "field": "let.rest",
+              "op": "lte",
+              "value": "{{let.mostRest}}"
             },
             {
               "kind": "field",

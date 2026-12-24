@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as stock from '../web/parts/inventory/commands.mjs';
 import { payables, purchaseOrders, purchasesByItem, purchasesBySupplier, reorder, supplierStatement } from '../web/parts/inventory/reports.mjs';
 import { addDays } from '../web/shell/dates.mjs';
-import { transition } from '../web/parts/inventory/commands/common.mjs';
+import { sumOf, transition } from '../web/parts/inventory/commands/common.mjs';
 import * as till from '../web/parts/pos/commands.mjs';
 import { DAY, PEOPLE, booksOf, openShop, refuses } from './pos-helper.mjs';
 
@@ -75,6 +75,37 @@ test('Goods sent back lower what is owed by what they cost, and never more than 
   assert.equal((await payables(shop.store, { date: DAY })).totals.total, 375);
   await shop.run(stock.postDay, { date: DAY });
   assert.deepEqual(await booksOf(shop.store), { 1210: 980, 2010: -375, 3010: -600, 5010: -5 });
+});
+
+// Pieces, cost, taken off, is VAT put on top, what is billed for all of it, and the parts it goes back in.
+const LARGE = [
+  // 999 x 1.05 = 1,048.95, less 0.50 = 1,048.45, and 125.81 VAT.
+  [999, 1.05, 0.5, true, 1174.26, [333, 665, 1]],
+  [999, 14.29, 0, false, 14275.71, [665, 333, 1]],
+  // 12,000 x 0.37 = 4,440.00, less 0.01.
+  [12000, 0.37, 0.01, false, 4439.99, [7, 4999, 6994]],
+  // 777.7777 x 3.33 = 2,590.00 rounded, and 310.80 VAT.
+  [777.7777, 3.33, 0, true, 2900.8, [0.0001, 259.2593, 518.5183]],
+  [3, 0.01, 0, false, 0.03, [1, 1, 1]],
+];
+
+test('A delivery of any size goes back in any parts and in any order, and the parts come to what was billed', async () => {
+  const shop = await withSupplier({ chargesVat: true });
+  let done = 0;
+  for (const [qty, unitCost, amountOff, isOnTop, billed, [a, b, c]] of LARGE) {
+    for (const parts of [[qty], [a, b, c], [c, b, a], [b, a, c]]) {
+      const receipt = await shop.run(stock.receiveDelivery, { supplier: shop.supplier, includesVat: !isOnTop, lines: [shop.line('oil', qty, { unitCost, amountOff })] });
+      assert.equal(receipt.total, billed);
+      const [line] = await shop.rows('receiptLine', { Receipt: receipt.id });
+      const back = [];
+      for (const part of parts) back.push((await shop.run(stock.returnToSupplier, { receipt: receipt.id, reason: 'Wet', lines: [{ line: line.id, qty: part }] })).total);
+      assert.equal(sumOf(back, (amount) => amount).toNumber(), billed, `${parts} of ${qty} at ${unitCost}`);
+      for (const [index, part] of parts.entries()) assert.ok(Math.abs(back[index] - (billed * part) / qty) < 0.0151, `${part} of ${qty} came to ${back[index]}`);
+      done += 1;
+    }
+  }
+  assert.equal(done, 20);
+  assert.equal((await payables(shop.store, { date: DAY })).totals.total, 0);
 });
 
 test('Payments are taken off the oldest bill, payables are aged, and the statement runs to the same balance', async () => {

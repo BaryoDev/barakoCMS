@@ -131,6 +131,8 @@ for (const [name, vat, right] of [['registered', true, { VatRate: 0.12 }], ['unr
     await refused(back({ UnitCost: 1000 }), /313\.6/);
     await refused(back({ UnitCost: 56 }), /313\.6/);
     await refused(back({ AmountOff: 50 }), /313\.6/);
+    await refused(back({ UnitCost: 0, AmountOff: 313.6 }), /313\.6/);
+    await refused(back({ UnitCost: 62.73, AmountOff: -0.05 }), /313\.6/);
     await refused(back({ Item: await goods() }), /not what came/);
     await refused(paper({ ...right, ...(vat && { TaxSetting: tax }) }, { Kind: 'Return' }), /names the delivery line/);
     for (const half of [1, 2]) assert.equal((await billed(back({}))).amounts[0], -313.6, `half ${half}`);
@@ -146,6 +148,14 @@ test('The delivery screen saves the full bill of a supplier who adds VAT, and go
   const saved = await run(stock.receiveDelivery, { supplier: seller, location: place, includesVat: false, lines });
   assert.equal(saved.total, 1027.2);
   assert.deepEqual(await owed(), [1027.2]);
+});
+
+test('What an older copy of the screens sends is refused with words that say what to do', only('yes'), async () => {
+  const { paper, refused, goods, owed } = await start(true);
+  // Before 0.3.17 a line did not name the tax setting, and before 0.3.18 goods without VAT were marked as VAT on top.
+  await refused(paper({ VatRate: 0.12 }), /^This page is older than the server.*[Cc]lose it and open it again.{1,60}$/);
+  await refused(paper({ Item: await goods({ vat: 'Exempt' }) }), /VAT on top.*older than the server: close it and open it again.{1,60}$/);
+  assert.deepEqual(await owed(), []);
 });
 
 test('The delivery screen of a business that is not registered asks for the cost with VAT in it, and saves that in full', only('no'), async () => {

@@ -27,7 +27,8 @@ export function Receipt({ store, ctx, run, navigate, params }) {
   const { backs } = read.value;
   const receipt = shown(read.value.receipt);
   const canReturn = !receipt.isReturn && store.can('create', 'receipt') && receipt.lines.some((line) => above(line.canGoBack));
-  const cut = (line) => above(line.AmountOff);
+  // On a return these are the centavos that the rounded cost of one leaves over.
+  const cut = (line) => !receipt.isReturn && above(line.AmountOff);
   const columns = [
     { key: 'name', title: 'Item', wrap: true, sort: false }, { key: 'Unit', title: 'Unit', sort: false }, { key: 'ordered', title: 'Ordered', type: 'qty', sort: false }, { key: 'Qty', title: receipt.isReturn ? 'Sent back' : 'Received', type: 'qty', sort: false }, ...(receipt.someBack ? [{ key: 'back', title: 'Sent back since', type: 'qty', sort: false }] : []),
     { key: 'UnitCost', title: 'Cost each', type: 'money', sort: false }, ...(receipt.lines.some(cut) ? [{ key: 'AmountOff', title: 'Taken off', type: 'money', sort: false }] : []), { key: 'LineTotal', title: 'Amount', type: 'money', total: true, sort: false },

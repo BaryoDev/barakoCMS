@@ -170,7 +170,7 @@ test('A delivery claims only the VAT rate of its own day, from a supplier who ch
     await send('clerk', make('receipt', { Kind, ...common, BusinessDate: Dated }, receipt), make('receiptLine', { Receipt: receipt, ...common, Item: item, Unit: 'piece', Factor: 1, Qty: 10, UnitCost: 112, PriceIncludesVat: true, ...data }, line));
     return line;
   };
-  await refused(paper({ VatRate: 0.12 }), [422], /tax setting of that day/);
+  await refused(paper({ VatRate: 0.12 }), [422], /^This page is older than the server.*open it again/);
   await refused(paper({ VatRate: 0.5, TaxSetting: now }), [422], /not the one in force/);
   await refused(paper({ VatRate: 0.01, TaxSetting: now }), [422], /not the one in force/);
   await refused(paper({ VatRate: 0.12, TaxSetting: now, Supplier: chargesNone }), [422], /does not charge VAT/);

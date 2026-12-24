@@ -2,7 +2,7 @@
 // still to come is what was ordered less every delivery line of that order line.
 import {
   ZERO, amountFrom, command, cost4, create, dec, dueAfter, fail, flat, getOne, has, isBlank, itemsFor, listAll, nowText, numberFrom, peso, qtyFrom, qtyText,
-  reasonOf, shareOf, stored, sumOf, taxOn, today, transition, unitFor, unitOf,
+  reasonOf, shareOf, stored, sumOf, taxOn, today, transition, unitOf,
 } from './common.mjs';
 import { bringIn, openLevels, placeFor, takeOut } from './stock.mjs';
 import { balanceDue, supplierBills } from '../payables.mjs';
@@ -143,6 +143,15 @@ async function deliveryLine({ store, ctx, supplier, place, items, levels, includ
   return { steps, shown };
 }
 
+/** The cost of one that gives this amount. It has four decimals, so a large quantity can miss by some centavos, which then go beside it. */
+function costForAmount(amount, qty) {
+  const restOf = (each) => amount.sub(each.mul(qty).round(2));
+  const nearest = amount.div(qty).round(4);
+  if (restOf(nearest).isZero()) return { UnitCost: nearest.toNumber() };
+  const below = amount.mul(10000).div(qty).floor().div(10000);
+  return { UnitCost: below.toNumber(), AmountOff: restOf(below).toNumber() };
+}
+
 /** { receipt, reason, lines: [{ line, qty }] }. The supplier takes back what it billed; stock leaves at average cost. */
 export async function returnToSupplier(store, input, ctx) {
   const receipt = await getOne(store, 'receipt', input.receipt, 'Choose the delivery.', 'receipt');
@@ -166,7 +175,7 @@ export async function returnToSupplier(store, input, ctx) {
     const amount = shareOf(line.LineTotal, line.Qty, before, qty);
     const step = create('receiptLine', ctx.id(), {
       Receipt: head.id, ReturnOf: line.id, Supplier: line.Supplier, Item: line.Item, Location: line.Location, BusinessDate: today(ctx), Unit: line.Unit, Factor: line.Factor,
-      Qty: qty.neg().toNumber(), UnitCost: unitFor(amount, qty), PriceIncludesVat: true, VatRate: line.VatRate,
+      Qty: qty.neg().toNumber(), ...costForAmount(amount, qty), PriceIncludesVat: true, VatRate: line.VatRate,
     });
     billed.push(store.preview('receiptLine', step.data));
     steps.push(...(line.Level ? takeOut(levels, item, line.Location, qty.mul(line.Factor), step) : [step]));

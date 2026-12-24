@@ -1841,13 +1841,26 @@
      "all": [
       {"kind":"field","field":"VatRate","op":"gt","value":"0","if":[{"kind":"field","field":"let.charges","op":"eq","value":"true"}]}
      ],
-     "message": "This supplier puts VAT on top, so the cost alone is less than the bill. Write the VAT rate. If there is no VAT to claim, write what is paid, VAT included."
+     "message": "This supplier puts VAT on top, but a line has none, so the bill would be too low. Say that the costs include VAT, and type them so. If the goods have no VAT, this page is older than the server: close it and open it again, twice if needed, then save once more."
+    },
+    {
+     "name": "names-its-tax-setting",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"ReturnOf","op":"empty","value":""},
+      {"kind":"field","field":"VatRate","op":"gt","value":"0"}
+     ],
+     "all": [
+      {"kind":"field","field":"TaxSetting","op":"notEmpty","value":""}
+     ],
+     "message": "This page is older than the server, so it did not say which VAT rate is in force. Close it and open it again, twice if needed, then save once more."
     },
     {
      "name": "vat-only-when-registered",
      "when": "Save",
      "if": [
       {"kind":"field","field":"ReturnOf","op":"empty","value":""},
+      {"kind":"field","field":"TaxSetting","op":"notEmpty","value":""},
       {"kind":"field","field":"VatRate","op":"gt","value":"0"}
      ],
      "let": [
@@ -1951,7 +1964,9 @@
       {"kind":"field","ref":"{{ReturnOf}}","contentType":"receiptLine","field":"Factor","as":"factor"},
       {"kind":"field","ref":"{{ReturnOf}}","contentType":"receiptLine","field":"Qty","as":"got"},
       {"kind":"field","ref":"{{ReturnOf}}","contentType":"receiptLine","field":"LineTotal","as":"billed"},
-      {"kind":"value","value":"{{= round(0 - Qty * UnitCost, 2) }}","as":"amount"},
+      {"kind":"value","value":"{{= AmountOff + 0 }}","as":"rest"},
+      {"kind":"value","value":"{{= round(0 - Qty * UnitCost, 2) + let.rest }}","as":"amount"},
+      {"kind":"value","value":"{{= 0.01 - Qty * 0.0001 }}","as":"mostRest"},
       {"kind":"value","value":"{{= round(0 - let.billed * Qty / max(let.got, 0.0001), 2) }}","as":"share"},
       {"kind":"value","value":"{{= let.share - 0.01 }}","as":"least"},
       {"kind":"value","value":"{{= let.share + 0.01 }}","as":"most"}
@@ -1962,7 +1977,8 @@
       {"kind":"field","field":"Unit","op":"eq","value":"{{let.unit}}","message":"This is not what came on that delivery line."},
       {"kind":"field","field":"Factor","op":"gte","value":"{{let.factor}}","message":"This is not what came on that delivery line."},
       {"kind":"field","field":"Factor","op":"lte","value":"{{let.factor}}","message":"This is not what came on that delivery line."},
-      {"kind":"field","field":"AmountOff","op":"empty","value":""},
+      {"kind":"field","field":"let.rest","op":"gte","value":"0"},
+      {"kind":"field","field":"let.rest","op":"lte","value":"{{let.mostRest}}"},
       {"kind":"field","field":"let.amount","op":"gte","value":"{{let.least}}"},
       {"kind":"field","field":"let.amount","op":"lte","value":"{{let.most}}"}
      ],
