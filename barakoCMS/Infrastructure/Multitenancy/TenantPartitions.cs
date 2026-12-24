@@ -1,6 +1,7 @@
 using JasperFx;
 using barakoCMS.Models;
 using Marten;
+using Marten.Linq.MatchesSql;
 using Microsoft.Extensions.Configuration;
 
 namespace barakoCMS.Infrastructure.Multitenancy;
@@ -49,6 +50,10 @@ internal static class TenantPartitions
     /// <summary>Whether a background pass leaves the tenant alone: an erase has started on it, or finished.</summary>
     public static bool IsLeftAlone(Tenant tenant) => tenant.Erasure is not null || tenant.Status == TenantStatus.Erased;
 
+    // IsLeftAlone as SQL, so the database hands back slugs and no document. 3 is Erased, and a document
+    // with no Status has not been erased: without the coalesce, negating this would drop it.
+    private const string LeftAloneSql = "(d.data ->> 'Erasure' is not null or coalesce(d.data ->> 'Status', '0') = '3')";
+
     public static async Task<IReadOnlyList<string>> ListAsync(
         IDocumentStore store, IConfiguration configuration, string distinctTenantIdsSql, CancellationToken ct)
     {
@@ -94,7 +99,8 @@ internal static class TenantPartitions
     private static async Task<HashSet<string>> LeftAloneAsync(IDocumentStore store, CancellationToken ct)
     {
         await using var session = store.QuerySession();
-        return (await session.Query<Tenant>().ToListAsync(ct)).Where(IsLeftAlone).Select(t => t.Slug).ToHashSet(StringComparer.Ordinal);
+        var slugs = await session.Query<Tenant>().Where(t => t.MatchesSql(LeftAloneSql)).Select(t => t.Slug).ToListAsync(ct);
+        return slugs.ToHashSet(StringComparer.Ordinal);
     }
 
     private static async Task<IReadOnlyList<string>> ListAllAsync(
@@ -119,7 +125,10 @@ internal static class TenantPartitions
     public static async Task<IReadOnlyList<string>> FromRegistryAsync(IDocumentStore store, CancellationToken ct)
     {
         await using var session = store.QuerySession();
-        var slugs = (await session.Query<Tenant>().ToListAsync(ct)).Where(t => !IsLeftAlone(t)).Select(t => t.Slug);
+        var slugs = await session.Query<Tenant>()
+            .Where(t => t.MatchesSql("not " + LeftAloneSql))
+            .Select(t => t.Slug)
+            .ToListAsync(ct);
 
         return slugs
             .Prepend(StorageConstants.DefaultTenantId)
