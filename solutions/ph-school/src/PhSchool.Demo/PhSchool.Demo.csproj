@@ -22,6 +22,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="layouts/*.json" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../PhSchool.Rules/PhSchool.Rules.csproj" />
   </ItemGroup>
 

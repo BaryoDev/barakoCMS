@@ -15,6 +15,7 @@
 
   let rules = null;
   let failed = null;
+  let downloads = null;
   let state = null;
   let past = [];
   let errors = {};
@@ -209,11 +210,12 @@
       const set = (marks, message) => {
         remember(message);
         day.marks = { ...day.marks, ...marks };
-        if (sheet.rows.every(r => day.marks[r.learnerId])) ui.done.attendance = true;
+        if (here.every(r => day.marks[r.learnerId])) ui.done.attendance = true;
         draw();
       };
-      const unmarked = sheet.rows.filter(r => !day.marks[r.learnerId]);
-      const tally = kind => sheet.rows.filter(r => day.marks[r.learnerId] === kind).length;
+      const here = sheet.rows.filter(r => r.firstDay <= day.date);
+      const unmarked = here.filter(r => !day.marks[r.learnerId]);
+      const tally = kind => here.filter(r => day.marks[r.learnerId] === kind).length;
       return [
         top('Attendance', longDate(day.date) + (day.date === state.today ? ', today' : ''),
           h('div.actions', null,
@@ -224,9 +226,9 @@
             unmarked.length > 0 && h('button.main', {
               id: 'rest-present', type: 'button',
               onclick: () => set(Object.fromEntries(unmarked.map(r => [r.learnerId, 'Present'])), `Marked ${count(unmarked.length, 'learner')} present on ${shortDate(day.date)}.`),
-            }, unmarked.length === sheet.rows.length ? 'Mark everyone present' : 'Mark the rest present'),
+            }, unmarked.length === here.length ? 'Mark everyone present' : 'Mark the rest present'),
             h('p', null, unmarked.length ? `${unmarked.length} not marked yet.` : `Complete: ${tally('Present')} present, ${tally('Absent')} absent, ${tally('Late')} late.`)),
-          h('ul.roll', null, sheet.rows.map(r => h('li', null, h('span', null, r.name),
+          h('ul.roll', null, here.map(r => h('li', null, h('span', null, r.name),
             h('div.mark', { role: 'group', 'aria-label': r.name }, ['Present', 'Absent', 'Late'].map(kind => h('button', {
               id: `${kind}-${r.learnerId}`, type: 'button', class: kind === 'Absent' ? 'a' : null, 'aria-pressed': String(day.marks[r.learnerId] === kind),
               onclick: () => set({ [r.learnerId]: kind }, `${r.name} is marked ${kind.toLowerCase()} on ${shortDate(day.date)}.`),
@@ -280,9 +282,13 @@
 
     forms() {
       const forms = askState('Forms');
+      const months = [...new Set(state.days.map(d => d.date.slice(0, 7)))].reverse();
+      const month = months.includes(ui.month) ? ui.month : months[0];
       return [
-        top('School forms', 'No form can be printed yet. This list shows what the system already has for each one, and what is missing.'),
-        h('table.stack', { id: 'forms-table' },
+        top('School forms', 'One trial sheet is drawn below from your attendance. No official form is ready yet.', h('div', null, h('label', { for: 'sheet-month' }, 'Month'),
+          select('sheet-month', months.map(m => [m, `${MONTHS[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`]), month, v => { ui.month = v; draw(); }))),
+        drawnSheet(month),
+        h('table.stack.gap', { id: 'forms-table' }, h('caption', null, 'What each school form still needs'),
           h('thead', null, h('tr', null, ['Form', 'Ready', 'Still missing', 'Layout'].map(t => h('th', { scope: 'col' }, t)))),
           h('tbody', null, forms.map(f => h('tr', null,
             h('th', { scope: 'row' }, h('b', null, f.code), h('small', null, f.name)),
@@ -417,22 +423,55 @@
       h('p.hint', null, s.feeSource, s.voucherSource && ' ' + s.voucherSource));
   }
 
+  /* The sheet is paper, so it stays black on white in both themes. */
+  function drawnSheet(month) {
+    const sheet = askState('Sheet', month);
+    const px = n => Math.round(n * 7 + 5);
+    const cell = c => h('td', {
+      colspan: c.colSpan > 1 ? c.colSpan : null, rowspan: c.rowSpan > 1 ? c.rowSpan : null, class: c.border ? 'line' : null,
+      style: `text-align:${{ Left: 'left', Centre: 'center', Right: 'right' }[c.align]};font-weight:${c.bold ? 700 : 400};font-size:${Math.round((c.fontSize ?? 11) * 1.25)}px${/^#[0-9a-f]{6}$/i.test(c.fill ?? '') ? ';background:' + c.fill : ''}`,
+    }, c.text);
+    const save = async e => {
+      const button = e.currentTarget;
+      try {
+        const bytes = Uint8Array.from(atob(rules.Workbook(JSON.stringify(state), month)), c => c.charCodeAt(0));
+        await downloads.save({ filename: `monthly-attendance-${month}.xlsx`, data: bytes });
+        button.textContent = 'Saved';
+      } catch (error) {
+        button.textContent = error?.code === 'declined' ? 'Not saved. Press to try again' : 'Saving does not work here';
+      }
+    };
+    return h('section', null,
+      h('div.scroll.paper', { id: 'paper', tabindex: 0, role: 'region', 'aria-label': sheet.title }, h('table', { style: `width:${sheet.widths.reduce((sum, w) => sum + px(w), 0)}px` },
+        h('colgroup', null, sheet.widths.map(w => h('col', { style: `width:${px(w)}px` }))),
+        h('tbody', null, sheet.rows.map(r => h('tr', { style: r.height ? `height:${Math.round(r.height * 4 / 3)}px` : null }, r.cells.map(cell)))))),
+      sheet.problems.map(p => h('p.error', null, p)),
+      h('div.actions', { style: 'margin-top:12px' }, downloads && h('button', { id: 'save-xlsx', type: 'button', onclick: save }, 'Save as an Excel file'),
+        h('p.hint', { style: 'margin:0' }, sheet.source, sheet.comparedWithOfficialBlank ? '' : ' It was never compared with an official blank.')));
+  }
+
   const MARKS = { Present: ['', 'present'], Absent: ['x', 'absent'], Late: ['L', 'late'] };
   function monthSheet(sheet, day) {
     const month = day.date.slice(0, 7);
     const days = state.days.filter(d => d.date.startsWith(month));
-    const [year, m] = parts(day.date);
-    const total = (id, kind) => days.filter(d => d.marks[id] === kind).length;
+    const counted = askState('Month', month);
+    const of = id => counted.rows.find(r => r.learnerId === id);
+    const some = n => n === undefined ? '' : String(n);
     const shade = d => d.date === day.date ? 'now' : d.noClassReason ? 'off' : null;
-    return h('section', null, h('h3', null, `${MONTHS[m - 1]} ${year}`),
-      h('p.hint', { style: 'margin:-6px 0 10px' }, 'x is absent, L is late, a dot is present. Shaded days had no classes.'),
+    return h('section', null, h('h3', null, counted.title),
+      h('dl.figures', { id: 'month-counts' },
+        figure('School days counted', String(counted.schoolDays)),
+        figure('Average present a day', counted.averageAttendance ?? 'None yet'),
+        counted.daysNotFinished > 0 && figure('Days not finished', String(counted.daysNotFinished), { class: 'red' })),
+      counted.problems.map(p => h('p.error', null, p)),
+      h('p.hint', { style: 'margin:-6px 0 10px' }, 'x is absent, L is late, a dot is present. Shaded days had no classes. A day counts only when everyone is marked.'),
       h('div.scroll', { id: 'month', tabindex: 0, role: 'region', 'aria-label': 'Month sheet' }, h('table.sheet', null,
         h('thead', null, h('tr', null, h('th.name', { scope: 'col' }, 'Name'),
           days.map(d => h('th', { scope: 'col', class: shade(d) }, h('span', { 'aria-hidden': 'true' }, weekday(d.date).slice(0, weekday(d.date) === 'Thursday' ? 2 : 1)), h('br'), String(parts(d.date)[2]))),
-          h('th', { scope: 'col' }, 'Absent'), h('th', { scope: 'col' }, 'Late'))),
+          h('th', { scope: 'col' }, 'Absent'), h('th', { scope: 'col' }, 'Late'), h('th', { scope: 'col' }, 'Present'))),
         h('tbody', null, sheet.rows.map(r => h('tr', null, h('th.name', { scope: 'row' }, r.name),
           days.map(d => { const kind = d.marks[r.learnerId]; return h('td', { class: shade(d), 'aria-label': kind ? MARKS[kind][1] : 'not marked' }, kind === 'Absent' ? h('b.red', null, 'x') : kind === 'Late' ? h('b', null, 'L') : kind ? '·' : ''); }),
-          h('td', null, String(total(r.learnerId, 'Absent'))), h('td', null, String(total(r.learnerId, 'Late')))))))));
+          h('td', null, some(of(r.learnerId)?.absent)), h('td', null, some(of(r.learnerId)?.late)), h('td', null, some(of(r.learnerId)?.present))))))));
   }
 
   function scoreGrid(sheet, record, grade) {
@@ -562,6 +601,9 @@
     }
     draw();
   }
+
+  // Resolves late or to null. The button shows up only when saving can work.
+  window.claude?.use?.('downloads').then(found => { downloads = found; if (found && current() === 'forms' && state) draw(); }, () => {});
 
   const hot = window.claude?.hot;
   hot?.snapshot?.(() => state && { state, ui, past: past.slice(-5) });

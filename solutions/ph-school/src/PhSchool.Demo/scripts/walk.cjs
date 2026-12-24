@@ -39,13 +39,17 @@ async function story(browser, base, width, theme) {
   const context = await browser.newContext({ viewport: { width, height: width < 600 ? 800 : 860 }, hasTouch: width < 600 });
   await context.addCookies([{ name: 'theme', value: theme, url: base, sameSite: 'Lax' }]);
   const page = await context.newPage();
+  await page.addInitScript(() => {
+    const save = async ({ data }) => { window.savedFile = btoa(String.fromCharCode(...data)); return { status: 'saved' }; };
+    window.claude = { use: async name => name === 'downloads' ? { save } : null };
+  });
   const problems = [];
   page.setDefaultTimeout(8000);
   page.on('console', m => { if (['error', 'warning'].includes(m.type())) { problems.push(`${m.type()}: ${m.text()}`); console.error(m.text()); } });
   page.on('pageerror', e => { problems.push('pageerror: ' + e.message); console.error(e.stack); });
   await page.goto(base + '/frame');
   const frame = page.frames().find(f => f.url().includes('/site/')) ?? await (await page.waitForSelector('iframe')).contentFrame();
-  const on = selector => frame.locator(selector);
+  const on = (selector, options) => frame.locator(selector, options);
   const shot = async name => {
     const sideways = await frame.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     assert.ok(sideways <= 0, `${name} at ${width} scrolls sideways by ${sideways}`);
@@ -114,6 +118,8 @@ async function story(browser, base, width, theme) {
   assert.match(await on('#view').textContent(), /10 not marked yet/);
   await on('#rest-present').click();
   assert.match(await on('#view').textContent(), /Complete: 10 present, 1 absent, 0 late/);
+  // July has 12 weekdays to the 16th, less one suspended. 11 days, everyone marked.
+  assert.match(await on('#month-counts').textContent(), /School days counted11Average/);
   await shot('attendance');
 
   await tab('class-record');
@@ -133,6 +139,14 @@ async function story(browser, base, width, theme) {
   assert.match(await on('#never-held').textContent(), /never holds back/);
   await shot('report-card');
   await tab('forms');
+  assert.match(await on('.paper').textContent(), /July 2027, 11 school days counted/);
+  assert.equal(await on('.paper tr').count(), 21);
+  assert.equal(await on('.paper + .error').count(), 0);
+  await on('#save-xlsx').click();
+  await on('#save-xlsx', { hasText: 'Saved' }).waitFor();
+  const file = Buffer.from(await frame.evaluate(() => window.savedFile), 'base64');
+  assert.equal(file.subarray(0, 2).toString(), 'PK');
+  fs.writeFileSync(path.join(shots, 'saved.xlsx'), file);
   assert.equal(await on('#forms-table tbody tr').count(), 10);
   await shot('forms');
 

@@ -43,6 +43,16 @@ public static partial class Interop
         Write(ClassSheets.CheckScore(text, highest), Wire.Default.ScoreCheck);
 
     [JSExport]
+    internal static string Month(string state, string month) => Write(AttendanceMonths.View(State(state), month), Wire.Default.MonthView);
+
+    [JSExport]
+    internal static string Sheet(string state, string month) => Write(AttendanceMonths.Sheet(State(state), month), Wire.Default.SheetView);
+
+    /// <summary>The same sheet as an .xlsx file, in base64.</summary>
+    [JSExport]
+    internal static string Workbook(string state, string month) => AttendanceMonths.Workbook(State(state), month);
+
+    [JSExport]
     internal static string TermGrade() => Write(Pending.TermGrade(), Wire.Default.NotDecided);
 
     [JSExport]

@@ -81,6 +81,7 @@ thead th{font-size:14px;color:var(--soft);vertical-align:bottom;border-bottom:2p
 th[scope=row]{font-weight:400}
 .mid th,.mid td{vertical-align:middle}
 .num{text-align:end;white-space:nowrap}
+.num small{white-space:normal}
 thead .num{white-space:normal}
 small{display:block;color:var(--soft);font-size:14px}
 .red,td .red,small.red{color:var(--red)}
@@ -129,6 +130,11 @@ tfoot tr:first-child>*{border-top:2px solid var(--rule)}
 .sheet .slot span{font-size:14px;padding:2px 6px}
 .sheet .top-score th,.sheet .top-score td{background:var(--wash);font-weight:700}
 @media(max-width:600px){.sheet .name{width:36vw;min-width:36vw;max-width:36vw;overflow-wrap:break-word;font-size:15px}.sheet .name small{font-size:13px}}
+
+.paper{background:#fff;border:1.5px solid var(--soft);padding:18px;color-scheme:light}
+.paper table{table-layout:fixed;border-collapse:collapse;margin-inline:auto;color:#111;font-family:Arial,"Liberation Sans",sans-serif}
+.paper td{border:0;padding:2px 3px;height:22px;line-height:1.25;vertical-align:middle;overflow:hidden}
+.paper td.line{border:1px solid #555}
 
 .card{background:var(--card);border:1.5px solid var(--folder-edge);border-radius:4px;padding:clamp(16px,3vw,32px);display:grid;gap:28px;box-shadow:6px 6px 0 color-mix(in srgb,var(--folder-edge) 35%,transparent)}
 @media(min-width:760px){.card{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:0}.card>*+*{border-inline-start:2px dashed var(--folder-edge);padding-inline-start:clamp(16px,3vw,32px)}.card>*:first-child{padding-inline-end:clamp(16px,3vw,32px)}}

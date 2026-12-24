@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using PhSchool.Rules;
 using PhSchool.Rules.Enrolments;
+using PhSchool.Rules.Forms;
 using PhSchool.Rules.Ledger;
 using PhSchool.Rules.Model;
 
@@ -95,6 +96,7 @@ public sealed record ClassRow(
     string Name,
     string? Lrn,
     Sex Sex,
+    DateOnly FirstDay,
     string FamilyOwes,
     string SubsidyOwes,
     string? Overdue,
@@ -152,6 +154,39 @@ public sealed record AccountView(
 
 public sealed record SubsidyRow(string Name, string Credited, string Received, string Owes, bool IsUnpaid);
 
+/// <summary><c>DaysNotFinished</c> are class days with someone still unmarked. They are left out of every count.</summary>
+public sealed record MonthView(
+    string Title,
+    int SchoolDays,
+    int DaysNotFinished,
+    string? AverageAttendance,
+    int RegisteredAtEnd,
+    IReadOnlyList<MonthRow> Rows,
+    IReadOnlyList<string> Problems);
+
+public sealed record MonthRow(string LearnerId, int Absent, int Late, decimal Present, int DaysRegistered);
+
+/// <summary>A drawn sheet as rows of cells, ready for an HTML table. Widths are in characters.</summary>
+public sealed record SheetView(
+    string Title,
+    string Source,
+    bool ComparedWithOfficialBlank,
+    IReadOnlyList<double> Widths,
+    IReadOnlyList<SheetRow> Rows,
+    IReadOnlyList<string> Problems);
+
+public sealed record SheetRow(double? Height, IReadOnlyList<SheetCell> Cells);
+
+public sealed record SheetCell(
+    string Text,
+    int ColSpan,
+    int RowSpan,
+    bool Bold,
+    HorizontalAlignment Align,
+    bool Border,
+    string? Fill,
+    double? FontSize);
+
 public sealed record ScoreCheck(bool Ok, decimal? Value, string? Message);
 
 public sealed record NotDecided(string Label, string Reason);
@@ -207,4 +242,6 @@ public sealed class SchoolYearConverter : JsonConverter<SchoolYear>
 [JsonSerializable(typeof(NotDecided))]
 [JsonSerializable(typeof(VoucherReport))]
 [JsonSerializable(typeof(FormSlot[]))]
+[JsonSerializable(typeof(MonthView))]
+[JsonSerializable(typeof(SheetView))]
 internal sealed partial class Wire : JsonSerializerContext;

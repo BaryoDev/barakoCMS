@@ -12,11 +12,7 @@ internal static class ClassSheets
     {
         List<(ClassRow Row, AccountBalance Balance)> rows =
         [
-            .. state.Enrolments.Where(e => e.Status == EnrolmentStatus.Enrolled && e.SectionId == state.Section.Id)
-                .Select(e => (Learner: state.Learners.First(l => l.Id == e.LearnerId), Enrolment: e))
-                .OrderBy(x => x.Learner.Sex)
-                .ThenBy(x => Say.FullName(x.Learner), StringComparer.OrdinalIgnoreCase)
-                .Select(x => Row(state, x.Learner, x.Enrolment)),
+            .. ClassList(state).Select(x => Row(state, x.Learner, x.Enrolment)),
         ];
         AccountBalance total = rows.Aggregate(default(AccountBalance), (sum, r) => sum + r.Balance);
         ClassDay? today = state.Days.FirstOrDefault(d => d.Date == state.Today);
@@ -31,6 +27,16 @@ internal static class ClassSheets
                     .Select(e => new Applicant(e.LearnerId, Say.FullName(state.Learners.First(l => l.Id == e.LearnerId)))),
             ]);
     }
+
+    public static IEnumerable<(Learner Learner, Enrolment Enrolment)> ClassList(DemoState state) =>
+        state.Enrolments.Where(e => e.Status == EnrolmentStatus.Enrolled && e.SectionId == state.Section.Id)
+            .Select(e => (Learner: state.Learners.First(l => l.Id == e.LearnerId), Enrolment: e))
+            .OrderBy(x => x.Learner.Sex)
+            .ThenBy(x => Say.FullName(x.Learner), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Someone who enrolled before classes opened is on the register from the first day of class.</summary>
+    public static DateOnly FirstDay(DemoState state, Enrolment enrolment) =>
+        enrolment.EnrolledOn!.Value > state.Days[0].Date ? enrolment.EnrolledOn.Value : state.Days[0].Date;
 
     /// <summary>Moves the practice date and opens an attendance day for each weekday passed.</summary>
     public static Change MoveToday(DemoState state, string date)
@@ -81,6 +87,7 @@ internal static class ClassSheets
             Say.FullName(learner),
             learner.Lrn,
             learner.Sex,
+            FirstDay(state, enrolment),
             account.Closing.Family.ToString(),
             account.Closing.Subsidy.ToString(),
             account.Overdue > Centavos.Zero ? account.Overdue.ToString() : null,

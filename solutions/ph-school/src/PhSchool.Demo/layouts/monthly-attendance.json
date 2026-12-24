@@ -1,0 +1,81 @@
+{
+  "id": "trial-monthly-attendance",
+  "title": "Monthly attendance sheet",
+  "source": { "instrument": "Layout made up for this trial page", "paragraph": null, "effectiveFrom": null, "status": "Assumption" },
+  "styles": {
+    "title": { "bold": true, "fontSize": 14, "horizontal": "Centre" },
+    "sub": { "horizontal": "Centre" },
+    "grid": { "border": "Thin" },
+    "head": { "bold": true, "horizontal": "Centre", "vertical": "Centre", "wrap": true, "fill": "#E3EBFA" },
+    "centre": { "horizontal": "Centre" },
+    "total": { "bold": true, "fill": "#F6EFD6" }
+  },
+  "sheets": [
+    {
+      "name": "Attendance",
+      "page": { "paper": "Folio", "orientation": "Landscape", "margins": { "left": 0.3, "right": 0.3 } },
+      "columns": [ { "columns": "A", "width": 4 }, { "columns": "B", "width": 27 }, { "columns": "C:Y", "width": 3.6 }, { "columns": "Z:AB", "width": 8 } ],
+      "rows": [ { "row": 1, "height": 24 }, { "row": 6, "height": 18 } ],
+      "merges": [ "A1:AB1", "A2:AB2", "A3:AB3", "A5:A6", "B5:B6", "Z5:Z6", "AA5:AA6", "AB5:AB6", "A32:B32", "A58:B58", "A59:B59", "A60:AB60" ],
+      "styledRanges": [
+        { "range": "A5:AB6", "style": "grid head" },
+        { "range": "A32:AB32", "style": "grid total" },
+        { "range": "A58:AB59", "style": "grid total" }
+      ],
+      "cells": [
+        { "at": "A1", "text": "Monthly attendance sheet", "style": "title" },
+        { "at": "A2", "template": "{school}, {section}, school year {schoolYear}", "style": "sub" },
+        { "at": "A3", "template": "{month}, {schoolDays} school days counted", "style": "sub" },
+        { "at": "A5", "text": "No." },
+        { "at": "B5", "text": "Name" },
+        { "at": "C5", "bind": "weekdays.*", "across": 23 },
+        { "at": "C6", "bind": "dates.*", "across": 23 },
+        { "at": "Z5", "text": "Absent" },
+        { "at": "AA5", "text": "Late" },
+        { "at": "AB5", "text": "Present" },
+        { "at": "A32", "text": "Male, present each day" },
+        { "at": "C32", "bind": "male.*", "across": 23, "style": "centre" },
+        { "at": "Z32", "total": { "blocks": [ "boys" ], "field": "absent", "scope": "All" }, "style": "centre" },
+        { "at": "AA32", "total": { "blocks": [ "boys" ], "field": "late", "scope": "All" }, "style": "centre" },
+        { "at": "AB32", "total": { "blocks": [ "boys" ], "field": "present", "scope": "All" }, "style": "centre" },
+        { "at": "A58", "text": "Female, present each day" },
+        { "at": "C58", "bind": "female.*", "across": 23, "style": "centre" },
+        { "at": "Z58", "total": { "blocks": [ "girls" ], "field": "absent", "scope": "All" }, "style": "centre" },
+        { "at": "AA58", "total": { "blocks": [ "girls" ], "field": "late", "scope": "All" }, "style": "centre" },
+        { "at": "AB58", "total": { "blocks": [ "girls" ], "field": "present", "scope": "All" }, "style": "centre" },
+        { "at": "A59", "text": "Everyone, present each day" },
+        { "at": "C59", "bind": "everyone.*", "across": 23, "style": "centre" },
+        { "at": "Z59", "total": { "blocks": [ "boys", "girls" ], "field": "absent", "scope": "All" }, "style": "centre" },
+        { "at": "AA59", "total": { "blocks": [ "boys", "girls" ], "field": "late", "scope": "All" }, "style": "centre" },
+        { "at": "AB59", "total": { "blocks": [ "boys", "girls" ], "field": "present", "scope": "All" }, "style": "centre" },
+        { "at": "A60", "text": "x is absent, L is late. This is a trial layout. It is not a DepEd form." }
+      ],
+      "blocks": [
+        {
+          "name": "boys", "list": "boys", "firstRow": 7, "itemsPerPage": 25, "keepEmptyRows": false,
+          "styledRanges": [ { "range": "A7:AB7", "style": "grid" } ],
+          "cells": [
+            { "at": "A7", "bind": "#index", "style": "centre" },
+            { "at": "B7", "bind": "name" },
+            { "at": "C7", "bind": "marks.*", "across": 23, "style": "centre" },
+            { "at": "Z7", "bind": "absent", "style": "centre" },
+            { "at": "AA7", "bind": "late", "style": "centre" },
+            { "at": "AB7", "bind": "present", "style": "centre" }
+          ]
+        },
+        {
+          "name": "girls", "list": "girls", "firstRow": 33, "itemsPerPage": 25, "keepEmptyRows": false,
+          "styledRanges": [ { "range": "A33:AB33", "style": "grid" } ],
+          "cells": [
+            { "at": "A33", "bind": "#index", "style": "centre" },
+            { "at": "B33", "bind": "name" },
+            { "at": "C33", "bind": "marks.*", "across": 23, "style": "centre" },
+            { "at": "Z33", "bind": "absent", "style": "centre" },
+            { "at": "AA33", "bind": "late", "style": "centre" },
+            { "at": "AB33", "bind": "present", "style": "centre" }
+          ]
+        }
+      ]
+    }
+  ]
+}
