@@ -47,6 +47,7 @@ public class IdlePassQueryCountTests
         var (few, many) = await CountAsync(jobs => DatabaseCommandCounter.RecordAsync(
             async () => (await jobs.Outbox().SweepAllTenantsAsync(DateTimeOffset.UtcNow, Ct)).Should().Be(0)));
 
+        few.Should().Be(1, "with nothing due anywhere the tenants are not listed");
         many.Should().Be(few);
     }
 
@@ -56,6 +57,7 @@ public class IdlePassQueryCountTests
         var (few, many) = await CountAsync(jobs => DatabaseCommandCounter.RecordAsync(
             async () => (await jobs.BuildHooks().SweepAllTenantsAsync(Ct)).Should().Be(0)));
 
+        few.Should().Be(1, "with nothing due anywhere the tenants are not listed");
         many.Should().Be(few);
     }
 

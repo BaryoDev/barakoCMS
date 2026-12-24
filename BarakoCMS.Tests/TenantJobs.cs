@@ -17,13 +17,13 @@ namespace BarakoCMS.Tests;
 /// The background jobs that visit tenants, built over one host and driven a pass at a time, with the
 /// rows a test puts in a tenant for them.
 /// </summary>
-internal sealed class TenantJobs(WebApplication host)
+internal sealed class TenantJobs(WebApplication host, IConfiguration? configuration = null)
 {
     private static CancellationToken Ct => Xunit.TestContext.Current.CancellationToken;
 
     public IDocumentStore Store => host.Services.GetRequiredService<IDocumentStore>();
 
-    public IConfiguration Configuration => host.Services.GetRequiredService<IConfiguration>();
+    public IConfiguration Configuration => configuration ?? host.Services.GetRequiredService<IConfiguration>();
 
     public Prometheus.CollectorRegistry Registry { get; } = Prometheus.Metrics.NewCustomRegistry();
 
