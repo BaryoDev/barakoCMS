@@ -38,6 +38,41 @@ A school is one tenant (D25). Nothing reads across tenants.
    blank arrives, the same bindings fill the official workbook, and a cell by cell comparison says what
    differs.
 
+7. **Saving stays quick as records grow.** Core keeps every entry of every school in one table and checks "one
+   entry for each value" by reading all entries of the type. That is fine for sections and not for attendance. For
+   types that grow with the learners, `UniqueEntries` checks the rule at every save, with the same answer, and
+   `EntryIndexes` makes the database indexes it and the module's reads use. `SpeedTests` measures it with half a million marks.
+
+## Speed
+
+Measured by `SpeedTests` on one shared computer with 4 processors: five schools in one database, each with 100,000 marks, 80,000
+scores and 30,000 charges.
+
+| | Before | After |
+| --- | --- | --- |
+| Save 1 mark | 3.09 s | 0.06 s |
+| Save 40 marks in one request | 82.82 s | 0.97 s |
+| Save 40 scores in one request | 82.23 s | 1.83 s |
+| Take a payment | 0.87 s | 0.08 s |
+| Post a charge | 1.14 s | 0.04 s |
+| Apply for enrolment | 0.45 s | 0.05 s |
+| Enrol | 0.25 s | 0.07 s |
+| Grades of a class | 1.57 s | 0.13 s |
+| Attendance of a section for a month | 1.60 s | 0.15 s |
+| Statement of a learner | 0.25 s | 0.02 s |
+| Find a learner by name, by LRN | 0.20 s, 0.15 s | 0.10 s, 0.02 s |
+| Voucher check of a year | 1.61 s | 0.80 s |
+| Attendance screen, one day | 1.88 s | 0.92 s |
+| Scores screen, one page | 1.27 s | 0.64 s |
+
+The last two ask core's own list with a filter, `GET /api/contents?filter[Section][eq]=`. It still reads every entry of the type in
+the school, and only core can change that: the filter looks a field up with `jsonb_each` and `lower`, which no index can
+serve. An extra condition that names the field, `d.data -> 'Data' ->> 'Section' = ...`, would let it use the index that is there.
+
+```bash
+dotnet run --project tests/PhSchool.Module.Tests -- -explicit only -class PhSchool.Module.Tests.SpeedTests
+```
+
 ## Not claimed
 
 DepEd has not approved this. Tuition records are not official receipts. There is no public LIS
