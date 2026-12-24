@@ -165,6 +165,10 @@ internal sealed class TestSchool
     public void EditLines(string learnerId, Func<VoucherBillingLine, VoucherBillingLine> change) =>
         Edit(Lines, l => l.LearnerId == learnerId && l.Status != BillingLineStatus.Cancelled, change);
 
+    /// <summary>How a void reaches the check: the credit stays and a second record takes it back.</summary>
+    public void ReverseCredit(string learnerId) =>
+        Credits.AddRange([.. Credits.Where(c => c.LearnerId == learnerId).Select(c => c with { Id = c.Id + "-void", Amount = -c.Amount })]);
+
     public void EditProgramme(string id, Func<VoucherProgramme, VoucherProgramme> change) => Edit(Programmes, p => p.Id == id, change);
 
     public static Centavos AmountFor(string programme, GradeLevel grade) => programme switch
