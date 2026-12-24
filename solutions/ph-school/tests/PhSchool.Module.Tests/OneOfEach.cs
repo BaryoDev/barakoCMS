@@ -59,6 +59,21 @@ internal static class OneOfEach
         return made;
     }
 
+    /// <summary>Somebody with a score in one section who went to another that teaches the same subject.</summary>
+    private static async Task AddMoveAsync(TestSchool school, Func<HttpClient, string, object, Task<Guid>> add)
+    {
+        var section = await school.AddSectionAsync("Sample Molave", school.Teacher);
+        var taught = await school.AddAsync(school.Registrar, "class", new
+        {
+            Subject = (await school.StoredAsync(school.Class))!.Data["Subject"], Section = section, Teacher = UserIdOf(school.Teacher), WeightGroup = "academic",
+        });
+        var mover = await school.EnrolAsync(await school.AddLearnerAsync("Lipat"));
+        var item = await school.AddItemAsync();
+        await school.AddAsync(school.Teacher, "score", new { Item = item, school.Class, Enrolment = mover, Points = 3 });
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, mover, ("Section", section)), System.Net.HttpStatusCode.OK);
+        await add(school.Principal, "moved-term-decision", new { Class = taught, school.Term, Enrolment = mover, Choice = "this-section", Reason = "Sample reason" });
+    }
+
     private static async Task AddGradingAsync(TestSchool school, Guid enrolment, Func<HttpClient, string, object, Task<Guid>> add)
     {
         var policy = await add(school.Principal, "grading-policy", new { SchoolYear = school.Year, Adoption = "modified", ApprovalNumber = "SAMPLE-RO-1", ApprovedOn = "2027-05-03" });
@@ -76,6 +91,7 @@ internal static class OneOfEach
         var small = await school.EnrolAsync(await school.AddLearnerAsync("Munti"), gradeOne, 1);
         await add(school.Teacher, "learning-rating", new { Class = reading, school.Term, Enrolment = small, Code = "B", Narrative = "Sample narrative" });
         await add(school.Teacher, "year-end-rating", new { Class = reading, Enrolment = small, Code = "A" });
+        await AddMoveAsync(school, add);
         await add(school.Teacher, "term-lock", new { school.Class, school.Term });
         await add(school.Principal, "term-reopening", new { school.Class, school.Term, Reason = "Sample correction" });
     }

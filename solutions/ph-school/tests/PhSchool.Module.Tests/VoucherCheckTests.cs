@@ -31,6 +31,10 @@ public class VoucherCheckTests(SchoolHost host)
         said.Where(p => p.Contains("has not been supplied")).Should().BeEmpty();
         said.Where(p => p.Contains("has no summary by grade")).Should().BeEmpty();
         Findings(report).Should().Contain(f => Code(f) == "VCH-INFO-AWAITING-PAYMENT" && f.GetProperty("evidence").GetString()!.Contains("14 day(s) ago"));
+
+        var earlier = Findings(await ReadAsync(voucher.School.Auditor, "/api/schools/vouchers/check?schoolYear=2027&asOf=2027-07-01"));
+        earlier.Should().Contain(f => Code(f) == "VCH-INFO-AWAITING-PAYMENT" && f.GetProperty("evidence").GetString()!.Contains("which is after the day of this check, "));
+        earlier.Should().NotContain(f => f.GetProperty("evidence").GetString()!.Contains("day(s) ago"));
     }
 
     [Fact]

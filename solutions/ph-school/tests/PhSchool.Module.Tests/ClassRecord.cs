@@ -47,12 +47,12 @@ internal sealed class ClassRecord
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public static async Task<ClassRecord> StartAsync(
-        TestSchool school, HttpClient? teacher = null, string code = "SAMPLE-A", Guid? section = null, Guid? term = null, Guid? taught = null)
+        TestSchool school, HttpClient? teacher = null, string code = "SAMPLE-A", Guid? section = null, Guid? term = null, Guid? taught = null, bool withItems = true)
     {
         var by = teacher ?? school.Teacher;
         var id = taught ?? await school.AddClassAsync(section ?? school.Section, by, code, null, ("WeightGroup", "academic"));
         var items = new List<Guid>();
-        foreach (var (component, highest) in Assessments)
+        foreach (var (component, highest) in withItems ? Assessments : [])
         {
             items.Add(await school.AddAsync(by, SchoolTypes.ClassRecordItem, new
             {

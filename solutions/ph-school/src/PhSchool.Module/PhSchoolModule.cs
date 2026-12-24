@@ -60,6 +60,7 @@ public sealed class PhSchoolModule : IBarakoModule
         services.AddScoped<IContentLifecycleHook, OutsideGradeHook>();
         services.AddScoped<IContentLifecycleHook, TermLockHook>();
         services.AddScoped<IContentLifecycleHook, TermReopeningHook>();
+        services.AddScoped<IContentLifecycleHook, MovedTermDecisionHook>();
 
         services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.SubsidyGrant, "Enrolment", "Program"));
         services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.BillingStatement, "SchoolYear", "Program"));

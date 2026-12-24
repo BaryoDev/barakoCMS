@@ -124,12 +124,13 @@ public class SchoolSetupTests(SchoolHost host)
         var report = JsonDocument.Parse(await ShouldBeAsync(await school.Admin.PostAsync("/api/schools/setup", null, Ct), HttpStatusCode.OK)).RootElement;
 
         Texts(report, "created").Should().Equal("health-record", "billing-summary-line", "transfer-record", "tuition-increase", "tuition-increase-use",
-            "grading-policy", "approved-weights", "score-excuse", "learning-rating", "year-end-rating", "outside-grade", "term-lock", "term-reopening");
+            "grading-policy", "approved-weights", "score-excuse", "learning-rating", "year-end-rating", "outside-grade", "term-lock", "term-reopening",
+            "moved-term-decision");
         Texts(report, "fieldsAdded").Should().Equal(
             "school-profile.SchoolHead", "school-year.EnrolmentOpensOn", "school-year.WithdrawnSubsidyDueDays", "school-year.WithdrawnSubsidyDueOn",
             "school-year.PostFrom", "school-year.PostUntil",
             "school-term.ClassDays", "class.WeightGroup", "class.Units", "class.PartOf", "class.TermsTaught",
-            "attendance-day.Cleared", "attendance-day.ClearReason", "attendance-day.ClearedBy", "attendance-day.ClearedAt",
+            "enrolment.MovedOn", "enrolment.SectionsBefore", "attendance-day.Cleared", "attendance-day.ClearReason", "attendance-day.ClearedBy", "attendance-day.ClearedAt",
             "ledger-entry.AcceptUsedReceipt", "ledger-entry.RequestMark",
             "score.Cleared", "score.ClearReason", "score.ClearedBy", "score.ClearedAt");
         Texts(report, "leftAsIs").Should().BeEmpty();

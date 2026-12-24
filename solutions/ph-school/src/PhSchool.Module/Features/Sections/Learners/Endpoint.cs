@@ -50,5 +50,5 @@ internal sealed class Endpoint(SchoolCaller caller, SectionRoster roster) : Endp
 
     private static SectionLearner ToRow(SectionMember m) => new(
         Guid.Parse(m.Enrolment.Id), Guid.Parse(m.Learner.Id), m.Learner.LastName, m.Learner.FirstName, m.Learner.MiddleName, m.Learner.NameExtension,
-        m.Learner.Sex.ToString(), m.Enrolment.Status.ToString(), PersonNames.Display(m.Learner), m.Enrolment.EnrolledOn, m.Enrolment.LeftOn);
+        m.Learner.Sex.ToString(), m.Standing, PersonNames.Display(m.Learner), m.Enrolment.EnrolledOn, m.GoneOn);
 }

@@ -26,19 +26,26 @@ internal abstract class RatingHook(IDocumentSession session) : GradeHook(session
 
 internal sealed class LearningRatingHook(IDocumentSession session) : RatingHook(session)
 {
+    private readonly MovedLearners _moved = new(session);
+
     public override string ContentType => SchoolTypes.LearningRating;
 
     protected override async Task<IReadOnlyList<string>> CheckAsync(IContentHookContext context, EntryReader entry, CancellationToken ct)
     {
         var taught = await HoldClassAsync(context, entry, ct);
-        return !Teaches(taught, context)
-            ? [NotYourClass]
-            :
-            [
-                .. await SavedMeanwhileAsync(context, ct), .. Moved(context, entry, "Class", "Term", "Enrolment"), .. await TermProblemsAsync(context, taught, entry, ct),
-                .. await SeatProblemsAsync(context, taught, entry, ct),
-                .. await CodeProblemsAsync(context, taught, code => new DescriptiveRecord("The learning area", [code]), entry, ct),
-            ];
+        if (!Teaches(taught, context))
+        {
+            return [NotYourClass];
+        }
+
+        var brought = await _moved.BroughtProblemAsync(
+            taught, await FollowAsync(context, entry, "Enrolment", SchoolTypes.Enrolment, ct), entry.RequiredReference("Term"), ct);
+        return
+        [
+            .. await SavedMeanwhileAsync(context, ct), .. Moved(context, entry, "Class", "Term", "Enrolment"), .. await TermProblemsAsync(context, taught, entry, ct),
+            .. await SeatProblemsAsync(context, taught, entry, ct), .. brought is null ? [] : new[] { brought },
+            .. await CodeProblemsAsync(context, taught, code => new DescriptiveRecord("The learning area", [code]), entry, ct),
+        ];
     }
 }
 

@@ -1,6 +1,7 @@
 using barakoCMS.Models;
 using PhSchool.Module.Features.Ledger;
 using PhSchool.Module.Hooks;
+using PhSchool.Module.Mapping;
 using PhSchool.Module.Roles;
 using PhSchool.Module.Vouchers;
 using PhSchool.Rules.Model;
@@ -152,6 +153,7 @@ public static class SchoolTypeDefinitions
             Whole("GradeLevel", 0, 12).Required(), Reference("Section", SchoolTypes.Section),
             Choice("Origin", Choices.Origins.Keys).Required(),
             Date("AssessedOn"), Date("EnrolledOn"), Date("CompletedOn"), Date("LeftOn"),
+            Date(SectionMoves.Day), Text(SectionMoves.Before, 2000),
             Text("LeaveReason", 500).OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal));
         type.Lifecycle = new LifecycleDefinition
         {

@@ -212,6 +212,39 @@ internal sealed class SchoolEntries(IQuerySession session)
         ];
     }
 
+    /// <summary>Entries by their id. One that is gone is left out.</summary>
+    public async Task<IReadOnlyDictionary<Guid, Content>> LoadAsync(IEnumerable<Guid> ids, CancellationToken ct) =>
+        (await session.LoadManyAsync<Content>(ct, ids.Distinct().ToArray())).ToDictionary(c => c.Id);
+
+    /// <summary>The enrolments that were in a section and are in another one now, as far as the move was recorded.</summary>
+    public async Task<IReadOnlyList<Content>> MovedFromAsync(Guid section, CancellationToken ct)
+    {
+        var found = await session.Query<Content>()
+            .Where(c => c.ContentType == SchoolTypes.Enrolment && c.MatchesSql(
+                "d.data -> 'Data' ->> 'SectionsBefore' LIKE ? AND coalesce(d.data -> 'Data' ->> 'Section', '') <> ?", SectionMoves.Mention(section), section.ToString()))
+            .OrderBy(c => c.Id)
+            .Take(MostInASection + 1)
+            .ToListAsync(ct);
+        return found.Count <= MostInASection ? found : throw new UnreadableRecordException($"More than {MostInASection} learners left one section.");
+    }
+
+    /// <summary>Which class has records behind a grade about which enrolment, without what was cancelled or cleared.</summary>
+    /// <param name="field">Class or Enrolment, whichever the ids are.</param>
+    /// <param name="ids">The classes or enrolments asked about.</param>
+    /// <param name="ct">Stops the read.</param>
+    public async Task<IReadOnlyList<(Guid Class, Guid Enrolment)>> RecordsOfClassesAsync(string field, Guid[] ids, CancellationToken ct)
+    {
+        // Written out, so nothing adds the tenant for us.
+        var sql = $"""
+            select distinct jsonb_build_object('Class', d.data -> 'Data' ->> 'Class', 'Enrolment', d.data -> 'Data' ->> 'Enrolment')
+            from {session.DocumentStore.Options.DatabaseSchemaName}.mt_doc_contents d
+            where d.tenant_id = ? and d.data ->> 'ContentType' = ANY(?) and d.data -> 'Data' ->> ? = ANY(?)
+              and {NotCleared} and coalesce(d.data -> 'Data' ->> 'Cancelled', 'false') <> 'true'
+            """;
+        var rows = await session.QueryAsync<RecordRow>(sql, ct, session.TenantId, SchoolTypes.RecordsOfLearners, field, ids.Select(i => i.ToString()).ToArray());
+        return [.. rows.Select(r => (Guid.Parse(r.Class), Guid.Parse(r.Enrolment))).Order()];
+    }
+
     /// <summary>What a class has of a type about one learner.</summary>
     public async Task<IReadOnlyList<Content>> OfClassAndLearnerAsync(string type, Guid taught, Guid enrolment, CancellationToken ct)
     {
@@ -242,6 +275,15 @@ internal sealed class SchoolEntries(IQuerySession session)
         return found.Count <= atMost
             ? found
             : throw new UnreadableRecordException($"More than {atMost} {type} entries were found, so the answer would be incomplete.");
+    }
+
+    private sealed class RecordRow
+    {
+        [JsonPropertyName("Class")]
+        public string Class { get; set; } = string.Empty;
+
+        [JsonPropertyName("Enrolment")]
+        public string Enrolment { get; set; } = string.Empty;
     }
 
     private sealed class MonthRow

@@ -48,7 +48,7 @@ internal sealed class Endpoint(SchoolCaller caller, SectionRoster roster) : Endp
     [
         .. (await roster.OfAsync(new EntryReader(entry, SchoolTypes.Class).RequiredReference("Section"), ct)).Select(r => new ClassLearner(
             Guid.Parse(r.Enrolment.Id), Guid.Parse(r.Learner.Id), r.Learner.LastName, r.Learner.FirstName,
-            r.Learner.MiddleName, r.Learner.NameExtension, r.Learner.Sex.ToString(), r.Enrolment.Status.ToString(),
-            PersonNames.Display(r.Learner))),
+            r.Learner.MiddleName, r.Learner.NameExtension, r.Learner.Sex.ToString(), r.Standing,
+            PersonNames.Display(r.Learner), r.GoneOn)),
     ];
 }
