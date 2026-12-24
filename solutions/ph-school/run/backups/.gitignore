@@ -1,0 +1,3 @@
+# Backups hold children's records and passwords, so none is ever committed.
+*
+!.gitignore

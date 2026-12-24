@@ -51,6 +51,46 @@ services:
       - ./check.sh:/check.sh:ro
       - app-passwords:/app:ro
 
+  # Copies the records and the passwords into one file in the backups folder. The school can go on running:
+  #   docker compose run --rm backup
+  backup:
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    profiles: [tools]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: &owner
+      PGHOST: postgres
+      PGDATABASE: school
+      PGUSER: postgres
+      # Philippine time, for the name of the file.
+      TZ: PHT-8
+    entrypoint: ["/bin/sh", "/backup.sh"]
+    volumes:
+      - ./backup.sh:/backup.sh:ro
+      - ./counts.sql:/counts.sql:ro
+      - ./backups:/backups
+      - db-passwords:/db:ro
+      - app-passwords:/app:ro
+
+  # Puts such a file back, also on a new computer. It refuses where a school is, unless --replace is said:
+  #   docker compose run --rm restore school-2027-06-14-170000.tar
+  restore:
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    profiles: [tools]
+    depends_on:
+      database-role:
+        condition: service_completed_successfully
+    environment: *owner
+    entrypoint: ["/bin/sh", "/restore.sh"]
+    volumes:
+      - ./restore.sh:/restore.sh:ro
+      - ./counts.sql:/counts.sql:ro
+      - ../../../scripts/db-app-role.sql:/db-app-role.sql:ro
+      - ./backups:/backups:ro
+      - db-passwords:/db:ro
+      - app-passwords:/app
+
   postgres:
     image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     restart: unless-stopped

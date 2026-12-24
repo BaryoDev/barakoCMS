@@ -1,0 +1,27 @@
+# What the root .dockerignore says, and the backups. Docker reads this file in place of that one.
+.git
+.github
+.vscode
+bin
+obj
+docs
+examples
+k8s
+.idea
+**/bin
+**/obj
+**/node_modules
+**/TestResults
+test-results
+*.log
+global.json
+
+# Secrets - never enter the build context (images are public on ghcr)
+.env
+.env.*
+!.env.example
+**/appsettings.*.local.json
+**/*.user
+
+# Children's records and passwords.
+solutions/ph-school/run/backups
