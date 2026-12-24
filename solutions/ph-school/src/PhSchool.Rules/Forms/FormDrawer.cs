@@ -4,7 +4,7 @@ namespace PhSchool.Rules.Forms;
 
 /// <summary>A form drawn from a layout and data.</summary>
 /// <param name="BoundCells">Every cell whose value came from the data, blank ones included.</param>
-/// <param name="Problems">What the data did not have or did not fit. The cells concerned are left blank.</param>
+/// <param name="Problems">What the data did not have or did not fit. The cells concerned are left blank or cut short.</param>
 public sealed record DrawnForm(
     FormLayout Layout,
     WorkbookModel Workbook,
@@ -30,6 +30,9 @@ public enum DrawProblemKind
 
     /// <summary>A list is longer than the columns a cell is repeated across, so some items are not shown.</summary>
     TooManyItems,
+
+    /// <summary>Text is longer than a cell holds, so its end is not shown.</summary>
+    TooLong,
 }
 
 /// <summary>It names places and paths, never a value, so it is safe to log.</summary>

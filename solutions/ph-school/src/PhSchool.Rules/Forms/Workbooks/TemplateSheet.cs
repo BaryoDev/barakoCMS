@@ -14,6 +14,8 @@ internal sealed class TemplateSheet
     private readonly Dictionary<int, SortedDictionary<int, XElement>> _cells = [];
     private readonly List<CellRange> _merges;
 
+    private bool _rowsHaveNumbers;
+
     /// <summary>Ranges one formula fills together. Only the first cell shows that it holds a formula.</summary>
     private readonly List<CellRange> _formulaRanges = [];
 
@@ -95,7 +97,7 @@ internal sealed class TemplateSheet
             return false;
         }
 
-        Write(cell ?? Insert(at), content, where);
+        Write(cell ?? Insert(at), SpreadsheetText.Storable(content), where);
         return hasFormula;
     }
 
@@ -144,7 +146,7 @@ internal sealed class TemplateSheet
         cell.SetAttributeValue("vm", null);
         if (content is NumberContent number)
         {
-            cell.AddFirst(new XElement(_ns + "v", SpreadsheetText.Number(number.Value, where)));
+            cell.AddFirst(new XElement(_ns + "v", SpreadsheetText.Number(number.Value)));
         }
         else if (content is TextContent text)
         {
@@ -196,9 +198,14 @@ internal sealed class TemplateSheet
             return row;
         }
 
-        foreach ((int known, XElement line) in _rows)
+        if (!_rowsHaveNumbers)
         {
-            line.SetAttributeValue("r", known.ToString(CultureInfo.InvariantCulture));
+            foreach ((int known, XElement line) in _rows)
+            {
+                line.SetAttributeValue("r", known.ToString(CultureInfo.InvariantCulture));
+            }
+
+            _rowsHaveNumbers = true;
         }
 
         row = new XElement(_ns + "row", new XAttribute("r", number.ToString(CultureInfo.InvariantCulture)));

@@ -123,6 +123,61 @@ public class HostileWorkbookTests
     }
 
     [Fact]
+    public void A_sheet_that_sets_more_columns_than_there_are_is_refused()
+    {
+        string sheet = Sheet(xml => xml.Replace(
+            "<cols>", "<cols>" + string.Concat(Enumerable.Range(1, 40_000).Select(i => $"<col min=\"9\" max=\"9\" width=\"{i * 7919 % 100_003}\"/>")), StringComparison.Ordinal));
+
+        byte[] file = FakeOfficialBlank.Build(parts => parts["xl/worksheets/sheet1.xml"] = FakeOfficialBlank.Text(sheet));
+
+        Action read = () => WorkbookContents.Read(file);
+
+        read.Should().Throw<WorkbookException>().Which.Message.Should().Contain("one column twice");
+    }
+
+    [Fact]
+    public void A_small_file_of_very_many_empty_cells_is_refused()
+    {
+        string sheet = Sheet(xml => xml.Replace(
+            "<row r=\"6\">",
+            string.Concat(Enumerable.Range(1, 150).Select(row =>
+                "<row>" + string.Concat(Enumerable.Range(1, 5_000).Select(i => $"<c s=\"{row * i * 7919L % 1_000}\"/>")) + "</row>")) + "<row r=\"600\">",
+            StringComparison.Ordinal));
+
+        ShouldBeRefused(FakeOfficialBlank.Build(parts => parts["xl/worksheets/sheet1.xml"] = FakeOfficialBlank.Text(sheet)), "more cells");
+    }
+
+    [Fact]
+    public void One_element_of_very_many_attributes_is_refused_before_it_is_read()
+    {
+        string sheet = Sheet(xml => xml.Replace(
+            "<worksheet ", "<worksheet " + string.Concat(Enumerable.Range(1, 200_000).Select(i => $"a{i:x}=\"\" ")), StringComparison.Ordinal));
+
+        ShouldBeRefused(FakeOfficialBlank.Build(parts => parts["xl/worksheets/sheet1.xml"] = FakeOfficialBlank.Text(sheet)), "far too long");
+    }
+
+    [Fact]
+    public void Two_sheets_kept_in_one_part_are_refused()
+    {
+        ShouldBeRefused(
+            FakeOfficialBlank.Build(parts => parts["xl/_rels/workbook.xml.rels"] = FakeOfficialBlank.Text(
+                System.Text.Encoding.UTF8.GetString(parts["xl/_rels/workbook.xml.rels"]).Replace(
+                    "/xl/worksheets/sheet2.xml", "/xl/worksheets/sheet1.xml", StringComparison.Ordinal))),
+            "same part");
+    }
+
+    [Fact]
+    public void Text_longer_than_a_cell_holds_is_refused()
+    {
+        byte[] file = FakeOfficialBlank.Build(parts => parts["xl/sharedStrings.xml"] = FakeOfficialBlank.Text(
+            System.Text.Encoding.UTF8.GetString(parts["xl/sharedStrings.xml"]).Replace("Remarks", new string('x', 32_768), StringComparison.Ordinal)));
+
+        Action read = () => WorkbookContents.Read(file);
+
+        read.Should().Throw<WorkbookException>().Which.Message.Should().Contain("longer than");
+    }
+
+    [Fact]
     public void A_file_that_is_not_a_workbook_is_refused()
     {
         ShouldBeRefused(FakeOfficialBlank.Text("not a workbook at all"), "not a workbook");

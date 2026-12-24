@@ -1,5 +1,6 @@
 using FluentAssertions;
 using PhSchool.Rules.Forms;
+using PhSchool.Rules.Forms.Workbooks;
 using Xunit;
 
 namespace PhSchool.Rules.Tests.Forms;
@@ -188,6 +189,17 @@ public class FormDrawerTests
         form.BoundCells.Should().ContainSingle(cell => cell.Page == 2 && cell.At == CellAddress.Parse("B5"))
             .Which.Should().Be(new BoundCell(
                 "Register", 2, CellAddress.Parse("B5"), CellAddress.Parse("B14"), new TextContent("999900000004")));
+    }
+
+    [Fact]
+    public void Text_longer_than_a_cell_holds_is_cut_and_reported_and_the_form_is_still_written()
+    {
+        FormObject school = FormData.Object(("name", FormData.Text(new string('x', 40_000))));
+
+        DrawnForm form = FormDrawer.Draw(SampleForm.Layout, SampleForm.Data(1, ("school", school)));
+
+        form.Problems.Should().ContainSingle().Which.At.Should().Be("A2");
+        WorkbookContents.Read(XlsxWriter.Write(form.Workbook)).Sheets[0]["A2"]!.Text.Should().HaveLength(32_767);
     }
 
     [Fact]

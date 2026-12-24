@@ -54,9 +54,9 @@ public sealed record FillOptions
     /// <summary>
     /// Takes the stored result out of every formula, on every sheet. Excel recalculates a filled workbook when
     /// it opens it, but LibreOffice trusts a stored result and would show and print the totals of the empty
-    /// blank. Off by default, because it changes sheets that were not filled.
+    /// blank. Turned off, only the sheets that are filled change.
     /// </summary>
-    public bool ClearFormulaResults { get; init; }
+    public bool ClearFormulaResults { get; init; } = true;
 
     public WorkbookLimits Limits { get; init; } = WorkbookLimits.Default;
 }
@@ -66,8 +66,8 @@ public sealed record FillOptions
 public sealed record FilledTemplate(byte[] File, IReadOnlyList<string> FormulasMet);
 
 /// <summary>
-/// Puts values into an existing workbook. Every part it does not have to touch comes out byte for byte,
-/// and in a sheet it touches only the cells it was given change.
+/// Puts values into an existing workbook. Every part it does not have to touch comes out byte for byte, and
+/// in a sheet it touches only the cells it was given change, apart from the stored results of formulas.
 /// </summary>
 public static class TemplateFiller
 {

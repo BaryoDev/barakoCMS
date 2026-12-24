@@ -117,6 +117,33 @@ public class AttendanceRegisterTests
     }
 
     [Fact]
+    public void A_learner_who_leaves_and_returns_in_a_month_is_counted_in_both_stays()
+    {
+        MonthlyAttendance month = July(
+            new RegisteredLearner(
+                "m1", Sex.Male, [new(Day(6), null), new(new(2027, 6, 7), Day(1))], [new AttendanceEntry(Day(6), AttendanceMark.Absent)]),
+            Learner("m2", Sex.Male));
+
+        month.Days.Select(day => day.Registered.Male).Should().Equal(2, 1, 1, 2);
+        month.Learners[0].Should().Be(new LearnerAttendance("m1", Sex.Male, 2, 1, 0, 0, 1m));
+        month.Joined.Male.Should().Be(1);
+        month.Left.Male.Should().Be(1);
+        month.RegisteredAtEndOfMonth.Male.Should().Be(2);
+    }
+
+    [Fact]
+    public void The_day_an_enrolment_says_the_learner_left_still_counts()
+    {
+        Enrolment enrolment = new(
+            "e1", "m1", new SchoolYear(2027), new GradeLevel(7), "s1", EnrolmentStatus.TransferredOut, Day(2), Day(5));
+
+        MonthlyAttendance month = July(new RegisteredLearner(
+            enrolment.LearnerId, Sex.Male, [new RegisterStay(enrolment.EnrolledOn!.Value, enrolment.LeftOn)], []));
+
+        month.Days.Select(day => day.Registered.Male).Should().Equal(0, 1, 1, 0);
+    }
+
+    [Fact]
     public void A_month_without_school_days_has_no_average()
     {
         AttendanceResult result = AttendanceRegister.Compute(2027, 7, [], [Learner("m1", Sex.Male)], Half);
@@ -131,6 +158,9 @@ public class AttendanceRegisterTests
         { "not on the register", Learner("x", Sex.Male, last: Day(1), marks: [new(Day(5), AttendanceMark.Absent)]) },
         { "twice", Learner("x", Sex.Male, marks: [new(Day(5), AttendanceMark.Absent), new(Day(5), AttendanceMark.Tardy)]) },
         { "before joining", Learner("x", Sex.Male, first: Day(5), last: Day(1)) },
+        { "again before leaving", new RegisteredLearner("x", Sex.Male, [new(Day(1), null), new(Day(5), null)], []) },
+        { "again before leaving", new RegisteredLearner("x", Sex.Male, [new(Day(1), Day(5)), new(Day(5), null)], []) },
+        { "no days on the register", new RegisteredLearner("x", Sex.Male, [], []) },
         { "not known", Learner("x", Sex.Male, marks: [new(Day(5), (AttendanceMark)9)]) },
     };
 

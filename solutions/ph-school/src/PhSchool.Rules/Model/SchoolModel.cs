@@ -56,6 +56,11 @@ public enum EnrolmentStatus
     Cancelled,
 }
 
+/// <summary>
+/// One learner in one school year. <c>EnrolledOn</c> is the first day the learner counts as enrolled and
+/// <c>LeftOn</c> is the last, both counted. <c>LeftOn</c> is null while the learner has not left. A learner
+/// who leaves and comes back has an enrolment for each stay.
+/// </summary>
 public sealed record Enrolment(
     string Id,
     string LearnerId,

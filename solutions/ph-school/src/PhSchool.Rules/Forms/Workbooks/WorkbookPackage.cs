@@ -11,11 +11,23 @@ internal sealed class WorkbookPackage
     // Below this size a high ratio is ordinary, for example a small part of repeated empty cells.
     private const int RatioFloorBytes = 256 * 1024;
 
+    private const int MaxTagBytes = 1024 * 1024;
+
     private static readonly uint[] ChecksumTable = BuildChecksumTable();
     private static readonly DateTimeOffset FixedTime = new(1980, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
+    private readonly int _maxXmlNodes;
     private readonly List<string> _order = [];
     private readonly Dictionary<string, (byte[] Content, DateTimeOffset Modified)> _parts = new(StringComparer.OrdinalIgnoreCase);
+
+    private int _xmlNodes;
+
+    public WorkbookPackage()
+        : this(WorkbookLimits.Default)
+    {
+    }
+
+    private WorkbookPackage(WorkbookLimits limits) => _maxXmlNodes = limits.MaxXmlNodes;
 
     public static WorkbookPackage Open(byte[] file, WorkbookLimits limits)
     {
@@ -24,7 +36,7 @@ internal sealed class WorkbookPackage
             throw new WorkbookException("The file is larger than the limit.");
         }
 
-        WorkbookPackage package = new();
+        WorkbookPackage package = new(limits);
         try
         {
             using ZipArchive zip = new(new MemoryStream(file, writable: false), ZipArchiveMode.Read);
@@ -75,15 +87,59 @@ internal sealed class WorkbookPackage
             throw new WorkbookException($"The workbook has no part '{name}'.");
         }
 
+        CheckTagLength(part.Content);
         XmlReaderSettings settings = new() { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
         try
         {
+            using (XmlReader counter = XmlReader.Create(new MemoryStream(part.Content, writable: false), settings))
+            {
+                CountNodes(counter);
+            }
+
             using XmlReader reader = XmlReader.Create(new MemoryStream(part.Content, writable: false), settings);
             return XDocument.Load(reader, LoadOptions.PreserveWhitespace);
         }
         catch (XmlException error)
         {
             throw new WorkbookException($"The part '{name}' is not XML this will read.", error);
+        }
+    }
+
+    /// <summary>
+    /// The XML reader holds one whole tag at a time, so a tag of millions of attributes would cost a gigabyte
+    /// before the nodes could be counted. Neither an attribute nor the text of a cell can hold a bare opening
+    /// bracket, so the distance between two of them bounds both.
+    /// </summary>
+    private static void CheckTagLength(byte[] content)
+    {
+        if (content.AsSpan().IndexOf((byte)0) >= 0)
+        {
+            throw new WorkbookException("The file has a part that is not written in UTF-8.");
+        }
+
+        ReadOnlySpan<byte> rest = content;
+        while (!rest.IsEmpty)
+        {
+            int next = rest[1..].IndexOf((byte)'<') + 1;
+            if ((next == 0 ? rest.Length : next) > MaxTagBytes)
+            {
+                throw new WorkbookException("The file has a part with one element that is far too long.");
+            }
+
+            rest = next == 0 ? [] : rest[next..];
+        }
+    }
+
+    /// <summary>Runs before anything is built in memory, and counts over every part read so far.</summary>
+    private void CountNodes(XmlReader reader)
+    {
+        while (reader.Read())
+        {
+            _xmlNodes += reader.NodeType == XmlNodeType.EndElement ? 0 : 1 + reader.AttributeCount;
+            if (_xmlNodes > _maxXmlNodes)
+            {
+                throw new WorkbookException("The workbook has more cells and other elements than the limit.");
+            }
         }
     }
 

@@ -87,6 +87,27 @@ public class WorkbookComparerTests
     }
 
     [Fact]
+    public void A_width_for_every_single_column_is_compared()
+    {
+        byte[] Widths(double odd) => XlsxWriter.Write(new WorkbookModel([new SheetModel(
+            "One", SampleForm.A4, [.. Enumerable.Range(1, CellAddress.MaxColumn).Select(i => new ColumnWidth(i, i, i % 2 == 0 ? 5 : odd))], [], [], [])]));
+
+        IReadOnlyList<WorkbookDifference> differences = WorkbookComparer.Compare(Widths(6), Widths(7));
+
+        differences.Should().HaveCount(CellAddress.MaxColumn / 2);
+        differences[^1].Should().Be(new WorkbookDifference("One", "XFC", WorkbookDifferenceKind.ColumnWidth, "6", "7"));
+    }
+
+    [Fact]
+    public void A_formula_not_worked_out_yet_does_not_differ_from_the_same_formula_with_a_result()
+    {
+        byte[] waiting = Changed("<f>SUM(C5:C6)</f><v>14</v>", "<f>SUM(C5:C6)</f>");
+
+        Compare(waiting).Should().BeEmpty();
+        Compare(Changed("<f>SUM(C5:C6)</f><v>14</v>", "<f>SUM(C5:C6)</f><v>15</v>")).Should().ContainSingle();
+    }
+
+    [Fact]
     public void The_noise_of_a_stored_fraction_is_not_a_difference()
     {
         WorkbookComparer.Compare(

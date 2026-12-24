@@ -10,6 +10,8 @@ namespace PhSchool.Rules.Forms.Workbooks;
 internal static class SpreadsheetText
 {
     public const int MaxLength = 32_767;
+    private const int SignificantDigits = 15;
+    private const int MaxDecimals = 28;
 
     public static string Encode(string text)
     {
@@ -68,16 +70,35 @@ internal static class SpreadsheetText
         && char.IsAsciiHexDigit(text[at + 4]) && char.IsAsciiHexDigit(text[at + 5]);
 
     /// <summary>
-    /// A spreadsheet keeps 15 significant digits and changes the rest without a word, so a longer number is refused.
+    /// A spreadsheet keeps 15 significant digits. Digits past that are rounded off after the point, where they
+    /// are only the tail of a division. Before the point they mean something, so such a number becomes text.
     /// </summary>
-    public static string Number(decimal value, string at)
+    public static CellContent Storable(CellContent content)
     {
-        string text = value.ToString("0.############################", CultureInfo.InvariantCulture);
-        string digits = text.Replace("-", "").Replace(".", "").Trim('0');
-        return digits.Length <= 15
-            ? text
-            : throw new WorkbookException($"The number for {at} has more than 15 digits. Bind it as text.");
+        if (content is not NumberContent { Value: decimal value })
+        {
+            return content;
+        }
+
+        string text = Number(Math.Abs(value));
+        int point = text.IndexOf('.');
+        int whole = point < 0 ? text.Length : point;
+        if (whole > SignificantDigits)
+        {
+            return text.Replace(".", "").Trim('0').Length <= SignificantDigits ? content : CellContent.Text(Number(value));
+        }
+
+        int zeros = value is > -1 and < 1 ? text.Skip(2).TakeWhile(digit => digit == '0').Count() + 1 : 0;
+        int places = Math.Min(MaxDecimals, SignificantDigits - whole + zeros);
+        return CellContent.Number(Math.Round(value, places, MidpointRounding.AwayFromZero));
     }
+
+    public static string Number(decimal value) =>
+        value.ToString("0.############################", CultureInfo.InvariantCulture);
+
+    /// <summary>Cut to what a cell holds, without splitting a character in two.</summary>
+    public static string Cut(string text) =>
+        text.Length <= MaxLength ? text : text[..(char.IsHighSurrogate(text[MaxLength - 1]) ? MaxLength - 1 : MaxLength)];
 
     public static void CheckLength(string text, string at)
     {

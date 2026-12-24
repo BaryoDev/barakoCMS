@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using PhSchool.Rules.Forms.Workbooks;
 
 namespace PhSchool.Rules.Forms;
 
@@ -50,7 +51,7 @@ internal sealed class CellEvaluator(
                 text.Append(part.IsPath ? ToText(cell, Resolve(cell, part.Value, across, scope, page)) : part.Value);
             }
 
-            return CellContent.Text(text.ToString());
+            return Fit(cell, text.ToString());
         }
 
         return cell.Total is TotalLayout total ? Total(cell, total, across, page) : CellContent.Text(cell.Text ?? "");
@@ -103,7 +104,18 @@ internal sealed class CellEvaluator(
     }
 
     private CellContent ToContent(CellLayout cell, FormData value) =>
-        value is FormNumber number ? CellContent.Number(number.Value) : CellContent.Text(ToText(cell, value));
+        value is FormNumber number ? CellContent.Number(number.Value) : Fit(cell, ToText(cell, value));
+
+    private CellContent Fit(CellLayout cell, string text)
+    {
+        string cut = SpreadsheetText.Cut(text);
+        if (cut.Length < text.Length)
+        {
+            report(new DrawProblem(DrawProblemKind.TooLong, sheet.Name, cell.At, cell.Bind ?? cell.Template ?? ""));
+        }
+
+        return CellContent.Text(cut);
+    }
 
     private string ToText(CellLayout cell, FormData value)
     {

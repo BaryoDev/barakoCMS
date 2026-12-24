@@ -38,7 +38,7 @@ public class TemplateFillerTests
     public void Filling_changes_nothing_in_the_sheet_but_the_cells_it_was_given()
     {
         byte[] blank = FakeOfficialBlank.Build();
-        byte[] filled = TemplateFiller.Fill(blank, [Put("B3", "Paaralang Kathang-isip"), CellFill.At("Form 1", "A5", CellContent.Number(7))]).File;
+        byte[] filled = TemplateFiller.Fill(blank, [Put("B3", "Paaralang Kathang-isip"), CellFill.At("Form 1", "A5", CellContent.Number(7))], new FillOptions { ClearFormulaResults = false }).File;
         XElement before = SheetOf(blank);
         XElement after = SheetOf(filled);
         XNode.DeepEquals(before, after).Should().BeFalse();
@@ -201,14 +201,15 @@ public class TemplateFillerTests
     }
 
     [Fact]
-    public void Results_worked_out_for_the_empty_blank_can_be_cleared()
+    public void Results_worked_out_for_the_empty_blank_are_cleared_unless_asked_to_stay()
     {
         byte[] blank = FakeOfficialBlank.Build();
         CellFill[] fills = [CellFill.At("Back", "B1", CellContent.Number(100))];
 
-        CellValue kept = WorkbookContents.Read(TemplateFiller.Fill(blank, fills).File).Sheets[0]["C9"]!;
+        CellValue kept = WorkbookContents.Read(
+            TemplateFiller.Fill(blank, fills, new FillOptions { ClearFormulaResults = false }).File).Sheets[0]["C9"]!;
         SheetContents cleared = WorkbookContents.Read(
-            TemplateFiller.Fill(blank, fills, new FillOptions { ClearFormulaResults = true }).File).Sheets[0];
+            TemplateFiller.Fill(blank, fills).File).Sheets[0];
 
         kept.Should().Be(new CellValue(null, 14, "SUM(C5:C6)"));
         cleared["C9"].Should().Be(new CellValue(null, null, "SUM(C5:C6)"));

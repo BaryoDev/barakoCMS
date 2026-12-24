@@ -89,6 +89,15 @@ public class FormLayoutTests
     }
 
     [Fact]
+    public void Two_widths_for_one_column_are_refused()
+    {
+        FormLayout layout = SampleForm.With(new SheetLayout(
+            "One", SampleForm.A4, Columns: [new ColumnLayout("A:C", 5), new ColumnLayout("C", 6)]));
+
+        layout.Check().Should().ContainSingle().Which.Should().Contain("two widths");
+    }
+
+    [Fact]
     public void Blocks_that_share_rows_are_refused()
     {
         FormLayout layout = SampleForm.With(new SheetLayout(
