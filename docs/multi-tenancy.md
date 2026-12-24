@@ -337,9 +337,11 @@ The workflow runner, the outbox sender and the build hook sweep ask once which t
 and visit only those, unless database enforcement is on. The number of queries an idle pass sends then
 does not grow with the number of tenants, though what each query reads still does. The runner keeps
 that answer for up to 5 seconds, so while it has other work, a tenant that becomes due waits for that
-and the pass in progress before it takes its turn. The other passes send one query per registered
-tenant per pass (`docs/tenancy-at-the-database.md`). The scheduled content sweep and the collection sync sweep
-visit active tenants and skip the `default` partition. Not changed by the mode: the job queue,
+and the pass in progress before it takes its turn. The other passes above send one query per
+registered tenant per pass (`docs/tenancy-at-the-database.md`). The scheduled content sweep, the collection sync
+sweep and the rollup sweep visit active tenants and skip the `default` partition. With enforcement off,
+the sync sweep visits only those with an enabled sync, and the rollup sweep only those with a rollup
+field or an unfinished sweep. Not changed by the mode: the job queue,
 which still runs a job already stored in the `default` partition (and, with database enforcement
 off, in any partition), and the startup pass that redacts stored workflow logs, which still visits
 the `default` partition. No pass logs what it skipped. The API logs one line at each start saying
