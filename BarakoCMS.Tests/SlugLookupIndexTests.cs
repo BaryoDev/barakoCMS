@@ -639,7 +639,7 @@ public class SlugLookupIndexTests
         await File.ReadAllTextAsync(Path.Combine(RepoPaths.Root, "migrations", "6.0.0", file), Ct);
 
     /// <summary>A host as production runs it, under <c>AutoCreate.CreateOnly</c>, through the same start the image uses.</summary>
-    private static async Task<WebApplication> StartAsync(string connectionString)
+    internal static async Task<WebApplication> StartAsync(string connectionString)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
