@@ -3,6 +3,7 @@
 import { CommandError } from '../../../engine/errors.mjs';
 import { dec } from '../../../shell/kit.mjs';
 import { ageOf, agesOf } from '../../inventory/ages.mjs';
+import { onDrawer } from '../../shared/turns.mjs';
 import { compare } from '../ledger.mjs';
 import { typed } from './common.mjs';
 
@@ -189,8 +190,8 @@ export function shareOut(items, amount) {
 /** The items a payment can go to. */
 export const payable = (account) => account.items.filter((item) => item.owed.cmp(ZERO) > 0);
 
-/** { customer, amount, method, tendered, reference, bank, chequeNumber, note, only: [item keys] }: one payment in one step, whatever parts it pays for. */
-export async function collectOwed(store, { customer, only, tendered, ...payment }, ctx) {
+/** collectOwed({ customer, amount, method, tendered, reference, bank, chequeNumber, note, only: [item keys] }): one payment in one step, whatever parts it pays for. */
+async function collectShares(store, { customer, only, tendered, ...payment }, ctx) {
   const refuse = (message, field) => { throw new CommandError(message, { field }); };
   const { account } = await owedAccount(store, { id: customer, date: LAST_DAY }, ctx);
   const items = account ? payable(account).filter((item) => !only || only.includes(item.key)) : [];
@@ -216,3 +217,5 @@ export async function collectOwed(store, { customer, only, tendered, ...payment 
   const left = dec(account.owed).sub(amount);
   return { steps, key: ctx.id(), result: { amount: amount.toNumber(), change: change.toNumber(), left: left.toNumber(), paid: paid.map(({ item }) => item.number) } };
 }
+
+export const collectOwed = onDrawer(collectShares);

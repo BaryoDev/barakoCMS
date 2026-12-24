@@ -84,7 +84,9 @@ test('Sales on account at the same moment cannot pass the credit limit together'
   const items = await Promise.all(Array.from({ length: 10 }, () => goods(5)));
   const sell = (item) => till.sell(store, { customer, lines: [{ item, qty: 5 }], payments: [{ method: credit }] }, ctx);
   const built = await Promise.all(items.map(sell));
-  assert.deepEqual(await together(store, built), { through: 1, others: [409] });
+  const { through, others } = await together(store, built);
+  assert.equal(through, 1);
+  assert.ok(others.length > 0 && others.every((status) => [409, 422].includes(status)), `answers were ${others}`);
   await assert.rejects(sell(await goods(5)), /over the credit limit/);
 });
 

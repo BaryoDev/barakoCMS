@@ -98,10 +98,11 @@ function useFastScan(box, options, onPick) {
 }
 
 function WaitingNotice({ store }) {
-  const { online, items } = useWaiting(store);
+  const { online, slow, items } = useWaiting(store);
   const sales = items.filter((item) => item.status !== 'conflict' && item.steps.some((step) => step.transition === 'Complete')).length;
   const refused = items.filter((item) => item.status === 'conflict').length;
   if (refused > 0) return html`<${Notice} tone="bad" title=${`${plural(refused, 'entry', 'entries')} not accepted by the server`}>Press the red status in the menu to see why. Nothing is lost while it is listed there.<//>`;
+  if (slow) return html`<${Notice} tone="wait" title="The server is slow. You can keep selling">${sales > 0 ? `${plural(sales, 'sale')} kept on this device, not saved by the server yet. ` : ''}This device keeps trying by itself. Do not enter a sale a second time.<//>`;
   if (online) return null;
   return html`<${Notice} tone="wait" title="No internet. You can keep selling">${sales > 0 ? `${plural(sales, 'sale')} kept on this device, not sent yet. ` : 'Sales are kept on this device. '}They are sent by themselves when the internet is back, and get their numbers then.<//>`;
 }

@@ -5,10 +5,10 @@ import { unrounded } from './hotel-causes-figures.mjs';
 
 /** From what usually matters most to what is only centavos. After the largest cause the others are told in this order. */
 const ORDER = [
-  'chargesMissing', 'seniorsMissing', 'monthEnd', 'missingShift', 'cashReceived', 'incomeByCharge', 'salesByDay', 'revenueByNight', 'unsettledToo', 'everyBooking', 'contractWhole',
+  'chargesMissing', 'seniorsMissing', 'monthEnd', 'missingShift', 'cashReceived', 'incomeByCharge', 'salesByDay', 'revenueByNight', 'unsettledToo', 'everyBooking', 'midnightTwice', 'contractWhole',
   'cashApart', 'chequeAmount', 'itemsApart', 'removedToo', 'afterMidnight', 'equalRows', 'accountsToo', 'countNotMoney', 'seniorAtOnce', 'noGuests', 'tooManySeniors', 'afterDiscounts', 'wholeBill',
   'settleRule', 'discountOnce', 'lawCovers', 'better', 'floor', 'discountKind', 'vatOut', 'vatApart', 'vatOfSenior', 'priceAgreed', 'extraBedsToo', 'lawExtras', 'notOnDeduction', 'lastDiscount',
-  'amountPerCharge', 'discountNotPaid', 'oncePerNight', 'discountByNight', 'depositOnce', 'refundIsNotDeposit', 'creditSales', 'openToo', 'rowsOneByOne', 'onlyWhatIsOnAccount', 'cardOnePrice',
+  'amountPerCharge', 'discountNotPaid', 'oncePerNight', 'discountByNight', 'depositOnce', 'creditSales', 'openToo', 'rowsOneByOne', 'onlyWhatIsOnAccount', 'cardOnePrice',
   'cardExtras', 'paymentsOneByOne', 'nothingIsNoEntry', 'qtyAboveZero', 'daysAreNights', 'vatOfSale', 'twoDecimals', 'perCharge', 'roundedOnce', 'taxEach', 'rounding', 'halfCentavo',
 ];
 const ONLY_CENTAVOS = new Set(['perCharge', 'roundedOnce', 'taxEach', 'rounding', 'halfCentavo']);
@@ -138,4 +138,3 @@ export function setsOfCauses(groups) {
   }
   return [...found];
 }
-

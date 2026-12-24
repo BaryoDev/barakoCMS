@@ -10,6 +10,7 @@
 //   server.fail = (method, path) => bool   answer these with a 503
 //   server.posted                      how many batches changed something
 
+import { meets } from '../../web/engine/filters.mjs';
 import { LocalStore, MemoryPersistence, StoreError } from '../../web/engine/local-store.mjs';
 
 const reply = (status, body, headers = {}) => new Response(body === null ? null : JSON.stringify(body), { status, headers });
@@ -98,9 +99,14 @@ export class FakeServer {
   }
 
   async #list(query) {
-    const where = Object.fromEntries([...query].filter(([name]) => name.startsWith('filter[')).map(([name, value]) => [name.slice(7, -5), value]));
     const type = query.get('contentType');
-    const all = (await this.store.list(type)).filter((entry) => Object.entries(where).every(([name, value]) => String(entry.data[name]) === value));
+    const known = await this.store.list(type);
+    const asked = [...query].flatMap(([name, text]) => {
+      const [, field, op] = /^filter\[(.+)\]\[(\w+)\]$/.exec(name) ?? [];
+      const isNumber = known.some((entry) => typeof entry.data[field] === 'number');
+      return field ? [(data) => (op === 'eq' ? String(data[field]) === text : meets(data, [{ name: field, op, value: isNumber ? Number(text) : text }]))] : [];
+    });
+    const all = known.filter((entry) => asked.every((fits) => fits(entry.data)));
     const [page, size] = [Number(query.get('page')), Number(query.get('pageSize'))];
     return reply(200, { items: all.slice((page - 1) * size, page * size).map(wire), page, pageSize: size, totalItems: all.length });
   }

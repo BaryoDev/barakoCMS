@@ -29,7 +29,7 @@ export const stoodOn = (row, date) => (row.MadeOn ?? '') <= date && !(ENDED.has(
 export function bookingOn(booking, date) {
   const { state, at, on } = (booking.History ?? withoutHistory(booking)).findLast((change) => change.on <= date) ?? { state: 'Reserved' };
   // What later changes write over is left out, because its value on that day is not known any more.
-  const { History, Staying, RoomTaken, BalanceNote, EndReason, ActualIn, IdShown, ...kept } = booking;
+  const { History, Key, Staying, RoomTaken, BalanceNote, EndReason, ActualIn, IdShown, ...kept } = booking;
   const came = ['InHouse', 'CheckedOut'].includes(state);
   return { ...kept, ...(came && { ActualIn, IdShown }), state, ActualOut: state === 'CheckedOut' ? at : undefined, leftOn: state === 'CheckedOut' ? on : null };
 }

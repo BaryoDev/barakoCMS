@@ -2,7 +2,7 @@
 // and adds the approvals the store will ask for. What needs one is worked out here exactly as the rules in package/parts/hotel.json do.
 import { approvalFor, isApproval } from '../../shared/approval.mjs';
 import { STEP_LIMIT, ZERO, dec, fail, isBlank, orZero, stored } from './common.mjs';
-import { inTurn, turnsOf } from '../../shared/turns.mjs';
+import { accountOf, inTurn, turnsOf } from '../../shared/turns.mjs';
 import { linesOf, nightsOf } from './history.mjs';
 
 const isNew = (step, type) => step.op === 'create' && step.contentType === type;
@@ -31,8 +31,8 @@ async function changedBy(steps, book) {
     if (step.transition === 'Close') found.shifts.push(step.id);
     else if (ENDS.includes(step.transition)) found.bills.push(step.id);
     else if (isVoid(step) || isRelease(step) || CHANGES.includes(step.contentType)) {
-      const { Booking, Shift, MethodKind } = step.data?.Booking ? step.data : await (isRelease(step) ? book.night(step.id) : book.line(step.id));
-      found.bills.push(Booking);
+      const { Booking, Sale, Shift, MethodKind } = step.data?.Booking ? step.data : await (isRelease(step) ? book.night(step.id) : book.line(step.id));
+      found.bills.push(Booking, Sale, isNew(step, 'payment') ? accountOf(step.data) : null);
       if (MethodKind) found.shifts.push(Shift);
     }
   }));

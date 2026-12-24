@@ -120,6 +120,8 @@ const CASES = {
     ['An amount above the largest charge goes on to the next one', billed({ rooms: ['300.00', '200.00'], whole_bill_discount: amount('400.00') }), { discount: '400.00', balance: '100.00' }, SAME],
     ['An amount above the whole bill stopped nowhere', billed({ rooms: ['300.00'], whole_bill_discount: amount('400.00') }), { discount: '400.00', balance: '-100.00' }, { discount: '300.00', balance: '0.00' }],
     ['A percent and then an amount', billed({ rooms: ['6000.00'], whole_bill_discount: both('10.00', '50.00') }), { discount: '650.00', balance: '5350.00' }, SAME],
+    ['Half a centavo of the seniors in a group went down on the screen too', billed({ rooms: ['1505.14'], payments: ['500.00'], whole_bill_discount: percent('10.00'), senior_or_pwd_ids: 3, guests: 5 }), { discount: '150.51', senior_pwd_discount: '161.26', balance: '693.37' }, {}],
+    ['The same bill as a new booking', billed({ rooms: ['1505.14'], payments: ['500.00'], whole_bill_discount: percent('10.00'), senior_or_pwd_ids: 3, guests: 5, booking_already_saved: false }), { senior_pwd_discount: '0.00', balance: '704.11' }, {}],
   ],
   hotel_bill_saved: [
     ['All kinds of charges with a deduction', billed({ rooms: ['3000.00'], charges: { amenities: ['225.00'], other_charges: ['-200.00'], packages: ['28500.00'] } }), { total_charges: '31525.00', final_charge: '31525.00', settle_allowed: 'no' }, {}],
@@ -134,10 +136,13 @@ const CASES = {
     ['No guests counted as one', billed({ senior_or_pwd_ids: 1, guests: 0 }), { senior_pwd_discount: '200.00', final_charge: '920.00' }, { senior_pwd_discount: '200.00', final_charge: '800.00' }],
     ['A deduction, a part payment and two seniors of three', billed({ rooms: ['1500.00', '1500.00'], charges: { other_charges: ['-200.00'], restaurant: ['450.00'] }, payments: ['500.00', '250.50'], senior_or_pwd_ids: 2, guests: 3 }), { total_charges: '3250.00', vat: '348.21', senior_pwd_discount: '386.90', final_charge: '2863.10', total_paid: '750.50', folio_balance: '2112.60', settle_allowed: 'no' }, { total_charges: '3250.00', total_paid: '750.50' }],
     ['Half a centavo in the senior discount goes up', billed({ rooms: ['1000.02'], senior_or_pwd_ids: 1 }), { senior_pwd_discount: '178.58' }, {}],
+    ['The discount was cut and the rest rounded', billed({ rooms: ['1234.56'], senior_or_pwd_ids: 1, whole_bill_discount: percent('10.00') }), { discount: '123.45', vat: '119.05', senior_pwd_discount: '198.41', final_charge: '912.70' }, {}],
+    ['Half a centavo of the seniors in a group went down', billed({ rooms: ['1505.14'], senior_or_pwd_ids: 3, guests: 5 }), { senior_pwd_discount: '161.26', final_charge: '1343.88' }, {}],
   ],
   hotel_agent_share: [
     ['Percent of the charges and an amount', { total_charges: '6000.00', agent_percent: '5.00', agent_amount: '100.00' }, { share_on_screen: '400.00', share_saved: '400.00' }, SAME],
     ['The saved share lost its last digit', { total_charges: '1234.56', agent_percent: '5.00', agent_amount: '0.00' }, { share_on_screen: '61.73', share_saved: '61.72' }, { share_on_screen: '61.73', share_saved: '61.73' }],
+    ['A share with five decimals was cut', { total_charges: '4312.55', agent_percent: '6.50', agent_amount: '25.00' }, { share_on_screen: '305.32', share_saved: '305.31' }, { share_on_screen: '305.32', share_saved: '305.32' }],
   ],
   hotel_package_total: [
     ['Extra guests on top of the price', { packages: [{ price: '25000.00', extra_guests: 10, price_per_extra_guest: '350.00' }, { price: '25000.00', extra_guests: 0, price_per_extra_guest: '350.00' }] }, { package_totals: ['28500.00', '25000.00'], packages_total: '53500.00' }, SAME],
@@ -148,20 +153,27 @@ const CASES = {
   ],
   hotel_payment_spread: [
     ['A payment fills the lines one by one and the rest is change', spread('2500.00', [line('room_night', '1000.00'), line('room_night', '1000.00'), line('amenity', '225.00')]), { amount_needed: '2225.00', payment_per_line: ['1000.00', '1000.00', '225.00'], change: '275.00' }, { accepted: 'yes', payment_per_line: null, change: '275.00' }],
-    ['A part payment stops where the money ends', spread('1500.00', [line('room_night', '1000.00'), line('room_night', '1000.00'), line('amenity', '225.00')]), { payment_per_line: ['1000.00', '500.00', 'blank'], paid_so_far_per_line: ['1000.00', '500.00', '0.00'] }, { change: '0.00' }],
-    ['Rooms came first, whatever order the lines were chosen in', spread('1000.00', [line('package', '900.00'), line('room_night', '1000.00')]), { payment_per_line: ['blank', '1000.00'] }, {}],
+    ['A line reached after the money ended got a payment of nothing', spread('1500.00', [line('room_night', '1000.00'), line('room_night', '1000.00'), line('amenity', '225.00')]), { payment_per_line: ['1000.00', '500.00', '0.00'], paid_so_far_per_line: ['1000.00', '500.00', '0.00'] }, { change: '0.00' }],
+    ['Rooms came first, whatever order the lines were chosen in', spread('1000.00', [line('package', '900.00'), line('room_night', '1000.00')]), { payment_per_line: ['0.00', '1000.00'] }, {}],
     ['A deduction was left out of the change', spread('1000.00', [line('room_night', '1000.00'), line('other_charge', '-200.00')]), { amount_needed: '800.00', payment_per_line: ['1000.00', 'blank'], change: '0.00' }, { amount_needed: '800.00', change: '200.00' }],
     ['More than the deposit is refused', spread('600.00', [line('room_night', '1000.00')], { pay_type: 'from_deposit', deposits: ['2000.00'], earlier_payments_from_deposit: ['1500.00'] }), { accepted: 'no', deposit_available: '500.00' }, SAME],
     ['Within the deposit is taken', spread('500.00', [line('room_night', '1000.00')], { pay_type: 'from_deposit', deposits: ['2000.00'], earlier_payments_from_deposit: ['1500.00'] }), { accepted: 'yes', payment_per_line: ['500.00'] }, { accepted: 'yes', amount_needed: '1000.00' }],
     ['Two kinds of line paid in part, with one already begun', spread('700.00', [line('package', '900.00'), line('amenity', '225.00', '25.00'), line('room_night', '1000.00', '600.00')]), { amount_needed: '1500.00', payment_per_line: ['100.00', '200.00', '400.00'], paid_so_far_per_line: ['100.00', '225.00', '1000.00'], change: '0.00' }, { accepted: 'yes', amount_needed: '1500.00', payment_per_line: null, change: '0.00' }],
-    ['A payment of nothing does nothing', spread('', [line('room_night', '1000.00')]), { payment_per_line: ['blank'], paid_so_far_per_line: ['0.00'], change: '0.00' }, { amount_needed: '1000.00' }],
+    ['A payment of nothing does nothing', spread('', [line('room_night', '1000.00')]), { payment_per_line: ['blank'], paid_so_far_per_line: ['0.00'], change: 'blank' }, { amount_needed: '1000.00' }],
     ['A card payment above what is owed was taken', spread('1200.00', [line('room_night', '1000.00')], { pay_type: 'credit_card' }), { accepted: 'yes', change: '200.00' }, { accepted: 'no', change: null }],
+    ['A line paid in full is passed over, and the money ends at the first', spread('1000.00', [line('room_night', '1300.00'), line('room_night', '900.00', '900.00'), line('amenity', '80.00'), line('package', '5000.00', '1000.00')]), {
+      amount_needed: '5380.00', payment_per_line: ['1000.00', 'blank', '0.00', '0.00'], paid_so_far_per_line: ['1000.00', '900.00', '0.00', '1000.00'], change: '0.00',
+    }, { accepted: 'yes', amount_needed: '5380.00', change: '0.00' }],
+    ['The deposit was held against what was typed, not what was needed', spread('700.00', [line('room_night', '400.00')], { pay_type: 'from_deposit', deposits: ['600.00'] }), { accepted: 'no', amount_needed: '400.00', deposit_available: '600.00' }, { accepted: 'no', deposit_available: '600.00' }],
   ],
   hotel_deposit_balance: [
     ['A deposit was returned twice', { events: [{ what: 'deposit', amount: '1000.00' }, { what: 'payment_from_deposit', amount: '600.00' }, { what: 'return_deposit' }, { what: 'return_deposit' }] }, { deposit: '1000.00', remaining_deposit: '-400.00', refund_total: '800.00', each_refund: ['400.00', '400.00'] }, { remaining_deposit: '0.00', refund_total: '400.00', each_refund: ['400.00'] }],
     ['A payment above the deposit is refused', { events: [{ what: 'deposit', amount: '2000.00' }, { what: 'payment_from_deposit', amount: '1500.00' }, { what: 'payment_from_deposit', amount: '600.00' }] }, { remaining_deposit: '500.00' }, SAME],
     ['Nothing left still made a refund of nothing', { events: [{ what: 'return_deposit' }] }, { each_refund: ['0.00'] }, { each_refund: [] }],
-    ['A refund of a payment lowered the deposit shown', { events: [{ what: 'deposit', amount: '1000.00' }, { what: 'refund_a_payment', amount: '300.00' }] }, { remaining_deposit: '700.00', refund_total: '300.00' }, { remaining_deposit: '1000.00', refund_total: '300.00' }],
+    ['A refund of a payment leaves the deposit alone', { events: [{ what: 'deposit', amount: '1000.00' }, { what: 'refund_a_payment', amount: '300.00' }] }, { remaining_deposit: '1000.00', refund_total: '300.00' }, SAME],
+    ['A deposit was returned in full after a payment from it was given back, and then once more', { events: [{ what: 'deposit', amount: '1500.00' }, { what: 'payment_from_deposit', amount: '600.00' }, { what: 'refund_a_payment', amount: '600.00' }, { what: 'return_deposit' }, { what: 'return_deposit' }] }, {
+      remaining_deposit: '-900.00', refund_total: '2400.00', each_refund: ['600.00', '900.00', '900.00'],
+    }, { remaining_deposit: '0.00', refund_total: '1500.00', each_refund: ['600.00', '900.00'] }],
   ],
   hotel_open_balance: [
     ['The list knew nothing of the senior discount', billed({ senior_or_pwd_ids: 1, payments: ['920.00'] }), { balance: '200.00', check_out_allowed: 'no' }, { balance: '-120.00', check_out_allowed: 'no' }],
@@ -201,12 +213,27 @@ const CASES = {
     ['A hall had one row for each guest, with the highest rate', daily(shift(5, '2021-04-05', {}, {}), [booked('B1', 'Guest One', { function_rooms: [{ line: 'F1', room: 'Hall', date: '2021-04-05', total: '8000.00' }, { line: 'F2', room: 'Hall', date: '2021-04-06', total: '9000.00' }] }), booked('B2', 'Guest Two', { function_rooms: [{ line: 'F3', room: 'Hall', date: '2021-04-04', total: '7000.00' }] })], [
       paid('B1', 'F1', '3000.00', '2021-04-05 09:00', 5), paid('B1', 'F1', '1000.00', '2021-04-05 10:00', 5), paid('B1', 'F2', '2000.00', '2021-04-05 11:00', 5), paid('B2', 'F3', '700.00', '2021-04-05 12:00', 5),
     ]), { function_advance: '2000.00', function_amount: '4000.00', function_late: '700.00', function_rows: [{ room: 'Hall', guest: 'Guest One', rate: '9000.00', advance: '2000.00', amount: '4000.00', late: '0.00' }, { room: 'Hall', guest: 'Guest Two', rate: '7000.00', advance: '0.00', amount: '0.00', late: '700.00' }] }, { function_rows: null, running_total: '6700.00' }],
+    ['Two equal payments ahead were one in the sales and two in the drawer', daily(shift(5, '2021-04-05', {}, { 500: 1, 100: 3 }), [booked('B1', 'Guest One', { room_nights: [night('N1', '1', '2021-04-06', '1500.00')] })], ['09:00', '15:00'].map((at) => paid('B1', 'N1', '400.00', `2021-04-05 ${at}`, 5)), { report_printed_on: '2021-04-06' }), {
+      room_advance_column: '400.00', total_sales: '400.00', advance_payments: '800.00', running_total: '800.00',
+    }, { running_total: '800.00' }],
+    ['Cash and credit of one amount for one night were one payment', daily(shift(5, '2021-04-05', {}, { 500: 1, 100: 1 }), [booked('B1', 'Guest One', { room_nights: [night('N1', '1', '2021-04-05', '1200.00')] })], ['cash', 'charge_to_account'].map((type) => paid('B1', 'N1', '600.00', '2021-04-05 09:00', 5, type))), {
+      room_amount_column: '600.00', credit_total: '600.00', running_total: '0.00',
+    }, { credit_total: '600.00', running_total: '600.00' }],
+    ['The same room on the same night under two bookings of one guest was one', daily(shift(5, '2021-04-05', {}, { 1000: 1 }), ['B1', 'B2'].map((id) => booked(id, 'Guest One', { room_nights: [night(`N${id}`, '1', '2021-04-05', '500.00')] })), ['B1', 'B2'].map((id) => paid(id, `N${id}`, '500.00', '2021-04-05 09:00', 5))), { room_amount_column: '500.00' }, {}],
+    ['Two equal charges nobody had paid were one', daily(shift(5, '2021-04-05', {}, { 50: 1, 20: 1, 5: 1 }), [booked('B1', 'Guest One', { amenities: [item('A1', 'Towel', '75.00', 1, '75.00')], other_charges: ['O1', 'O2'].map((id) => ({ line: id, total: '250.00' })) })], [paid('B1', 'A1', '75.00', '2021-04-05 09:00', 5)]), {
+      package_rows: [{ guest: 'Guest One', total_price: '250.00', paid_outside_shift: '0.00', paid_in_shift: '0.00', balance: '250.00' }],
+    }, {}],
   ],
   hotel_cash_summary_report: [
     ['The total is cash with the counted difference and the deposits', summary([shift(5, '2021-04-05', {}, {}, { overage: '20.00' }), shift(7, '2021-04-07', {}, {}, { deficit: '50.00' })], [booked('B1', 'Guest One', { packages: [{ line: 'P1', total: '6000.00' }] })], [paid('B1', 'P1', '6000.00', '2021-04-05 09:00', 5)], { deposits: [{ shift: 5, amount: '1000.00' }], refunds: [{ shift: 7, amount: '400.00' }] }), { packages_cash: '6000.00', total_cash: '6570.00' }, { total_deposits: '1000.00', total_refunds: '400.00', total_cash: '6600.00', packages_cash: null }],
     ['A senior discount was repeated for every payment', summary([shift(5, '2021-04-05', {}, { 500: 1, 100: 3 })], [booked('B1', 'Guest One', { room_nights: [night('N1', '1', '2021-04-05', '1120.00', { rate_charged: '800.00', senior_or_pwd: true, amount_paid_so_far: '800.00' })] })], [paid('B1', 'N1', '500.00', '2021-04-05 09:00', 5), paid('B1', 'N1', '300.00', '2021-04-05 10:00', 5)]), { room_senior_discount: '-640.00', rooms_cash: '800.00' }, { room_senior_discount: '-200.00', total_cash: '800.00' }],
     ['Equal items are not merged here', summary([shift(5, '2021-04-05', {}, { 100: 1, 50: 1 })], twoTowels, twoTowelsPaid), { amenities_cash: '150.00' }, { total_cash: '150.00' }],
     ['Equal other charges of one guest are merged, also over two shifts', summary([shift(5, '2021-04-05', {}, {}), shift(6, '2021-04-06', {}, {})], [booked('B1', 'Guest One', { other_charges: [{ line: 'O1', total: '150.00' }, { line: 'O2', total: '150.00' }] })], [paid('B1', 'O1', '150.00', '2021-04-05 09:00', 5), paid('B1', 'O2', '150.00', '2021-04-06 09:00', 6)]), { packages_cash: '150.00' }, { total_cash: '300.00' }],
+    ['Equal payments in two shifts were one, and a payment of nothing repeated the discount', summary([shift(4, '2021-04-04', {}, {}, { overage: '5.00' }), shift(5, '2021-04-05', {}, {}), shift(6, '2021-04-06', {}, {})], [booked('B1', 'Guest One', {
+      room_nights: [night('N1', '1', '2021-04-04', '1500.00', { rate_charged: '1200.00', senior_or_pwd: true, amount_paid_so_far: '700.00' })], packages: [{ line: 'P1', total: '200.00' }], other_charges: [{ line: 'O1', total: '200.00' }],
+    })], [
+      paid('B1', 'P1', '200.00', '2021-04-04 09:00', 4), paid('B1', 'O1', '200.00', '2021-04-06 09:00', 6), paid('B1', 'N1', '700.00', '2021-04-04 09:00', 4, 'credit_card'), paid('B1', 'N1', '0.00', '2021-04-05 09:00', 5, 'credit_card'),
+    ], { deposits: [{ shift: 4, amount: '300.00' }] }), { packages_cash: '200.00', rooms_credit_card: '700.00', room_senior_discount: '-600.00', total_cash: '505.00' }, {}],
   ],
   hotel_accounting_entries_report: [
     ['The entry did not balance', booksDay, { cash_on_hand: '5080.00', senior_discount: '320.00', room_revenue: '2535.71', function_revenue: '500.00', output_vat: '364.29', total_debit: '5400.00', total_credit: '3400.00' }, { cash_on_hand: '3080.00', senior_discount: '200.00', room_revenue: '2000.00', output_vat: '190.71' }],
@@ -219,12 +246,17 @@ const CASES = {
     ['Half a centavo that a rough division left just under the half went down', oneHall('1499.26'), { function_revenue: '1338.62', output_vat: '160.64' }, { function_revenue: '1338.62', output_vat: '160.64' }],
     ['Half a centavo that a rough division kept went up', oneHall('1500.38'), { function_revenue: '1339.63', output_vat: '160.75' }, { function_revenue: '1339.62', output_vat: '160.76' }],
     ['A deduction lowers the income and its VAT', summary([shift(5, '2021-04-05', {}, {})], [booked('B1', 'Guest One', { other_charges: [{ line: 'O1', total: '1120.00' }, { line: 'O2', total: '-112.00' }] })], [paid('B1', 'O1', '1008.00', '2021-04-05 09:00', 5)]), { function_revenue: '900.00', output_vat: '108.00' }, { function_revenue: '900.00', output_vat: '108.00' }],
+    ['Two half centavos went down, and the overage is a credit', summary([shift(5, '2021-04-05', {}, {}, { overage: '5.00' })], [booked('B1', 'Guest One', { room_nights: [night('N1', '1', '2021-04-05', '1000.30')], other_charges: [{ line: 'O1', total: '280.14' }] })], [paid('B1', 'N1', '1000.30', '2021-04-05 09:00', 5), paid('B1', 'O1', '280.14', '2021-04-05 09:00', 5)]), {
+      overage: '5.00', room_revenue: '893.12', function_revenue: '250.12', output_vat: '137.20', total_credit: '1285.44',
+    }, {}],
+    ['A payment of nothing brought the whole night in', summary([shift(5, '2021-04-05', {}, {})], [booked('B1', 'Guest One', { room_nights: [night('N1', '1', '2021-04-05', '1500.00', { rate_charged: '1350.00', general_discount: true, amount_paid_so_far: '0.00' })] })], [paid('B1', 'N1', '0.00', '2021-04-05 09:00', 5)]), { promo_discount: '1500.00', room_revenue: '1339.29', output_vat: '160.71' }, {}],
   ],
   hotel_room_revenue_report: [
     ['The whole stay fell on the day of leaving', { from_date: '2021-05-01', to_date: '2021-05-30', bookings: [left('B1', '2021-05-02 11:00', [['1', '1500.00'], ['1', '1850.00']])] }, { rooms: [{ room: '1', nights: '2', revenue: '3350.00' }] }, { rooms: [{ room: '1', nights: '1', revenue: '1500.00' }] }],
     ['The report failed on the last day of a month', april([left('B1', '2021-04-15 11:00', [['1', '1500.00']])], '2021-04-30'), { rooms: 'blank', total_revenue: 'blank' }, { rooms: [{ room: '1', nights: '1', revenue: '1500.00' }], total_revenue: '1500.00' }],
     ['The last day of February was no better', { from_date: '2021-02-01', to_date: '2021-02-28', bookings: [] }, { total_revenue: 'blank' }, { rooms: [], total_revenue: '0.00' }],
     ['Only settled bookings counted', april([left('B1', '2021-04-15 11:00', [['1', '1500.00']], { status: 'checked_out_not_settled' }), left('B2', '2021-04-29 23:50', [['2', '1000.00']])]), { total_revenue: '1000.00' }, { total_revenue: '2500.00' }],
+    ['Leaving at midnight sharp was still the day before', { from_date: '2021-06-03', to_date: '2021-06-09', bookings: [left('B1', '2021-06-10 00:00', [['12', '1450.00']]), left('B2', '2021-06-10 00:01', [['12', '1600.00']])] }, { rooms: [{ room: '12', nights: '1', revenue: '1450.00' }], total_revenue: '1450.00' }, {}],
   ],
   hotel_sales_by_transaction_report: [
     ['Days were nights times payments', april([left('B1', '2021-04-15 11:00', [['1', '1500.00'], ['1', '1500.00']], { number_of_payments: 2, total_paid: '3000.00', vat: '321.43' })]), { rows: [{ booking: 'B1', day_count: '4', paid: '3000.00', vat: '321.43', senior_pwd_discount: '0.00', discount: '0.00' }] }, { total_paid: '3000.00', rows: [{ booking: 'B1', day_count: '2', paid: '3000.00', vat: '321.42', senior_pwd_discount: '0.00', discount: '0.00' }] }], // 160.71 a night.
@@ -234,11 +266,14 @@ const CASES = {
     ['A discount comes off the rooms, and the VAT with it', april([left('B1', '2021-04-15 11:00', [['1', '1120.00']], { total_paid: '1000.00', vat: '107.14', discount: '120.00' })]), { total_discount: '120.00' }, { total_paid: '1000.00', total_senior_pwd_discount: '0.00', total_vat: '107.14', total_discount: '120.00' }],
     ['A discount above the listed rooms was for something that is not listed', april([left('B1', '2021-04-15 11:00', [['1', '1120.00']], { total_paid: '3000.00', vat: '321.43', discount: '1500.00' })]), { total_discount: '1500.00', total_vat: '321.43' }, { total_paid: '3000.00', total_vat: null, total_discount: null }],
     ['Two guests one after the other in a room', april([left('B1', '2021-04-15 11:00', [['1', '1120.00']], { total_paid: '1120.00', vat: '120.00' }), left('B2', '2021-04-16 11:00', [['1', '1120.00']], { total_paid: '1120.00', vat: '120.00' })]), { total_paid: '2240.00' }, SAME],
+    ['Leaving at midnight sharp was counted with the day before', april(['2021-04-30 00:00', '2021-04-30 00:01'].map((at, i) => left(`B${i}`, at, [[`${i}`, '1120.00']], { total_paid: '1120.00', vat: '120.00' }))), { total_paid: '1120.00', total_vat: '120.00' }, { rows: [], total_paid: '0.00', total_vat: '0.00' }],
+    ['Payments of nothing counted as days', april([left('B1', '2021-04-15 11:00', [['1', '1120.00'], ['1', '1120.00'], ['1', '1120.00']], { number_of_payments: 3, total_paid: '2000.00', vat: '360.00' })]), { rows: [{ booking: 'B1', day_count: '9', paid: '2000.00', vat: '360.00', senior_pwd_discount: '0.00', discount: '0.00' }] }, { total_paid: '2000.00' }],
   ],
   hotel_statement_of_account: [
     ['Payments from a deposit were taken for credit', { bookings: [owing('B1', 'settled', [reference('charge_to_account', '3000.00', '1')]), owing('B2', 'settled', [reference('from_deposit', '500.00', '2')])], collections: [posted('2000.00')] }, { rows_shown: '2', debits: '2000.00', credits: '500.00', balance: '1500.00' }, { rows_shown: '2', debits: '2000.00', credits: '3000.00', balance: '-1000.00' }],
     ['Equal rows were printed once', { bookings: [owing('B1', 'settled', [reference('from_deposit', '1500.00', '1'), reference('from_deposit', '1500.00', '1')])], collections: [] }, { rows_shown: '1', credits: '1500.00' }, { rows_shown: '0', credits: '0.00' }],
     ['A booking still open was left out', { bookings: [owing('B1', 'open', [reference('charge_to_account', '1500.00', '1'), reference('from_deposit', '100.00', '1')])], collections: [] }, { rows_shown: '0', balance: '0.00' }, { rows_shown: '1', balance: '-1500.00' }],
+    ['Equal rows were one within a booking and not over two', { bookings: [owing('B1', 'settled', [reference('from_deposit', '500.00', 'NA'), reference('from_deposit', '500.00', 'NA')]), owing('B2', 'settled', [reference('from_deposit', '500.00', 'NA')])], collections: [posted('800.00', '2021-04-25 15:00'), posted('800.00', '2021-04-26 15:00')] }, { rows_shown: '4', debits: '1600.00', credits: '1000.00', balance: '600.00' }, {}],
   ],
   hotel_event_contract: [
     ['Only the event counted, with its payments', {
@@ -250,9 +285,9 @@ const CASES = {
 };
 
 const COUNTS = {
-  hotel_room_nights: 4, hotel_room_senior_rate: 5, hotel_room_general_discount: 7, hotel_amenity_discount: 4, hotel_bill_screen: 11, hotel_bill_saved: 12, hotel_agent_share: 2, hotel_package_total: 1, hotel_other_charges: 2,
-  hotel_payment_spread: 9, hotel_deposit_balance: 4, hotel_open_balance: 3, hotel_guest_receivable: 2, hotel_registration_card: 3, hotel_shift_close: 4, hotel_daily_cash_report: 11, hotel_cash_summary_report: 4,
-  hotel_accounting_entries_report: 8, hotel_room_revenue_report: 4, hotel_sales_by_transaction_report: 7, hotel_statement_of_account: 3, hotel_event_contract: 2,
+  hotel_room_nights: 4, hotel_room_senior_rate: 5, hotel_room_general_discount: 7, hotel_amenity_discount: 4, hotel_bill_screen: 13, hotel_bill_saved: 14, hotel_agent_share: 3, hotel_package_total: 1, hotel_other_charges: 2,
+  hotel_payment_spread: 11, hotel_deposit_balance: 5, hotel_open_balance: 3, hotel_guest_receivable: 2, hotel_registration_card: 3, hotel_shift_close: 4, hotel_daily_cash_report: 15, hotel_cash_summary_report: 5,
+  hotel_accounting_entries_report: 10, hotel_room_revenue_report: 5, hotel_sales_by_transaction_report: 9, hotel_statement_of_account: 4, hotel_event_contract: 2,
 };
 
 test('Every hotel calculation is there and has its worked examples', () => {
@@ -359,8 +394,7 @@ const WHY = [
   ['hotel_payment_spread', 'a deduction on the bill', spread('1000.00', [line('room_night', '1000.00'), line('other_charge', '-200.00')]), { payment_per_line: 'perBill', paid_so_far_per_line: 'perBill', change: 'changeOfTotal' }],
   ['hotel_payment_spread', 'more used of a deposit than there was', spread('600.00', [line('room_night', '1000.00')], { pay_type: 'from_deposit', deposits: ['500.00'], earlier_payments_from_deposit: ['700.00'] }), { deposit_available: 'depositEnough', payment_per_line: 'perBill', paid_so_far_per_line: 'perBill' }],
   ['hotel_deposit_balance', 'a deposit given back twice', { events: [{ what: 'deposit', amount: '1000.00' }, { what: 'return_deposit' }, { what: 'return_deposit' }] }, { remaining_deposit: 'depositOnce', refund_total: 'depositOnce', each_refund: 'depositOnce' }],
-  ['hotel_deposit_balance', 'only a payment given back', { events: [{ what: 'deposit', amount: '1000.00' }, { what: 'refund_a_payment', amount: '300.00' }] }, { remaining_deposit: 'refundIsNotDeposit' }],
-  ['hotel_deposit_balance', 'a payment given back and a deposit given back twice', { events: [{ what: 'deposit', amount: '1000.00' }, { what: 'refund_a_payment', amount: '300.00' }, { what: 'return_deposit' }, { what: 'return_deposit' }] }, { remaining_deposit: 'depositOnce+refundIsNotDeposit', refund_total: 'depositOnce', each_refund: 'depositOnce' }],
+  ['hotel_deposit_balance', 'a payment given back and a deposit given back twice', { events: [{ what: 'deposit', amount: '1000.00' }, { what: 'refund_a_payment', amount: '300.00' }, { what: 'return_deposit' }, { what: 'return_deposit' }] }, { remaining_deposit: 'depositOnce', refund_total: 'depositOnce', each_refund: 'depositOnce' }],
   ['hotel_deposit_balance', 'nothing to give back', { events: [{ what: 'return_deposit' }] }, { each_refund: 'nothingIsNoEntry' }],
   ['hotel_statement_of_account', 'a deposit used and a credit sale', oneAccount([reference('charge_to_account', '3000.00', '1'), reference('from_deposit', '500.00', '2')], []), { credits: 'creditSales', balance: 'creditSales' }],
   ['hotel_statement_of_account', 'only more collected than owed', oneAccount([], [posted('200.00')]), { rows_shown: 'onlyWhatIsOnAccount', debits: 'onlyWhatIsOnAccount', balance: 'onlyWhatIsOnAccount' }],
@@ -411,6 +445,7 @@ const WHY = [
   ['hotel_sales_by_transaction_report', 'only two payments', april15({ total_paid: '1120.00', vat: '120.00', number_of_payments: 2 }), { rows: 'daysAreNights' }],
   ['hotel_sales_by_transaction_report', 'only another VAT', april15({ total_paid: '1120.00', vat: '100.00' }), { rows: 'vatOfSale', total_vat: 'vatOfSale' }],
   ['hotel_sales_by_transaction_report', 'a guest who still owes', april15({ total_paid: '1000.00', vat: '120.00', status: 'checked_out_not_settled' }), { rows: 'unsettledToo', total_paid: 'unsettledToo', total_vat: 'unsettledToo' }],
+  ['hotel_sales_by_transaction_report', 'a guest who left at midnight', april([left('B1', '2021-04-30 00:00', [['1', '1120.00']], { total_paid: '1120.00', vat: '120.00' })]), { rows: 'midnightTwice', total_paid: 'midnightTwice', total_vat: 'midnightTwice' }],
   ['hotel_sales_by_transaction_report', 'nothing paid', april15({ vat: '120.00', number_of_payments: 0 }), { rows: 'everyBooking', total_vat: 'everyBooking' }],
   ['hotel_sales_by_transaction_report', 'more paid than the rooms cost', april15({ total_paid: '1500.00', vat: '160.71' }), { rows: 'chargesMissing', total_vat: 'chargesMissing' }],
   ['hotel_sales_by_transaction_report', 'a senior discount', april15({ total_paid: '1020.00', vat: '120.00', senior_pwd_discount: '100.00' }), { rows: 'seniorsMissing', total_vat: 'seniorsMissing', total_senior_pwd_discount: 'seniorsMissing' }],
@@ -447,7 +482,7 @@ const areFigures = (value) => Array.isArray(value) && value.every(isFigure);
 
 test('The causes that are named make up the whole difference, and rounding is told where a part comes from it', async () => {
   const facts = [...Object.entries(CASES).flatMap(([calc, cases]) => cases.map((one) => [calc, one[1]])), ...WHY.map(([calc, , input]) => [calc, input])];
-  assert.equal(facts.length, 214);
+  assert.equal(facts.length, 233);
   const checked = { named: 0, figures: 0, rounded: 0 };
   for (const [calc, input] of facts) {
     const { earlier, suite, reasons } = await HOTEL[calc](input);
@@ -469,7 +504,7 @@ test('The causes that are named make up the whole difference, and rounding is to
       checked.figures += 1;
     }
   }
-  assert.deepEqual(checked, { named: 382, figures: 305, rounded: 51 });
+  assert.deepEqual(checked, { named: 427, figures: 344, rounded: 65 });
 });
 
 test('The largest cause is told first', async () => {
@@ -527,7 +562,7 @@ test('Every reason is one plain sentence or two, and says which figure to trust'
 
 test('Causes that add up are both told, and one that has to be asked is asked', () => {
   const combined = Object.keys(HOTEL_REASONS).filter(isCombined);
-  assert.equal(combined.length, 2045);
+  assert.equal(combined.length, 2266);
   for (const id of combined) {
     const parts = id.split('+').map((one) => HOTEL_REASONS[one]);
     assert.ok(parts.length > 1 && parts.every((part) => HOTEL_REASONS[id].text.includes(part.text)), id);

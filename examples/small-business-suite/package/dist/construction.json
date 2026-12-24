@@ -2,7 +2,7 @@
   "version": 1,
   "package": {
     "name": "small-business-construction",
-    "version": "0.3.3",
+    "version": "0.3.8",
     "title": "Construction, stock and books",
     "requires": {
       "core": ">=5.0.0"
@@ -3720,6 +3720,11 @@
           "type": "string"
         },
         {
+          "name": "Key",
+          "displayName": "Own id",
+          "type": "string"
+        },
+        {
           "name": "Kind",
           "displayName": "Kind",
           "type": "choice",
@@ -3789,6 +3794,10 @@
             {
               "value": "FromDeposit",
               "label": "From deposit"
+            },
+            {
+              "value": "ToRoom",
+              "label": "To a room"
             }
           ],
           "isRequired": true
@@ -3827,6 +3836,12 @@
         {
           "name": "Booking",
           "displayName": "Booking",
+          "type": "reference",
+          "referenceType": "booking"
+        },
+        {
+          "name": "ToBill",
+          "displayName": "Charged to the bill of",
           "type": "reference",
           "referenceType": "booking"
         },
@@ -3888,6 +3903,11 @@
           "referenceType": "payment"
         },
         {
+          "name": "Settles",
+          "displayName": "Pays off an account",
+          "type": "string"
+        },
+        {
           "name": "Note",
           "displayName": "Note",
           "type": "text"
@@ -3922,7 +3942,8 @@
             "from": "Posted",
             "to": "Voided",
             "requiredFields": [
-              "VoidReason"
+              "VoidReason",
+              "Key"
             ]
           }
         ]
@@ -4324,6 +4345,12 @@
                   "field": "Kind",
                   "op": "ne",
                   "value": "DepositUse"
+                },
+                {
+                  "kind": "field",
+                  "field": "MethodKind",
+                  "op": "ne",
+                  "value": "ToRoom"
                 }
               ]
             },
@@ -4623,6 +4650,645 @@
             }
           ],
           "message": "A return only gives money back."
+        },
+        {
+          "name": "settles-is-worked-out",
+          "when": "Save",
+          "all": [
+            {
+              "kind": "field",
+              "field": "Settles",
+              "op": "empty",
+              "value": ""
+            }
+          ],
+          "message": "Whether money pays off an account is worked out by the server."
+        },
+        {
+          "name": "collected-on-account",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "Payment"
+            },
+            {
+              "kind": "field",
+              "field": "Sale",
+              "op": "notEmpty",
+              "value": ""
+            },
+            {
+              "kind": "state",
+              "ref": "{{Sale}}",
+              "contentType": "sale",
+              "op": "ne",
+              "value": "Open"
+            }
+          ],
+          "let": [
+            {
+              "kind": "sum",
+              "contentType": "payment",
+              "where": "Sale={{Sale}};Kind=OnAccount",
+              "sum": "Amount",
+              "state": "Posted",
+              "as": "put"
+            },
+            {
+              "kind": "sum",
+              "contentType": "payment",
+              "where": "Sale={{Sale}};Settles=Account",
+              "sum": "Amount",
+              "state": "Posted",
+              "as": "got"
+            },
+            {
+              "kind": "value",
+              "value": "{{= let.put - let.got }}",
+              "as": "left"
+            }
+          ],
+          "all": [
+            {
+              "kind": "state",
+              "ref": "{{Sale}}",
+              "contentType": "sale",
+              "op": "eq",
+              "value": "Completed"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Sale}}",
+              "contentType": "sale",
+              "field": "Customer",
+              "op": "eq",
+              "value": "{{Customer}}",
+              "message": "This money is not from the customer of that sale."
+            },
+            {
+              "kind": "field",
+              "field": "let.left",
+              "op": "gte",
+              "value": "{{Amount}}"
+            }
+          ],
+          "set": {
+            "Settles": "Account"
+          },
+          "message": "Only {{let.left}} is still owed on this sale."
+        },
+        {
+          "name": "in-turn",
+          "when": "Save",
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{RefundOf}}",
+              "contentType": "payment",
+              "field": "Sale",
+              "as": "sale"
+            }
+          ],
+          "all": [
+            {
+              "kind": "count",
+              "contentType": "turn",
+              "where": "Shift={{Shift}}",
+              "state": "Held",
+              "op": "gt",
+              "value": "0"
+            },
+            {
+              "kind": "count",
+              "contentType": "turn",
+              "where": "Bill={{Booking}}",
+              "state": "Held",
+              "op": "gt",
+              "value": "0",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "Booking",
+                  "op": "notEmpty",
+                  "value": ""
+                }
+              ]
+            },
+            {
+              "kind": "count",
+              "contentType": "turn",
+              "where": "Bill={{let.sale}}",
+              "state": "Held",
+              "op": "gt",
+              "value": "0",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.sale",
+                  "op": "notEmpty",
+                  "value": ""
+                }
+              ]
+            }
+          ],
+          "message": "Somebody else may be saving on the same bill or shift. Take a turn on it first, in the same step."
+        },
+        {
+          "name": "void-in-turn",
+          "when": "Transition",
+          "transition": "Void",
+          "let": [
+            {
+              "kind": "sum",
+              "contentType": "payment",
+              "where": "RefundOf={{Key}}",
+              "sum": "Amount",
+              "state": "Posted",
+              "as": "given"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "ref": "{{Key}}",
+              "contentType": "payment",
+              "field": "Number",
+              "op": "eq",
+              "value": "{{Number}}",
+              "message": "A payment is voided under its own id."
+            },
+            {
+              "kind": "count",
+              "contentType": "turn",
+              "where": "Shift={{Shift}}",
+              "state": "Held",
+              "op": "gt",
+              "value": "0"
+            },
+            {
+              "kind": "count",
+              "contentType": "turn",
+              "where": "Bill={{Booking}}",
+              "state": "Held",
+              "op": "gt",
+              "value": "0",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "Booking",
+                  "op": "notEmpty",
+                  "value": ""
+                }
+              ]
+            },
+            {
+              "kind": "count",
+              "contentType": "turn",
+              "where": "Bill={{Sale}}",
+              "state": "Held",
+              "op": "gt",
+              "value": "0",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "Sale",
+                  "op": "notEmpty",
+                  "value": ""
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "let.given",
+              "op": "lte",
+              "value": "0",
+              "message": "Part of this payment was given back. Void that refund first."
+            }
+          ],
+          "message": "Somebody else may be saving on the same bill or shift. Take a turn on it first, in the same step."
+        },
+        {
+          "name": "stay-within-the-credit-limit",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "Payment"
+            },
+            {
+              "kind": "field",
+              "field": "MethodKind",
+              "op": "eq",
+              "value": "OnCredit"
+            },
+            {
+              "kind": "field",
+              "field": "Booking",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Customer}}",
+              "contentType": "customer",
+              "field": "CreditLimit",
+              "as": "limit"
+            },
+            {
+              "kind": "sum",
+              "contentType": "payment",
+              "where": "Customer={{Customer}};MethodKind=OnCredit",
+              "sum": "Amount",
+              "state": "Posted",
+              "as": "put"
+            },
+            {
+              "kind": "sum",
+              "contentType": "payment",
+              "where": "Customer={{Customer}};MethodKind=OnCredit;Kind=Refund",
+              "sum": "Amount",
+              "state": "Posted",
+              "as": "back"
+            },
+            {
+              "kind": "sum",
+              "contentType": "payment",
+              "where": "Customer={{Customer}};Kind=OnAccount",
+              "sum": "Amount",
+              "state": "Posted",
+              "as": "accounts"
+            },
+            {
+              "kind": "sum",
+              "contentType": "payment",
+              "where": "Customer={{Customer}};Kind=OnAccount;MethodKind=OnCredit",
+              "sum": "Amount",
+              "state": "Posted",
+              "as": "sold"
+            },
+            {
+              "kind": "sum",
+              "contentType": "payment",
+              "where": "Customer={{Customer}};Settles=Account",
+              "sum": "Amount",
+              "state": "Posted",
+              "as": "settled"
+            },
+            {
+              "kind": "value",
+              "value": "{{= let.put - 2 * let.back - let.accounts + let.sold - let.settled + Amount }}",
+              "as": "owed"
+            },
+            {
+              "kind": "value",
+              "value": "{{= let.owed - let.limit }}",
+              "as": "over"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Approval}}",
+              "contentType": "approval",
+              "field": "Action",
+              "as": "action"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Approval}}",
+              "contentType": "approval",
+              "field": "Subject",
+              "as": "subject"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Approval}}",
+              "contentType": "approval",
+              "field": "Amount",
+              "as": "most"
+            }
+          ],
+          "all": [
+            {
+              "kind": "count",
+              "contentType": "turn",
+              "where": "Bill={{Customer}}",
+              "state": "Held",
+              "op": "gt",
+              "value": "0",
+              "message": "Somebody else may be buying on the same account. Take a turn on the customer first, in the same step."
+            },
+            {
+              "kind": "field",
+              "ref": "{{Booking}}",
+              "contentType": "booking",
+              "field": "Customer",
+              "op": "eq",
+              "value": "{{Customer}}",
+              "message": "This is not the customer of that booking."
+            },
+            {
+              "kind": "field",
+              "field": "Approval",
+              "op": "notEmpty",
+              "value": "",
+              "if": [
+                {
+                  "kind": "state",
+                  "ref": "{{Customer}}",
+                  "contentType": "customer",
+                  "op": "ne",
+                  "value": "Merged"
+                },
+                {
+                  "kind": "field",
+                  "field": "let.limit",
+                  "op": "notEmpty",
+                  "value": ""
+                },
+                {
+                  "kind": "field",
+                  "field": "let.over",
+                  "op": "gt",
+                  "value": "0"
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "let.action",
+              "op": "eq",
+              "value": "CreditLimit",
+              "if": [
+                {
+                  "kind": "state",
+                  "ref": "{{Customer}}",
+                  "contentType": "customer",
+                  "op": "ne",
+                  "value": "Merged"
+                },
+                {
+                  "kind": "field",
+                  "field": "let.limit",
+                  "op": "notEmpty",
+                  "value": ""
+                },
+                {
+                  "kind": "field",
+                  "field": "let.over",
+                  "op": "gt",
+                  "value": "0"
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "let.subject",
+              "op": "eq",
+              "value": "{{Booking}}",
+              "if": [
+                {
+                  "kind": "state",
+                  "ref": "{{Customer}}",
+                  "contentType": "customer",
+                  "op": "ne",
+                  "value": "Merged"
+                },
+                {
+                  "kind": "field",
+                  "field": "let.limit",
+                  "op": "notEmpty",
+                  "value": ""
+                },
+                {
+                  "kind": "field",
+                  "field": "let.over",
+                  "op": "gt",
+                  "value": "0"
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "let.most",
+              "op": "gte",
+              "value": "{{let.over}}",
+              "if": [
+                {
+                  "kind": "state",
+                  "ref": "{{Customer}}",
+                  "contentType": "customer",
+                  "op": "ne",
+                  "value": "Merged"
+                },
+                {
+                  "kind": "field",
+                  "field": "let.limit",
+                  "op": "notEmpty",
+                  "value": ""
+                },
+                {
+                  "kind": "field",
+                  "field": "let.over",
+                  "op": "gt",
+                  "value": "0"
+                }
+              ]
+            }
+          ],
+          "message": "This is {{let.over}} over the credit limit of {{let.limit}}. It needs the approval of the owner or a supervisor, for at least that amount."
+        },
+        {
+          "name": "to-a-room",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "MethodKind",
+              "op": "eq",
+              "value": "ToRoom"
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{RefundOf}}",
+              "contentType": "payment",
+              "field": "ToBill",
+              "as": "bill"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "in",
+              "value": "Payment,Refund"
+            },
+            {
+              "kind": "field",
+              "field": "ToBill",
+              "op": "notEmpty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "Booking",
+              "op": "empty",
+              "value": ""
+            },
+            {
+              "kind": "state",
+              "ref": "{{Sale}}",
+              "contentType": "sale",
+              "op": "eq",
+              "value": "Open"
+            },
+            {
+              "kind": "state",
+              "ref": "{{ToBill}}",
+              "contentType": "booking",
+              "op": "eq",
+              "value": "InHouse",
+              "message": "Only a guest who is staying now can be charged on the room."
+            },
+            {
+              "kind": "field",
+              "field": "let.bill",
+              "op": "eq",
+              "value": "{{ToBill}}",
+              "message": "That was charged to another bill.",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "Kind",
+                  "op": "eq",
+                  "value": "Refund"
+                }
+              ]
+            },
+            {
+              "kind": "count",
+              "contentType": "turn",
+              "where": "Bill={{ToBill}}",
+              "state": "Held",
+              "op": "gt",
+              "value": "0",
+              "message": "Somebody else may be changing this bill. Take a turn on it first, in the same step."
+            }
+          ],
+          "message": "Only a sale can be charged to a room, when it is made."
+        },
+        {
+          "name": "bill-only-for-a-room",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "MethodKind",
+              "op": "ne",
+              "value": "ToRoom"
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{RefundOf}}",
+              "contentType": "payment",
+              "field": "ToBill",
+              "as": "bill"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "ToBill",
+              "op": "empty",
+              "value": ""
+            },
+            {
+              "kind": "state",
+              "ref": "{{let.bill}}",
+              "contentType": "booking",
+              "op": "ne",
+              "value": "InHouse",
+              "message": "These goods are still on the bill of a room. Take them off that bill instead of giving money.",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.bill",
+                  "op": "notEmpty",
+                  "value": ""
+                }
+              ]
+            }
+          ],
+          "message": "Only a sale charged to a room names a bill."
+        },
+        {
+          "name": "room-charge-voided-with-the-sale",
+          "when": "Transition",
+          "transition": "Void",
+          "if": [
+            {
+              "kind": "field",
+              "field": "MethodKind",
+              "op": "eq",
+              "value": "ToRoom"
+            }
+          ],
+          "all": [
+            {
+              "kind": "state",
+              "ref": "{{Sale}}",
+              "contentType": "sale",
+              "op": "eq",
+              "value": "Voided"
+            }
+          ],
+          "message": "This was charged to a room. Void the whole sale at the till."
+        },
+        {
+          "name": "approved-over-the-limit",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "MethodKind",
+              "op": "eq",
+              "value": "OnCredit"
+            },
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "Payment"
+            },
+            {
+              "kind": "field",
+              "field": "Approval",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Approval}}",
+              "contentType": "approval",
+              "field": "ApprovedBy",
+              "as": "by"
+            }
+          ],
+          "all": [],
+          "set": {
+            "ApprovedBy": "{{let.by}}"
+          }
         }
       ]
     },
@@ -8752,6 +9418,22 @@
             }
           ],
           "message": "A shift is closed by its own cashier, a supervisor or the owner."
+        },
+        {
+          "name": "close-in-turn",
+          "when": "Transition",
+          "transition": "Close",
+          "all": [
+            {
+              "kind": "count",
+              "contentType": "turn",
+              "where": "Shift={{Key}}",
+              "state": "Held",
+              "op": "gt",
+              "value": "0"
+            }
+          ],
+          "message": "Somebody else may be saving on the same bill or shift. Take a turn on it first, in the same step."
         }
       ]
     },
@@ -9210,6 +9892,19 @@
             "name": "Undo",
             "from": "Moving",
             "to": "Ready"
+          },
+          {
+            "name": "SetAside",
+            "from": "Ready",
+            "to": "Moving",
+            "requiredFields": [
+              "MoveQty"
+            ]
+          },
+          {
+            "name": "Keep",
+            "from": "Moving",
+            "to": "Ready"
           }
         ]
       },
@@ -9370,6 +10065,43 @@
             "MoveSign": "-1",
             "GivenValue": "0"
           }
+        },
+        {
+          "name": "set-aside",
+          "when": "Transition",
+          "transition": "SetAside",
+          "all": [],
+          "set": {
+            "Before": "{{Balance}}",
+            "ValueBefore": "{{Value}}",
+            "CostBefore": "{{AverageCost}}",
+            "SeqBefore": "{{Seq}}",
+            "MoveSign": "0",
+            "GivenValue": "0"
+          }
+        },
+        {
+          "name": "keep",
+          "when": "Transition",
+          "transition": "Keep",
+          "all": [
+            {
+              "kind": "field",
+              "field": "MoveSign",
+              "op": "gte",
+              "value": "0"
+            },
+            {
+              "kind": "field",
+              "field": "MoveSign",
+              "op": "lte",
+              "value": "0"
+            }
+          ],
+          "set": {
+            "MoveQty": "0"
+          },
+          "message": "This stock is moving, so it has to be settled or undone."
         },
         {
           "name": "receive",
@@ -11084,6 +11816,95 @@
         }
       ]
     },
+    "turn": {
+      "displayName": "Turn",
+      "fields": [
+        {
+          "name": "Bill",
+          "displayName": "Id of the bill or sale",
+          "type": "string"
+        },
+        {
+          "name": "Shift",
+          "displayName": "Id of the shift",
+          "type": "string"
+        },
+        {
+          "name": "After",
+          "displayName": "Turns on the bill seen before it",
+          "type": "int"
+        }
+      ],
+      "lifecycle": {
+        "states": [
+          "Asked",
+          "Held",
+          "Done"
+        ],
+        "initialState": "Asked",
+        "transitions": [
+          {
+            "name": "Take",
+            "from": "Asked",
+            "to": "Held"
+          },
+          {
+            "name": "Done",
+            "from": "Held",
+            "to": "Done"
+          }
+        ]
+      },
+      "uniqueness": [
+        {
+          "name": "OneTurnPerBill",
+          "fields": [
+            "Bill"
+          ],
+          "whenState": "Asked"
+        },
+        {
+          "name": "OneTurnPerShift",
+          "fields": [
+            "Shift"
+          ],
+          "whenState": "Asked"
+        }
+      ],
+      "rules": [
+        {
+          "name": "nothing-since-it-was-read",
+          "when": "Transition",
+          "transition": "Take",
+          "if": [
+            {
+              "kind": "field",
+              "field": "After",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "count",
+              "contentType": "turn",
+              "where": "Bill={{Bill}}",
+              "state": "Done",
+              "as": "since"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.since",
+              "op": "lte",
+              "value": "{{After}}"
+            }
+          ],
+          "message": "Somebody else changed this at the same moment. Look at it again."
+        }
+      ]
+    },
     "unitCost": {
       "displayName": "Unit cost build-up",
       "fields": [
@@ -11982,6 +12803,22 @@
         "enabled": true
       }
     },
+    "Bookkeeper/turn": {
+      "create": {
+        "enabled": true
+      },
+      "read": {
+        "enabled": true
+      },
+      "transitions": {
+        "Take": {
+          "enabled": true
+        },
+        "Done": {
+          "enabled": true
+        }
+      }
+    },
     "Bookkeeper/unitCost": {
       "read": {
         "enabled": true
@@ -12153,6 +12990,12 @@
         },
         "Undo": {
           "enabled": true
+        },
+        "SetAside": {
+          "enabled": true
+        },
+        "Keep": {
+          "enabled": true
         }
       }
     },
@@ -12174,6 +13017,22 @@
     "Cashier/taxSetting": {
       "read": {
         "enabled": true
+      }
+    },
+    "Cashier/turn": {
+      "create": {
+        "enabled": true
+      },
+      "read": {
+        "enabled": true
+      },
+      "transitions": {
+        "Take": {
+          "enabled": true
+        },
+        "Done": {
+          "enabled": true
+        }
       }
     },
     "Front desk/account": {
@@ -12326,6 +13185,12 @@
         },
         "Undo": {
           "enabled": true
+        },
+        "SetAside": {
+          "enabled": true
+        },
+        "Keep": {
+          "enabled": true
         }
       }
     },
@@ -12347,6 +13212,22 @@
     "Front desk/taxSetting": {
       "read": {
         "enabled": true
+      }
+    },
+    "Front desk/turn": {
+      "create": {
+        "enabled": true
+      },
+      "read": {
+        "enabled": true
+      },
+      "transitions": {
+        "Take": {
+          "enabled": true
+        },
+        "Done": {
+          "enabled": true
+        }
       }
     },
     "Housekeeping/account": {
@@ -12835,6 +13716,12 @@
         },
         "Undo": {
           "enabled": true
+        },
+        "SetAside": {
+          "enabled": true
+        },
+        "Keep": {
+          "enabled": true
         }
       }
     },
@@ -12898,6 +13785,22 @@
       },
       "update": {
         "enabled": true
+      }
+    },
+    "Owner/turn": {
+      "create": {
+        "enabled": true
+      },
+      "read": {
+        "enabled": true
+      },
+      "transitions": {
+        "Take": {
+          "enabled": true
+        },
+        "Done": {
+          "enabled": true
+        }
       }
     },
     "Owner/unitCost": {
@@ -13618,6 +14521,12 @@
         },
         "Undo": {
           "enabled": true
+        },
+        "SetAside": {
+          "enabled": true
+        },
+        "Keep": {
+          "enabled": true
         }
       }
     },
@@ -13669,6 +14578,22 @@
     "Supervisor/taxSetting": {
       "read": {
         "enabled": true
+      }
+    },
+    "Supervisor/turn": {
+      "create": {
+        "enabled": true
+      },
+      "read": {
+        "enabled": true
+      },
+      "transitions": {
+        "Take": {
+          "enabled": true
+        },
+        "Done": {
+          "enabled": true
+        }
       }
     },
     "Supervisor/unitCost": {

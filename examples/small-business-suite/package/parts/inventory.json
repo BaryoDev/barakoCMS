@@ -545,7 +545,9 @@
      {"name":"Unpack","from":"Ready","to":"Moving","requiredFields":["MoveQty","FromLevel","Pack"]},
      {"name":"Repack","from":"Ready","to":"Moving","requiredFields":["MoveQty","FromLevel","Pack"]},
      {"name":"Settle","from":"Moving","to":"Ready","requiredFields":["Line"]},
-     {"name":"Undo","from":"Moving","to":"Ready"}
+     {"name":"Undo","from":"Moving","to":"Ready"},
+     {"name":"SetAside","from":"Ready","to":"Moving","requiredFields":["MoveQty"]},
+     {"name":"Keep","from":"Moving","to":"Ready"}
     ]
    },
    "uniqueness": [
@@ -624,6 +626,33 @@
       "MoveSign": "-1",
       "GivenValue": "0"
      }
+    },
+    {
+     "name": "set-aside",
+     "when": "Transition",
+     "transition": "SetAside",
+     "all": [],
+     "set": {
+      "Before": "{{Balance}}",
+      "ValueBefore": "{{Value}}",
+      "CostBefore": "{{AverageCost}}",
+      "SeqBefore": "{{Seq}}",
+      "MoveSign": "0",
+      "GivenValue": "0"
+     }
+    },
+    {
+     "name": "keep",
+     "when": "Transition",
+     "transition": "Keep",
+     "all": [
+      {"kind": "field", "field": "MoveSign", "op": "gte", "value": "0"},
+      {"kind": "field", "field": "MoveSign", "op": "lte", "value": "0"}
+     ],
+     "set": {
+      "MoveQty": "0"
+     },
+     "message": "This stock is moving, so it has to be settled or undone."
     },
     {
      "name": "receive",
@@ -2551,6 +2580,12 @@
     },
     "Undo": {
      "enabled": true
+    },
+    "SetAside": {
+     "enabled": true
+    },
+    "Keep": {
+     "enabled": true
     }
    }
   },
@@ -2582,6 +2617,12 @@
     },
     "Undo": {
      "enabled": true
+    },
+    "SetAside": {
+     "enabled": true
+    },
+    "Keep": {
+     "enabled": true
     }
    }
   },
@@ -2604,6 +2645,12 @@
     },
     "Undo": {
      "enabled": true
+    },
+    "SetAside": {
+     "enabled": true
+    },
+    "Keep": {
+     "enabled": true
     }
    }
   },
@@ -2625,6 +2672,12 @@
      "enabled": true
     },
     "Undo": {
+     "enabled": true
+    },
+    "SetAside": {
+     "enabled": true
+    },
+    "Keep": {
      "enabled": true
     }
    }
@@ -3041,7 +3094,9 @@
    "Unpack",
    "Repack",
    "Settle",
-   "Undo"
+   "Undo",
+   "SetAside",
+   "Keep"
   ],
   "purchaseOrder": [
    "Approve",

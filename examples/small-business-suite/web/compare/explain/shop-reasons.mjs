@@ -6,6 +6,7 @@ const ask = (text) => ({ text, right: 'ask' });
 export const REASON_TEXTS = {
   seniorVatOut: suite('A sale to a senior or PWD is free of VAT, so the VAT comes out first and the 20 percent is taken from what is left.'),
   seniorExempt: suite('What a senior or PWD pays for these goods is an exempt sale, so it is not counted as vatable and holds no VAT.'),
+  noVatOnVatFree: suite('Goods sold without VAT hold no VAT for a senior or PWD either. The earlier till worked out VAT on them once the box was ticked.'),
   seniorAllGoods: suite('Every item of the ticket that allows the discount gets it, also one scanned after the senior or PWD was entered.'),
   slipShowsDiscount: suite('The slip shows the shelf price, with the VAT and discount taken off beside it, and not only the lowered price.'),
   exactHalf: suite('The difference is rounding. Amounts are worked out in exact decimals and half a centavo is rounded up, so the result does not depend on how the line was keyed in.'),
@@ -42,7 +43,7 @@ export const REASON_TEXTS = {
   noTaxOnVatFree: suite('Tax is taken from goods with VAT only. The earlier report took 12/112 of all sales, goods sold without VAT among them.'),
   taxByLine: suite('Tax is the VAT of each line rounded to the centavo and then added, and not worked out once on the sales of the day.'),
   zeroNotBlank: suite('When there is nothing to add up, the figure is zero and is shown as zero.'),
-  firstDayCounts: suite('On the first day the running total is what was sold that day, not blank.'),
+  firstDayCounts: suite('When nothing was sold before, the running total is what was sold that day, not blank.'),
   nothingPaid: suite('A sale that comes to zero has no payment, so it adds no row to the list of payments.'),
   cashIsCash: suite('The cash line holds only what was paid in cash. Card sales and sales on account have their own lines.'),
   ownCharges: suite('The report of one cashier holds only the credit sales of that cashier.'),

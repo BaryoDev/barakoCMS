@@ -47,6 +47,9 @@
     "Close",
     "Withdraw"
   ],
+  "reservation": [
+    "Release"
+  ],
   "roomNight": [
     "Release"
   ],
@@ -68,8 +71,10 @@
   "stockLevel": [
     "Arrive",
     "Issue",
+    "Keep",
     "Receive",
     "Repack",
+    "SetAside",
     "Settle",
     "Undo",
     "Unpack"

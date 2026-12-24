@@ -1,7 +1,7 @@
 // Selling. A sale is one batch: the ticket, its payments, its lines with their stock, and the step that completes it. The server refuses to complete a
 // sale whose payments do not add up to its lines, so a half-paid or half-saved sale cannot exist.
 import {
-  ZERO, command, create, dueAfter, fail, getOne, isBlank, listAll, nowText, orZero, reasonOf, stored, sumOf, transition,
+  STEP_LIMIT, ZERO, command, create, dueAfter, fail, getOne, isBlank, listAll, nowText, orZero, reasonOf, stored, sumOf, transition,
 } from '../../inventory/commands/common.mjs';
 import { bringIn, openLevels, placeFor, takeOut } from '../../inventory/commands/stock.mjs';
 import { moveStep } from '../../inventory/commands/moves.mjs';
@@ -10,7 +10,7 @@ import { owedOnAccount } from '../../shared/credit.mjs';
 import { loadSale, openShiftOf, positionOf, settle, tenderSteps, withinCredit } from './money.mjs';
 import { agreedCut, mayAgree } from './agreed.mjs';
 import { priceTicket, shopSettings } from './pricing.mjs';
-import { heedLayaways } from './set-aside.mjs';
+import { heedLayaways, letGo, putAside } from './set-aside.mjs';
 
 export const TOO_MANY = 'This ticket has too many lines to save at once. Finish it as two tickets.';
 
@@ -135,10 +135,19 @@ export async function startLayaway(store, input, ctx) {
   const priced = await priceTicket(store, input, at);
   const id = input.id ?? at.id();
   const agreed = await agreedCut(store, input, at, { sale: id, priced });
-  const { Location } = await shopSettings(store);
-  const head = newSale(at, shift, input, { Key: id, Kind: 'Layaway', PickUpBy: input.pickUpBy, Location: input.location ?? Location, ...remembered(input, priced, agreed) });
+  const settings = await shopSettings(store);
+  const location = input.location ?? settings.Location;
+  mustFitLater(priced.lines);
+  const aside = await putAside(store, at, settings, { lines: priced.lines, location, sale: id });
+  const head = newSale(at, shift, input, { Key: id, Kind: 'Layaway', PickUpBy: input.pickUpBy, Location: location, ...remembered(input, priced, agreed) });
   const deposit = await depositSteps(store, at, shift, input.deposit, { sale: id, customer: input.customer, seq: 1, left: priced.total });
-  return command(at, [...agreed.steps, head, ...deposit.steps], { id, sale: id, total: stored(priced.total), left: stored(priced.total.sub(deposit.amount)), change: deposit.change, warnings: priced.warnings });
+  return command(at, [...agreed.steps, head, ...aside.steps, ...deposit.steps], { id, sale: id, total: stored(priced.total), left: stored(priced.total.sub(deposit.amount)), change: deposit.change, warnings: [...priced.warnings, ...aside.warnings] }, TOO_MANY);
+}
+
+/** A layaway is handed over in one step too, and by then it cannot be split any more. */
+function mustFitLater(lines) {
+  const steps = lines.reduce((sum, { item }) => sum + (item.TrackStock ? 4 : 1), 15);
+  if (steps > STEP_LIMIT) fail('This is too much for one layaway. Start two.', 'lines');
 }
 
 async function depositSteps(store, at, shift, deposit, { sale, customer, seq, left }) {
@@ -173,7 +182,8 @@ export async function releaseLayaway(store, input, ctx) {
   const { shift, at } = await atTill(store, ctx);
   const { sale, held, seq } = await openLayaway(store, input);
   const whole = { customer: sale.Customer, customerName: sale.CustomerName, location: sale.Location, ...sale.Basket, approval: input.approvedBy ? undefined : sale.Basket.approval?.id, approvedBy: input.approvedBy, payments: input.payments, cashier: input.cashier };
-  return complete(store, at, shift, whole, { id: sale.id, saved: sale, before: held, seq });
+  const made = await complete(store, at, shift, whole, { id: sale.id, saved: sale, before: held, seq });
+  return { ...made, steps: [...made.steps, ...await letGo(store, sale.id)] };
 }
 
 // Voiding.
@@ -192,7 +202,7 @@ export async function voidSale(store, input, ctx) {
   const uses = await listAll(store, 'basicGoodsUse', { where: { Sale: sale.id }, state: 'Counted' });
   const steps = [
     transition(sale.id, 'Void', { VoidReason: reason, VoidedAt: nowText(ctx), VoidedBy: input.voidedBy }),
-    ...payments.filter((p) => p.state === 'Posted').map((p) => transition(p.id, 'Void', { VoidReason: reason })),
+    ...payments.filter((p) => p.state === 'Posted').map((p) => transition(p.id, 'Void', { Key: p.id, VoidReason: reason })),
     ...uses.map((use) => transition(use.id, 'Void')), ...back.steps,
   ];
   return command(at, steps, { id: sale.id, sale: sale.id, warnings: back.warnings });

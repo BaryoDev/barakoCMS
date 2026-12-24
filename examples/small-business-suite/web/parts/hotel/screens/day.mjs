@@ -15,6 +15,16 @@ const chargeColumns = [
   { key: 'VatAmount', title: 'VAT', type: 'money', total: true },
   { key: 'LineTotal', title: 'Amount', type: 'money', total: true },
 ];
+const priceColumns = [
+  { key: 'kind', title: 'Kind', value: (p) => CHARGE_KINDS[p.kind] ?? p.kind },
+  { key: 'description', title: 'Charge', wrap: true },
+  { key: 'guest', title: 'Guest' },
+  { key: 'qty', title: 'Quantity', type: 'number' },
+  { key: 'price', title: 'Price', type: 'money' },
+];
+const whoColumns = [{ key: 'by', title: 'Written by', value: (p) => p.by || 'Not in the staff list' }, { key: 'approvedBy', title: 'Approved by', value: (p) => p.approvedBy || 'Nobody' }];
+const typedColumns = [...priceColumns, { key: 'amount', title: 'Amount', type: 'money', total: true }, ...whoColumns];
+const cheaperColumns = [...priceColumns, { key: 'usual', title: 'Usual price', type: 'money' }, { key: 'below', title: 'Less than usual', type: 'money', total: true }, ...whoColumns];
 const isMoney = (p) => !['FromDeposit', 'OnCredit'].includes(p.MethodKind);
 const signed = (p) => (GIVEN_BACK.includes(p.Kind) ? dec(p.Amount).neg() : dec(p.Amount));
 
@@ -51,9 +61,10 @@ export function DayReport({ store, ctx, navigate }) {
           <${Row}><${Button} onClick=${() => navigate('hotel-desk')}>Go to the front desk<//><//><//>
       <//>
       <${Tables} r=${r} see=${see} />
+      <${UnusualPrices} of=${r.unusualPrices} navigate=${navigate} />
     <//>`}<//>
     ${entries && html`<${Entries} ...${entries} navigate=${navigate} onClose=${() => setEntries(null)} />`}
-    ${printing && html`<${PrintSheet} name="hotel-day" store=${store} ctx=${ctx} title="Daily cash report" copyOf=${{ id: `${day}:${shift}`, stamp: [r.byMeans, r.vat, r.countedCash] }} sizes onClose=${() => setPrinting(false)}>${(size) => html`<${MoneySheet} report=${{ ...r, shift: shift ? r.shift : null }} title=${dayTitle(day)} small=${size === '80mm'} extra=${[['Rooms and guests', undefined, 'strong'], ...roomRows(r)]} />`}<//>`}
+    ${printing && html`<${PrintSheet} name="hotel-day" store=${store} ctx=${ctx} title="Daily cash report" copyOf=${{ id: `${day}:${shift}`, stamp: [r.byMeans, r.vat, r.countedCash] }} sizes onClose=${() => setPrinting(false)}>${(size) => html`<${MoneySheet} report=${{ ...r, shift: shift ? r.shift : null }} title=${dayTitle(day)} small=${size === '80mm'} extra=${[['Rooms and guests', undefined, 'strong'], ...roomRows(r), ...unusualRows(r.unusualPrices)]} />`}<//>`}
   <//>`;
 }
 
@@ -83,6 +94,19 @@ function Tables({ r, see }) {
       ['Sales with VAT, without the VAT', r.vat.vatable], ['VAT', r.vat.vat], ['Sales free of VAT', r.vat.exempt], ['Service charge', r.vat.serviceCharge], ['Total charges', r.vat.total, 'total'],
       ['VAT taken off for seniors and PWD', r.vat.lessVat, 'note'], ['Senior and PWD discount', r.vat.statutoryDiscount, 'note']]} /></div><//>`;
 }
+
+/** The whole day, also when one shift is chosen: a price belongs to the bill and not to a drawer. */
+function UnusualPrices({ of: { typed, cheaper, capped }, navigate }) {
+  const table = (caption, rows, columns, title) => html`<${DataTable} caption=${caption} rows=${rows} columns=${columns} capped=${capped} onOpen=${(p) => navigate('hotel-bill', { id: p.Booking })} openLabel="Open the bill of" empty=${{ title }} />`;
+  return html`<${Panel} title="Prices typed by hand and cheaper than usual"><${Stack}>
+    <p>Everything written on this day, also for nights to come. Nothing here has to be wrong. Ask about what you do not expect.</p>
+    ${table('Typed by hand', typed, typedColumns, 'No price was typed by hand')}
+    ${table('Cheaper than usual', cheaper, cheaperColumns, 'No price was below the usual one')}
+  <//><//>`;
+}
+
+const unusualRows = ({ typed, cheaper, cheaperTotal }) => [
+  ['Prices typed by hand and cheaper than usual', undefined, 'strong'], ['Typed by hand', count(typed)], ['Cheaper than usual', count(cheaper)], ['Less than the usual price', money(cheaperTotal)]];
 
 const count = (x) => String(Array.isArray(x) ? x.length : x?.rows?.length ?? x ?? 0);
 

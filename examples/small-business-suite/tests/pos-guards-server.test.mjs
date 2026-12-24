@@ -8,6 +8,8 @@ import { run } from '../web/engine/run.mjs';
 import * as stock from '../web/parts/inventory/commands.mjs';
 import * as till from '../web/parts/pos/commands.mjs';
 import { withApproval } from '../web/parts/shared/approval.mjs';
+import { saveTaxRates } from '../web/parts/shared/tax-rates.mjs';
+import { inTurn } from '../web/parts/shared/turns.mjs';
 import { setUpBusiness } from '../tools/setup-business.mjs';
 import { packageDocument } from './pos-helper.mjs';
 
@@ -36,11 +38,19 @@ async function signIn(name) {
   };
   const store = new ApiStore({ baseUrl: SUITE_SERVER, packageDocument: packageDocument('shop') });
   await store.login(`${name}@staff.invalid`, STAFF_PASSWORD);
+  const get = async (entry) => (await call('GET', `/api/contents/${entry}`, null, body.token)).body;
+  // What anybody can write by hand as well: the turns that money needs.
+  const turns = async (contentType, { Shift, RefundOf, MethodKind, Customer }, steps) => {
+    if (contentType !== 'payment') return steps;
+    return inTurn({ id }, { bills: [RefundOf && (await get(RefundOf)).data.Sale, MethodKind === 'OnCredit' && Customer], shifts: [Shift] }, steps);
+  };
   return {
-    send, store, token: body.token,
-    create: async (contentType, data, own = id()) => ({ id: own, ...await send([{ op: 'create', contentType, id: own, data }]) }),
-    move: (entry, transition, data) => send([{ op: 'transition', id: entry, transition, data }]),
-    get: async (entry) => (await call('GET', `/api/contents/${entry}`, null, body.token)).body,
+    send, store, token: body.token, get,
+    create: async (contentType, data, own = id()) => ({ id: own, ...await send(await turns(contentType, data, [{ op: 'create', contentType, id: own, data }])) }),
+    move: (entry, transition, data) => {
+      const steps = [{ op: 'transition', id: entry, transition, data }];
+      return send(transition === 'Close' ? inTurn({ id }, { shifts: [entry] }, steps) : steps);
+    },
     put: async (entry, data) => (await call('PUT', `/api/contents/${entry}`, { data }, body.token)).status,
   };
 }
@@ -58,7 +68,7 @@ async function prepare() {
   const staff = Object.fromEntries((await admin.list('staff')).map((entry) => [entry.data.Name.split(' ')[0].toLowerCase(), entry.id]));
   const methods = Object.fromEntries((await admin.list('payMethod')).map((entry) => [entry.data.Kind, entry.id]));
   const place = (await admin.list('location'))[0].id;
-  const [tax] = await admin.list('taxSetting');
+  const tax = (await admin.list('taxSetting')).find((entry) => !entry.data.ReplacedOn);
   const steps = [];
   const goods = (data) => { steps.push({ op: 'create', contentType: 'item', id: id(), data: { Code: `G-${id().slice(0, 8)}`, Unit: 'piece', Kind: 'Service', TrackStock: false, ...data } }); return steps.at(-1).id; };
   const items = { service: goods({ Name: 'Repair', Price: 1120 }), medicine: goods({ Name: 'Cough syrup', Price: 112, DiscountEligible: true }), basic: goods({ Name: 'Soap', Price: 100 }) };
@@ -70,8 +80,8 @@ async function prepare() {
 }
 
 const shiftData = (staff, more = {}) => ({ Cashier: staff, Drawer: `T-${id().slice(0, 8)}`, BusinessDate: DAY, OpenedAt: now(), OpeningCash: 0, ...more });
-async function openDrawer({ cashier, staff }) {
-  const made = await cashier.create('shift', shiftData(staff.jun));
+async function openDrawer({ cashier, staff }, more) {
+  const made = await cashier.create('shift', shiftData(staff.jun, more));
   assert.equal(made.why, '');
   return made.id;
 }
@@ -86,7 +96,7 @@ async function newSale(shop, more = {}) {
   return key;
 }
 const lineData = (shop, sale, more = {}) => ({
-  Sale: sale, LineNo: 1, Item: shop.items.service, Description: 'Repair', Qty: 1, Unit: 'piece', Factor: 1, UnitPrice: 1120, ListPrice: 1120, VatRate: 0.12, VatClass: 'Vatable', PriceIncludesVat: true, BusinessDate: DAY, ...more,
+  Sale: sale, LineNo: 1, Item: shop.items.service, Description: 'Repair', Qty: 1, Unit: 'piece', Factor: 1, UnitPrice: 1120, ListPrice: 1120, TaxSetting: shop.tax.id, VatRate: 0.12, VatClass: 'Vatable', PriceIncludesVat: true, BusinessDate: DAY, ...more,
 });
 const payData = (shop, more = {}) => ({ Kind: 'Payment', Method: shop.methods.Cash, MethodKind: 'Cash', Amount: 1120, Shift: shop.shift, BusinessDate: DAY, PaidAt: now(), Seq: 1, ...more });
 const approvalData = (shop, more = {}) => ({ Action: 'Refund', Amount: 1120, RequestedBy: shop.staff.jun, ApprovedBy: shop.staff.noel, Reason: 'Broken', BusinessDate: DAY, ...more });
@@ -273,6 +283,107 @@ test('Amounts nobody means are refused', live, async () => {
   const sale = await newSale(shop);
   assert.equal((await shop.cashier.create('payment', payData(shop, { Sale: sale, Amount: 99999999999 }))).status, 400);
   assert.equal((await shop.cashier.create('saleLine', lineData(shop, sale, { Qty: 1e9 }))).status, 400);
+});
+
+test('A shift of an earlier day is opened only with an approval for that shift and that day', live, async () => {
+  const shop = await start();
+  const Key = id();
+  const day = dayBack(3);
+  const late = (more) => shop.cashier.create('shift', shiftData(shop.staff.jun, { Key, BusinessDate: day, ...more }), Key);
+  refused(await late({}), /for today/);
+  refused(await late({ Approval: await approved(shop, { Action: 'LateShift', Subject: id(), BusinessDate: day }) }), /approval/);
+  refused(await late({ Approval: await approved(shop, { Action: 'LateShift', Subject: Key }) }), /approval/);
+  refused(await late({ Approval: await approved(shop, { Action: 'Refund', Subject: Key, BusinessDate: day }) }), /approval/);
+  const Approval = await approved(shop, { Action: 'LateShift', Subject: Key, BusinessDate: day });
+  accepted(await late({ Approval }));
+  assert.equal((await shop.cashier.get(Key)).data.BusinessDate, day);
+  const again = id();
+  refused(await shop.cashier.create('shift', shiftData(shop.staff.jun, { Key: again, BusinessDate: day, Approval }), again), /./);
+});
+
+test('Money and the close of a shift take turns, also when the requests are written by hand', live, async () => {
+  const base = await start();
+  const shop = { ...base, shift: await openDrawer(base) };
+  const sale = await newSale(shop);
+  const pay = (more) => ({ op: 'create', contentType: 'payment', id: id(), data: payData(shop, { Sale: sale, ...more }) });
+  const close = { op: 'transition', id: shop.shift, transition: 'Close', data: { Key: shop.shift, ClosedAt: now(), CountedCash: 0, ExpectedCash: 0, OverShort: 0, Report: { a: 1 } } };
+  refused(await shop.cashier.send([pay()]), /Take a turn/);
+  refused(await shop.cashier.send([close]), /Take a turn/);
+  const turns = (steps) => inTurn({ id }, { shifts: [shop.shift] }, steps);
+  const [paid, closed] = await Promise.all([shop.cashier.send(turns([pay()])), shop.cashier.send(turns([close]))]);
+  assert.equal(Number(paid.ok) + Number(closed.ok), 1, `${paid.why} ${closed.why}`);
+  refused(paid.ok ? closed : paid, /should hold 1120|closed/);
+});
+
+/** Goods with stock, made by the owner through the program. */
+async function stocked(shop, qty) {
+  const ctx = { now: new Date(), businessDate: DAY, user: { ...shop.owner.store.user }, shift: shop.shift, settings: {}, id };
+  const made = await run(shop.owner.store, stock.addItem, { code: `A-${id().slice(0, 8)}`, name: 'Fan', unit: 'piece', price: 100, cost: 60, kind: 'Goods', vat: 'Vatable', opening: { location: shop.place, qty } }, ctx);
+  const [level] = await shop.owner.store.list('stockLevel', { where: { Item: made.result.id } });
+  return { item: made.result.id, level: level.id };
+}
+
+test('Goods put aside for a layaway are not sold to somebody else', live, async () => {
+  const shop = await start();
+  const [settings] = await shop.admin.list('stockSetting');
+  await shop.admin.update(settings.id, { ...settings.data, BelowZero: 'Refuse' });
+  const { item, level } = await stocked(shop, 3);
+  const customer = id();
+  accepted(await shop.cashier.create('customer', { LastName: 'Pacatang' }, customer));
+  const ctx = { now: new Date(), businessDate: DAY, user: { ...shop.cashier.store.user }, shift: shop.shift, settings: {}, id };
+  await run(shop.cashier.store, till.startLayaway, { customer, lines: [{ item, qty: 2 }] }, ctx);
+  const buy = async (qty) => {
+    const [sale, line] = [await newSale(shop), id()];
+    const data = lineData(shop, sale, { Item: item, Description: 'Fan', Qty: qty, UnitPrice: 100, ListPrice: 100, Location: shop.place, Level: level, StockQty: -qty });
+    return shop.cashier.send([
+      { op: 'transition', id: level, transition: 'Issue', data: { MoveQty: qty } }, { op: 'create', contentType: 'saleLine', id: line, data }, { op: 'transition', id: level, transition: 'Settle', data: { Line: line } },
+    ]);
+  };
+  refused(await buy(2), /2(\.0+)? of Fan are put aside for a layaway/);
+  const [kept] = await shop.cashier.store.list('reservation', { where: { Item: item } });
+  refused(await shop.cashier.move(kept.id, 'Release'), /still open/);
+  accepted(await buy(1));
+  await shop.admin.update(settings.id, { ...settings.data });
+});
+
+test('What a customer owes stays within the credit limit, also when two sales are sent at once', live, async () => {
+  const shop = await start();
+  const customer = id();
+  accepted(await shop.supervisor.create('customer', { LastName: 'Digal', CreditLimit: 2000 }, customer));
+  const onAccount = async (seq) => {
+    const sale = await newSale(shop, { Customer: customer });
+    accepted(await shop.cashier.create('saleLine', lineData(shop, sale)));
+    const more = { Kind: 'OnAccount', Method: shop.methods.OnCredit, MethodKind: 'OnCredit', Sale: sale, Customer: customer };
+    const steps = [
+      { op: 'create', contentType: 'payment', id: id(), data: payData(shop, more) },
+      { op: 'transition', id: sale, transition: 'Complete', data: { Total: 1120, CompletedAt: now(), Tenders: 1, Shift: shop.shift, Cashier: shop.staff.jun, BusinessDate: DAY, Customer: customer, CreditSeq: seq } },
+    ];
+    return { sale, steps, turns: (bills) => inTurn({ id }, { bills, shifts: [shop.shift] }, steps) };
+  };
+  const made = [await onAccount(1), await onAccount(2)];
+  refused(await shop.cashier.send(made[0].turns([])), /Take a turn on the customer/);
+  const answers = await Promise.all(made.map(({ turns }) => shop.cashier.send(turns([customer]))));
+  assert.equal(answers.filter((answer) => answer.ok).length, 1, answers.map((answer) => answer.why).join(' '));
+  refused(answers.find((answer) => !answer.ok), /240(\.0+)? over the credit limit of 2000/);
+
+  const { sale, steps } = made[answers.findIndex((answer) => !answer.ok)];
+  const Approval = await approved(shop, { Action: 'Credit', Subject: sale, Amount: 240 });
+  const agreed = [steps[0], { ...steps[1], data: { ...steps[1].data, Approval } }];
+  accepted(await shop.cashier.send(inTurn({ id }, { bills: [customer], shifts: [shop.shift] }, agreed)));
+});
+
+test('Rates that were replaced are refused from the day of the new ones', live, async () => {
+  const shop = await start();
+  const sale = await newSale(shop);
+  const { ReplacedOn, Ended, ...old } = shop.tax.data;
+  if (old.EffectiveFrom < DAY) await saveTaxRates(shop.owner.store, { data: { ...old, EffectiveFrom: DAY, PwdRate: 0.25 } });
+  const settings = await shop.admin.list('taxSetting');
+  assert.ok(settings.length >= 2);
+  const [current, before] = [settings.find((entry) => entry.data.EffectiveFrom === DAY), settings.find((entry) => entry.data.EffectiveFrom < DAY && entry.data.ReplacedOn)];
+  const medicine = { Item: shop.items.medicine, Description: 'Cough syrup', UnitPrice: 112, ListPrice: 112, DiscountKind: 'PWD', DiscountIds: 'PWD-1', Entitled: 1, People: 1, RemovesVat: true };
+  refused(await shop.cashier.create('saleLine', lineData(shop, sale, { ...medicine, TaxSetting: before.id, DiscountRate: 0.2 })), /not those in force/);
+  accepted(await shop.cashier.create('saleLine', lineData(shop, sale, { ...medicine, TaxSetting: current.id, DiscountRate: 0.25 })));
+  shop.tax = current;
 });
 
 test('The till itself sells, takes a deposit, returns in parts and closes within these rules', live, async () => {

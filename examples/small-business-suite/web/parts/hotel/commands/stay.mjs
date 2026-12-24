@@ -101,7 +101,7 @@ async function endBooking(store, input, ctx, name, what) {
   const lines = standing(folio.lines);
   const steps = [
     ...nights.map((n) => releaseNight(ctx, n)), ...lines.flatMap((line) => undoLine(line, ctx, reason)),
-    changeState(ctx, booking, name, name === 'Cancel' ? 'Cancelled' : 'NoShow', { EndReason: reason }),
+    changeState(ctx, booking, name, name === 'Cancel' ? 'Cancelled' : 'NoShow', { EndReason: reason, Key: booking.id }),
   ];
   const owed = owedWithout(folio, lines);
   const warnings = [

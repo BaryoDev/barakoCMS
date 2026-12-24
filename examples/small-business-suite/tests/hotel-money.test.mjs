@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Hotel, SUPERVISOR, day, refused, senior } from './hotel-helper.mjs';
 import { dayReport, shiftReport } from '../web/parts/hotel/reports.mjs';
 import { CODES } from '../web/parts/books/chart.mjs';
+import { inTurn } from '../web/parts/shared/turns.mjs';
 
 test('A deposit is used first and the rest is paid; it never counts twice as cash', async () => {
   const hotel = await Hotel.open();
@@ -92,10 +93,13 @@ test('A payment is voided while its shift is open; once it is closed the command
 
 test('The store refuses to void a payment of a closed shift, whoever asks', async () => {
   const hotel = await Hotel.open();
-  const { payment } = await hotel.pay(await hotel.book(), 200);
+  const booking = await hotel.book();
+  const { payment } = await hotel.pay(booking, 200);
+  const { shift } = hotel.ctx;
   await hotel.closeShift(1200);
   hotel.as(SUPERVISOR);
-  await assert.rejects(hotel.store.batch([{ op: 'transition', id: payment, transition: 'Void', data: { VoidReason: 'Late' } }], { key: crypto.randomUUID() }), { status: 422 });
+  const late = { op: 'transition', id: payment, transition: 'Void', data: { VoidReason: 'Late', Key: payment } };
+  await assert.rejects(hotel.store.batch(inTurn(hotel.ctx, { bills: [booking], shifts: [shift] }, [late]), { key: crypto.randomUUID() }), (error) => error.status === 422 && /shift is closed/.test(error.message));
 });
 
 test('A deposit already used cannot be voided under the payment it covered', async () => {

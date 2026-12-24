@@ -1,6 +1,6 @@
 // From the list of what is low to goods on the shelf in two deliveries, and what is then owed.
 import assert from 'node:assert/strict';
-import { CORD, cents, check, onHand, runLow } from './inventory-browser.mjs';
+import { CORD, cents, check, onHand, orderCordsOnly, runLow } from './inventory-browser.mjs';
 
 async function owed({ go, sees, text }) {
   await go('#reports-payables');
@@ -16,7 +16,7 @@ await check('buy', 'reorder, receive half, receive the rest', async (shop) => {
   assert.equal(await onHand(shop, CORD, 'piece'), 2);
 
   await go('#inventory-reorder');
-  await line(CORD).waitFor();
+  await orderCordsOnly(shop);
   await keep('reorder');
   await button(/Make 1 order, PHP 364\.00/).click();
   await sees('1 order made for 1 item', page.locator('body'));

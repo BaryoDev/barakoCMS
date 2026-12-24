@@ -30,7 +30,10 @@ Exact shapes and small additions. Every row a report returns has the entry's fie
 - Voiding a payment, opening a bill again and merging customers belong to the owner or a supervisor in the package itself, so `approvedBy` does not help there. They may void a payment they took themselves.
 - A shift is opened by the person who works in it and closed by them, a supervisor or the owner.
 - A rule cannot tell: that the tax setting named on a charge is the newest one; a cheaper price chosen from the list; a typed price where the list has none (other, restaurant, late check-out); an extra bed or breakfast without its
-  night. The commands work out the first, and ask for approval of the last. A program that checks in, cancels or opens a booking again without a turn is not stopped.
+  night. The commands work out the first, and ask for approval of the last. The day report shows the prices (`unusualPrices`), and `docs/known-limits.md` tells the owner.
+- Checking in, checking out, cancelling, a no show and opening again need a turn on the booking, also from another program. Cancel and MarkNoShow need `Key`, the booking's own id.
+- The server writes `UsualPrice` (the price in the default price list, or of the item or package, at that moment) and `EnteredBy` (the user id) on every charge, whatever the caller sends. A charge with a `MadeOn` more than a day ago is
+  refused unless it belongs to a shift of that day that is still open.
 - One guest in a room: checking in writes a `roomUse` for each room, and the store holds one per room that is `In`. The booking's `RoomTaken` must name one. A program that writes only one `roomUse` for a booking of several rooms, or that ends somebody else's, is not stopped. A room that joins a stay on a later day is only guarded from the day somebody moves in with a command.
 - `MadeOn` and `EndedOn` (nights and charges) and `History` (bookings) hold the business day of each change. `dayReport`, `arrivals`, `departures`, `inHouse` and `guestLedger` for a day that is over show it as it stood that day. The total number of rooms is today's.
 - `Staying` on a booking is true from check-in to check-out, because the server's list cannot filter on a state.
@@ -50,7 +53,8 @@ Exact shapes and small additions. Every row a report returns has the entry's fie
   `booking` has the real `Arrival` and `Departure`, `BookedDeparture`, `nights` and `rooms` (codes). `totals` adds `gross`, `lessVat`, `refunded`.
 - `dayReport`: `{ date, shift, shifts, openingCash, cashIn, cashOut, expectedCash, countedCash, overShort, byMeans: [{ means, received, paidOut, net, count }], byKind: [{ kind, amount, count }], refunds,
   deposits: { taken, used, returned }, chargesByKind: [{ kind, count, gross, statutoryDiscount, otherDiscount, vat, serviceCharge, total }], vat: { vatable, vat, exempt, lessVat, statutoryDiscount, serviceCharge, total },
-  rooms: { total, blocked, occupied, occupancy, nightsSold, revenue, averageRate }, arrivals, departures, inHouse, payments, capped }`. `countedCash` and `overShort` are null while a shift is open.
+  rooms: { total, blocked, occupied, occupancy, nightsSold, revenue, averageRate }, arrivals, departures, inHouse, payments, unusualPrices, capped }`. `unusualPrices` is `{ typed, cheaper, cheaperTotal, capped }` with rows
+  `{ id, Booking, number, guest, kind, description, first, count, qty, price, usual, amount, below, by, approvedBy, at }` for charges written on that day, always of the whole day. `countedCash` and `overShort` are null while a shift is open.
 - `shiftReport(store, { shift })`: the same money part for one shift, plus `opening`, `cheques: [{ number, bank, amount }]`, `counted`, `differences`, `saved` (what was stored when it closed).
 - `arrivals`, `departures`, `inHouse` `(store, { date })`: `{ date, rows: [{ ...booking, rooms, nights, balance, overdue }], capped }`. `housekeeping`: `rows: [{ id, code, type, floor, state, note, guest, leaving, arriving, staying }]`.
 - `roomRevenue(store, { from, to })`: `{ nightsSold, revenue, netRevenue, occupancy, averageRate, byRoom: [], byType: [] }`. `revenue` includes VAT and leaves out service charge; occupancy is a share, 0.75 for 75 percent.

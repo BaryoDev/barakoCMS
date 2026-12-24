@@ -60,6 +60,10 @@ another. Nothing is printed. Run it again whenever there are new rooms or new pe
 **5. Sign in** at `https://192.168.1.10` with a name from the staff file, such as `carla`. Use the `admin` account for setting up only. In
 Setup, This device says when everything is on the device and it can work without internet. Then have your accountant confirm the tax settings.
 
+**6. Try it before you rely on it.** Do the [ten-minute check](docs/phone-check.md) on one Android phone and one iPhone. **It has not been done yet**: the
+suite was tried only in a desktop browser at the size of a phone. Then use it beside your present method for a week, as in the
+[pilot week](docs/pilot-week.md). [What the suite cannot stop](docs/known-limits.md) lists what to watch.
+
 ### HTTPS
 
 Browsers keep a page for offline use only when it comes over HTTPS that the device trusts, so this part cannot be skipped. There are two ways.
@@ -88,6 +92,32 @@ docker compose --env-file settings.txt cp db-backup:/backups /media/usb/suite-ba
 
 To put one back, `./restore.sh` lists them and `./restore.sh <name or file>` restores one, after asking. Everything entered since that
 backup is lost, except what still waits on a device. Try it once before you rely on it.
+
+### Your data as spreadsheets
+
+```bash
+node ../tools/save-copy.mjs ~/hotel-copy
+```
+
+It writes one file for each kind of entry, voided ones too, which any spreadsheet program opens. Use it when you stop, or to keep a copy that does not
+need the suite. The files hold guest details: keep them where only the owner can open them. To put data back into the suite, use a backup.
+
+### Phones and guest details
+
+An entry waiting to be sent stays on the device as plain text in the browser's storage. The screen shows it only to the person who made it and to
+supervisors, but somebody who gets into the phone itself could read it. That includes the ID number and name of a senior or a person with
+a disability when they got a discount, because the server needs them to accept the entry. Lists read before stay on the device too, so that it works without internet.
+
+They are not encrypted by the suite, on purpose. The only honest key would come from the password, and then a forgotten or renewed password would
+make waiting sales unreadable for good, and a supervisor could not send them for somebody who left. A key kept beside them would protect nothing.
+
+What a small hotel should do:
+
+- Put a screen lock on every phone, tablet and computer. Phones of today encrypt what they hold while they are locked.
+- One person for each phone is best. On a shared one, everybody signs in with their own name.
+- Before handing over, going home, or lending a phone, wait for "Everything is sent", then sign out.
+- When a phone is lost, give its user a new password the same day: `node ../tools/setup-business.mjs --new-password maria`.
+- Before you sell or give a phone away, clear the browser's data for this address, or reset the phone.
 
 ### A newer version
 
@@ -125,6 +155,7 @@ backup of step 2 before step 6.
 | What you see | What to do |
 | :--- | :--- |
 | "No internet" on every device | `docker compose --env-file settings.txt ps` shows what is not running; `up -d` starts it again |
+| "Not saved yet" | The server is slow or does not answer. The entry is kept and sent again by itself, which can take ten minutes. Do not enter it a second time |
 | "Not accepted" with a number | Press it. Each entry says why the server refused it: correct the cause and send again, or take it out |
 | "This shift is closed" | The shift was closed on another device while this one had no internet. Press Enter in an open shift: the entries keep their day, or carry it in a note. The closed shift shows that money as over, the other one as short |
 | "Waits for that person" | Somebody else made it on this device. It goes when they sign in here, or a supervisor sends it in their own name |

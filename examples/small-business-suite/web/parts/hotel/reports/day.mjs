@@ -1,6 +1,7 @@
 // The daily cash report. Every payment of the day's shifts is counted once, by shift and never by clock.
 import { cmp, dayFrom, dec, fail, getOne, listAll, stored, sumOf, today } from '../commands/common.mjs';
 import { drawerFigures, moneyFigures } from '../../shared/drawer.mjs';
+import { unusualPrices } from './prices.mjs';
 import { withNames } from './shift.mjs';
 import { dayOfStays } from './stays.mjs';
 import { kindRows, lineTotals, roomMoney, share, trueAmounts } from './reading.mjs';
@@ -11,13 +12,16 @@ export async function dayReport(store, { date: asked, shift: only } = {}, ctx) {
   if (chosen && chosen.BusinessDate !== date) fail('This shift belongs to another day.', 'shift');
   const where = { BusinessDate: date };
   const readShifts = async () => (chosen ? [chosen] : listAll(store, 'shift', { where }));
-  const [money, posted, stays] = await Promise.all([readShifts().then((shifts) => moneyOf(store, shifts)), listAll(store, 'folioLine', { where, state: 'Posted' }), dayOfStays(store, date)]);
+  const [money, posted, stays, unusual] = await Promise.all([
+    readShifts().then((shifts) => moneyOf(store, shifts)), listAll(store, 'folioLine', { where, state: 'Posted' }), dayOfStays(store, date),
+    listAll(store, 'staff').then((staff) => unusualPrices(store, date, staff)),
+  ]);
   const lines = await trueAmounts(store, posted);
   const { nightsSold, revenue, averageRate } = roomMoney(lines);
   const { gross, otherDiscount, ...vat } = lineTotals(lines);
   return {
     date, shift: chosen?.id ?? null, ...money, chargesByKind: kindRows(lines), vat, rooms: { ...roomsOn(stays), nightsSold, revenue, averageRate },
-    ...stays.lists, capped: Boolean(money.capped || posted.capped || stays.capped),
+    ...stays.lists, unusualPrices: unusual, capped: Boolean(money.capped || posted.capped || stays.capped || unusual.capped),
   };
 }
 

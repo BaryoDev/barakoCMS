@@ -2,6 +2,7 @@
 import { dec } from '../../engine/decimal.mjs';
 import { figure, isAbove } from './hotel-desk.mjs';
 import { dateOf } from './hotel-answer.mjs';
+import { netInBinary } from '../earlier/hotel-rounding.mjs';
 import { ZERO, cents, roughly, total, most, uniqueBy, plain, amounts, isDuring, underLaw } from './hotel-causes-figures.mjs';
 
 export const pieces = (counts) => total(Object.entries(counts ?? {}).map(([value, many]) => dec(value).mul(figure(many))));
@@ -23,7 +24,7 @@ function paymentsWithLines({ bookings, payments }) {
 
 /** Payments with the ones that look the same taken for one, as the earlier report did it for all but the halls. */
 const isMerged = (p) => p.section && p.section !== 'halls';
-const mergeKey = (p) => (p.section === 'rooms' ? ['room', p.line.line, dateOf(p.paid_at), plain(p.amount)] : ['item', p.line.item, plain(p.line.price_after_discount), plain(p.amount)]);
+const mergeKey = (p) => (p.section === 'rooms' ? ['room', p.line.room, p.line.date, plain(p.line.rate_charged), p.guest, dateOf(p.paid_at), plain(p.amount)] : ['item', p.line.item, plain(p.line.price_after_discount), plain(p.amount)]);
 const mergedPackages = (input) => total(uniqueBy(packageLines(input), (r) => [r.guest, plain(r.total), plain(r.outside), plain(r.inside)]).map((r) => r.inside));
 
 export function dayModel(input, has) {
@@ -163,7 +164,7 @@ export const creditModel = (input, has, facts) => (has('creditOfDay')
   ? amounts(input.payments.filter((p) => rangeOf(input).isIn(p.shift) && p.pay_type === 'charge_to_account')) : paidDuring(input, facts, ['charge_to_account']));
 
 /** The earlier way rounds the income, after a division in floating point, and the suite rounds the VAT. They differ at half a centavo only. */
-const roughNet = (gross) => roughly(gross.div('1.12'), (gross.toNumber() / (1 + 0.12)).toFixed(2));
+const roughNet = (gross) => roughly(gross.div('1.12'), netInBinary(gross));
 const netOfVat = (gross) => gross.sub(cents(gross.sub(gross.div('1.12'))));
 
 // Income and its VAT come from parts: { into: room or hall, gross, isFree }, isFree for a night without VAT.

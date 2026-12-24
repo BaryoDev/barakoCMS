@@ -371,6 +371,21 @@ test('An entry another desk moved on leaves the lists it no longer belongs to', 
   assert.equal((await store.list('shift', { state: 'Open' })).length, 0);
 });
 
+test('An entry that was changed until it no longer fits what was asked for leaves the list, whatever the filter', async () => {
+  const cheap = { Rate: { gte: 500, lte: 1500 } };
+  for (const where of [cheap, { Code: { contains: '10' }, ...cheap }, { Rate: 1000 }, { rate: { lt: 1500 } }]) {
+    const { server, store } = await start();
+    const [stays, leaves] = [id(), id()];
+    await store.batch([make('room', stays, { Code: '101', Rate: 1000 }), make('room', leaves, { Code: '102', Rate: 1000 })]);
+    assert.equal((await store.list('room', { where })).length, 2);
+    server.store.user = owner;
+    await server.store.update(leaves, { Code: '102', Rate: 2000 });
+    assert.deepEqual((await store.list('room', { where })).map((entry) => entry.id), [stays], JSON.stringify(where));
+    server.down = true;
+    assert.deepEqual((await store.list('room', { where })).map((entry) => entry.id), [stays], JSON.stringify(where));
+  }
+});
+
 test('A device that cannot write refuses the sale and shows nothing of it', async () => {
   const { store, persistence, shift } = await sellingOffline();
   persistence.commit = async () => { throw new Error('The disk is full.'); };
@@ -703,6 +718,12 @@ test('A batch the server is still busy with is asked for again calmly for more t
   const answer = await store.batch([make('room', room, { Code: '101', Rate: 1000 })], { key: 'stuck' });
   assert.equal(answer.queued, true);
   assert.deepEqual([store.status.slow, store.status.waiting, store.status.conflicts], [true, 1, 0]);
+  // Another question is answered at once, and still nobody may be told that this one is saved.
+  await store.sync();
+  server.fail = (method, path) => path.endsWith('/batch');
+  await store.list('room');
+  assert.equal(store.status.slow, true);
+  server.fail = () => false;
   for (let minute = 1; minute <= 10; minute++) {
     await pass(minute * MINUTE);
     const [item] = store.queue();

@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CODES } from '../web/parts/books/chart.mjs';
 import { dated, id, isLive, make, manilaToday, move, oldDay, openBusiness } from './access-helper.mjs';
+import { inTurn } from '../web/parts/shared/turns.mjs';
 
 const where = isLive ? 'on the server' : 'in the local store';
 let opened;
@@ -25,7 +26,7 @@ function voucher(amount, more = {}) {
 }
 
 const openShift = (staff, date = manilaToday(), Key = id()) => make('shift', { Key, Cashier: staff, Drawer: `Till ${id().slice(0, 8)}`, BusinessDate: date, OpenedAt: new Date().toISOString(), OpeningCash: 1000 }, Key);
-const closeShift = (shift, cash) => move(shift, 'Close', { Key: shift, ClosedAt: new Date().toISOString(), CountedCash: cash, ExpectedCash: cash, OverShort: 0, Report: {} });
+const closeShift = (shift, cash) => inTurn({ id }, { shifts: [shift] }, [move(shift, 'Close', { Key: shift, ClosedAt: new Date().toISOString(), CountedCash: cash, ExpectedCash: cash, OverShort: 0, Report: {} })]);
 
 test(`An entry by hand is for the owner, the supervisor and the bookkeeper, ${where}`, async () => {
   const { allowed, refused } = bound(await business());
@@ -184,7 +185,7 @@ test(`The report of a closed shift is final for vouchers and deposits too, ${whe
   await allowed('Owner', move(early[0].id, 'Void', { VoidReason: 'Written twice' }), back(early, 300));
   const deposit = make('bankDeposit', { ...dated(manilaToday()), FromAccount: CODES.cash, BankAccount: CODES.bank, Amount: 100, Shift: shift });
   await allowed('Supervisor', deposit);
-  await allowed('Cashier', closeShift(shift, 400));
+  await allowed('Cashier', ...closeShift(shift, 400));
 
   await refused('Owner', move(late[0].id, 'Void', { VoidReason: 'Too late' }), /closed/);
   await refused('Owner', move(deposit.id, 'Void', { VoidReason: 'Too late' }), /closed/);
@@ -198,7 +199,7 @@ test(`A month closes only once its last shift is closed, ${where}`, async () => 
   const month = manilaToday().slice(0, 7);
   const shift = await allowed('Cashier', openShift(at.staff.Cashier));
   await refused('Bookkeeper', closeOf(month), /open shift/);
-  await allowed('Cashier', closeShift(shift, 1000));
+  await allowed('Cashier', ...closeShift(shift, 1000));
   const close = await allowed('Bookkeeper', closeOf(month));
   await refused('Bookkeeper', manual(taken), /is closed/);
   await allowed('Owner', move(close, 'Reopen', { Note: 'This check is done' }));

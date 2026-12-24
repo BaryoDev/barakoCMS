@@ -6,6 +6,7 @@ import { approvalFor } from '../../shared/approval.mjs';
 import { bringIn, openLevels } from '../../inventory/commands/stock.mjs';
 import { loadSale, methodIn, openAccounts, paymentStep, positionOf, refundSteps, refundable, settle } from './money.mjs';
 import { discountOf } from './pricing.mjs';
+import { letGo } from './set-aside.mjs';
 import { TOO_MANY, atTill } from './sell.mjs';
 
 /**
@@ -129,7 +130,7 @@ export async function cancelLayaway(store, input, ctx) {
       steps.push(...refundSteps(at, shift, sources, { kind: 'DepositReturn', sale: sale.id, customer: sale.Customer, approve: agreed, method, amount, payment, seq: last + steps.length + 1 }));
     }
   }
-  return command(at, [...approvals, ...steps, transition(sale.id, 'Cancel', { EndReason: reason })], { id: sale.id, refunded: stored(held) });
+  return command(at, [...approvals, ...steps, transition(sale.id, 'Cancel', { EndReason: reason }), ...await letGo(store, sale.id)], { id: sale.id, refunded: stored(held) });
 }
 
 /**
@@ -156,7 +157,7 @@ export async function collect(store, input, ctx) {
     const last = left.isZero();
     const seq = row.payments.reduce((top, p) => Math.max(top, p.Seq ?? 0), 0) + 1;
     steps.push(paymentStep(at, shift, {
-      kind: 'Payment', method: paid.method, amount, sale: row.sale.id, customer, seq, payment: input, given: paid.given && (last ? amount.add(paid.change) : amount), change: last ? paid.change : ZERO,
+      kind: 'Payment', method: paid.method, amount, sale: row.sale.id, customer: row.sale.Customer, seq, payment: input, given: paid.given && (last ? amount.add(paid.change) : amount), change: last ? paid.change : ZERO,
     }));
   }
   return command(at, steps, { id: steps[0].id, payments: steps.map((step) => step.id), amount: stored(wanted), change: stored(paid.change), left: stored(owed.sub(wanted)) });

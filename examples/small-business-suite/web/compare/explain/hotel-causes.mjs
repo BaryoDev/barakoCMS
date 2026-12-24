@@ -4,8 +4,9 @@
 import { dec } from '../../engine/decimal.mjs';
 import { figure, isAbove, isBelow, number, sizeOf } from './hotel-desk.mjs';
 import { dateOf } from './hotel-answer.mjs';
+import { seniorInBinary } from '../earlier/hotel-rounding.mjs';
 import { causesOf, together, withRounding } from './hotel-causes-pick.mjs';
-import { ZERO, cents, cut, isInCentavos, isNothing, total, least, most, uniqueBy, plain, amounts, isDuring, underLaw } from './hotel-causes-figures.mjs';
+import { ZERO, cents, cut, isInCentavos, isNothing, total, least, most, uniqueBy, plain, amounts, isDuring, isJustAfter, endsMonth, roughly, underLaw } from './hotel-causes-figures.mjs';
 import {
   pieces, IN_DRAWER, drawerModel, dayModel, daySales, creditRows, nightDiscounts, seniorValue, promoValue, summaryCash, entryCash, foundAtCount, slipsModel, creditModel, OF_INCOME, income, vatOfIncome,
 } from './hotel-causes-shifts.mjs';
@@ -44,7 +45,7 @@ function billModel(input, isOn, kind) {
   }
   const beyond = has('floor') ? rest : ZERO;
 
-  const sums = { discount: beyond, senior: ZERO, vatOff: ZERO, taxed: [] };
+  const sums = { discount: beyond, senior: ZERO, lawOn: ZERO, vatOff: ZERO, taxed: [] };
   for (const line of lines) {
     const off = line.isOpen ? offOf(line.price, line.afterPercent.sub(line.part)) : ZERO;
     const isLaw = isAbove(share) && line.isOpen && (BY_LAW.has(line.name) || has('lawCovers'));
@@ -60,9 +61,10 @@ function billModel(input, isOn, kind) {
     // Only where the suite itself gives this discount does it leave out the VAT.
     const isFree = lawWins && BY_LAW.has(line.name) && !isBelow(line.price);
     const promo = isPromo && (!lawWins || has('better')) ? off : ZERO;
-    const law = isLaw && (lawWins || has('better')) ? (kind === 'saved' ? lawOn(line.price.sub(promo)) : full) : null;
+    const priceOfLaw = kind === 'saved' ? line.price.sub(promo) : line.price;
+    const law = isLaw && (lawWins || has('better')) ? lawOn(priceOfLaw) : null;
     sums.discount = sums.discount.add(promo);
-    if (law) Object.assign(sums, { senior: sums.senior.add(law.senior), vatOff: sums.vatOff.add(isFree ? law.vatOff : 0) });
+    if (law) Object.assign(sums, { lawOn: sums.lawOn.add(priceOfLaw), senior: sums.senior.add(law.senior), vatOff: sums.vatOff.add(isFree ? law.vatOff : 0) });
     sums.taxed.push(line.price.sub(promo).sub(isFree && !has('vatOfSenior') ? law.own : 0));
   }
   if (kind === 'saved') storeDiscount(sums, { has, share, vat, rate, beyond });
@@ -71,7 +73,8 @@ function billModel(input, isOn, kind) {
   const taxOf = (base) => base.sub(base.div(vat.add(1)));
   const tax = has('perCharge') ? cents(taxOf(total(sums.taxed).sub(sums.stored ?? 0))) : total(sums.taxed.map((base) => cents(taxOf(base)))).sub(cents(taxOf(sums.stored ?? ZERO)));
   // The sum of parts can miss the last digits of a division, which matters at half a centavo.
-  const senior = cents(sums.senior.round(12));
+  const exactly = sums.senior.round(12);
+  const senior = has('perCharge') && !share.isZero() ? roughly(exactly, seniorInBinary(sums.lawOn.div(vat.add(1)), number(given), people, rate.toNumber())) : cents(exactly);
   return {
     gross, discount: sums.discount, senior, tax, vatOff, isTwice: (isNew || hasFailed) && has('discountOnce'), paid: total(input.payments), restaurant: total(charges.restaurant ?? []),
   };
@@ -81,7 +84,7 @@ function billModel(input, isOn, kind) {
 function storeDiscount(sums, { has, share, vat, rate, beyond }) {
   const kept = has('perCharge') ? cut(sums.discount) : cents(sums.discount);
   sums.stored = kept.sub(sums.discount).add(beyond);
-  if (has('better')) sums.senior = sums.senior.sub(sums.stored.mul(share).mul(rate).div(vat.add(1)));
+  if (has('better')) Object.assign(sums, { senior: sums.senior.sub(sums.stored.mul(share).mul(rate).div(vat.add(1))), lawOn: sums.lawOn.sub(sums.stored) });
   sums.discount = kept;
 }
 
@@ -150,25 +153,24 @@ const othersTotal = (charges, has) => total(othersTaken(charges, has).map(otherT
 function depositModel({ events }, has) {
   let [taken, used, returned] = [ZERO, ZERO, ZERO];
   const refunds = [];
-  let paidBack = ZERO;
   const left = () => taken.sub(used).sub(has('depositOnce') ? 0 : returned);
   for (const { what, amount } of events) {
     const value = figure(amount);
     if (what === 'deposit') taken = taken.add(value);
     if (what === 'payment_from_deposit' && value.cmp(left()) <= 0) used = used.add(value);
-    if (what === 'refund_a_payment') { refunds.push(value); paidBack = paidBack.add(value); }
+    if (what === 'refund_a_payment') refunds.push(value);
     if (what === 'return_deposit') { const back = left(); refunds.push(back); returned = returned.add(back); }
   }
   const rows = has('nothingIsNoEntry') ? refunds : refunds.filter((one) => !one.isZero());
-  return { rows, all: total(refunds), remaining: taken.sub(used).sub(returned).sub(has('refundIsNotDeposit') ? paidBack : 0) };
+  return { rows, all: total(refunds), remaining: taken.sub(used).sub(returned) };
 }
 
 function statementModel({ bookings, collections }, has) {
   const type = has('creditSales') ? 'from_deposit' : 'charge_to_account';
   const wanted = (rows) => (has('nothingIsNoEntry') ? rows : rows.filter((row) => isAbove(row.amount)));
   const once = (rows, keyOf) => (has('rowsOneByOne') ? uniqueBy(rows, keyOf) : rows);
-  const credits = once(wanted(bookings.filter((b) => b.status === 'settled' || !has('openToo')).flatMap((b) => b.payments.filter((p) => p.pay_type === type).map((p) => ({ ...p, booking: b.booking })))),
-    (p) => [p.booking, plain(p.amount), p.reference_code ?? '', p.reference_number ?? '']);
+  const credits = once(wanted(bookings.filter((b) => b.status === 'settled' || !has('openToo')).flatMap((b) => b.payments.filter((p) => p.pay_type === type).map((p) => ({ ...p, booking: b.booking, left: b.checked_out })))),
+    (p) => [p.booking, p.left, plain(p.amount), p.reference_code ?? '', p.reference_number ?? '']);
   // What can be taken goes by what the guest really owes, whatever the statement prints.
   let owed = total(bookings.flatMap((b) => b.payments).filter((p) => p.pay_type === 'charge_to_account').map((p) => p.amount));
   const taken = once(wanted(collections), (c) => [c.posted_at, plain(c.amount), c.explanation ?? '', c.bank ?? '', c.check_number ?? '']).map((row) => {
@@ -208,11 +210,10 @@ function contractModel(input, has) {
 
 // Reports over a period. nights: [{ room, price, date, status, left }], leavers: bookings whose guest left.
 
-const nextIsFirst = (day) => new Date(Date.parse(`${day}T00:00:00Z`) + 86400000).toISOString().slice(8, 10) === '01';
-
 function revenueModel({ nights, from, to }, has) {
-  if (has('monthEnd') && nextIsFirst(to)) return 'blank';
-  const counted = nights.filter((night) => (night.status === 'settled' || !has('unsettledToo')) && isDuring(has('revenueByNight') ? night.left : night.date, { from, to }));
+  if (has('monthEnd') && endsMonth(to)) return 'blank';
+  const hasLeft = ({ left }) => left && (isDuring(dateOf(left), { from, to }) || isJustAfter(left, { to }));
+  const counted = nights.filter((night) => (night.status === 'settled' || !has('unsettledToo')) && (has('revenueByNight') ? hasLeft(night) : isDuring(night.date, { from, to })));
   const rooms = new Map();
   for (const { room, price } of counted) rooms.set(room, [...(rooms.get(room) ?? []), price]);
   return [...rooms].map(([room, prices]) => [room, prices.length, total(prices)]).sort();
@@ -242,7 +243,8 @@ function vatOfRooms({ room_nights: nights, discount }) {
 }
 
 function salesModel(input, has) {
-  const isLeft = (b) => b.status !== 'open' && b.checked_out && isDuring(dateOf(b.checked_out), { from: input.from_date, to: input.to_date });
+  const period = { from: input.from_date, to: input.to_date };
+  const isLeft = (b) => b.status !== 'open' && b.checked_out && (isDuring(dateOf(b.checked_out), period) || (has('midnightTwice') && isJustAfter(b.checked_out, period)));
   const listed = input.bookings.filter((b) => isLeft(b) && (b.status === 'settled' || !has('unsettledToo')) && (!has('everyBooking') || (isAbove(b.number_of_payments) && isAbove(b.number_of_room_nights))));
   return listed.map((b) => {
     const known = knownFacts(b);
@@ -256,7 +258,7 @@ function salesModel(input, has) {
   });
 }
 
-const LISTED = ['unsettledToo', 'everyBooking'];
+const LISTED = ['unsettledToo', 'everyBooking', 'midnightTwice'];
 
 /** A row the earlier report left out can have a figure that is not known, and that needs its own reason. */
 function salesRows(input, has) {
@@ -315,7 +317,7 @@ export const CAUSES = {
     check_out_allowed: open(mayLeave, ['afterDiscounts', 'wholeBill', 'settleRule']),
   },
   hotel_deposit_balance: {
-    remaining_deposit: [['depositOnce', 'refundIsNotDeposit'], (input, has) => depositModel(input, has).remaining],
+    remaining_deposit: [['depositOnce'], (input, has) => depositModel(input, has).remaining],
     refund_total: [['depositOnce'], (input, has) => depositModel(input, has).all],
     each_refund: [['depositOnce', 'nothingIsNoEntry'], (input, has) => depositModel(input, has).rows],
   },

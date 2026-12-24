@@ -90,4 +90,4 @@ export function fromHeld(sale, options) {
 
 const MOST_STEPS = 100;
 /** A sale is saved in one go of at most a hundred steps, three for each line with stock. Said before the customer stands at the end of the line. */
-export const isNearlyFull = (ticket, tracked) => ticket.lines.reduce((steps, line) => steps + (tracked(line.item) ? 3 : 1), 8) > MOST_STEPS - 6;
+export const isNearlyFull = (ticket, tracked) => ticket.lines.reduce((steps, line) => steps + (tracked(line.item) ? 3 : 1), 14) > MOST_STEPS - 6;

@@ -28,8 +28,9 @@
 //
 // The persistence belongs to one tenant on one device.
 
-import { asJson, lower, PackageView, plain, same, StoreError } from './package.mjs';
+import { lower, PackageView, plain, same, StoreError } from './package.mjs';
 import { LocalStore, MemoryPersistence, withTotals } from './local-store.mjs';
+import { conditionsOf, meets } from './filters.mjs';
 import { deepEqual } from './validate.mjs';
 
 const UUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
@@ -97,7 +98,7 @@ export class OfflineStore {
   get status() {
     const own = this.#queue.filter((item) => this.#isOwn(item));
     const refused = this.#queue.filter((item) => item.refused && this.#mayHandle(item));
-    const slow = this.#slow || own.some((item) => item.busy);
+    const slow = this.#slow || own.some((item) => item.slow);
     return { online: this.#online, slow, needsSignIn: this.#needsSignIn, waiting: own.filter((item) => !item.refused).length, conflicts: refused.length, others: this.#queue.filter((item) => !this.#isOwn(item)).length };
   }
 
@@ -289,6 +290,7 @@ export class OfflineStore {
       const next = { ...item, key: crypto.randomUUID(), body, user: { id, name, roles }, tries: isUnanswered(item) ? item.tries : 0, ...idsOf(JSON.parse(body).steps) };
       delete next.refused;
       delete next.busy;
+      delete next.slow;
       await this.#persistence.commit({ put: [queueRecord(next)] });
       this.#queue[this.#queue.indexOf(item)] = next;
       await this.#rebuild();
@@ -411,6 +413,7 @@ export class OfflineStore {
   /** The server still works on an earlier try of this one. What does not build on it goes ahead meanwhile. */
   async #putAside(item) {
     item.busy = (item.busy ?? 0) + 1;
+    item.slow = true;
     if (item.direct) await this.#exclusively(async () => {
       item.direct = false;
       await this.#showOrNote(item);
@@ -449,6 +452,7 @@ export class OfflineStore {
         return;
       }
       delete item.busy;
+      delete item.slow;
       item.refused = { status: error.status, step: error.step, message: error.message };
       item.direct = false;
       await this.#persistence.commit({ put: [queueRecord(item)] });
@@ -460,6 +464,7 @@ export class OfflineStore {
 
   async #postpone(item, error) {
     this.#needsSignIn = error.status === 401;
+    item.slow = isTooSlow(error);
     await this.#stopWaiting();
     this.#moved(item);
     if (!this.#needsSignIn) this.#later();
@@ -608,9 +613,9 @@ export class OfflineStore {
     return fetched;
   }
 
-  #matchingCache(typeName, { where, state }) {
-    return [...this.#cache.values()].filter((entry) => same(entry.type, typeName) && (state === undefined || same(entry.state, state))
-      && Object.entries(where).every(([name, value]) => deepEqual(entry.data[name] ?? null, asJson(value))));
+  #matchingCache(typeName, { where = {}, state }) {
+    const wanted = conditionsOf(this.#packages.type(typeName), where);
+    return [...this.#cache.values()].filter((entry) => same(entry.type, typeName) && (state === undefined || same(entry.state, state)) && meets(entry.data, wanted));
   }
 
   /** Keeps what the server sent, unless this device already knows something newer, or the person who asked has left. */
@@ -782,7 +787,7 @@ function unreadable(error) {
 }
 
 const pad = (seq) => String(seq).padStart(12, '0');
-const queueRecord = ({ shown, note, busy, ...item }) => [`queue:${pad(item.seq)}`, item];
+const queueRecord = ({ shown, note, busy, slow, ...item }) => [`queue:${pad(item.seq)}`, item];
 const bare = ({ stale, moment, ...entry }) => ({ ...entry, data: plain(entry.data) });
 
 /** The ids a batch writes, the ones it moves on, and every id it names. */

@@ -12,13 +12,15 @@ const TAX_IN_REPORTS = '0.12';
 const sum = (rows, of) => rows.reduce((total, row) => total.add(of(row)), ZERO);
 const yesNo = (value) => (value ? 'yes' : 'no');
 const isAboveZero = (value) => dec(value).cmp(0) > 0;
+const savedCost = (value, off) => (off.has('costKept') ? dec(value) : cut(value));
 const savedQty = (value, off) => (off.has('qtyKept') ? dec(value) : cut(value));
 
 // The till.
 
 /**
- * A line just scanned is worked out in exact decimals. After its quantity or price is changed, and that includes the senior tick, it is worked out in
- * binary numbers. A quantity below zero became 1, which is a change too. The senior price is the shelf price less 20 percent, with the VAT left in.
+ * A line starts with a quantity of one, worked out in exact decimals. After another quantity is typed it is worked out in binary numbers, and after the
+ * senior tick that follows it in decimals again. A quantity below zero became 1, which counts as typed. The senior price is the shelf price less 20
+ * percent, with the VAT left in, and the tick works out VAT for goods without VAT as well.
  */
 function tillLine({ price, quantity, vatable, senior_discountable: eligible, scanned_after_senior_box: late }, { senior_box_ticked: ticked, vat_rate: vatRate, senior_pwd_rate: seniorRate }, off) {
   const shelf = off.has('priceAsTyped') ? dec(price) : rounded(price);
@@ -27,12 +29,15 @@ function tillLine({ price, quantity, vatable, senior_discountable: eligible, sca
   const withVat = dec(1).add(vatRate);
   const share = isSenior ? dec(1).sub(seniorRate) : dec(1);
   const less = isSenior && vatable && off.has('seniorVatOut') ? withVat : dec(1);
-  const isExempt = isSenior && off.has('seniorExempt');
+  const isTyped = !dec(quantity).eq(1);
   const gross = off.has('grossRounded') ? rounded(shelf.mul(qty)) : null;
-  const line = { shelf, qty, isTaxed: vatable && !isExempt };
-  if (off.has('exactHalf') || (dec(quantity).eq(1) && !isSenior)) {
+  const line = { shelf, qty, isTaxed: vatable && !(isSenior && off.has('seniorExempt')) };
+  if (off.has('exactHalf')) {
     const charged = (gross ?? shelf.mul(qty)).mul(share).div(less);
     Object.assign(line, { unit: shelf.mul(share).div(less), amount: rounded(charged), vat: rounded(charged.mul(vatRate).div(withVat)) });
+  } else if (isTyped === isSenior) {
+    const unit = shelf.mul(share).div(less);
+    Object.assign(line, { unit, amount: rounded(gross ? gross.mul(share).div(less) : unit.mul(qty)), vat: rounded(qty.mul(unit.div(withVat)).mul(vatRate)) });
   } else {
     const unit = (shelf.toNumber() * share.toNumber()) / less.toNumber();
     const count = qty.toNumber();
@@ -40,7 +45,8 @@ function tillLine({ price, quantity, vatable, senior_discountable: eligible, sca
     Object.assign(line, { unit: decFromBinary(unit), amount: roundBinary(amount), vat: roundBinary(count * (unit / withVat.toNumber()) * dec(vatRate).toNumber()) });
   }
   if (off.has('vatFromCharged')) line.vat = rounded(line.amount.mul(vatRate).div(withVat));
-  if (!line.isTaxed) line.vat = ZERO;
+  const hasVat = vatable ? line.isTaxed : isSenior && !off.has('noVatOnVatFree');
+  if (!hasVat) line.vat = ZERO;
   return line;
 }
 
@@ -59,7 +65,7 @@ export function posSale({ lines, tendered, ...sale }, off = NONE) {
   const isCash = !off.has('wholeCentavos') || dec(cash).eq(dec(cash).round(2));
   const accepted = lines.length > 0 && isCash && dec(cash).cmp(total) >= 0;
   const vatable = off.has('vatSplitAddsUp') ? sum(withVat, (line) => line.amount.sub(line.vat)) : taxed.div(dec(1).add(sale.vat_rate));
-  const answer = { total_due: money(total), vatable_sales: money(vatable), vat: money(sum(worked, (line) => line.vat)), non_vat_sales: money(total.sub(taxed)), accepted: yesNo(accepted) };
+  const answer = { total_due: money(total), vatable_sales: money(vatable), vat: money(sum(withVat, (line) => line.vat)), non_vat_sales: money(total.sub(taxed)), accepted: yesNo(accepted) };
   if (!accepted) return answer;
   const saved = worked.map((line) => savedLine(line, off));
   return {
@@ -155,8 +161,7 @@ export function xReading({ sales, reading_date: day, cashier }, off = NONE) {
 
 /** The cost of today, not of the day of the sale. */
 function costOf(items, item, off) {
-  const cost = items[item]?.cost || 0;
-  return off.has('costKept') ? dec(cost) : cut(cost);
+  return savedCost(items[item]?.cost || 0, off);
 }
 
 /** What the goods of some sale lines cost. */
@@ -168,7 +173,7 @@ function lineCosts(items, lines, off) {
 }
 
 /** The tax inside an amount, whatever the goods. */
-const taxInside = (amount) => dec(amount).mul(TAX_IN_REPORTS).div('1.12');
+const taxInside = (amount) => rounded(dec(amount).mul(TAX_IN_REPORTS).div('1.12'), 6);
 
 function taxOf(sales, gross, off) {
   const isCounted = (line) => !off.has('noTaxOnVatFree') || line.free.isZero();
@@ -176,17 +181,20 @@ function taxOf(sales, gross, off) {
   return taxInside(off.has('noTaxOnVatFree') ? gross.sub(sum(sales, (sale) => sale.non_vat)) : gross);
 }
 
-/** Tax is taken as 12/112 of all sales, goods without VAT included, and the cash line shows gross sales. */
+/** Tax is taken as 12/112 of all sales, goods without VAT included, and the cash line shows gross sales. Net sales are rounded before the cost is taken off. */
 function salesStatus(own, everyone, items, off) {
   if (own.length === 0) return BLANK;
   const gross = totals(own);
   const tax = taxOf(own, gross, off);
-  const cost = lineCosts(items, own.flatMap((sale) => sale.lines), off);
+  const net = rounded(gross.sub(tax));
+  const lines = own.flatMap((sale) => sale.lines);
+  const cost = lineCosts(items, lines, off);
+  const ofCost = (value) => (lines.length === 0 ? 'blank' : money(value));
   const paidBy = (sales, type) => sales.filter((sale) => sale.pay_type === type);
   const charged = paidBy(off.has('ownCharges') ? own : everyone, 'credit');
   const count = String(own.length);
   return {
-    gross_sales: money(gross), total_tax: money(tax), net_sales: money(gross.sub(tax)), total_cost: money(cost), gross_profit: money(gross.sub(tax).sub(cost)),
+    gross_sales: money(gross), total_tax: money(tax), net_sales: money(net), total_cost: ofCost(cost), gross_profit: ofCost(net.sub(cost)),
     cash_sales_line: money(off.has('cashIsCash') ? totals(paidBy(own, 'cash')) : gross), total_charge: charged.length === 0 && !off.has('zeroNotBlank') ? 'blank' : money(totals(charged)), sales_count: count, customers: count,
   };
 }
@@ -233,7 +241,7 @@ export function productSales({ items, sales, report_date: day }, off = NONE) {
   };
   const all = figures(lines);
   const share = (profit, of, blank) => (of.isZero() ? blank : profit.div(of));
-  const percentOf = ({ profit, net, cost }) => (off.has('profitAfterVat') ? net.isZero() ? 'blank' : rounded(profit.div(net), 4).mul(HUNDRED) : share(profit.mul(HUNDRED), cost, ZERO));
+  const percentOf = ({ profit, net, cost }) => (off.has('profitAfterVat') ? net.isZero() ? 'blank' : rounded(profit.div(net), 4).mul(HUNDRED) : rounded(share(profit.mul(HUNDRED), cost, ZERO), 6));
   const ratio = off.has('marginOnSales') ? all.net.isZero() ? 'blank' : rounded(all.profit.div(all.net), 4) : share(all.profit, all.cost, 'blank');
   const shown = (value) => (value === 'blank' ? value : money(value));
   return {
@@ -261,7 +269,7 @@ function document(lines, accepted, off) {
   const add = (amounts) => money(sum(amounts, (amount) => (off.has('linesAddUp') ? rounded(amount) : amount)));
   const answer = { accepted: yesNo(accepted), screen_total: add(lines.map((line) => dec(line.cost).mul(line.quantity))) };
   if (!accepted) return answer;
-  const saved = lines.filter((line) => !off.has('zeroLineLeftOut') || !dec(line.quantity).isZero()).map((line) => ({ qty: savedQty(line.quantity, off), cost: line.cost }));
+  const saved = lines.filter((line) => !off.has('zeroLineLeftOut') || !dec(line.quantity).isZero()).map((line) => ({ qty: savedQty(line.quantity, off), cost: savedCost(line.cost, off) }));
   const amounts = saved.map((line) => line.qty.mul(line.cost));
   return { ...answer, saved_quantities: saved.map((line) => money(line.qty)), printed_line_totals: amounts.map(money), printed_total: add(amounts) };
 }
@@ -276,7 +284,7 @@ const onHand = (movements, off) => moved(movements, off, 'adjustment', 'received
 
 /**
  * The quantity beside each item adds up every movement of any kind, so orders count as stock and sales are added. An item left without a count is
- * taken as counted zero.
+ * taken as counted zero. The change is what is saved, so it is the change that is cut and not the count.
  */
 export function stockAdjustment({ items, movements, typed_quantity: typed }, off = NONE) {
   const isCounted = (count) => count !== undefined && count !== null && !isTooFine(count, off) && !(off.has('refusedMovement') && dec(count).cmp(0) < 0);
@@ -284,11 +292,12 @@ export function stockAdjustment({ items, movements, typed_quantity: typed }, off
     const made = madeOf(movements, item, off);
     const have = onHand(made, off);
     const current = off.has('onHandOnly') ? have : moved(made, off, 'adjustment', 'purchase_order', 'received', 'sold');
-    const change = off.has('onlyCountedItems') && !isCounted(typed[item]) ? ZERO : savedQty(dec(typed[item] ?? 0).sub(current), off);
-    return { item, current, change, after: have.add(change), value: off.has('valueKept') ? move(keptValue(made, cost, off), change).moved : change.mul(cost) };
+    const differs = off.has('onlyCountedItems') && !isCounted(typed[item]) ? ZERO : dec(typed[item] ?? 0).sub(current);
+    const [change, worth] = [savedQty(differs, off), savedCost(cost, off)];
+    return { item, current, differs, change, after: have.add(change), value: off.has('valueKept') ? move(keptValue(made, worth, off), change).moved : change.mul(worth) };
   });
   return {
-    changes: changes.filter((row) => !row.change.isZero()).map((row) => ({ item: row.item, current_shown: money(row.current), change: money(row.change) })),
+    changes: changes.filter((row) => !row.differs.isZero()).map((row) => ({ item: row.item, current_shown: money(row.current), change: money(row.change) })),
     adjustment_value: money(sum(changes, (row) => row.value)), inventory_list_after: changes.map((row) => ({ item: row.item, on_hand: money(row.after) })),
   };
 }
@@ -301,7 +310,8 @@ export function inventoryList({ items, movements }, off = NONE) {
       const have = onHand(made, off);
       const coming = off.has('ordersMatched') ? stillToCome(made, off) : moved(made, off, 'purchase_order').sub(moved(made, off, 'received'));
       const valued = off.has('valueOnHand') ? have : have.add(coming);
-      return { item, on_hand: money(have), on_order: money(coming), expected: money(have.add(coming)), value: money(off.has('valueKept') ? keptValue(made, cost, off).value.add(valued.sub(have).mul(cost)) : valued.mul(cost)) };
+      const worth = savedCost(cost, off);
+      return { item, on_hand: money(have), on_order: money(coming), expected: money(have.add(coming)), value: money(off.has('valueKept') ? keptValue(made, worth, off).value.add(valued.sub(have).mul(worth)) : valued.mul(worth)) };
     }),
   };
 }
@@ -360,7 +370,7 @@ const level = (qty, value, average, moved) => ({ qty, value, average: isAboveZer
 /** Ordered less received over all time. Nothing about payments. */
 export function supplierBalances({ transactions }, off = NONE) {
   const worth = (list, kind) => sum(list.filter((entry) => entry.kind === kind && isKept(entry, off)).flatMap((entry) => entry.lines), (line) => {
-    const amount = savedQty(line.quantity, off).mul(line.cost);
+    const amount = savedQty(line.quantity, off).mul(savedCost(line.cost, off));
     return off.has('linesAddUp') ? rounded(amount) : amount;
   });
   return {

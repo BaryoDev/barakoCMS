@@ -14,14 +14,14 @@ const STATUS = {
   all: STORED, total_tax: STATUS_TAX, net_sales: STATUS_TAX, total_cost: GOODS_COST, gross_profit: ['savedPriceCut', 'amountFromLines', 'noTaxOnVatFree', 'taxByLine', ...GOODS_COST], cash_sales_line: [...STORED, 'cashIsCash'],
   total_charge: [...STORED, 'zeroNotBlank', 'ownCharges'], sales_count: ['nothingToSave', 'fourDecimals', 'aboveZero'], customers: ['nothingToSave', 'fourDecimals', 'aboveZero'],
 };
-const PAPER = { all: ['qtyKept', 'linesAddUp', 'zeroLineLeftOut'] };
+const PAPER = { all: ['qtyKept', 'linesAddUp', 'zeroLineLeftOut'], printed_line_totals: ['qtyKept', 'costKept', 'zeroLineLeftOut'], printed_total: ['qtyKept', 'costKept', 'linesAddUp', 'zeroLineLeftOut'] };
 const MOVEMENTS = ['qtyKept', 'refusedMovement', 'fourDecimals'];
 
 const without = (cause, causes) => causes.filter((each) => each !== cause);
 
 /** What can make each field differ. `all` stands for every field without a list of its own. */
 export const CAUSES = {
-  pos_line: { unit_price: ['priceAsTyped', 'seniorVatOut', 'exactHalf'], line_vat: without('seniorAllGoods', TICKET_VAT), line_total: without('seniorAllGoods', TICKET) },
+  pos_line: { unit_price: ['priceAsTyped', 'seniorVatOut', 'exactHalf'], line_vat: [...without('seniorAllGoods', TICKET_VAT), 'noVatOnVatFree'], line_total: without('seniorAllGoods', TICKET) },
   pos_sale: {
     all: TICKET, accepted: [...TICKET, 'wholeCentavos'], vat: TICKET_VAT, vatable_sales: [...TICKET_VAT, 'vatSplitAddsUp'], non_vat_sales: [...TICKET, 'seniorExempt'], receipt_unit_prices: ['priceAsTyped', 'slipShowsDiscount', 'priceKept', 'slipPriceInFull'],
     receipt_line_amounts: [...TICKET, 'qtyKept', 'priceKept', 'slipAmountInFull'], sales_list_amount: [...TICKET, 'qtyKept', 'priceKept', 'amountFromLines'], item_count: ['qtyKept'],
@@ -44,9 +44,9 @@ export const CAUSES = {
   biz_purchase_order: PAPER,
   biz_receiving_report: PAPER,
   biz_sales_order: PAPER,
-  biz_stock_adjustment: { all: ['onHandOnly', 'onlyCountedItems', ...MOVEMENTS], adjustment_value: ['onHandOnly', 'onlyCountedItems', ...MOVEMENTS, 'valueKept'] },
-  biz_inventory_report: { all: ['valueOnHand', 'ordersMatched', ...MOVEMENTS, 'valueKept'] },
-  biz_supplier_balance_report: { all: ['owedNotOrdered', 'qtyKept', 'linesAddUp', 'aboveZero', 'fourDecimals'] },
+  biz_stock_adjustment: { all: ['onHandOnly', 'onlyCountedItems', ...MOVEMENTS], adjustment_value: ['onHandOnly', 'onlyCountedItems', ...MOVEMENTS, 'costKept', 'valueKept'] },
+  biz_inventory_report: { all: ['valueOnHand', 'ordersMatched', ...MOVEMENTS, 'costKept', 'valueKept'] },
+  biz_supplier_balance_report: { all: ['owedNotOrdered', 'qtyKept', 'costKept', 'linesAddUp', 'aboveZero', 'fourDecimals'] },
   suite_purchase_order: { all: ['linesAddUp'] },
 };
 

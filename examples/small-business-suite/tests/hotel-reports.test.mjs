@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CLERK, Hotel, day, refused, senior } from './hotel-helper.mjs';
-import { activityLog, balances, calendar, departures, housekeeping, keepsOldRates, multiShiftSummary, pastBookings, salesByBooking } from '../web/parts/hotel/reports.mjs';
+import { CLERK, Hotel, OWNER, SUPERVISOR, day, refused, senior } from './hotel-helper.mjs';
+import { activityLog, balances, calendar, dayReport, departures, housekeeping, keepsOldRates, multiShiftSummary, pastBookings, salesByBooking } from '../web/parts/hotel/reports.mjs';
 import { saveTaxRates } from '../web/parts/shared/tax-rates.mjs';
 
 const guest = (LastName, more = {}) => ({ LastName, ...more });
@@ -140,4 +140,37 @@ test('A new service charge shows which guests who are here or still to come keep
   assert.deepEqual([after.from, after.rates.serviceRate], [day(2), 0.05]);
   assert.equal((await hotel.bill(later)).lines[0].ServiceRate, 0.05);
   assert.equal((await keepsOldRates(hotel.store, { setting: { ...setting, ServiceRate: 0.1 } })).rows.some((row) => row.id === staying), false);
+});
+
+test('The day report shows prices typed by hand and prices below the usual one, with who wrote them', async () => {
+  const hotel = await Hotel.open();
+  hotel.as(CLERK);
+  const cheap = await hotel.book({ rooms: [{ room: '101', rate: hotel.ids.lowRate, extraBeds: 1 }], nights: 3 });
+  const usual = await hotel.book({ rooms: ['102'], nights: 2 });
+  await hotel.do('addCharge', { booking: usual, kind: 'Other', description: 'Van to the airport', unitPrice: 20 });
+  hotel.at(0, '10:05');
+  await hotel.do('addCharge', { booking: usual, kind: 'ExtraBed', unitPrice: 5, approvedBy: hotel.ids.Supervisor });
+  await hotel.do('addCharge', { booking: usual, kind: 'Item', item: hotel.ids.towel });
+  await hotel.do('addCharge', { booking: usual, kind: 'Item', item: hotel.ids.towel, unitPrice: 50, approvedBy: hotel.ids.Supervisor, reason: 'Stained' });
+  const mistake = await hotel.do('addCharge', { booking: usual, kind: 'Other', description: 'Mistake', unitPrice: 1 });
+  await hotel.as(OWNER).do('voidCharge', { line: mistake.line, reason: 'Wrong guest' });
+
+  const read = async (n) => (await dayReport(hotel.store, { date: day(n) })).unusualPrices;
+  const first = await read(0);
+  assert.deepEqual(first.typed.map((r) => [r.kind, r.description, r.price, r.by, r.Booking]), [['Other', 'Van to the airport', 20, CLERK.name, usual], ['ExtraBed', 'Extra bed', 5, CLERK.name, usual]]);
+  assert.deepEqual(first.cheaper.map((r) => [r.kind, r.count, r.price, r.usual, r.below, r.by, r.approvedBy]).sort(), [
+    ['ExtraBed', 3, 300, 350, 150, CLERK.name, ''], ['Item', 1, 50, 75, 25, CLERK.name, SUPERVISOR.name], ['Room', 3, 1008, 1120, 336, CLERK.name, ''],
+  ]);
+  assert.equal(first.cheaperTotal, 511);
+
+  // Later changes belong to their own day: a new price list, a longer stay at the agreed price, and a discount that leaves the price as it was.
+  await hotel.nextDay(1);
+  const rate = await hotel.store.get(hotel.ids.rate);
+  await hotel.store.update(rate.id, { ...rate.data, RoomOnly: 1500 });
+  hotel.as(SUPERVISOR);
+  await hotel.do('extendStay', { booking: cheap, departure: day(4) });
+  await hotel.do('applyDiscount', { booking: cheap, discount: senior() });
+  assert.deepEqual(await read(0), first);
+  const second = await read(1);
+  assert.deepEqual(second.cheaper.filter((r) => r.kind === 'Room').map((r) => [r.first, r.count, r.price, r.usual, r.by]), [[day(3), 1, 1008, 1500, SUPERVISOR.name]]);
 });

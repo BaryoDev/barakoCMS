@@ -199,8 +199,9 @@ async function keyedIn({ items = {}, sales }) {
     await shop.openShift(sale.cashier);
     const lines = [];
     for (const line of sale.lines.filter(isAboveZero)) {
-      const key = `${line.price_charged} ${taxed(sale, line.item)} ${line.item}`;
-      if (!known.has(key)) known.set(key, await shop.addItem({ name: line.item, cost: items[line.item]?.cost, price: listPrice(line.price_charged), vatable: taxed(sale, line.item) }));
+      const vatable = dec(line.price_charged).isZero() || taxed(sale, line.item); // Goods given away have no VAT either way.
+      const key = `${line.price_charged} ${vatable} ${line.item}`;
+      if (!known.has(key)) known.set(key, await shop.addItem({ name: line.item, cost: items[line.item]?.cost, price: listPrice(line.price_charged), vatable }));
       lines.push({ item: known.get(key), qty: line.quantity, price: typedPrice(line.price_charged) });
     }
     if (lines.length === 0) continue;
@@ -434,9 +435,9 @@ async function typedOrder(input) {
 
 function whyRefused(lines) {
   if (lines.length === 0) return 'nothingToSave';
-  const isNumber = ({ quantity_typed: text }) => /^\s*-?[\d,]*\.?\d+\s*$/.test(String(text ?? ''));
-  if (!lines.every(isNumber)) return 'numberOnly';
-  return refusal(lines.map(({ quantity_typed: text }) => ({ quantity: String(text).replaceAll(',', '').trim() })));
+  const typed = lines.map(({ quantity_typed: text }) => String(text ?? '').replaceAll(',', '').trim().replace(/^([\d.]+)-$/, '-$1'));
+  if (!typed.every((text) => /^-?\d*\.?\d+$/.test(text))) return 'numberOnly';
+  return refusal(typed.map((quantity) => ({ quantity })));
 }
 
 export const SHOP = {

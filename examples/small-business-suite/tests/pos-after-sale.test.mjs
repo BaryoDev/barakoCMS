@@ -83,7 +83,7 @@ test('A credit sale is owed until it is collected, oldest first, and the money c
   assert.deepEqual([paid.change, paid.left, paid.payments.length], [50, 250, 2]);
   const late = await till.collect(shop.store, { customer, ...shop.pay('Cash') }, shop.ctx());
   await shop.run(till.collect, { customer, ...shop.pay('Cash') });
-  await assert.rejects(shop.store.batch(late.steps), { status: 409 });
+  await refuses(shop.store.batch(late.steps), /Only 0 is still owed on this sale/);
   assert.equal((await receivables(shop.store, { date: DAY })).totals.total, 0);
   await refuses(shop.run(till.collect, { customer, ...shop.pay('Cash') }), /Nothing is owed/);
 
@@ -99,7 +99,8 @@ test('Two sales on account at the same moment cannot pass the credit limit toget
   const credit = (qty) => till.sell(shop.store, { customer, lines: [shop.line('sack', qty)], payments: [shop.pay('OnCredit')] }, shop.ctx());
   const both = await Promise.all([credit(4), credit(4)]);
   const answers = await Promise.allSettled(both.map(({ steps, key }) => shop.store.batch(steps, { key })));
-  assert.deepEqual(answers.map((answer) => answer.reason?.status), [undefined, 409]);
+  assert.deepEqual(answers.map((answer) => answer.status), ['fulfilled', 'rejected']);
+  assert.match(answers[1].reason.message, /200 over the credit limit of 1000/);
   await refuses(credit(4), /PHP 200\.00 over the credit limit/);
   const { steps, key } = await credit(2);
   await shop.store.batch(steps, { key });
@@ -162,4 +163,32 @@ test('Returns and voids are listed with who approved them and why', async () => 
   assert.deepEqual(returns.map((r) => [r.number, r.amount, r.approvedBy, r.reason]), [['S-2026-000003', 100, 'Nena Bautista', 'Changed their mind']]);
   assert.deepEqual(voids.map((r) => [r.number, r.amount, r.approvedBy, r.reason]), [['S-2026-000002', 100, 'Nena Bautista', 'Twice by mistake']]);
   assert.deepEqual(totals, { returns: 100, voids: 100 });
+});
+
+test('The last piece is sold or put aside, never both, when two tills save together', async () => {
+  const shop = await openShop({ goods: { fan: { price: 1290, cost: 980, opening: 3 } } });
+  const customer = await shop.add('customer', { LastName: 'Pacatang' });
+  const sale = await till.sell(shop.store, { lines: [shop.line('fan', 2)], payments: shop.cash() }, shop.ctx());
+  const second = await till.startLayaway(shop.store, { customer, lines: [shop.line('fan', 2)], deposit: shop.pay('Cash', 100) }, shop.ctx());
+  const held = await shop.run(till.startLayaway, { customer, lines: [shop.line('fan', 2)], deposit: shop.pay('Cash', 500) });
+  shop.store.user = shop.user;
+  await refuses(shop.store.batch(sale.steps), /2 of fan are put aside for a layaway/);
+  await refuses(shop.store.batch(second.steps), /Only 1 of these can be put aside: 3 on hand, 2 already put aside/);
+  const [kept] = await shop.rows('reservation', { Sale: held.id });
+  assert.deepEqual([kept.state, kept.Qty], ['Held', 2]);
+  await refuses(shop.store.batch([{ op: 'transition', id: kept.id, transition: 'Release' }]), /still open/);
+
+  await shop.sell([shop.line('fan', 1)]);
+  await shop.run(till.releaseLayaway, { sale: held.id, payments: shop.cash() });
+  assert.deepEqual([(await shop.entry(kept.id)).state, (await shop.onHand('fan')).qty, (await shop.onHand('fan')).value], ['Released', 0, 0]);
+});
+
+test('Goods of a cancelled layaway can be sold again', async () => {
+  const shop = await openShop({ goods: { fan: { price: 1290, cost: 980, opening: 1 } } });
+  const customer = await shop.add('customer', { LastName: 'Pacatang' });
+  const held = await shop.run(till.startLayaway, { customer, lines: [shop.line('fan', 1)] });
+  await refuses(shop.sell([shop.line('fan', 1)]), /put aside for a layaway/);
+  await shop.run(till.cancelLayaway, { sale: held.id, reason: 'No longer needed' });
+  await shop.sell([shop.line('fan', 1)]);
+  assert.equal((await shop.onHand('fan')).qty, 0);
 });

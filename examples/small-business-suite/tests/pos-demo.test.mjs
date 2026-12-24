@@ -37,7 +37,7 @@ test('The sample store has two weeks of sales, purchases and a count, and the bo
   assert.deepEqual([books[1120], books[2010], books[1210]], [owed.totals.total, -owing.totals.total, worth.total]);
   assert.equal(books[2210], -days.total.vat);
   assert.equal(books[2110], undefined);
-  assert.equal(Math.round(Object.values(books).reduce((sum, amount) => sum + amount, 0) * 100), 0);
+  assert.ok(Math.abs(Object.values(books).reduce((sum, amount) => sum + amount, 0)) < 0.001);
 
   const check = await stockReports.checkStock(store);
   assert.ok(check.checked >= 60 && check.movements > 500);

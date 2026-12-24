@@ -8,6 +8,7 @@ import { addCost } from '../web/parts/construction/commands.mjs';
 import { withApproval } from '../web/parts/shared/approval.mjs';
 import { journalOf, newBusiness, refusedByStore } from './books-helper.mjs';
 import { signedProject } from './construction-helper.mjs';
+import { inTurn } from '../web/parts/shared/turns.mjs';
 
 const balances = async (store, options) => Object.fromEntries((await reports.trialBalance(store, options)).rows.map((row) => [row.code, row.debit - row.credit]));
 
@@ -180,7 +181,7 @@ const openShift = async (business, date, OpeningCash = 1000) => {
   const shift = crypto.randomUUID();
   const At = `${date}T04:00:00Z`;
   await business.store.batch([{ op: 'create', contentType: 'shift', id: shift, data: { Key: shift, Cashier: staff.id, Drawer: 'Till 1', BusinessDate: date, OpenedAt: At, OpeningCash } }]);
-  return { shift, close: (cash) => business.store.batch([{ op: 'transition', id: shift, transition: 'Close', data: { Key: shift, ClosedAt: At, CountedCash: cash, ExpectedCash: cash, OverShort: 0, Report: {} } }]) };
+  return { shift, close: (cash) => business.store.batch(inTurn({ id: () => crypto.randomUUID() }, { shifts: [shift] }, [{ op: 'transition', id: shift, transition: 'Close', data: { Key: shift, ClosedAt: At, CountedCash: cash, ExpectedCash: cash, OverShort: 0, Report: {} } }])) };
 };
 
 test('A voucher and a deposit are voided only while their shift is open', async () => {

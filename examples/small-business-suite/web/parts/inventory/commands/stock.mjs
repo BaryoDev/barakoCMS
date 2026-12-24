@@ -34,7 +34,8 @@ export async function openLevels(store, need) {
 }
 
 /** A movement somebody started at the server and never finished: it is settled when its line is there, and undone when nothing tells why. */
-async function leftMoving(store, id, { Seq, Before, CostBefore }) {
+async function leftMoving(store, id, { Seq, Before, CostBefore, MoveSign }) {
+  if (Number(MoveSign) === 0) return { heal: transition(id, 'Keep') };
   const types = ['stockMove', 'saleLine', 'receiptLine'].filter((type) => store.definition(type) && store.can('read', type));
   // A rule wrote the number of the movement on the line as text, which a server does not find by a number, so the lines are read and compared here.
   const lines = (await Promise.all(types.map((type) => listAll(store, type, { where: { Level: id } })))).flat();
@@ -66,6 +67,20 @@ export function takeOut(levels, item, location, qty, line) {
   }
   level.balance = left;
   return [...makeLevel(level), transition(level.id, 'Issue', { MoveQty: qty.toNumber() }), withStock(line, level, qty.neg()), settle(level.id, line.id)];
+}
+
+/**
+ * Goods stay where they are but are promised to somebody. The level is changed on the way, so that this and a sale of the same goods wait for each other.
+ * `line` is the create step of the entry that holds them, and `free` what is not promised to others yet.
+ */
+export function setAside(levels, item, location, qty, free, line) {
+  const level = levels.of(item, location);
+  if (free.cmp(qty) < 0) {
+    const text = `${item.Name}: ${qtyText(free)} can be put aside, ${qtyText(qty)} needed.`;
+    if (levels.refuses) fail(text, 'qty');
+    levels.warnings.push(text);
+  }
+  return [...makeLevel(level), transition(level.id, 'SetAside', { MoveQty: qty.toNumber() }), { ...line, data: { ...line.data, Level: level.id } }, transition(level.id, 'Keep')];
 }
 
 /**

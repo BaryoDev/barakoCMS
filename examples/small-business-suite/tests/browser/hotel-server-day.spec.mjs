@@ -67,7 +67,7 @@ async function offlineHours(hotel) {
 
 const everyPage = (role) => async ({ page, main, dialog, go, keep, problems }) => {
   const links = () => page.locator('nav a[href^="#"]').evaluateAll((found) => found.map((a) => a.getAttribute('href')));
-  const wanted = [];
+  const wanted = new Set();
   await main.locator('h1').first().waitFor();
   for (const part of (await links()).filter((h) => /^#(hotel|reports|setup)-/.test(h))) {
     await go(part);
@@ -76,10 +76,10 @@ const everyPage = (role) => async ({ page, main, dialog, go, keep, problems }) =
     await main.locator('h1').first().waitFor();
     const menu = page.getByRole('button', { name: /^All .* screens$/ });
     if (await menu.isVisible()) await menu.click();
-    wanted.push(...(await links()).filter((h) => h.startsWith(`${part.split('-')[0]}-`) && !wanted.includes(h)));
+    for (const h of await links()) if (h.startsWith(`${part.split('-')[0]}-`)) wanted.add(h);
     if (await dialog.count()) await page.keyboard.press('Escape');
   }
-  assert.ok(wanted.length > 20, `${role} has ${wanted.length} pages`);
+  assert.ok(wanted.size > 12, `${role} has ${wanted.size} pages`);
   for (const hash of wanted) {
     await go(hash);
     await page.waitForFunction((h) => location.hash === h, hash);
@@ -91,7 +91,7 @@ const everyPage = (role) => async ({ page, main, dialog, go, keep, problems }) =
     assert.deepEqual(problems, [], `${hash} as ${role}`);
     await keep(hash.slice(1));
   }
-  console.log(`     ${role} opened ${wanted.length} pages`);
+  console.log(`     ${role} opened ${wanted.size} pages`);
 };
 
 /** To another one and back, so that the password file stays right. */

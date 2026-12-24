@@ -54,7 +54,7 @@ export function ShiftNotice({ till, ctx, navigate, what = 'The till sells only w
 
 /** The entries of this device the server does not have yet. The practice copy sends nothing. */
 export function useWaiting(store) {
-  const read = () => (typeof store.queue === 'function' ? { online: store.status.online, items: store.queue() } : { online: true, items: [] });
+  const read = () => (typeof store.queue === 'function' ? { online: store.status.online, slow: store.status.slow, items: store.queue() } : { online: true, items: [] });
   const [state, setState] = useState(read);
   useEffect(() => {
     setState(read());

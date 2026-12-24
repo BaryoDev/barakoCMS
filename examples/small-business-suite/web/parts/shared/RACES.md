@@ -86,6 +86,10 @@ that skips the turn, and the commands of the till, stock and books, can still pu
 
 Add the rules and the commands in one change: with only the rules, the till cannot sell.
 
+Tried as a whole on a copy, against a running server: a sale and the close of its shift sent at the same moment, 50 rounds, one of the two refused each
+time and no payment left out of a count. Tests that write a payment, voucher, deposit or closing by hand need `inTurn` in the same change: those in
+`books-*.test.mjs` and one in `hotel-money.test.mjs`.
+
 ## What it costs
 
 Measured on a local server that was busy with other work, so the ratio says more than the seconds. Payments on one shift, all sent at the same moment:
@@ -105,4 +109,5 @@ each do not. More than about 30 on one drawer in the same second reach the 5 sec
 - A rule cannot see that a raw write skipped `After`, only that no turn was held. Rules that add up are still right then; amounts worked out from an old
   reading are checked only as far as a rule checks them.
 - A raw write may leave a turn Held. It is a finished save, so nobody waits for it, but a later raw write on that bill would find a turn that is not its own.
-- Cancel, no show, check-in and opening again have no rule for the turn, because an entry does not know its own id there. The commands take one.
+- Check-in, check-out, cancel, no show and opening again are refused without a turn. Check-in, check-out and opening again find the booking through its `RoomTaken`,
+  cancel and no show through `Key`, the booking's own id, which the caller sends and the rule compares with the booking's number.

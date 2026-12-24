@@ -387,7 +387,7 @@ function placeNights({ from_date, bookings }) {
 export const moreFacts = {
   ...daysOf,
   hotel_room_revenue_report: (input) => ({
-    from: input.from_date, to: input.to_date, nights: placeNights(input).flatMap((own, i) => own.map((night) => ({ ...night, status: input.bookings[i].status, left: leftOn(input.bookings[i]) }))),
+    from: input.from_date, to: input.to_date, nights: placeNights(input).flatMap((own, i) => own.map((night) => ({ ...night, status: input.bookings[i].status, left: input.bookings[i].checked_out }))),
   }),
 };
 

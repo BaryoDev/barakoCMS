@@ -78,7 +78,7 @@ export async function takePayment(store, input, ctx) {
     fail(balance.cmp(0) <= 0 ? 'Nothing is owed on this booking. Take the money as a deposit instead.' : `Only ${peso(balance)} is owed. Take that, and the rest as a deposit.`, 'amount');
   }
   const change = changeFor(method, amount, input);
-  const step = await moneyStep(store, ctx, { shift, folio, method, kind: 'Payment', amount, ...change, ...typed(input) });
+  const step = await moneyStep(store, ctx, { shift, folio, method, kind: 'Payment', amount, Approval: notes.find(isApproval)?.id, ...change, ...typed(input) });
   return done(ctx, step, folio, { change: change.Change ?? 0, balance: stored(balance.sub(amount)) }, notes);
 }
 
@@ -206,7 +206,7 @@ export async function voidPayment(store, input, ctx) {
   if (folio) mustStillAddUp(folio, payment);
   const about = folio ? billOf(folio.booking) : { subject: `Payment ${payment.Number ?? ''}`.trim(), id: payment.id };
   const kept = note(ctx, { action: 'Payment voided', ...about, detail: `${peso(payment.Amount)}, payment ${payment.Number ?? ''}`.trim(), reason }, await approval(store, {}, ctx, 'Voiding a payment'));
-  return command(ctx, [transition(payment.id, 'Void', { VoidReason: reason }), kept], { id: payment.id, payment: payment.id, booking: payment.Booking });
+  return command(ctx, [transition(payment.id, 'Void', { VoidReason: reason, Key: payment.id }), kept], { id: payment.id, payment: payment.id, booking: payment.Booking });
 }
 
 function mustStillAddUp({ payments }, payment) {

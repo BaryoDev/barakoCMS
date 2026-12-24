@@ -7,7 +7,6 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import http from 'node:http';
 import { createRequire } from 'node:module';
 import { ApiStore } from '../../web/engine/api-store.mjs';
 import { run } from '../../web/engine/run.mjs';
@@ -15,7 +14,7 @@ import { today } from '../../web/shell/dates.mjs';
 import { addItem } from '../../web/parts/inventory/commands.mjs';
 import { packageDocument } from '../../web/package/suite.mjs';
 import { STAFF_DOMAIN } from '../../tools/setup-business.mjs';
-import { serve } from './server.mjs';
+import { together } from './server.mjs';
 
 const { SUITE_API, SUITE_PASSWORDS, SUITE_TILL = 'jun', SUITE_BOSS = 'noel', SHOTS } = process.env;
 if (!SUITE_API || !SUITE_PASSWORDS) throw new Error('Set SUITE_API and SUITE_PASSWORDS. The top of this file says what they are.');
@@ -23,26 +22,13 @@ const passwords = new Map(readFileSync(SUITE_PASSWORDS, 'utf8').trim().split('\n
 const root = process.env.PLAYWRIGHT_ROOT ?? execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim();
 const { chromium } = createRequire(`${root}/`)('playwright');
 
-/** The client and the server at one address, as the deployment has them. */
-async function together() {
-  const files = await serve({ extra: { '/config.json': JSON.stringify({ baseUrl: '/', staffDomain: STAFF_DOMAIN }) } });
-  const front = http.createServer((request, response) => {
-    const to = new URL(request.url, /^\/(api|health)/.test(request.url) ? SUITE_API : files.url);
-    const onward = http.request(to, { method: request.method, headers: { ...request.headers, host: to.host } }, (answer) => { response.writeHead(answer.statusCode, answer.headers); answer.pipe(response); });
-    onward.on('error', () => response.destroy());
-    request.pipe(onward);
-  });
-  await new Promise((done) => front.listen(0, '127.0.0.1', done));
-  return { url: `http://127.0.0.1:${front.address().port}`, close: async () => { front.closeAllConnections(); front.close(); await files.close(); } };
-}
-
 const boss = new ApiStore({ baseUrl: SUITE_API, packageDocument });
 await boss.login(`${SUITE_BOSS}@${STAFF_DOMAIN}`, passwords.get(SUITE_BOSS));
 const code = `T-${randomUUID().slice(0, 8)}`;
 const item = (await run(boss, addItem, { code, name: `Soap ${code}`, unit: 'piece', price: 25, cost: 15, opening: { qty: 50 } }, { now: new Date(), businessDate: today(), user: boss.user, id: randomUUID })).result.id;
 const onHand = async () => (await boss.list('stockLevel', { where: { Item: item } }))[0].data.Balance;
 
-const site = await together();
+const site = await together(SUITE_API);
 const browser = await chromium.launch();
 
 async function signInAndOpen({ page, main, press }) {

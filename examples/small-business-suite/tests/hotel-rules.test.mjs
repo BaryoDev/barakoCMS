@@ -9,7 +9,7 @@ import { run } from '../web/engine/run.mjs';
 import * as commands from '../web/parts/hotel/commands.mjs';
 import { mirrorId } from '../web/parts/hotel/commands/lines.mjs';
 import { inTurn } from '../web/parts/shared/turns.mjs';
-import { CLERK, Hotel, SUPERVISOR, day, packageDocument } from './hotel-helper.mjs';
+import { CLERK, Hotel, OWNER, SUPERVISOR, day, packageDocument } from './hotel-helper.mjs';
 
 const { SUITE_SERVER, SUITE_CLERK, SUITE_SUPERVISOR, SUITE_STAFF_PASSWORD } = process.env;
 const live = { skip: SUITE_SERVER && SUITE_CLERK && SUITE_SUPERVISOR ? false : 'SUITE_SERVER, SUITE_CLERK and SUITE_SUPERVISOR are not set' };
@@ -213,6 +213,7 @@ const CHECKS = {
   'A charge is taken off once, with approval, and not both ways': takenOffOnce,
   'VAT, service charge and price are those of the lists': pricesFromTheLists,
   'A bill is changed by one person at a time': inTurnOnly,
+  'A booking is checked in, cancelled or a no show only in turn': endedInTurn,
   'A guest leaves with a settled bill or with an approval, and then the bill is closed': leavingIsSettled,
 };
 
@@ -304,6 +305,50 @@ test('A guest cannot come in on the room somebody else took, and the room they t
   await assert.rejects(hotel.store.update(second, { ...data, RoomTaken }), /is not edited/);
 });
 
+/** A booking is ended, opened again or checked in only by somebody who has the turn on it. */
+async function endedInTurn(desk) {
+  const { store, ctx, booking } = desk;
+  const move = (transition, data) => ({ op: 'transition', id: booking, transition, data });
+  const use = { op: 'create', contentType: 'roomUse', id: ctx.id(), data: { Room: ctx.free, Booking: booking, RoomNight: desk.night.RoomNight, EnteredOn: ctx.businessDate } };
+  const alone = { 'a cancel': [move('Cancel', { EndReason: 'By hand', Key: booking })], 'a no show': [move('MarkNoShow', { EndReason: 'By hand', Key: booking })], 'a check-in': [use, move('CheckIn', { ActualIn: new Date(ctx.now).toISOString(), Staying: true, RoomTaken: use.id })] };
+  assert.equal(Object.keys(alone).length, 3);
+  for (const [what, steps] of Object.entries(alone)) {
+    await assert.rejects(store.batch(steps, { key: ctx.id() }), (error) => error.status === 422 && /Take a turn on it first/.test(error.message), what);
+  }
+  for (const name of ['Cancel', 'MarkNoShow']) await desk.refuses(move(name, { EndReason: 'By hand', Key: ctx.shift }), /under its own id/, `${name} with the turn of something else`);
+  assert.equal((await store.get(booking)).state, 'Reserved');
+  await desk.go('cancelBooking', { booking, reason: 'Changed plans' });
+  assert.equal((await store.get(booking)).state, 'Cancelled');
+}
+
+test('A booking is opened again only in turn', async () => {
+  const hotel = await Hotel.open();
+  const booking = await hotel.book();
+  await hotel.pay(booking, 1120);
+  await hotel.do('checkOut', { booking });
+  hotel.as(SUPERVISOR);
+  const again = { op: 'transition', id: booking, transition: 'Reopen', data: { BalanceNote: 'By hand', Staying: true } };
+  await assert.rejects(hotel.store.batch([again], { key: 'again' }), /Take a turn on it first/);
+  await hotel.store.batch(inTurn(hotel.ctx, { bills: [booking] }, [again]), { key: 'in turn' });
+  assert.equal((await hotel.store.get(booking)).state, 'InHouse');
+});
+
+test('The server writes the usual price and who wrote a charge, and a charge is not dated back', async () => {
+  const hotel = await Hotel.open();
+  const booking = await hotel.as(CLERK).book({ rooms: [{ room: '101', rate: hotel.ids.lowRate }] });
+  const [line] = await rows(hotel.store, 'folioLine');
+  assert.deepEqual([line.UnitPrice, Number(line.UsualPrice), line.EnteredBy], [1008, 1120, CLERK.id]);
+  const { Gross, EntitledGross, EntitledDue, LessVat, StatutoryDiscount, RestDue, OtherDiscount, ExemptSales, TaxBase, VatAmount, VatableSales, ServiceCharge, LineTotal, state, id, ...typed } = line;
+  const send = (more) => {
+    const Key = crypto.randomUUID();
+    return hotel.store.batch(inTurn(hotel.ctx, { bills: [booking] }, [{ op: 'create', contentType: 'folioLine', id: Key, data: { ...typed, Key, ...more } }]), { key: Key }).then(() => hotel.store.get(Key));
+  };
+  const { data } = await send({ UsualPrice: '1', EnteredBy: OWNER.id });
+  assert.deepEqual([Number(data.UsualPrice), data.EnteredBy], [1120, CLERK.id]);
+  await assert.rejects(send({ MadeOn: day(-3) }), /on the day it is made/);
+  await assert.rejects(send({ MadeOn: day(3) }), /on the day it is made/);
+});
+
 test('On a running server a clerk is refused by the server itself', live, async (t) => {
   const signIn = async (name) => {
     const store = new ApiStore({ baseUrl: SUITE_SERVER, packageDocument });
@@ -313,7 +358,7 @@ test('On a running server a clerk is refused by the server itself', live, async 
   const [store, supervisor] = await Promise.all([SUITE_CLERK, SUITE_SUPERVISOR].map(signIn));
   const manila = (time) => new Date(time + 8 * 3600000).toISOString().slice(0, 10);
   const names = Object.entries(CHECKS);
-  assert.equal(names.length, 5);
+  assert.equal(names.length, 6);
   let shift = null;
   for (const [name, check] of names) {
     await t.test(name, async () => {

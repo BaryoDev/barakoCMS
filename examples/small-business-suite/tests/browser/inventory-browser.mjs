@@ -89,6 +89,13 @@ export async function runLow(shop) {
   await sees(/Stock of 1 item corrected in Store/, page.locator('body'));
 }
 
+/** Leaves everything but the cords off the orders. What else is low depends on what the demo shop sold. */
+export async function orderCordsOnly({ line, page }) {
+  await line(CORD).waitFor();
+  const ticks = page.getByRole('checkbox', { name: /^Order / });
+  for (const tick of await ticks.all()) if (!(await tick.evaluate((node) => node.getAttribute('aria-label') ?? node.labels[0]?.textContent)).includes(CORD)) await tick.uncheck();
+}
+
 /** Runs the steps on the demo shop once at a desk and once on a phone. The page must report no fault of its own. */
 export async function check(name, title, steps, { role = 'Owner', first = 'inventory-stock', widths = [1280, 390] } = {}) {
   const site = await serve({ roots: [process.env.OVERLAY, WEB].filter(Boolean) });

@@ -2,6 +2,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { STAFF_DOMAIN } from '../../tools/setup-business.mjs';
 
 export const WEB = fileURLToPath(new URL('../../web/', import.meta.url));
 const TYPES = {
@@ -29,4 +30,17 @@ export async function serve({ roots = [WEB], extra = {} } = {}) {
   });
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   return { url: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((done) => { server.closeAllConnections(); server.close(done); }) };
+}
+
+/** The client and a running server at one address, as the deployment has them. */
+export async function together(api) {
+  const files = await serve({ extra: { '/config.json': JSON.stringify({ baseUrl: '/', staffDomain: STAFF_DOMAIN }) } });
+  const front = http.createServer((request, response) => {
+    const to = new URL(request.url, /^\/(api|health)/.test(request.url) ? api : files.url);
+    const onward = http.request(to, { method: request.method, headers: { ...request.headers, host: to.host } }, (answer) => { response.writeHead(answer.statusCode, answer.headers); answer.pipe(response); });
+    onward.on('error', () => response.destroy());
+    request.pipe(onward);
+  });
+  await new Promise((done) => front.listen(0, '127.0.0.1', done));
+  return { url: `http://127.0.0.1:${front.address().port}`, close: async () => { front.closeAllConnections(); front.close(); await files.close(); } };
 }

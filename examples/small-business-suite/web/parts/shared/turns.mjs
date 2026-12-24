@@ -2,7 +2,7 @@
 // missing and both would pass. A turn is an entry the store lets only one save ask for at a time: the second waits a moment for the first, and its
 // checks then see what the first one wrote. It is asked for and taken in two steps, because the store looks at the rules of a step before it waits.
 // The design, with the rules each content type needs, is in RACES.md.
-import { create, transition } from '../hotel/commands/common.mjs';
+import { STEP_LIMIT, create, fail, transition } from '../hotel/commands/common.mjs';
 
 /**
  * Puts the turns around the steps of one save, which changes these bills or sales and puts money in or takes it out of these shifts. `seen` is a
@@ -29,6 +29,9 @@ export async function turnsOf(store, bill) {
   return found.fromDevice || found[0]?.pending ? undefined : found.total;
 }
 
+/** What is put on an account waits for others who buy on the same account, because one limit covers them all. */
+export const accountOf = ({ Kind, MethodKind, Customer }) => (MethodKind === 'OnCredit' && Kind !== 'Refund' ? Customer : null);
+
 const DRAWER_MONEY = ['payment', 'supplierPayment', 'cashVoucher', 'bankDeposit'];
 
 /**
@@ -38,6 +41,7 @@ const DRAWER_MONEY = ['payment', 'supplierPayment', 'cashVoucher', 'bankDeposit'
  */
 export const onDrawer = (command) => async (store, input, ctx) => {
   const made = await command(store, input, ctx);
+  const accounts = made.steps.filter((step) => step.op === 'create' && step.contentType === 'payment').map((step) => accountOf(step.data));
   const found = await Promise.all(made.steps.map(async ({ op, contentType, transition: name, id, data }) => {
     if (op === 'create') return DRAWER_MONEY.includes(contentType) ? data : {};
     if (name === 'Close') return { Shift: id };
@@ -46,6 +50,8 @@ export const onDrawer = (command) => async (store, input, ctx) => {
   // A sale that is made in this save cannot be changed by anyone else yet. Money given back belongs to the sale that was paid.
   const isNew = new Set(made.steps.filter((step) => step.op === 'create').map((step) => step.id));
   const paid = await Promise.all(found.map(async ({ RefundOf }) => (RefundOf ? (await store.get(RefundOf))?.data.Sale : null)));
-  const bills = [...found.flatMap(({ Booking, Sale }) => [Booking, Sale]), ...paid].filter((id) => !isNew.has(id));
-  return { ...made, steps: inTurn(ctx, { bills, shifts: found.map(({ Shift }) => Shift) }, made.steps) };
+  const bills = [...found.flatMap(({ Booking, Sale }) => [Booking, Sale]), ...paid, ...accounts].filter((id) => !isNew.has(id));
+  const steps = inTurn(ctx, { bills, shifts: found.map(({ Shift }) => Shift) }, made.steps);
+  if (steps.length > STEP_LIMIT) fail(made.tooMany ?? 'This is too much for one step. Do it in smaller parts.');
+  return { ...made, steps };
 };

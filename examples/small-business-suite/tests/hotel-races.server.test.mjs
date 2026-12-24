@@ -17,7 +17,7 @@ const plus = (day, count) => new Date(Date.parse(`${day}T00:00:00Z`) + count * 8
 const isIn = (state) => (entry) => entry.state === state;
 let started;
 const start = () => (started ??= (async () => {
-  const hotel = new Rush({ baseUrl: SUITE_SERVER, username: SUITE_USER, password: SUITE_PASSWORD, roomCount: 2 * ROUNDS + 1, sends: 6 });
+  const hotel = new Rush({ baseUrl: SUITE_SERVER, username: SUITE_USER, password: SUITE_PASSWORD, roomCount: 3 * ROUNDS + 1, sends: 6 });
   await hotel.start();
   return hotel;
 })());
@@ -88,4 +88,20 @@ test('A longer stay and a check-out at once never leave a room held for a guest 
   const [{ state }, { nights }] = [await hotel.owner.get(booking), await hotel.folio(booking)];
   const held = nights.filter(isIn('Held')).length;
   return { answers, wrong: state === 'CheckedOut' && held !== 1 ? `the guest left and still holds ${held} nights` : null };
+}));
+
+test('A cancel and a payment at once never leave money behind that nobody was told to give back', live, () => rounds(async (hotel, round) => {
+  const arrival = plus(hotel.today, 300 + round);
+  const booking = await hotel.booking([hotel.rooms[2 * ROUNDS]], 1, { input: { arrival, departure: plus(arrival, 1), checkInNow: false } });
+  const answers = await race(hotel, round, [['cancelBooking', { booking, reason: 'Changed plans' }], ['takePayment', { booking, method: hotel.ids.Cash, amount: 500 }]]);
+  const { state } = await hotel.owner.get(booking);
+  return { answers, wrong: answers.every((answer) => answer.through) ? `the booking is ${state}, and the clerk who cancelled it did not see the payment` : null };
+}));
+
+test('A check-in and a cancel at once never leave a guest in a room of a cancelled booking', live, () => rounds(async (hotel, round) => {
+  const booking = await hotel.booking([hotel.rooms[2 * ROUNDS + 1 + round]], 1, { input: { checkInNow: false } });
+  const answers = await race(hotel, round, [['checkIn', { booking }], ['cancelBooking', { booking, reason: 'Changed plans' }]]);
+  const [{ state }, { nights }, uses] = [await hotel.owner.get(booking), await hotel.folio(booking), await hotel.owner.list('roomUse', { where: { Booking: booking }, state: 'In' })];
+  const [held, should] = [nights.filter(isIn('Held')).length, state === 'InHouse' ? 1 : 0];
+  return { answers, wrong: held !== should || uses.length !== should ? `the booking is ${state}, holds ${held} nights and is in ${uses.length} rooms` : null };
 }));

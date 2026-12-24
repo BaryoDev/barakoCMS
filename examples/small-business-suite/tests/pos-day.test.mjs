@@ -158,3 +158,10 @@ test('The discount register lists each discount with its ID and takes back the o
   assert.deepEqual(rows.map((r) => [r.kind, r.idNumber, r.discount]), [['Senior', 'OSCA-7', 40], ['Promo', '', 11.2], ['Senior', 'OSCA-7', -20]]);
   assert.deepEqual(totals.map((t) => [t.kind, t.discount]), [['Senior', 20], ['Promo', 11.2]]);
 });
+
+test('Somebody whose sign-in is not linked to the staff list is told who can fix it and where', async () => {
+  const shop = await openShop({ openingCash: null });
+  shop.user = { id: 'u-new', name: 'New cashier', roles: ['Cashier'] };
+  await refuses(shop.run(till.openShift, { drawer: 'Store', openingCash: 0, businessDate: DAY }), /not linked to your name in the staff list.*The owner can link it in Setup, Staff\./);
+  assert.equal((await shop.rows('shift')).length, 0);
+});

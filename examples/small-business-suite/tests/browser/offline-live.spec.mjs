@@ -436,19 +436,22 @@ const NOT_YET = /Not saved yet: the server is slow[\s\S]*keeps trying by itself\
 /** One sale is under way and the database lets nobody write, so the browser gives up on it. */
 async function saleWithoutAnswer(page, item, whileBusy = async () => {}) {
   const [writes, look] = [database(), database()];
-  const before = await keysHeld(look);
-  await writes.ask('BEGIN; LOCK TABLE mt_events IN EXCLUSIVE MODE');
-  const selling = sells(page, item);
-  await until(async () => await keysHeld(look) === before + 1);
-  await whileBusy(() => writes.ask('ROLLBACK'));
-  const sale = await selling;
-  assert.equal(sale.queued, true);
-  await page.getByText(NOT_YET).waitFor();
-  await writes.ask('ROLLBACK');
-  assert.equal(await keysHeld(look), before + 1, 'The server still holds the key');
-  writes.close();
-  look.close();
-  return sale;
+  try {
+    const before = await keysHeld(look);
+    await writes.ask('BEGIN; LOCK TABLE mt_events IN EXCLUSIVE MODE');
+    const selling = sells(page, item);
+    await until(async () => await keysHeld(look) === before + 1);
+    await whileBusy(() => writes.ask('COMMIT AND CHAIN'));
+    const sale = await selling;
+    assert.equal(sale.queued, true);
+    await page.getByText(NOT_YET).waitFor();
+    await writes.ask('ROLLBACK');
+    assert.equal(await keysHeld(look), before + 1, 'The server still holds the key');
+    return sale;
+  } finally {
+    writes.close();
+    look.close();
+  }
 }
 
 if (SUITE_SQL) check('A sale that was saved while the server fell silent gets its number as soon as the server answers', async () => {
@@ -481,6 +484,8 @@ if (SUITE_SQL) check('A sale the server is stuck on for ten minutes is never cal
   const sale = await saleWithoutAnswer(page, item);
   assert.equal(await timesSold(item), 0);
 
+  // The next try hears that the server is still busy with it, and from then on others go ahead.
+  await page.waitForFunction(() => window.suite.store.status.online, null, { timeout: 60_000 });
   const quick = await sells(page, meanwhile);
   assert.equal(quick.queued, false);
   await page.reload();
