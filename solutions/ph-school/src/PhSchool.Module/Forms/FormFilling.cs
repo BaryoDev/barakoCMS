@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Models;
 using Microsoft.AspNetCore.Http;
@@ -41,7 +42,7 @@ internal sealed class FormFilling(SchoolCaller caller, SchoolEntries entries, IS
 
         if (form.FilledFrom is not { } subject)
         {
-            return FormOutcome.Refuse(StatusCodes.Status422UnprocessableEntity, "This version keeps no records that fill this form.");
+            return FormOutcome.Refuse(StatusCodes.Status422UnprocessableEntity, "This version does not keep everything this form asks for, so it cannot fill it.");
         }
 
         var (type, wanted) = subject == FormSubject.Section ? (SchoolTypes.Section, section) : (SchoolTypes.Learner, learner);
@@ -69,7 +70,7 @@ internal sealed class FormFilling(SchoolCaller caller, SchoolEntries entries, IS
         try
         {
             var filled = BlankFiller.Fill(form.Map, blank, content.Values);
-            var leftover = filled.IsTheMappedBlank ? [] : LeftoverCells.In(form.Map, WorkbookContents.Read(blank));
+            var leftover = filled.IsTheMappedBlank ? [] : WrittenCells.In(form.Map, WorkbookContents.Read(blank));
             if (leftover.Count > 0)
             {
                 return FormOutcome.Refuse(
@@ -82,7 +83,7 @@ internal sealed class FormFilling(SchoolCaller caller, SchoolEntries entries, IS
         }
         catch (WorkbookException e)
         {
-            return FormOutcome.Refuse(StatusCodes.Status422UnprocessableEntity, NamesOnlyTheMap(e.Message, form.Map) ? e.Message : NotReadable);
+            return FormOutcome.Refuse(StatusCodes.Status422UnprocessableEntity, WhyNot(e.Message, form.Map));
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -92,9 +93,34 @@ internal sealed class FormFilling(SchoolCaller caller, SchoolEntries entries, IS
         }
     }
 
-    /// <summary>The names a message quotes come from the map or from the file, and those of the file are not repeated.</summary>
-    private static bool NamesOnlyTheMap(string message, BlankMap map) =>
-        !map.Sheets.Aggregate(message, (left, sheet) => left.Replace($"'{sheet.Name}'", string.Empty, StringComparison.Ordinal)).Contains('\'');
+    /// <summary>
+    /// The filler's own words where they are made from the map alone. Its other messages can hold the name of a
+    /// sheet or part of the file, which may be a child's, so of those only places on the map's sheets are told.
+    /// </summary>
+    private static string WhyNot(string message, BlankMap map)
+    {
+        if (message.StartsWith($"This is not the {map.Form} blank", StringComparison.Ordinal) || message.StartsWith("The blank is not blank.", StringComparison.Ordinal))
+        {
+            return message;
+        }
+
+        if (map.Clear.Any(c => message == $"The workbook has no sheet '{c.Sheet}'."))
+        {
+            return $"The file is another version of the {map.Form} blank. A hidden sheet of the official file is missing. Download the blank again.";
+        }
+
+        if (!message.StartsWith($"This version of the {map.Form} blank holds things", StringComparison.Ordinal))
+        {
+            return NotReadable;
+        }
+
+        var places = map.Sheets
+            .SelectMany(s => Regex.Matches(message, $" {Regex.Escape(s.Name)}!([A-Z]{{1,3}}[0-9]{{1,7}}(:[A-Z]{{1,3}}[0-9]{{1,7}})?)(?=[,.])").Select(m => $"{s.Name}!{m.Groups[1].Value}"))
+            .Distinct()
+            .ToList();
+        return $"The file is another version of the {map.Form} blank and holds things nobody has looked at, such as numbers, notes, links or hidden sheets."
+            + (places.Count > 0 ? $" Look at {string.Join(", ", places)}." : " None of them is in a cell of the form itself.");
+    }
 
     /// <summary>Null when the body is larger than <see cref="MostBytes"/>, whatever length it claims.</summary>
     private static async Task<byte[]?> ReadBlankAsync(HttpRequest request, CancellationToken ct)

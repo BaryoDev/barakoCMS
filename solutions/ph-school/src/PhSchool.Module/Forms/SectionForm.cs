@@ -12,10 +12,12 @@ internal static class SectionForm
 {
     private const string NoGrades = "Averages, actions taken and the summary are empty, because this version keeps no grades.";
 
-    /// <summary>The top names of what <see cref="Of"/> gives. A map that asks for another one cannot be filled yet.</summary>
-    public static readonly IReadOnlySet<string> Roots = new HashSet<string>(StringComparer.Ordinal)
+    /// <summary>What <see cref="Of"/> gives, also as an empty value. A map that asks for anything else cannot be filled yet.</summary>
+    public static readonly IReadOnlySet<string> Known = new HashSet<string>(StringComparer.Ordinal)
     {
         "school", "schoolYear", "curriculum", "gradeLevel", "section", "boys", "girls", "learnerCount", "summary", "adviser", "schoolHead",
+        "boys/lrn", "boys/name", "boys/generalAverage", "boys/actionTaken", "boys/areasNotMet",
+        "girls/lrn", "girls/name", "girls/generalAverage", "girls/actionTaken", "girls/areasNotMet",
     };
 
     /// <param name="profile">The school profile, or null.</param>

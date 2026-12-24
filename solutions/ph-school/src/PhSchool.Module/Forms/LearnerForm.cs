@@ -10,10 +10,12 @@ namespace PhSchool.Module.Forms;
 /// <summary>The values of a form about one learner over the years, such as SF10.</summary>
 internal static class LearnerForm
 {
-    /// <summary>The top names of what <see cref="Of"/> gives. A map that asks for another one cannot be filled yet.</summary>
-    public static readonly IReadOnlySet<string> Roots = new HashSet<string>(StringComparer.Ordinal)
+    /// <summary>What <see cref="Of"/> gives, also as an empty value. A map that asks for anything else cannot be filled yet.</summary>
+    public static readonly IReadOnlySet<string> Known = new HashSet<string>(StringComparer.Ordinal)
     {
         "learner", "elementary", "otherCredential", "records", "certificationOnFront", "certificationOnBack",
+        "records/school", "records/gradeLevel", "records/section", "records/schoolYear", "records/adviser", "records/areas", "records/otherAreas",
+        "records/generalAverage", "records/generalRemarks", "records/remedial",
     };
 
     /// <summary>The grades a form is for, where its name says so. The note on the form tells the person what was left out.</summary>

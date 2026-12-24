@@ -20,16 +20,22 @@ public class OfficialFormTests(SchoolHost host)
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task The_list_comes_from_the_maps_and_every_form_in_it_can_be_filled()
+    public async Task The_list_comes_from_the_maps_and_says_which_forms_can_be_filled()
     {
         var school = await OpenAsync(host);
 
         var forms = (await ReadAsync(school.Registrar, "/api/schools/forms")).GetProperty("forms").EnumerateArray().ToList();
 
-        forms.Select(f => f.GetProperty("id").GetString()).Should().Equal("sf10-jhs", "sf5");
-        forms.Select(f => f.GetProperty("filledFrom").GetString()).Should().Equal("Learner", "Section");
-        forms.Should().OnlyContain(f => f.GetProperty("leftOpen").GetArrayLength() > 0 && f.GetProperty("blankSha256").GetString()!.Length == 64);
-        forms[1].GetProperty("source").GetProperty("status").GetString().Should().Be("SecondarySource", "nobody has read the order itself");
+        forms.Select(f => f.GetProperty("id").GetString()).Should().HaveCountGreaterThan(5)
+            .And.BeEquivalentTo(OfficialForms.All.Select(f => f.Id)).And.Contain(["sf10-jhs", "sf5", "sf5k", "sf8"]);
+        forms.Should().OnlyContain(f => f.GetProperty("blankSha256").GetString()!.Length == 64);
+        // SF5-K also lists boys and girls of a section, and wants scores of them that are not kept.
+        forms.Where(f => f.GetProperty("filledFrom").ValueKind == JsonValueKind.String).Select(f => (f.GetProperty("id").GetString(), f.GetProperty("filledFrom").GetString()))
+            .Should().Equal(("sf10-jhs", "Learner"), ("sf5", "Section"));
+        (await ShouldBeAsync(await SendAsync(school.Registrar, $"sf5k/fill?sectionId={school.Section}", []), HttpStatusCode.UnprocessableEntity)).Should().Contain("cannot fill it");
+        var sf5 = forms.Single(f => f.GetProperty("id").GetString() == "sf5");
+        sf5.GetProperty("leftOpen").GetArrayLength().Should().BePositive();
+        sf5.GetProperty("source").GetProperty("status").GetString().Should().Be("SecondarySource", "nobody has read the order itself");
     }
 
     [Fact]
@@ -125,7 +131,12 @@ public class OfficialFormTests(SchoolHost host)
         var report = await CheckAsync(school.Registrar, $"sf10-jhs/check?learnerId={learner}", MadeUpBlank.Of(map));
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(Ct));
-        var book = WorkbookContents.Read(await response.Content.ReadAsByteArrayAsync(Ct));
+        var copy = await response.Content.ReadAsByteArrayAsync(Ct);
+        AllText(MadeUpBlank.Of(map)).Should().Contain(MadeUpBlank.Leftover);
+        AllText(copy).Should().NotContain(MadeUpBlank.Leftover, "what somebody left in the official file is not passed on");
+        var tidied = await SendAsync(school.Registrar, $"sf10-jhs/fill?learnerId={learner}", MadeUpBlank.WithoutHiddenSheets(map));
+        (await ShouldBeAsync(tidied, HttpStatusCode.UnprocessableEntity)).Should().Contain("Download the blank again");
+        var book = WorkbookContents.Read(copy);
         string? At(string sheet, string at) => book.Sheet(sheet)![at]?.ToString();
         At("Front", "G7").Should().Be("Alpa");
         At("Front", "M8").Should().Be("999900000001");
@@ -160,6 +171,8 @@ public class OfficialFormTests(SchoolHost host)
             ["a sheet named after a child"] = WithPart(good, "xl/workbook.xml", $"""
                 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="{secret}" sheetId="1" r:id="rId99"/></sheets></workbook>
                 """),
+            ["a sheet more named after a child"] = MadeUpBlank.WithSheet(map, secret, ("A1", "Sample"), ("A2", "999900000009")),
+            ["a part named after a child"] = With(good, $"xl/embeddings/{secret}.bin", "x"),
             ["a bomb"] = Zip(("xl/workbook.xml", new byte[40 * 1024 * 1024])),
         };
 
@@ -193,6 +206,11 @@ public class OfficialFormTests(SchoolHost host)
             var body = await ShouldBeAsync(await SendAsync(school.Registrar, $"{form}/fill?{id}", MadeUpBlank.Of(map, (sheet, at, text))), HttpStatusCode.UnprocessableEntity);
             body.Should().Contain($"!{at}").And.NotContain("Lumang");
         }
+
+        // The filler's own look finds a long number beside the form, and its place is told.
+        var beside = MadeUpBlank.Of(sf5, (sf5.Sheets[0].Name, "Z90", "999900000009"));
+        (await ShouldBeAsync(await SendAsync(school.Registrar, $"sf5/fill?sectionId={school.Section}", beside), HttpStatusCode.UnprocessableEntity))
+            .Should().Contain("Look at School Form 5 (SF5)!Z90.").And.NotContain("999900000009");
 
         var printed = MadeUpBlank.Of(sf5, (sf5.Sheets[0].Name, "L61", "Page ___ of ___"));
         await ShouldBeAsync(await SendAsync(school.Registrar, $"sf5/fill?sectionId={school.Section}", printed), HttpStatusCode.OK);
@@ -273,6 +291,25 @@ public class OfficialFormTests(SchoolHost host)
         using (var zip = new ZipArchive(file, ZipArchiveMode.Update, leaveOpen: true))
         {
             zip.GetEntry(part)!.Delete();
+            using var entry = zip.CreateEntry(part).Open();
+            entry.Write(Encoding.UTF8.GetBytes(text));
+        }
+
+        return file.ToArray();
+    }
+
+    private static string AllText(byte[] workbook)
+    {
+        using var zip = new ZipArchive(new MemoryStream(workbook));
+        return string.Concat(zip.Entries.Select(e => new StreamReader(e.Open()).ReadToEnd()));
+    }
+
+    private static byte[] With(byte[] workbook, string part, string text)
+    {
+        using var file = new MemoryStream();
+        file.Write(workbook);
+        using (var zip = new ZipArchive(file, ZipArchiveMode.Update, leaveOpen: true))
+        {
             using var entry = zip.CreateEntry(part).Open();
             entry.Write(Encoding.UTF8.GetBytes(text));
         }

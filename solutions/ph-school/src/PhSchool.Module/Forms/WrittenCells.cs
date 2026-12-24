@@ -6,15 +6,15 @@ using PhSchool.Rules.Forms.Workbooks;
 namespace PhSchool.Module.Forms;
 
 /// <summary>
-/// What somebody already wrote on a file sent as a blank. The filler looks only where it is about to write,
-/// so without this a name or a grade of another learner would come back beside the ones it filled in.
+/// What somebody already wrote on a file sent as a blank. The filler looks where it is about to write and for
+/// numbers anywhere, so without this a name another school left in an unused row would come back.
 /// </summary>
-internal static class LeftoverCells
+internal static class WrittenCells
 {
     /// <summary>Places only, never what is there.</summary>
     public static IReadOnlyList<string> In(BlankMap map, WorkbookContents file)
     {
-        var mapped = MappedCells(map).Where(c => file.Sheet(c.Sheet)?.Cells.ContainsKey(c.At) == true);
+        var mapped = MappedCells(map).Where(c => file.Sheet(c.Sheet)?.Cells.ContainsKey(c.At) == true && !HasPrintedWords(map, c.Sheet, c.At));
 
         // An open cell can hold printed text, so only a number there is taken for a grade.
         var open = map.Open.SelectMany(o => CellRange.Parse(o.Range).Cells().Select(at => (o.Sheet, At: at)))
@@ -55,6 +55,10 @@ internal static class LeftoverCells
             }
         }
     }
+
+    /// <summary>A cell the blank prints words in is compared with them by the filler.</summary>
+    private static bool HasPrintedWords(BlankMap map, string sheet, CellAddress at) =>
+        map.Sheets.Any(s => s.Name == sheet && s.Cells.Any(c => c.Printed is not null && CellAddress.Parse(c.At) == at));
 
     private static bool IsNumber(CellValue value) =>
         value.Number is not null || double.TryParse(value.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
