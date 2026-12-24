@@ -13,12 +13,17 @@ that reads it automatically; `CODING_STANDARDS.md` is the signpost that makes it
 ## 1. Layout
 
 ```
-barakoCMS/              Core application: endpoints, auth, content, workflow
-BarakoCMS.*/            Optional modules, each its own NuGet package
-BarakoCMS.Suite/        Meta-package bundling the modules
-BarakoCMS.Tests/        All backend tests, unit and integration
-docs/                   Feature documentation
-k8s/, scripts/          Deployment
+barakoCMS/                      Core application: endpoints, auth, content, workflow
+BarakoCMS.*/                    Optional modules, each its own NuGet package. Not modules:
+BarakoCMS.Abstractions/         The contract a module compiles against; it references no core or module
+BarakoCMS.Testing/              Test host for module authors, a package
+BarakoCMS.Templates/            dotnet new templates, a package
+BarakoCMS.Service.Conformance/  Checks for a service that receives Publish messages, a package
+BarakoCMS.Suite/                App with every module except Kubernetes registered; not packaged
+BarakoCMS.Tests/                All backend tests, unit and integration
+docs/                           Feature documentation
+k8s/                            Deployment
+scripts/                        Checks, tooling and deployment scripts
 ```
 
 Modules depend on the core, never the reverse. If a module needs something from the core, the core
@@ -119,7 +124,7 @@ not reformat code you are not otherwise changing; it buries the real diff.
 ## 4. Testing
 
 ```bash
-dotnet test BarakoCMS.Tests/BarakoCMS.Tests.csproj
+dotnet test --project BarakoCMS.Tests/BarakoCMS.Tests.csproj
 ```
 
 **Integration tests need Docker running.** Testcontainers starts PostgreSQL and SeaweedFS. Without
@@ -161,13 +166,15 @@ Test classes are `{Subject}Tests`. Test methods read as sentences describing the
 - **Read the exit code, not the last line.** Piping through `tail` or `grep` returns *that*
   command's exit code, so a failed build can look like it succeeded.
 - **Confirm which branch you are on** before drawing a conclusion from a search.
-- **`scripts/preflight.sh`** does a locked-mode restore first (before any build, since a build's
-  own implicit restore rewrites `packages.lock.json` and would hide a stale one), then builds with
-  `--no-restore`, runs the named test classes and fails if a class matches zero tests, then checks
-  changelog fragments, conflict markers and repeated changelog entries, module versions, method length (a method over 70 lines may not appear or
-  grow; `scripts/method-length-baseline.txt` holds today's, and its numbers only go down), and
-  dash/banned-word and workflow-duplicate-key scans that
-  cover the working tree and untracked files, not just what is committed. **`scripts/sync-master.sh`**
+- **`scripts/preflight.sh`** is the whole local gate. Run it as
+  `bash scripts/preflight.sh -class <Namespace.ClassName> [-class ...]`, with `--body <pr-body.md>`
+  when the diff touches production code (the holdout check reads it), or with `--no-tests` when no
+  class applies. It restores in locked mode before any build (a build's own implicit restore rewrites
+  `packages.lock.json` and would hide a stale one), fails if a named class matches zero tests, and
+  its scans cover the working tree and untracked files, not only what is committed. Read the script
+  for the full list of gates. One bears on how you write: a method over 70 lines may not appear or
+  grow (`scripts/method-length-baseline.txt` holds today's, and its numbers only go down).
+  **`scripts/sync-master.sh`**
   merges `origin/master`, regenerates lock files when a `.csproj` or `Directory.Packages.props`
   changed, and exits 1 naming either the conflicting files or a dirty working tree, whichever
   blocked the merge. **`scripts/needs-review.sh`** is advisory only, always exits 0, and prints one
@@ -195,31 +202,27 @@ The rule below applies to two surfaces, and each is a public contract for a diff
 **The package surface** is the boundary rather than the accident of what happens to be marked
 `public`. In scope:
 
-- `Modules/*` and `Core/Interfaces/*`, the module contract
-- `Models/*` and `Events/*`, the documents and events a consumer stores and reads
-- `Features/Workflows/IWorkflowAction` and `WorkflowActionResult`, since custom
-  actions are a documented extension point and the result is what one returns
-- `AddBarakoCMS` and `UseBarakoCMS`, the entry points
-- `DataSeeder`, which a host assembling its own startup calls
+- In `BarakoCMS.Abstractions/`, the assembly a module compiles against (D35 in `DECISIONS.md`):
+  `Modules/*` and `Core/Interfaces/*` (the module contract), `Models/*` and `Events/*` (the
+  documents and events a consumer stores and reads), and `Features/Workflows/IWorkflowAction`
+  and `WorkflowActionResult`, since custom actions are a documented extension point and the
+  result is what one returns
+- `AddBarakoCMS` and `UseBarakoCMS` (`barakoCMS/Extensions/`), the entry points
+- `DataSeeder` (`barakoCMS/Data/`), which a host assembling its own startup calls
 
 If a type outside that list needs to be public, that is a deliberate addition to the package
 contract. Say so in the pull request.
 
 **The HTTP surface** is everything under `Features/*`: the routes, the JSON each endpoint accepts
-and returns, and the status codes it answers with. It used to be out of scope, on the grounds that
-nothing compiled against those types and the only consumer shipped from the same commit as the API.
-barakoBrew now lives in its own repository on its own release cadence. It still does not compile
-against `Features/*`, it calls it over HTTP, so that original reasoning still holds for the C#
-types themselves. It does not hold for the JSON those types produce: a console on a different
-release schedule reads that shape without ever seeing the class that built it, and a renamed field
-breaks it exactly as a changed signature would break a module.
+and returns, and the status codes it answers with. It is a contract because barakoBrew lives in its
+own repository on its own release cadence: it never compiles against these types, it reads the JSON
+they produce, and a renamed field breaks it exactly as a changed signature would break a module.
 
-So the `Endpoint`, `Request` and `Response` types under `Features/*` stay `internal`. That has not
-changed: nothing outside this repository builds against those classes, `InternalsVisibleTo` still
-only needs to cover the tests, and FastEndpoints still discovers `internal` endpoint classes
-without help. What changed is which of the two things "is this a contract" was standing in for.
-The compile-time answer is still no. The wire-shape answer is now yes, and `internal` was never a
-statement about the wire shape, only about who may reference the class in C#.
+So the `Endpoint`, `Request` and `Response` types under `Features/*` stay `internal`. Nothing outside
+this repository builds against those classes, and FastEndpoints discovers `internal` endpoint classes
+without help. `internal` says who may reference the class in C# and nothing about the wire shape.
+`InternalsVisibleTo` covers the tests and the modules listed, with their reasons, in
+`barakoCMS/barakoCMS.csproj`.
 
 ### What counts as a breaking change
 
