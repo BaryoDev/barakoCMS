@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Guards;
+using PhSchool.Module.Install;
 using PhSchool.Module.Loading;
 using Xunit;
 using static PhSchool.Module.Tests.TestSchool;
@@ -278,10 +279,20 @@ public class UniqueEntriesTests(SchoolHost host)
     }
 
     [Fact]
-    public async Task A_school_of_an_earlier_version_hands_its_rules_over_at_setup_and_keeps_them()
+    public async Task A_school_whose_types_differ_only_in_the_rules_hands_them_over_when_the_program_starts()
+    {
+        var tenant = await OfAnEarlierVersionAsync();
+        using var scope = host.Services.CreateScope();
+
+        await scope.ServiceProvider.GetRequiredService<SchoolUpdater>().UpdateAllAsync(Ct);
+
+        await using var after = host.OpenSession(tenant);
+        (await after.Query<ContentTypeDefinition>().ToListAsync(Ct)).Should().HaveCount(TypeCount).And.ContainSingle(t => t.Name == SchoolTypes.AttendanceDay && t.Uniqueness == null);
+    }
+
+    private async Task<string> OfAnEarlierVersionAsync()
     {
         var tenant = await host.CreateTenantAsync(ct: Ct);
-        var admin = await host.CreateAdminClientAsync(tenant, Ct);
         await using (var session = host.OpenSession(tenant))
         {
             foreach (var type in SchoolTypeDefinitions.All())
@@ -297,6 +308,15 @@ public class UniqueEntriesTests(SchoolHost host)
 
             await session.SaveChangesAsync(Ct);
         }
+
+        return tenant;
+    }
+
+    [Fact]
+    public async Task A_school_of_an_earlier_version_hands_its_rules_over_at_setup_and_keeps_them()
+    {
+        var tenant = await OfAnEarlierVersionAsync();
+        var admin = await host.CreateAdminClientAsync(tenant, Ct);
 
         var report = JsonDocument.Parse(await ShouldBeAsync(await admin.PostAsync("/api/schools/setup", null, Ct), HttpStatusCode.OK)).RootElement;
         var again = JsonDocument.Parse(await ShouldBeAsync(await admin.PostAsync("/api/schools/setup", null, Ct), HttpStatusCode.OK)).RootElement;

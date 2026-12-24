@@ -4,8 +4,9 @@ import { panel } from '../editor.js';
 import { form } from '../form.js';
 import { all, change, create, open, staffMember } from '../records.js';
 import { hasRatings } from './ratings.js';
-import { count, dayOf, shortDate, spaced, statusWords } from '../words.js';
+import { capital, count, dayOf, shortDate, spaced, statusWords, theTerm } from '../words.js';
 
+const recordsOf = page => hasRatings(page) ? 'ratings' : 'scores';
 const isMissing = l => l.status !== 'Moved' && l.grade.state !== 'Given' && !l.grade.rating;
 const shownGrade = g => g.rating ? g.rating.code : g.grade == null ? 'None yet' : String(g.grade);
 const names = (learners, most = 8) => `${learners.slice(0, most).map(l => l.displayName).join('; ')}${learners.length > most ? `; and ${learners.length - most} more` : ''}`;
@@ -21,7 +22,7 @@ export async function gradesPart(page) {
   const working = h('div', { id: 'grade-work' });
   const who = office.me.can('read_staff_list') && state.by ? (await staffMember(state.by))?.displayName : null;
   return h('div', { id: 'grades' }, lockBar(page, state, rows, working, who), working, behind(sheet.answer, rows),
-    table({ id: 'term-grades', caption: `${hasRatings(page) ? 'Ratings' : 'Grades'} of the ${term.Name.toLowerCase()}`, empty: 'Nobody is enrolled in this section yet.' }, [
+    table({ id: 'term-grades', caption: `${hasRatings(page) ? 'Ratings' : 'Grades'} of ${theTerm(term)}`, empty: 'Nobody is enrolled in this section yet.' }, [
       { label: 'Learner', cell: l => [l.displayName, l.status !== 'Enrolled' && h('small', null, `${statusWords(l.status)}${l.leftOn ? `, ${shortDate(l.leftOn)}` : ''}`)] },
       { label: hasRatings(page) ? 'Rating' : 'Grade', cell: l => h('b', { 'data-grade': l.enrolmentId, class: `grade ${l.grade.state}` }, shownGrade(l.grade)) },
       { label: 'About it', cell: l => about(page, l, working) },
@@ -31,14 +32,14 @@ export async function gradesPart(page) {
 
 function lockBar(page, state, rows, working, who) {
   const { me } = page.office;
-  const when = page.term.Name.toLowerCase();
+  const when = theTerm(page.term);
   const by = [state.at && `on ${shortDate(dayOf(state.at))}`, who && `by ${who}`].filter(Boolean).join(' ');
   const mayLock = !state.locked && me.creates('term-lock') && (page.mayWrite || me.can('lock_any_term'));
   const mayOpen = state.locked && me.can('reopen_term');
   return h('div.lock.space-below', { 'data-locked': String(state.locked) },
-    h('p', null, state.locked ? [h('b', null, `The ${when} is locked`), by && ` ${by}`, '. Nothing in it can change.']
-      : [h('b', null, `The ${when} is open.`), hasRatings(page) ? ' Its ratings can change until it is locked.' : ' Grades follow the scores until it is locked.', state.reason && h('small', null, `Opened again ${by}: ${state.reason}`)]),
-    mayLock && button(`Lock the ${when}`, () => ask(working, lockForm(page, rows, working)), { id: 'lock' }),
+    h('p', null, state.locked ? [h('b', null, `${capital(when)} is locked`), by && ` ${by}`, '. Nothing in it can change.']
+      : [h('b', null, `${capital(when)} is open.`), hasRatings(page) ? ' Its ratings can change until it is locked.' : ' Grades follow the scores until it is locked.', state.reason && h('small', null, `Opened again ${by}: ${state.reason}`)]),
+    mayLock && button(`Lock ${when}`, () => ask(working, lockForm(page, rows, working)), { id: 'lock' }),
     mayOpen && button('Open it again', () => ask(working, reopenForm(page, working)), { id: 'reopen' }));
 }
 
@@ -51,16 +52,16 @@ const stepPath = (page, step) => `/api/schools/classes/${page.cls.id}/terms/${pa
 
 function lockForm(page, rows, working) {
   const missing = rows.filter(isMissing);
-  const when = page.term.Name.toLowerCase();
+  const when = theTerm(page.term);
   const node = form({
-    fields: [], action: `Yes, lock the ${when}`, cancel: () => fill(working),
+    fields: [], action: `Yes, lock ${when}`, cancel: () => fill(working),
     async save(values, key) {
       const { withoutGrade } = await post(stepPath(page, 'lock'), undefined, key);
       page.sheet = null;
-      return () => page.draw(`The ${when} is locked. ${withoutGrade ? `${count(withoutGrade, 'learner')} ${withoutGrade === 1 ? 'has' : 'have'} no grade in it.` : 'Every learner has a grade in it.'}`);
+      return () => page.draw(`${capital(when)} is locked. ${withoutGrade ? `${count(withoutGrade, 'learner')} ${withoutGrade === 1 ? 'has' : 'have'} no grade in it.` : 'Every learner has a grade in it.'}`);
     },
   });
-  return panel(`Lock the ${when} of ${page.cls.subject}?`, h('div.stacked', null,
+  return panel(`Lock ${when} of ${page.cls.subject}?`, h('div.stacked', null,
     h('p', null, 'After this nobody can change a score, an item or a grade of this term here. Only the principal can open it again, with a reason.'),
     missing.length ? h('div.note.bad', { id: 'missing' }, h('p', null, h('b', null, `${count(missing.length, 'learner')} of ${rows.filter(l => l.status !== 'Moved').length} ${missing.length === 1 ? 'has' : 'have'} no grade yet.`)), h('p', null, names(missing)))
       : h('p', { id: 'missing' }, `All ${rows.filter(l => l.status !== 'Moved').length} learners have a grade.`),
@@ -68,14 +69,14 @@ function lockForm(page, rows, working) {
 }
 
 function reopenForm(page, working) {
-  const when = page.term.Name.toLowerCase();
-  return panel(`Open the ${when} again?`, form({
+  const when = theTerm(page.term);
+  return panel(`Open ${when} again?`, form({
     fields: [{ name: 'reason', label: 'Why', type: 'long', max: 500, required: true, hint: 'It is kept with your name and the day.' }],
-    action: `Open the ${when} again`, cancel: () => fill(working),
+    action: `Open ${when} again`, cancel: () => fill(working),
     async save({ reason }, key) {
       await post(stepPath(page, 'reopening'), { reason }, key);
       page.sheet = null;
-      return () => page.draw(`The ${when} is open again. Its teacher can change scores until it is locked.`);
+      return () => page.draw(`${capital(when)} is open again. Its teacher can change scores until it is locked.`);
     },
   }));
 }
@@ -102,14 +103,15 @@ function about(page, l, working) {
     g.fromSchool && `Brought from ${g.fromSchool}, as that school gave it.`,
     g.broughtFrom && `Brought from ${g.broughtFrom.section}, the section before${g.broughtFrom.leftOn ? `, left on ${shortDate(g.broughtFrom.leftOn)}` : ''}. It was locked there and cannot change here.`,
     g.lowestGradeUsed && 'The lowest grade that is given was used.',
-    g.decision && `The principal decided: ${DECIDED[g.decision.choice] ?? spaced(g.decision.choice)}. ${g.decision.reason}`,
+    g.decision && `The principal decided: ${(DECIDED[g.decision.choice] ?? spaced(g.decision.choice)).replaceAll('scores', recordsOf(page))}. ${g.decision.reason}`,
   ].filter(Boolean);
   const question = key => g.assumptions.find(a => a.key === key)?.question;
   return [
     lines.map(text => h('p', null, text)),
+    g.changedAfterLock && h('p.note', { 'data-after-lock': l.enrolmentId }, g.changedAfterLock),
     g.reasons.length > 0 && !g.rating && h('ul.plain', { 'data-reasons': l.enrolmentId }, g.reasons.map(r => h('li', null, r))),
     g.open.map(o => h('p.hint', null, `Not confirmed: ${question(o.key) ?? ''} With "${o.ifTheAnswerIs}" the grade is ${o.grade}${o.passed == null ? '' : o.passed ? ', which passes' : ', which does not pass'}.`)),
-    g.needsDecision && page.office.me.creates('moved-term-decision') && linkButton('Decide which scores count', () => decide(page, l, working), { 'data-decide': l.enrolmentId }),
+    g.needsDecision && page.office.me.creates('moved-term-decision') && linkButton(`Decide which ${recordsOf(page)} count`, () => decide(page, l, working), { 'data-decide': l.enrolmentId }),
     g.decision && !page.isLocked() && l.status !== 'Moved' && page.office.me.changes('moved-term-decision') && linkButton('Change the decision', () => decide(page, l, working), { 'data-decide': l.enrolmentId }),
     g.steps && h('details', { 'data-steps': l.enrolmentId }, h('summary', null, g.grade == null ? 'What is there so far' : 'How it was worked out'), steps(g)),
     l.earlier.map(earlierScores),
@@ -133,8 +135,9 @@ function steps({ steps: s, grade, lowestGradeUsed }) {
       lowestGradeUsed && last('Lowest grade that is given', grade))));
 }
 
-const earlierScores = e => h('details', null, h('summary', null, `Scores in ${e.class.section}, the section before`),
+const earlierScores = e => h('details', null, h('summary', null, `${e.rating ? 'Rating' : 'Scores'} in ${e.class.section}, the section before`),
   h('p.hint', null, `${e.class.learningArea}${e.class.leftOn ? `, until ${shortDate(e.class.leftOn)}` : ''}. ${e.locked ? 'The term is locked there.' : 'The term is not locked there.'}${e.grade == null ? '' : ` By themselves they give ${e.grade}.`} They cannot be changed here.`),
+  e.rating && h('p', null, h('b', null, e.rating.code), e.rating.narrative && `: ${e.rating.narrative}`),
   e.scores.length > 0 && h('ul.plain', null, e.scores.map(s => h('li', null, `${s.title}, ${shortDate(s.givenOn)}: ${s.excused ? 'excused' : s.points == null ? 'no score' : `${s.points} of ${s.highestPossibleScore}`}`))));
 
 const DECIDED = { 'this-section': 'only the scores of this section count', 'earlier-section': 'only the scores of the section before count', 'both-sections': 'the scores of both sections count together', 'not-counted': 'it does not count' };
@@ -151,10 +154,11 @@ async function decide(page, l, working) {
 
 // `made` is the decision that stands. The one before stays in the history of the entry.
 function decision(page, l, working, made) {
+  const records = recordsOf(page);
   const before = [...new Map(l.earlier.map(e => [e.class.classId, e.class.section]))];
-  const options = [['this-section', 'Only the scores of this section'], ['both-sections', 'The scores of both sections together'], ...before.map(([id, section]) => [`earlier-section ${id}`, `Only the scores of ${section}`])];
+  const options = [['this-section', `Only the ${records} of this section`], ...(hasRatings(page) ? [] : [['both-sections', 'The scores of both sections together']]), ...before.map(([id, section]) => [`earlier-section ${id}`, `Only the ${records} of ${section}`])];
   const value = made && [made.data.Choice, made.data.FromClass].filter(Boolean).join(' ');
-  return panel(made ? `Change the decision for ${l.displayName}` : `Which scores count for ${l.displayName}?`, form({
+  return panel(made ? `Change the decision for ${l.displayName}` : `Which ${records} count for ${l.displayName}?`, form({
     fields: [{ name: 'choice', label: 'What counts', type: 'choice', options, value, required: true }, { name: 'reason', label: made ? 'Why it changes' : 'Why', type: 'long', max: 500, required: true }],
     action: made ? 'Save the new decision' : 'Save the decision', cancel: () => fill(working),
     async save({ choice, reason }, key) {
@@ -164,5 +168,5 @@ function decision(page, l, working, made) {
       page.sheet = null;
       return () => page.draw(made ? 'The new decision is saved.' : 'The decision is saved.');
     },
-  }), made ? `The reason until now: ${made.data.Reason}` : 'The learner changed section before this term was locked, and both sections have scores.');
+  }), made ? `The reason until now: ${made.data.Reason}` : `The learner changed section before this term was locked, and there are ${records} from before.`);
 }

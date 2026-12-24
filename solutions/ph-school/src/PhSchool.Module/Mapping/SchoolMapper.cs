@@ -124,6 +124,12 @@ public static class SchoolMapper
         (schoolYear.Date("EnrolmentOpensOn") ?? new DateOnly(schoolYear.RequiredInt("StartYear"), 1, 1),
             schoolYear.Date("EndsOn") ?? new DateOnly(schoolYear.RequiredInt("StartYear") + 1, 7, 31));
 
+    /// <summary>
+    /// The last day on which the year is still being settled, with the remedial class after it. Our reading: the last
+    /// day of August, when the next school year has begun at the latest.
+    /// </summary>
+    internal static DateOnly ToSettledBy(EntryReader schoolYear) => new(schoolYear.RequiredInt("StartYear") + 1, 8, 31);
+
     /// <summary>A waived document counts as received: a person decided the school does not need it.</summary>
     /// <param name="documents">The learner's documents.</param>
     /// <param name="schoolYear">The year they are asked for. A paper of another year does not count.</param>

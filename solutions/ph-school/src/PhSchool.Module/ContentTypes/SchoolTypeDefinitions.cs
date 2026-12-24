@@ -72,6 +72,9 @@ public static class SchoolTypeDefinitions
     /// <summary>The fields this module declares on a type, or null for a type that is not one of these.</summary>
     internal static IReadOnlyList<string>? FieldNames(string contentType) => FieldNamesByType.Value.GetValueOrDefault(contentType);
 
+    /// <summary>A field an earlier version required, which entries of this version cannot always have.</summary>
+    internal static bool NoLongerRequired(string contentType, string field) => (contentType, field) is (SchoolTypes.OutsideGrade, "Grade");
+
     /// <summary>The names of the types, in the order they are made.</summary>
     internal static IReadOnlyList<string> Names { get; } = [.. All().Select(t => t.Name)];
 
@@ -282,7 +285,7 @@ public static class SchoolTypeDefinitions
         Text("Lrn", 40).OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal, SchoolRoles.Auditor),
         Text("CertificateNumber", 60), Whole("GradeLevel", 0, 12).Required(), Pesos("Amount", 0m).Required(),
         Choice("Status", Choices.BillingStatuses.Keys).Required(),
-        Pesos("ReceivedAmount", 0m), Date("ReceivedOn"), Text("Remarks", 500));
+        Pesos("ReceivedAmount", 0m), Date("ReceivedOn"), Text("Remarks", 500), Text(BillingLineHook.Why, 500), Text(BillingLineHook.Earlier, BillingLineHook.LongestHistory));
 
     private static ContentTypeDefinition BillingSummaryLine() => Type(
         SchoolTypes.BillingSummaryLine, "Billing summary line", "What the summary sent with a bill says for one grade level.",

@@ -18,7 +18,8 @@ The second needs Docker running.
 This starts the whole system on one computer with two made-up schools in it, so you can try it. It is
 not ready for real learners. Classes, scores, term grades, report cards and awards work, but SF5 and SF10 have no
 grades yet, some grading rules are our reading of the DepEd order and are marked as such in every answer, and
-DepEd has not seen it. Please do not type in a real child's details.
+DepEd has not seen it. Please do not type in a real child's details. What a school settles first, and how it tries
+one class for one term, is in [docs/first-term.md](docs/first-term.md).
 
 You need Docker Desktop (Windows or Mac) or Docker with the compose plugin (Linux), about 5 GB of
 free disk space, and the internet for the first start. In a terminal, go to this folder's `run` folder.
@@ -41,8 +42,8 @@ sample-two "errors":1,"warnings":0
 
 Open http://localhost:8080 in a browser. Type `sample-one` as the short name of the school, a staff name from
 "Signing in" below such as `cashier@sample-one.example`, and the "sample staff" password. Each person sees only
-the screens of their role: learners and enrolment, payments and fees, classes and scores, attendance, vouchers,
-official forms and school set-up.
+the screens of their role: learners and enrolment, payments and fees, classes, scores and grades, report cards,
+attendance, vouchers, official forms and school set-up. `admin` also has Staff, and everybody has My account.
 
 The list of everything the server can do is at http://localhost:8080/swagger. If another program uses port
 8080, set `SCHOOL_PORT` to another number before you start it. It answers only on this computer. Do not
@@ -150,6 +151,24 @@ What we assumed, until the school or DepEd says otherwise:
 - The school head enters `head-decision` for absences, for retention from Kindergarten to Grade 2, and where the
   grades leave the promotion open. `award-clearance` says whether a learner has a derogatory record. Without one
   the award is not decided.
+- Decisions of the head and remedial marks are dated from the first day of the school year to 31 August after it, and
+  never in the future. 31 August is our reading of when remedial classes are over.
+- A learner who is retained or gets no credit is on no award list, and the list says why.
+
+What we assumed about payments:
+
+- One entry in an account is at most 100,000,000 pesos. More is taken as a digit too many.
+- A refund is not dated before the money it gives back was paid.
+- Two receipt numbers are the same when only capital letters, spaces, kinds of dash or invisible characters differ.
+  Numbers that start with `PAY-` are the system's own, so nobody types one it did not give.
+
+At a grade level that has ratings, a grade from another school is entered as a rating in `Code`, not as a number.
+
+A learner who moved before is moved again with the section and `MovedOn`, the first day there. Putting an older version
+of the enrolment back does not undo a move.
+
+What a programme paid for a billing line that is already `paid` changes only with a `CorrectionReason` in the same
+save. `ReceivedBefore` then says what it was, who changed it and why.
 
 A completed enrolment that was a mistake is taken back with
 `POST /api/schools/enrolments/{id}/undo-completion` and a reason.
@@ -224,22 +243,43 @@ docker compose up --detach --wait
 
 ### Updating
 
-Back up, get the new version of this folder, and start it with the first command again. Then, signed in
-to each school as `admin`, send `POST /api/schools/setup`. It adds the record types and fields the new
-version needs, never removes what is there, and answers with what it added and what it left. `rulesTakenOver` names
-rules, such as one attendance mark for a learner and day, that now hold in another way. **Until this is sent, saving
-stays as slow as before in a school that has many records.**
+Back up, get the new version of this folder, and start it with the first command again. As it starts it gives
+every school the record types and fields the new version needs. It never changes or removes what is there, but for a
+field that has to become optional and rules, such as one attendance mark for a learner and day, that now hold in a quicker way
+(`rulesTakenOver`). The log says what each school got, and which school was not brought up to date.
+To see why, sign in there as `admin` and press Staff, "Add what this version needs", which does the same and says in
+full what it added and what it left. Without the screens it is `POST /api/schools/setup`.
 
 The first start after an update may also make database indexes, which takes longer when there are many records. The log says so.
 
+### Erasing a record
+
+Only the `admin` of the whole computer can erase, with `DELETE /api/contents/{id}/erase`, and it cannot be undone. A
+record is refused while anything else names it, and the answer says what does. These stay in any case: an entry in an
+account, a billing line that was sent, a grant that was active, the due dates of an account that has entries, attendance
+of a closed term, and whatever is behind a locked term. A mistake in one of those is corrected the way its screen says.
+
+So a learner who only applied can be erased, last of all after their guardian, papers and application. A learner with
+charges or in a locked term cannot. What a school has to keep and for how long, and what it answers a family that asks
+for erasure, is for its lawyer. This system decides none of it and has no way to take only a name out. The registrar
+can empty the fields of a learner that are not required, but the history of the entry, the report cards already issued
+and your backups keep what was there.
+
+A locked term keeps, for each learner of the class, more than ids: the grade or rating with its steps, what the teacher
+wrote with a rating, why there was no grade, the section they came from, the other school that gave a grade, and the
+reason of a decision of the school head. It holds no name, LRN or birth date.
+
 ### A school of your own
 
-Set `SAMPLE_SCHOOLS` to `false` before the first start to leave the made-up schools out. Then as `admin`:
+Set `SAMPLE_SCHOOLS` to `false` before the first start to leave the made-up schools out. Then open the page and:
 
-1. `POST /api/tenants` with a `handle` (the short name for `X-Tenant`) and a `name`.
-2. Sign in again with that school in `X-Tenant`, and send `POST /api/schools/setup`.
-3. `GET /api/roles` shows the roles. `POST /api/tenants/members` with an `email` and `roleIds` adds a
-   person, and `POST /api/users/{id}/password` with a `newPassword` sets their first password.
+1. Sign in as `admin` with the short name you want for the school, such as `kunwari-school`. It says that there is
+   no such school yet. Type its full name and press "Make this school".
+2. Under Staff, press "Add a person" for each person, with a role and a first password. They change it under My account.
+
+A program does the same with `POST /api/tenants` (a `handle` and a `name`), `POST /api/schools/setup` with the new
+short name in `X-Tenant`, `POST /api/tenants/members` (an `email` and `roleIds` from `GET /api/tenants/members/roles`)
+and `POST /api/users/{id}/password`.
 
 ### One person taking both steps
 
@@ -257,3 +297,8 @@ the first command. `Enrol` and `CancelEnrolment` are the two that change who is 
 
 Sign-in is also looser than usual, 60 tries in 15 minutes instead of 5, because everyone in one office
 looks like the same computer to it. That is `RateLimiting:Auth` in the same file.
+
+A school with more than about 50 staff who sign in at about the same time should raise it, or some of them are
+told to wait. In `run/PhSchool.Run/school.json`, set `RateLimiting:Auth:PermitLimit` to 200, and add
+`RateLimiting:Refresh` with a `PermitLimit` of 200 and a `WindowSeconds` of 900, since each open page renews its
+sign-in about every 15 minutes. Then start it again with the first command.

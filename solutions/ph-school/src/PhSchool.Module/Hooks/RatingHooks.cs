@@ -30,10 +30,24 @@ internal abstract class RatingHook(IDocumentSession session) : GradeHook(session
     protected async Task<IReadOnlyList<string>> CodeProblemsAsync(
         IContentHookContext context, EntryReader taught, Func<string, DescriptiveRecord> record, EntryReader entry, CancellationToken ct)
     {
-        var section = await FollowAsync(context, taught, "Section", SchoolTypes.Section, ct);
-        var year = await FollowAsync(context, section, "SchoolYear", SchoolTypes.SchoolYear, ct);
-        var (policy, _, _) = await Sheets.PolicyAsync(year.EntryId, new(year.RequiredInt("StartYear")), section.RequiredGradeLevel("GradeLevel"), ct);
-        return policy.IsGiven ? KeyStageOne.Problems(policy.Value, record(entry.RequiredText("Code"))) : policy.Reasons;
+        var policy = await PolicyAsync(context, taught, ct);
+        return policy.IsGiven ? RatingCodes.Check(context, policy.Value, record, entry.RequiredText("Code")) : policy.Reasons;
+    }
+}
+
+/// <summary>Ratings are kept as the rules write them, whichever way they were typed.</summary>
+internal static class RatingCodes
+{
+    public static IReadOnlyList<string> Check(IContentHookContext context, GradingPolicy policy, Func<string, DescriptiveRecord> record, string typed)
+    {
+        var code = typed.Trim();
+        var problems = KeyStageOne.Problems(policy, record(code));
+        if (problems.Count == 0)
+        {
+            context.Data["Code"] = policy.Descriptive!.Find(code)!.Code;
+        }
+
+        return problems;
     }
 }
 
@@ -59,10 +73,16 @@ internal sealed class LearningRatingHook(IDocumentSession session, TimeProvider 
             return [.. errors, .. Said(await Away.LockedProblemAsync(taught, enrolment, entry.RequiredReference("Term"), ct))];
         }
 
+        var term = SheetTerm.From(await FollowAsync(context, entry, "Term", SchoolTypes.Term, ct));
+        if ((await OfLearnerAsync(SchoolTypes.OutsideGrade, entry, ct)).Any(e => e.RequiredReference("Term") == term.Id))
+        {
+            errors.Add("This learner has a rating from another school for this term, so none is recorded in it.");
+        }
+
         return
         [
-            .. errors, .. await SeatProblemsAsync(context, taught, entry, ct),
-            .. Said(await Away.BroughtProblemAsync(taught, enrolment, entry.RequiredReference("Term"), ct)),
+            .. errors, .. Said(await Away.RatingProblemAsync(taught, enrolment, term, ct)), .. await TaughtProblemsAsync(context, taught, entry, ct),
+            .. Said(await Away.BroughtProblemAsync(taught, enrolment, term.Id, ct)),
             .. await CodeProblemsAsync(context, taught, code => new DescriptiveRecord("The learning area", [code]), entry, ct),
         ];
     }
@@ -99,7 +119,7 @@ internal sealed class YearEndRatingHook(IDocumentSession session, TimeProvider c
 
         return
         [
-            .. errors, .. await SeatProblemsAsync(context, taught, entry, ct),
+            .. errors, .. last is null ? await SeatProblemsAsync(context, taught, entry, ct) : Said(await Away.RatingProblemAsync(taught, enrolment, last, ct)),
             .. await CodeProblemsAsync(context, taught, code => new DescriptiveRecord("The learning area", [], code), entry, ct),
         ];
     }

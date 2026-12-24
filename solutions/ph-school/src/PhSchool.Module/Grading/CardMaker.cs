@@ -6,6 +6,7 @@ using PhSchool.Module.Loading;
 using PhSchool.Module.Mapping;
 using PhSchool.Rules.Grading;
 using PhSchool.Rules.Grading.ReportCard;
+using PhSchool.Rules.Model;
 
 namespace PhSchool.Module.Grading;
 
@@ -57,6 +58,34 @@ internal sealed class CardMaker(IQuerySession session)
         var recorded = await new CardRecords(_entries).OfAsync(sheet, enrolments, ct);
         return members.Zip(enrolments).ToDictionary(m => m.Second, m => new CardDraft(sheet, heading, m.First.Learner, m.Second, recorded[m.Second]).Make());
     }
+
+    /// <summary>How the year ended for every member of a section that is graded with numbers.</summary>
+    public async Task<IReadOnlyDictionary<Guid, YearResult>> ResultsAsync(GradeSheet sheet, CancellationToken ct)
+    {
+        Guid[] enrolments = [.. sheet.Members.Select(m => Guid.Parse(m.Enrolment.Id))];
+        var recorded = await new CardRecords(_entries).OfAsync(sheet, enrolments, ct);
+        return sheet.Members.Zip(enrolments).ToDictionary(m => m.Second, m => new CardDraft(sheet, NoCard(sheet), m.First.Learner, m.Second, recorded[m.Second]).Result());
+    }
+
+    /// <summary>What a decision about to be saved would decide, or why it has no use.</summary>
+    public async Task<IReadOnlyList<string>> DecisionProblemsAsync(EntryReader decision, GradeSheet sheet, SectionMember member, CancellationToken ct)
+    {
+        var enrolment = Guid.Parse(member.Enrolment.Id);
+        var stored = (await new CardRecords(_entries).OfAsync(sheet, [enrolment], ct))[enrolment];
+        var recorded = stored with { Decisions = stored.Decisions.With(decision) };
+        var open = new Unsettled(sheet, enrolment, recorded);
+        return decision.RequiredChoice("About", Choices.DecisionSubjects) switch
+        {
+            DecisionSubject.Absences when open.AttendanceIsComplete && open.Absence() is { OverLimit: false } =>
+                ["The attendance is complete and the learner is not over the limit of absences, so there is nothing to decide."],
+            DecisionSubject.Retention => open.RetentionProblems(recorded.Decisions.OnRetention!),
+            DecisionSubject.Promotion when new CardDraft(sheet, NoCard(sheet), member.Learner, enrolment, recorded).PromotionProblem() is { } problem => [problem],
+            _ => [],
+        };
+    }
+
+    private static CardHeading NoCard(GradeSheet sheet) =>
+        new(new School(string.Empty, string.Empty, null, null, null), null, sheet.Policy.Value.Terms.Value, null);
 
     private static MadeCard Refused(string why) => new(Answer<ReportCard>.Refused(why), []);
 }

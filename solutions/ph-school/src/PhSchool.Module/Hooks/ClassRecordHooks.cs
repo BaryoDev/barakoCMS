@@ -6,6 +6,7 @@ using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Features;
 using PhSchool.Module.Grading;
 using PhSchool.Module.Mapping;
+using PhSchool.Rules.Grading;
 
 namespace PhSchool.Module.Hooks;
 
@@ -27,6 +28,7 @@ internal sealed class ClassRecordItemHook(IDocumentSession session) : GradeHook(
         }
 
         List<string> errors = [.. await SavedMeanwhileAsync(context, ct), .. Moved(context, entry, "Class", "Term"), .. await TermProblemsAsync(context, taught, entry, ct)];
+        errors.AddRange(context.IsCreate ? await TaughtProblemsAsync(context, taught, entry, ct) : []);
         var component = entry.RequiredText("Component");
         if (!AssessmentComponents.All.Contains(component))
         {
@@ -184,6 +186,7 @@ internal sealed class OutsideGradeHook(IDocumentSession session) : GradeHook(ses
             .. await SeatProblemsAsync(context, taught, entry, ct),
         ];
         var stands = entry.YesNo("Cancelled") != true;
+        errors.AddRange(stands ? [.. await TaughtProblemsAsync(context, taught, entry, ct), .. await ValueProblemsAsync(context, taught, entry, ct)] : []);
         if (stands && await _moved.BroughtProblemAsync(
             taught, await FollowAsync(context, entry, "Enrolment", SchoolTypes.Enrolment, ct), entry.RequiredReference("Term"), ct) is { } brought)
         {
@@ -195,7 +198,32 @@ internal sealed class OutsideGradeHook(IDocumentSession session) : GradeHook(ses
             errors.Add("This learner already has scores in this class and term, so a grade from another school cannot stand for it.");
         }
 
+        if (stands && (await OfLearnerAsync(SchoolTypes.LearningRating, entry, ct)).Any(r => r.RequiredReference("Term") == entry.RequiredReference("Term")))
+        {
+            errors.Add("This learner already has a rating in this class and term, so one from another school cannot stand for it.");
+        }
+
         return errors;
+    }
+
+    /// <summary>A number at a grade level that has ratings, or the other way round, would be on no card.</summary>
+    private async Task<IReadOnlyList<string>> ValueProblemsAsync(IContentHookContext context, EntryReader taught, EntryReader entry, CancellationToken ct)
+    {
+        var policy = await PolicyAsync(context, taught, ct);
+        if (!policy.IsGiven)
+        {
+            return policy.Reasons;
+        }
+
+        var (grade, code) = (entry.Int("Grade"), entry.Text("Code"));
+        if (policy.Value.Descriptive is not { } ratings)
+        {
+            return grade is null || code is not null ? [$"{policy.Value.GradeLevel} is graded with numbers. Enter the grade in 'Grade' and leave 'Code' out."] : [];
+        }
+
+        return code is null || grade is not null
+            ? [$"{policy.Value.GradeLevel} has ratings and no numbers. Enter the rating in 'Code', one of {string.Join(", ", ratings.Ratings.Value.Select(r => r.Code))}, and leave 'Grade' out."]
+            : RatingCodes.Check(context, policy.Value, c => new DescriptiveRecord("The learning area", [c]), code);
     }
 
     private async Task<bool> HasAScoreAsync(EntryReader entry, CancellationToken ct)

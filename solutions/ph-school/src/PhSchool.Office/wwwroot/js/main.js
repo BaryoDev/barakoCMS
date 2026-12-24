@@ -1,4 +1,4 @@
-import { Refused, claimTab, get, onOfficeBusy, onSignInNeeded, signedInSchool } from './api.js';
+import { Refused, claimTab, onOfficeBusy, onSignInNeeded, signedInSchool } from './api.js';
 import { $, button, done, fill, h, message, select } from './dom.js';
 import { whoAmI } from './me.js';
 import { forgetEverything, kept, useYear } from './records.js';
@@ -6,24 +6,27 @@ import { leave, signInOver, signInPage, watchIdle } from './signin.js';
 import { count, today, yearName } from './words.js';
 import { forgetAll, mayLeave } from './work.js';
 import { attendance } from './screens/attendance.js';
+import { cards } from './screens/cards.js';
 import { charges } from './screens/charges.js';
 import { classes } from './screens/classes.js';
 import { enrolment } from './screens/enrolment.js';
 import { forms } from './screens/forms.js';
 import { learners } from './screens/learners.js';
+import { isMissing, newSchoolPage, schoolName } from './screens/newschool.js';
 import { payments } from './screens/payments.js';
 import { setup } from './screens/setup.js';
+import { account, staff } from './screens/staff.js';
 import { vouchers } from './screens/vouchers.js';
 
-const SCREENS = [learners, enrolment, payments, charges, forms, vouchers, classes, attendance, setup];
+const SCREENS = [learners, enrolment, payments, charges, forms, vouchers, classes, cards, attendance, setup, staff, account];
 // What a person does all day comes first, and is what opens after signing in.
 
 function screensOf(me) {
-  const first = me.isTeacher ? [classes, attendance] : me.can('take_enrolment_step') ? [] : me.can('post_to_school_ledger') ? [payments, charges] : [];
+  const first = me.isTeacher ? [classes, attendance, cards] : me.can('take_enrolment_step') ? [] : me.can('post_to_school_ledger') ? [payments, charges] : [];
   return [...new Set([...first, ...SCREENS])].filter(s => s.shows(me));
 }
 
-const office = { me: null, years: [], year: null, screens: [], school: null, go, say, redraw, chooseYears };
+const office = { me: null, years: [], year: null, screens: [], school: null, go, say, redraw, chooseYears, drawTools };
 let here = { screen: null, with: {} };
 let drawing = 0;
 
@@ -80,7 +83,7 @@ async function redraw(text, list) {
 }
 
 function drawTabs() {
-  fill($('tabs'), office.screens.map(s => h('a', {
+  fill($('tabs'), office.screens.filter(s => !s.hidden).map(s => h('a', {
     href: `#${s.id}`, 'aria-current': s.id === here.screen ? 'page' : null,
     onclick: e => { e.preventDefault(); if (s.id === here.screen) forgetEverything(); go(s.id); },
   }, s.label)));
@@ -102,6 +105,7 @@ function drawTools() {
         draw(false, `Now showing ${yearName(office.year.StartYear)}.`);
       },
     }),
+    button('My account', () => go('account'), { id: 'my-account' }),
     button('Sign out', () => { if (mayLeave()) { forgetAll(); leave(); } }, { id: 'sign-out' }));
 }
 
@@ -130,11 +134,13 @@ async function open() {
   const again = why => signInOver(office.me, signedInSchool() ?? office.me.tenant, why);
   onSignInNeeded(() => again('You were signed out.'));
   watchIdle(again);
-  office.school = (await get(`/api/tenants/${encodeURIComponent(office.me.tenant)}/public`))?.name ?? office.me.tenant;
+  const name = await schoolName(office.me.tenant);
+  office.school = name ?? office.me.tenant;
+  if (isMissing(office.me, name)) { fill($('view'), newSchoolPage(office.me.tenant, name)); return; }
   office.screens = screensOf(office.me);
   $('folder').classList.remove('quiet-folder');
   await chooseYears();
-  if (!office.screens.length) {
+  if (office.screens.every(s => s.hidden)) {
     fill($('view'), message('Nothing to show', ['Your account has no role in this school yet. Ask whoever adds people to the system.']));
     return;
   }

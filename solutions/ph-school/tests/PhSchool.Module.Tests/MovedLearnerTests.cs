@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using barakoCMS.Events;
 using barakoCMS.Models;
 using FluentAssertions;
 using PhSchool.Module.ContentTypes;
@@ -53,7 +54,7 @@ public class MovedLearnerTests(SchoolHost host)
         held.GetProperty("state").GetString().Should().Be("Held");
         held.GetProperty("grade").ValueKind.Should().Be(JsonValueKind.Null);
         held.GetProperty("needsDecision").GetBoolean().Should().BeTrue();
-        string.Join(' ', Strings(held, "reasons")).Should().Contain("Sample Narra").And.Contain("2027-08-02").And.Contain("school head decides");
+        string.Join(' ', Strings(held, "reasons")).Should().Contain("Sample Narra").And.Contain("2 Aug 2027").And.Contain("school head decides");
         var earlier = row.GetProperty("earlier").EnumerateArray().Should().ContainSingle().Subject;
         earlier.GetProperty("scores").EnumerateArray().Select(s => s.GetProperty("points").GetDecimal()).Should().BeEquivalentTo(Usual);
         earlier.GetProperty("grade").GetInt32().Should().Be(Grade);
@@ -109,6 +110,54 @@ public class MovedLearnerTests(SchoolHost host)
     }
 
     [Fact]
+    public async Task Work_given_while_a_learner_was_in_the_other_section_does_not_hold_the_grade_when_they_came_back()
+    {
+        var two = await TwoSectionsAsync();
+        var (old, school) = (two.Old, two.School);
+        await old.FillAsync(two.Learner);
+        async Task GiveAsync(ClassRecord record, string on) => await school.AddAsync(
+            record.Teacher, SchoolTypes.ClassRecordItem, new { Class = record.Id, record.Term, Component = "written-work", Title = "Sample quiz", HighestPossibleScore = 40, GivenOn = on });
+        await MoveAsync(two, "2027-08-02");
+        await GiveAsync(old, "2027-08-10");
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, two.Learner, ("Section", school.Section), ("MovedOn", "2027-08-16")), HttpStatusCode.OK);
+
+        (await old.GradeOfAsync(two.Learner)).GetProperty("grade").GetInt32().Should().Be(Grade);
+        await GiveAsync(old, "2027-08-16");
+        (await old.GradeOfAsync(two.Learner)).GetProperty("grade").ValueKind.Should().Be(JsonValueKind.Null, "they were back that day");
+    }
+
+    [Fact]
+    public async Task The_work_of_both_stays_and_of_the_section_between_them_counts_together()
+    {
+        var two = await TwoSectionsAsync(withItems: false);
+        var (old, now, school) = (two.Old, two.New, two.School);
+        async Task GiveAsync(ClassRecord record, string component, decimal highest, string on, decimal? points)
+        {
+            var item = await school.AddAsync(record.Teacher, SchoolTypes.ClassRecordItem, new { Class = record.Id, record.Term, Component = component, Title = "Sample", HighestPossibleScore = highest, GivenOn = on });
+            if (points is { } p)
+            {
+                await ShouldBeAsync(await record.SaveAsync(record.Teacher, Row(item, two.Learner, p)), HttpStatusCode.OK);
+            }
+        }
+
+        await GiveAsync(old, "written-work", 20m, "2027-07-01", 18m);
+        await GiveAsync(old, "performance-task", 50m, "2027-07-02", 45m);
+        await GiveAsync(old, "summative-test-1", 30m, "2027-07-20", 24m);
+        await MoveAsync(two, "2027-08-02");
+        await GiveAsync(old, "written-work", 40m, "2027-08-10", null);
+        await GiveAsync(now, "written-work", 40m, "2027-07-05", null);
+        await GiveAsync(now, "written-work", 30m, "2027-08-10", 22m);
+        await GiveAsync(now, "summative-test-2", 30m, "2027-08-12", 21m);
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, two.Learner, ("Section", school.Section), ("MovedOn", "2027-08-16")), HttpStatusCode.OK);
+        await GiveAsync(now, "performance-task", 40m, "2027-08-20", null);
+        await GiveAsync(old, "term-examination", 50m, "2027-09-01", 45m);
+
+        await ShouldBeAsync(await DecideAsync(two, school.Principal, "both-sections", old.Id), HttpStatusCode.OK);
+
+        (await old.GradeOfAsync(two.Learner)).GetProperty("grade").GetInt32().Should().Be(Grade);
+    }
+
+    [Fact]
     public async Task A_learner_who_leaves_the_school_keeps_the_grades_and_has_them_again_when_coming_back_that_year()
     {
         var two = await TwoSectionsAsync();
@@ -143,7 +192,7 @@ public class MovedLearnerTests(SchoolHost host)
             Class = two.Old.Id, two.Old.Term, Component = "written-work", Title = "Sample late quiz", HighestPossibleScore = 10, GivenOn = "2027-08-02",
         });
 
-        (await ShouldBeAsync(await two.Old.SaveAsync(two.Old.Teacher, Row(late, two.Learner, 5m)), HttpStatusCode.BadRequest)).Should().Contain("2027-08-02");
+        (await ShouldBeAsync(await two.Old.SaveAsync(two.Old.Teacher, Row(late, two.Learner, 5m)), HttpStatusCode.BadRequest)).Should().Contain("2 Aug 2027");
         await ShouldBeAsync(await two.Old.SaveAsync(two.Old.Teacher, Row(two.Old.Items[2], two.Learner, 50m, 45m)), HttpStatusCode.OK);
         await ShouldBeAsync(await two.Old.LockAsync(two.Old.Teacher), HttpStatusCode.OK);
         (await two.New.GradeOfAsync(two.Learner)).GetProperty("grade").GetInt32().Should().Be(90);
@@ -182,7 +231,7 @@ public class MovedLearnerTests(SchoolHost host)
     {
         var two = await TwoSectionsAsync();
         var (school, enrolment) = (two.School, two.Learner);
-        (await ShouldBeAsync(await MovedAsync(two, "2027-06-01"), HttpStatusCode.BadRequest)).Should().Contain("2027-06-14");
+        (await ShouldBeAsync(await MovedAsync(two, "2027-06-01"), HttpStatusCode.BadRequest)).Should().Contain("14 Jun 2027");
         await ShouldBeAsync(await school.UpdateAsync(school.Registrar, enrolment, ("SectionsBefore", $"{Guid.NewGuid()}|2027-07-01"), ("MovedOn", "2027-07-01")), HttpStatusCode.OK);
         (await school.StoredAsync(enrolment))!.Data.Should().NotContainKeys("SectionsBefore", "MovedOn");
 
@@ -193,6 +242,56 @@ public class MovedLearnerTests(SchoolHost host)
         object Mark(string day) => new { Enrolment = enrolment, school.Section, Day = day, Mark = "absent" };
         await ShouldBeAsync(await CreateAsync(school.Teacher, SchoolTypes.AttendanceDay, Mark("2027-08-03")), HttpStatusCode.OK);
         await ShouldBeAsync(await CreateAsync(school.Teacher, SchoolTypes.AttendanceDay, Mark("2027-08-04")), HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Putting_an_older_version_back_does_not_undo_a_move_and_a_wrong_choice_of_the_same_day_does()
+    {
+        var two = await TwoSectionsAsync();
+        var (school, enrolment) = (two.School, two.Learner);
+        Guid asItWas;
+        await using (var session = host.OpenSession(school.Slug))
+        {
+            asItWas = (await session.Events.FetchStreamAsync(enrolment, token: Ct)).Last(e => e.Data is ContentUpdated or ContentCreated).Id;
+        }
+
+        await MoveAsync(two, "2027-08-02");
+        await ShouldBeAsync(await CreateAsync(two.New.Teacher, SchoolTypes.AttendanceDay, new { Enrolment = enrolment, Section = two.NewSection, Day = "2027-08-03", Mark = "present" }), HttpStatusCode.OK);
+
+        (await ShouldBeAsync(await (await school.SuperAdminAsync()).PostAsync($"/api/contents/{enrolment}/rollback/{asItWas}", null, Ct), HttpStatusCode.BadRequest))
+            .Should().Contain("Make a new move").And.Contain("MovedOn");
+        (await school.StoredAsync(enrolment))!.Data["Section"].Should().Be(two.NewSection.ToString());
+        (await ShouldBeAsync(await school.UpdateAsync(school.Registrar, enrolment, ("Section", school.Section)), HttpStatusCode.BadRequest)).Should().Contain("Make a new move");
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, enrolment, ("Section", school.Section), ("MovedOn", "2027-08-04")), HttpStatusCode.OK);
+
+        var other = await school.EnrolAsync(await school.AddLearnerAsync("Mali"));
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, other, ("Section", two.NewSection), ("MovedOn", "2027-08-02")), HttpStatusCode.OK);
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, other, ("Section", school.Section)), HttpStatusCode.OK, "nothing was recorded there, so they never went");
+        (await school.StoredAsync(other))!.Data.Should().NotContainKeys("SectionsBefore", "MovedOn");
+    }
+
+    [Fact]
+    public async Task The_teacher_of_a_section_a_learner_left_can_still_correct_a_rating_and_the_question_to_the_head_says_ratings()
+    {
+        var school = await TestSchool.OpenAsync(host);
+        var later = await school.AddTermAsync(2, "2027-09-13", "2027-12-17");
+        var newTeacher = await school.SignInAsync(SchoolRoles.Teacher);
+        var (from, to) = (await school.AddSectionAsync("Sample Sampaguita", school.Teacher, grade: 1), await school.AddSectionAsync("Sample Ilang", newTeacher, grade: 1));
+        var old = await school.AddClassAsync(from, school.Teacher, "SAMPLE-R", null, ("WeightGroup", "academic"));
+        await school.AddAsync(school.Registrar, SchoolTypes.Class, new
+        {
+            Subject = (await school.StoredAsync(old))!.Data["Subject"], Section = to, Teacher = UserIdOf(newTeacher), WeightGroup = "academic",
+        });
+        var learner = await school.EnrolAsync(await school.AddLearnerAsync(), from, 1);
+        var rating = await school.AddAsync(school.Teacher, SchoolTypes.LearningRating, new { Class = old, school.Term, Enrolment = learner, Code = "B" });
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, learner, ("Section", to), ("MovedOn", "2027-08-02")), HttpStatusCode.OK);
+
+        await ShouldBeAsync(await school.UpdateAsync(school.Teacher, rating, ("Code", "C")), HttpStatusCode.OK);
+        (await ShouldBeAsync(await CreateAsync(school.Teacher, SchoolTypes.LearningRating, new { Class = old, Term = later, Enrolment = learner, Code = "C" }), HttpStatusCode.BadRequest))
+            .Should().Contain("before this term began");
+
+        var grade = (await ReadAsync(school.Principal, $"/api/schools/sections/{to}/grades?termId={school.Term}")).GetProperty("learners")[0].GetProperty("grades")[0].GetRawText();
+        grade.Should().Contain("ratings for this term in Sample Sampaguita").And.Contain("which ratings count").And.NotContain("scores for this term");
     }
 
     private sealed record Two(TestSchool School, Guid Learner, ClassRecord Old, ClassRecord New, Guid NewSection);

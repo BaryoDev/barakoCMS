@@ -23,7 +23,7 @@ public class LedgerTests(SchoolHost host)
     {
         var school = await OpenAsync(host);
         var entry = await PostedChargeAsync(school);
-        var super = await SuperAdminAsync(school);
+        var super = await school.SuperAdminAsync();
         var before = Snapshot(await school.StoredAsync(entry));
 
         foreach (var caller in new[] { school.Cashier, school.Admin, super })
@@ -110,7 +110,7 @@ public class LedgerTests(SchoolHost host)
     public async Task An_enrolment_with_ledger_entries_cannot_be_erased_from_under_them()
     {
         var school = await OpenAsync(host);
-        var super = await SuperAdminAsync(school);
+        var super = await school.SuperAdminAsync();
         var enrolment = (await school.StoredAsync(await PostedChargeAsync(school)))!.Data["Enrolment"];
         var unused = await school.ApplyAsync(await school.AddLearnerAsync("Walang singil"));
 
@@ -214,13 +214,6 @@ public class LedgerTests(SchoolHost host)
 
     private static async Task<Guid> PostedChargeAsync(TestSchool school) =>
         await school.AddAsync(school.Cashier, SchoolTypes.LedgerEntry, Entry(await school.ApplyAsync(await school.AddLearnerAsync()), "charge", 1000.50m));
-
-    private async Task<HttpClient> SuperAdminAsync(TestSchool school)
-    {
-        var client = await host.CreateClientAsync(["SuperAdmin"], school.Slug, Ct);
-        await ShouldBeAsync(await client.GetAsync("/api/contents?contentType=ledger-entry", Ct), HttpStatusCode.OK);
-        return client;
-    }
 
     private async Task RunAsync(TestSchool school, string action, Guid entry, Dictionary<string, string> parameters)
     {

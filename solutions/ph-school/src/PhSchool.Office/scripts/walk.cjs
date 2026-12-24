@@ -2,6 +2,7 @@
 //   PHSCHOOL_URL=http://localhost:8080 PHSCHOOL_PASSWORD_FILE=... node walk.cjs [folder for screenshots]
 // PHSCHOOL_BLANKS=folder with sf6.xlsx and sf10-jhs.xlsx adds the walk of the official forms.
 // Both widths sign in more often than the host lets one address, 60 times in 15 minutes: start it with RateLimiting__Auth__PermitLimit=2000.
+// PHSCHOOL_ADMIN_PASSWORD_FILE adds the walk of the Staff screen, which only admin has.
 // It needs Playwright, and the two sample schools the trial host makes. Every name it types is made up.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -28,9 +29,9 @@ const mostInAMinute = () => { let [most, from] = [0, 0]; sent.sort((a, b) => a -
 const peso = n => `${n < 0 ? '-' : ''}₱${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 // Asks the API the same question the screen asked, as the same person, so the two can be compared.
-async function signInToApi(school, role) {
+async function signInToApi(school, role, who = { name: `${role}@${school}.example`, password }) {
   const headers = { 'X-Tenant': school, 'Content-Type': 'application/json' };
-  const answer = await (await fetch(`${URL_}/api/auth/login`, { method: 'POST', headers, body: JSON.stringify({ username: `${role}@${school}.example`, password }) })).json();
+  const answer = await (await fetch(`${URL_}/api/auth/login`, { method: 'POST', headers, body: JSON.stringify({ username: who.name, password: who.password }) })).json();
   const ask = async (method, where, body) => {
     sent.push(Date.now());
     const response = await fetch(URL_ + where, { method, headers: { ...headers, Authorization: `Bearer ${answer.token}` }, body: body && JSON.stringify(body) });
@@ -50,7 +51,7 @@ async function signInToApi(school, role) {
   return { get, ask, all };
 }
 
-async function office(browser, state, role, school = 'sample-one') {
+async function office(browser, state, role, school = 'sample-one', who = { name: `${role}@${school}.example`, password }) {
   const { width, is, ok } = state;
   const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: width < 600 ? 'light' : process.env.WALK_DARK ? 'dark' : 'light' });
   const page = await context.newPage();
@@ -71,10 +72,10 @@ async function office(browser, state, role, school = 'sample-one') {
   page.on('request', r => { if (/\/api\//.test(r.url())) sent.push(Date.now()); if (r.isNavigationRequest()) waiting.get(page).clear(); waiting.get(page).add(r); log.urls.push(r.url()); if (!r.url().startsWith(URL_) && !r.url().startsWith('blob:')) log.outside.push(r.url()); });
   await page.goto(URL_);
   await page.fill('[data-field=school]', school);
-  await page.fill('[data-field=username]', `${role}@${school}.example`);
-  await page.fill('[data-field=password]', password);
+  await page.fill('[data-field=username]', who.name);
+  await page.fill('[data-field=password]', who.password);
   await page.keyboard.press('Enter');
-  await page.waitForSelector('#tabs a');
+  await page.waitForSelector(who.waitFor ?? '#tabs a');
   const it = {
     page, log, width, role, refusals: 0,
     tab: async name => { await page.click(`#tabs >> text="${name}"`); await quiet(page); },
@@ -140,10 +141,10 @@ const offered = async (page, field, text) => {
 };
 const saved = page => page.waitForSelector('.done:focus');
 
-const parts = Object.assign({}, ...['office', 'teacher', 'setup', 'records', 'safety', 'care', 'grades'].map(file => require(`./walk-${file}.cjs`)));
+const parts = Object.assign({}, ...['office', 'teacher', 'setup', 'records', 'safety', 'care', 'grades', 'cards', 'staff'].map(file => require(`./walk-${file}.cjs`)));
 
 // What only one of the two widths may do at a time, since both work on the records of the same school.
-const SHARED = { cashier: 'money', leaving: 'money', vouchers: 'money', safety: 'money', grades: 'money', ratings: 'money', anotherPerson: 'money' };
+const SHARED = { cashier: 'money', leaving: 'money', vouchers: 'money', safety: 'money', grades: 'money', ratings: 'money', cards: 'money', anotherPerson: 'money' };
 const turns = new Map();
 async function inTurn(name, run) {
   const before = turns.get(name);
@@ -167,7 +168,7 @@ async function walkAt(width, index) {
   const name = [...run].map(d => 'abcdefghij'[d]).join('');
   const world = { browser, width, run: name, lrn: `9999${run}`, lastName: `Kunwari${name}`, URL: URL_, password };
   const state = { width, is, ok, last: null };
-  const tools = { office: (role, school) => office(browser, state, role, school), signInToApi, is, ok, peso, quiet, text, press, offered, saved, spoil, NASTY };
+  const tools = { office: (role, school, who) => office(browser, state, role, school, who), signInToApi, staffPassword: password, is, ok, peso, quiet, text, press, offered, saved, spoil, NASTY };
   const all = Object.entries(parts).filter(([part]) => !only || only.includes(part));
   // The second width begins in the middle, so the two seldom wait for each other.
   const from = Math.floor(all.length / 2) * (index % 2);

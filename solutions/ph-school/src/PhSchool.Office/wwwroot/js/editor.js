@@ -1,3 +1,4 @@
+import { Refused } from './api.js';
 import { h } from './dom.js';
 import { form } from './form.js';
 import { byTyping, calledOf, change, create, kept, open, shape, staff, staffMember } from './records.js';
@@ -19,6 +20,9 @@ const HINTS = {
   PostFrom: 'Left empty, it is 1 June of the year before.', PostUntil: 'Left empty, it is 31 May two years after the school year.',
   Remainder: 'When the fees do not split evenly.', AgeCutOff: 'DepEd sets it for each school year. Type the date of your year.',
   Blocks: 'Yes means the learner waits. No means the paper is only reported as missing.', Program: 'The same code everywhere, such as sample-voucher.',
+  ClassDays: 'How many days have classes in this term. A report card tells the attendance only when every one of them is marked.',
+  WeightGroup: 'Only when the grades say that the name of the subject does not tell it.', PartOf: 'Only for a part of a learning area, such as Music in MAPEH.',
+  TermsTaught: 'Such as 1,2. Left empty, it is taught in every term.', Units: 'Only for senior high school.',
   DocumentsCompleteOn: 'The days a programme takes to pay are counted from here.',
 };
 const GRADE_FIELDS = ['GradeLevel', 'FromGrade', 'ToGrade'];
@@ -73,15 +77,27 @@ async function toField(field, { office, year = office?.year?.id, labels = {}, hi
   }
 }
 
+function blamed(problem, field, fields) {
+  if (!(problem instanceof Refused) || problem.status !== 400) return problem;
+  const named = problem.reasons.filter(r => fields.some(f => f.name.toLowerCase() === String(r.field ?? '').toLowerCase()));
+  const loose = problem.reasons.filter(r => !named.includes(r)).map(r => r.text);
+  if (loose.length) problem.reasons = [...named, { field, text: loose.join(' ') }];
+  return problem;
+}
+
 /*
  * A form for one entry of a type, drawn from what the server says the type holds.
- * `fixed` is set without asking, `leaveOut` is not shown, and `lockedAfter` cannot be changed once saved.
+ * `fixed` is set without asking, `leaveOut` is not shown, `lockedAfter` cannot be changed once saved, `onlyLater`
+ * is shown only then, `onlyWhen` only when what is stored says so, and `must` is needed here though the type can be saved without it.
+ * What the server refuses without naming a box is said at the box `blame`.
  */
-export async function editor({ type, id, fixed = {}, leaveOut = [], lockedAfter = [], values = {}, only, action, after, cancel, ...words }) {
+export async function editor({ type, id, fixed = {}, leaveOut = [], lockedAfter = [], onlyLater = [], onlyWhen = {}, must = [], values = {}, only, blame, action, after, cancel, ...words }) {
   const [definition, existing] = await Promise.all([shape(type), id ? open(id) : null]);
-  const hidden = [...Object.keys(fixed), ...leaveOut, ...(id ? lockedAfter : [])];
+  const notNow = Object.keys(onlyWhen).filter(name => !existing || !onlyWhen[name](existing.data));
+  const hidden = [...Object.keys(fixed), ...leaveOut, ...notNow, ...(id ? lockedAfter : onlyLater)];
   const fields = await Promise.all(definition.fields
     .filter(f => !hidden.includes(f.name) && (!only || only.includes(f.name)))
+    .map(f => must.includes(f.name) ? { ...f, isRequired: true } : f)
     .map(f => toField(f, words, existing ? existing.data[f.name] : values[f.name])));
   // Choosing a person also fills in the name that is printed, unless one stands there already.
   let filled = '';
@@ -94,16 +110,19 @@ export async function editor({ type, id, fixed = {}, leaveOut = [], lockedAfter 
   const node = form({
     onedit: nameFor, fields, action: action ?? (id ? 'Save the change' : 'Save'), cancel, wide: true,
     async save(typed, key, touched) {
-      if (id) {
-        const data = { ...existing.data };
-        for (const name of touched) if (name in typed) data[name] = typed[name]; else delete data[name];
-        await change(type, id, data, existing.tag, key);
-        return () => after(id, typed);
-      }
-      const made = await create(type, { ...typed, ...fixed }, key);
-      return () => after(made, typed);
+      try { return await store(typed, key, touched); } catch (problem) { throw blame ? blamed(problem, blame, fields) : problem; }
     },
   });
+  async function store(typed, key, touched) {
+    if (id) {
+      const data = { ...existing.data, ...fixed };
+      for (const name of touched) if (name in typed) data[name] = typed[name]; else delete data[name];
+      await change(type, id, data, existing.tag, key);
+      return () => after(id, typed);
+    }
+    const made = await create(type, { ...typed, ...fixed }, key);
+    return () => after(made, typed);
+  }
   return node;
 }
 

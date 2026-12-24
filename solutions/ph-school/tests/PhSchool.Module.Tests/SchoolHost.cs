@@ -16,6 +16,8 @@ public sealed class SchoolHost() : BarakoTestHost(options =>
         options.Settings[$"RateLimiting:{window}:PermitLimit"] = "100000";
     }
 
+    options.Settings["Tenants:Export:Directory"] = Path.Combine(Path.GetTempPath(), $"phschool-exports-{Guid.NewGuid():N}");
+
     // Core refuses a transition by whoever created the entry. A school with one registrar has to
     // turn this on, and these tests are such a school.
     foreach (var move in EnrolmentMoves.All.Select(m => m.Name).Append(EnrolmentMoves.UndoCompletion))

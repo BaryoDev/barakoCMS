@@ -13,8 +13,14 @@ namespace PhSchool.Module.Grading;
 /// <param name="Absent">Every day marked absent, also of a term whose line is blank.</param>
 /// <param name="ClassDays">The class days of the whole year, or null while one term has none entered.</param>
 internal sealed record CardRecord(
-    Decisions Decisions, IReadOnlyDictionary<string, int> Remedials, IReadOnlyList<TermAttendance> Attendance, IReadOnlyList<string> AttendanceNotes,
-    int Absent, int? ClassDays);
+    Decisions Decisions, IReadOnlyDictionary<string, RemedialEntry> Remedials, IReadOnlyList<TermAttendance> Attendance, IReadOnlyList<string> AttendanceNotes,
+    int Absent, int? ClassDays)
+{
+    public static readonly CardRecord Nothing = new(Decisions.None, new Dictionary<string, RemedialEntry>(), [], [], 0, null);
+}
+
+/// <summary>A mark of the Summer Remedial Class.</summary>
+internal sealed record RemedialEntry(string Area, int Mark, DateOnly CompletedOn);
 
 /// <summary>Days marked for one enrolment in one term.</summary>
 internal sealed record MarkedDays(int Days, int Absent, int Late);
@@ -28,7 +34,7 @@ internal sealed class CardRecords(SchoolEntries entries)
         var subjects = await entries.LoadAsync(marks.Select(m => m.RequiredReference("Subject")), ct);
         var remedials = marks.ToLookup(
             m => m.RequiredReference("Enrolment"),
-            m => (Area: new EntryReader(subjects[m.RequiredReference("Subject")], SchoolTypes.Subject).RequiredText("Name"), Mark: m.RequiredInt("Mark")));
+            m => new RemedialEntry(new EntryReader(subjects[m.RequiredReference("Subject")], SchoolTypes.Subject).RequiredText("Name"), m.RequiredInt("Mark"), m.RequiredDate("CompletedOn")));
         var terms = sheet.Terms.Where(t => t.Number <= sheet.Policy.Value.Terms.Value).ToList();
         var days = new Dictionary<int, IReadOnlyDictionary<Guid, MarkedDays>>();
         foreach (var term in terms)
@@ -42,7 +48,7 @@ internal sealed class CardRecords(SchoolEntries entries)
             var marked = terms.Select(t => (Term: t, Days: days[t.Number].GetValueOrDefault(e, new MarkedDays(0, 0, 0)))).ToList();
             var lines = marked.Select(m => Line(m.Term, m.Days)).ToList();
             return new CardRecord(
-                new Decisions([.. decisions[e]]), remedials[e].GroupBy(r => r.Area, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Last().Mark, StringComparer.OrdinalIgnoreCase),
+                new Decisions([.. decisions[e]]), remedials[e].GroupBy(r => r.Area, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Last(), StringComparer.OrdinalIgnoreCase),
                 [.. lines.Select(l => l.Line)], [.. lines.Select(l => l.Note).OfType<string>()],
                 marked.Sum(m => m.Days.Absent), wholeYear);
         });

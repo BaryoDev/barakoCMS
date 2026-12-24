@@ -104,6 +104,35 @@ async function rightChild(world, t) {
   await c.end();
 }
 
+async function correctedBill(world, t) {
+  const { api, made, year } = await start(world, t);
+  const [, second] = await twinsOf(world, t);
+  const statement = await made('billing-statement', { SchoolYear: year, Program: 'sample-voucher', Number: `TAMA-${world.run}`, BilledOn: '2027-08-02', PaidOn: '2027-09-06' });
+  const line = await made('billing-line', { Statement: statement, Learner: second.learner, GradeLevel: 9, Amount: 100, Status: 'paid', ReceivedAmount: 100, ReceivedOn: '2027-09-06' });
+  const o = await t.office('cashier');
+  const { page } = o;
+  await o.tab('Vouchers');
+  await t.press(page, '[data-part=billings]');
+  await t.press(page, `[data-billing="${statement}"]`);
+  await t.press(page, '#table-billing-line button');
+  t.is('what the server writes is not asked', await page.locator('[data-field=ReceivedBefore]').count(), 0);
+  await o.field('ReceivedAmount', '90.50');
+  await t.press(page, '.panel button[type=submit]');
+  t.ok('a paid line changes only with a reason', (await t.text(page, '.panel .message')).includes('changed only with a reason'));
+  t.is('and the amount stays typed', await page.inputValue('[data-field=ReceivedAmount]'), '90.50');
+  await o.field('CorrectionReason', 'Sample: the bank paper says less');
+  await o.shot('correct-a-paid-line');
+  await t.press(page, '.panel button[type=submit]');
+  await t.saved(page);
+  o.refusals++;
+  t.is('the new amount is saved', (await api.get(`/api/contents/${line}`)).data.ReceivedAmount, 90.5);
+  const before = await page.locator('[data-before]').allInnerTexts();
+  t.ok('with what it was before and why', before.length === 1 && before[0].includes('100') && before[0].includes('Sample: the bank paper says less'));
+  t.ok('and no id', !/[0-9a-f]{8}-[0-9a-f]{4}/.test(before.join()));
+  await o.shot('corrected-line');
+  await o.end();
+}
+
 // The server saves, the answer never arrives, the person changes something and presses again.
 async function postedOnce(world, t) {
   const { learner, enrolment } = (await twinsOf(world, t))[1];
@@ -186,10 +215,12 @@ async function usedReceipt(world, t) {
 }
 
 async function steppedOnce(world, t) {
-  const { learner, enrolment } = (await twinsOf(world, t))[1];
+  const { made, year } = await start(world, t);
+  const learner = await made('learner', { LastName: `Hakbang${world.run}`, FirstName: 'Subok', Sex: 'female', BirthDate: '2015-01-05' });
+  const enrolment = await made('enrolment', { Learner: learner, SchoolYear: year, GradeLevel: 9, Origin: 'new' });
   const o = await t.office('registrar');
   const { page } = o;
-  await page.fill('#search', `Kambal${world.run}`);
+  await page.fill('#search', `Hakbang${world.run}`);
   await t.press(page, `[data-learner="${learner}"]`);
   await t.press(page, '[data-step=Cancelled]');
   let lost = 0;
@@ -294,7 +325,8 @@ async function busyOffice(world, t) {
 
 // A whole office is one address to the server, so what one person asks for has to stay small.
 async function fewRequests(world, t) {
-  const cost = async (o, run) => { const before = o.log.urls.length; await run(); await t.quiet(o.page); return o.log.urls.length - before; };
+  let asked = [];
+  const cost = async (o, run) => { const before = o.log.urls.length; await run(); await t.quiet(o.page); asked = o.log.urls.slice(before).map(u => new URL(u)).map(u => `${u.pathname} ${u.searchParams.get('contentType') ?? ''}`.trim()); return asked.length; };
   const within = (what, n, most) => t.ok(`${what} takes ${n} requests, at most ${most}`, n > 0 && n <= most);
   for (const [role, most] of [['registrar', 13], ['cashier', 6]]) {
     const o = await t.office(role);
@@ -302,9 +334,10 @@ async function fewRequests(world, t) {
     await o.end();
   }
   const o = await t.office('teacher');
-  within('opening a class', await cost(o, () => t.press(o.page, '#classes button')), 8);
+  within('opening a class', await cost(o, () => t.press(o.page, '#classes tr:has-text("Sample Narra") button')), 8);
   within('another term', await cost(o, () => t.press(o.page, '[data-term="2"]')), 1);
-  t.is('back to the first term', await cost(o, () => t.press(o.page, '[data-term="1"]')), 0);
+  await cost(o, () => t.press(o.page, '[data-term="1"]'));
+  t.is('back to the first term asks nothing', asked, []);
   await o.end();
 }
 
@@ -382,4 +415,4 @@ async function tabLeftBehind(world, t) {
   t.is('and forgets the session', await page.evaluate(() => sessionStorage.length), 0);
 }
 
-module.exports = { keepsWhatIsStored, rightChild, postedOnce, usedReceipt, steppedOnce, strangeDates, busyOffice, fewRequests, measuredWrong, anotherPerson, tabLeftBehind };
+module.exports = { keepsWhatIsStored, rightChild, correctedBill, postedOnce, usedReceipt, steppedOnce, strangeDates, busyOffice, fewRequests, measuredWrong, anotherPerson, tabLeftBehind };

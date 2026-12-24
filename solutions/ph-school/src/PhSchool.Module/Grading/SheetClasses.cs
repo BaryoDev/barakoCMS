@@ -47,6 +47,6 @@ internal static class SheetClasses
         ];
     }
 
-    private static IReadOnlyList<int>? TermsTaughtOf(EntryReader taught) =>
+    public static IReadOnlyList<int>? TermsTaughtOf(EntryReader taught) =>
         taught.Text("TermsTaught") is { } terms ? [.. terms.Split(',').Select(int.Parse).Distinct().Order()] : null;
 }

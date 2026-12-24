@@ -129,7 +129,7 @@ function otherForm(page, redraw, cancel) {
   const node = form({
     fields: [
       enrolmentField(page),
-      { name: 'Kind', label: 'What it is', type: 'choice', required: true, options: [['discount', 'Discount for the family'], ['refund', 'Refund, money given back'], ['charge', 'Extra charge']] },
+      { name: 'Kind', label: 'Kind of entry', type: 'choice', required: true, options: [['discount', 'Discount for the family'], ['refund', 'Refund, money given back'], ['charge', 'Extra charge']] },
       { name: 'Amount', label: 'Amount in pesos', type: 'money', required: true },
       { name: 'EntryDate', label: 'Date', type: 'date', value: dayToStart(page.office), within: page.office.year, required: true },
       { name: 'ReferenceNumber', label: 'Reference number', max: 120, required: true, hint: 'The number of the paper that approves it.' },

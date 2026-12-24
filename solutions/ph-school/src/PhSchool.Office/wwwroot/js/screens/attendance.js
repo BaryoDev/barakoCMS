@@ -8,7 +8,7 @@ import { changed, mayLeave, settled } from '../work.js';
 const UNSAVED = 'attendance';
 const MARKS = [['present', 'Present'], ['late', 'Late'], ['absent', 'Absent']];
 
-const mySections = async office => (await kept('section', { SchoolYear: office.year.id }))
+export const mySections = async office => (await kept('section', { SchoolYear: office.year.id }))
   .filter(s => !office.me.isTeacher || s.Adviser === office.me.userId)
   .sort((a, b) => a.GradeLevel - b.GradeLevel || (a.Name < b.Name ? -1 : 1));
 

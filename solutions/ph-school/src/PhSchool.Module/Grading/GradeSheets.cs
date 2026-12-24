@@ -42,7 +42,7 @@ internal sealed class GradeSheets(IQuerySession session)
             AdoptionRecorded = adoption.Recorded,
             Terms = await TermsAsync(yearId, ct),
             Classes = classes,
-            Members = await roster.HereAsync(listed, ct),
+            Members = await roster.HereAsync(entry.Id, listed, ct),
             Moved = await roster.MovedAsync(entry.Id, listed, ct),
             Earlier = earlier,
             Decisions = await DecisionsAsync([.. listed.Here.Select(e => e.Id)], ct),
@@ -53,7 +53,7 @@ internal sealed class GradeSheets(IQuerySession session)
                 e => (e.RequiredReference("Item"), e.RequiredReference("Enrolment")), e => new SheetExcuse(e.RequiredText("Reason"), e.RequiredReference("ApprovedBy"))),
             Outside = (await records.OfLearnersAsync(SchoolTypes.OutsideGrade, ct)).ToDictionary(
                 g => (g.RequiredReference("Class"), g.RequiredReference("Term"), g.RequiredReference("Enrolment")),
-                g => (g.RequiredText("School"), g.RequiredInt("Grade"), g.RequiredText("Evidence"))),
+                g => new SheetOutside(g.RequiredText("School"), g.Int("Grade"), g.Text("Code"), g.RequiredText("Evidence"))),
             Ratings = ratings.Where(r => !Clearing.IsCleared(r)).ToDictionary(
                 r => (r.RequiredReference("Class"), r.RequiredReference("Term"), r.RequiredReference("Enrolment")), r => new SheetRating(r.RequiredText("Code"), r.Text("Narrative"))),
             YearEndRatings = yearEnd.Where(r => !Clearing.IsCleared(r)).ToDictionary(
@@ -95,8 +95,7 @@ internal sealed class GradeSheets(IQuerySession session)
     public async Task<IReadOnlyList<SheetTerm>> TermsAsync(Guid year, CancellationToken ct) =>
     [
         .. (await _entries.PointingAtAsync(SchoolTypes.Term, "SchoolYear", year, SchoolEntries.MostPerLearner, ct))
-            .Select(t => new EntryReader(t, SchoolTypes.Term))
-            .Select(t => new SheetTerm(t.EntryId, t.RequiredInt("Number"), t.RequiredDate("StartsOn"), t.RequiredDate("EndsOn"), t.Int("ClassDays")))
+            .Select(t => SheetTerm.From(new EntryReader(t, SchoolTypes.Term)))
             .OrderBy(t => t.Number),
     ];
 

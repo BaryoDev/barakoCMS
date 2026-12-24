@@ -3,7 +3,7 @@ using barakoCMS.Models;
 using Marten;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Hooks;
-using PhSchool.Module.Loading;
+using PhSchool.Module.Mapping;
 
 namespace PhSchool.Module.Guards;
 
@@ -95,7 +95,6 @@ internal sealed class SchoolRecordGuard : DocumentSessionListenerBase
         }
     }
 
-    /// <summary>A ledger entry stays, and so does the enrolment that says whose it is.</summary>
     private static async Task RefuseDeletesAsync(IDocumentSession session, Guid[] ids, CancellationToken ct)
     {
         if (ids.Length == 0)
@@ -103,24 +102,18 @@ internal sealed class SchoolRecordGuard : DocumentSessionListenerBase
             return;
         }
 
-        var going = await CommittedAsync(session, ids, ct);
-        if (going.Values.Any(IsLedger))
-        {
-            throw Refused(LedgerEntryHook.Posted);
-        }
-
+        var going = (await CommittedAsync(session, ids, ct)).Values.Where(e => IsSchoolType(e.ContentType)).ToList();
         await using var committed = session.DocumentStore.QuerySession(session.TenantId);
-        if (await GradeRecords.RemovalProblemAsync(committed, [.. going.Values], ct) is { } graded)
+        try
         {
-            throw Refused(graded);
-        }
-
-        foreach (var enrolment in going.Values.Where(e => e.ContentType == SchoolTypes.Enrolment))
-        {
-            if ((await new SchoolEntries(committed).PointingAtAsync(SchoolTypes.LedgerEntry, "Enrolment", enrolment.Id, int.MaxValue - 1, ct)).Count > 0)
+            if (await new Removals(committed).ProblemAsync(going, ct) is { } why)
             {
-                throw Refused("This enrolment has ledger entries, so it cannot be removed.");
+                throw Refused(why);
             }
+        }
+        catch (UnreadableRecordException e)
+        {
+            throw Refused(e.Message);
         }
     }
 

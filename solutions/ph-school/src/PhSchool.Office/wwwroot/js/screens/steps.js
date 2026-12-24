@@ -16,6 +16,8 @@ const STEPS = {
   Cancelled: { title: 'Cancel this', action: 'Cancel it', date: 'Last day here', reason: 'Reason', done: 'is cancelled' },
 };
 const NEXT = { Applied: ['Cancelled'], Assessed: ['Enrolled', 'Cancelled'], Enrolled: ['TransferredOut', 'Dropped', 'Completed', 'Cancelled'] };
+// The first day in the section the learner is in now.
+const DAY = 'MovedOn';
 const HOLDS_THE_YEAR = ['Applied', 'Assessed', 'Enrolled', 'Completed'];
 
 async function seats(office, level) {
@@ -100,12 +102,25 @@ async function undoCompletion(enrolment, after, cancel) {
 
 async function moveSection(office, enrolment, after, cancel) {
   return form({
-    fields: [{ name: 'Section', label: 'New section', type: 'choice', options: (await seats(office, enrolment.GradeLevel)).filter(o => o[0] !== enrolment.Section), required: true }],
+    fields: [{ name: 'Section', label: 'New section', type: 'choice', options: (await seats(office, enrolment.GradeLevel)).filter(o => o[0] !== enrolment.Section), required: true },
+      { name: DAY, label: 'First day in the new section', type: 'date', value: today(), within: office.year, required: true, hint: 'Attendance before this day stays with the old section.' }],
     action: 'Move to this section', cancel,
-    async save({ Section }, key) {
+    async save(values, key) {
       const now = await open(enrolment.id);
-      await change('enrolment', enrolment.id, { ...now.data, Section }, now.tag, key);
+      await change('enrolment', enrolment.id, { ...now.data, ...values }, now.tag, key);
       return () => after('The learner is moved to the new section.');
+    },
+  });
+}
+
+async function moveDay(office, enrolment, after, cancel) {
+  return form({
+    fields: [{ name: DAY, label: 'First day in this section', type: 'date', value: enrolment[DAY], within: office.year, required: true, hint: 'Attendance before this day stays with the old section.' }],
+    action: 'Save the day', cancel,
+    async save(values, key) {
+      const now = await open(enrolment.id);
+      await change('enrolment', enrolment.id, { ...now.data, ...values }, now.tag, key);
+      return () => after('The day of the move is saved.');
     },
   });
 }
@@ -147,6 +162,7 @@ export async function yearSteps(office, learner, { ondone }) {
         ['Section', sectionName(sections.find(s => s.id === now.Section))],
         ['The learner is', originWords(now.Origin)],
         now.EnrolledOn && ['Enrolled on', shortDate(now.EnrolledOn)],
+        now[DAY] && ['In this section since', shortDate(now[DAY])],
         now.FirstAttendance && ['First day present', shortDate(now.FirstAttendance)],
         now.CompletedOn && ['Completed on', shortDate(now.CompletedOn)],
         now.LeftOn && ['Left on', shortDate(now.LeftOn)],
@@ -157,6 +173,7 @@ export async function yearSteps(office, learner, { ondone }) {
         type: 'button', 'data-step': to, onclick: act(cancel => stepForm(office, now, to, after, cancel)),
       }, STEPS[to].title)),
       now.state === 'Enrolled' && button('Move to another section', act(cancel => moveSection(office, now, after, cancel))),
+      now.state === 'Enrolled' && now[DAY] && button('Change the day of the move', act(cancel => moveDay(office, now, after, cancel)), { id: 'move-day' }),
       now.state === 'Enrolled' && office.me.changes('enrolment') && button(now.FirstAttendance ? 'Change the first day present' : 'Set the first day present', act(cancel => firstDay(office, now, after, cancel)), { id: 'first-day' })),
       now?.state === 'Completed' && office.me.can('undo_enrolment_completion') && button('It was completed by mistake', act(cancel => undoCompletion(now, after, cancel)), { id: 'undo-completion' }),
       acting,

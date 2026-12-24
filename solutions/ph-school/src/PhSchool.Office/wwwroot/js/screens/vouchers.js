@@ -1,7 +1,7 @@
 import { get } from '../api.js';
 import { button, facts, figure, fill, h, linkButton, message, table, top } from '../dom.js';
 import { recordList } from '../list.js';
-import { kept, learners, nameOf } from '../records.js';
+import { kept, learners, nameOf, staffMember } from '../records.js';
 import { byName, count, grade, peso, plainWords, shortDate, sumOf, today, yearName } from '../words.js';
 import { partButtons } from './parts.js';
 
@@ -11,14 +11,20 @@ const HEADINGS = { Error: ['mistake', 'Mistakes to correct before an auditor fin
 // The answer names the records. An id is left where the role may not know the name.
 const say = text => text?.replace(GUID, 'a record your role cannot see').replace(/\b\d{4}-\d{2}-\d{2}\b/g, shortDate);
 
+const NOTHING = 'Nothing to check yet: no billing lines for this school year.';
+const saidOf = c => c.billingLines === 0 ? NOTHING
+  : `Checked ${count(c.billingLines, 'billing line')} of ${count(c.billings, 'bill')} against ${count(c.enrolments, 'enrolment')}.`;
+
 async function check(office) {
   const box = h('div', { id: 'check' });
   const day = h('input', { id: 'as-of', type: 'date', value: today(), onchange: e => { if (e.target.value) look(e.target.value); } });
   async function look(asOf) {
     box.classList.add('busy');
     const answer = await get(`/api/schools/vouchers/check?schoolYear=${office.year.StartYear}&asOf=${asOf}`);
+    const looked = answer.checked;
     box.classList.remove('busy');
-    fill(box, h('p.space-below', { role: 'status', id: 'check-counts' }, `${count(answer.errors, 'mistake')}, ${count(answer.warnings, 'warning')} and ${count(answer.notes, 'note')} on ${shortDate(answer.asOf)}.`),
+    const found = answer.errors || looked.billingLines ? ` ${count(answer.errors, 'mistake')}, ${count(answer.warnings, 'warning')} and ${count(answer.notes, 'note')} on ${shortDate(answer.asOf)}.` : '';
+    fill(box, h(looked.billingLines ? 'p.space-below' : 'p.note.space-below', { role: 'status', id: 'check-counts' }, saidOf(looked), found),
       Object.entries(HEADINGS).map(([severity, [, heading]]) => {
         const found = answer.findings.filter(f => f.severity === severity);
         return found.length > 0 && h('section', null, h('h3', { class: 'space-below' }, heading), found.map(f => finding(office, f)));
@@ -64,6 +70,14 @@ async function billings(office, { billing }) {
   });
 }
 
+// The server writes the id of whoever corrected a line, and only its name says something to a person.
+function correction(office, said) {
+  const node = h('small', { 'data-before': '' }, `Before: ${said.replace(/, changed by [0-9a-f-]{36}/, '')}`);
+  const id = said.match(GUID)?.[0];
+  if (id && office.me.can('read_staff_list')) staffMember(id).then(p => { if (p) node.textContent = `Before: ${said.replace(GUID, p.displayName)}`; }, () => {});
+  return node;
+}
+
 async function oneBilling(office, id) {
   const back = h('p', null, linkButton('Back to all billings', () => office.go('vouchers', { part: 'billings' })));
   const [bills, { byId }] = await Promise.all([kept('billing-statement', { SchoolYear: office.year.id }), learners()]);
@@ -72,11 +86,13 @@ async function oneBilling(office, id) {
   return [
     back, facts([['Billing', bill.Number], ['Programme', bill.Program], ['Billed on', shortDate(bill.BilledOn)], ['Paid on', shortDate(bill.PaidOn) ?? 'Not yet']]),
     await recordList(office, {
-      type: 'billing-line', title: 'Learners in it', one: 'a line', where: { Statement: id }, editing: { fixed: { Statement: id } }, sort: (a, b) => byName(nameOf(byId.get(a.Learner)), nameOf(byId.get(b.Learner))),
+      type: 'billing-line', title: 'Learners in it', one: 'a line', where: { Statement: id },
+      editing: { fixed: { Statement: id }, leaveOut: ['ReceivedBefore'], onlyWhen: { CorrectionReason: l => l.Status === 'paid' }, labels: { CorrectionReason: 'Reason for the correction' }, hints: { CorrectionReason: 'Needed when the amount or the day received changes. Both stay on record.' } }, sort: (a, b) => byName(nameOf(byId.get(a.Learner)), nameOf(byId.get(b.Learner))),
       note: 'The cashier writes here what was received, and posts the same money on the account of each learner under Payments.',
       columns: [
         { label: 'Learner', cell: l => nameOf(byId.get(l.Learner)) }, { label: 'Grade level', cell: l => grade(l.GradeLevel) }, { label: 'Billed', num: true, cell: l => peso(l.Amount) },
-        { label: 'Status', cell: l => plainWords(l.Status) }, { label: 'Received', num: true, cell: l => l.ReceivedAmount == null ? '' : peso(l.ReceivedAmount) },
+        { label: 'Status', cell: l => plainWords(l.Status) }, { label: 'Received', num: true, cell: l => [l.ReceivedAmount == null ? '' : peso(l.ReceivedAmount), l.ReceivedBefore?.split('\n').map(said => correction(office, said))] },
+
       ],
       more: rows => rows.length > 0 && h('p.space-above', { id: 'billed-total' }, `${count(rows.filter(r => r.Status !== 'cancelled').length, 'learner')}, together `, h('b', null, peso(sumOf(rows.filter(r => r.Status !== 'cancelled').map(r => r.Amount)))), '.'),
     }),
