@@ -11,4 +11,8 @@
     <ProjectReference Include="..\..\..\..\barakoCMS\barakoCMS.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="PhSchool.Module.Tests" />
+  </ItemGroup>
+
 </Project>

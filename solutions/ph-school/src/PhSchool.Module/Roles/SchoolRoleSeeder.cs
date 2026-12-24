@@ -1,0 +1,84 @@
+using barakoCMS.Models;
+using Marten;
+using PhSchool.Module.ContentTypes;
+
+namespace PhSchool.Module.Roles;
+
+/// <summary>
+/// Stores the school roles with their permission rules. A rule an operator changed since is kept:
+/// only a content type the role has no rule for is added.
+/// </summary>
+/// <remarks>
+/// Written here and not through <c>ContentPermissionDefaults</c>, which carries no conditions: a
+/// teacher is held to their own classes.
+/// </remarks>
+internal static class SchoolRoleSeeder
+{
+    public static async Task SeedAsync(IDocumentSession session, CancellationToken ct)
+    {
+        var types = SchoolTypeDefinitions.All().ToDictionary(t => t.Name);
+        foreach (var defaults in SchoolRoleRules.All)
+        {
+            var stored = await session.LoadAsync<Role>(defaults.Role.Id, ct);
+            var role = stored is { DeletedAt: null } ? stored : NewRole(defaults);
+            role.SystemCapabilities = [.. role.SystemCapabilities.Union(defaults.Capabilities, StringComparer.OrdinalIgnoreCase)];
+            foreach (var access in defaults.Access.Where(a => role.Permissions.All(p => p.ContentTypeSlug != a.ContentType)))
+            {
+                role.Permissions.Add(ToPermission(access, types[access.ContentType], defaults.Role));
+            }
+
+            session.Store(role);
+        }
+    }
+
+    private static Role NewRole(RoleDefaults defaults) => new()
+    {
+        Id = defaults.Role.Id,
+        Name = defaults.Role.Name,
+        Description = defaults.Description,
+        IsPlatform = true,
+    };
+
+    private static ContentTypePermission ToPermission(TypeAccess access, ContentTypeDefinition type, SeededRole role)
+    {
+        PermissionRule Rule(bool enabled, bool owned) => new()
+        {
+            Enabled = enabled,
+            Conditions = enabled && owned && access.OwnerPath is { } path ? OwnedBy(path) : null,
+        };
+
+        var permission = new ContentTypePermission
+        {
+            ContentTypeSlug = access.ContentType,
+            // Core follows no reference on a create, so ClassRecordHook holds a teacher to their class there.
+            Create = Rule(access.Create, owned: false),
+            Read = Rule(access.Read, owned: true),
+            Update = Rule(access.Update, owned: true),
+        };
+        permission.Read.ReadableFields = ShownTo(type, role);
+        if (access.Update && type.Lifecycle is { } lifecycle)
+        {
+            permission.Transitions = lifecycle.Transitions.ToDictionary(t => t.Name, _ => new PermissionRule { Enabled = true });
+        }
+
+        return permission;
+    }
+
+    private static Dictionary<string, object> OwnedBy(string path) =>
+        new() { [path] = new Dictionary<string, object> { ["_eq"] = "$CURRENT_USER" } };
+
+    /// <summary>
+    /// The fields the role sees, or null when that is all of them. Masking alone is not enough: the
+    /// entries search matches masked values, so a caller could test a guess at one. A caller with a
+    /// field set searches only the fields in it.
+    /// </summary>
+    private static List<string>? ShownTo(ContentTypeDefinition type, SeededRole role)
+    {
+        var id = role.Id.ToString();
+        var shown = type.Fields
+            .Where(f => f.Sensitivity == SensitivityLevel.Public || f.VisibleToRoles.Contains(id))
+            .Select(f => f.Name)
+            .ToList();
+        return shown.Count == type.Fields.Count ? null : shown;
+    }
+}

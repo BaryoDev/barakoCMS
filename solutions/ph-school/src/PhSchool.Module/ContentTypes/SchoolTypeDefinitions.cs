@@ -1,0 +1,182 @@
+using barakoCMS.Models;
+using PhSchool.Module.Roles;
+using PhSchool.Rules.Model;
+using static PhSchool.Module.ContentTypes.FieldShapes;
+
+namespace PhSchool.Module.ContentTypes;
+
+/// <summary>Every content type a school needs, in an order where a type comes after the ones it points at.</summary>
+/// <remarks>
+/// None is publicly deliverable and none is event sourced. <c>SchoolRecordGuard</c> refuses a later
+/// change that would make one so.
+/// </remarks>
+public static class SchoolTypeDefinitions
+{
+    private static readonly Lazy<IReadOnlyDictionary<string, IReadOnlyList<string>>> FieldNamesByType = new(() =>
+        All().ToDictionary(
+            t => t.Name,
+            t => (IReadOnlyList<string>)[.. t.Fields.Select(f => f.Name)],
+            StringComparer.OrdinalIgnoreCase));
+
+    public static IReadOnlyList<ContentTypeDefinition> All() =>
+    [
+        Profile(), SchoolYear(), Term(), Section(), Subject(), Class(),
+        Learner(), Guardian(), LearnerDocument(), Enrolment(),
+        ClassRecordItem(), Score(), AttendanceDay(),
+        FeeScheduleLine(), SubsidyGrant(), BillingLine(), LedgerEntry(),
+    ];
+
+    /// <summary>The fields this module declares on a type, or null for a type that is not one of these.</summary>
+    internal static IReadOnlyList<string>? FieldNames(string contentType) => FieldNamesByType.Value.GetValueOrDefault(contentType);
+
+    /// <summary>The spelling a type is stored under, or null for a type that is not one of these.</summary>
+    internal static string? CanonicalName(string contentType) =>
+        FieldNamesByType.Value.Keys.FirstOrDefault(n => string.Equals(n, contentType, StringComparison.OrdinalIgnoreCase));
+
+    private static ContentTypeDefinition Profile()
+    {
+        var type = Type(SchoolTypes.Profile, "School profile", "The school this installation keeps records for.",
+            Text("Name").Required(), Text("SchoolId", 20), Text("Region"), Text("Division"), Text("District"), Text("Address", 500));
+        type.IsSingleton = true;
+        return type;
+    }
+
+    private static ContentTypeDefinition SchoolYear() => Type(
+        SchoolTypes.SchoolYear, "School year", "Named by the calendar year it starts in.",
+        [OneEach("OneEntryPerYear", "StartYear")],
+        Whole("StartYear", 1900, 2200).Required(), Date("StartsOn"), Date("EndsOn"));
+
+    private static ContentTypeDefinition Term() => Type(
+        SchoolTypes.Term, "Term", "One term of a school year. How many there are is the number of entries.",
+        [OneEach("OneTermPerNumber", "SchoolYear", "Number")],
+        Reference("SchoolYear", SchoolTypes.SchoolYear).Required(), Whole("Number", 1, 12).Required(),
+        Text("Name").Required(), Date("StartsOn").Required(), Date("EndsOn").Required());
+
+    private static ContentTypeDefinition Section() => Type(
+        SchoolTypes.Section, "Section", "A group of learners in one grade level for one school year.",
+        [OneEach("OneSectionPerName", "SchoolYear", "GradeLevel", "Name")],
+        Text("Name").Required(), Whole("GradeLevel", 0, 12).Required(),
+        Reference("SchoolYear", SchoolTypes.SchoolYear).Required(), UserId("Adviser"), Text("AdviserName"));
+
+    private static ContentTypeDefinition Subject() => Type(
+        SchoolTypes.Subject, "Subject", "A learning area the school teaches.",
+        [OneEach("OneSubjectPerCode", "Code")],
+        Text("Code", 40).Required(), Text("Name").Required());
+
+    private static ContentTypeDefinition Class() => Type(
+        SchoolTypes.Class, "Class", "One subject taught to one section by one teacher.",
+        [OneEach("OneClassPerSubjectAndSection", "Subject", "Section")],
+        Reference("Subject", SchoolTypes.Subject).Required(), Reference("Section", SchoolTypes.Section).Required(),
+        UserId("Teacher").Required(), Text("TeacherName"));
+
+    private static ContentTypeDefinition Learner() => Type(
+        SchoolTypes.Learner, "Learner", "A child the school keeps records for.",
+        Text("Lrn", 12, "^[0-9]{12}$").OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal, SchoolRoles.Auditor),
+        Text("LastName").Required(), Text("FirstName").Required(), Text("MiddleName"), Text("NameExtension", 20),
+        Choice("Sex", ("male", "Male"), ("female", "Female")).Required(),
+        Date("BirthDate").Required().OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal),
+        Text("Address", 500).OnlyFor(SchoolRoles.Registrar),
+        Text("HealthNotes", 2000).OnlyFor(SchoolRoles.Registrar));
+
+    private static ContentTypeDefinition Guardian() => Type(
+        SchoolTypes.Guardian, "Guardian", "A parent or guardian of one learner.",
+        Reference("Learner", SchoolTypes.Learner).Required(), Text("Name").Required(), Text("Relationship", 60),
+        Text("Phone", 60).OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal, SchoolRoles.Cashier),
+        Text("Email").OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal, SchoolRoles.Cashier),
+        Text("Address", 500).OnlyFor(SchoolRoles.Registrar));
+
+    private static ContentTypeDefinition LearnerDocument() => Type(
+        SchoolTypes.LearnerDocument, "Learner document", "One item of a learner's document checklist.",
+        [OneEach("OneItemPerKind", "Learner", "Kind")],
+        Reference("Learner", SchoolTypes.Learner).Required(), Text("Kind", 60).Required(),
+        Choice("Status", ("pending", "Pending"), ("received", "Received"), ("waived", "Waived")).Required(),
+        Date("ReceivedOn"), Text("Remarks", 500));
+
+    private static ContentTypeDefinition Enrolment()
+    {
+        var type = Type(
+            SchoolTypes.Enrolment, "Enrolment", "One learner in one school year.",
+            [OneEach("OneEnrolmentPerYear", "Learner", "SchoolYear")],
+            Reference("Learner", SchoolTypes.Learner).Required(), Reference("SchoolYear", SchoolTypes.SchoolYear).Required(),
+            Whole("GradeLevel", 0, 12).Required(), Reference("Section", SchoolTypes.Section),
+            Date("EnrolledOn"), Date("LeftOn"),
+            Text("LeaveReason", 500).OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal));
+        type.Lifecycle = new LifecycleDefinition
+        {
+            States = [.. Enum.GetNames<EnrolmentStatus>()],
+            InitialState = nameof(EnrolmentStatus.Applied),
+            Transitions = [.. EnrolmentMoves.All.Select(m => m.ToTransition())],
+        };
+        return type;
+    }
+
+    private static ContentTypeDefinition ClassRecordItem() => Type(
+        SchoolTypes.ClassRecordItem, "Class record item", "One assessment given to a class in a term.",
+        Reference("Class", SchoolTypes.Class).Required(), Reference("Term", SchoolTypes.Term).Required(),
+        Text("Component", 40).Required(), Text("Title").Required(),
+        Number("HighestPossibleScore", 0.01m).Required(), Date("GivenOn").Required());
+
+    private static ContentTypeDefinition Score() => Type(
+        SchoolTypes.Score, "Score", "What one learner got on one class record item.",
+        [OneEach("OneScorePerItem", "Item", "Enrolment")],
+        Reference("Item", SchoolTypes.ClassRecordItem).Required(), Reference("Class", SchoolTypes.Class).Required(),
+        Reference("Enrolment", SchoolTypes.Enrolment).Required(), Number("Points", 0m).Required());
+
+    private static ContentTypeDefinition AttendanceDay() => Type(
+        SchoolTypes.AttendanceDay, "Attendance", "One learner on one school day.",
+        [OneEach("OneMarkPerDay", "Enrolment", "Day")],
+        Reference("Enrolment", SchoolTypes.Enrolment).Required(), Reference("Section", SchoolTypes.Section).Required(),
+        // Text and not a date: a uniqueness rule cannot compare a date field.
+        Text("Day", 10, DayPattern).Required(),
+        Choice("Mark", ("present", "Present"), ("absent", "Absent"), ("late", "Late")).Required(), Text("Remarks", 500));
+
+    private static ContentTypeDefinition FeeScheduleLine() => Type(
+        SchoolTypes.FeeScheduleLine, "Fee", "One fee of a grade level in a school year.",
+        [OneEach("OneFeePerCode", "SchoolYear", "GradeLevel", "Code")],
+        Reference("SchoolYear", SchoolTypes.SchoolYear).Required(), Whole("GradeLevel", 0, 12).Required(),
+        Text("Code", 40).Required(), Text("Name").Required(), Pesos("Amount", 0m).Required(), Date("DueOn"));
+
+    private static ContentTypeDefinition SubsidyGrant() => Type(
+        SchoolTypes.SubsidyGrant, "Subsidy grant", "A voucher or other subsidy a learner holds for one enrolment.",
+        [OneEach("OneGrantPerProgram", "Enrolment", "Program")],
+        Reference("Enrolment", SchoolTypes.Enrolment).Required(), Text("Program", 60).Required(),
+        Text("GrantNumber", 60), Pesos("Amount", 0m).Required(), Date("AwardedOn"), Text("Remarks", 500));
+
+    private static ContentTypeDefinition BillingLine() => Type(
+        SchoolTypes.BillingLine, "Billing line", "One grant claimed in one billing batch.",
+        [OneEach("OneLinePerBatch", "Grant", "Batch")],
+        Reference("Grant", SchoolTypes.SubsidyGrant).Required(), Text("Batch", 60).Required(),
+        Pesos("Amount", 0m).Required(), Date("BilledOn"), Pesos("ReceivedAmount", 0m), Date("ReceivedOn"), Text("Remarks", 500));
+
+    private static ContentTypeDefinition LedgerEntry()
+    {
+        var type = Type(
+            SchoolTypes.LedgerEntry, "Ledger entry", "One posted line of an enrolment's account. Never edited: a mistake is voided.",
+            [OneEach("OneVoidPerEntry", "Voids")],
+            Reference("Enrolment", SchoolTypes.Enrolment).Required(),
+            Choice("Kind", ("charge", "Charge"), ("discount", "Discount"), ("subsidy", "Subsidy"),
+                ("payment", "Payment"), ("refund", "Refund"), ("void", "Void")).Required(),
+            Pesos("Amount", 0.01m).Required(), Date("EntryDate").Required(), Text("Description", 500),
+            Text("Number", 40), Text("Method", 40), Text("ReferenceNumber", 100),
+            Reference("Fee", SchoolTypes.FeeScheduleLine), Reference("Grant", SchoolTypes.SubsidyGrant),
+            Reference("Voids", SchoolTypes.LedgerEntry), Text("Reason", 500));
+
+        // One state and no way out of it, so core refuses a status change as well.
+        type.Lifecycle = new LifecycleDefinition { States = ["Posted"], InitialState = "Posted" };
+        return type;
+    }
+
+    private static ContentTypeDefinition Type(string name, string display, string description, params FieldDefinition[] fields) =>
+        Type(name, display, description, [], fields);
+
+    private static ContentTypeDefinition Type(
+        string name, string display, string description, List<UniquenessRule> uniqueness, params FieldDefinition[] fields) => new()
+        {
+            Id = Guid.NewGuid(),
+            Name = name,
+            DisplayName = display,
+            Description = description,
+            Fields = [.. fields],
+            Uniqueness = uniqueness.Count == 0 ? null : uniqueness,
+        };
+}

@@ -1,0 +1,46 @@
+using barakoCMS.Core.Interfaces;
+using PhSchool.Module.Mapping;
+
+namespace PhSchool.Module.Hooks;
+
+/// <summary>A hook for one school type. A field it cannot read refuses the write.</summary>
+internal abstract class SchoolHook : IContentLifecycleHook
+{
+    public abstract string ContentType { get; }
+
+    public async Task<IReadOnlyList<string>> BeforeSaveAsync(IContentHookContext context, CancellationToken ct)
+    {
+        try
+        {
+            return await CheckAsync(context, new EntryReader(context.EntryId ?? Guid.Empty, ContentType, context.Data), ct);
+        }
+        catch (EntryValueException e)
+        {
+            return [e.EntryId == (context.EntryId ?? Guid.Empty) ? e.FieldMessage : e.Message];
+        }
+    }
+
+    protected abstract Task<IReadOnlyList<string>> CheckAsync(IContentHookContext context, EntryReader entry, CancellationToken ct);
+
+    /// <summary>The entry a reference field points at, in the school of this write.</summary>
+    protected static async Task<EntryReader> FollowAsync(
+        IContentHookContext context, EntryReader from, string field, string type, CancellationToken ct)
+    {
+        var target = await context.Reader.GetAsync(from.RequiredReference(field), ct);
+        return target is null ? throw from.Unreadable(field, "points at no entry of this school") : new EntryReader(target, type);
+    }
+
+    /// <summary>What an update may not change. A record moved to another learner would carry the old one's history with it.</summary>
+    protected static IEnumerable<string> Moved(IContentHookContext context, EntryReader entry, params string[] fields)
+    {
+        if (context.Existing is null)
+        {
+            return [];
+        }
+
+        var stored = new EntryReader(entry.EntryId, entry.ContentType, context.Existing);
+        return fields
+            .Where(f => !string.Equals(stored.Text(f), entry.Text(f), StringComparison.OrdinalIgnoreCase))
+            .Select(f => $"Field '{f}' cannot be changed. Make a new entry instead.");
+    }
+}
