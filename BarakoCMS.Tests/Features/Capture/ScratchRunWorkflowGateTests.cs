@@ -186,7 +186,10 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
             ?? throw new InvalidOperationException("WorkflowRunner has no _partitions field any more. Update this helper.");
         var scanned = type.GetField("_scannedAt", BindingFlags.Instance | BindingFlags.NonPublic)
             ?? throw new InvalidOperationException("WorkflowRunner has no _scannedAt field any more. Update this helper.");
+        var due = type.GetField("_due", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("WorkflowRunner has no _due field any more. Update this helper.");
         partitions.SetValue(runner, new[] { tenant });
+        due.SetValue(runner, new[] { tenant });
         scanned.SetValue(runner, Stopwatch.GetTimestamp());
     }
 

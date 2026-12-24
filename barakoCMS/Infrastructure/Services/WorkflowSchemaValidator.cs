@@ -4,6 +4,7 @@ using barakoCMS.Features.Workflows.Actions;
 using barakoCMS.Features.Workflows.Callbacks;
 using barakoCMS.Features.Workflows.Decisions;
 using barakoCMS.Infrastructure.Connectors;
+using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Models;
 using barakoCMS.Modules;
 using Marten;
@@ -65,13 +66,14 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     private readonly TimeSpan _linkLifetime;
 
     /// <summary>The validator the host builds, which also accepts the triggers modules registered.</summary>
-    /// <param name="waitTriggers">The wait triggers a Wait step may name. Null reads as the one core ships.</param>
+    /// <param name="waitTriggers">The wait triggers a Wait step may name. Null reads as the ones core ships.</param>
     internal WorkflowSchemaValidator(
         IWorkflowPluginRegistry pluginRegistry, IQuerySession session, IConfiguration? configuration, WorkflowTriggerRegistry triggers,
         WorkflowExecutors executors, IEnumerable<IWorkflowWaitTrigger>? waitTriggers = null)
     {
         _waitTriggers = waitTriggers?.ToList()
-            ?? [new EntryStateWaitTrigger(session), new EntryFieldWaitTrigger(session), new ActionLinkWaitTrigger(session)];
+            ?? [new EntryStateWaitTrigger(session), new EntryFieldWaitTrigger(session), new ActionLinkWaitTrigger(session),
+                new PollWaitTrigger(session)];
         _linksOn = ActionLinkTokenIssuer.IsSet(configuration);
         _linkLifetime = ActionLinkTokenIssuer.LifetimeIn(configuration);
         _executors = executors;
@@ -324,7 +326,8 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
             {
                 var field = $"actions[{i}].parameters.{name}";
                 var resolvedByTheAction = ActionParameters.IsResolvedByTheAction(action.Type ?? string.Empty, name, registry)
-                    && !ActionParameters.ReadsStepOutputsItself(action.Type ?? string.Empty, name);
+                    && !ActionParameters.ReadsStepOutputsItself(action.Type ?? string.Empty, name)
+                    && !PollWaitTrigger.IsJobParameter(action.Type, name);
 
                 var read = resolvedByTheAction && BranchParameters.IsBranch(action.Type, name) ? WithoutAttachmentsOfChildren(template, 0) : template;
                 foreach (var (ordinal, output) in ActionOutputs.References(read))
@@ -450,7 +453,8 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
                 });
             }
 
-            if (ActionParameters.IsResolvedByTheAction(action.Type ?? string.Empty, name, registry))
+            if (ActionParameters.IsResolvedByTheAction(action.Type ?? string.Empty, name, registry)
+                && !PollWaitTrigger.IsJobParameter(action.Type, name))
             {
                 if (depth < MaxWarningDepth && !name.Equals("Condition", StringComparison.OrdinalIgnoreCase))
                 {
@@ -561,6 +565,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         await AddInlineLinkWarningsAsync(workflow, result, ct);
         await AddPublishErrorsAsync(workflow, result, ct);
         await AddRequestSchemeErrorsAsync(workflow, result, ct);
+        await AddPollRequestErrorsAsync(workflow, result, ct);
         await AddForEachErrorsAsync(workflow, whole, result, ct);
         await AddDecisionRoleErrorsAsync(workflow, result, ct);
 
@@ -745,6 +750,89 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
             });
             result.IsValid = false;
         }
+    }
+
+    /// <summary>
+    /// Refuses a polling Wait whose request is stored and is not one a poll may send, or whose Job reads what that
+    /// request's connector may not be sent. A request that is not stored yet passes, and the step refuses it when
+    /// it opens, as it does one edited after this save.
+    /// </summary>
+    private async Task AddPollRequestErrorsAsync(WorkflowDefinition workflow, WorkflowValidationResult result, CancellationToken ct)
+    {
+        for (var i = 0; i < (workflow.Actions?.Count ?? 0); i++)
+        {
+            var action = workflow.Actions![i];
+            if (action is null || !PollWaitTrigger.IsPoll(action))
+            {
+                continue;
+            }
+
+            var slug = action.Parameters.GetValueOrDefault(PollWaitTrigger.RequestParameter)?.Trim();
+            if (string.IsNullOrEmpty(slug))
+            {
+                continue;
+            }
+
+            var definition = await _session.Query<RequestDefinition>().Live().FirstOrDefaultAsync(r => r.Slug == slug, ct);
+            if (definition is not null && PollWaitTrigger.DefinitionProblem(slug, definition) is { } problem)
+            {
+                result.Errors.Add(new ValidationError
+                {
+                    Field = $"actions[{i}].parameters.{PollWaitTrigger.RequestParameter}",
+                    Message = problem,
+                });
+                result.IsValid = false;
+            }
+
+            if (action.Parameters.GetValueOrDefault(PollWaitTrigger.JobParameter) is { } job
+                && !RequestIsNotCopied(definition)
+                && await PollJobRefusalAsync(workflow, definition, job, ct) is { } refused)
+            {
+                result.Errors.Add(new ValidationError
+                {
+                    Field = $"actions[{i}].parameters.{PollWaitTrigger.JobParameter}",
+                    Message = refused,
+                });
+                result.IsValid = false;
+            }
+        }
+    }
+
+    // A configuration test copies no requests, so there is no connector to judge Job against there. Nothing
+    // is sent in a test, and the step judges Job again wherever it has a request.
+    private bool RequestIsNotCopied(RequestDefinition? definition) =>
+        definition is null && ScratchTenants.IsScratch(TenantScopes.SlugFor(_session.TenantId));
+
+    /// <summary>Why Job reads what may not be sent, for one of the types the workflow triggers on, or null.</summary>
+    private async Task<string?> PollJobRefusalAsync(
+        WorkflowDefinition workflow, RequestDefinition? definition, string job, CancellationToken ct)
+    {
+        // With no stored request there is no connector, so only Public fields pass.
+        var connector = definition is null
+            ? null
+            : await _session.Query<Connector>().Live().FirstOrDefaultAsync(c => c.Slug == definition.ConnectorSlug, ct);
+        var grants = ConnectorGrants.SetOf(connector?.AllowedFields);
+        var (template, _) = PollWaitTrigger.WithoutReferences(job);
+        var types = (workflow.TriggerContentTypes ?? []).Append(workflow.TriggerContentType)
+            .Select(t => t?.Trim() ?? "").Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            foreach (var type in types)
+            {
+                var schema = await AccountContentTypes.ResolveAsync(_session, type, ct);
+                if (schema is not null && RequestComposer.JobRefusal(template, schema, grants) is { } refused)
+                {
+                    return refused;
+                }
+            }
+        }
+        catch (TemplateScanException ex)
+        {
+            return ex.Message;
+        }
+
+        return null;
     }
 
     /// <summary>How many distinct templates one validation reads.</summary>

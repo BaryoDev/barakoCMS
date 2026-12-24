@@ -128,6 +128,9 @@ internal static class OutputPath
 internal sealed record ResponseCapture(
     IReadOnlyDictionary<string, string> Paths, MissingOutputRule Missing, int MaxValueLength)
 {
+    /// <summary>Set on a polling wait's call: the state is read first, and it decides whether the outputs are.</summary>
+    internal PollStatusRead? Status { get; init; }
+
     /// <summary>Null when the definition declares no outputs.</summary>
     internal static ResponseCapture? From(RequestDefinition definition) =>
         definition.Outputs is { Count: > 0 }
@@ -136,6 +139,29 @@ internal sealed record ResponseCapture(
                 definition.MissingOutput,
                 definition.MaxOutputLength > 0 ? definition.MaxOutputLength : RequestDefinition.DefaultMaxOutputLength)
             : null;
+}
+
+/// <summary>
+/// The state a polling <c>Wait</c> step reads from a response, returned as the output
+/// <see cref="Name"/>. The request's own outputs are read only when the state says the job is done,
+/// since a job still running has none of them yet.
+/// </summary>
+/// <param name="path">Where the state is, as an output path.</param>
+/// <param name="isDone">Whether a state is one the job finished successfully in.</param>
+internal sealed class PollStatusRead(string path, Func<string, bool> isDone)
+{
+    /// <summary>The output the state is returned under. A request a poll sends may not declare it.</summary>
+    internal const string Name = "status";
+
+    /// <summary>The longest state read. Anything longer is not a state.</summary>
+    internal const int MaxLength = 200;
+
+    public string Path { get; } = path;
+
+    public bool IsDone(string state) => isDone(state);
+
+    /// <summary>Why no state could be read from the answer, or null.</summary>
+    public WorkflowPollOutcome? Unread { get; set; }
 }
 
 /// <summary>Reads the values a Request step keeps out of a provider's response.</summary>
@@ -160,11 +186,16 @@ internal static class ResponseOutputs
     internal static (Dictionary<string, string>? Outputs, string? Error) Extract(
         string? body, ResponseCapture capture, IReadOnlyCollection<string> secrets)
     {
+        if (capture.Status is { } status)
+        {
+            return ExtractPolled(body, capture, status, secrets);
+        }
+
         JsonDocument doc;
 
         try
         {
-            doc = JsonDocument.Parse(body ?? string.Empty, new JsonDocumentOptions { MaxDepth = MaxDepth });
+            doc = Parse(body);
         }
         catch (JsonException)
         {
@@ -212,6 +243,61 @@ internal static class ResponseOutputs
 
             return (outputs, null);
         }
+    }
+
+    private static JsonDocument Parse(string? body) =>
+        JsonDocument.Parse(body ?? string.Empty, new JsonDocumentOptions { MaxDepth = MaxDepth });
+
+    /// <summary>The state, and once it is a done one the request's outputs beside it.</summary>
+    private static (Dictionary<string, string>? Outputs, string? Error) ExtractPolled(
+        string? body, ResponseCapture capture, PollStatusRead status, IReadOnlyCollection<string> secrets)
+    {
+        var state = ReadState(body, status, secrets);
+        if (state is null)
+        {
+            return (null, "The state of the job could not be read from the response.");
+        }
+
+        var (outputs, error) = status.IsDone(state)
+            ? Extract(body, capture with { Status = null }, secrets)
+            : (new Dictionary<string, string>(StringComparer.Ordinal), null);
+
+        if (outputs is not null)
+        {
+            outputs[PollStatusRead.Name] = state;
+        }
+
+        return (outputs, error);
+    }
+
+    /// <summary>The state as text, or null with <see cref="PollStatusRead.Unread"/> saying why.</summary>
+    private static string? ReadState(string? body, PollStatusRead status, IReadOnlyCollection<string> secrets)
+    {
+        try
+        {
+            using var doc = Parse(body);
+
+            var node = OutputPath.TryParse(status.Path, out var segments, out _) ? Read(doc.RootElement, segments) : null;
+            var state = node switch
+            {
+                { ValueKind: JsonValueKind.String } text => text.GetString(),
+                { ValueKind: JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False } scalar => scalar.GetRawText(),
+                _ => null,
+            };
+
+            if (state is not null && state.Length <= PollStatusRead.MaxLength && !HoldsSecret(node!.Value, secrets))
+            {
+                return state;
+            }
+
+            status.Unread = WorkflowPollOutcome.NoStatus;
+        }
+        catch (JsonException)
+        {
+            status.Unread = WorkflowPollOutcome.NotJson;
+        }
+
+        return null;
     }
 
     /// <summary>

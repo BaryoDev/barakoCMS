@@ -282,11 +282,14 @@ internal sealed class WaitResponse
 }
 
 /// <summary>
-/// How the polls of a waiting step stand: when, how many, and how the last one went. Numbers and a name only, so
-/// nothing a service answered is in it.
+/// How the polls of a waiting step stand: when, how many, and how the last one went. Numbers, a name and the
+/// request's slug only, so nothing a service answered is in it.
 /// </summary>
 internal sealed class WaitPollResponse
 {
+    /// <summary>The slug of the stored request a <c>Poll</c> wait sends. Null for a wait of another kind that polls.</summary>
+    public string? Request { get; init; }
+
     /// <summary>The seconds between two polls.</summary>
     public int IntervalSeconds { get; init; }
 
@@ -311,6 +314,7 @@ internal sealed class WaitPollResponse
 
     public static WaitPollResponse From(WorkflowWaitPoll poll, WorkflowWait wait, bool parked = true) => new()
     {
+        Request = wait.Kind == barakoCMS.Features.Workflows.PollWaitTrigger.KindName ? wait.Key : null,
         IntervalSeconds = poll.EverySeconds,
         Polls = poll.Count,
         MaxPolls = wait.ParkedAt is { } parkedAt && poll.EverySeconds > 0

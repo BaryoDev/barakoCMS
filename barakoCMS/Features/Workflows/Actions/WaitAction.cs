@@ -14,9 +14,11 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// <c>EntryState</c>: <c>State</c> is the lifecycle state, and <c>Target</c> and <c>ContentType</c>
 /// name another entry as a Transition step does. It also ships <c>EntryField</c>: <c>Field</c> names a
 /// field of the entry and <c>Equals</c> a value it has to hold. Without <c>Equals</c> the step waits
-/// for the field to change from what it held when the step began. And it ships <c>ActionLink</c>:
+/// for the field to change from what it held when the step began. It ships <c>ActionLink</c>:
 /// <c>Transition</c> names a transition, and the step waits for a link for it to be confirmed after the
-/// run began.
+/// run began. And it ships <c>Poll</c>: <c>Request</c> names a stored GET request, sent every
+/// <c>Interval</c> until the value at <c>Status</c> in the answer is in <c>Done</c> or <c>Failed</c>, with
+/// <c>Job</c> for <c>{{poll.job}}</c> and <c>Pending</c> to make any other value a bad poll.
 /// </para>
 /// <para>
 /// The first call asks the trigger what to watch. If it already happened the step succeeds at once,
@@ -31,7 +33,8 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// A trigger that names <c>PollEvery</c> in its target is polled: each time a poll comes due the runner calls
 /// the step again, resumed with <see cref="WorkflowResume.Poll"/>, and the step asks the trigger how the thing
 /// stands. A final state ends the step, anything else parks it again for another interval with the deadline
-/// unchanged. At the deadline the trigger is asked once more before the timeout is taken.
+/// unchanged. At the deadline the trigger is asked once more before the timeout is taken. A configuration
+/// test runs once, so there the first poll is made as the step opens.
 /// </para>
 /// <para>
 /// A step with <c>OnTimeout</c> children that use credentials is saved and read the way a
@@ -40,11 +43,13 @@ namespace barakoCMS.Features.Workflows.Actions;
 /// </para>
 /// </remarks>
 [WorkflowActionMetadata(
-    Description = "Waits for an entry to reach a lifecycle state, for one of its fields to change or equal a value, or for an action link for one of its transitions to be confirmed, or for a deadline, then carries on or runs the OnTimeout steps",
+    Description = "Waits for an entry to reach a lifecycle state, for one of its fields to change or equal a value, for an action link for one of its transitions to be confirmed, or for an outside job a stored GET request is polled about, or for a deadline, then carries on or runs the OnTimeout steps",
     Group = WorkflowActionGroup.Flow,
     RequiredParameters = new[] { "Timeout", "Until" },
-    OptionalParameters = new[] { "State", "Field", "Equals", "Transition", "Target", "ContentType", "OnTimeout" },
-    SelfResolvedParameters = new[] { "OnTimeout" },
+    OptionalParameters = new[] { "State", "Field", "Equals", "Transition", "Target", "ContentType", "Request", "Job", "Interval", "Status", "Done", "Failed", "Pending", "OnTimeout" },
+    // Request is read as written, so entry data never chooses which request a poll sends. Job is read by the poll,
+    // which judges it against the connector's grants before anything is resolved.
+    SelfResolvedParameters = new[] { "Request", "Job", "OnTimeout" },
     ExampleJson = @"{""Type"":""Wait"",""Parameters"":{""Until"":""EntryState"",""State"":""Approved"",""Timeout"":""48h"",""OnTimeout"":""[{\""Type\"":\""Email\"",\""Parameters\"":{\""To\"":\""admin@example.com\"",\""Subject\"":\""Still waiting\"",\""Body\"":\""No decision yet.\""}}]""}}")]
 internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
 {
@@ -102,6 +107,18 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
                 : await FinishAsync(context, trigger, why, ct);
         }
 
+        return await OpenAsync(context, trigger, timeout, ct);
+    }
+
+    /// <summary>The first call of the step: ask what to watch, end at once if it already happened, and otherwise park.</summary>
+    private async Task<WorkflowActionResult> OpenAsync(WorkflowContext context, IWorkflowWaitTrigger trigger, TimeSpan timeout, CancellationToken ct)
+    {
+        // Retryable, as the runner's own refusal is: an earlier step can still be waiting on its retry.
+        if (trigger is PollWaitTrigger && PollWaitTrigger.MissingOutput(context) is { } missing)
+        {
+            return WorkflowActionResult.Failure(missing);
+        }
+
         var target = await trigger.OpenAsync(context, ct);
         if (target.Problem is { } refused)
         {
@@ -135,7 +152,10 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
                 trigger, wait, ct);
         }
 
-        return WorkflowActionResult.Park(wait);
+        // A configuration test runs once, so the first poll is made now and the case's canned answer decides it.
+        return wait.Poll is not null && ConfigTestGate.InTest(services)
+            ? AfterPoll(wait, await PollOnceAsync(context, trigger, wait, ct))
+            : WorkflowActionResult.Park(wait);
     }
 
     private async Task<WorkflowActionResult> FinishAsync(WorkflowContext context, IWorkflowWaitTrigger trigger, WorkflowResume why, CancellationToken ct)
@@ -157,7 +177,7 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
         }
 
         WorkflowWait? ended = null;
-        if (context.Wait is { Poll: not null } polling)
+        if (context.Wait is { Poll: not null } polling && !PolledAtDeadline(polling))
         {
             var last = await PollOnceAsync(context, trigger, polling, ct);
             if (last.IsDone)
@@ -191,6 +211,12 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
     }
 
     /// <summary>
+    /// The poll at the deadline is made once. A retry of an <c>OnTimeout</c> branch that failed finds it on the
+    /// wait, made after the deadline claim, and goes to the branch again.
+    /// </summary>
+    private static bool PolledAtDeadline(WorkflowWait wait) => wait.Poll?.LastAt >= wait.ResumedAt;
+
+    /// <summary>
     /// One poll that came due. A final state ends the step, and anything else parks it again with what this poll found.
     /// The deadline, the interval and the time of the next poll are not the step's to change: the runner keeps them.
     /// </summary>
@@ -205,8 +231,22 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
             ? WorkflowPollResult.Waiting()
             : await PollOnceAsync(context, trigger, wait, ct);
 
-        if (result.IsDone) return Finished(result, wait, null);
-        if (result.IsFailed) return Failed(result, Stamped(wait, result, poll.Failures));
+        return AfterPoll(wait, result);
+    }
+
+    /// <summary>What a poll of an open wait does to the step.</summary>
+    private static WorkflowActionResult AfterPoll(WorkflowWait wait, WorkflowPollResult result)
+    {
+        var poll = wait.Poll!;
+        if (result.IsDone)
+        {
+            return Finished(result, wait, null);
+        }
+
+        if (result.IsFailed)
+        {
+            return Failed(result, Stamped(wait, result, poll.Failures));
+        }
 
         var failures = result.IsBad ? poll.Failures + 1 : 0;
         if (result.IsBad && (Refused(result) || failures >= WorkflowWaitLimits.MaxBadPollsInARow))
@@ -323,7 +363,7 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
                     EverySeconds = wait.Poll?.EverySeconds ?? 0,
                     Count = (wait.Poll?.Count ?? 0) + 1,
                     LastAt = now,
-                    LastOutcome = wait.Poll?.LastOutcome,
+                    LastOutcome = WorkflowPollOutcome.Waiting,
                     LastHttpStatus = done.HttpStatus,
                 },
             },
