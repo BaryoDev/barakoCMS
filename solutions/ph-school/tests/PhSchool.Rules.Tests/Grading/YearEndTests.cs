@@ -120,7 +120,7 @@ public class CompositeGradingTests
 
     [Fact]
     public void Parts_that_have_only_final_grades_are_averaged() =>
-        CompositeGrading.FromPartFinals(Policy(), "MAPEH", [("Music and Arts", 70), ("PE and Health", 79)]).Value.Grade.Should().Be(75);
+        CompositeGrading.FromPartFinals(Policy(), "MAPEH", [new("Music and Arts", 70), new("PE and Health", 79)]).Value.Grade.Should().Be(75);
 }
 
 public class GeneralAverageTests
@@ -317,7 +317,7 @@ public class AwardTests
     {
         AwardCandidate Learner(string name, int average) => new(name, average, [90], false);
 
-        Awards.AcademicExcellenceList(Policy(), [Learner("Reyes-X", 99), Learner("Abad-X", 90), Learner("Cruz-X", 89)]).Should().Equal("Abad-X", "Reyes-X");
+        Awards.AcademicExcellenceList(Policy(), [Learner("Reyes-X", 99), Learner("Abad-X", 90), Learner("Cruz-X", 89)]).Awardees.Should().Equal("Abad-X", "Reyes-X");
     }
 
     [Fact]

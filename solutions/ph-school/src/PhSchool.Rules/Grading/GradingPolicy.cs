@@ -103,7 +103,8 @@ public sealed record NumericalGrading(
     Setting<CompositeOrder> CompositeOrder,
     Setting<GeneralAverageMethod> GeneralAverage,
     Setting<bool>? UnitsMustBeEntered,
-    PromotionRules Promotion)
+    PromotionRules Promotion,
+    Setting<bool> OutsideGradesAreUsedAsGiven)
 {
     public IReadOnlyList<Setting> Settings() =>
     [
@@ -112,7 +113,7 @@ public sealed record NumericalGrading(
         .. MissingScores.Settings(),
         .. new Setting?[] { ExpectedScores }.OfType<Setting>(),
         .. Formulas,
-        CompositeAreas, CompositeOrder, GeneralAverage,
+        CompositeAreas, CompositeOrder, GeneralAverage, OutsideGradesAreUsedAsGiven,
         .. new Setting?[] { UnitsMustBeEntered }.OfType<Setting>(),
         .. Promotion.Settings(),
     ];
@@ -120,6 +121,11 @@ public sealed record NumericalGrading(
     /// <summary>The band of a rounded grade, so no grade falls between two bands.</summary>
     public DescriptorBand DescriptorOf(int grade) =>
         Descriptors.Value.First(band => grade >= band.Lowest && grade <= band.Highest);
+
+    internal bool IsAboutTheFloor(string key) => key == MinimumGrade.Key || key == FloorPlace.Key;
+
+    internal bool IsAboutRounding(string key) =>
+        key == HalfRounding.Key || key == IntermediateRounding.Key || key == Promotion.RemedialGradeIsRounded.Key;
 
     internal int Floored(FloorPlace here, int grade) =>
         FloorPlace.Value == here ? Math.Max(grade, MinimumGrade.Value) : grade;

@@ -45,5 +45,7 @@ public sealed record TermGradeResult(AnswerState State, IReadOnlyList<string> Re
     /// <summary>Things worth a look that stop nothing.</summary>
     public IReadOnlyList<string> Warnings { get; init; } = [];
 
+    public Doubts Doubts => new(OtherReadings, Assumptions);
+
     internal static TermGradeResult Refused(params IReadOnlyList<string> reasons) => new(AnswerState.Refused, reasons);
 }

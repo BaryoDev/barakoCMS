@@ -36,7 +36,7 @@ internal sealed class TermWork(NumericalGrading rules, SubjectWeights weights, T
         ExactNumber initial = InitialGrade(steps, rounding);
         IEnumerable<Rounding> others =
             from intermediate in new[] { IntermediateRounding.None, IntermediateRounding.TwoDecimals }
-            from half in new[] { HalfRounding.Up, HalfRounding.Down }
+            from half in new[] { HalfRounding.Up, HalfRounding.Down, HalfRounding.ToEven }
             select new Rounding(intermediate, half);
         Setting?[] used = [weights.Weights, weights.ExamSplit, .. scoreSettings, rules.IntermediateRounding];
         return Grade(rules, initial, others.Select(other => (other, InitialGrade(Steps(other), other))), used) with
@@ -74,16 +74,18 @@ internal sealed class TermWork(NumericalGrading rules, SubjectWeights weights, T
                 : rules.IntermediateRounding.Key;
             if (other != grade && !readings.Exists(reading => reading.Grade == other && reading.Key == key))
             {
-                readings.Add(new OtherReading(key, rounding.InWords, other));
+                readings.Add(new OtherReading(key, key == rules.HalfRounding.Key ? Doubts.InWords(rounding.Half) : rounding.InWords, other));
             }
         }
 
-        if (grade != beforeFloor)
+        bool underFloor = beforeFloor < rules.MinimumGrade.Value;
+        if (underFloor)
         {
-            readings.Add(new OtherReading(rules.MinimumGrade.Key, "no lowest grade on the term grade", beforeFloor));
+            readings.Add(grade == beforeFloor
+                ? new OtherReading(rules.FloorPlace.Key, Doubts.FloorOnTerms, rules.MinimumGrade.Value)
+                : new OtherReading(rules.MinimumGrade.Key, Doubts.NoFloor, beforeFloor));
         }
 
-        bool underFloor = beforeFloor < rules.MinimumGrade.Value;
         return new TermGradeResult(AnswerState.Given, [])
         {
             InitialGrade = initial,
@@ -166,12 +168,7 @@ internal readonly record struct Rounding(IntermediateRounding Intermediate, Half
 {
     public string InWords =>
         (Intermediate == IntermediateRounding.None ? "nothing rounded before the term grade" : "two decimals at every step")
-        + (Half switch
-        {
-            HalfRounding.Up => ", an exact half goes up",
-            HalfRounding.Down => ", an exact half goes down",
-            _ => ", an exact half goes to the even number",
-        });
+        + ", " + Doubts.InWords(Half);
 
     public ExactNumber Step(ExactNumber value) => Intermediate == IntermediateRounding.TwoDecimals ? value.Round(2, Half) : value;
 }

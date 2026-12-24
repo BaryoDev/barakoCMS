@@ -25,7 +25,24 @@ internal static class Output
         assumptions, a => new JsonObject { ["key"] = a.Key, ["question"] = a.Question });
 
     public static JsonArray Readings(IEnumerable<OtherReading> readings) => List(
-        readings, r => new JsonObject { ["key"] = r.Key, ["choice"] = r.Choice, ["grade"] = r.Grade });
+        readings, r =>
+        {
+            JsonObject written = new() { ["key"] = r.Key, ["choice"] = r.Choice, ["grade"] = r.Grade };
+            if (r.Passed is bool passed)
+            {
+                written["passed"] = passed;
+            }
+
+            return written;
+        });
+
+    /// <summary>What another answer to an open question gives, and which questions are open.</summary>
+    public static void AddDoubts(JsonObject output, Doubts doubts)
+    {
+        output["couldDiffer"] = doubts.OtherReadings.Count > 0;
+        output["otherReadings"] = Readings(doubts.OtherReadings);
+        output["assumptions"] = Assumptions(doubts.Assumptions);
+    }
 
     public static JsonObject Source(RuleSource source) => new()
     {

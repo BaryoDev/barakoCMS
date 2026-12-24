@@ -64,6 +64,7 @@ A school year or a grade level without rules here gets no answer. Nothing falls 
 | score.zero | a real zero, counted | none | Assumption | OPEN |
 | score.emptyComponent | the term is held and the weight is not shared out | none | Assumption | OPEN |
 | finalGrade.partYearSubject | the average of the terms taught | none | Assumption | OPEN |
+| transferee.outsideGrade | averaged as it was given, never rounded, raised to 60 or looked up in a table | none | Assumption | OPEN: how it enters the final grade |
 | mapeh.parts | Music and Arts, PE and Health. Effective Communication is graded in parts too | S6, Sec. VIII | SecondarySource | OPEN: two parts or four |
 | mapeh.order | the parts are averaged each term, then the terms | none | Assumption | OPEN: the other order can differ by one point |
 | composite.pass | the final grade of the whole area decides, even when a part failed | S6, Sec. VIII | SecondarySource | no |
@@ -82,7 +83,7 @@ A school year or a grade level without rules here gets no answer. Nothing falls 
 | absence.effect | a flag for the school head, never a failing grade by itself | none | Assumption | OPEN: "shall" or "may" |
 | absence.excused | every recorded absence counts | none | Assumption | OPEN |
 | absence.earlyWarning | 12 absences | S3, Sec. VIII | SecondarySource | no |
-| award.academicExcellence | general average 90 or more, no final grade under 80, no derogatory record, alphabetical | S7, par. 75 | SecondarySource | no |
+| award.academicExcellence | general average 90 or more, no final grade under 80, no derogatory record, alphabetical | S7, par. 75 | SecondarySource | OPEN: that the rounded general average is tested, low risk |
 | award.G4-G12 | given | S7, par. 75 | SecondarySource | no |
 | award.G3 | the school's choice, for Grade 2 and 3 while they have numbers | S7, Sec. IX | SecondarySource | no |
 | award.K-G2 | no academic award for a descriptive grade | S7, Sec. IX | SecondarySource | no |
@@ -103,7 +104,19 @@ possible score of the component, so a long quiz weighs more than a short one. Th
 together. Each one counts by its own share.
 
 The final grade is the average of the three rounded term grades, rounded once more. An area with parts, such as MAPEH,
-counts once and passes on its overall final grade even when a part is below 75.
+counts once and passes on its overall final grade even when a part is below 75. A list that has a part as an area of its
+own, or one area under two names (Math and Mathematics, Effective Communication and Mabisang Komunikasyon), is refused.
+
+What is open about a grade stays with it. When the lowest grade of 60 or a rounding question was used in a term, the final
+grade, the general average, the remedial grade, the promotion and the award each show what another answer gives, with
+pass or fail.
+
+Absences over the limit keep a promotion from being final until the school head decides. A decision of no credit makes
+the outcome retained. An exemption leaves it as the grades say.
+
+The report card takes only term grades, attendance and decisions of people. It works out final grades, the general
+average and the remark itself, so it cannot contradict its own rows. Whatever cannot be worked out is blank with a note.
+Names sort in Filipino order: ñ after n, other accents ignored.
 
 ## Not here
 

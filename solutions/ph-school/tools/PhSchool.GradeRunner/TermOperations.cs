@@ -32,6 +32,7 @@ internal static class TermOperations
         output["termGrade"] = result.TermGrade;
         output["gradeBeforeFloor"] = result.GradeBeforeFloor;
         output["floorUsed"] = result.FloorUsed;
+        Output.AddDoubts(output, result.Doubts);
         return output;
     }
 
@@ -49,9 +50,7 @@ internal static class TermOperations
         output["descriptor"] = result.Descriptor?.English;
         output["descriptorFilipino"] = result.Descriptor?.Filipino;
         output["components"] = Output.List(result.Components, Output.Component);
-        output["couldDiffer"] = result.OtherReadings.Count > 0;
-        output["otherReadings"] = Output.Readings(result.OtherReadings);
-        output["assumptions"] = Output.Assumptions(result.Assumptions);
+        Output.AddDoubts(output, result.Doubts);
         output["warnings"] = Output.Texts(result.Warnings);
         return output;
     }
@@ -64,14 +63,16 @@ internal static class TermOperations
             throw new InputException(string.Join(" ", pool.Problems));
         }
 
+        ExactNumber? percentage = pool.PercentageFor(given.Rules);
         return new JsonObject
         {
-            ["state"] = pool.Percentage is null ? "held" : "given",
+            ["state"] = percentage is null ? "held" : "given",
             ["reasons"] = Output.Texts(pool.HeldBecause),
             ["rawTotal"] = pool.RawTotal,
             ["highestTotal"] = pool.HighestTotal,
-            ["percentage"] = Output.Shown(pool.Percentage),
-            ["percentageExact"] = pool.Percentage?.ToString(),
+            ["percentage"] = Output.Shown(percentage),
+            ["percentageExact"] = percentage?.ToString(),
+            ["assumptions"] = Output.Assumptions(pool.AssumptionsFor(given.Rules)),
             ["warnings"] = Output.Texts(pool.Warnings),
         };
     }
@@ -91,6 +92,7 @@ internal static class TermOperations
         output["percentage"] = Output.Shown(step.Percentage);
         output["percentageExact"] = step.Percentage?.ToString();
         output["examinations"] = Output.Component(step)["examinations"]!.DeepClone();
+        output["assumptions"] = Output.Assumptions(result.Assumptions);
         return output;
     }
 
