@@ -11,6 +11,8 @@ internal sealed class CellEvaluator(
     IReadOnlyDictionary<string, IReadOnlyList<FormData>> items,
     Action<DrawProblem> report)
 {
+    private const string EmptyGap = "________";
+
     private const string DefaultDateFormat = "yyyy-MM-dd";
 
     public IReadOnlyList<FormData> ListFor(BlockLayout block)
@@ -63,12 +65,15 @@ internal sealed class CellEvaluator(
         if (cell.Template is string template)
         {
             StringBuilder text = new();
+            bool anyValue = false;
             foreach (TemplateText.Part part in TemplateText.Split(template)!)
             {
-                text.Append(part.IsPath ? ToText(cell, Resolve(cell, part.Value, across, scope, page)) : part.Value);
+                string value = part.IsPath ? ToText(cell, Resolve(cell, part.Value, across, scope, page)) : part.Value;
+                anyValue |= part.IsPath && value.Length > 0;
+                text.Append(cell.Printed is not null && value.Length == 0 ? EmptyGap : value);
             }
 
-            return Fit(cell, text.ToString());
+            return cell.Printed is not null && !anyValue ? CellContent.Empty : Fit(cell, text.ToString());
         }
 
         return cell.Total is TotalLayout total ? Total(cell, total, across, page) : CellContent.Text(cell.Text ?? "");

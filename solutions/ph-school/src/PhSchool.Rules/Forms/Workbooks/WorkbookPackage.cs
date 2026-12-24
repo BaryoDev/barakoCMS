@@ -72,6 +72,8 @@ internal sealed class WorkbookPackage
         _order.Add(name);
     }
 
+    public IReadOnlyList<string> Names => _order;
+
     public bool Has(string name) => _parts.ContainsKey(name);
 
     public void Remove(string name)

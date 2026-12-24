@@ -6,17 +6,24 @@ namespace PhSchool.Rules.Forms.Workbooks;
 /// <summary>What a workbook holds, read as something a stranger sent.</summary>
 public sealed record WorkbookContents(IReadOnlyList<SheetContents> Sheets)
 {
+    private IReadOnlyList<SheetEntry> Entries { get; init; } = [];
+
     public static WorkbookContents Read(byte[] file, WorkbookLimits? limits = null)
     {
         WorkbookPackage package = WorkbookPackage.Open(file, limits ?? WorkbookLimits.Default);
         WorkbookMap map = new(package);
         IReadOnlyList<string> strings = map.SharedStringsPart is string part ? ReadStrings(package.ReadXml(part)) : [];
-        return new WorkbookContents([.. map.Sheets.Select(sheet => SheetReader.Read(sheet.Name, package.ReadXml(sheet.Part), strings))]);
+        return new WorkbookContents([.. map.Sheets.Select(sheet => SheetReader.Read(sheet.Name, package.ReadXml(sheet.Part), strings))]) { Entries = map.Sheets };
     }
 
     /// <summary>The sheet of that name, or null.</summary>
     public SheetContents? Sheet(string name) =>
         Sheets.FirstOrDefault(sheet => string.Equals(sheet.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    /// <param name="reference">A sheet name, or <c>#2</c> for the second sheet.</param>
+    internal SheetContents Find(string reference) =>
+        Sheet(Entries.FirstOrDefault(entry => entry.IsHidden && entry.Label == reference)?.Name ?? reference)
+        ?? throw new WorkbookException($"The workbook has no sheet '{reference}'.");
 
     private static List<string> ReadStrings(XDocument document) =>
         [.. WorkbookMap.Children(document.Root, "si").Select(SheetReader.RichText)];

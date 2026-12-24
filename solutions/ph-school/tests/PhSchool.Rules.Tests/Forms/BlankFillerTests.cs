@@ -162,6 +162,7 @@ public sealed class BlankFillerTests
         parts["xl/workbook.xml"] = Encoding.UTF8.GetBytes("""
             <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Form" sheetId="1" r:id="rId1"/></sheets></workbook>
             """);
+        parts["xl/sharedStrings.xml"] = Encoding.UTF8.GetBytes("""<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>""");
         parts["xl/worksheets/sheet1.xml"] = Encoding.UTF8.GetBytes($"""
             <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">{Printed("A1", a1)}<c r="B1" s="2"/></row><row r="2">{Printed("A2", a2)}</row></sheetData></worksheet>
             """);

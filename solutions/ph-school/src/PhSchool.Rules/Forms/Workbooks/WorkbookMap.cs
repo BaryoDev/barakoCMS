@@ -1,8 +1,15 @@
+#pragma warning disable CS1573 // Only a parameter that needs explaining has a param tag.
+
 using System.Xml.Linq;
 
 namespace PhSchool.Rules.Forms.Workbooks;
 
-internal sealed record SheetEntry(string Name, string Part);
+/// <param name="Position">Counted from 1, over every sheet of the workbook.</param>
+internal sealed record SheetEntry(string Name, string Part, bool IsHidden, int Position)
+{
+    /// <summary>What to call the sheet in a message. People name helper sheets after themselves, so a hidden one goes by position.</summary>
+    public string Label => IsHidden ? $"#{Position}" : Name;
+}
 
 /// <summary>A name for cells. <c>Sheet</c> is null when the name is for the whole workbook.</summary>
 internal sealed record DefinedName(string Name, string? Sheet, string RefersTo);
@@ -47,7 +54,7 @@ internal sealed class WorkbookMap
                     throw new WorkbookException($"Sheet '{name}' is kept in the same part as another sheet.");
                 }
 
-                Sheets.Add(new SheetEntry(name, part));
+                Sheets.Add(new SheetEntry(name, part, (string?)sheet.Attribute("state") is "hidden" or "veryHidden", _all.Count));
             }
         }
 
@@ -71,6 +78,11 @@ internal sealed class WorkbookMap
     public string? CalcChainPart { get; }
 
     public IReadOnlyList<DefinedName> Names { get; }
+
+    /// <param name="reference">A sheet name, or <c>#2</c> for the second sheet, which then has to be a hidden one.</param>
+    public SheetEntry Find(string reference) =>
+        Sheets.FirstOrDefault(sheet => string.Equals(sheet.Name, reference, StringComparison.OrdinalIgnoreCase) || (sheet.IsHidden && sheet.Label == reference))
+        ?? throw new WorkbookException($"The workbook has no sheet '{reference}'.");
 
     public static IEnumerable<XElement> Relationships(XDocument document) =>
         document.Root?.Elements().Where(element => element.Name.LocalName == "Relationship") ?? [];
@@ -116,7 +128,7 @@ internal sealed class WorkbookMap
     private static bool IsExternal(XElement relationship) =>
         string.Equals((string?)relationship.Attribute("TargetMode"), "External", StringComparison.OrdinalIgnoreCase);
 
-    private static string RelationshipsOf(string part)
+    public static string RelationshipsOf(string part)
     {
         int slash = part.LastIndexOf('/') + 1;
         return $"{part[..slash]}_rels/{part[slash..]}.rels";
