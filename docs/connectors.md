@@ -309,7 +309,8 @@ Hidden is never sent through a grant.
 - **Run time.** Every attempt reads each field's level again. A field that was revoked, raised to
   Hidden, renamed, or whose type was deleted is refused on the next run, with the field named and
   never its value. A grant naming a type or a field that no longer exists fails closed.
-- **Where a granted field may go.** In the path, headers and body of a Request, in a collection
+- **Where a granted field may go.** In the path, headers and body of a Request, in the `Job` of a
+  [`Wait` that polls](workflow-runs.md#polling-a-stored-request), in a collection
   sync, and in the rows of a `{{query.*}}` hole: a query's projection, filter and sort may name a
   granted field, and a followed `Reference.Field` needs a grant on the referenced type. A
   top level field is judged by its first segment, so `{{data.Product.Name}}` is judged as
@@ -325,7 +326,7 @@ Hidden is never sent through a grant.
   matches are not shown. The same request previews identically whether it would match nothing or
   many entries. A caller who reads every field sees the real rows and the real refusal.
 - **Saving a workflow.** A saver who cannot read a granted field that one of the workflow's Request
-  templates names, or that a `{{query.*}}` row projects, filters, sorts on or follows, is refused,
+  templates names, that a polling `Wait` names in `Job`, or that a `{{query.*}}` row projects, filters, sorts on or follows, is refused,
   and the field is named. A Request whose path is itself templated (`{{` in the slug) names no
   connector until it runs, so each request in the tenant whose connector has grants is checked as
   if the step named it, with the same checks. With no granted connector nothing changes. The read check runs when a workflow is
@@ -340,7 +341,16 @@ Hidden is never sent through a grant.
 
 Every send a workflow's `Request` action makes through a connector leaves one row, the way a
 webhook delivery does. `GET /api/connector-deliveries` lists them newest first, paginated, behind
-`view_workflow_runs`, the capability the webhook delivery list uses. Filters:
+`view_workflow_runs`, the capability the webhook delivery list uses. A
+[`Wait` that polls](workflow-runs.md#polling-a-stored-request) leaves a row, with no response body,
+only for a poll that did not go through. A 200 that reports a failed job, or a state that is in
+neither list when `Pending` is set, went through, so it leaves none. A poll cut off at its 10 second
+limit leaves none either.
+
+A host that logs `System.Net.Http` at Information also writes each request's path to its own log, a
+poll's job included when the path holds it. The shipped settings log `System` at Warning.
+
+The list takes these filters:
 
 - `connector`: a connector's slug.
 - `requestSlug`: a request definition's slug.
@@ -388,7 +398,8 @@ operator wrote under an ordinary name is stored with its value, and reading it w
 configured needs `manage_requests`, which this list does not ask for.
 
 **Granted fields.** A request header whose template holds a granted field that is not Public is
-stored as `[redacted]`, whatever its name. The URL is already cut to scheme, host and port, so a
+stored as `[redacted]`, whatever its name, and so is a header holding `{{poll.job}}` when the
+`Job` of the poll reads such a field. The URL is already cut to scheme, host and port, so a
 granted value in the path or query never reaches the row, and the request body is not stored. A
 response body is stored as returned: the connector's answer may quote what was sent, and it is
 readable by `view_webhook_response_bodies` holders as before.

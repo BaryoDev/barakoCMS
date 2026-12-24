@@ -2180,6 +2180,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowWaitTrigger, barakoCMS.Features.Workflows.EntryStateWaitTrigger>();
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowWaitTrigger, barakoCMS.Features.Workflows.EntryFieldWaitTrigger>();
         services.AddScoped<barakoCMS.Features.Workflows.IWorkflowWaitTrigger, barakoCMS.Features.Workflows.ActionLinkWaitTrigger>();
+        services.AddScoped<barakoCMS.Features.Workflows.IWorkflowWaitTrigger, barakoCMS.Features.Workflows.PollWaitTrigger>();
         services.AddScoped<barakoCMS.Features.Workflows.WorkflowWaits>();
         services.AddScoped<barakoCMS.Features.Workflows.Callbacks.Receive.CallbackReceiver>();
         services.AddScoped<barakoCMS.Core.Interfaces.IWorkflowWaits>(sp => sp.GetRequiredService<barakoCMS.Features.Workflows.WorkflowWaits>());

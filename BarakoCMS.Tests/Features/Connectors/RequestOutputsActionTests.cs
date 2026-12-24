@@ -528,7 +528,7 @@ public class RequestOutputsActionTests : IAsyncLifetime
     }
 
     /// <summary>A sender that reports success and ignores the capture it was handed.</summary>
-    private sealed class IgnoringSender(Dictionary<string, string>? outputs) : IConnectorSender, IConnectorDeliverySender
+    internal sealed class IgnoringSender(Dictionary<string, string>? outputs) : IConnectorSender, IConnectorDeliverySender
     {
         public Task<ConnectorCallResult> ProbeAsync(Connector connector, CancellationToken ct) =>
             Task.FromResult(new ConnectorCallResult(true, 200, 1, null));

@@ -135,7 +135,7 @@ The tenant's content types, numbering, workflows, connectors and stored cases, a
 also has the entries a case gives, and no others, and the saved queries the cases expect the rows of, which are copied in
 for the run.
 
-It does not have request definitions, email templates, users or files. A Request step, or an Email step that names a
+It does not have request definitions, email templates, users or files. A Request step, a `Wait` step that polls, or an Email step that names a
 template, fails in a test, and the failure says the test tenant lacks it. The case is then `notRun`, as above. It does
 not have the workflows a module seeds. It does not have the `siteSettings` section or the `queries` section: a saved query is checked against what the person who saves it may read, which a case, running as the system, has no one to judge, so a case's expected rows are the ones the real tenant's query would give. It does not have `roles` or `permissionRules` either: a case runs as
 the system, so they would only be read. Each section that is left out is named in `notes`, as is a section you cannot
