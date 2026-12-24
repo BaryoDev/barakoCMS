@@ -52,13 +52,7 @@ internal sealed class FormFilling(FormLoader loader, ILogger<FormFilling> logger
     {
         try
         {
-            var filled = BlankFiller.Fill(form.Map, blank, content.Values);
-            var leftover = filled.IsTheMappedBlank ? [] : WrittenCells.In(form.Map, WorkbookContents.Read(blank));
-            if (leftover.Count > 0)
-            {
-                return FormOutcome.Refuse(StatusCodes.Status422UnprocessableEntity, NotBlank(leftover));
-            }
-
+            var filled = BlankFiller.Fill(form.Map, blank, FormHeading.AskedBy(form.Map, content.Values));
             var roots = OfficialForm.RootsOf(form.Map);
             var leftBlank = BlankParts.Of(form.Map, content);
             var notes = content.Notes.Where(n => roots.Contains(n.Part.Split('.')[0])).Select(n => n.Message).Concat(leftBlank.Select(b => b.Why)).Distinct();
@@ -66,7 +60,7 @@ internal sealed class FormFilling(FormLoader loader, ILogger<FormFilling> logger
         }
         catch (WorkbookException e)
         {
-            return FormOutcome.Refuse(StatusCodes.Status422UnprocessableEntity, WhyNot(e.Message, form.Map, blank));
+            return FormOutcome.Refuse(StatusCodes.Status422UnprocessableEntity, WhyNot(e.Message, form.Map));
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -80,9 +74,10 @@ internal sealed class FormFilling(FormLoader loader, ILogger<FormFilling> logger
     /// The filler's own words where they are made from the map alone. Its other messages can hold the name of a
     /// sheet or part of the file, which may be a child's, so of those only places on the map's sheets are told.
     /// </summary>
-    private static string WhyNot(string message, BlankMap map, byte[] blank)
+    private static string WhyNot(string message, BlankMap map)
     {
-        if (message.StartsWith($"This is not the {map.Form} blank", StringComparison.Ordinal) || message.StartsWith("The blank is not blank.", StringComparison.Ordinal))
+        if (message.StartsWith($"This is not the {map.Form} blank", StringComparison.Ordinal) || message.StartsWith("The blank is not blank.", StringComparison.Ordinal)
+            || message.StartsWith($"This version of the {map.Form} blank has a formula", StringComparison.Ordinal))
         {
             return message;
         }
@@ -97,12 +92,6 @@ internal sealed class FormFilling(FormLoader loader, ILogger<FormFilling> logger
             return NotReadable;
         }
 
-        // A place in the form says more than that some hidden sheet differs.
-        if (WrittenCells.In(map, WorkbookContents.Read(blank)) is { Count: > 0 } leftover)
-        {
-            return NotBlank(leftover);
-        }
-
         var places = map.Sheets
             .SelectMany(s => Regex.Matches(message, $" {Regex.Escape(s.Name)}!([A-Z]{{1,3}}[0-9]{{1,7}}(:[A-Z]{{1,3}}[0-9]{{1,7}})?)(?=[,.])").Select(m => $"{s.Name}!{m.Groups[1].Value}"))
             .Distinct()
@@ -110,8 +99,6 @@ internal sealed class FormFilling(FormLoader loader, ILogger<FormFilling> logger
         return $"The file is another version of the {map.Form} blank and holds things nobody has looked at, such as numbers, notes, links or hidden sheets."
             + (places.Count > 0 ? $" Look at {string.Join(", ", places)}." : " None of them is in a cell of the form itself.");
     }
-
-    private static string NotBlank(IReadOnlyList<string> leftover) => $"The blank is not blank. It already has something at {string.Join(", ", leftover.Take(10))}.";
 
     /// <summary>Null when the body is larger than <see cref="MostBytes"/>, whatever length it claims.</summary>
     private static async Task<byte[]?> ReadBlankAsync(HttpRequest request, CancellationToken ct)

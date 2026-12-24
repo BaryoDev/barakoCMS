@@ -20,7 +20,7 @@ internal sealed class Endpoint(FormFilling filling) : FormEndpoint<Response>(fil
                     done.Form.Id,
                     done.Filled.IsTheMappedBlank,
                     done.Filled.Copies.Count,
-                    [.. done.Filled.Problems.Select(p => new Problem(p.Kind.ToString(), p.Sheet, p.At, p.Path))],
+                    [.. done.Filled.Problems.Select(Problem.From)],
                     done.Notes,
                     done.LeftBlank,
                     OpenPart.Of(done.Form.Map)),
