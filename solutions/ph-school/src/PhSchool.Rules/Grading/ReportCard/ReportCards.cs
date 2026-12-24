@@ -27,28 +27,23 @@ public static class ReportCards
             return Answer<ReportCard>.Refused(TermGrading.NotNumerical(policy));
         }
 
-        if (Problem(policy, input.Section, input.ThroughTerm, input.Lines.Count, MostGradeRows) is string problem)
+        if ((Problem(policy, input.Section, input.ThroughTerm, input.Lines.Count, MostGradeRows)
+            ?? AttendanceProblem(policy, input.Attendance)) is string problem)
         {
             return Answer<ReportCard>.Refused(problem);
         }
 
-        bool yearEnd = input.ThroughTerm == policy.Terms.Value;
+        Answer<CardGrades> grades = CardGrades.WorkOut(policy, input);
+        return grades.IsGiven
+            ? Answer<ReportCard>.Given(CardOf(policy, rules, input, grades.Value))
+            : Answer<ReportCard>.Refused(grades.Reasons);
+    }
+
+    private static ReportCard CardOf(GradingPolicy policy, NumericalGrading rules, NumericalCardInput input, CardGrades grades)
+    {
         List<string> notes = [];
-        List<CardRow> rows = [.. input.Lines.Select(line => Row(rules, line, policy.Terms.Value, input.ThroughTerm, notes))];
-        if (yearEnd && input.GeneralAverage is null)
-        {
-            notes.Add("General average: not worked out yet.");
-        }
-
-        IEnumerable<string> floored = input.Lines.SelectMany(line => line.Terms
-            .Where(mark => mark.Term <= input.ThroughTerm && FloorShows(rules, mark))
-            .Select(mark => $"{line.LearningArea}, Term {mark.Term}"));
-        if (floored.Any())
-        {
-            notes.Insert(0, $"{rules.MinimumGrade.Value} is the lowest grade this card prints. It was used for {string.Join("; ", floored)}.");
-        }
-
-        return Answer<ReportCard>.Given(new ReportCard(
+        List<CardRow> rows = [.. grades.Areas.Select(area => Row(rules, area, policy.Terms.Value, input.ThroughTerm, notes))];
+        return new ReportCard(
             IsDescriptive: false,
             policy.GradeLevel.Value <= 3 ? "Learner's Progress Report" : "Learner's Performance Report",
             input.School,
@@ -56,13 +51,18 @@ public static class ReportCards
             input.Section,
             input.ThroughTerm,
             rows,
-            yearEnd && input.GeneralAverage is GeneralAverageResult average ? Whole(average.Average) : "",
+            grades.Average is GeneralAverageResult average ? Whole(average.Average) : "",
             [.. input.Attendance.Where(term => term.Term <= input.ThroughTerm)],
-            notes,
-            yearEnd ? Remark(input.Promotion) : "",
+            [.. FloorNotes(rules, grades.Areas), .. OutsideNotes(grades.Areas), .. notes, .. grades.Notes],
+            Remark(grades.Promotion, input.Decision),
             string.Join("   ", rules.Descriptors.Value.Select(band => $"{band.Lowest}-{band.Highest} {band.English} ({band.Filipino})")),
             input.SchoolHeadName ?? "",
-            input.Comment ?? ""));
+            input.Comment ?? "")
+        {
+            StaffNotes = grades.StaffNotes,
+            AverageResult = grades.Average,
+            PromotionResult = grades.Promotion,
+        };
     }
 
     public static Answer<ReportCard> Descriptive(GradingPolicy policy, DescriptiveCardInput input)
@@ -73,7 +73,11 @@ public static class ReportCards
         }
 
         List<string> problems = [.. input.Lines.SelectMany(line => KeyStageOne.Problems(policy, line))];
-        if (Problem(policy, input.Section, input.ThroughTerm, input.Lines.Count, MostRatingRows) is string problem)
+        problems.AddRange(input.Lines.GroupBy(line => LearningAreas.OneName(line.Area), StringComparer.Ordinal)
+            .Where(area => area.Count() > 1)
+            .Select(area => $"{area.First().Area} is on the card twice."));
+        if ((Problem(policy, input.Section, input.ThroughTerm, input.Lines.Count, MostRatingRows)
+            ?? AttendanceProblem(policy, input.Attendance)) is string problem)
         {
             problems.Insert(0, problem);
         }
@@ -117,46 +121,84 @@ public static class ReportCards
         return rows is 0 || rows > most ? $"One page holds 1 to {most} rows, and there are {rows}." : null;
     }
 
-    private static CardRow Row(NumericalGrading rules, GradeLine line, int terms, int throughTerm, List<string> notes)
+    private static string? AttendanceProblem(GradingPolicy policy, IReadOnlyList<TermAttendance> attendance)
     {
+        if (attendance.Any(term => term.Term < 1 || term.Term > policy.Terms.Value) || attendance.DistinctBy(term => term.Term).Count() != attendance.Count)
+        {
+            return $"Attendance is for term 1 to {policy.Terms.Value}, each once.";
+        }
+
+        if (attendance.Any(term => term.ClassDays < 0 || term.Present < 0 || term.Absent < 0 || term.Late < 0))
+        {
+            return "A number of days or times in the attendance is below 0.";
+        }
+
+        return attendance.FirstOrDefault(term => (term.Present ?? 0) + (term.Absent ?? 0) > term.ClassDays) is TermAttendance wrong
+            ? $"The days present and absent in term {wrong.Term} are more than its {wrong.ClassDays} class days."
+            : null;
+    }
+
+    private static CardRow Row(NumericalGrading rules, CardArea area, int terms, int throughTerm, List<string> notes)
+    {
+        string name = area.Line.LearningArea;
         string[] printed = new string[terms];
         int? latest = null;
-        int notesBefore = notes.Count;
         for (int term = 1; term <= terms; term++)
         {
-            TermMark? mark = line.Terms.FirstOrDefault(mark => mark.Term == term);
-            printed[term - 1] = "";
-            if (term > throughTerm)
+            TermMark? mark = area.Marks.FirstOrDefault(mark => mark.Term == term);
+            printed[term - 1] = term <= throughTerm && mark?.Grade is not null ? Whole(Printed(rules, mark)) + (mark.Outside is null ? "" : "*") : "";
+            latest = term == throughTerm && mark?.Grade is not null ? Printed(rules, mark) : latest;
+            if (term <= throughTerm && mark?.Grade is null)
             {
-                continue;
+                notes.Add(WhyBlank(area, term, mark));
             }
-
-            if (mark?.Grade is not int grade)
-            {
-                notes.Add(mark is null
-                    ? $"{line.LearningArea}, Term {term}: not graded this term."
-                    : $"{line.LearningArea}, Term {term}: no grade yet. {mark.HeldBecause}".TrimEnd());
-                continue;
-            }
-
-            latest = Printed(rules, grade);
-            printed[term - 1] = Whole(latest.Value);
         }
 
-        bool yearEnd = throughTerm == terms;
-        FinalGradeResult? final = yearEnd ? line.Final : null;
-        if (yearEnd && final is null && notes.Count == notesBefore)
-        {
-            notes.Add($"{line.LearningArea}: no final grade yet.");
-        }
-
-        int? described = final is null ? (yearEnd ? null : latest) : Printed(rules, final.Grade);
+        FinalGradeResult? final = area.Final;
+        int? described = final is null ? (throughTerm == terms ? null : latest) : rules.Floored(FloorPlace.PrintedCard, final.Grade);
         return new CardRow(
-            line.IsPart ? "   " + line.LearningArea : line.LearningArea,
+            area.Line.IsPart ? "   " + name : name,
             printed,
-            final is null ? "" : Whole(Printed(rules, final.Grade)),
+            final is null ? "" : Whole(described!.Value),
             described is int value ? rules.DescriptorOf(value).English : "",
-            final is null || line.IsPart ? "" : final.Passed ? "Passed" : "Did not pass");
+            final is null || area.Line.IsPart ? "" : final.Passed ? "Passed" : "Did not pass");
+    }
+
+    private static string WhyBlank(CardArea area, int term, TermMark? mark)
+    {
+        string where = $"{area.Line.LearningArea}, Term {term}: ";
+        return area.Line.TermsTaught is IReadOnlyList<int> taught && !taught.Contains(term) ? where + "not taught this term."
+            : area.IsComposite ? $"{area.Line.LearningArea}: {mark?.HeldBecause}"
+            : mark is null ? where + "not graded this term."
+            : $"{where}no grade yet. {mark.HeldBecause}".TrimEnd();
+    }
+
+    private static IEnumerable<string> FloorNotes(NumericalGrading rules, IReadOnlyList<CardArea> areas)
+    {
+        List<string> floored = [];
+        foreach (CardArea area in areas)
+        {
+            // The grade of a whole area is an average, so what was raised in it is told for its parts.
+            List<int> terms = [.. area.Marks
+                .Where(mark => mark.Grade is int grade && (Printed(rules, mark) != grade || (mark.FloorUsed && !area.IsComposite)))
+                .Select(mark => mark.Term)];
+            floored.AddRange(terms.Count == 0 ? [] : [$"{area.Line.LearningArea}, Term {string.Join(", ", terms)}"]);
+            floored.AddRange(area.Final is FinalGradeResult final && rules.Floored(FloorPlace.PrintedCard, final.Grade) > final.BeforeFloor
+                ? [$"{area.Line.LearningArea}, final grade"]
+                : []);
+        }
+
+        return floored.Count == 0
+            ? []
+            : [$"{rules.MinimumGrade.Value} is the lowest term or final grade this card prints. It was used for {string.Join("; ", floored)}."];
+    }
+
+    private static IEnumerable<string> OutsideNotes(IReadOnlyList<CardArea> areas)
+    {
+        List<string> outside = [.. areas.SelectMany(area => area.Line.Terms
+            .Where(mark => mark is { Outside: not null, Grade: not null })
+            .Select(mark => $"{area.Line.LearningArea}, Term {mark.Term} ({mark.Outside!.School})"))];
+        return outside.Count == 0 ? [] : [$"* Grade given by another school, printed as it was given: {string.Join("; ", outside)}."];
     }
 
     private static CardRow Row(DescriptiveGrading rules, DescriptiveRecord line, int terms, int throughTerm, List<string> notes)
@@ -173,25 +215,37 @@ public static class ReportCards
         }
 
         string yearEnd = throughTerm == terms ? CodeOf(rules, line.YearEndCode) : "";
+        if (throughTerm == terms && yearEnd.Length == 0)
+        {
+            notes.Add($"{line.Area}: no year-end rating yet.");
+        }
+
         return new CardRow(line.Area, printed, yearEnd, "", line.Narrative ?? "");
     }
 
     private static string CodeOf(DescriptiveGrading rules, string? code) => code is null ? "" : rules.Find(code)!.Code;
 
-    private static int Printed(NumericalGrading rules, int grade) => rules.Floored(FloorPlace.PrintedCard, grade);
+    /// <summary>A grade from another school is printed as it was given.</summary>
+    private static int Printed(NumericalGrading rules, TermMark mark) =>
+        mark.Outside is null ? rules.Floored(FloorPlace.PrintedCard, mark.Grade!.Value) : mark.Grade!.Value;
 
-    private static bool FloorShows(NumericalGrading rules, TermMark mark) =>
-        mark.FloorUsed || (mark.Grade is int grade && Printed(rules, grade) != grade);
-
-    private static string Remark(PromotionResult? promotion) => promotion switch
+    private static string Remark(PromotionResult? promotion, SchoolHeadDecision? decision) => promotion switch
     {
         null => "",
+        { IsFinal: false } when decision is not null => $"{Words(decision.Outcome)}, by decision of the school head on {decision.DecidedOn:yyyy-MM-dd}",
         { IsFinal: false } => "For the school head to decide",
-        { Outcome: PromotionOutcome.Promoted } => "Promoted",
         { Outcome: PromotionOutcome.SummerRemedialClass } => "For the Summer Remedial Class: " + string.Join(", ", promotion.FailedAreas),
         { Outcome: PromotionOutcome.ConditionallyPromoted } => "Conditionally promoted. Back subjects: " + string.Join(", ", promotion.BackSubjects),
-        { Outcome: PromotionOutcome.Retained } => "Retained",
-        _ => throw new ArgumentOutOfRangeException(nameof(promotion)),
+        _ => Words(promotion.Outcome),
+    };
+
+    private static string Words(PromotionOutcome outcome) => outcome switch
+    {
+        PromotionOutcome.Promoted => "Promoted",
+        PromotionOutcome.SummerRemedialClass => "For the Summer Remedial Class",
+        PromotionOutcome.ConditionallyPromoted => "Conditionally promoted",
+        PromotionOutcome.Retained => "Retained",
+        _ => throw new ArgumentOutOfRangeException(nameof(outcome)),
     };
 
     private static string Whole(int grade) => grade.ToString(CultureInfo.InvariantCulture);

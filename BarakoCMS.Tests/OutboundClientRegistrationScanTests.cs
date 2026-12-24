@@ -41,6 +41,8 @@ public class OutboundClientRegistrationScanTests
     {
         ["barakoCMS/Infrastructure/Health/HealthProbe.cs|new HttpClient(handler)"] =
             "the health probe runs before the host exists, so there is no factory; it only calls 127.0.0.1 on the port from ASPNETCORE_URLS, with its own timeout, no proxy and redirects off",
+        ["solutions/ph-school/run/PhSchool.Run/SampleSchools.cs|new HttpClient(handler)"] =
+            "the trial host fills its made-up schools through its own API; the address is the loopback one this process listens on, with no proxy and redirects off",
     };
 
     // The dot may be followed by whitespace or a newline (a chained call split over lines), and the
@@ -80,6 +82,7 @@ public class OutboundClientRegistrationScanTests
             var relative = Path.GetRelativePath(root, file).Replace(Path.DirectorySeparatorChar, '/');
             var parts = relative.Split('/');
             if (parts[0] is ".claude" or ".playwright-mcp" or "BarakoCMS.Tests" or "BarakoCMS.Testing" or "BarakoCMS.Templates"
+                || (parts[0] == "solutions" && parts.Length > 2 && parts[2] == "tests")
                 || parts.Contains("obj") || parts.Contains("bin"))
             {
                 continue;

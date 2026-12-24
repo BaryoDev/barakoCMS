@@ -117,9 +117,11 @@ public sealed class EntryReader
             _ => throw Unreadable(field, $"is none of {string.Join(", ", choices.Keys)}"),
         };
 
-    public bool RequiredYesNo(string field) => Value(field) switch
+    public bool RequiredYesNo(string field) => YesNo(field) ?? throw Missing(field);
+
+    public bool? YesNo(string field) => Value(field) switch
     {
-        null => throw Missing(field),
+        null => null,
         bool b => b,
         _ => throw Unreadable(field, "is not true or false"),
     };

@@ -5,6 +5,7 @@ using FastEndpoints;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Loading;
 using PhSchool.Module.Mapping;
+using PhSchool.Rules.Model;
 
 namespace PhSchool.Module.Features.Learners.Record;
 
@@ -50,7 +51,9 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolEntries reads, ISensit
             learner.NameExtension,
             learner.Sex.ToString(),
             shown.ContainsKey("BirthDate") ? learner.BirthDate : null,
-            await EnrolmentsAsync(entry.Id, ct));
+            await EnrolmentsAsync(entry.Id, ct),
+            PersonNames.Display(learner),
+            Flag.OfNames(new EntryReader(entry, SchoolTypes.Learner)));
     }
 
     private async Task<IReadOnlyList<EnrolmentRow>> EnrolmentsAsync(Guid learner, CancellationToken ct)

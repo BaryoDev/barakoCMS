@@ -5,7 +5,11 @@ using PhSchool.Rules.Model;
 namespace PhSchool.Rules.Grading;
 
 /// <param name="Units">Needed in senior high. The school enters it, and nothing guesses it from the hours.</param>
-public sealed record GradedArea(string Name, int? FinalGrade, decimal? Units = null);
+/// <param name="Doubts">What is open about the final grade. Left out, it is judged by the grade alone.</param>
+public sealed record GradedArea(string Name, int? FinalGrade, decimal? Units = null, Doubts? Doubts = null)
+{
+    public static GradedArea From(string name, FinalGradeResult result, decimal? units = null) => new(name, result.Grade, units, result.Doubts);
+}
 
 public sealed record GeneralAverageResult(
     int Average,
@@ -13,7 +17,10 @@ public sealed record GeneralAverageResult(
     DescriptorBand Descriptor,
     decimal? TotalUnits,
     IReadOnlyList<OtherReading> OtherReadings,
-    IReadOnlyList<AssumptionInForce> Assumptions);
+    IReadOnlyList<AssumptionInForce> Assumptions)
+{
+    public Doubts Doubts => new(OtherReadings, Assumptions);
+}
 
 public static class GeneralAverages
 {
@@ -27,7 +34,7 @@ public static class GeneralAverages
             return Answer<GeneralAverageResult>.Refused(TermGrading.NotNumerical(policy) + NoAverage);
         }
 
-        if (AreaListProblem(rules, [.. areas.Select(area => area.Name)]) is string problem)
+        if (AreaListProblem(policy, [.. areas.Select(area => area.Name)]) is string problem)
         {
             return Answer<GeneralAverageResult>.Refused(problem);
         }
@@ -75,11 +82,11 @@ public static class GeneralAverages
         return rules.GeneralAverage.Value == GeneralAverageMethod.WeightedByUnits
             ? Answer<GeneralAverageResult>.Held(
                 "A sum does not say the units of each subject, and the general average is weighted by units. Give the subjects one by one.")
-            : Answer<GeneralAverageResult>.Given(Result(rules, (ExactNumber)sum / count, null));
+            : Answer<GeneralAverageResult>.Given(Result(rules, (ExactNumber)sum / count, null, Doubts.HalfReadings(rules, (ExactNumber)sum / count), []));
     }
 
     /// <summary>A list that would count one learning area twice, or null.</summary>
-    internal static string? AreaListProblem(NumericalGrading rules, IReadOnlyList<string> names)
+    internal static string? AreaListProblem(GradingPolicy policy, IReadOnlyList<string> names)
     {
         if (names.Count == 0)
         {
@@ -91,45 +98,52 @@ public static class GeneralAverages
             return "Every learning area needs a name.";
         }
 
-        if (names.GroupBy(name => name.Trim(), StringComparer.OrdinalIgnoreCase).FirstOrDefault(name => name.Count() > 1) is { } twice)
+        if (names.FirstOrDefault(name => LearningAreas.PartOfMapeh(name, policy.GradeLevel) is not null) is string part)
         {
-            return $"{twice.Key} is listed twice.";
+            return $"{part.Trim()} is a part of MAPEH, which counts as one learning area. Give the one final grade of MAPEH.";
         }
 
-        foreach (CompositeArea area in rules.CompositeAreas.Value)
-        {
-            if (names.FirstOrDefault(name => area.Parts.Contains(name.Trim(), StringComparer.OrdinalIgnoreCase)) is string part)
-            {
-                return $"{part.Trim()} is a part of {area.Name}, which counts as one learning area. Give the final grade of {area.Name}.";
-            }
-        }
-
-        return null;
+        return names.GroupBy(LearningAreas.OneName, StringComparer.Ordinal).FirstOrDefault(name => name.Count() > 1) is { } same
+            ? $"{string.Join(" and ", same.Select(name => name.Trim()))} are the same learning area. Give it once."
+            : null;
     }
 
     private static GeneralAverageResult Average(NumericalGrading rules, IReadOnlyList<GradedArea> areas, bool byUnits)
     {
+        List<Doubts> doubts = [.. areas.Select(area => area.Doubts ?? Doubts.OfPrinted(rules, area.FinalGrade!.Value))];
         ExactNumber UnitsOf(GradedArea area) => byUnits ? ExactNumber.From(area.Units!.Value) : 1;
 
         ExactNumber total = ExactNumber.Sum(areas.Select(UnitsOf));
-        ExactNumber mean = ExactNumber.Sum(areas.Select(area => UnitsOf(area) * area.FinalGrade!.Value)) / total;
-        return Result(rules, mean, byUnits ? areas.Sum(area => area.Units!.Value) : null);
+        ExactNumber MeanWith(Func<int, int> grade) => ExactNumber.Sum(areas.Select((area, i) => UnitsOf(area) * grade(i))) / total;
+
+        IEnumerable<OtherReading> carried = Doubts.AnswersIn(rules, doubts).Select(answer => new OtherReading(
+            answer.Key,
+            answer.Choice,
+            MeanWith(i => doubts[i].Under(answer, areas[i].FinalGrade!.Value)).RoundToWhole(answer.HalfIn(rules))));
+        return Result(
+            rules,
+            MeanWith(i => areas[i].FinalGrade!.Value),
+            byUnits ? areas.Sum(area => area.Units!.Value) : null,
+            carried,
+            Doubts.Merge(doubts.Select(open => open.Assumptions)));
     }
 
-    private static GeneralAverageResult Result(NumericalGrading rules, ExactNumber mean, decimal? totalUnits)
+    private static GeneralAverageResult Result(
+        NumericalGrading rules,
+        ExactNumber mean,
+        decimal? totalUnits,
+        IEnumerable<OtherReading> carried,
+        IEnumerable<AssumptionInForce> assumptions)
     {
         int average = mean.RoundToWhole(rules.HalfRounding.Value);
-        IEnumerable<OtherReading> others =
-        [
-            new(rules.HalfRounding.Key, "an exact half goes down", mean.RoundToWhole(HalfRounding.Down)),
-            new(rules.HalfRounding.Key, "an exact half goes up", mean.RoundToWhole(HalfRounding.Up)),
-        ];
         return new GeneralAverageResult(
             average,
             mean,
             rules.DescriptorOf(average),
             totalUnits,
-            [.. others.Where(other => other.Grade != average)],
-            AssumptionInForce.From([rules.HalfRounding, totalUnits is null ? null : rules.UnitsMustBeEntered]));
+            [.. carried
+                .Where(other => other.Grade != average)
+                .DistinctBy(other => (other.Key, other.Grade))],
+            Doubts.Merge(AssumptionInForce.From([rules.HalfRounding, totalUnits is null ? null : rules.UnitsMustBeEntered]), assumptions));
     }
 }

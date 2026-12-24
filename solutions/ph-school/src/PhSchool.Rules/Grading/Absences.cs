@@ -14,7 +14,14 @@ public sealed record AbsenceResult(
     bool ContactParents,
     decimal MostDaysAllowed,
     AbsenceDecision? Decision,
-    IReadOnlyList<AssumptionInForce> Assumptions);
+    IReadOnlyList<AssumptionInForce> Assumptions)
+{
+    /// <summary>The learner is over the limit and the school head decided against an exemption.</summary>
+    public bool NoCredit => OverLimit && Decision is { Exempted: false };
+
+    /// <summary>Things worth a look that stop nothing.</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+}
 
 /// <summary>What the school head decided about a learner over the limit.</summary>
 /// <param name="Exempted">True for an exemption, false for no credit.</param>
@@ -30,7 +37,7 @@ public static class Absences
     /// <param name="daysAbsent">Half days are allowed.</param>
     /// <param name="decision">The school head's decision, once there is one.</param>
     public static Answer<AbsenceResult> Check(
-        GradingPolicy policy, int classDays, decimal daysAbsent, AbsenceDecision? decision = null)
+        GradingPolicy policy, decimal classDays, decimal daysAbsent, AbsenceDecision? decision = null)
     {
         if (classDays <= 0)
         {
@@ -53,7 +60,7 @@ public static class Absences
         }
 
         AbsenceRules rules = policy.Absences;
-        ExactNumber percent = ExactNumber.From(daysAbsent) * 100 / classDays;
+        ExactNumber percent = ExactNumber.From(daysAbsent) * 100 / ExactNumber.From(classDays);
         bool over = percent > rules.LimitPercent.Value;
         return Answer<AbsenceResult>.Given(new AbsenceResult(
             percent,
@@ -62,6 +69,11 @@ public static class Absences
             daysAbsent >= rules.WarningAfterAbsences.Value,
             classDays * rules.LimitPercent.Value / 100m,
             decision,
-            AssumptionInForce.From([rules.Period, rules.FailsAutomatically, rules.ExcusedAbsencesCount])));
+            AssumptionInForce.From([rules.Period, rules.FailsAutomatically, rules.ExcusedAbsencesCount]))
+        {
+            Warnings = decision is not null && !over
+                ? ["The learner is not over the limit, so the school head's decision changes nothing."]
+                : [],
+        });
     }
 }

@@ -34,14 +34,16 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolEntries entries, TimeP
             var asOf = req.AsOf ?? clock.Today();
             var year = new SchoolYear(req.SchoolYear);
             var plan = await entries.InstalmentPlanAsync([.. (await entries.EnrolmentsOfAsync(req.Id, ct)).Where(e => e.SchoolYear == year)], ct);
-            var built = Statements.Build(ledger.Select(p => p.Entry), req.Id.ToString(), year, asOf, plan);
+            // Unset leaves the amount a withdrawn subsidy puts back without a date, and the statement says so.
+            var restored = await entries.YearAsync(req.SchoolYear, ct) is { } entry ? SchoolMapper.ToRestoredSubsidy(entry) : null;
+            var built = Statements.Build(ledger.Select(p => p.Entry), req.Id.ToString(), year, asOf, plan, restored);
             foreach (var problem in built.Problems.Where(p => p.Blocks))
             {
                 AddError($"Ledger entry {problem.EntryId}: {problem.Message}");
             }
 
             ThrowIfAnyErrors(409);
-            await Send.OkAsync(Response.From(req.Id, built.Value!), ct);
+            await Send.OkAsync(Response.From(req.Id, built.Value!, built.Problems), ct);
         }
         catch (UnreadableRecordException e)
         {

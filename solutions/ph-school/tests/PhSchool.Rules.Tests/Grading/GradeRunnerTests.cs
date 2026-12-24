@@ -15,17 +15,17 @@ public class GradeRunnerTests
         "descriptor", "remedial", "promotion", "award", "absence", "calendarFacts", "gradingMode", "missingScore",
     ];
 
-    private static JsonNode Run(string @case) =>
+    internal static JsonNode Run(string @case) =>
         JsonNode.Parse(GradeCases.Run($$"""{ "cases": [ {{@case}} ] }"""))!["results"]!.AsArray().Should().ContainSingle().Which!;
 
-    private static JsonNode Output(string @case)
+    internal static JsonNode Output(string @case)
     {
         JsonNode result = Run(@case);
         result["ok"]!.GetValue<bool>().Should().BeTrue(result["error"]?.ToString());
         return result["output"]!;
     }
 
-    private static string Error(string @case)
+    internal static string Error(string @case)
     {
         JsonNode result = Run(@case);
         result["ok"]!.GetValue<bool>().Should().BeFalse();

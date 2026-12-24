@@ -25,18 +25,23 @@ internal sealed class VoucherSchool(TestSchool school)
     public TestSchool School { get; } = school;
     public Guid Bill { get; private set; }
     public Guid Plan { get; private set; }
+    public Guid Summary { get; private set; }
     public List<(Guid Learner, Guid Enrolment, Guid Line, string Lrn, string LastName)> Holders { get; } = [];
 
-    public static async Task<VoucherSchool> OpenAsync(SchoolHost host, int holders = 2)
+    public static async Task<VoucherSchool> OpenAsync(SchoolHost host, int holders = 2, string status = "sent")
     {
         var made = new VoucherSchool(await TestSchool.OpenAsync(host));
         await made.EnterProgrammeAsync(holders + 1);
         await made.EnterFeesAsync();
         for (var i = 0; i < holders; i++)
         {
-            await made.AddHolderAsync();
+            await made.AddHolderAsync(status);
         }
 
+        made.Summary = await made.School.AddAsync(made.School.Registrar, SchoolTypes.BillingSummaryLine, new
+        {
+            Statement = made.Bill, GradeLevel = 7, Learners = holders, Total = Grant * holders,
+        });
         await ShouldBeAsync(await made.AssessAsync(), HttpStatusCode.OK);
         foreach (var holder in made.Holders)
         {
@@ -76,9 +81,9 @@ internal sealed class VoucherSchool(TestSchool school)
     public static async Task<JsonElement> CheckAsync(HttpClient caller) =>
         await ReadAsync(caller, "/api/schools/vouchers/check?schoolYear=2027&asOf=2027-10-15");
 
-    public Task<Guid> AddLineAsync(Guid learner, string lrn, string certificate, decimal amount = Grant) => School.AddAsync(School.Registrar, SchoolTypes.BillingLine, new
+    public Task<Guid> AddLineAsync(Guid learner, string lrn, string certificate, decimal amount = Grant, string status = "sent") => School.AddAsync(School.Registrar, SchoolTypes.BillingLine, new
     {
-        Statement = Bill, Learner = learner, Lrn = lrn, CertificateNumber = certificate, GradeLevel = 7, Amount = amount, Status = "sent",
+        Statement = Bill, Learner = learner, Lrn = lrn, CertificateNumber = certificate, GradeLevel = 7, Amount = amount, Status = status,
     });
 
     public (string Lrn, string LastName) NextPerson()
@@ -87,7 +92,7 @@ internal sealed class VoucherSchool(TestSchool school)
         return ($"99990000{_made:0000}", $"Halimbawa{(char)('A' + _made)}{(char)('A' + (_made * 7 % 26))}");
     }
 
-    private async Task AddHolderAsync()
+    private async Task AddHolderAsync(string status)
     {
         var (lrn, lastName) = NextPerson();
         var certificate = $"SAMPLE-CERT-{_made}";
@@ -98,7 +103,7 @@ internal sealed class VoucherSchool(TestSchool school)
             Enrolment = enrolment, Program = Programme, CertificateNumber = certificate, Amount = Grant, Status = "active",
         });
         await School.AddAsync(School.Registrar, SchoolTypes.LearnerDocument, new { Learner = learner, Kind = "sample-form", Status = "received", SchoolYear = School.Year });
-        Holders.Add((learner, enrolment, await AddLineAsync(learner, lrn, certificate), lrn, lastName));
+        Holders.Add((learner, enrolment, await AddLineAsync(learner, lrn, certificate, status: status), lrn, lastName));
     }
 
     private async Task EnterProgrammeAsync(int slots)
