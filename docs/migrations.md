@@ -297,13 +297,23 @@ rollback only drops it. Without the file an upgraded database still answers, and
 built with `CONCURRENTLY`, so run it with the API stopped like every upgrade file.
 
 `migrations/6.0.0/content-slug-key.sql` adds the `slug_key` column to the content table, and the index that a read by slug
-and the slug check on create use. Adding the column rewrites the table and holds an exclusive lock until it is done, so stop
-the API first, leave free disk for a second copy of the table, and expect the time to grow with the number of entries.
-Without the file an upgraded database still answers, and each of those reads scans the type. The API decides which query
-to send when `ApplyMartenSchemaAsync` runs, so restart it after applying the file. A host of your own whose `Program.cs`
-does not call `ApplyMartenSchemaAsync` keeps the old query, with or without the file. Its rollback drops the index, the column and the two functions. Run it
-before starting an older image, which refuses to start while the column is there, then remove the row with
-`db-migrate --forget core/6.0.0/content-slug-key`.
+and the slug check on create use. `migrations/6.0.0/content-list-columns.sql` adds the four `list_` columns and the index
+`mt_doc_contents_idx_list` that a plain public list (no filter, sort, near or `changedSince`) is read and counted from. It
+adds the slug key too when it is missing, so an upgrade from 5.x rewrites the table once: `db-migrate` runs it first and
+records `content-slug-key` as already done. By hand, apply `content-list-columns.sql` before the slug file, or the table
+is rewritten twice. `content-list-vacuum.sql` then runs `VACUUM (ANALYZE)` on the content table, outside a transaction, so
+the count of a list can be answered from the index.
+
+Adding the columns rewrites the table and holds an exclusive lock until it is done, so stop the API first, leave free
+disk for a second copy of the table, and expect the time to grow with the number of entries. Without the files an
+upgraded database still answers, and each of those reads scans the type. The API decides which query to send when
+`ApplyMartenSchemaAsync` runs, so restart it after applying them. A host of your own whose `Program.cs` does not call
+`ApplyMartenSchemaAsync` keeps the old queries, with or without the files.
+
+`rollback-content-list-columns.sql` drops the list index, the four columns and their function, and
+`rollback-content-slug-key.sql` drops the slug index, its column and two functions. Run both before starting an older
+image, which refuses to start while the columns are there, then remove the rows with `db-migrate --forget` for
+`core/6.0.0/content-list-columns`, `core/6.0.0/content-list-vacuum` and `core/6.0.0/content-slug-key`.
 
 Upgrade every node before a workflow with a `Wait` step is saved. A node from a release without the
 step cannot run one: the step fails with "No handler is registered for action type 'Wait'", and a

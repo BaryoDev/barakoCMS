@@ -120,8 +120,11 @@ error. Every paginated endpoint in barakoCMS returns the same envelope:
 ```
 
 `totalItems` counts everything matching the query, filters included, not just the current page.
-The count and the page come back from one query, so a list costs one round trip to Postgres. A page
-past the last one has no row to carry the count, and only that request counts separately.
+The count and the page come back from one query, so a list costs one round trip to Postgres. With the
+list columns ([migrations.md](migrations.md#rolling-back)), a list with no filter, sort, `near` or
+`changedSince` is read and counted from an index, a page past the last one included. Any other list
+reads the entries of the type, and a page past its last one has no row to carry the count, so that
+request counts separately.
 
 ### Only what changed
 
