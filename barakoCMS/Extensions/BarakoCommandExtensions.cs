@@ -1,5 +1,6 @@
 using barakoCMS.Infrastructure.Migrations;
 using barakoCMS.Infrastructure.Partitioning;
+using barakoCMS.Infrastructure.Schema;
 using barakoCMS.Modules;
 using Marten;
 using Microsoft.Extensions.DependencyInjection;
@@ -49,6 +50,9 @@ public static class BarakoCommandExtensions
                     host.Services.GetRequiredService<IDocumentStore>());
             }
 
+            if (args.Length > 0 && args[0] == "db-assert" && await HasOtherExtrasAsync(host))
+                return 1;
+
             return await RunJasperFxAsync(host, args);
         }
 
@@ -57,6 +61,28 @@ public static class BarakoCommandExtensions
         var configuration = host.Services.GetService<IConfiguration>();
         return await RunInterruptibleAsync(token => MigrationCommand.RunAsync(
             LedgerFor(store, configuration), shipped, args[1..], Console.Out, token, store, configuration));
+    }
+
+    // Asked before JasperFx runs db-assert, which does not see them and disposes the host.
+    private static async Task<bool> HasOtherExtrasAsync(IHost host)
+    {
+        try
+        {
+            var store = host.Services.GetRequiredService<IDocumentStore>();
+            var extras = await SlugKey.OtherExtrasAsync(store, CancellationToken.None);
+            if (extras.Count == 0)
+                return false;
+
+            Console.Error.WriteLine(
+                $"{SlugKey.TableName(store.Options.DatabaseSchemaName)} holds what this build does not declare: "
+                + $"{string.Join(", ", extras)}. Drop each one, or declare it, then run db-assert again.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Console.Error.WriteLine($"db-assert could not read the content table: {ex.Message}");
+        }
+
+        return true;
     }
 
     /// <summary>

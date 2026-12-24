@@ -637,6 +637,9 @@ internal class ListPublishedEndpoint(
 
     /// <summary>One page of the matching entries in the requested order, and the total.</summary>
     /// <remarks>
+    /// A plain list on a database with the list columns is <see cref="PublicListSql"/>, and what
+    /// follows is every other list.
+    ///
     /// The total comes back on the page's own rows (count(*) over the whole match), so a list is one
     /// round trip. A page past the end has no row to carry it, and only then is it counted on its
     /// own, from a fresh query: Stats marks the query it is called on, and a count made from that
@@ -645,6 +648,12 @@ internal class ListPublishedEndpoint(
     private async Task<(IReadOnlyList<ContentDoc> Page, int Total)> PageAsync(
         string type, DeliveryQuery query, PublicListRequest req, bool member, CancellationToken ct)
     {
+        var plain = query is { Filters.Count: 0, Sort: null, Near: null } && req.ChangedSince is null;
+        if (plain && barakoCMS.Infrastructure.Schema.ListColumns.IsReady(session.DocumentStore))
+        {
+            return await PublicListSql.ReadAsync(session, type, member, req.Skip, req.Take, ct);
+        }
+
         var baseQuery = Matching(type, query, req.ChangedSince, member);
 
         /*
@@ -890,7 +899,7 @@ internal class GetBySlugEndpoint(
             /* The slug match runs in Postgres. This used to pull every published entry of the type
              * back and match in memory, so a blog with 20k posts deserialized 20k documents to
              * answer one request, and a 404 probe cost exactly the same. */
-            var (sql, parameters) = DeliveryQuery.FieldEqualsIgnoreCaseSql(slugField, slug);
+            var (sql, parameters) = DeliveryQuery.EntryBySlugSql(session, type, slugField, slug);
 
             /* Oldest first, with the id as the tiebreak, because a slug is only unique going
              * forward (#717). Authoring refuses a new duplicate, but a deployment that already had

@@ -68,7 +68,7 @@ public static class ServiceCollectionExtensions
         AddSecurityServices(services);
         AddCaches(services);
 
-        AddMartenStore(services, configuration, modules);
+        AddContentStore(services, configuration, modules);
         TenantDocumentServices.Add(services, configuration);
 
         AddOutboundHttp(services, configuration);
@@ -1138,6 +1138,8 @@ public static class ServiceCollectionExtensions
 
     private static void MapIdentityAndSettingsDocuments(StoreOptions options)
     {
+        options.Storage.Add(new barakoCMS.Infrastructure.Schema.SlugKeySchema(options));
+
         // Unique on the normalised values, because that is what every lookup compares. Indexed on
         // the stored Username and Email, two accounts could hold "A@example.com" and
         // "a@example.com": two values to the index, one to the query that checked first. An
@@ -1703,6 +1705,15 @@ public static class ServiceCollectionExtensions
         options.Listeners.Add(sp.GetRequiredService<barakoCMS.Infrastructure.Realtime.ContentTopicCatalog>());
     }
 
+    private static void AddContentStore(
+        IServiceCollection services,
+        IConfiguration configuration,
+        IReadOnlyList<IBarakoModule> modules)
+    {
+        AddMartenStore(services, configuration, modules);
+        KeepSlugKeyColumn(services);
+    }
+
     private static void AddMartenStore(
         IServiceCollection services,
         IConfiguration configuration,
@@ -1820,6 +1831,23 @@ public static class ServiceCollectionExtensions
         // registers a hosted service that runs during app.Run(), but the seeders run before that, so
         // with CreateOnly's no-on-demand-DDL they'd hit tables that don't exist yet on a fresh
         // database.
+    }
+
+    /// <summary>
+    /// Marten cannot declare the generated columns, so the content table is told to keep them as the
+    /// store is built, before anything can apply the schema through that store.
+    /// </summary>
+    private static void KeepSlugKeyColumn(IServiceCollection services)
+    {
+        var registered = services.Last(d => d.ServiceType == typeof(IDocumentStore) && !d.IsKeyedService);
+        var build = registered.ImplementationFactory
+            ?? throw new InvalidOperationException("Marten no longer registers IDocumentStore with a factory.");
+        services[services.IndexOf(registered)] = ServiceDescriptor.Singleton<IDocumentStore>(sp =>
+        {
+            var store = (IDocumentStore)build(sp);
+            barakoCMS.Infrastructure.Schema.SlugKey.KeepColumn(store);
+            return store;
+        });
     }
 
     private static void AddOutboundHttp(IServiceCollection services, IConfiguration configuration)
@@ -3183,6 +3211,11 @@ public static class ServiceCollectionExtensions
             await host.Services.PreflightModuleSchemaAsync(pendingMigrations: pendingMigrations);
 
             await store.Storage.ApplyAllConfiguredChangesToDatabaseAsync();
+
+            // A lookup by slug and a plain list use their columns only where this database has them.
+            await barakoCMS.Infrastructure.Schema.SlugKey.CheckAsync(store, CancellationToken.None);
+            await barakoCMS.Infrastructure.Schema.ListColumns.CheckAsync(store, CancellationToken.None);
+            await barakoCMS.Infrastructure.Schema.ListTotals.CheckAsync(store, CancellationToken.None);
 
             // After the table exists, so a fresh database has day partitions before the first write.
             if (barakoCMS.Infrastructure.Partitioning.WebhookDeliveryPartitioning.IsEnabled(applyLockConfiguration))

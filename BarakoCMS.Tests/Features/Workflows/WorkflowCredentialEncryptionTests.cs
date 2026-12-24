@@ -200,16 +200,19 @@ public class WorkflowCredentialEncryptionTests
             ],
         };
 
-        await using (var session = store.LightweightSession())
-        {
-            session.Store(new Content { Id = contentId, ContentType = "article", Status = ContentStatus.Published });
-            run.Recompute();
-            session.Store(run);
-            await session.SaveChangesAsync(TestContext.Current.CancellationToken);
-        }
-
         await _fixture.WithWorkflowRunnersPausedAsync(
-            () => RunnerDrain.DrainAsync(_fixture.Services, TestContext.Current.CancellationToken),
+            async () =>
+            {
+                await using (var session = store.LightweightSession())
+                {
+                    session.Store(new Content { Id = contentId, ContentType = "article", Status = ContentStatus.Published });
+                    run.Recompute();
+                    session.Store(run);
+                    await session.SaveChangesAsync(TestContext.Current.CancellationToken);
+                }
+
+                await RunnerDrain.DrainAsync(_fixture.Services, TestContext.Current.CancellationToken);
+            },
             TestContext.Current.CancellationToken);
 
         await using var check = store.QuerySession();

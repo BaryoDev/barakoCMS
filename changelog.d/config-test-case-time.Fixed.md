@@ -1,0 +1,1 @@
+- **A module kind could be started after the time of a test case was used up.** The timer that cuts off a call can end just before the case's clock does. The next kind is no longer started, and the case is reported as not run, as `MODULES.md` says.

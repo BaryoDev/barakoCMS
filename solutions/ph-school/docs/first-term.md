@@ -228,8 +228,7 @@ differ and nobody finds out why, or when the privacy officer says so.
 Do this each week and before every update. Type the commands in a terminal, in the `run` folder. People can go on working.
 
 1. Type `docker compose run --rm backup`. It says **Made backups/** and a name such as `school-2027-06-14-170000.tar`, and how many records are in it.
-2. Copy that file from `run/backups` to a disk that is encrypted, and lock the disk away from the computer. On Linux the file
-   belongs to `root`, so copy it with `sudo`.
+2. Copy that file from `run/backups` to a disk that is encrypted, and lock the disk away from the computer.
    The file is not encrypted by itself. It holds every record of every child and the passwords of the system.
 3. Delete older files from `run/backups` once they are on the disk.
 
@@ -244,6 +243,7 @@ This is what to do when the first computer is broken or stolen. Try it before th
 3. Put the backup file in `run/backups` there.
 4. In the `run` folder type `docker compose run --rm restore` and, after a space, the name of your file.
 5. Read what it says. **Restored** and "every table has as many rows as when it was made" is good. "Nothing was changed" means that it stopped, and why.
+   Do not delete the backup then. Unless it says **damaged**, the file is good and something else is wrong, such as a full disk. After a power cut type the same again.
 6. Type `docker compose up --build --detach --wait`. The first time takes several minutes.
 7. Open the page and sign in as yourself. Everybody keeps their own password, and `admin` has the one of the old computer. `docker compose run --rm passwords` shows it, unless somebody changed it on the page.
 8. Compare the number of learners enrolled, and the balance of one learner, with what you know.

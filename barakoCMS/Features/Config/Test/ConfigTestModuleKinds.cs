@@ -15,9 +15,11 @@ namespace barakoCMS.Features.Config.Test;
 /// The time one case has for the calls of module kinds, all of them together: an event and every kind it judges draw on the same
 /// budget, so a case cannot take longer than a case may whatever the number of kinds it names.
 /// </summary>
-internal sealed class CaseBudget(TimeSpan total, ConfigTestStrays? strays = null, string tenant = "")
+internal sealed class CaseBudget(TimeSpan total, ConfigTestStrays? strays = null, string tenant = "", TimeProvider? clock = null)
 {
-    private long _started = System.Diagnostics.Stopwatch.GetTimestamp();
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private long _started = (clock ?? TimeProvider.System).GetTimestamp();
+    private bool _usedUp;
 
     /// <summary>The calls core stopped waiting for and that are still going, which a new call is held back by.</summary>
     public ConfigTestStrays Strays { get; } = strays ?? new ConfigTestStrays();
@@ -26,15 +28,25 @@ internal sealed class CaseBudget(TimeSpan total, ConfigTestStrays? strays = null
     public string Tenant { get; } = tenant;
 
     /// <summary>Starts the time again, for the next part of a case that has calls of its own to make: the event, and then the kinds judged after the workflows have run.</summary>
-    public void Restart() => _started = System.Diagnostics.Stopwatch.GetTimestamp();
+    public void Restart()
+    {
+        _started = _clock.GetTimestamp();
+        _usedUp = false;
+    }
+
+    /// <summary>
+    /// Leaves none of the time, once a call was cut off at the limit. The timer of that limit counts whole milliseconds and can
+    /// end before the clock here has reached it.
+    /// </summary>
+    public void UseUp() => _usedUp = true;
 
     /// <summary>What is left, never less than nothing.</summary>
     public TimeSpan Remaining
     {
         get
         {
-            var left = total - System.Diagnostics.Stopwatch.GetElapsedTime(_started);
-            return left < TimeSpan.Zero ? TimeSpan.Zero : left;
+            var left = total - _clock.GetElapsedTime(_started);
+            return _usedUp || left < TimeSpan.Zero ? TimeSpan.Zero : left;
         }
     }
 }
@@ -202,9 +214,9 @@ internal static class ConfigTestModuleKinds
     }
 
     /// <summary>
-    /// Waits for <paramref name="work"/> for at most <paramref name="timeout"/>, and stops waiting then even for work that ignores its
-    /// token or blocks its thread before its first await: it starts on the thread pool, as a tile source does. The limit is a
-    /// <see cref="CaseLimitException"/>. The caller's own token ending the wait is an <see cref="OperationCanceledException"/>.
+    /// Waits for <paramref name="work"/> for at most what is left of <paramref name="budget"/>, and stops waiting then even for work that
+    /// ignores its token or blocks its thread before its first await: it starts on the thread pool, as a tile source does. The limit is a
+    /// <see cref="CaseLimitException"/>, and it uses the budget up. The caller's own token ending the wait is an <see cref="OperationCanceledException"/>.
     /// A thread that never returns stays the module's, and is not waited for.
     /// </summary>
     private static async Task<T> Bounded<T>(Func<CancellationToken, Task<T>> work, CaseBudget budget, CancellationToken ct)
@@ -238,6 +250,7 @@ internal static class ConfigTestModuleKinds
             budget.Strays.GaveUp(budget.Tenant, started!);
             if (!ct.IsCancellationRequested && limit.IsCancellationRequested)
             {
+                budget.UseUp();
                 throw new CaseLimitException();
             }
 

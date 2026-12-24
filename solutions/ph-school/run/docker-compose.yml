@@ -59,7 +59,10 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    # So that a stop reaches what the script is doing, and it can clean up.
+    init: true
     environment: &owner
+      TINI_KILL_PROCESS_GROUP: 1
       PGHOST: postgres
       PGDATABASE: school
       PGUSER: postgres
@@ -69,6 +72,8 @@ services:
     volumes:
       - ./backup.sh:/backup.sh:ro
       - ./counts.sql:/counts.sql:ro
+      - ./version:/version:ro
+      - ../../../barakoCMS/barakoCMS.csproj:/core:ro
       - ./backups:/backups
       - db-passwords:/db:ro
       - app-passwords:/app:ro
@@ -81,15 +86,21 @@ services:
     depends_on:
       database-role:
         condition: service_completed_successfully
+    init: true
     environment: *owner
     entrypoint: ["/bin/sh", "/restore.sh"]
     volumes:
       - ./restore.sh:/restore.sh:ro
+      - ./finish.sh:/finish.sh:ro
       - ./counts.sql:/counts.sql:ro
+      - ./version:/version:ro
+      - ../../../barakoCMS/barakoCMS.csproj:/core:ro
       - ../../../scripts/db-app-role.sql:/db-app-role.sql:ro
       - ./backups:/backups:ro
       - db-passwords:/db:ro
       - app-passwords:/app
+      # Only to see how much room there is.
+      - school-data:/school-data:ro
 
   postgres:
     image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
@@ -131,6 +142,20 @@ services:
       - ../../../scripts/db-app-role.sql:/db-app-role.sql:ro
       - db-passwords:/db:ro
 
+  # A restore that was killed, or cut off with the power, is finished or taken away before the school starts.
+  restore-finished:
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    restart: "no"
+    depends_on:
+      database-role:
+        condition: service_completed_successfully
+    environment: *owner
+    entrypoint: ["/bin/sh", "-euc", ". /finish.sh; finish"]
+    volumes:
+      - ./finish.sh:/finish.sh:ro
+      - db-passwords:/db:ro
+      - app-passwords:/app
+
   school:
     extends:
       file: office/program${SCHOOL_ADDRESS:+-open}.yml
@@ -141,7 +166,7 @@ services:
     image: ph-school:local
     restart: unless-stopped
     depends_on:
-      database-role:
+      restore-finished:
         condition: service_completed_successfully
     ports:
       # This computer only. The other computers of the office go through "office" below, if at all.
