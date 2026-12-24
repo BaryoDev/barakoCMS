@@ -43,13 +43,14 @@ const PARTS = [
 /*
  * One open class. `sheet` holds the grades of every term as the server worked them out, with which terms are
  * locked. Whoever saves something that can change them sets it to null, and it is read again when it is shown.
+ * `records` holds what was entered, by term.
  */
 function pageOf(office, cls, terms) {
   const box = h('div');
   const parts = () => PARTS.filter(p => (!p.shows || p.shows(office.me)) && (!p.when || p.when(page)));
   let drawing = 0;
   const page = {
-    office, cls, terms, box, term: null, part: PARTS[0], learners: [], scores: null, excuses: null, items: new Map(), sheet: null,
+    office, cls, terms, box, term: null, part: PARTS[0], learners: [], records: new Map(), sheet: null,
     mayWrite: office.me.creates('score') && cls.Teacher === office.me.userId,
     isLocked: () => page.sheet?.answer?.terms.find(t => t.termId === page.term.id)?.locked === true,
     // The grade of this term came with the learner, from the section before or from another school.

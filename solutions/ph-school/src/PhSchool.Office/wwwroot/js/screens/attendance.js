@@ -1,7 +1,7 @@
 import { saveCells } from '../cells.js';
 import { askWhy, standing } from '../clearing.js';
 import { button, done, figure, fill, h, mainButton, message, select, top } from '../dom.js';
-import { all, kept, sectionList } from '../records.js';
+import { kept, sectionList, sectionMarks } from '../records.js';
 import { count, dayAfter, longDate, sectionName, statusWords, today, yearName } from '../words.js';
 import { changed, mayLeave, settled } from '../work.js';
 
@@ -30,20 +30,21 @@ async function draw(office) {
   ];
 }
 
-const valueOf = row => row.Cleared ? '' : `${row.Mark}|${row.Remarks ?? ''}`;
+const valueOf = row => row.cleared ? '' : `${row.mark}|${row.remarks ?? ''}`;
+const nameOf = row => row.enrolmentId;
 
 async function drawDay(page) {
   const { office, section, day, box } = page;
-  const load = () => all('attendance-day', { Section: section.id, Day: day });
+  const load = () => sectionMarks(section.id, day);
   const [members, found] = await Promise.all([sectionList(section.id), load()]);
   const marks = standing(found);
   if (page.section !== section || page.day !== day) return;
-  const were = new Map(marks.map(m => [m.Enrolment, m]));
+  const were = new Map(marks.map(m => [nameOf(m), m]));
   const there = l => l.enrolledOn && l.enrolledOn <= day && (l.status === 'Moved' ? day < l.leftOn : !(l.leftOn && l.leftOn < day));
   // A mark can stand here for somebody the list of the section does not name any more.
-  const gone = marks.filter(m => !members.some(l => l.enrolmentId === m.Enrolment)).map(m => ({ enrolmentId: m.Enrolment, displayName: 'A learner who is no longer on the list of this section', status: 'Enrolled', gone: true }));
+  const gone = marks.filter(m => !members.some(l => l.enrolmentId === nameOf(m))).map(m => ({ enrolmentId: nameOf(m), displayName: 'A learner who is no longer on the list of this section', status: 'Enrolled', gone: true }));
   const rows = [...members.filter(l => there(l) || were.has(l.enrolmentId)), ...gone]
-    .map(l => ({ id: l.enrolmentId, name: l.displayName, state: l.status, gone: l.gone, mark: were.get(l.enrolmentId)?.Mark ?? '', remarks: were.get(l.enrolmentId)?.Remarks ?? '' }));
+    .map(l => ({ id: l.enrolmentId, name: l.displayName, state: l.status, gone: l.gone, mark: were.get(l.enrolmentId)?.mark ?? '', remarks: were.get(l.enrolmentId)?.remarks ?? '' }));
   const mayMark = office.me.creates('attendance-day') && section.Adviser === office.me.userId;
   const saved = new Map(rows.map(r => [r.id, r.mark && `${r.mark}|${r.remarks}`]));
   const now = r => r.mark && `${r.mark}|${r.remarks.trim()}`;
@@ -83,7 +84,7 @@ async function drawDay(page) {
     go.disabled = true;
     let news;
     try {
-      const answer = await saveCells({ type: 'attendance-day', load, nameOf: m => m.Enrolment, valueOf, changes });
+      const answer = await saveCells({ type: 'attendance-day', load, nameOf, valueOf, changes });
       for (const [id, value] of answer.saved) saved.set(id, value);
       for (const [id, { was }] of answer.problems) if (was !== undefined) saved.set(id, was);
       const wrong = [...answer.problems].map(([id, p]) => `${rows.find(r => r.id === id).name}: ${p.text}`);
@@ -101,8 +102,8 @@ async function drawDay(page) {
   function askAbout(emptied, news) {
     const partsOf = id => { const [mark, ...remarks] = saved.get(id).split('|'); return { mark, remarks: remarks.join('|') }; };
     const why = askWhy({
-      type: 'attendance-day', path: 'attendance', one: 'mark',
-      cells: emptied.map(r => ({ name: r.id, text: `${r.name}: ${MARKS.find(m => m[0] === partsOf(r.id).mark)[1]}`, was: saved.get(r.id), where: { Enrolment: r.id, Day: day }, valueOf })),
+      path: 'attendance', one: 'mark', load, nameOf, valueOf,
+      cells: emptied.map(r => ({ name: r.id, text: `${r.name}: ${MARKS.find(m => m[0] === partsOf(r.id).mark)[1]}`, was: saved.get(r.id) })),
       cancel: () => { for (const r of emptied) { Object.assign(r, partsOf(r.id)); r.note.value = r.remarks; paint(r); } fill(outcome); showCounts(); },
       after(taken, problems) {
         for (const id of taken) { const r = rows.find(x => x.id === id); saved.set(id, ''); r.remarks = r.note.value = ''; }

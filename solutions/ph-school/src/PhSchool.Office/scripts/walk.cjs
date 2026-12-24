@@ -99,6 +99,8 @@ async function office(browser, state, role, school = 'sample-one', who = { name:
       is(`${role} ${width} keeps on the computer`, stored, JSON.stringify([{ 'school-office-school': school }, ['school-office']]));
       const told = log.urls.concat(page.url()).map(decodeURIComponent).filter(u => /Halimbawa|Subok|Kunwari|onerror|9999\d{8}|eyJ/.test(u));
       is(`${role} ${width} puts private things in an address`, told, []);
+      // A school year of these is thousands of entries. The module answers one class and term, or one section and day, at once.
+      is(`${role} ${width} reads scores, ratings or marks entry by entry`, log.urls.filter(u => /contentType=(class-record-item|score|score-excuse|learning-rating|year-end-rating|attendance-day)&/.test(u)), []);
       await page.click('#sign-out');
       await page.waitForSelector('[data-field=password]');
       is(`${role} ${width} tells the server of the sign-out`, log.signedOut, 1);

@@ -3,8 +3,8 @@ import { askWhy, standing } from '../clearing.js';
 import { button, done, fill, h, linkButton, mainButton, message } from '../dom.js';
 import { editor, panel } from '../editor.js';
 import { once } from '../once.js';
-import { all } from '../records.js';
-import { excusedCells, excusesOf, readExcuses } from './excuses.js';
+import { classRecords } from '../records.js';
+import { excusedCells, excusesOf } from './excuses.js';
 import { byName, capital, count, readNumber, shortDate, statusWords, theTerm, today } from '../words.js';
 import { changed, mayLeave, settled } from '../work.js';
 
@@ -14,26 +14,23 @@ const MOST_AT_ONCE = 500;
 const COUNTS_FOR = [['written-work', 'Written work'], ['performance-task', 'Performance task'], ['summative-test-1', 'First summative test'], ['summative-test-2', 'Second summative test'], ['term-examination', 'Term examination']];
 const countsFor = code => COUNTS_FOR.find(c => c[0] === code)?.[1] ?? code;
 const cellName = (item, enrolment) => `${item}/${enrolment}`;
+const nameOf = score => cellName(score.itemId, score.enrolmentId);
+const valueOf = score => String(score.points);
 
-// The scores of a class are read once while its page is open. What is saved here is put in, and a save says
-// what was there, so the server tells when somebody else changed a score meanwhile.
-async function read(page) {
-  const { cls, term } = page;
-  const [items, scores, excuses] = await Promise.all([
-    page.items.get(term.id) ?? all('class-record-item', { Class: cls.id, Term: term.id }),
-    page.scores ? null : all('score', { Class: cls.id }),
-    page.excuses ?? readExcuses(page),
-  ]);
-  page.excuses = excuses;
-  if (scores) page.scores = new Map(standing(scores).map(s => [cellName(s.Item, s.Enrolment), String(s.Points)]));
-  items.sort((a, b) => a.GivenOn < b.GivenOn ? -1 : a.GivenOn > b.GivenOn ? 1 : byName(a.Title, b.Title));
-  page.items.set(term.id, items);
-  return items;
+// The scores of a term are read once while the page of the class is open. What is saved here is put in, and a
+// save says what was there, so the server tells when somebody else changed a score meanwhile.
+async function read(page, term) {
+  if (!page.records.has(term.id)) {
+    const { items, scores, excuses } = await classRecords(page.cls.id, term.id);
+    items.sort((a, b) => a.givenOn < b.givenOn ? -1 : a.givenOn > b.givenOn ? 1 : byName(a.title, b.title));
+    page.records.set(term.id, { items, excuses, scores: new Map(standing(scores).map(s => [nameOf(s), valueOf(s)])) });
+  }
+  return page.records.get(term.id);
 }
 
 export async function scoresPart(page) {
   const { cls, term, office } = page;
-  const items = await read(page);
+  const { items, scores, excuses } = await read(page, term);
   const mayWrite = page.mayWrite && !page.isLocked();
   const working = h('div');
   const edit = item => async () => {
@@ -46,7 +43,7 @@ export async function scoresPart(page) {
       labels: { Component: 'Counts for', HighestPossibleScore: 'Highest possible score', GivenOn: 'Given on' },
       after: async (id, typed) => {
         page.sheet = null;
-        page.items.clear();
+        page.records.clear();
         page.term = page.terms.find(t => t.id === typed.Term) ?? term;
         await page.draw(item ? 'The item is changed.' : 'The item is added. Type the scores below.');
       },
@@ -60,20 +57,20 @@ export async function scoresPart(page) {
     page.isLocked() && page.mayWrite && h('p.note.space-below', { id: 'locked' }, `${capital(when)} is locked for this class, so its scores cannot change. The principal can open it again.`),
     mayWrite && h('p.actions.space-below', null, button('Add an item', edit(null), { id: 'add-item' })),
     working,
-    items.length ? grid(page, items, mayWrite && edit)
+    items.length ? grid(page, term, { items, scores, excuses }, mayWrite && edit)
       : h('p.hint', { id: 'no-items' }, mayWrite ? `No quiz, exam or other item in ${when} yet. Add one, then type the scores.` : `No scores in ${when} yet.`),
-    await excusesOf(page, items, mayBeExcused, working),
+    await excusesOf(page, { items, excuses }, mayBeExcused, working),
   ];
 }
 
 const asNumber = text => text.trim() === '' ? '' : String(readNumber(text) ?? text.trim());
 const wrongWith = (item, text) => text === '' ? null
   : readNumber(text) === null ? 'Type a number such as 15 or 15.5.'
-    : readNumber(text) > item.HighestPossibleScore ? `The highest possible score is ${item.HighestPossibleScore}.` : null;
+    : readNumber(text) > item.highestPossibleScore ? `The highest possible score is ${item.highestPossibleScore}.` : null;
 const note = (box, text) => { box.title = text ?? ''; if (text) box.setAttribute('aria-invalid', 'true'); else box.removeAttribute('aria-invalid'); };
 
-function grid(page, items, edit) {
-  let were = page.scores;
+function grid(page, term, { items, scores, excuses }, edit) {
+  let were = scores;
   const outcome = h('div', { id: 'outcome' });
   const boxes = new Map();
   const differs = ([name, { box }]) => asNumber(box.value) !== (were.get(name) ?? '');
@@ -82,8 +79,8 @@ function grid(page, items, edit) {
 
   const cameWithGrade = page.cameWithGrade();
   // The section a learner left can still correct what was given before that day.
-  const wasHere = (learner, item) => learner.status !== 'Moved' || item.GivenOn < learner.leftOn;
-  const excused = excusedCells(page.excuses, cellName);
+  const wasHere = (learner, item) => learner.status !== 'Moved' || item.givenOn < learner.leftOn;
+  const excused = excusedCells(excuses, cellName);
 
   const showCount = () => {
     for (const one of boxes) one[1].box.toggleAttribute('data-changed', differs(one));
@@ -98,7 +95,7 @@ function grid(page, items, edit) {
     if (excused.has(name)) return h('td.excused', null, 'Excused');
     if (!edit || !wasHere(learner, item) || cameWithGrade.has(learner.enrolmentId)) return h('td', null, were.get(name) ?? '');
     const box = h('input', {
-      inputmode: 'decimal', autocomplete: 'off', value: were.get(name) ?? '', 'aria-label': `${learner.displayName}, ${item.Title}, out of ${item.HighestPossibleScore}`, 'data-c': c,
+      inputmode: 'decimal', autocomplete: 'off', value: were.get(name) ?? '', 'aria-label': `${learner.displayName}, ${item.title}, out of ${item.highestPossibleScore}`, 'data-c': c,
       oninput: () => { note(box, null); showCount(); },
     });
     boxes.set(name, { name, box, item, learner });
@@ -158,9 +155,9 @@ function grid(page, items, edit) {
 
   // An answer was lost, and the scores of that press are the ones that were saved. The boxes keep what is typed now.
   async function readAgain() {
-    page.sheet = page.scores = page.excuses = null;
-    await read(page);
-    were = page.scores;
+    page.sheet = null;
+    page.records.delete(term.id);
+    were = (await read(page, term)).scores;
     throw new Refused(409, [{ text: 'It worked the first time you pressed. What you changed after that is not saved yet. Press Save once more.' }]);
   }
 
@@ -175,10 +172,10 @@ function grid(page, items, edit) {
 
   function askAbout(emptied, told) {
     const cells = emptied.map(({ name, item, learner }) => ({
-      name, text: `${learner.displayName}, ${item.Title}: ${were.get(name)}`, was: were.get(name), where: { Item: item.id, Enrolment: learner.enrolmentId }, valueOf: s => String(s.Points),
+      name, text: `${learner.displayName}, ${item.title}: ${were.get(name)}`, was: were.get(name),
     }));
     const why = askWhy({
-      type: 'score', path: 'scores', one: 'score', cells,
+      path: 'scores', one: 'score', cells, load: async () => (await classRecords(page.cls.id, term.id)).scores, nameOf, valueOf,
       cancel: () => { for (const { name, box } of emptied) box.value = were.get(name) ?? ''; fill(outcome); showCount(); },
       after(taken, problems) {
         for (const name of taken) were.delete(name);
@@ -194,7 +191,7 @@ function grid(page, items, edit) {
 
   function tell(n, problems, did = 'saved') {
     const texts = new Set(problems.map(p => p[1]));
-    const lines = problems.length > 3 && texts.size === 1 ? [[...texts][0]] : problems.map(([{ learner, item }, text]) => `${learner.displayName}, ${item.Title}: ${text}`);
+    const lines = problems.length > 3 && texts.size === 1 ? [[...texts][0]] : problems.map(([{ learner, item }, text]) => `${learner.displayName}, ${item.title}: ${text}`);
     const box = problems.length ? message(`${n ? `${count(n, 'score')} ${did}. ` : ''}${count(problems.length, 'score')} not ${did}`, lines) : done(`${count(n, 'score')} ${did}.`);
     fill(outcome, box);
     if (problems.length) problems[0][0].box.focus(); else box.focus();
@@ -203,9 +200,9 @@ function grid(page, items, edit) {
   showCount();
   return [
     h('div.scroll', { onkeydown: moveInGrid }, h('table.sheet', { id: 'scores' },
-      h('thead', null, h('tr', null, h('th.name', { scope: 'col' }, 'Learner'), items.map(i => h('th.item', { scope: 'col' }, i.Title, h('small', null, countsFor(i.Component)), h('small', null, shortDate(i.GivenOn)),
-        edit && linkButton('Change', edit(i), { 'aria-label': `Change ${i.Title}` }))))),
-      h('tbody', null, h('tr.top-score', null, h('th.name', { scope: 'row' }, 'Highest possible score'), items.map(i => h('td', null, String(i.HighestPossibleScore)))),
+      h('thead', null, h('tr', null, h('th.name', { scope: 'col' }, 'Learner'), items.map(i => h('th.item', { scope: 'col' }, i.title, h('small', null, countsFor(i.component)), h('small', null, shortDate(i.givenOn)),
+        edit && linkButton('Change', edit(i), { 'aria-label': `Change ${i.title}` }))))),
+      h('tbody', null, h('tr.top-score', null, h('th.name', { scope: 'row' }, 'Highest possible score'), items.map(i => h('td', null, String(i.highestPossibleScore)))),
         page.learners.map(l => h('tr', null, h('th.name', { scope: 'row' }, l.displayName, l.status !== 'Enrolled' && h('small', null, statusWords(l.status)), cameWithGrade.has(l.enrolmentId) && h('small', null, 'Came with a grade')), items.map((i, c) => cell(i, l, c))))))),
     edit && [h('p.hint.space-above.on-screen', null, 'Enter and the arrow keys go up and down. Leave a box empty when there is no score yet. Empty a saved score to take it back.'), outcome, h('div.actions.bar-below', null, go)],
   ];
