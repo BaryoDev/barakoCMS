@@ -34,7 +34,7 @@ internal sealed class GrantFinder
         if (_index.People.TryGetValue(learner.LearnerId, out PersonKey? person))
         {
             candidates = candidates
-                .Concat(_byPerson[person.Key].Where(g => _index.People[g.LearnerId].LooksLike(person)))
+                .Concat(_byPerson[person.Key].Where(g => _index.LooksLikeOneChild(g.LearnerId, learner.LearnerId)))
                 .Concat(_index.WellFormedLrn(learner.LearnerId) is { } lrn ? _byLrn[lrn] : []);
         }
 

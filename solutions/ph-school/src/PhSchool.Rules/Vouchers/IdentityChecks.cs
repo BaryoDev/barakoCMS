@@ -62,7 +62,7 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
         foreach (LearnerCase learner in group)
         {
             learner.SharesANumber = true;
-            bool looksSame = learner != kept && index.People[learner.LearnerId].LooksLike(index.People[kept.LearnerId]);
+            bool looksSame = learner != kept && index.LooksLikeOneChild(learner.LearnerId, kept.LearnerId);
             samePerson |= looksSame;
             learner.Blocked = learner.Enrolments.Count == 0 || looksSame;
             if (learner.Blocked)
@@ -78,7 +78,9 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
             Ref.Cases(group),
             $"The same {number} is billed for {group.Count} different learner records.",
             $"Learners {Text.Ids(group.Select(c => c.LearnerId))}, on {Text.Lines(group.SelectMany(c => c.Lines))}. "
-            + (samePerson ? "Name and birth date also match, so this looks like one child entered twice." : whose ?? "Names or birth dates differ, so one number was probably typed wrong."),
+            + (samePerson ? "Name and birth date also match, so this looks like one child entered twice." : whose ?? (group.Any(c => c != kept && index.AreTwoChildren(c.LearnerId, kept.LearnerId))
+                ? "Somebody compared them and wrote down that they are two children, so one number was probably typed wrong."
+                : "Names or birth dates differ, so one number was probably typed wrong.")),
             samePerson ? $"Compare the birth certificates first. If it is one child, keep one record, cancel the other line, and check again. Learner {kept.LearnerId} is the more complete one. If they are two children, correct the number that is wrong."
             : whose is null ? "Compare each number with the original paper and correct the wrong one, then check again."
             : "Check it with each learner's official record. Then put the learner's own LRN on the line, and check again.");
@@ -224,7 +226,7 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
             .Where(c => !c.NeverAttended)
             .GroupBy(c => index.People[c.LearnerId].Key)
             .Where(g => g.Count() > 1)
-            .SelectMany(g => Grouping.Pairwise([.. g], (a, b) => index.People[a.LearnerId].LooksLike(index.People[b.LearnerId])))
+            .SelectMany(g => Grouping.Pairwise([.. g], (a, b) => index.LooksLikeOneChild(a.LearnerId, b.LearnerId)))
             .Where(g => !g.All(c => c.SharesANumber));
         foreach (List<LearnerCase> group in alike)
         {
@@ -240,24 +242,28 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
                 Ref.Cases(group),
                 $"{group.Count} billed learner records may be the same child.",
                 $"Learners {Text.Ids(group.Select(c => c.LearnerId))} have the same name and birth date, or day and month swapped, but different numbers.",
-                "Compare the birth certificates. If it is one child, keep one record and cancel the other line.");
+                "Compare the birth certificates. If it is one child, keep one record and cancel the other line. If they are two children, write on the learner record who checked it and when, and this is not asked again.");
         }
     }
 
     /// <summary>
-    /// Records that are almost one child: a letter, a second first name or the surname is different. Twins and
-    /// children who only share a birthday are not asked about.
+    /// Records that are almost one child: a letter, a second first name, the surname or one part of the birth date is
+    /// different. Twins, children who only share a birthday and pairs that somebody compared are not asked about.
     /// </summary>
     public void LookAlikes()
     {
-        var sameDay = index.OpenCases
+        // Records with one name are already one finding, so one of them is enough here.
+        Dictionary<(DateOnly Born, Sex Sex), List<LearnerCase>> byDay = index.OpenCases
             .Where(c => !c.NeverAttended && !c.CountedElsewhere)
             .GroupBy(c => (c.Learner!.BirthDate, c.Learner.Sex))
-            .Where(g => g.Count() > 1);
-        foreach (var day in sameDay)
+            .ToDictionary(g => g.Key, g => g.DistinctBy(c => (index.People[c.LearnerId].Key, index.People[c.LearnerId].MiddleName)).ToList());
+        foreach (((DateOnly born, Sex sex), List<LearnerCase> learners) in byDay)
         {
-            // Records with one name are already one finding, so one of them is enough here.
-            List<LearnerCase> learners = [.. day.DistinctBy(c => (index.People[c.LearnerId].Key, index.People[c.LearnerId].MiddleName))];
+            foreach (LearnerCase other in PersonKey.OneStepLater(born).SelectMany(d => byDay.GetValueOrDefault((d, sex)) ?? []))
+            {
+                learners.ForEach(l => AskAbout(l, other));
+            }
+
             for (int i = 0; i < learners.Count; i++)
             {
                 for (int j = i + 1; j < learners.Count; j++)
@@ -270,7 +276,7 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
 
     private void AskAbout(LearnerCase a, LearnerCase b)
     {
-        if ((a.SharesANumber && b.SharesANumber) || index.People[a.LearnerId].AlmostLike(index.People[b.LearnerId]) is not { } likeness)
+        if ((a.SharesANumber && b.SharesANumber) || index.AreTwoChildren(a.LearnerId, b.LearnerId) || index.People[a.LearnerId].AlmostLike(index.People[b.LearnerId]) is not { } likeness)
         {
             return;
         }
@@ -280,8 +286,8 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
             likeness.IsStrong ? FindingSeverity.Warning : FindingSeverity.Info,
             Ref.Cases([a, b]),
             $"Are learners {Text.Ids([a.LearnerId, b.LearnerId])} the same child?",
-            $"Both are billed, with the same birth date and sex. {likeness.Words}",
-            "Compare the birth certificates. If it is one child, keep one record and cancel the other line. If they are two children, nothing has to change.");
+            $"Both are billed, with the same sex{(a.Learner!.BirthDate == b.Learner!.BirthDate ? " and birth date" : string.Empty)}. {likeness.Words}",
+            "Compare the birth certificates. If it is one child, keep one record and cancel the other line. If they are two children, write on the learner record who checked it and when, and this is not asked again.");
     }
 
     public void LearnerReferenceNumbers()
@@ -348,7 +354,7 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
             return;
         }
 
-        bool looksSame = others.Any(id => index.People[id].LooksLike(index.People[learner.LearnerId]));
+        bool looksSame = others.Any(id => index.LooksLikeOneChild(id, learner.LearnerId));
         index.ExplainedGrants.UnionWith(others.SelectMany(id => learner.ProgrammeIds.SelectMany(p => index.GrantsOf(id, p))).Select(g => g.Id));
         log.Add(
             VoucherCodes.LrnOnAnotherRecord,

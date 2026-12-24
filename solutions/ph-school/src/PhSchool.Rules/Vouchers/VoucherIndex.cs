@@ -12,6 +12,7 @@ internal sealed class VoucherIndex
     private readonly Dictionary<string, LearnerCase> _caseOf;
     private readonly HashSet<DateOnly> _cutOffs;
     private readonly ILookup<string, LearnerCase> _casesByPerson;
+    private readonly HashSet<(string, string)> _twoChildren;
 
     public VoucherIndex(VoucherRecords records)
     {
@@ -28,6 +29,7 @@ internal sealed class VoucherIndex
         _cutOffs = [.. Programmes.Values.Where(p => p.CutOffs.IsKnown).SelectMany(p => p.CutOffs.Value).Select(c => c.On).Distinct()];
         Learners = records.Learners.ToDictionary(l => l.Id, StringComparer.Ordinal);
         People = records.Learners.ToDictionary(l => l.Id, PersonKey.Of, StringComparer.Ordinal);
+        _twoChildren = [.. records.CheckedPairs.SelectMany(p => new[] { (p.LearnerId, p.OtherLearnerId), (p.OtherLearnerId, p.LearnerId) })];
         _enrolments = records.Enrolments
             .OrderBy(e => e.EnrolledOn)
             .ThenBy(e => e.Id, StringComparer.Ordinal)
@@ -100,7 +102,12 @@ internal sealed class VoucherIndex
 
     /// <summary>Other billed learners who may be the same child.</summary>
     public IEnumerable<LearnerCase> BilledLookAlikes(LearnerCase learner) =>
-        _casesByPerson[People[learner.LearnerId].Key].Where(c => c != learner && People[c.LearnerId].LooksLike(People[learner.LearnerId]));
+        _casesByPerson[People[learner.LearnerId].Key].Where(c => c != learner && LooksLikeOneChild(c.LearnerId, learner.LearnerId));
+
+    /// <summary>Somebody compared the two and wrote down that they are two children.</summary>
+    public bool AreTwoChildren(string learner, string other) => _twoChildren.Contains((learner, other));
+
+    public bool LooksLikeOneChild(string learner, string other) => People[learner].LooksLike(People[other]) && !AreTwoChildren(learner, other);
 
     public string? WellFormedLrn(string learnerId) =>
         Learners.TryGetValue(learnerId, out Learner? learner)

@@ -3,6 +3,20 @@ namespace PhSchool.Rules.Vouchers;
 /// <summary>Says out loud what was not checked, so a short list of findings is not mistaken for a clean school.</summary>
 internal sealed class ReadinessChecks(VoucherIndex index, FindingLog log)
 {
+    public void OtherSchools()
+    {
+        if (index.LiveLines.Count > 0)
+        {
+            log.Add(
+                VoucherCodes.OtherSchoolsNotCompared,
+                FindingSeverity.Info,
+                [],
+                "The records of other schools were not compared with these.",
+                "A child whom another school also billed shows here only when a transfer record says so.",
+                "Ask the school a learner came from, and write the answer on the transfer record.");
+        }
+    }
+
     public void InputsNotSupplied()
     {
         VoucherRecords records = index.Records;
