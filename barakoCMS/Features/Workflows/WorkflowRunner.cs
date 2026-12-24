@@ -537,15 +537,46 @@ internal sealed partial class WorkflowRunner(
 
     /// <summary>The partitions holding a run that <see cref="DueAt"/> matches at <c>@now</c>, whoever its executor is.</summary>
     /// <remarks>
-    /// The Status test is the expression the Status indexes are declared on, so finished runs are not read.
+    /// Asked on every pass, so it steps through the (Status, tenant) index from one tenant with unfinished
+    /// runs to the next and stops at the first due run of each. A long queue in one tenant costs one step.
+    /// Finished runs are never read.
+    ///
+    /// Status and tenant are compared as a pair, and each step is ordered with a limit, on purpose. With
+    /// plain equality the planner can pick the primary key instead and read finished runs to find the next
+    /// tenant, and without the limit it overestimates the query enough to compile it on every pass.
+    ///
     /// The due test is the one of <see cref="DueAt"/>: a run with no NextDueAt is due when Pending or
     /// Running, and a parked one only when its time has passed.
     /// </remarks>
     internal const string PartitionsWithDueWorkSql =
-        "select distinct tenant_id from public.mt_doc_workflow_runs "
-        + "where (data ->> 'Status')::integer in (0, 1, 6) "
-        + "and ((data ->> 'NextDueAt')::timestamptz <= @now "
-        + "or ((data ->> 'Status')::integer in (0, 1) and (data ->> 'NextDueAt') is null))";
+        """
+        with recursive held(status, tenant_id, top) as (
+            select f.status, f.tenant_id, v.top
+            from (values (0, 1), (6, 6)) v(low, top)
+            cross join lateral (
+                select (r.data ->> 'Status')::integer as status, r.tenant_id
+                from public.mt_doc_workflow_runs r
+                where (r.data ->> 'Status')::integer between v.low and v.top
+                order by 1, 2 limit 1) f
+            union all
+            select n.status, n.tenant_id, h.top
+            from held h
+            cross join lateral (
+                select (r.data ->> 'Status')::integer as status, r.tenant_id
+                from public.mt_doc_workflow_runs r
+                where ((r.data ->> 'Status')::integer, r.tenant_id) > (h.status, h.tenant_id)
+                    and (r.data ->> 'Status')::integer <= h.top
+                order by 1, 2 limit 1) n
+        )
+        select distinct h.tenant_id from held h
+        where (
+            select true from public.mt_doc_workflow_runs r
+            where ((r.data ->> 'Status')::integer, r.tenant_id) >= (h.status, h.tenant_id)
+                and ((r.data ->> 'Status')::integer, r.tenant_id) <= (h.status, h.tenant_id)
+                and ((r.data ->> 'NextDueAt')::timestamptz <= @now
+                    or (h.status in (0, 1) and (r.data ->> 'NextDueAt') is null))
+            order by (r.data ->> 'Status')::integer, r.tenant_id limit 1)
+        """;
 
     /// <summary>
     /// The partitions that actually hold unfinished work, when the rows can be asked directly.
