@@ -13,6 +13,9 @@ public class ReceiptNumberTests(SchoolHost host)
 {
     private const string Duplicate = "ledger.reference.duplicate";
 
+    /// <summary>These tests post in a school year that has not begun.</summary>
+    private const string ToCome = "ledger.date.future";
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -21,7 +24,7 @@ public class ReceiptNumberTests(SchoolHost host)
         var (school, first, second) = await StartedAsync();
         (await PayAsync(school, first, "OR-100")).Flags.Should().BeEmpty();
 
-        var again = await PayAsync(school, second, " or-100 ");
+        var again = await PayAsync(school, second, " or-100 ", accept: true);
 
         again.Flags.Should().Equal(Duplicate);
         again.Body.Should().NotContain("Unahan").And.NotContain(first.ToString());
@@ -51,7 +54,7 @@ public class ReceiptNumberTests(SchoolHost host)
         var holder = host.OpenSession(school.Slug);
         await SchoolLock.HoldAsync(holder, "receipt:OR-300", Ct);
 
-        var sent = new[] { PayAsync(school, first, "OR-300"), PayAsync(school, second, "OR-300") };
+        var sent = new[] { PayAsync(school, first, "OR-300", true), PayAsync(school, second, "OR-300", true) };
         await TermLockTests.WaitForAsync(holder, 2, Ct);
         // It has nothing to save, and Marten then leaves the transaction and its lock open.
         await holder.DisposeAsync();
@@ -61,12 +64,12 @@ public class ReceiptNumberTests(SchoolHost host)
         paid.SelectMany(p => p.Flags).Should().Equal(Duplicate);
     }
 
-    private static async Task<(Guid Id, IReadOnlyList<string> Flags, string Body)> PayAsync(TestSchool school, Guid enrolment, string? receipt)
+    private static async Task<(Guid Id, IReadOnlyList<string> Flags, string Body)> PayAsync(TestSchool school, Guid enrolment, string? receipt, bool accept = false)
     {
         var body = await ShouldBeAsync(
-            await school.Cashier.PostAsJsonAsync($"/api/schools/enrolments/{enrolment}/payments", new { amount = 10.25m, paidOn = "2027-06-20", receiptNumber = receipt }, Ct), HttpStatusCode.OK);
+            await school.Cashier.PostAsJsonAsync($"/api/schools/enrolments/{enrolment}/payments", new { amount = 10.25m, paidOn = "2027-06-20", receiptNumber = receipt, acceptUsedReceipt = accept }, Ct), HttpStatusCode.OK);
         var answer = JsonDocument.Parse(body).RootElement;
-        return (answer.GetProperty("id").GetGuid(), [.. answer.GetProperty("flags").EnumerateArray().Select(f => f.GetProperty("code").GetString()!)], body);
+        return (answer.GetProperty("id").GetGuid(), [.. answer.GetProperty("flags").EnumerateArray().Select(f => f.GetProperty("code").GetString()!).Where(c => c != ToCome)], body);
     }
 
     private async Task<(TestSchool School, Guid First, Guid Second)> StartedAsync()

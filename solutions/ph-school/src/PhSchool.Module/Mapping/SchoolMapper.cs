@@ -1,5 +1,7 @@
 using barakoCMS.Models;
 using PhSchool.Module.ContentTypes;
+using PhSchool.Module.Hooks;
+using PhSchool.Module.Loading;
 using PhSchool.Rules;
 using PhSchool.Rules.Enrolments;
 using PhSchool.Rules.Ledger;
@@ -100,6 +102,18 @@ public static class SchoolMapper
             (_, null) => throw schoolYear.Unreadable("WithdrawnSubsidyDueDays", "is not from 0 to 366 days"),
             _ => throw schoolYear.Unreadable("WithdrawnSubsidyDueOn", "is set together with 'WithdrawnSubsidyDueDays', and only one of them can be"),
         };
+
+    internal static HealthRecord ToHealthRecord(Content entry)
+    {
+        var read = new EntryReader(entry, SchoolTypes.HealthRecord);
+        return new HealthRecord(
+            entry.Id, read.RequiredReference("Enrolment"), read.RequiredDate("MeasuredOn"), read.RequiredDecimal("WeightKg"),
+            read.RequiredDecimal("HeightCm"), read.Text("Remarks"));
+    }
+
+    /// <summary>The dates an entry of the year may carry. What the school did not set is our assumption.</summary>
+    internal static PostingWindow ToPostingWindow(EntryReader schoolYear) =>
+        PostingWindow.For(new SchoolYear(schoolYear.RequiredInt("StartYear")), schoolYear.Date("PostFrom"), schoolYear.Date("PostUntil"));
 
     /// <summary>One date without the other says nothing about the year, so both or none count.</summary>
     internal static SchoolYearDates? ToDates(EntryReader schoolYear) =>

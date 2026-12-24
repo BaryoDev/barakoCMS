@@ -28,7 +28,7 @@ internal sealed class AttendanceHook(IDocumentSession session, TimeProvider cloc
         var day = entry.RequiredDate("Day");
         var errors = Moved(context, entry, "Enrolment", "Day").Concat(Clearing.Apply(context, entry, "Mark", clock.Now())).ToList();
         var enrolment = await FollowAsync(context, entry, "Enrolment", SchoolTypes.Enrolment, ct);
-        if (enrolment.Reference("Section") != section.EntryId)
+        if (enrolment.Reference("Section") != section.EntryId && !(day < SectionMoves.LeftOn(enrolment, section.EntryId)))
         {
             errors.Add("The learner is not in this section.");
         }

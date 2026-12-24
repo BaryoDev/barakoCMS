@@ -4,6 +4,7 @@ using barakoCMS.Models;
 using Marten;
 using Marten.Linq.MatchesSql;
 using PhSchool.Module.ContentTypes;
+using PhSchool.Module.Hooks;
 using PhSchool.Module.Mapping;
 using PhSchool.Rules.Ledger;
 using PhSchool.Rules.Model;
@@ -12,7 +13,7 @@ using PhSchool.Rules.Vouchers;
 namespace PhSchool.Module.Loading;
 
 /// <summary>One posted entry with its place in the learner's ledger.</summary>
-internal sealed record PostedEntry(int Sequence, Guid Enrolment, LedgerEntry Entry, Guid? Fee, Guid? Grant);
+internal sealed record PostedEntry(int Sequence, Guid Enrolment, LedgerEntry Entry, Guid? Fee, Guid? Grant, bool AcceptedUsedReceipt);
 
 /// <summary>One weighing and measuring of a learner.</summary>
 internal sealed record HealthRecord(Guid Id, Guid Enrolment, DateOnly MeasuredOn, decimal WeightKg, decimal HeightCm, string? Remarks);
@@ -61,6 +62,26 @@ internal sealed class SchoolEntries(IQuerySession session)
     public async Task<IReadOnlyList<Enrolment>> EnrolmentsOfAsync(Guid learner, CancellationToken ct) =>
         await EnrolmentsAsync(await PointingAtAsync(SchoolTypes.Enrolment, "Learner", learner, MostPerLearner, ct), ct);
 
+    /// <summary>A learner's enrolments with their sections, with what cannot be read told in <paramref name="left"/>.</summary>
+    public async Task<IReadOnlyList<(Enrolment Enrolment, Section? Section)>> ReadableEnrolmentsOfAsync(Guid learner, ICollection<NotReadable> left, CancellationToken ct)
+    {
+        var read = new List<(Enrolment, Section?)>();
+        foreach (var entry in await PointingAtAsync(SchoolTypes.Enrolment, "Learner", learner, MostPerLearner, ct))
+        {
+            try
+            {
+                var enrolment = (await EnrolmentsAsync([entry], ct))[0];
+                read.Add((enrolment, enrolment.SectionId is { } id ? (await SectionsAsync([entry], ct))[Guid.Parse(id)] : null));
+            }
+            catch (UnreadableRecordException e)
+            {
+                left.Add(new NotReadable(entry.Id, entry.ContentType, e.Message));
+            }
+        }
+
+        return read;
+    }
+
     public async Task<IReadOnlyDictionary<Guid, Section>> SectionsAsync(IEnumerable<Content> enrolments, CancellationToken ct)
     {
         var sections = await TargetsAsync(enrolments, "Section", ct);
@@ -88,7 +109,8 @@ internal sealed class SchoolEntries(IQuerySession session)
                 .Select(e => (Entry: e, Read: new EntryReader(e, SchoolTypes.LedgerEntry)))
                 .Select(e => (e.Entry, e.Read, Sequence: e.Read.RequiredInt("Sequence"), Enrolment: e.Read.RequiredReference("Enrolment")))
                 .Select(e => new PostedEntry(
-                    e.Sequence, e.Enrolment, SchoolMapper.ToLedgerEntry(e.Entry, byId[e.Enrolment]), e.Read.Reference("Fee"), e.Read.Reference("Grant")))
+                    e.Sequence, e.Enrolment, SchoolMapper.ToLedgerEntry(e.Entry, byId[e.Enrolment]), e.Read.Reference("Fee"), e.Read.Reference("Grant"),
+                    e.Read.YesNo(ReceiptNumbers.Accept) ?? false))
                 .OrderBy(e => e.Sequence),
         ];
     }
@@ -114,6 +136,19 @@ internal sealed class SchoolEntries(IQuerySession session)
     public async Task<IReadOnlyDictionary<Guid, Content>> FeesAsync(IEnumerable<PostedEntry> ledger, CancellationToken ct) =>
         (await session.LoadManyAsync<Content>(ct, ledger.Select(p => p.Fee).OfType<Guid>().Distinct().ToArray())).ToDictionary(f => f.Id);
 
+    /// <summary>The entries of a type whose text field holds a value, in the order they were made.</summary>
+    public async Task<IReadOnlyList<Content>> HoldingAsync(string type, string field, string value, int atMost, CancellationToken ct)
+    {
+        var found = await session.Query<Content>()
+            .Where(c => c.ContentType == type && c.MatchesSql("d.data -> 'Data' ->> ? = ?", field, value))
+            .OrderBy(c => c.CreatedAt)
+            .Take(atMost + 1)
+            .ToListAsync(ct);
+        return found.Count <= atMost
+            ? found
+            : throw new UnreadableRecordException($"More than {atMost} {type} entries were found, so the answer would be incomplete.");
+    }
+
     /// <summary>The school year that starts in a calendar year, or null.</summary>
     public async Task<Content?> YearAsync(int startYear, CancellationToken ct) =>
         await session.Query<Content>()
@@ -129,15 +164,16 @@ internal sealed class SchoolEntries(IQuerySession session)
 
     /// <summary>The measurings of some enrolments, oldest first. The caller has to be one who may read them.</summary>
     public async Task<IReadOnlyList<HealthRecord>> HealthRecordsAsync(IEnumerable<Guid> enrolments, CancellationToken ct) =>
-    [
-        .. (await PointingAtAnyAsync(SchoolTypes.HealthRecord, "Enrolment", [.. enrolments], MostInASchool, ct))
-            .Select(e => (e.Id, Read: new EntryReader(e, SchoolTypes.HealthRecord)))
-            .Select(e => new HealthRecord(
-                e.Id, e.Read.RequiredReference("Enrolment"), e.Read.RequiredDate("MeasuredOn"), e.Read.RequiredDecimal("WeightKg"),
-                e.Read.RequiredDecimal("HeightCm"), e.Read.Text("Remarks")))
-            .OrderBy(r => r.MeasuredOn)
-            .ThenBy(r => r.Id),
-    ];
+        InOrder((await HealthEntriesAsync(enrolments, ct)).Select(SchoolMapper.ToHealthRecord));
+
+    /// <summary>The same for one learner's page, with what cannot be read told in <paramref name="left"/>.</summary>
+    public async Task<IReadOnlyList<HealthRecord>> ReadableHealthRecordsAsync(IEnumerable<Guid> enrolments, ICollection<NotReadable> left, CancellationToken ct) =>
+        InOrder(ReadableEntries.Read(await HealthEntriesAsync(enrolments, ct), SchoolMapper.ToHealthRecord, left));
+
+    private Task<IReadOnlyList<Content>> HealthEntriesAsync(IEnumerable<Guid> enrolments, CancellationToken ct) =>
+        PointingAtAnyAsync(SchoolTypes.HealthRecord, "Enrolment", [.. enrolments], MostInASchool, ct);
+
+    private static IReadOnlyList<HealthRecord> InOrder(IEnumerable<HealthRecord> records) => [.. records.OrderBy(r => r.MeasuredOn).ThenBy(r => r.Id)];
 
     /// <summary>The attendance entries of a section in one month.</summary>
     public async Task<IReadOnlyList<Content>> AttendanceOfMonthAsync(Guid section, DateOnly month, CancellationToken ct)
@@ -176,6 +212,39 @@ internal sealed class SchoolEntries(IQuerySession session)
         ];
     }
 
+    /// <summary>Entries by their id. One that is gone is left out.</summary>
+    public async Task<IReadOnlyDictionary<Guid, Content>> LoadAsync(IEnumerable<Guid> ids, CancellationToken ct) =>
+        (await session.LoadManyAsync<Content>(ct, ids.Distinct().ToArray())).ToDictionary(c => c.Id);
+
+    /// <summary>The enrolments that were in a section and are in another one now, as far as the move was recorded.</summary>
+    public async Task<IReadOnlyList<Content>> MovedFromAsync(Guid section, CancellationToken ct)
+    {
+        var found = await session.Query<Content>()
+            .Where(c => c.ContentType == SchoolTypes.Enrolment && c.MatchesSql(
+                "d.data -> 'Data' ->> 'SectionsBefore' LIKE ? AND coalesce(d.data -> 'Data' ->> 'Section', '') <> ?", SectionMoves.Mention(section), section.ToString()))
+            .OrderBy(c => c.Id)
+            .Take(MostInASection + 1)
+            .ToListAsync(ct);
+        return found.Count <= MostInASection ? found : throw new UnreadableRecordException($"More than {MostInASection} learners left one section.");
+    }
+
+    /// <summary>Which class has records behind a grade about which enrolment, without what was cancelled or cleared.</summary>
+    /// <param name="field">Class or Enrolment, whichever the ids are.</param>
+    /// <param name="ids">The classes or enrolments asked about.</param>
+    /// <param name="ct">Stops the read.</param>
+    public async Task<IReadOnlyList<(Guid Class, Guid Enrolment)>> RecordsOfClassesAsync(string field, Guid[] ids, CancellationToken ct)
+    {
+        // Written out, so nothing adds the tenant for us.
+        var sql = $"""
+            select distinct jsonb_build_object('Class', d.data -> 'Data' ->> 'Class', 'Enrolment', d.data -> 'Data' ->> 'Enrolment')
+            from {session.DocumentStore.Options.DatabaseSchemaName}.mt_doc_contents d
+            where d.tenant_id = ? and d.data ->> 'ContentType' = ANY(?) and d.data -> 'Data' ->> ? = ANY(?)
+              and {NotCleared} and coalesce(d.data -> 'Data' ->> 'Cancelled', 'false') <> 'true'
+            """;
+        var rows = await session.QueryAsync<RecordRow>(sql, ct, session.TenantId, SchoolTypes.RecordsOfLearners, field, ids.Select(i => i.ToString()).ToArray());
+        return [.. rows.Select(r => (Guid.Parse(r.Class), Guid.Parse(r.Enrolment))).Order()];
+    }
+
     /// <summary>What a class has of a type about one learner.</summary>
     public async Task<IReadOnlyList<Content>> OfClassAndLearnerAsync(string type, Guid taught, Guid enrolment, CancellationToken ct)
     {
@@ -206,6 +275,15 @@ internal sealed class SchoolEntries(IQuerySession session)
         return found.Count <= atMost
             ? found
             : throw new UnreadableRecordException($"More than {atMost} {type} entries were found, so the answer would be incomplete.");
+    }
+
+    private sealed class RecordRow
+    {
+        [JsonPropertyName("Class")]
+        public string Class { get; set; } = string.Empty;
+
+        [JsonPropertyName("Enrolment")]
+        public string Enrolment { get; set; } = string.Empty;
     }
 
     private sealed class MonthRow

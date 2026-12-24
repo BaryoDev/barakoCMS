@@ -15,6 +15,9 @@ internal sealed class Request
     /// <summary>The number of the receipt, when the school writes its own. Left out, the payment goes by its system number.</summary>
     public string? ReceiptNumber { get; set; }
 
+    /// <summary>Post it although another payment has the receipt number, as when one receipt covers two siblings.</summary>
+    public bool? AcceptUsedReceipt { get; set; }
+
     public string? Method { get; set; }
 
     /// <summary>The subsidy program that paid. Left out for the family's own money.</summary>

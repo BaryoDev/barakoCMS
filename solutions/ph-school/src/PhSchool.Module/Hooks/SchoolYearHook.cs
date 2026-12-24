@@ -18,6 +18,12 @@ internal sealed class SchoolYearHook : SchoolHook
             errors.Add("Field 'EndsOn' comes before 'EnrolmentOpensOn'.");
         }
 
+        var window = SchoolMapper.ToPostingWindow(entry);
+        if (window.Until < window.From)
+        {
+            errors.Add($"Field 'PostUntil' comes before 'PostFrom'. With what is set, entries would be dated from {window.From:yyyy-MM-dd} to {window.Until:yyyy-MM-dd}.");
+        }
+
         return Task.FromResult<IReadOnlyList<string>>(errors);
     }
 }

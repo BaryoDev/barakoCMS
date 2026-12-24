@@ -5,7 +5,17 @@ using static PhSchool.Rules.Forms.FormData;
 namespace PhSchool.Module.Forms;
 
 /// <summary>An enrolment in a section with its learner.</summary>
-internal sealed record SectionMember(Enrolment Enrolment, Learner Learner);
+internal sealed record SectionMember(Enrolment Enrolment, Learner Learner)
+{
+    /// <summary>True for somebody who was in this section and is now in another one.</summary>
+    public bool Moved { get; init; }
+
+    /// <summary>The first day this learner was not in this section any more, or null while they are here and when nobody recorded it.</summary>
+    public DateOnly? GoneOn { get; init; }
+
+    /// <summary>The status as a list of this section shows it.</summary>
+    public string Standing => Moved ? "Moved" : Enrolment.Status.ToString();
+}
 
 /// <summary>What the forms about one section have in common.</summary>
 internal static class SectionRoll

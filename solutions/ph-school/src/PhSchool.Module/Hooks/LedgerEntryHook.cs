@@ -27,6 +27,6 @@ internal sealed class LedgerEntryHook(LedgerPosting posting) : SchoolHook
         await LockLearnerAsync(context, enrolment.RequiredReference("Learner"), ct);
         var year = await context.Reader.GetAsync(enrolment.RequiredReference("SchoolYear"), ct)
             ?? throw enrolment.Unreadable("SchoolYear", "points at no entry of this school");
-        return await posting.PlaceAsync(context, entry, SchoolMapper.ToEnrolment(account, year), ct);
+        return await posting.PlaceAsync(context, entry, SchoolMapper.ToEnrolment(account, year), SchoolMapper.ToPostingWindow(new EntryReader(year, SchoolTypes.SchoolYear)), ct);
     }
 }

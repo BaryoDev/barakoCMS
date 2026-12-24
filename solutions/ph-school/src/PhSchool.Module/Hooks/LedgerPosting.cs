@@ -1,6 +1,10 @@
 using barakoCMS.Core.Interfaces;
+using barakoCMS.Models;
 using Marten;
+using Microsoft.AspNetCore.Http;
 using PhSchool.Module.ContentTypes;
+using PhSchool.Module.Features;
+using PhSchool.Module.Features.Ledger;
 using PhSchool.Module.Loading;
 using PhSchool.Module.Mapping;
 using PhSchool.Rules.Ledger;
@@ -12,7 +16,7 @@ namespace PhSchool.Module.Hooks;
 /// Gives a new ledger entry its place and number and checks it against the learner's ledger. One per
 /// request, so a posting endpoint can tell what was flagged.
 /// </summary>
-internal sealed class LedgerPosting(IDocumentSession session, INumberStrategies numbers)
+internal sealed class LedgerPosting(IDocumentSession session, INumberStrategies numbers, TimeProvider clock, IHttpContextAccessor http)
 {
     // Not core's numbering rule: that numbers every entry of a type, and a charge between two
     // payments would then look like a missing payment.
@@ -20,16 +24,24 @@ internal sealed class LedgerPosting(IDocumentSession session, INumberStrategies 
 
     public IReadOnlyList<LedgerProblem> Flags { get; private set; } = [];
 
+    /// <summary>The payments that already have the receipt number, when that is why the entry was refused.</summary>
+    public IReadOnlyList<Content> UsedBy { get; private set; } = [];
+
     /// <summary>
     /// The caller holds the learner's lock, so the ledger read here is the one the entry is added to.
     /// </summary>
-    public async Task<IReadOnlyList<string>> PlaceAsync(IContentHookContext context, EntryReader entry, Enrolment enrolment, CancellationToken ct)
+    public async Task<IReadOnlyList<string>> PlaceAsync(
+        IContentHookContext context, EntryReader entry, Enrolment enrolment, PostingWindow window, CancellationToken ct)
     {
         // Never the caller's to say.
-        context.Data.Remove("Number");
-        context.Data.Remove("Sequence");
+        foreach (var ours in new[] { "Number", "Sequence", RequestMarks.Field })
+        {
+            context.Data.Remove(ours);
+        }
 
-        var posted = await new SchoolEntries(session).LedgerOfAsync(Guid.Parse(enrolment.LearnerId), ct);
+        (Flags, UsedBy) = ([], []);
+        var ledger = await new SchoolEntries(session).LedgerOfAsync(Guid.Parse(enrolment.LearnerId), ct);
+        List<LedgerEntry> posted = [.. ledger.Select(p => p.Entry)];
         var candidate = SchoolMapper.ToLedgerEntry(entry, enrolment, "this entry");
         var isPayment = candidate.Kind == LedgerEntryKind.Payment;
         if (isPayment && candidate.Reference.Length == 0)
@@ -38,26 +50,68 @@ internal sealed class LedgerPosting(IDocumentSession session, INumberStrategies 
             candidate = candidate with { Reference = "own number" };
         }
 
-        var problems = LedgerCheck.CheckAppend(posted.Select(p => p.Entry), candidate);
-        Flags = [.. problems.Where(p => !p.Blocks)];
-        var errors = problems.Where(p => p.Blocks).Select(p => p.Message).ToList();
-        if (errors.Count > 0)
+        // Receipt numbers are looked at below, over the whole school.
+        var problems = LedgerCheck.CheckAppend(posted, candidate)
+            .Where(p => p.Blocks || !isPayment)
+            .Concat(PostingRules.OfDate(candidate, posted, window, clock.Today()))
+            .ToList();
+        if (!problems.Exists(p => p.Blocks))
+        {
+            problems.AddRange(PostingRules.OfRefund(candidate, posted));
+        }
+
+        if (problems.Where(p => p.Blocks).Select(p => p.Message).ToList() is { Count: > 0 } errors)
         {
             return errors;
         }
 
-        if (isPayment && entry.Text("ReferenceNumber") is not null
-            && await ReceiptNumbers.OnAnotherAccountAsync(session, candidate, posted.Select(p => p.Entry.Id).ToHashSet(StringComparer.OrdinalIgnoreCase), ct) is { } elsewhere)
+        if (isPayment && await RefuseUsedReceiptAsync(context, entry, candidate, posted, problems, ct) is { } used)
         {
-            Flags = [.. Flags, elsewhere];
+            return [used];
         }
 
-        context.Data["Sequence"] = posted.Count == 0 ? 1 : posted[^1].Sequence + 1;
+        Flags = problems;
+        context.Data["Sequence"] = ledger.Count == 0 ? 1 : ledger[^1].Sequence + 1;
+        if (RequestMarks.Of(http.HttpContext) is { } mark)
+        {
+            context.Data[RequestMarks.Field] = mark;
+        }
+
         if (isPayment)
         {
             context.Data["Number"] = (await numbers.For(NumberStrategy.Gapless).NextAsync(session, Payments, ct)).Formatted;
         }
 
         return [];
+    }
+
+    /// <summary>The reason to refuse a payment whose receipt number is used and was not accepted, or null.</summary>
+    private async Task<string?> RefuseUsedReceiptAsync(
+        IContentHookContext context, EntryReader entry, LedgerEntry payment, IEnumerable<LedgerEntry> own, List<LedgerProblem> flags, CancellationToken ct)
+    {
+        var accepted = entry.YesNo(ReceiptNumbers.Accept) ?? false;
+        // Kept only where it says something: that a used number was accepted.
+        context.Data.Remove(ReceiptNumbers.Accept);
+        if (entry.Text("ReferenceNumber") is null
+            || await ReceiptNumbers.FindAsync(session, payment, own.Select(e => e.Id).ToHashSet(StringComparer.OrdinalIgnoreCase), ct) is not { } use)
+        {
+            return null;
+        }
+
+        if (use.IsOneRemittance)
+        {
+            flags.Add(ReceiptNumbers.Shared);
+            return null;
+        }
+
+        if (!accepted)
+        {
+            UsedBy = use.Payments;
+            return ReceiptNumbers.UsedMessage;
+        }
+
+        context.Data[ReceiptNumbers.Accept] = true;
+        flags.Add(ReceiptNumbers.Accepted);
+        return null;
     }
 }

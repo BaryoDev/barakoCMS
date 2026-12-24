@@ -3,6 +3,7 @@ using barakoCMS.Models;
 using FastEndpoints;
 using Marten;
 using PhSchool.Module.ContentTypes;
+using PhSchool.Module.Forms;
 using PhSchool.Module.Grading;
 using PhSchool.Module.Loading;
 using PhSchool.Module.Mapping;
@@ -50,9 +51,14 @@ internal sealed class Endpoint(GradeAccess access, GradeSheets sheets, IQuerySes
         taught.Id, taught.Area, taught.Whole, taught.Group?.ToString(), sheet.Section.Name, sheet.Section.GradeLevel.Value, sheet.Section.SchoolYear.ToString(),
         sheet.AdoptionRecorded ? [] : [GradeSheet.NoAdoption],
         [.. terms.Select(t => TermLockAnswer.From(t, sheet.StateOf(taught.Id, t.Id)))],
-        [
-            .. sheet.Members.Select(m => new LearnerGrades(
-                Guid.Parse(m.Enrolment.Id), PersonNames.Display(m.Learner), m.Enrolment.Status.ToString(),
-                [.. terms.Select(t => GradeAnswer.From(t, sheet.TermOf(taught, Guid.Parse(m.Enrolment.Id), t)))])),
-        ]);
+        [.. sheet.Members.Concat(sheet.Moved).Select(m => ToRow(sheet, taught, terms, m))]);
+
+    private static LearnerGrades ToRow(GradeSheet sheet, SheetClass taught, List<SheetTerm> terms, SectionMember member)
+    {
+        var id = Guid.Parse(member.Enrolment.Id);
+        return new LearnerGrades(
+            id, PersonNames.Display(member.Learner), member.Standing, member.GoneOn,
+            [.. terms.Select(t => GradeAnswer.From(t, member.Moved ? sheet.OfClass(taught, id, t) : sheet.TermOf(taught, id, t)))],
+            [.. terms.SelectMany(t => sheet.EarlierIn(taught, id, t).Select(e => EarlierScores.From(sheet, e, t)))]);
+    }
 }

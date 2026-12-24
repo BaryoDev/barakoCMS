@@ -11,7 +11,7 @@ internal static class GradeTypeDefinitions
     public static IReadOnlyList<ContentTypeDefinition> All() =>
     [
         GradingPolicy(), ApprovedWeights(), ClassRecordItem(), Score(), ScoreExcuse(), LearningRating(), YearEndRating(),
-        OutsideGrade(), TermLock(), TermReopening(),
+        OutsideGrade(), TermLock(), TermReopening(), MovedTermDecision(),
     ];
 
     private static ContentTypeDefinition GradingPolicy() => Type(
@@ -66,6 +66,14 @@ internal static class GradeTypeDefinitions
         Reference("Class", SchoolTypes.Class).Required(), Reference("Term", SchoolTypes.Term).Required(),
         Reference("Enrolment", SchoolTypes.Enrolment).Required(), Text("School").Required(), Whole("Grade", 0, 100).Required(),
         Text("Evidence", 500).Required(), YesNo("Cancelled"));
+
+    private static ContentTypeDefinition MovedTermDecision() => Type(
+        SchoolTypes.MovedTermDecision, "Term of a learner who moved",
+        "Which scores count for a learner who went to another section before the term was locked. Class is the one the learner is in now.",
+        [OneEach("OneDecisionPerTerm", "Class", "Term", "Enrolment")],
+        Reference("Class", SchoolTypes.Class).Required(), Reference("Term", SchoolTypes.Term).Required(), Reference("Enrolment", SchoolTypes.Enrolment).Required(),
+        Choice("Choice", Choices.MovedTermChoices.Keys).Required(), Reference("FromClass", SchoolTypes.Class),
+        Text("Reason", 500).Required(), UserId("By"), Text("At", 40));
 
     private static ContentTypeDefinition TermLock() => Type(
         SchoolTypes.TermLock, "Locked term", "From here on nothing changes the grades of this class in this term.",

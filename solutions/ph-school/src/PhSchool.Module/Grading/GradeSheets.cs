@@ -1,7 +1,7 @@
 using barakoCMS.Models;
 using Marten;
 using PhSchool.Module.ContentTypes;
-using PhSchool.Module.Forms;
+using PhSchool.Module.Features;
 using PhSchool.Module.Hooks;
 using PhSchool.Module.Loading;
 using PhSchool.Module.Mapping;
@@ -13,11 +13,6 @@ namespace PhSchool.Module.Grading;
 /// <summary>Loads what the grades of a section are made of.</summary>
 internal sealed class GradeSheets(IQuerySession session)
 {
-    private const int MostInASection = 60000;
-
-    private static readonly EnrolmentStatus[] Listed =
-        [EnrolmentStatus.Enrolled, EnrolmentStatus.Completed, EnrolmentStatus.TransferredOut, EnrolmentStatus.Dropped];
-
     private readonly SchoolEntries _entries = new(session);
 
     /// <param name="entry">The section.</param>
@@ -30,13 +25,10 @@ internal sealed class GradeSheets(IQuerySession session)
         var section = SchoolMapper.ToSection(entry, (await _entries.TargetsAsync([entry], "SchoolYear", ct)).Values.Single());
         var adoption = await PolicyAsync(yearId, section.SchoolYear, section.GradeLevel, ct);
         var classes = await ClassesAsync(entry.Id, section.GradeLevel, only, ct);
-        Guid[] ids = [.. classes.Select(c => c.Id)];
-
-        async Task<List<EntryReader>> OfClassesAsync(string type) =>
-            [.. (await _entries.PointingAtAnyAsync(type, "Class", ids, MostInASection, ct)).Select(e => new EntryReader(e, type)).Where(r => r.YesNo("Cancelled") != true)];
-
-        var items = (await OfClassesAsync(SchoolTypes.ClassRecordItem)).Select(ToItem).OrderBy(i => i.GivenOn).ThenBy(i => i.Id).ToList();
-        var ratings = await OfClassesAsync(SchoolTypes.LearningRating);
+        var roster = new SectionRoster(_entries);
+        var listed = await roster.EnrolmentsAsync(entry.Id, ct);
+        var earlier = await new EarlierRecords(_entries).OfAsync(listed.Here, ct);
+        var records = new SheetRecords(_entries, classes, [.. earlier.SelectMany(e => e)]);
         return new GradeSheet
         {
             SectionId = entry.Id,
@@ -46,22 +38,32 @@ internal sealed class GradeSheets(IQuerySession session)
             AdoptionRecorded = adoption.Recorded,
             Terms = await TermsAsync(yearId, ct),
             Classes = classes,
-            Members = await MembersAsync(entry.Id, ct),
-            Items = items.ToLookup(i => (i.Class, i.Term)),
-            Scores = (await OfClassesAsync(SchoolTypes.Score)).Where(s => !Clearing.IsCleared(s))
+            Members = await roster.HereAsync(listed, ct),
+            Moved = await roster.MovedAsync(entry.Id, listed, ct),
+            Earlier = earlier,
+            Decisions = await DecisionsAsync([.. listed.Here.Select(e => e.Id)], ct),
+            Items = (await records.OfClassesAsync(SchoolTypes.ClassRecordItem, ct)).Select(ToItem).OrderBy(i => i.GivenOn).ThenBy(i => i.Id).ToLookup(i => (i.Class, i.Term)),
+            Scores = (await records.OfLearnersAsync(SchoolTypes.Score, ct)).Where(s => !Clearing.IsCleared(s))
                 .ToDictionary(s => (s.RequiredReference("Item"), s.RequiredReference("Enrolment")), s => s.RequiredDecimal("Points")),
-            Excuses = (await OfClassesAsync(SchoolTypes.ScoreExcuse)).ToDictionary(
+            Excuses = (await records.OfLearnersAsync(SchoolTypes.ScoreExcuse, ct)).ToDictionary(
                 e => (e.RequiredReference("Item"), e.RequiredReference("Enrolment")), e => new SheetExcuse(e.RequiredText("Reason"), e.RequiredReference("ApprovedBy"))),
-            Outside = (await OfClassesAsync(SchoolTypes.OutsideGrade)).ToDictionary(
+            Outside = (await records.OfLearnersAsync(SchoolTypes.OutsideGrade, ct)).ToDictionary(
                 g => (g.RequiredReference("Class"), g.RequiredReference("Term"), g.RequiredReference("Enrolment")),
                 g => (g.RequiredText("School"), g.RequiredInt("Grade"), g.RequiredText("Evidence"))),
-            Ratings = ratings.ToDictionary(
+            Ratings = (await records.OfLearnersAsync(SchoolTypes.LearningRating, ct)).ToDictionary(
                 r => (r.RequiredReference("Class"), r.RequiredReference("Term"), r.RequiredReference("Enrolment")), r => new SheetRating(r.RequiredText("Code"), r.Text("Narrative"))),
-            YearEndRatings = (await OfClassesAsync(SchoolTypes.YearEndRating)).ToDictionary(
+            YearEndRatings = (await records.OfLearnersAsync(SchoolTypes.YearEndRating, ct)).ToDictionary(
                 r => (r.RequiredReference("Class"), r.RequiredReference("Enrolment")), r => r.RequiredText("Code")),
-            States = await TermStates.OfAsync(_entries, ids, ct),
+            States = await TermStates.OfAsync(_entries, records.Classes, ct),
         };
     }
+
+    private async Task<IReadOnlyDictionary<(Guid Class, Guid Term, Guid Enrolment), MovedTermDecision>> DecisionsAsync(Guid[] enrolments, CancellationToken ct) =>
+        (await _entries.PointingAtAnyAsync(SchoolTypes.MovedTermDecision, "Enrolment", enrolments, SchoolEntries.MostInASchool, ct))
+            .Select(e => new EntryReader(e, SchoolTypes.MovedTermDecision))
+            .ToDictionary(
+                d => (d.RequiredReference("Class"), d.RequiredReference("Term"), d.RequiredReference("Enrolment")),
+                d => new MovedTermDecision(d.RequiredChoice("Choice", Choices.MovedTermChoices), d.Reference("FromClass"), d.RequiredText("Reason"), d.Reference("By")));
 
     /// <summary>The rules for a grade level as this school adopted them. Nothing recorded means as they are written.</summary>
     public async Task<(Answer<GradingPolicy> Policy, bool Recorded)> PolicyAsync(Guid year, SchoolYear schoolYear, GradeLevel gradeLevel, CancellationToken ct)
@@ -87,44 +89,39 @@ internal sealed class GradeSheets(IQuerySession session)
 
     private async Task<IReadOnlyList<SheetClass>> ClassesAsync(Guid section, GradeLevel gradeLevel, Guid? only, CancellationToken ct)
     {
-        var entries = (await _entries.PointingAtAsync(SchoolTypes.Class, "Section", section, SchoolEntries.MostPerLearner, ct))
-            .Where(c => only is null || c.Id == only)
-            .ToList();
-        var subjects = await _entries.TargetsAsync(entries, "Subject", ct);
-        var wholes = await _entries.TargetsAsync(entries, "PartOf", ct);
-        return
-        [
-            .. entries.Select(entry =>
-            {
-                var read = new EntryReader(entry, SchoolTypes.Class);
-                var area = new EntryReader(subjects[read.RequiredReference("Subject")], SchoolTypes.Subject).RequiredText("Name");
-                var whole = read.Reference("PartOf") is { } id ? new EntryReader(wholes[id], SchoolTypes.Subject).RequiredText("Name") : null;
-                return new SheetClass(
-                    entry.Id, entry, area,
-                    read.Choice("WeightGroup", Choices.WeightGroups) ?? LearningAreas.GroupOf(area, gradeLevel) ?? (whole is null ? null : LearningAreas.GroupOf(whole, gradeLevel)),
-                    read.Decimal("Units"), whole, TermsTaughtOf(read), SchoolMapper.ToName(read.Text("TeacherName")));
-            }).OrderBy(c => c.Whole ?? c.Area, StringComparer.OrdinalIgnoreCase).ThenBy(c => c.Area, StringComparer.OrdinalIgnoreCase),
-        ];
-    }
-
-    private async Task<IReadOnlyList<SectionMember>> MembersAsync(Guid section, CancellationToken ct)
-    {
-        var entries = await _entries.PointingAtAsync(SchoolTypes.Enrolment, "Section", section, SchoolEntries.MostInASection, ct);
-        var learners = await _entries.TargetsAsync(entries, "Learner", ct);
-        return
-        [
-            .. (await _entries.EnrolmentsAsync(entries, ct))
-                .Where(e => Listed.Contains(e.Status))
-                .Select(e => new SectionMember(e, SchoolMapper.ToLearner(learners[Guid.Parse(e.LearnerId)])))
-                .OrderBy(m => PersonNames.Display(m.Learner), FilipinoNameOrder.Instance)
-                .ThenBy(m => m.Enrolment.Id, StringComparer.Ordinal),
-        ];
+        var entries = await _entries.PointingAtAsync(SchoolTypes.Class, "Section", section, SchoolEntries.MostPerLearner, ct);
+        return await SheetClasses.ReadAsync(_entries, [.. entries.Where(c => only is null || c.Id == only)], gradeLevel, ct);
     }
 
     private static SheetItem ToItem(EntryReader item) => new(
         item.EntryId, item.RequiredReference("Class"), item.RequiredReference("Term"), item.RequiredText("Title"), item.RequiredText("Component"),
         item.RequiredDecimal("HighestPossibleScore"), item.RequiredDate("GivenOn"));
+}
 
-    private static IReadOnlyList<int>? TermsTaughtOf(EntryReader taught) =>
-        taught.Text("TermsTaught") is { } terms ? [.. terms.Split(',').Select(int.Parse).Distinct().Order()] : null;
+/// <summary>Reads the records of a section's classes, and those its learners have in other classes.</summary>
+internal sealed class SheetRecords(SchoolEntries entries, IReadOnlyList<SheetClass> classes, IReadOnlyList<EarlierRecord> earlier)
+{
+    private const int MostInASection = 60000;
+
+    private readonly Guid[] _own = [.. classes.Select(c => c.Id)];
+    private readonly HashSet<(Guid Class, Guid Enrolment)> _earlier = [.. earlier.Select(e => (e.Class.Id, e.Enrolment))];
+
+    public Guid[] Classes { get; } = [.. classes.Select(c => c.Id).Concat(earlier.Select(e => e.Class.Id)).Distinct()];
+
+    public async Task<IReadOnlyList<EntryReader>> OfClassesAsync(string type, CancellationToken ct) => Read(type, await entries.PointingAtAnyAsync(type, "Class", Classes, MostInASection, ct));
+
+    /// <summary>Of an earlier class only what is about the learners of this section.</summary>
+    public async Task<IReadOnlyList<EntryReader>> OfLearnersAsync(string type, CancellationToken ct)
+    {
+        var own = await entries.PointingAtAnyAsync(type, "Class", _own, MostInASection, ct);
+        var theirs = await entries.PointingAtAnyAsync(type, "Enrolment", [.. _earlier.Select(e => e.Enrolment).Distinct()], MostInASection, ct);
+        return
+        [
+            .. Read(type, own),
+            .. Read(type, theirs).Where(r => !_own.Contains(r.RequiredReference("Class")) && _earlier.Contains((r.RequiredReference("Class"), r.RequiredReference("Enrolment")))),
+        ];
+    }
+
+    private static IReadOnlyList<EntryReader> Read(string type, IReadOnlyList<Content> found) =>
+        [.. found.Select(e => new EntryReader(e, type)).Where(r => r.YesNo("Cancelled") != true)];
 }

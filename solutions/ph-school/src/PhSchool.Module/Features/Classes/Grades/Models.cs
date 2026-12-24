@@ -25,4 +25,10 @@ internal sealed record Response(
     Guid ClassId, string LearningArea, string? PartOf, string? Weights, string Section, int GradeLevel, string SchoolYear, IReadOnlyList<string> Notes,
     IReadOnlyList<TermLockAnswer> Terms, IReadOnlyList<LearnerGrades> Learners);
 
-internal sealed record LearnerGrades(Guid EnrolmentId, string DisplayName, string Status, IReadOnlyList<GradeAnswer> Grades);
+/// <remarks>
+/// <para><c>Status</c>: That of the enrolment, or <c>Moved</c> for a learner who is in another section now. Their grades here are what this class gave.</para>
+/// <para><c>LeftOn</c>: The day the learner left this section, by moving or by leaving the school.</para>
+/// <para><c>Earlier</c>: What classes the learner was in before have for the terms asked about.</para>
+/// </remarks>
+internal sealed record LearnerGrades(
+    Guid EnrolmentId, string DisplayName, string Status, DateOnly? LeftOn, IReadOnlyList<GradeAnswer> Grades, IReadOnlyList<EarlierScores> Earlier);
