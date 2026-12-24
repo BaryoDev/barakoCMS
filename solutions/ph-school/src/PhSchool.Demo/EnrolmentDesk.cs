@@ -21,7 +21,7 @@ internal static class EnrolmentDesk
 
         string id = waiting?.LearnerId ?? $"learner-{state.Learners.Count + 1}";
         Learner learner = new(id, lrn, draft.LastName!.Trim(), draft.FirstName!.Trim(), Say.Blank(draft.MiddleName), null, draft.Sex!.Value, born);
-        Enrolment application = waiting ?? new Enrolment($"enrolment-{id}", id, state.Section.SchoolYear, state.Section.GradeLevel, null, EnrolmentStatus.Applied, null, null);
+        Enrolment application = waiting ?? new Enrolment($"enrolment-{state.Enrolments.Count + 1}", id, state.Section.SchoolYear, state.Section.GradeLevel, null, EnrolmentStatus.Applied, null, null);
         var context = new EnrolmentContext(learner, LearnerOrigin.New, state.Policy.Enrolment)
         {
             DocumentsReceived = [.. draft.Documents],
@@ -54,7 +54,11 @@ internal static class EnrolmentDesk
 
         Learner learner = state.Learners.First(l => l.Id == learnerId) with { Lrn = value };
         return Change.Done(
-            state with { Learners = [.. state.Learners.Select(l => l.Id == learnerId ? learner : l)] },
+            state with
+            {
+                Learners = [.. state.Learners.Select(l => l.Id == learnerId ? learner : l)],
+                VoucherBook = state.VoucherBook with { Lines = [.. state.VoucherBook.Lines.Select(l => l.LearnerId == learnerId ? l with { Lrn = value } : l)] },
+            },
             value is null ? $"{Say.FullName(learner)} still has no LRN." : $"{Say.FullName(learner)}: LRN saved.",
             learnerId);
     }
@@ -73,11 +77,11 @@ internal static class EnrolmentDesk
     private static Change Save(DemoState state, EnrolmentDraft draft, Learner learner, EnrolmentDecision enrolled, Assessment assessment)
     {
         List<LedgerEntry> entries = [.. assessment.ToEntries($"SOA-{learner.Id}", state.Today)];
-        List<VoucherRecord> vouchers = [.. state.Vouchers];
+        VoucherBook vouchers = state.VoucherBook;
         if (draft.HasVoucher)
         {
             entries.Add(VoucherCredit(learner.Id, state.Section.SchoolYear, state.Today, state.Policy.VoucherAmount));
-            vouchers.Add(new VoucherRecord($"voucher-{learner.Id}", learner.Id, "", state.Policy.VoucherAmount));
+            vouchers = VoucherDesk.AddGrantee(vouchers, learner, state.Section, state.Policy.VoucherAmount);
         }
 
         DemoState next = state with
@@ -86,10 +90,10 @@ internal static class EnrolmentDesk
             Enrolments = [.. state.Enrolments.Where(e => e.LearnerId != learner.Id), enrolled.Enrolment!],
             Files = [.. state.Files.Where(f => f.LearnerId != learner.Id), new LearnerFile(learner.Id, draft.Plan, draft.Documents)],
             Ledger = [.. state.Ledger, .. entries],
-            Vouchers = vouchers,
+            VoucherBook = vouchers,
         };
         string flags = string.Concat(enrolled.Problems.Select(p => $" {p.Message}"));
-        return Change.Done(next, $"{Say.FullName(learner)} is enrolled. Fees after discount: {assessment.Net}.{flags}", learner.Id);
+        return Change.Done(next, $"{Say.FullName(learner)} is enrolled. Fees after discount: {assessment.Net}.{(draft.HasVoucher ? " The voucher is on the draft bill." : "")}{flags}", learner.Id);
     }
 
     public static LedgerEntry VoucherCredit(string learnerId, SchoolYear year, DateOnly date, Centavos amount) =>

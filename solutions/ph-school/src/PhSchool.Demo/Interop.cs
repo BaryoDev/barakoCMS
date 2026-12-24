@@ -56,11 +56,7 @@ public static partial class Interop
     internal static string TermGrade() => Write(Pending.TermGrade(), Wire.Default.NotDecided);
 
     [JSExport]
-    internal static string CheckVouchers(string state) => Write(Pending.CheckVouchers(State(state)), Wire.Default.VoucherReport);
-
-    [JSExport]
-    internal static string SetVoucher(string state, string voucherId, string referenceNo, string amount) =>
-        Write(Pending.SetVoucher(State(state), voucherId, referenceNo, amount), Wire.Default.Change);
+    internal static string CheckVouchers(string state, string planted) => Write(VoucherDesk.Check(State(state), planted), Wire.Default.VoucherReport);
 
     [JSExport]
     internal static string Forms(string state) => Write(Pending.Forms(State(state)), Wire.Default.FormSlotArray);

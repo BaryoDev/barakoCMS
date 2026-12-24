@@ -2,6 +2,7 @@ using PhSchool.Rules;
 using PhSchool.Rules.Enrolments;
 using PhSchool.Rules.Ledger;
 using PhSchool.Rules.Model;
+using PhSchool.Rules.Vouchers;
 
 namespace PhSchool.Demo;
 
@@ -33,15 +34,16 @@ internal static class SampleData
         List<Enrolment> enrolments = [];
         List<LearnerFile> files = [];
         List<LedgerEntry> ledger = [];
-        List<VoucherRecord> vouchers = [];
         SchoolPolicy policy = Policy();
+        Section section = new("section-1", "Sampaguita", Grade7, Year, "Gng. Pisara");
+        VoucherBook vouchers = new([], [], [], 10, new DateOnly(2027, 8, 31));
 
         for (int i = 0; i < Roster.Length; i++)
         {
             var row = Roster[i];
             string id = $"learner-{i + 1}";
             DateOnly enrolledOn = new(2027, 5, 10 + i);
-            string? lrn = row.Last == "Payong" ? null : $"9999000000{i + 1:00}";
+            string? lrn = row.Last == "Suklay" ? null : $"9999000000{i + 1:00}";
             learners.Add(new Learner(id, lrn, row.Last, row.First, row.Middle, null, row.Sex, row.Born));
             Enrolment enrolment = new($"enrolment-{i + 1}", id, Year, Grade7, "section-1", EnrolmentStatus.Enrolled, enrolledOn, null);
             enrolments.Add(enrolment);
@@ -50,23 +52,21 @@ internal static class SampleData
             ledger.AddRange(assessment.ToEntries($"SOA-{id}", enrolledOn));
             if (row.Voucher)
             {
-                vouchers.Add(new VoucherRecord($"voucher-{i + 1}", id, $"SAMPLE-{101 + i}", policy.VoucherAmount));
+                vouchers = VoucherDesk.AddGrantee(vouchers, learners[^1], section, policy.VoucherAmount);
                 ledger.Add(EnrolmentDesk.VoucherCredit(id, Year, enrolledOn, policy.VoucherAmount));
             }
 
             ledger.AddRange(Payments(i + 1, id, enrolledOn, row.PaidPesos));
         }
 
-        ledger.Add(new LedgerEntry("remittance-1", "learner-1", Year, new(2027, 7, 14), "REMIT-0001", LedgerEntryKind.Payment, policy.VoucherAmount, "Voucher money received") { SubsidyCode = Accounts.VoucherCode });
         learners.Add(new Learner("learner-11", "999900000011", "Duyan", "Ligaya", "Kumot", null, Sex.Female, new(2015, 7, 12)));
         enrolments.Add(new Enrolment("enrolment-11", "learner-11", Year, Grade7, null, EnrolmentStatus.Applied, null, null));
-        PlantVoucherMistakes(vouchers);
 
         return new DemoState(
-            1,
+            2,
             PracticeToday,
             new School("school-1", "Kunwari Academy", null, null, null),
-            new Section("section-1", "Sampaguita", Grade7, Year, "Gng. Pisara"),
+            section,
             40,
             policy,
             learners,
@@ -121,12 +121,6 @@ internal static class SampleData
 
         LedgerEntry Payment(int n, DateOnly date, long amount, string method) =>
             new($"payment-{number}-{n}", learnerId, Year, date, $"PR-{n}{number:00}", LedgerEntryKind.Payment, Centavos.FromPesos(amount), method);
-    }
-
-    private static void PlantVoucherMistakes(List<VoucherRecord> vouchers)
-    {
-        vouchers[2] = vouchers[2] with { ReferenceNo = vouchers[0].ReferenceNo };
-        vouchers[3] = vouchers[3] with { Amount = Centavos.FromPesos(8500m) };
     }
 
     private static List<ClassDay> Days()

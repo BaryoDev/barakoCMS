@@ -54,7 +54,8 @@ internal static class Accounts
             Say.Blank(draft.Method) ?? "Cash");
         return Post(state, payment, account =>
             $"Posted {amount}. The family now owes {Owed(account.Closing.Family)}."
-            + (account.FamilyCredit > Centavos.Zero ? $" {account.FamilyCredit} is kept as credit." : ""));
+            + (account.FamilyCredit > Centavos.Zero ? $" {account.FamilyCredit} is kept as credit." : ""),
+            draft.AcceptedReference);
     }
 
     public static Change VoidPayment(DemoState state, string entryId, string reason)
@@ -65,7 +66,7 @@ internal static class Accounts
         return Post(state, entry, account => $"Voided the payment of {target.Amount}. The family now owes {Owed(account.Closing.Family)}.");
     }
 
-    private static Change Post(DemoState state, LedgerEntry entry, Func<StatementOfAccount, string> describe)
+    private static Change Post(DemoState state, LedgerEntry entry, Func<StatementOfAccount, string> describe, string? acceptedReference = null)
     {
         IReadOnlyList<LedgerProblem> problems = LedgerCheck.CheckAppend(state.Ledger, entry);
         if (problems.Any(p => p.Blocks))
@@ -73,10 +74,24 @@ internal static class Accounts
             return Change.Refused([.. problems.Where(p => p.Blocks).Select(p => new FieldError(FieldOf(p.Code), p.Message))]);
         }
 
+        if (problems.Any(p => p.Code == LedgerCodes.ReferenceDuplicate) && !SameReference(entry.Reference, acceptedReference))
+        {
+            return Change.Refused(new FieldError("reused", ReusedBy(state, entry)));
+        }
+
         DemoState next = state with { Ledger = [.. state.Ledger, entry] };
-        string flags = string.Concat(problems.Select(p => $" Please check: {p.Message}"));
-        return Change.Done(next, describe(Statement(next, entry.LearnerId)) + flags, entry.LearnerId);
+        return Change.Done(next, describe(Statement(next, entry.LearnerId)), entry.LearnerId);
     }
+
+    private static string ReusedBy(DemoState state, LedgerEntry entry)
+    {
+        LedgerEntry earlier = state.Ledger.Last(e => e.Kind == entry.Kind && SameReference(e.Reference, entry.Reference));
+        bool isVoided = state.Ledger.Any(e => e.VoidsEntryId == earlier.Id);
+        return $"{entry.Reference} is already on a payment of {earlier.Amount} from {Say.FullName(state.Learners.First(l => l.Id == earlier.LearnerId))}, "
+            + $"{Say.Day(earlier.Date)}{(isVoided ? ", which was voided" : "")}. Nothing is posted yet.";
+    }
+
+    private static bool SameReference(string reference, string? other) => string.Equals(reference.Trim(), other?.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private static string FieldOf(string code) => code switch
     {

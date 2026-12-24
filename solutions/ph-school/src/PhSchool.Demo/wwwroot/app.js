@@ -22,7 +22,7 @@
   let ui = {
     last: 'This page forgets everything when you close it.',
     learner: 'learner-6', day: null, subject: 'Mathematics', term: 1, draft: { ...BLANK },
-    pay: { ...NO_PAYMENT }, voiding: null, reason: '', lrns: {}, vouchers: {}, bad: {}, done: {},
+    pay: { ...NO_PAYMENT }, voiding: null, reason: '', lrns: {}, planted: '', checked: false, bad: {}, done: {},
   };
 
   /* Drawing. Text always goes in as text, never as markup. */
@@ -118,7 +118,7 @@
         ['tuition', 'pay', 'Post a payment', `${count(sheet.learnersOverdue, 'learner')} behind on fees.`],
         ['attendance', 'attendance', 'Take today’s attendance', sheet.todayTaken ? 'Today is complete.' : 'Today is not finished.'],
         ['class-record', 'score', 'Type a score', 'Raw scores work. Grades come later.'],
-        ['vouchers', 'voucher', 'Fix a voucher mistake', 'The check finds them for you.'],
+        ['vouchers', 'voucher', 'Run the voucher check', 'Plant a mistake first and see it found.'],
         ['report-card', 'card', 'Look at a report card', 'The card is laid out. Its grade boxes are still empty.'],
       ];
       const first = steps.find(s => !ui.done[s[1]]) ?? steps[0];
@@ -142,7 +142,7 @@
       const d = ui.draft;
       const fill = id => {
         const l = state.learners.find(x => x.id === id);
-        ui.draft = { ...BLANK, lastName: l.lastName, firstName: l.firstName, middleName: l.middleName ?? '', sex: l.sex, birthDate: l.birthDate, lrn: l.lrn ?? '', hasVoucher: true, documents: ['BIRTH'] };
+        ui.draft = { ...BLANK, lastName: l.lastName, firstName: l.firstName, middleName: l.middleName ?? '', sex: l.sex, birthDate: l.birthDate, lrn: l.lrn ?? '', hasVoucher: true };
         errors = {};
         draw();
         $('enrol').focus();
@@ -172,7 +172,7 @@
               on => { d.documents = on ? [...d.documents, p.code] : d.documents.filter(c => c !== p.code); }))),
             h('div', null, h('span.label', null, 'Discount and voucher'),
               tick('hasSibling', `Sibling here, ${state.policy.siblingDiscountPercent}% off tuition`, d.hasSibling, on => { d.hasSibling = on; }),
-              tick('hasVoucher', 'Has a voucher', d.hasVoucher, on => { d.hasVoucher = on; })),
+              tick('hasVoucher', 'Has a voucher, with its papers', d.hasVoucher, on => { d.hasVoucher = on; })),
             errors.enrol && h('p.error.all', { id: 'enrol-error' }, errors.enrol),
             h('div.all.actions', null, h('button.main', { id: 'enrol', type: 'button', onclick: submit }, 'Enrol and charge the fees'),
               h('span.hint', { style: 'margin:0' }, 'You will go to the statement of account.')))),
@@ -300,17 +300,19 @@
     },
 
     vouchers() {
-      const report = askState('CheckVouchers');
-      const names = Object.fromEntries(report.rows.map(r => [r.learnerId, r.name]));
+      const report = askState('CheckVouchers', ui.planted);
+      const plant = code => { ui.planted = code; ui.checked = false; draw(); };
+      const run = () => { ui.checked = true; ui.done.voucher = true; draw(); $('findings').focus(); };
       return [
-        top('Voucher check', `${count(report.rows.length, 'voucher record')}, ${peso(report.total)} in all. The amount is made up for this page.`),
-        h('section', null,
-          h('h3', { id: 'findings' }, report.findings.length ? `${count(report.findings.length, 'thing')} an auditor would ask about` : 'Nothing found'),
-          report.findings.length
-            ? h('ul.list', null, report.findings.map(f => h('li', null,
-              h('b', { class: f.level === 'MustFix' ? 'red' : null }, f.level === 'MustFix' ? 'Must fix. ' : 'Check. '), f.what,
-              h('p', null, f.learnerIds.map(id => names[id]).join(' and ')), h('p.hint', null, f.howToFix))))
-            : h('div.note', null, h('p', null, 'These records pass the first checks. The full list of checks is still being built.'))),
+        top('Voucher check', `${count(report.rows.length, 'learner')} on the draft bill to the government, ${peso(report.total)} in all.`),
+        h('section', null, h('h3', null, 'Plant a mistake'),
+          h('div.choices', { role: 'group', 'aria-label': 'Plant a mistake' }, [{ code: '', label: 'No mistake' }, ...report.choices].map(c => h('button', {
+            id: 'plant-' + (c.code || 'none'), type: 'button', 'aria-pressed': String(ui.planted === c.code), onclick: () => plant(c.code),
+          }, c.label))),
+          h('p', { id: 'planted', style: 'margin:12px 0' }, report.planted ?? 'These are the school’s own records.'),
+          h('div.actions', null, h('button.main', { id: 'run-check', type: 'button', onclick: run }, 'Run the check'),
+            h('span.hint', { style: 'margin:0' }, 'A planted mistake goes into a copy. Tuition and attendance stay as they are.'))),
+        ui.checked && voucherFindings(report),
         h('section', null, voucherTable(report)),
         next('needs', 'See what I need from you'),
       ];
@@ -374,15 +376,21 @@
 
   function payForm(row, s) {
     ui.pay.reference ??= s.nextReference;
-    const submit = () => {
-      if (!apply(askState('Pay', JSON.stringify({ learnerId: row.learnerId, ...ui.pay })), 'pay')) return;
+    const post = acceptedReference => {
+      if (!apply(askState('Pay', JSON.stringify({ learnerId: row.learnerId, ...ui.pay, acceptedReference })), 'pay')) return;
       ui.pay = { ...NO_PAYMENT, method: ui.pay.method };
       draw();
     };
+    const submit = () => post(null);
+    const asked = ui.pay.reference;
     return h('section', null, h('h3', null, 'Post a payment from the family'), entry(submit,
       field('amount', 'Amount in pesos', input('amount', ui.pay, 'amount', { inputmode: 'decimal', placeholder: s.suggestedPayment })),
       field('reference', 'Reference number', input('reference', ui.pay, 'reference')),
       field('method', 'Paid by', select('method', ['Cash', 'Bank transfer', 'E-wallet', 'Check'].map(m => [m, m]), ui.pay.method, v => { ui.pay.method = v; })),
+      errors.reused && h('div.note.bad.all', { id: 'reused', tabindex: -1, role: 'alert' },
+        h('p', null, h('b', null, 'This reference number was used before. '), errors.reused),
+        h('div.actions', null, h('button', { id: 'reuse', type: 'button', onclick: () => post(asked) }, 'Post it anyway'),
+          h('button', { id: 'change-reference', type: 'button', onclick: () => { errors = {}; draw(); $('reference').select(); } }, 'Change the number'))),
       h('div.all.actions', null, h('button.main', { id: 'post', type: 'button', onclick: submit }, 'Post payment'),
         s.suggestedPayment && h('button', { id: 'suggest', type: 'button', onclick: () => { ui.pay.amount = s.suggestedPayment; errors = {}; draw(); $('post').focus(); } },
           `Use ${s.suggestedPayment}, ${s.overdue ? 'the overdue amount' : 'the next instalment'}`)),
@@ -512,23 +520,39 @@
           n === 0 && h('td.slot', { rowspan: sheet.rows.length }, h('span', null, grade.label)))))));
   }
 
-  function voucherTable(report) {
-    const save = v => {
-      const d = ui.vouchers[v.id];
-      const change = askState('SetVoucher', v.id, d.referenceNo, d.amount);
-      if (change.errors.length) { errors = { [`${v.id}-amount`]: change.errors[0].message }; draw(); $(`${v.id}-amount`).focus(); return; }
-      apply(change, 'voucher');
-      delete ui.vouchers[v.id];
-      draw();
+  const SEVERITY = {
+    Error: ['Error', 'Fix before the bill goes out'],
+    Warning: ['Warning', 'A person should look'],
+    Info: ['Cannot be checked yet', 'Not a mistake. The check says what it skipped'],
+  };
+  function voucherFindings(report) {
+    const of = severity => report.findings.filter(f => f.severity === severity);
+    const mistakes = of('Error').length + of('Warning').length;
+    const part = severity => {
+      const found = of(severity);
+      const [name, meaning] = SEVERITY[severity];
+      return found.length > 0 && [
+        h('h4', null, h('span.tag.' + severity, null, `${name}: ${found.length}`), ` ${meaning}.`),
+        found.map(f => h('article.finding.' + severity, { 'data-code': f.code },
+          h('p', null, h('b', null, f.problem)),
+          h('dl', null,
+            h('dt', null, severity === 'Info' ? 'Why' : 'Evidence'), h('dd', null, f.evidence),
+            h('dt', null, 'What to do'), h('dd', null, f.action),
+            f.restsOn && [h('dt', null, 'Rests on'), h('dd', null, f.restsOn)]))),
+      ];
     };
-    return [h('h3', null, 'Voucher records'), h('ul.list', null, report.rows.map(v => {
-      const d = ui.vouchers[v.id] ??= { referenceNo: v.referenceNo, amount: v.amount };
-      return h('li', null, entry(() => save(v),
-        h('div', null, h('b', null, v.name), h('small', null, `On the statement: ${peso(v.credited)}`), v.hasFinding && h('small.red', null, 'See above')),
-        field(`${v.id}-ref`, 'Reference number', input(`${v.id}-ref`, d, 'referenceNo')),
-        field(`${v.id}-amount`, 'Amount in pesos', input(`${v.id}-amount`, d, 'amount', { inputmode: 'decimal' })),
-        h('div', null, h('span.label.wide-only', { 'aria-hidden': 'true' }, '\u00a0'), h('button', { id: `${v.id}-save`, type: 'button', onclick: () => save(v), 'aria-label': 'Save and check, ' + v.name }, 'Save and check'))));
-    }))];
+    return h('section', null,
+      h('h3', { id: 'findings', tabindex: -1 }, mistakes ? count(mistakes, 'finding') : 'No mistakes found'),
+      part('Error'), part('Warning'), part('Info'));
+  }
+
+  function voucherTable(report) {
+    return [h('table.stack', { id: 'bill' }, h('caption', null, 'The draft bill'),
+      h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Name'), h('th', { scope: 'col' }, 'Certificate'), h('th.num', { scope: 'col' }, 'Billed'), h('th.num', { scope: 'col' }, 'On the account'))),
+      h('tbody', null, report.rows.map(v => h('tr', null, h('th', { scope: 'row' }, v.name, h('small', null, v.id)),
+        h('td', { 'data-l': 'Certificate' }, v.certificate), h('td.num', { 'data-l': 'Billed' }, v.amount), h('td.num', { 'data-l': 'On account' }, v.credited)))),
+      h('tfoot', null, h('tr', null, h('th', { scope: 'row', colspan: 2 }, 'Total billed'), h('td.num', null, report.total), h('td.wide-only', null)))),
+    h('p.hint', null, `The amount and the billing cut-off, ${report.cutOff}, are made up for this page.`)];
   }
 
   /* Putting it on screen. */
@@ -570,13 +594,13 @@
     if (!past.length) return;
     state = JSON.parse(past.pop());
     ui.last = 'Undone. ' + (past.length ? `${count(past.length, 'earlier change')} can still be undone.` : 'You are back at the start.');
-    ui.bad = {}; ui.vouchers = {}; ui.voiding = null; errors = {};
+    ui.bad = {}; ui.voiding = null; errors = {};
     draw();
   });
   $('restart').addEventListener('click', () => {
     remember('Started over with the sample class. Press Undo to go back.');
     state = ask('SampleSchool');
-    ui = { ...ui, learner: 'learner-6', day: null, draft: { ...BLANK }, pay: { ...NO_PAYMENT }, voiding: null, lrns: {}, vouchers: {}, bad: {}, done: {} };
+    ui = { ...ui, learner: 'learner-6', day: null, draft: { ...BLANK }, pay: { ...NO_PAYMENT }, voiding: null, lrns: {}, planted: '', checked: false, bad: {}, done: {} };
     errors = {};
     draw();
   });
@@ -592,7 +616,9 @@
         const line = $('progress-text');
         if (line) line.textContent = done < all ? `${megabytes(done)} of ${megabytes(all)} MB downloaded.` : 'Downloaded. Starting up.';
       });
-      state = kept?.state ?? ask('SampleSchool');
+      const fresh = ask('SampleSchool');
+      if (kept?.state && kept.state.version !== fresh.version) past = [];
+      state = kept?.state?.version === fresh.version ? kept.state : fresh;
       $('about').replaceChildren(sectionName() + ', ', h('span.whole', null, `school year ${state.section.schoolYear}-${state.section.schoolYear + 1}`));
     } catch (error) {
       console.error(error);

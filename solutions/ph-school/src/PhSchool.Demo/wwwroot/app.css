@@ -147,6 +147,24 @@ tfoot tr:first-child>*{border-top:2px solid var(--rule)}
 .card .slot span{background:var(--card);font-size:14px}
 .card small,.card thead th{color:inherit}
 
+.choices{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr))}
+.choices button{border-color:var(--soft);color:var(--ink)}
+.choices button[aria-pressed=true]{background:var(--pen);border-color:var(--pen);color:var(--pen-ink);font-weight:700}
+h4{font-size:16px;font-weight:400;line-height:1.5;margin:22px 0 10px}
+.tag{display:inline-block;padding:1px 10px;border-radius:4px;font-weight:700;border:1.5px solid}
+.tag.Error{background:var(--red);border-color:var(--red);color:var(--paper)}
+.tag.Warning{background:var(--folder);border-color:var(--folder-edge);color:var(--folder-ink)}
+.tag.Info{border-style:dashed;border-color:var(--soft);color:var(--soft)}
+.finding{padding:14px 16px;border-radius:8px;border:1.5px solid;margin-bottom:12px}
+.finding.Error{border-color:var(--red);background:var(--red-wash)}
+.finding.Warning{border-color:var(--folder-edge);background:var(--card)}
+.finding.Info{border-style:dashed;border-color:var(--soft)}
+.finding dl{display:grid;grid-template-columns:6.5em minmax(0,1fr);gap:4px 12px;margin:8px 0 0}
+.finding dt{font-size:14px;line-height:24px}
+.finding dd{margin:0;overflow-wrap:break-word;max-width:66ch}
+#findings:focus,#reused:focus{outline:none}
+@media(max-width:480px){.finding dl{grid-template-columns:minmax(0,1fr);gap:0}.finding dt{margin-top:6px;font-weight:700}}
+
 .list{list-style:none;padding:0;margin:0}
 .list>li{padding:14px 0;border-bottom:1px solid var(--rule)}
 .list>li:first-child{border-top:2px solid var(--rule)}

@@ -79,7 +79,7 @@ async function story(browser, base, width, theme) {
   await on('#enrol').click();
   await on('#family-owes').waitFor();
   assert.equal(await on('#family-owes').textContent(), '₱38,925.50');
-  assert.match(await on('#learner option:checked').textContent(), /Duyan, Ligaya </);
+  assert.match(await on('#learner option:checked').textContent(), /Duyan, Ligaya B\.$/);
 
   await on('#amount').fill('100.005');
   await on('#post').click();
@@ -91,8 +91,19 @@ async function story(browser, base, width, theme) {
   await on('#reference').fill('PR-101');
   await on('#amount').fill('10,000.25');
   await on('#post').click();
+  assert.match(await on('#reused').textContent(), /PR-101 is already on a payment of 10,000.00 from Bakya, Andoy T./);
+  assert.equal(await on('#family-owes').textContent(), '₱38,925.50');
+  await shot('reused');
+  // Accepting one number does not accept another reused one typed after the warning.
+  await on('#reference').fill('pr-102');
+  await on('#reuse').click();
+  assert.match(await on('#reused').textContent(), /Kutsara, Benjo M./);
+  await on('#change-reference').click();
+  assert.equal(await frame.evaluate(() => document.activeElement.id), 'reference');
+  await on('#reference').fill('PR-101');
+  await on('#post').click();
+  await on('#reuse').click();
   assert.equal(await on('#family-owes').textContent(), '₱28,925.25');
-  assert.match(await on('#last').textContent(), /already has this reference/);
   assert.equal(await on('#voucher-owes').textContent(), '₱8,000.00');
   await shot('tuition');
   await on('button.link', { hasText: 'Void this payment' }).first().click();
@@ -151,11 +162,40 @@ async function story(browser, base, width, theme) {
   await shot('forms');
 
   await tab('vouchers');
-  assert.match(await on('#findings').textContent(), /4 things/);
-  await shot('vouchers');
-  await on('#voucher-6-amount').fill('8000');
-  await on('#voucher-6-save').click();
-  assert.match(await on('#findings').textContent(), /3 things/);
+  assert.equal(await on('#bill tbody tr').count(), 7);
+  assert.equal(await on('#findings').count(), 0);
+  await on('#run-check').click();
+  assert.equal(await on('#findings').textContent(), 'No mistakes found');
+  assert.equal(await on('.finding.Error, .finding.Warning').count(), 0);
+  assert.ok(await on('.finding.Info').count() > 0);
+  await shot('vouchers-clean');
+  const planted = [
+    ['left-early', 'Warning', 'VCH-LEFT-BEFORE-CUT-OFF', /assumption/],
+    ['billed-twice', 'Error', 'VCH-BILLED-TWICE', /own records/],
+    ['amount-differs', 'Error', 'VCH-AMOUNT-DIFFERS', /own records/],
+    ['not-enrolled', 'Error', 'VCH-NO-ENROLMENT', /RA 12327, Sec. 14\(b\)\(1\)/],
+    ['same-certificate', 'Error', 'VCH-SAME-CERTIFICATE', /own records/],
+    ['paper-missing', 'Warning', 'VCH-DOCUMENTS-MISSING', /RA 12327, Sec. 3/],
+  ];
+  assert.equal(await on('.choices button').count(), planted.length + 1);
+  for (const [name, severity, code, rule] of planted) {
+    await on('#plant-' + name).click();
+    assert.equal(await on('#findings').count(), 0);
+    await on('#run-check').click();
+    assert.equal(await on('#findings').textContent(), '1 finding', name);
+    const finding = on('.finding.Error, .finding.Warning');
+    assert.equal(await finding.count(), 1, name);
+    assert.equal(await finding.getAttribute('data-code'), code);
+    assert.ok((await finding.getAttribute('class')).includes(severity), name);
+    const text = await finding.textContent();
+    assert.match(text, /Parol, Carlito K\./);
+    assert.match(text, rule);
+    assert.doesNotMatch(text, /learner-\d|programme esc|under esc/);
+    if (['left-early', 'not-enrolled'].includes(name)) await shot('vouchers-' + name);
+  }
+  await on('#plant-none').click();
+  await on('#run-check').click();
+  assert.equal(await on('#findings').textContent(), 'No mistakes found');
 
   await tab('needs');
   assert.ok(await on('.list h3').count() > 0);
