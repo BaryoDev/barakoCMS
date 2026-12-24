@@ -101,6 +101,12 @@ async function paper(world, t) {
   await c.page.fill('#search', names[0]);
   await t.press(c.page, '#learners button');
   await onPaper(c, t, 'statement', { names: names.slice(0, 1), says: ['The family owes', `P29-${world.run}`] });
+  await c.tab('Balances');
+  await c.page.fill('#as-of', '2027-12-01');
+  await t.quiet(c.page);
+  await c.page.selectOption('#balance-section', school.section);
+  await t.quiet(c.page);
+  await onPaper(c, t, 'balances', { names, says: ['What families owe', 'All 45 learners', `Papel ${world.run}`, 'no rule of DepEd'] });
   await c.tab('Vouchers');
   await t.press(c.page, '[data-part=owed]');
   await c.page.fill('#as-of', '2027-12-01');
