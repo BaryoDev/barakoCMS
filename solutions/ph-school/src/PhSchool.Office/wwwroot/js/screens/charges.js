@@ -1,5 +1,5 @@
 import { button, done, fill, h, mainButton, message, table, top } from '../dom.js';
-import { Refused, newId, post } from '../api.js';
+import { Refused, ask as askServer, newId, post } from '../api.js';
 import { form } from '../form.js';
 import { forget, kept, learners, nameOf } from '../records.js';
 import { count, grade, peso, sumOf, today, yearName } from '../words.js';
@@ -23,7 +23,7 @@ async function draw(office) {
     onedit: () => fill(result),
     async save(values) {
       const ask = { schoolYear: office.year.StartYear, ...values };
-      const preview = await post('/api/schools/assessments', { ...ask, dryRun: true });
+      const preview = await askServer('/api/schools/assessments', { ...ask, dryRun: true });
       return () => { fill(result, show(ask, preview)); result.querySelector('[tabindex]')?.focus(); };
     },
   });

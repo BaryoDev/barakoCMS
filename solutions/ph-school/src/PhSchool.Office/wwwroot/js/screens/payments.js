@@ -1,7 +1,7 @@
 import { get, post } from '../api.js';
 import { button, done, figure, fill, flagNotes, h, linkButton, message, table, top } from '../dom.js';
 import { form } from '../form.js';
-import { all, create, forget, kept, learners, nameOf } from '../records.js';
+import { all, create, enrolmentsOf, forget, kept, learners, nameOf } from '../records.js';
 import { peso, plainWords, shortDate, today, yearName } from '../words.js';
 import { learnerSearch } from './learners.js';
 
@@ -20,7 +20,7 @@ async function account(office, id) {
   const back = h('p', null, linkButton('Back to finding a learner', () => office.go('payments')));
   if (!learner) return [top('Account'), message('This learner is not in the records of your school', []), back];
   const box = h('div', { id: 'account' });
-  const enrolments = (await kept('enrolment', { SchoolYear: office.year.id })).filter(e => e.Learner === id && e.state !== 'Cancelled');
+  const enrolments = (await enrolmentsOf(id, office.year.id)).filter(e => e.state !== 'Cancelled');
   const programmes = office.me.reads('voucher-programme') ? await kept('voucher-programme', { SchoolYear: office.year.id }) : [];
   const page = { office, id, learner, box, enrolments, programmes, asOf: null };
   await drawAccount(page);

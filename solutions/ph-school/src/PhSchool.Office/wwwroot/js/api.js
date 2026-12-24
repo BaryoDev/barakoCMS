@@ -1,4 +1,4 @@
-import { spaced } from './words.js';
+import { count, spaced } from './words.js';
 
 // The refresh token stays in this tab's sessionStorage, so a reload does not sign the person out and
 // two people can work in two tabs. The access token is only ever in memory. Neither goes in a URL.
@@ -13,7 +13,7 @@ export const signedInSchool = () => kept?.school ?? null;
 export const onSignInNeeded = ask => { askAgain = ask; };
 
 export class Refused extends Error {
-  constructor(status, reasons) { super(reasons[0]?.text ?? 'Refused'); this.status = status; this.reasons = reasons; }
+  constructor(status, reasons, answer) { super(reasons[0]?.text ?? 'Refused'); this.status = status; this.reasons = reasons; this.answer = answer; }
 }
 
 const keep = value => {
@@ -66,6 +66,38 @@ const send = async (method, path, { body, type, school, token, headers } = {}) =
   }
 };
 
+/*
+ * A whole office is one address to the server, and an address gets only so many requests a minute. When it
+ * says the office is busy, everything on this page waits as long as it asks and then goes on by itself.
+ * The few seconds more differ on each computer, so they do not all come back in the same moment.
+ */
+const LONGEST_WAIT = 150_000;
+let quietUntil = 0;
+let tellBusy = () => {};
+export const onOfficeBusy = tell => { tellBusy = tell; };
+
+async function waitItOut() {
+  for (let left; (left = quietUntil - Date.now()) > 0;) {
+    tellBusy(Math.ceil(left / 1000));
+    await new Promise(next => setTimeout(next, Math.min(left, 1000)));
+  }
+  tellBusy(0);
+}
+
+const askedToWait = response => Number(response.headers.get('Retry-After')) || 10;
+
+// Only for a request that changes nothing, or that carries a key by which the server knows it again.
+async function patiently(request) {
+  const until = Date.now() + LONGEST_WAIT;
+  for (;;) {
+    if (quietUntil > Date.now()) await waitItOut();
+    const response = await request();
+    const wait = askedToWait(response) * 1000;
+    if (response.status !== 429 || Date.now() + wait > until) return response;
+    quietUntil = Math.max(quietUntil, Date.now() + wait + Math.random() * 3000);
+  }
+}
+
 const json = async response => {
   const text = await response.text();
   try { return text ? JSON.parse(text) : null; } catch { return null; }
@@ -78,7 +110,6 @@ const FALLBACK = {
   409: 'Somebody else changed this at the same moment. Open it again and look before you save.',
   412: 'Somebody else changed this while you were typing. Open it again to see the newer version, then type your change once more.',
   413: 'The file is too large.',
-  429: 'Too many requests from this office. Wait one minute and try again. What you typed is still here.',
 };
 
 // Server sentences name a field as "Field 'Last name' (LastName)". The name goes to the box, the rest is shown.
@@ -90,10 +121,16 @@ const readReason = ({ name, reason }) => {
   return { field, text };
 };
 
+const busy = response => {
+  const wait = askedToWait(response);
+  return `The school server gets too many requests from this office at the moment. Nothing was changed, and what you typed is still here. Try again in ${wait > 90 ? count(Math.ceil(wait / 60), 'minute') : count(wait, 'second')}.`;
+};
+
 const refusal = async response => {
+  if (response.status === 429) return new Refused(429, [{ text: busy(response) }]);
   const answer = await json(response);
   const reasons = response.status !== 403 && response.status !== 412 && answer?.errors?.length ? answer.errors.map(readReason) : [];
-  return new Refused(response.status, reasons.length ? reasons : [{ text: FALLBACK[response.status] ?? `The school server had a problem (${response.status}). Nothing you typed is lost. Try again, and tell whoever looks after the system if it goes on.` }]);
+  return new Refused(response.status, reasons.length ? reasons : [{ text: FALLBACK[response.status] ?? `The school server had a problem (${response.status}). Nothing you typed is lost. Try again, and tell whoever looks after the system if it goes on.` }], answer);
 };
 
 export async function signIn(school, username, password) {
@@ -119,7 +156,7 @@ function finishSignIn(school, answer) {
 const refresh = () => refreshing ??= (async () => {
   try {
     if (!kept?.refresh) return false;
-    const response = await send('POST', '/api/auth/refresh', { school: kept.school, type: 'application/json', body: JSON.stringify({ refreshToken: kept.refresh }) });
+    const response = await patiently(() => send('POST', '/api/auth/refresh', { school: kept.school, type: 'application/json', body: JSON.stringify({ refreshToken: kept.refresh }) }));
     if (response.status >= 500 || response.status === 429) throw await refusal(response);
     if (!response.ok) { access = null; return false; }
     useTokens(kept.school, await json(response));
@@ -135,14 +172,18 @@ const token = async () => {
   return access.token;
 };
 
-// Signs in again over the page when the session has ended, and then does the same request once more.
-export async function call(method, path, { body, key, file, headers } = {}) {
-  const request = async () => send(method, path, {
+/*
+ * Signs in again over the page when the session has ended, and then does the same request once more.
+ * `asks` says that a POST only asks something, so it may be sent again without a key.
+ */
+export async function call(method, path, { body, key, file, headers, asks = method === 'GET' } = {}) {
+  const once = async () => send(method, path, {
     school: kept?.school, token: await token(),
     body: file ?? (body === undefined ? undefined : JSON.stringify(body)),
     type: file ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : body === undefined ? undefined : 'application/json',
     headers: { ...(key && { 'Idempotency-Key': key }), ...headers },
   });
+  const request = () => asks || key ? patiently(once) : once();
   let response = await request();
   if (response.status === 401) {
     access = null;
@@ -153,6 +194,7 @@ export async function call(method, path, { body, key, file, headers } = {}) {
 }
 
 export const get = async path => json(await call('GET', path));
+export const ask = async (path, body) => json(await call('POST', path, { body, asks: true }));
 export const post = async (path, body, key) => json(await call('POST', path, { body, key }));
 export const put = async (path, body, key, headers) => json(await call('PUT', path, { body, key, headers }));
 

@@ -3,7 +3,7 @@ import { button, done, facts, fill, h, linkButton, message, table, top } from '.
 import { editor, panel } from '../editor.js';
 import { form } from '../form.js';
 import { recordList } from '../list.js';
-import { change, create, kept, learners as allLearners, nameOf, open } from '../records.js';
+import { change, create, enrolmentsOf, kept, learners as allLearners, nameOf, open } from '../records.js';
 import { byName, grade, shortDate, today, yearName } from '../words.js';
 import { statusTag } from './learners.js';
 import { releaseAdvice, yearSteps } from './steps.js';
@@ -89,8 +89,8 @@ async function history(id) {
 
 async function drawPapers(office, learner, box, news) {
   const year = office.year.id;
-  const [asked, held, enrolments] = await Promise.all([kept('document-requirement', { SchoolYear: year }), kept('learner-document', { Learner: learner }), kept('enrolment', { SchoolYear: year })]);
-  const enrolment = enrolments.find(e => e.Learner === learner && !['Cancelled', 'Dropped', 'TransferredOut'].includes(e.state));
+  const [asked, held, enrolments] = await Promise.all([kept('document-requirement', { SchoolYear: year }), kept('learner-document', { Learner: learner }), enrolmentsOf(learner, year)]);
+  const enrolment = enrolments.find(e => !['Cancelled', 'Dropped', 'TransferredOut'].includes(e.state));
   const wanted = asked.filter(r => !enrolment || ((r.FromGrade ?? 0) <= enrolment.GradeLevel && enrolment.GradeLevel <= (r.ToGrade ?? 12) && (!r.Origin || r.Origin === enrolment.Origin)));
   const counted = held.filter(d => !d.SchoolYear || d.SchoolYear === year);
   const rows = [
@@ -130,7 +130,7 @@ async function drawPapers(office, learner, box, news) {
 
 async function measurings(office, id) {
   const box = h('section', { id: 'measurings' });
-  const enrolment = office.year && (await kept('enrolment', { SchoolYear: office.year.id })).find(e => e.Learner === id && e.state === 'Enrolled');
+  const enrolment = office.year && (await enrolmentsOf(id, office.year.id)).find(e => e.state === 'Enrolled');
   async function draw(news) {
     const { measurings: rows } = await get(`/api/schools/learners/${id}/health`);
     const add = () => {

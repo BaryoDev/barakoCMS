@@ -43,8 +43,9 @@ export const sectionName = s => s ? `${grade(s.GradeLevel)} ${s.Name}` : 'No sec
 // Two learners can have the same name, so the last digits of the LRN tell them apart where it may be seen.
 const pickName = l => l ? `${nameOf(l)}${l.Lrn ? ` (LRN ends in ${l.Lrn.slice(-4)})` : ''}` : 'Unknown learner';
 
-async function toField(field, { year, labels = {}, hints = {} }, value) {
+async function toField(field, { year, labels = {}, hints = {}, choices = {} }, value) {
   const base = { name: field.name, label: labels[field.name] ?? LABELS[field.name] ?? spaced(field.name), hint: hints[field.name] ?? HINTS[field.name], required: field.isRequired, value, max: field.validationRules.maxLength };
+  if (choices[field.name]) return { ...base, type: 'choice', options: choices[field.name] };
   if (GRADE_FIELDS.includes(field.name)) return { ...base, type: 'grade' };
   if (field.validationRules.pattern?.startsWith('^[0-9]{4}-')) return { ...base, type: 'date' };
   switch (field.type) {

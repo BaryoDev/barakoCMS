@@ -8,6 +8,9 @@ import { changed, mayLeave, settled } from '../work.js';
 import { gradesPlace } from './grades.js';
 
 const UNSAVED = 'scores';
+// The kinds of assessment the server knows.
+const COUNTS_FOR = [['written-work', 'Written work'], ['performance-task', 'Performance task'], ['summative-test-1', 'First summative test'], ['summative-test-2', 'Second summative test'], ['term-examination', 'Term examination']];
+const countsFor = code => COUNTS_FOR.find(c => c[0] === code)?.[1] ?? code;
 
 async function classesOf(office) {
   const [classes, sections, subjects] = await Promise.all([kept('class'), kept('section', { SchoolYear: office.year.id }), kept('subject')]);
@@ -31,6 +34,15 @@ async function list(office) {
 
 const currentTerm = terms => { const day = today(); return terms.find(t => t.StartsOn <= day && day <= t.EndsOn) ?? terms[0]; };
 
+async function learnersOf(cls) {
+  const found = [];
+  for (let page = 1; ; page++) {
+    const answer = await get(`/api/schools/classes/${cls}/learners?pageSize=100&page=${page}`);
+    found.push(...answer.items);
+    if (found.length >= answer.totalItems || !answer.items.length) return found;
+  }
+}
+
 async function onePage(office, { cls, term }) {
   const [classes, terms] = await Promise.all([classesOf(office), kept('school-term', { SchoolYear: office.year.id })]);
   const back = h('p', null, linkButton('Back to all classes', () => office.go('classes'), { id: 'back' }));
@@ -39,7 +51,7 @@ async function onePage(office, { cls, term }) {
   terms.sort((a, b) => a.Number - b.Number);
   const page = {
     office, cls: it, terms, term: terms.find(t => t.id === term) ?? currentTerm(terms), box: h('div'),
-    learners: (await get(`/api/schools/classes/${cls}/learners`)).items,
+    learners: await learnersOf(cls),
     mayWrite: office.me.creates('score') && it.Teacher === office.me.userId,
   };
   if (page.term) await drawScores(page);
@@ -64,7 +76,7 @@ async function drawScores(page, news) {
     fill(working, panel(item ? 'Change the item' : 'Add an item to the class record', await editor({
       type: 'class-record-item', id: item?.id, fixed: { Class: cls.id }, lockedAfter: ['Term'], year: office.year.id, values: { Term: term.id, GivenOn: today() },
       cancel: () => drawScores(page),
-      hints: { Component: item || !items.length ? 'The part of the grade it counts for, such as written work. Spell it the same way each time.' : `Used so far: ${[...new Set(items.map(i => i.Component))].join(', ')}.` },
+      choices: { Component: COUNTS_FOR },
       labels: { Component: 'Counts for', HighestPossibleScore: 'Highest possible score', GivenOn: 'Given on' },
       after: async (id, typed) => { page.term = page.terms.find(t => t.id === typed.Term) ?? term; await drawScores(page, item ? 'The item is changed.' : 'The item is added. Type the scores below.'); },
     })));
@@ -154,7 +166,7 @@ function grid(page, items, scores, edit) {
   showCount();
   return [
     h('div.scroll', { onkeydown: moveInGrid }, h('table.sheet', { id: 'scores' },
-      h('thead', null, h('tr', null, h('th.name', { scope: 'col' }, 'Learner'), items.map(i => h('th.item', { scope: 'col' }, i.Title, h('small', null, i.Component), h('small', null, shortDate(i.GivenOn)),
+      h('thead', null, h('tr', null, h('th.name', { scope: 'col' }, 'Learner'), items.map(i => h('th.item', { scope: 'col' }, i.Title, h('small', null, countsFor(i.Component)), h('small', null, shortDate(i.GivenOn)),
         page.mayWrite && linkButton('Change', edit(i), { 'aria-label': `Change ${i.Title}` }))))),
       h('tbody', null, h('tr.top-score', null, h('th.name', { scope: 'row' }, 'Highest possible score'), items.map(i => h('td', null, String(i.HighestPossibleScore)))),
         page.learners.map((l, r) => h('tr', null, h('th.name', { scope: 'row' }, l.displayName, l.status !== 'Enrolled' && h('small', null, statusWords(l.status))), items.map((i, c) => cell(i, l, r, c))))))),

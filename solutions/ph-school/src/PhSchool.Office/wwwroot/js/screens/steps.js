@@ -2,7 +2,7 @@ import { get, post } from '../api.js';
 import { button, done, facts, fill, flagNotes, h, table } from '../dom.js';
 import { sectionName } from '../editor.js';
 import { form } from '../form.js';
-import { change, create, forget, kept, open } from '../records.js';
+import { change, create, enrolmentsOf, forgetPlace, kept, open } from '../records.js';
 import { grade, peso, shortDate, sumOf, today, yearName } from '../words.js';
 import { statusTag } from './learners.js';
 
@@ -76,7 +76,7 @@ async function stepForm(office, enrolment, to, after, cancel) {
     action: words.action, cancel,
     async save(values, key) {
       const answer = await post(`/api/schools/enrolments/${enrolment.id}/steps`, { to, ...values }, key);
-      forget('enrolment');
+      forgetPlace(enrolment.Learner);
       return () => after(`The learner ${words.done}.`, answer.flags);
     },
   });
@@ -106,8 +106,7 @@ export async function yearSteps(office, learner, { ondone }) {
   const after = async (text, flags) => { await draw(text, flags); ondone?.(); };
 
   async function draw(news, flags) {
-    const [all, sections] = await Promise.all([kept('enrolment', { SchoolYear: office.year.id }), kept('section', { SchoolYear: office.year.id })]);
-    const mine = all.filter(e => e.Learner === learner);
+    const [mine, sections] = await Promise.all([enrolmentsOf(learner, office.year.id), kept('section', { SchoolYear: office.year.id })]);
     const now = mine.find(e => HOLDS_THE_YEAR.includes(e.state)) ?? mine.at(-1);
     const acting = h('div');
     const act = make => async () => { fill(acting, h('div.panel.open', null, await make(() => fill(acting)))); acting.querySelector('input,select,textarea')?.focus(); };

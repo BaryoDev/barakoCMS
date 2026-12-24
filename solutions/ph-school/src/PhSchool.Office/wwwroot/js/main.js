@@ -1,9 +1,9 @@
-import { Refused, claimTab, get, onSignInNeeded, signedInSchool } from './api.js';
+import { Refused, claimTab, get, onOfficeBusy, onSignInNeeded, signedInSchool } from './api.js';
 import { $, button, done, fill, h, message, select } from './dom.js';
 import { whoAmI } from './me.js';
 import { forgetEverything, kept } from './records.js';
 import { leave, signInOver, signInPage, watchIdle } from './signin.js';
-import { today, yearName } from './words.js';
+import { count, today, yearName } from './words.js';
 import { forgetAll, mayLeave } from './work.js';
 import { attendance } from './screens/attendance.js';
 import { charges } from './screens/charges.js';
@@ -31,6 +31,14 @@ function say(text, bad) {
   $('last').textContent = text ?? '';
   $('last').classList.toggle('bad', Boolean(bad));
 }
+
+// The seconds are seen, and a screen reader hears the line once.
+onOfficeBusy(seconds => {
+  const text = seconds ? `The office is busy, trying again in ${count(seconds, 'second')}.` : '';
+  if (!seconds || $('busy').hidden) $('busy-told').textContent = text;
+  $('busy').hidden = !seconds;
+  $('busy-seconds').textContent = text;
+});
 
 // The address only ever holds the name of the screen. What is open on it is kept in the tab's history.
 function go(screen, more = {}, text) {
@@ -74,7 +82,7 @@ async function redraw(text, list) {
 function drawTabs() {
   fill($('tabs'), office.screens.map(s => h('a', {
     href: `#${s.id}`, 'aria-current': s.id === here.screen ? 'page' : null,
-    onclick: e => { e.preventDefault(); forgetEverything(); go(s.id); },
+    onclick: e => { e.preventDefault(); if (s.id === here.screen) forgetEverything(); go(s.id); },
   }, s.label)));
   $('tabs').querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }

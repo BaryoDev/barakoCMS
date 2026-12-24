@@ -57,7 +57,7 @@ async function one(office, id) {
   const blank = h('input', { type: 'file', id: 'blank', accept: '.xlsx', onchange: e => { if (e.target.files[0]) blanks.set(id, e.target.files[0]); showBlank(); fill(result); } });
   showBlank();
   const query = values => new URLSearchParams({ ...values, ...(f.needs.includes('schoolYear') && { schoolYear: office.year.StartYear }) });
-  const send = (action, values) => call('POST', `/api/schools/forms/${id}/${action}?${query(values)}`, { file: blanks.get(id) });
+  const send = (action, values) => call('POST', `/api/schools/forms/${id}/${action}?${query(values)}`, { file: blanks.get(id), asks: true });
 
   const entry = entryForm({
     fields: await needsOf(office, f),

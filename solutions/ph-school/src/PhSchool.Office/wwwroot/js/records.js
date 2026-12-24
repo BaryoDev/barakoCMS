@@ -2,21 +2,36 @@ import { Refused, call, get, newId, put } from './api.js';
 import { byName } from './words.js';
 
 const PAGE = 100;
-let known = new Map();
+const MINUTE = 60_000;
 
-export const forget = (...types) => { for (const name of [...known.keys()]) if (types.includes(name.split('?')[0])) known.delete(name); };
-export const forgetEverything = () => { known = new Map(); };
+// What a school sets up before the year starts and seldom touches after that.
+const SET_UP = ['school-year', 'school-term', 'section', 'subject', 'class', 'document-requirement', 'voucher-programme', 'programme-term', 'slot-allotment', 'fee-schedule-line', 'payment-plan', 'payment-plan-date', 'school-profile'];
+// The long lists, and how long one is used before all of it is read again.
+const WHOLE_FOR = { learner: 15 * MINUTE, enrolment: 2 * MINUTE };
+const growsWithSchool = (type, where) => type in WHOLE_FOR && Object.keys(where).every(field => field === 'SchoolYear');
+let known = new Map();
+let lists = new Map();
+
+const placeOf = learner => ({ Learner: learner });
+const nameOfList = (type, where) => `${type}?${JSON.stringify(where)}`;
+const forgetIf = gone => { for (const name of [...known.keys()]) if (gone(name)) known.delete(name); };
+
+export function forget(...types) {
+  forgetIf(name => types.includes(name.split('?')[0]));
+  for (const list of [...lists.values()]) if (types.includes(list.type)) list.whole = list.read = 0;
+}
+export const forgetEverything = () => { known = new Map(); lists = new Map(); };
 
 const query = (type, where) => Object.entries(where)
   .reduce((text, [field, value]) => `${text}&filter[${field}][eq]=${encodeURIComponent(value)}`, `contentType=${type}`);
 
 const flat = item => ({ ...item.data, id: item.id, state: item.lifecycleState, savedBy: item.lastModifiedByName });
+const pageOf = (type, where, page) => get(`/api/contents?${query(type, where)}&pageSize=${PAGE}&sortOrder=asc&page=${page}`);
 
 // Every entry of a type, page by page. `where` holds ids, codes and dates only, never a child's details.
-export async function all(type, where = {}) {
-  const path = `/api/contents?${query(type, where)}&pageSize=${PAGE}&sortOrder=asc`;
-  const first = await get(`${path}&page=1`);
-  const rest = await inTurns(Array.from({ length: Math.ceil(first.totalItems / PAGE) - 1 }, (_, i) => i + 2), page => get(`${path}&page=${page}`));
+export async function all(type, where = {}, first) {
+  first ??= await pageOf(type, where, 1);
+  const rest = await inTurns(Array.from({ length: Math.ceil(first.totalItems / PAGE) - 1 }, (_, i) => i + 2), page => pageOf(type, where, page));
   return [first, ...rest].flatMap(p => p.items.map(flat));
 }
 
@@ -26,35 +41,120 @@ async function inTurns(items, run, atOnce = 6) {
   return answers;
 }
 
-const FRESH_FOR = 60_000;
-
-function keepFor(name, ask) {
+export function keepFor(name, time, ask) {
   const now = known.get(name);
-  if (now && Date.now() - now.at < FRESH_FOR) return now.answer;
+  if (now && Date.now() - now.at < time) return now.answer;
   const answer = ask().catch(problem => { known.delete(name); throw problem; });
   known.set(name, { at: Date.now(), answer });
   return answer;
 }
 
-// The same, kept in memory for a minute, or until something of that type is saved here. Not longer,
-// since a colleague at another computer changes the same records.
-export const kept = (type, where = {}) => keepFor(`${type}?${JSON.stringify(where)}`, () => all(type, where));
+/*
+ * The same, kept in memory for a short while, so the screens share it, or until something of that type is
+ * saved here. Not longer, since a colleague at another computer changes the same records. Pressing the tab
+ * of the open screen reads everything again.
+ */
+export const kept = (type, where = {}) => growsWithSchool(type, where) ? grown(listOf(type, where), WHOLE_FOR[type]) : keepFor(nameOfList(type, where), SET_UP.includes(type) ? 5 * MINUTE : MINUTE, () => all(type, where));
 
-export const shape = type => keepFor(`shape:${type}`, () => get(`/api/contents/types/${type}`));
+/*
+ * The lists that grow with the school take a request for every hundred entries. The server lists the oldest
+ * first, so what was added since is on the last page: that one is read again each time, and the whole list
+ * only once in a while, for what a colleague changed in an older entry.
+ */
+const listOf = (type, where) => {
+  const name = nameOfList(type, where);
+  if (!lists.has(name)) lists.set(name, { type, where, rows: null, read: 0, whole: 0 });
+  return lists.get(name);
+};
 
-// Who works at the school, or null while the server does not have that list.
-export const staff = () => keepFor('staff', () => get('/api/schools/staff').then(answer => answer.items, problem => {
-  if (problem instanceof Refused && problem.status === 404) return null;
-  throw problem;
-}));
+function grown(list, wholeFor) {
+  if (list.rows && Date.now() - list.read < 10_000) return Promise.resolve(list.rows);
+  return list.reading ??= readList(list, wholeFor).finally(() => { list.reading = null; });
+}
+
+async function readList(list, wholeFor) {
+  const now = Date.now();
+  const longer = list.rows && now - list.whole < wholeFor ? await readEnd(list) : null;
+  if (!longer) {
+    const first = list.first && now - list.first.at < MINUTE ? list.first.answer : undefined;
+    list.rows = await all(list.type, list.where, first);
+    list.whole = now;
+  } else list.rows = longer;
+  list.first = null;
+  list.read = now;
+  return list.rows;
+}
+
+// Null when the end does not fit the rest, because an entry is gone or many were added. Then all is read again.
+async function readEnd({ type, where, rows }) {
+  const from = Math.floor(rows.length / PAGE) * PAGE;
+  const answer = await pageOf(type, where, from / PAGE + 1);
+  const end = answer.items.map(flat);
+  const before = new Set(rows.slice(0, from).map(r => r.id));
+  const fits = from + end.length === answer.totalItems && !end.some(r => before.has(r.id)) && rows.slice(from).every(r => end.some(e => e.id === r.id));
+  return fits ? [...rows.slice(0, from), ...end] : null;
+}
+
+// In their own places, since the end of the list is found by where it begins.
+function putIn(list, fresh) {
+  if (!list?.rows) return;
+  const byId = new Map(fresh.map(r => [r.id, r]));
+  const here = new Set(list.rows.map(r => r.id));
+  list.rows = [...list.rows.map(r => byId.get(r.id) ?? r), ...fresh.filter(r => !here.has(r.id))];
+}
+
+export async function learners() {
+  const list = listOf('learner', {});
+  const rows = await kept('learner');
+  if (list.byIdOf !== rows) { list.byIdOf = rows; list.byId = new Map(rows.map(l => [l.id, l])); }
+  return { list: rows, byId: list.byId };
+}
+
+// How many there are, for one request. The answer is used again when the whole list is wanted next.
+export async function learnerCount() {
+  const list = listOf('learner', {});
+  if (list.rows) return list.rows.length;
+  list.first = { at: Date.now(), answer: await pageOf('learner', {}, 1) };
+  return list.first.answer.totalItems;
+}
+
+// The places of one learner in a year, always as they are now, and the list of the year with them.
+export async function enrolmentsOf(learner, year) {
+  const rows = (await keepFor(nameOfList('enrolment', placeOf(learner)), 5_000, () => all('enrolment', placeOf(learner)))).filter(e => e.SchoolYear === year);
+  putIn(lists.get(nameOfList('enrolment', { SchoolYear: year })), rows);
+  return rows;
+}
+
+// Also out of the lists of a section, which the learner may have joined or left.
+export const forgetPlace = learner => forgetIf(name => name === nameOfList('enrolment', placeOf(learner)) || name.startsWith('enrolment?{"Section"'));
+
+// After a save here. A long list is not thrown away for one entry.
+function changedHere(type, id, data) {
+  if (type === 'enrolment') { forgetPlace(data.Learner); return; }
+  if (type !== 'learner') { forget(type); return; }
+  const list = listOf('learner', {});
+  if (id) putIn(list, [{ ...data, id }]); else list.read = 0;
+}
+
+export const shape = type => keepFor(`shape:${type}`, 15 * MINUTE, () => get(`/api/contents/types/${type}`));
+
+// Who works at the school, or null for a role that may not see the list.
+export const staff = () => keepFor('staff', 5 * MINUTE, async () => {
+  const people = [];
+  try {
+    for (let page = 1; ; page++) {
+      const answer = await get(`/api/schools/staff?pageSize=${PAGE}&page=${page}`);
+      people.push(...answer.items);
+      if (people.length >= answer.totalItems || !answer.items.length) return people;
+    }
+  } catch (problem) {
+    if (problem instanceof Refused && problem.status === 403) return null;
+    throw problem;
+  }
+});
 
 const middleInitial = name => { const letter = /\p{L}/u.exec(name ?? '')?.[0]; return letter && `${letter.toUpperCase()}.`; };
 export const nameOf = l => l ? `${l.LastName}, ${[l.FirstName, l.NameExtension, middleInitial(l.MiddleName)].filter(Boolean).join(' ')}` : 'A learner who is not on the list';
-
-export async function learners() {
-  const list = await kept('learner');
-  return { list, byId: new Map(list.map(l => [l.id, l])) };
-}
 
 export const sortByLearner = (rows, learnerOf) => rows.sort((a, b) => byName(nameOf(learnerOf(a)), nameOf(learnerOf(b))));
 
@@ -66,22 +166,14 @@ export async function open(id) {
 
 export async function create(type, data, key) {
   const made = await call('POST', '/api/contents', { body: { contentType: type, data }, key }).then(r => r.json());
-  forget(type);
+  changedHere(type, null, data);
   return made.id;
 }
 
 // Sends the whole entry back with the version it was read at, so a newer change by somebody else is not lost.
 export async function change(type, id, data, tag, key) {
   await put(`/api/contents/${id}`, { data }, key, tag && { 'If-Match': tag });
-  forget(type);
+  changedHere(type, id, data);
 }
 
 export const createStep = (type, data) => ({ op: 'create', id: newId(), contentType: type, data });
-
-export async function createMany(type, steps) {
-  for (let i = 0; i < steps.length; i += 100) {
-    const part = steps.slice(i, i + 100);
-    await call('POST', '/api/contents/batch', { body: { steps: part }, key: part[0].id });
-  }
-  forget(type);
-}
