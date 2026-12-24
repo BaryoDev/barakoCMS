@@ -1,6 +1,6 @@
 import { isUncertain } from './errors.mjs';
 
-const KEPT_HERE = 'No internet: it is kept on this device and sent by itself later. Its number comes then.';
+const KEPT_HERE = 'No internet: it is kept on this device and sent by itself later. If it gets a number, that comes then.';
 
 function withQueue(said) {
   const message = typeof said === 'string' ? { title: said } : said;

@@ -165,6 +165,17 @@
           "name": "Detail",
           "displayName": "Detail",
           "type": "text"
+        },
+        {
+          "name": "ApprovedBy",
+          "displayName": "Approved by",
+          "type": "reference",
+          "referenceType": "staff"
+        },
+        {
+          "name": "Reason",
+          "displayName": "Reason",
+          "type": "text"
         }
       ]
     },
@@ -806,6 +817,11 @@
           "name": "LateRate",
           "displayName": "Late check-out, share of the room rate",
           "type": "decimal"
+        },
+        {
+          "name": "EventTerms",
+          "displayName": "Terms for events",
+          "type": "text"
         }
       ],
       "isSingleton": true
@@ -1121,6 +1137,14 @@
           "displayName": "Merged into",
           "type": "reference",
           "referenceType": "customer"
+        },
+        {
+          "name": "DaysToPay",
+          "displayName": "Days to pay",
+          "type": "int",
+          "validationRules": {
+            "min": 0
+          }
         }
       ],
       "lifecycle": {
@@ -1972,6 +1996,12 @@
           "referenceType": "staff"
         },
         {
+          "name": "BasedOn",
+          "displayName": "Takes the place of, or takes back",
+          "type": "reference",
+          "referenceType": "folioLine"
+        },
+        {
           "name": "VoidReason",
           "displayName": "Void reason",
           "type": "text"
@@ -2384,6 +2414,569 @@
             }
           ],
           "message": "A charge is never edited. Void it or correct it with a new line."
+        },
+        {
+          "name": "taken-back-once-charged",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Qty",
+              "op": "lt",
+              "value": "0"
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{BasedOn}}",
+              "contentType": "folioLine",
+              "field": "Qty",
+              "as": "qty"
+            },
+            {
+              "kind": "field",
+              "ref": "{{BasedOn}}",
+              "contentType": "folioLine",
+              "field": "UnitPrice",
+              "as": "price"
+            },
+            {
+              "kind": "value",
+              "value": "{{= let.price * let.qty + Qty * UnitPrice }}",
+              "as": "left"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "ref": "{{BasedOn}}",
+              "contentType": "folioLine",
+              "field": "Booking",
+              "op": "eq",
+              "value": "{{Booking}}"
+            },
+            {
+              "kind": "field",
+              "ref": "{{BasedOn}}",
+              "contentType": "folioLine",
+              "field": "Kind",
+              "op": "eq",
+              "value": "{{Kind}}"
+            },
+            {
+              "kind": "field",
+              "field": "let.qty",
+              "op": "gt",
+              "value": "0"
+            },
+            {
+              "kind": "field",
+              "field": "let.left",
+              "op": "gte",
+              "value": "0"
+            }
+          ],
+          "message": "A line below zero must take back a charge of this bill, and no more than it."
+        },
+        {
+          "name": "night-of-the-charge",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "in",
+              "value": "Room,Function,ExtraBed,ExtraBreakfast"
+            }
+          ],
+          "all": [
+            {
+              "kind": "related",
+              "ref": "{{RoomNight}}",
+              "contentType": "roomNight"
+            }
+          ],
+          "message": "A room charge belongs to a night that is held."
+        },
+        {
+          "name": "deduction-approved",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "Deduction"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "ApprovedBy",
+              "op": "notEmpty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "ref": "{{ApprovedBy}}",
+              "contentType": "staff",
+              "field": "Position",
+              "op": "in",
+              "value": "Owner,Supervisor"
+            }
+          ],
+          "message": "A deduction takes money off a bill. The owner or a supervisor must approve it."
+        },
+        {
+          "name": "manual-discount-approved",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "DiscountKind",
+              "op": "eq",
+              "value": "Manual"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "ApprovedBy",
+              "op": "notEmpty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "ref": "{{ApprovedBy}}",
+              "contentType": "staff",
+              "field": "Position",
+              "op": "in",
+              "value": "Owner,Supervisor"
+            }
+          ],
+          "message": "This discount is not in the price list. The owner or a supervisor must approve it."
+        },
+        {
+          "name": "item-price-approved",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Item",
+              "op": "notEmpty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "Qty",
+              "op": "gt",
+              "value": "0"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Item}}",
+              "contentType": "item",
+              "field": "Price",
+              "op": "gt",
+              "value": "{{UnitPrice}}"
+            },
+            {
+              "kind": "field",
+              "ref": "{{BasedOn}}",
+              "contentType": "folioLine",
+              "field": "UnitPrice",
+              "op": "lte",
+              "value": "{{UnitPrice}}",
+              "negate": true
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "ApprovedBy",
+              "op": "notEmpty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "ref": "{{ApprovedBy}}",
+              "contentType": "staff",
+              "field": "Position",
+              "op": "in",
+              "value": "Owner,Supervisor"
+            }
+          ],
+          "message": "This price is below the price list. The owner or a supervisor must approve it."
+        },
+        {
+          "name": "package-price-approved",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Package",
+              "op": "notEmpty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "Qty",
+              "op": "gt",
+              "value": "0"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Package}}",
+              "contentType": "hotelPackage",
+              "field": "Price",
+              "op": "gt",
+              "value": "{{UnitPrice}}"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Package}}",
+              "contentType": "hotelPackage",
+              "field": "ExtraGuestPrice",
+              "op": "ne",
+              "value": "{{UnitPrice}}"
+            },
+            {
+              "kind": "field",
+              "ref": "{{BasedOn}}",
+              "contentType": "folioLine",
+              "field": "UnitPrice",
+              "op": "lte",
+              "value": "{{UnitPrice}}",
+              "negate": true
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "ApprovedBy",
+              "op": "notEmpty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "ref": "{{ApprovedBy}}",
+              "contentType": "staff",
+              "field": "Position",
+              "op": "in",
+              "value": "Owner,Supervisor"
+            }
+          ],
+          "message": "This price is below the package price. The owner or a supervisor must approve it."
+        },
+        {
+          "name": "room-price-approved",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "in",
+              "value": "Room,Function"
+            },
+            {
+              "kind": "field",
+              "field": "Qty",
+              "op": "gt",
+              "value": "0"
+            },
+            {
+              "kind": "field",
+              "ref": "{{RoomNight}}",
+              "contentType": "roomNight",
+              "field": "Breakfast",
+              "op": "eq",
+              "value": "true",
+              "negate": true
+            },
+            {
+              "kind": "field",
+              "ref": "{{BasedOn}}",
+              "contentType": "folioLine",
+              "field": "UnitPrice",
+              "op": "lte",
+              "value": "{{UnitPrice}}",
+              "negate": true
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{RoomNight}}",
+              "contentType": "roomNight",
+              "field": "Rate",
+              "as": "rate"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "ApprovedBy",
+              "op": "notEmpty",
+              "value": "",
+              "if": [
+                {
+                  "kind": "field",
+                  "ref": "{{let.rate}}",
+                  "contentType": "roomRate",
+                  "field": "RoomOnly",
+                  "op": "gt",
+                  "value": "{{UnitPrice}}"
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "ref": "{{ApprovedBy}}",
+              "contentType": "staff",
+              "field": "Position",
+              "op": "in",
+              "value": "Owner,Supervisor",
+              "if": [
+                {
+                  "kind": "field",
+                  "ref": "{{let.rate}}",
+                  "contentType": "roomRate",
+                  "field": "RoomOnly",
+                  "op": "gt",
+                  "value": "{{UnitPrice}}"
+                }
+              ]
+            }
+          ],
+          "message": "This price is below the price list. The owner or a supervisor must approve it."
+        },
+        {
+          "name": "room-with-breakfast-price-approved",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "in",
+              "value": "Room,Function"
+            },
+            {
+              "kind": "field",
+              "field": "Qty",
+              "op": "gt",
+              "value": "0"
+            },
+            {
+              "kind": "field",
+              "ref": "{{RoomNight}}",
+              "contentType": "roomNight",
+              "field": "Breakfast",
+              "op": "eq",
+              "value": "true"
+            },
+            {
+              "kind": "field",
+              "ref": "{{BasedOn}}",
+              "contentType": "folioLine",
+              "field": "UnitPrice",
+              "op": "lte",
+              "value": "{{UnitPrice}}",
+              "negate": true
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{RoomNight}}",
+              "contentType": "roomNight",
+              "field": "Rate",
+              "as": "rate"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "ApprovedBy",
+              "op": "notEmpty",
+              "value": "",
+              "if": [
+                {
+                  "kind": "field",
+                  "ref": "{{let.rate}}",
+                  "contentType": "roomRate",
+                  "field": "WithBreakfast",
+                  "op": "gt",
+                  "value": "{{UnitPrice}}"
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "ref": "{{ApprovedBy}}",
+              "contentType": "staff",
+              "field": "Position",
+              "op": "in",
+              "value": "Owner,Supervisor",
+              "if": [
+                {
+                  "kind": "field",
+                  "ref": "{{let.rate}}",
+                  "contentType": "roomRate",
+                  "field": "WithBreakfast",
+                  "op": "gt",
+                  "value": "{{UnitPrice}}"
+                }
+              ]
+            }
+          ],
+          "message": "This price is below the price list. The owner or a supervisor must approve it."
+        },
+        {
+          "name": "extra-bed-price-approved",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "ExtraBed"
+            },
+            {
+              "kind": "field",
+              "field": "Qty",
+              "op": "gt",
+              "value": "0"
+            },
+            {
+              "kind": "field",
+              "ref": "{{BasedOn}}",
+              "contentType": "folioLine",
+              "field": "UnitPrice",
+              "op": "lte",
+              "value": "{{UnitPrice}}",
+              "negate": true
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{RoomNight}}",
+              "contentType": "roomNight",
+              "field": "Rate",
+              "as": "rate"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "ApprovedBy",
+              "op": "notEmpty",
+              "value": "",
+              "if": [
+                {
+                  "kind": "field",
+                  "ref": "{{let.rate}}",
+                  "contentType": "roomRate",
+                  "field": "ExtraBed",
+                  "op": "gt",
+                  "value": "{{UnitPrice}}"
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "ref": "{{ApprovedBy}}",
+              "contentType": "staff",
+              "field": "Position",
+              "op": "in",
+              "value": "Owner,Supervisor",
+              "if": [
+                {
+                  "kind": "field",
+                  "ref": "{{let.rate}}",
+                  "contentType": "roomRate",
+                  "field": "ExtraBed",
+                  "op": "gt",
+                  "value": "{{UnitPrice}}"
+                }
+              ]
+            }
+          ],
+          "message": "This price is below the price list. The owner or a supervisor must approve it."
+        },
+        {
+          "name": "extra-breakfast-price-approved",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "ExtraBreakfast"
+            },
+            {
+              "kind": "field",
+              "field": "Qty",
+              "op": "gt",
+              "value": "0"
+            },
+            {
+              "kind": "field",
+              "ref": "{{BasedOn}}",
+              "contentType": "folioLine",
+              "field": "UnitPrice",
+              "op": "lte",
+              "value": "{{UnitPrice}}",
+              "negate": true
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{RoomNight}}",
+              "contentType": "roomNight",
+              "field": "Rate",
+              "as": "rate"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "ApprovedBy",
+              "op": "notEmpty",
+              "value": "",
+              "if": [
+                {
+                  "kind": "field",
+                  "ref": "{{let.rate}}",
+                  "contentType": "roomRate",
+                  "field": "ExtraBreakfast",
+                  "op": "gt",
+                  "value": "{{UnitPrice}}"
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "ref": "{{ApprovedBy}}",
+              "contentType": "staff",
+              "field": "Position",
+              "op": "in",
+              "value": "Owner,Supervisor",
+              "if": [
+                {
+                  "kind": "field",
+                  "ref": "{{let.rate}}",
+                  "contentType": "roomRate",
+                  "field": "ExtraBreakfast",
+                  "op": "gt",
+                  "value": "{{UnitPrice}}"
+                }
+              ]
+            }
+          ],
+          "message": "This price is below the price list. The owner or a supervisor must approve it."
         }
       ]
     },
@@ -3288,6 +3881,12 @@
           "name": "VoidReason",
           "displayName": "Void reason",
           "type": "text"
+        },
+        {
+          "name": "ApprovedBy",
+          "displayName": "Approved by",
+          "type": "reference",
+          "referenceType": "staff"
         }
       ],
       "lifecycle": {
@@ -3485,6 +4084,35 @@
             }
           ],
           "message": "That shift is closed, so its report is final. Enter a refund instead."
+        },
+        {
+          "name": "refund-approved",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "Refund"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "ApprovedBy",
+              "op": "notEmpty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "ref": "{{ApprovedBy}}",
+              "contentType": "staff",
+              "field": "Position",
+              "op": "in",
+              "value": "Owner,Supervisor"
+            }
+          ],
+          "message": "A refund needs the name of the owner or a supervisor who approved it."
         }
       ]
     },
@@ -6865,6 +7493,14 @@
           "type": "string"
         },
         {
+          "name": "CreditSeq",
+          "displayName": "Place among the sales on account of the customer",
+          "type": "int",
+          "validationRules": {
+            "min": 1
+          }
+        },
+        {
           "name": "ReturnOf",
           "displayName": "Returns goods of",
           "type": "reference",
@@ -6934,7 +7570,8 @@
               "DueDate",
               "Customer",
               "CustomerName",
-              "ApprovedBy"
+              "ApprovedBy",
+              "CreditSeq"
             ]
           },
           {
@@ -6969,6 +7606,13 @@
           "name": "OneKey",
           "fields": [
             "Key"
+          ]
+        },
+        {
+          "name": "OneAtATimeOnAccount",
+          "fields": [
+            "Customer",
+            "CreditSeq"
           ]
         }
       ],
@@ -7075,19 +7719,24 @@
           "transition": "Complete",
           "if": [
             {
-              "kind": "field",
-              "field": "Customer",
-              "op": "empty",
-              "value": ""
+              "kind": "related",
+              "contentType": "payment",
+              "where": "Sale={{Key}};Kind=OnAccount",
+              "state": "Posted"
             }
           ],
           "all": [
             {
-              "kind": "related",
-              "contentType": "payment",
-              "where": "Sale={{Key}};Kind=OnAccount",
-              "state": "Posted",
-              "negate": true
+              "kind": "field",
+              "field": "Customer",
+              "op": "notEmpty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "CreditSeq",
+              "op": "notEmpty",
+              "value": ""
             }
           ],
           "message": "Choose the customer who will pay later."
@@ -9387,6 +10036,15 @@
           }
         },
         {
+          "name": "Seq",
+          "displayName": "Place in the account of the supplier",
+          "type": "int",
+          "isRequired": true,
+          "validationRules": {
+            "min": 1
+          }
+        },
+        {
           "name": "BusinessDate",
           "displayName": "Business date",
           "type": "string",
@@ -9453,6 +10111,15 @@
           }
         ]
       },
+      "uniqueness": [
+        {
+          "name": "OnePlaceInTheAccount",
+          "fields": [
+            "Supplier",
+            "Seq"
+          ]
+        }
+      ],
       "rules": [
         {
           "name": "dates",

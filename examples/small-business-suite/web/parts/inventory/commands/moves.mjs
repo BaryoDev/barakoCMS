@@ -1,6 +1,6 @@
 // Stock that moves without a sale or a delivery: opening stock, adjustments, own use, transfers and counts.
 import {
-  STEP_LIMIT, byId, cmp, command, create, dec, fail, getOne, isBlank, itemsFor, listAll, nowText, orZero, qtyFrom, reasonOf, today, transition,
+  STEP_LIMIT, cmp, command, create, dec, fail, getOne, isBlank, itemsFor, listAll, nowText, orZero, qtyFrom, reasonOf, today, transition,
 } from './common.mjs';
 import { bringIn, carry, noRepeats, openLevels, placeFor, stockItems, takeOut, unitCostOf } from './stock.mjs';
 
@@ -114,7 +114,7 @@ export async function recordCount(store, input, ctx) {
   return command(ctx, [step], { id: step.id, differences: Lines.filter((line) => line.Expected !== line.Counted).length });
 }
 
-export const differenceOf = (line) => dec(line.Counted).sub(line.Expected);
+const differenceOf = (line) => dec(line.Counted).sub(line.Expected);
 
 /**
  * Posts the differences of a count. A long count is posted in groups: `result.left` says how many differences are still to be
@@ -176,5 +176,3 @@ export async function addItem(store, input, ctx) {
   const opening = bringIn(levels, item, place.id, qty, qty.mul(input.cost ?? 0), moveStep(ctx, { kind: 'Opening', item, location: place.id }));
   return finish(ctx, [...steps, ...opening], levels, { id });
 }
-
-export const itemMap = async (store) => byId(await listAll(store, 'item'));

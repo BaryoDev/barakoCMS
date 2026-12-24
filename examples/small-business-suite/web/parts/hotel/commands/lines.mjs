@@ -33,7 +33,7 @@ export function reversalData(line, ctx, reason) {
     ? { Qty: -1, UnitPrice: stored(line.RestDue), PercentOff: null, AmountOff: null }
     : { Qty: dec(line.Qty).neg().toNumber() };
   return {
-    ...facts, ...price, BusinessDate: today(ctx), Shift: ctx.shift,
+    ...facts, ...price, BasedOn: line.id, BusinessDate: today(ctx), Shift: ctx.shift,
     Description: `Taken back: ${line.Description}, ${dayText(line.Night ?? line.BusinessDate)} (${reason})`,
   };
 }
@@ -55,6 +55,6 @@ export const postingDay = (night, ctx) => later(night, today(ctx));
 export const newLine = (ctx, data) => create('folioLine', ctx.id(), { DiscountKind: 'None', ...data, Shift: ctx.shift });
 
 /** A line that takes the place of another: same day when that day is still open, otherwise today, with the old line's VAT rates. */
-export const replacement = (line, ctx, changes) => newLine(ctx, { ...lineFacts(line), BusinessDate: postingDay(line.BusinessDate, ctx), ...changes });
+export const replacement = (line, ctx, changes) => newLine(ctx, { ...lineFacts(line), BasedOn: line.id, BusinessDate: postingDay(line.BusinessDate, ctx), ...changes });
 
 export const withRates = (data, tax) => ({ ...data, ...taxFields(tax.on(data.BusinessDate)) });

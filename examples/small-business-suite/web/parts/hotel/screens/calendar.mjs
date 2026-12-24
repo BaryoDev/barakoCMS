@@ -2,6 +2,7 @@ import { html, Screen, Row, Choice, Loading, TimelineGrid, DayNav, StatusTag, Bu
 import { calendar } from '../reports.mjs';
 import { unblockRoom } from '../commands.mjs';
 import { BOOKING_STATUS, ROOM_STATE, above, flat, stayText } from './common.mjs';
+import { AddToBooking } from './add-to-booking.mjs';
 import { CloseRoomDialog } from './room-dialogs.mjs';
 
 const TOOLS = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 'calc(var(--gap) * 2)' };
@@ -26,6 +27,7 @@ export function Calendar({ store, ctx, run, navigate }) {
   const [closed, setClosed] = useState(null);
   const [closing, setClosing] = useState(null);
   const [picked, setPicked] = useState(null);
+  const [adding, setAdding] = useState(null);
   const toast = useToast();
   const change = (patch) => { Object.assign(kept, view, patch); setView({ ...view, ...patch }); };
   const days = Number(view.days);
@@ -64,17 +66,18 @@ export function Calendar({ store, ctx, run, navigate }) {
     }}<//>
     <${ClosedRoom} bar=${closed} rooms=${read.value?.rooms ?? []} run=${run} onClose=${() => setClosed(null)} />
     <${Picked} picked=${picked} today=${today} onClose=${() => setPicked(null)} onBook=${() => navigate('hotel-new', { room: picked.room.id, from: picked.from, to: picked.to })}
-      onCloseRoom=${() => { setClosing({ room: picked.room.id, from: picked.from, to: picked.to }); setPicked(null); }} />
+      onAdd=${() => { setAdding(picked); setPicked(null); }} onCloseRoom=${() => { setClosing({ room: picked.room.id, from: picked.from, to: picked.to }); setPicked(null); }} />
+    ${adding && html`<${AddToBooking} store=${store} picked=${adding} onClose=${() => setAdding(null)} onChoose=${(id) => navigate('hotel-bill', { id, add: adding.room.id, from: adding.from, to: adding.to })} />`}
     <${CloseRoomDialog} open=${closing !== null} ...${closing ?? {}} rooms=${read.value?.rooms ?? []} today=${today} run=${run} onClose=${() => setClosing(null)} />
   <//>`;
 }
 
-function Picked({ picked, today, onClose, onBook, onCloseRoom }) {
+function Picked({ picked, today, onClose, onBook, onAdd, onCloseRoom }) {
   if (!picked) return null;
   const { room, from, to } = picked;
   const notReady = from === today && ROOM_STATE[room.state]?.tone !== 'good';
   return html`<${Dialog} open title=${`Room ${room.code}`} size="small" onClose=${onClose}
-    footer=${html`<${Button} icon="lock" onClick=${onCloseRoom}>Close the room<//><${Button} main onClick=${onBook}>New booking<//>`}>
+    footer=${html`<${Button} icon="lock" onClick=${onCloseRoom}>Close the room<//><${Button} onClick=${onAdd}>Add to a booking<//><${Button} main onClick=${onBook}>New booking<//>`}>
     <${Stack}><${Facts} items=${[['Type', room.type], ['Nights', stayText(from, to)]]} />
       ${notReady && html`<${Notice} tone="wait" title=${`This room is not ready: ${ROOM_STATE[room.state]?.label.toLowerCase() ?? room.state}`}>It can be booked now, and must be clean before the guest checks in.<//>`}<//>
   <//>`;

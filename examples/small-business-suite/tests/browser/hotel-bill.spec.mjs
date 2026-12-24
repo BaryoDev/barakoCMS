@@ -7,6 +7,7 @@ await check('bill', 'a booking from the calendar, changed and settled', async (h
   const { page, main, dialog, keep, button, box, go, sees, closed, text } = hotel;
   const says = async (...lines) => { const all = await text(main.getByLabel('How the total is made up')); for (const line of lines) assert.ok(all.includes(line), `The bill should say "${line}". It says: ${all}`); };
   const settles = (line) => main.getByLabel('How the total is made up').getByText(line, { exact: true }).first().waitFor();
+  const agreed = () => box('Approved by', dialog).selectOption({ index: 1 });
   const save = async (name) => { await button(name, dialog).click(); await closed(); };
 
   await openShift(hotel);
@@ -50,13 +51,17 @@ await check('bill', 'a booking from the calendar, changed and settled', async (h
   await button('Correct it', dialog).click();
   await box('How many', dialog).fill('1');
   await box('Why is it corrected?', dialog).fill('Only one was given');
+  await agreed();
   await save('Save the correction');
   await settles('2,290.00');
   await button(/Extra towel/, main).click();
   await button('Void', dialog).click();
-  await page.getByLabel('Why is it voided?').fill('Given back unused');
-  await button('Void the charge').click();
-  await closed();
+  await box('Why is it voided?', dialog).fill('Given back unused');
+  await button('Void the charge', dialog).click();
+  await sees('Choose one.', dialog);
+  await keep('approval');
+  await agreed();
+  await save('Void the charge');
   await settles('2,240.00');
   await button(/voided charges/, main).click();
   await keep('voided');
@@ -67,7 +72,9 @@ await check('bill', 'a booking from the calendar, changed and settled', async (h
   await keep('dates');
   await save('Save the new date');
   await settles('3,360.00');
-  await button('Move room').click();
+  await button('Rooms and nights').click();
+  await keep('rooms-menu');
+  await button('Move to another room', dialog).click();
   await box('Move into room', dialog).selectOption({ index: 2 });
   await sees('Charges after', dialog);
   await keep('move');
@@ -76,8 +83,10 @@ await check('bill', 'a booking from the calendar, changed and settled', async (h
 
   await button('Give discount').click();
   await dialog.getByRole('radio', { name: 'Other' }).check();
+  await box('Kind of discount', dialog).selectOption({ label: 'Agreed with the guest' });
   await box('Percent off', dialog).fill('10');
   await box('Reason', dialog).fill('Opening promo');
+  await agreed();
   await sees('3,024.00', dialog);
   await keep('discount');
   await save('Save the discount');
@@ -103,6 +112,7 @@ await check('bill', 'a booking from the calendar, changed and settled', async (h
   await keep('give-back');
   await button(/^Give back 2,016/).click();
   await box('Why?', dialog).fill('Two nights not used');
+  await agreed();
   await keep('refund');
   await save('Give the money back');
   await says('Left to pay 0.00');

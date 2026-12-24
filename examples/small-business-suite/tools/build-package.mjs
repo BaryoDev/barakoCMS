@@ -64,7 +64,7 @@ export function buildPackages(parts) {
 
   const transitions = selfTransitions(expanded, errors);
   files['self-transitions.json'] = `${JSON.stringify(transitions, null, 2)}\n`;
-  files['self-transitions.env'] = Object.entries(transitions)
+  files['self-transitions.example.txt'] = Object.entries(transitions)
     .flatMap(([type, names]) => names.map((name) => `Lifecycle__AllowSelfTransition__${type}__${name}=true\n`))
     .join('');
 

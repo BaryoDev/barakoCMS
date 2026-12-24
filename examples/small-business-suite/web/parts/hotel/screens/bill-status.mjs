@@ -1,6 +1,8 @@
 import { html, Dialog, Form, Stack, Facts, Notice, TextInput, Button, useForm, addDays, money, dec, showDate } from '../../../shell/kit.mjs';
 import { checkIn, checkOut, cancelBooking, markNoShow, reopenBooking } from '../commands.mjs';
-import { above, below, isManager, nightsText, said, stayText } from './common.mjs';
+import { Approver } from './approver.mjs';
+import { LateCharge } from './bill-late.mjs';
+import { above, below, nightsText, said, stayText } from './common.mjs';
 
 export function CheckInDialog({ ctx, run, data, onClose }) {
   const { booking } = data;
@@ -20,18 +22,17 @@ export function CheckInDialog({ ctx, run, data, onClose }) {
   <//>`;
 }
 
-export function CheckOutDialog({ ctx, run, data, open, shift, onClose }) {
+export function CheckOutDialog({ store, ctx, run, data, lists, open, shift, onClose }) {
   const { booking, totals } = data;
   const day = ctx.businessDate;
   // The first night counts as used even when the guest leaves on the day they came.
   const slept = day > booking.Arrival ? day : addDays(booking.Arrival, 1);
   const early = booking.Departure > slept;
   const settled = dec(totals.balance).isZero() && dec(totals.depositHeld).isZero();
-  const manager = isManager(ctx);
   const form = useForm({
-    initial: { balanceNote: '' },
+    initial: { balanceNote: '', approvedBy: '' },
     submit: async (v) => {
-      await run(checkOut, { booking: booking.id, ...(v.balanceNote.trim() ? { balanceNote: v.balanceNote.trim() } : {}) }, { saved: said(`${booking.GuestName} is checked out`, `Room ${booking.rooms.join(', ')} is now on the list to clean.`) });
+      await run(checkOut, { booking: booking.id, ...(v.balanceNote.trim() ? { balanceNote: v.balanceNote.trim(), approvedBy: v.approvedBy || null } : {}) }, { saved: said(`${booking.GuestName} is checked out`, `Room ${booking.rooms.join(', ')} is now on the list to clean.`) });
       onClose();
     },
   });
@@ -42,16 +43,12 @@ export function CheckOutDialog({ ctx, run, data, open, shift, onClose }) {
       <p>Change the leaving date first. The nights not used come off the bill, and the room is free again. Then check them out.</p>
     <//>`;
   }
-  if (!settled && !manager) {
-    return html`<${Dialog} open title="Not settled yet" onClose=${onClose} footer=${html`<${Button} onClick=${onClose}>Go back<//>${shift && above(totals.balance) && html`<${Button} main onClick=${() => open('pay')}>Take payment<//>`}`}>
-      <${Notice} tone="wait" title=${why}>${above(totals.balance) ? 'Take the payment, then check the guest out.' : 'Open the payment on the bill to give the money back, then check the guest out.'} A supervisor can check the guest out with a note.<//>
-    <//>`;
-  }
   return html`<${Dialog} open title=${`Check out ${booking.GuestName}`} onClose=${onClose}>
     <${Form} form=${form} big submitLabel="Check out" hotkey="F9" onCancel=${onClose}><${Stack}>
       <${Facts} items=${[['Room', booking.rooms.join(', ')], ['Stay', stayText(booking.Arrival, booking.Departure)], ['Charges', money(totals.charges, { currency: true })], ['Paid', money(totals.paid, { currency: true })]]} />
-      ${settled ? html`<${Notice} tone="good" title="Nothing is left to pay">Ask for the room key before saving.<//>` : html`<${Notice} tone="wait" title=${why}>Write why the guest may leave like this. It is kept on the bill.<//>
-        <${TextInput} label="Why may the guest leave with this unsettled?" required multiline ...${form.field('balanceNote')} />`}
+      <${LateCharge} ...${{ store, ctx, run, data, lists }} />
+      ${settled ? html`<${Notice} tone="good" title="Nothing is left to pay">Ask for the room key before saving.<//>` : html`<${Notice} tone="wait" title=${why} action=${shift && above(totals.balance) && html`<${Button} onClick=${() => open('pay')}>Take payment<//>`}>${above(totals.balance) ? 'Take the payment first.' : 'Give the money back first: open the payment on the bill.'} If the guest may leave like this, write why. It is kept on the bill.<//>
+        <${TextInput} label="Why may the guest leave with this unsettled?" required multiline ...${form.field('balanceNote')} /><${Approver} ctx=${ctx} staff=${lists.staff} ...${form.field('approvedBy')} />`}
     <//><//>
   <//>`;
 }

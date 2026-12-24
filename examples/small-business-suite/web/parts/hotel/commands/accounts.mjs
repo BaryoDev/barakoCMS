@@ -1,0 +1,30 @@
+// What customers owe on account for their stays: put there by a payment on credit, taken off by money received later.
+import { addDays, cmp, flat, isBlank, listAll } from './common.mjs';
+import { customerIds } from './customers.mjs';
+import { creditLeft } from './money.mjs';
+
+const ofStay = (payment) => payment.Booking && (payment.MethodKind === 'OnCredit' || payment.Kind === 'OnAccount');
+const USUAL_DAYS = 30;
+
+/** One row for each stay with anything on account, oldest first: { booking, date, due, payments, owed }. */
+export async function stayAccounts(store, { customer, date = '9999-12-31' } = {}) {
+  const lists = customer
+    ? (await customerIds(store, customer)).map((id) => listAll(store, 'payment', { where: { Customer: id }, state: 'Posted' }))
+    : [{ MethodKind: 'OnCredit' }, { Kind: 'OnAccount' }].map((where) => listAll(store, 'payment', { where, state: 'Posted' }));
+  const [settings, ...found] = await Promise.all([store.definition('shopSetting') ? listAll(store, 'shopSetting', { limit: 1 }) : [], ...lists]);
+  const days = Number(settings[0]?.CreditDays ?? USUAL_DAYS);
+  const stays = new Map();
+  for (const payment of new Map(found.flat().map((p) => [p.id, p])).values()) {
+    if (!ofStay(payment) || payment.BusinessDate > date) continue;
+    stays.set(payment.Booking, [...(stays.get(payment.Booking) ?? []), payment]);
+  }
+  const rows = await Promise.all([...stays].map(async ([id, payments]) => {
+    const first = payments.filter((p) => p.Kind === 'Payment').map((p) => p.BusinessDate).sort()[0] ?? payments[0].BusinessDate;
+    return { booking: flat(await store.get(id)), payments, date: first, due: addDays(first, days), owed: creditLeft(payments) };
+  }));
+  rows.sort((a, b) => cmp(a.date, b.date) || cmp(a.booking.Number, b.booking.Number));
+  return Object.assign(rows, { capped: found.some((list) => list.capped) });
+}
+
+/** How far this would go over the customer's limit, or null when no limit is written down. */
+export const overLimit = (customer, owed, more) => (isBlank(customer.CreditLimit) ? null : owed.add(more).sub(customer.CreditLimit));

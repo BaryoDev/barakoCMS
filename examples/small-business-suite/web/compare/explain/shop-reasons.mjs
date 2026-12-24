@@ -1,0 +1,41 @@
+// Why the suite gives another figure than the earlier method at the till, in purchasing and in stock. `right` says which of the two to trust;
+// `ask` is for the owner or the accountant to settle.
+const suite = (text) => ({ text, right: 'suite' });
+const ask = (text) => ({ text, right: 'ask' });
+
+export const SHOP_REASONS = {
+  seniorVatOut: suite('A sale to a senior or PWD is free of VAT, so the VAT comes out first and the 20 percent is taken from what is left.'),
+  seniorExempt: suite('What a senior or PWD pays for these goods is an exempt sale, so it is not counted as vatable and holds no VAT.'),
+  seniorAllGoods: suite('Every item of the ticket that allows the discount gets it, also one scanned after the senior or PWD was entered.'),
+  slipShowsDiscount: suite('The slip shows the shelf price, with the VAT and discount taken off beside it, and not only the lowered price.'),
+  exactHalf: suite('Amounts are worked out in exact decimals and half a centavo goes up, so the result does not depend on how the line was keyed in.'),
+  vatSplitAddsUp: suite('The VAT is taken out of each line once, so sales without VAT and the VAT always add up to the total.'),
+  qtyKept: suite('A quantity keeps up to four decimals instead of being cut to two, so goods sold by weight are counted in full.'),
+  linesAddUp: ask('Each line is rounded to the centavo before adding, so the lines shown always add up to the total shown.'),
+  aboveZero: suite('A quantity must be more than zero, so this is refused and has no figures. Goods going back have an entry of their own.'),
+  zeroLineLeftOut: suite('A line of a delivery with nothing received is left out, because there is nothing to record.'),
+  nothingToSave: suite('There is nothing to save without a line that has a quantity, so there is no total.'),
+  exactCredit: suite('Credit left is kept to the centavo, not in whole pesos.'),
+  voidFreesCredit: suite('A voided sale is no longer owed, so it does not use up credit.'),
+  voidReturnsGoods: suite('Voiding a sale puts its goods back in stock in the same step.'),
+  refusedMovement: suite('A movement of zero or less is refused, so stock stays as it was.'),
+  oneStockCount: suite('An item has one count in its smallest unit and a box is sold as that many pieces, so nothing has to be changed from one unit to the other.'),
+  priceIsTyped: ask('The suite asks for the selling price itself and has no mark-up percent to work it out from.'),
+  amountFromLines: suite('A sale is the sum of its lines, each price times quantity rounded to the centavo, and no other total is kept.'),
+  vatFigure: suite('The VAT line shows the VAT of the sales, not the sales themselves.'),
+  vatOfLines: suite('Tax is the VAT really in each line, so goods sold without VAT add none.'),
+  noCustomerCount: suite('A sale is not a customer, so sales are counted and customers are not guessed.'),
+  zeroNotBlank: suite('When there is nothing to add up, the figure is zero and is shown as zero.'),
+  cashIsCash: suite('The cash line holds only what was paid in cash. Card sales and sales on account have their own lines.'),
+  ownCharges: suite('The report of one cashier holds only the credit sales of that cashier.'),
+  marginOnSales: ask('The margin is profit as a share of sales without VAT, not of cost. The owner can say which one to show.'),
+  itemOnOneRow: suite('An item is on one row whatever its price was, and its profit is sales less VAT less cost.'),
+  noMixedQuantity: suite('Pieces, packs and kilos of different items are not added into one quantity.'),
+  onlyWhatIsOwed: suite('The list holds sales on account that are still owed, so voided and fully paid ones are not on it.'),
+  onHandOnly: suite('The quantity compared with a count is what is on hand: received less sold, without goods still on order.'),
+  onlyCountedItems: suite('Only items that were counted change. An item left empty is not taken as zero.'),
+  countValue: suite('The value is that of the real difference between the count and what was on hand.'),
+  stockAtHand: suite('Stock value is for goods on hand only, and a delivery lowers only the orders it was received for.'),
+  owedNotOrdered: suite('The balance of a supplier is what was received and not yet paid. Orders still to come are in their own list, without a total per supplier.'),
+  numberOnly: suite('A quantity that is not a number is refused, not taken as 1.'),
+};

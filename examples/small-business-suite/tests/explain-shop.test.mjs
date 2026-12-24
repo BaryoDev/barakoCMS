@@ -1,0 +1,253 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { SHOP, SHOP_REASONS } from '../web/compare/explain/shop.mjs';
+
+/** Each case is [what it shows, input, what the earlier method gives, what the suite gives, the reasons]. Only the fields named are compared. */
+const only = (whole, part) => Object.fromEntries(Object.keys(part).map((field) => [field, whole[field]]));
+
+function covers(calc, wanted, cases) {
+  test(`${calc}: ${wanted} worked examples give the figures of the earlier method and of the suite`, async () => {
+    assert.equal(cases.length, wanted);
+    for (const [what, input, earlier, suite, reasons = {}] of cases) {
+      const before = structuredClone(input);
+      const answer = await SHOP[calc](input);
+      assert.deepEqual(only(answer.earlier, earlier), earlier, `${what}: earlier`);
+      assert.deepEqual(only(answer.suite, suite), suite, `${what}: suite`);
+      assert.deepEqual(only(answer.reasons, reasons), reasons, `${what}: reasons`);
+      assert.deepEqual(input, before, `${what}: the input was changed`);
+      complete(answer, what);
+    }
+  });
+}
+
+function complete({ earlier, suite, reasons }, what) {
+  const fields = Object.keys(earlier);
+  assert.ok(fields.length > 0, what);
+  for (const field of fields) assert.ok(field in suite, `${what}: ${field} is left out`);
+  for (const [field, value] of Object.entries(suite)) if (value === null) assert.ok(field in reasons, `${what}: ${field} has no figure and no reason`);
+  for (const [field, reason] of Object.entries(reasons)) assert.ok(SHOP_REASONS[reason]?.text.length > 20, `${what}: no reason is written for ${field}`);
+}
+
+const RATES = { vat_rate: '0.12', senior_pwd_rate: '0.20' };
+const goods = (price, quantity = '1', more = {}) => ({ item: `Item ${price}`, price, quantity, vatable: true, senior_discountable: true, ...more });
+const NO_VAT = { vatable: false };
+
+const line = (row, ticked = false) => ({ line: row, senior_box_ticked: ticked, ...RATES });
+const priced = (unit_price, line_vat, line_total) => ({ unit_price, line_vat, line_total });
+const LINE_DIFFERS = { unit_price: 'seniorVatOut', line_vat: 'seniorVatOut', line_total: 'seniorVatOut' };
+
+covers('pos_line', 10, [
+  ['half a centavo of VAT goes up when an item is scanned', line(goods('7.70')), priced('7.70', '0.83', '7.70'), priced('7.70', '0.83', '7.70')],
+  ['three of them after the quantity is typed', line(goods('7.70', '3')), priced('7.70', '2.47', '23.10'), priced('7.70', '2.48', '23.10'), { line_vat: 'exactHalf' }],
+  ['a lowered price', line(goods('225.00', '2')), priced('225.00', '48.21', '450.00'), priced('225.00', '48.21', '450.00')],
+  ['a VAT of exactly 0.375', line(goods('3.50')), { line_vat: '0.38' }, { line_vat: '0.38' }],
+  ['half of 2.01', line(goods('2.01', '0.5')), { line_total: '1.00' }, { line_total: '1.01' }, { line_total: 'exactHalf' }],
+  ['a senior buys goods with VAT', line(goods('1120.00'), true), priced('896.00', '96.00', '896.00'), priced('800.00', '0.00', '800.00'), LINE_DIFFERS],
+  ['a senior buys goods without VAT', line(goods('100.00', '1', NO_VAT), true), priced('80.00', '0.00', '80.00'), priced('80.00', '0.00', '80.00')],
+  ['a senior price that is not a whole centavo', line(goods('12.47', '3'), true), priced('9.98', '3.21', '29.93'), priced('8.91', '0.00', '26.72'), LINE_DIFFERS],
+  ['goods that do not allow the discount', line(goods('100.00', '1', { senior_discountable: false }), true), priced('100.00', '10.71', '100.00'), priced('100.00', '10.71', '100.00')],
+  ['a quantity below zero', line(goods('45.50', '-2')), priced('45.50', '4.88', '45.50'), priced(null, null, null), { line_total: 'aboveZero' }],
+]);
+
+const sale = (lines, tendered, ticked = false) => ({ lines, senior_box_ticked: ticked, tendered, ...RATES });
+const split = (total_due, vatable_sales, vat, non_vat_sales) => ({ total_due, vatable_sales, vat, non_vat_sales });
+
+covers('pos_sale', 13, [
+  ['goods with and without VAT', sale([goods('1120.00'), goods('50.00', '1', NO_VAT)], '1170.00'), split('1170.00', '1000.00', '120.00', '50.00'), split('1170.00', '1000.00', '120.00', '50.00')],
+  ['three lines of 5.00', sale([goods('5.00'), goods('5.00'), goods('5.00')], '15.00'), split('15.00', '13.39', '1.62', '0.00'), split('15.00', '13.38', '1.62', '0.00'), { vatable_sales: 'vatSplitAddsUp' }],
+  ['the same three on one line', sale([goods('5.00', '3')], '15.00'), split('15.00', '13.39', '1.61', '0.00'), split('15.00', '13.39', '1.61', '0.00')],
+  ['the change of a senior sale', sale([goods('1120.00')], '1000.00', true), { ...split('896.00', '800.00', '96.00', '0.00'), change: '104.00', receipt_unit_prices: ['896.00'] },
+    { ...split('800.00', '0.00', '0.00', '800.00'), change: '200.00', receipt_unit_prices: ['1120.00'] }, { total_due: 'seniorVatOut', vat: 'seniorExempt', non_vat_sales: 'seniorExempt', receipt_unit_prices: 'slipShowsDiscount' }],
+  ['one centavo short', sale([goods('896.00')], '895.99'), { accepted: 'no', total_due: '896.00', change: undefined }, { accepted: 'no', total_due: '896.00', change: undefined }],
+  ['enough only when the VAT is out', sale([goods('1120.00')], '895.99', true), { accepted: 'no' }, { accepted: 'yes', change: '95.99' }, { accepted: 'seniorVatOut', change: 'seniorVatOut' }],
+  ['the slip of a price that is not a whole centavo', sale([goods('12.47', '3')], '50.00', true),
+    { total_due: '29.93', vat: '3.21', line_totals: ['29.93'], receipt_unit_prices: ['9.97'], receipt_line_amounts: ['29.91'], sales_list_amount: '29.91' }, { total_due: '26.72', receipt_line_amounts: ['26.72'], sales_list_amount: '26.72' }],
+  ['an item scanned after the senior', sale([goods('100.00', '1', { ...NO_VAT, scanned_after_senior_box: true })], '100.00', true), { total_due: '100.00' }, { total_due: '80.00' }, { total_due: 'seniorAllGoods' }],
+  ['a lowered price for a senior', sale([goods('1000.00')], '800.00', true), split('800.00', '714.29', '85.71', '0.00'), { total_due: '714.29' }],
+  ['an eighth of a kilo', sale([goods('200.00', '0.125')], '25.00'), { total_due: '25.00', receipt_line_amounts: ['24.00'], item_count: '0.12', sales_list_amount: '24.00' },
+    { total_due: '25.00', receipt_line_amounts: ['25.00'], item_count: '0.13', sales_list_amount: '25.00' }, { item_count: 'qtyKept', sales_list_amount: 'qtyKept' }],
+  ['half a kilo and two pieces', sale([goods('100.00', '0.5'), goods('10.00', '2')], '70.00'), { item_count: '2.50' }, { item_count: '2.50' }],
+  ['a total of zero', sale([goods('0.00')], '0.00'), { accepted: 'yes', change: '0.00' }, { accepted: 'yes', change: '0.00' }],
+  ['a line of zero', sale([goods('10.00', '0'), goods('20.00')], '20.00'), { accepted: 'yes', total_due: '20.00' }, { accepted: 'no', total_due: null }, { accepted: 'aboveZero', total_due: 'aboveZero' }],
+]);
+
+const credit = (total, paid = false, voided = false) => ({ total, paid, voided });
+covers('pos_credit_limit', 4, [
+  ['three sales of 100.50', { credit_limit: '5000.00', credit_sales_oldest_first: [credit('100.50'), credit('100.50'), credit('100.50')] }, { credit_left: '4700.00' }, { credit_left: '4698.50' }, { credit_left: 'exactCredit' }],
+  ['a voided sale', { credit_limit: '5000.00', credit_sales_oldest_first: [credit('2000.00'), credit('1000.00', false, true)] }, { credit_left: '2000.00' }, { credit_left: '3000.00' }, { credit_left: 'voidFreesCredit' }],
+  ['a paid sale', { credit_limit: '5000.00', credit_sales_oldest_first: [credit('2000.00', true), credit('500.00')] }, { credit_left: '4500.00' }, { credit_left: '4500.00' }],
+  ['more owed than the limit', { credit_limit: '100.00', credit_sales_oldest_first: [credit('150.25'), credit('80.00', true, true)] }, { credit_left: '-50.00' }, { credit_left: '-50.25' }],
+]);
+
+const stock = (opening_quantity, ...events) => ({ opening_quantity, events: events.map(([what, quantity]) => ({ what, quantity })) });
+const after = (...list) => ({ quantity_after_each_event: list, quantity_on_hand: list.at(-1) });
+covers('pos_stock_balance', 6, [
+  ['a sale made before is voided', stock('10', ['sale_voided', '3']), after('10.00'), after('13.00'), { quantity_on_hand: 'voidReturnsGoods' }],
+  ['a sale is made and voided', stock('10', ['sold', '3'], ['sold', '2'], ['sale_voided', '3']), after('7.00', '5.00', '5.00'), after('7.00', '5.00', '8.00')],
+  ['an eighth of a kilo', stock('10.00', ['sold', '0.125'], ['sold', '0.125']), after('9.87', '9.74'), after('9.88', '9.75'), { quantity_on_hand: 'qtyKept' }],
+  ['more sold than there is', stock('1', ['sold', '3']), after('-2.00'), after('-2.00')],
+  ['a count and a delivery', stock('10', ['counted_and_set_to', '7'], ['stock_loaded', '20']), after('7.00', '27.00'), after('7.00', '27.00')],
+  ['a delivery below zero', stock('10', ['stock_loaded', '-4']), after('6.00'), after('10.00'), { quantity_on_hand: 'refusedMovement' }],
+]);
+
+const convert = (from, to, a, b, quantity) => ({ from_on_hand: from, to_on_hand: to, pieces_per_from_unit: a, pieces_per_to_unit: b, quantity_converted: quantity });
+const units = (from_on_hand_after, to_on_hand_after) => ({ from_on_hand_after, to_on_hand_after });
+const NO_UNITS = [units(null, null), { from_on_hand_after: 'oneStockCount', to_on_hand_after: 'oneStockCount' }];
+covers('pos_unit_conversion', 4, [
+  ['two boxes of twelve', convert('9', '2', '1', '12', '2'), units('7.00', '26.00'), ...NO_UNITS],
+  ['the factors the other way round', convert('9', '2', '12', '1', '2'), units('7.00', '2.16'), ...NO_UNITS],
+  ['one piece back to a box', convert('24', '0', '12', '1', '1'), units('23.00', '0.08'), ...NO_UNITS],
+  ['more than there is', convert('1', '0', '1', '12', '3'), units('-2.00', '36.00'), ...NO_UNITS],
+]);
+
+covers('pos_markup_price', 2, [
+  ['a price that is not a whole centavo', { cost: '33.33', markup_percent: '15' }, { selling_price_on_screen: '38.33', selling_price_saved: '38.32' }, { selling_price_on_screen: null }, { selling_price_saved: 'priceIsTyped' }],
+  ['a whole price', { cost: '50.00', markup_percent: '20' }, { selling_price_on_screen: '60.00', selling_price_saved: '60.00' }, { selling_price_saved: null }],
+]);
+
+// One trading day used by all the reports: A sells 1,170.00 for cash and 1,120.00 on account, B sells 560.00 for cash.
+const TODAY = '2021-05-18';
+const sold = (name, cashier, pay_type, total, vatable_sales, vat, non_vat, lines, more = {}) => ({
+  sale: name, sold_at: `${TODAY} 11:30`, cashier, pay_type, voided: false, senior_box_ticked: false, total, vatable_sales, vat, non_vat, lines: lines.map(([item, price_charged, quantity = '1.00']) => ({ item, quantity, price_charged })), ...more,
+});
+const ITEMS = { fan: { cost: '800.00' }, lamp: { cost: '400.00' }, rice: { cost: '0.00' }, stove: { cost: '960.00' } };
+const FIRST = sold('T1', 'A', 'cash', '1170.00', '1000.00', '120.00', '50.00', [['fan', '1120.00'], ['rice', '50.00']]);
+const SECOND = sold('T2', 'A', 'credit', '1120.00', '1000.00', '120.00', '0.00', [['fan', '1120.00']]);
+const THIRD = sold('T3', 'B', 'cash', '560.00', '500.00', '60.00', '0.00', [['lamp', '560.00']]);
+const YESTERDAY = sold('T0', 'B', 'cash', '11200.00', '10000.00', '1200.00', '0.00', [['fan', '1120.00', '10.00']], { sold_at: '2021-05-17 16:00' });
+const voided = (row) => ({ ...row, voided: true });
+const day = (sales, more = {}) => ({ items: ITEMS, sales, report_date: TODAY, ...more });
+const NOTHING = { report_shows: 'blank' };
+
+const reading = (sales, cashier) => ({ items: ITEMS, sales, reading_date: TODAY, cashier });
+covers('pos_x_reading', 4, [
+  ['the shared day', reading([YESTERDAY, FIRST, SECOND, THIRD], 'A'),
+    { gross_sales: '2290.00', tax: '240.00', net_sales: '2050.00', non_vat: '50.00', transactions: '2', customers: '2', vat_line: '2290.00', previous_reading: '10000.00', running_total: '12550.00' },
+    { gross_sales: '2290.00', tax: '240.00', net_sales: '2050.00', non_vat: '50.00', transactions: '2', customers: null, vat_line: '240.00', previous_reading: '10000.00', running_total: '12550.00' },
+    { customers: 'noCustomerCount', vat_line: 'vatFigure' }],
+  ['the first day', reading([FIRST], 'A'), { previous_reading: 'blank', running_total: 'blank' }, { previous_reading: '0.00', running_total: '1050.00' }, { previous_reading: 'zeroNotBlank' }],
+  ['a voided sale of yesterday', reading([voided(YESTERDAY), FIRST], 'A'), { previous_reading: 'blank' }, { previous_reading: '0.00' }],
+  ['a cashier who sold nothing', reading([FIRST], 'B'), NOTHING, NOTHING],
+]);
+
+const figures = (gross_sales, total_tax, net_sales, total_cost, gross_profit, cash_sales_line, total_charge, sales_count) => ({ gross_sales, total_tax, net_sales, total_cost, gross_profit, cash_sales_line, total_charge, sales_count });
+covers('pos_daily_sales_status_report', 4, [
+  ['the shared day', day([FIRST, SECOND, THIRD]), { ...figures('2850.00', '305.36', '2544.64', '2000.00', '544.64', '2850.00', '1120.00', '3'), customers: '3' },
+    { ...figures('2850.00', '300.00', '2550.00', '2000.00', '550.00', '1730.00', '1120.00', '3'), customers: null }, { total_tax: 'vatOfLines', cash_sales_line: 'cashIsCash' }],
+  ['the first sale is voided', day([voided(FIRST), SECOND, THIRD]), { gross_sales: '1680.00' }, { gross_sales: '1680.00' }],
+  ['no sale on account', day([THIRD]), { total_charge: 'blank' }, { total_charge: '0.00' }, { total_charge: 'zeroNotBlank' }],
+  ['no sale at all', day([YESTERDAY]), NOTHING, NOTHING],
+]);
+
+covers('pos_cashier_sales_status_report', 3, [
+  ['cashier B', day([FIRST, SECOND, THIRD], { cashier: 'B' }), figures('560.00', '60.00', '500.00', '400.00', '100.00', '560.00', '1120.00', '1'), figures('560.00', '60.00', '500.00', '400.00', '100.00', '560.00', '0.00', '1'), { total_charge: 'ownCharges' }],
+  ['cashier A', day([FIRST, SECOND, THIRD], { cashier: 'A' }), figures('2290.00', '245.36', '2044.64', '1600.00', '444.64', '2290.00', '1120.00', '2'), figures('2290.00', '240.00', '2050.00', '1600.00', '450.00', '1170.00', '1120.00', '2')],
+  ['a cashier who sold nothing', day([FIRST], { cashier: 'B' }), NOTHING, NOTHING],
+]);
+
+const perCashier = [
+  { cashier: 'A', transactions: '2', sales: '2290.00', tax: '240.00', net_sales: '2050.00' }, { cashier: 'B', transactions: '1', sales: '560.00', tax: '60.00', net_sales: '500.00' },
+];
+covers('pos_sales_per_cashier_report', 2, [
+  ['the shared day', { items: ITEMS, sales: [YESTERDAY, FIRST, SECOND, THIRD], from_date: TODAY, to_date: TODAY }, ...Array(2).fill({ rows: perCashier })],
+  ['both days in full', { items: ITEMS, sales: [YESTERDAY, voided(FIRST)], from_date: '2021-05-17', to_date: TODAY }, ...Array(2).fill({ rows: [{ cashier: 'B', transactions: '1', sales: '11200.00', tax: '1200.00', net_sales: '10000.00' }] })],
+]);
+
+const byType = [{ pay_type: 'cash', cashier: 'A', total: '1170.00' }, { pay_type: 'credit', cashier: 'A', total: '1120.00' }, { pay_type: 'cash', cashier: 'B', total: '560.00' }];
+covers('pos_payment_type_report', 2, [
+  ['the shared day', day([FIRST, SECOND, THIRD]), { rows: byType }, { rows: byType }],
+  ['a card', day([{ ...THIRD, pay_type: 'credit_card' }, voided(FIRST)]), ...Array(2).fill({ rows: [{ pay_type: 'credit_card', cashier: 'B', total: '560.00' }] })],
+]);
+
+covers('pos_transaction_list_report', 2, [
+  ['the shared day', day([FIRST, SECOND, THIRD]), { rows_shown: '3', total: '2850.00' }, { rows_shown: '3', total: '2850.00' }],
+  ['a stored price that was cut', day([sold('T4', 'A', 'cash', '29.93', '26.72', '3.21', '0.00', [['fan', '9.97', '3.00']])]), { total: '29.93' }, { rows: [{ sale: 'T4', amount: '29.91' }], total: '29.91' }, { rows: 'amountFromLines', total: 'amountFromLines' }],
+]);
+
+covers('pos_product_sales_report', 3, [
+  ['ten stoves', day([sold('T5', 'A', 'cash', '12000.00', '10714.29', '1285.71', '0.00', [['stove', '1200.00', '10.00']])]),
+    { rows: [{ item: 'stove', price: '1200.00', quantity: '10.00', cost_total: '9600.00', sales_total: '12000.00', profit: '2400.00', gross_profit_percent: '25.00' }], total_quantity: '10.00', total_sales: '12000.00', overall_margin_ratio: '0.25' },
+    { rows: [{ item: 'stove', price: null, quantity: '10.00', cost_total: '9600.00', sales_total: '12000.00', profit: '1114.29', gross_profit_percent: '10.40' }], total_sales: '12000.00', overall_margin_ratio: '0.10' },
+    { rows: 'itemOnOneRow', total_quantity: 'noMixedQuantity', overall_margin_ratio: 'marginOnSales' }],
+  ['an item without a cost', day([sold('T6', 'A', 'cash', '50.00', '0.00', '0.00', '50.00', [['rice', '50.00']])]), { overall_margin_ratio: 'blank' }, { overall_margin_ratio: '1.00' }],
+  ['a day without sales', day([]), { rows: [], total_sales: '0.00', overall_margin_ratio: 'blank' }, { rows: [], total_sales: '0.00', overall_margin_ratio: 'blank' }],
+]);
+
+const charge = (name, amount, more) => sold(name, 'A', 'credit', amount, amount, '0.00', '0.00', [['fan', amount]], more);
+covers('pos_credit_charge_report', 2, [
+  ['a voided sale', { sales: [charge('C1', '2500.00'), voided(charge('C2', '1000.00')), charge('C3', '800.00')] }, { rows_shown: '3' }, { rows_shown: '2' }, { rows: 'onlyWhatIsOwed', rows_shown: 'onlyWhatIsOwed' }],
+  ['cash is left out', { sales: [FIRST, SECOND] }, ...Array(2).fill({ rows: [{ sale: 'T2', amount: '1120.00' }], rows_shown: '1' })],
+]);
+
+const buy = (...lines) => ({ lines: lines.map(([cost, quantity], index) => ({ item: `Item ${index}`, cost, quantity })) });
+const papers = (screen_total, saved_quantities, printed_line_totals, printed_total) => ({ accepted: 'yes', screen_total, saved_quantities, printed_line_totals, printed_total });
+const TWO_HALVES = buy(['10.50', '1.25'], ['10.50', '1.25']);
+const HALVES = [papers('26.25', ['1.25', '1.25'], ['13.13', '13.13'], '26.25'), papers('26.26', ['1.25', '1.25'], ['13.13', '13.13'], '26.26'), { screen_total: 'linesAddUp', printed_total: 'linesAddUp' }];
+const THIRDS = [papers('123.90', ['1.23'], ['123.00'], '123.00'), papers('123.90', ['1.24'], ['123.90'], '123.90'), { saved_quantities: 'qtyKept', printed_total: 'qtyKept' }];
+const REFUSED = [{ accepted: 'no', printed_total: undefined }, { accepted: 'no', screen_total: null }];
+const MINUS = [{ accepted: 'yes', printed_total: '-200.00' }, { accepted: 'no', printed_total: null }, { accepted: 'aboveZero', printed_total: 'aboveZero' }];
+
+for (const calc of ['biz_purchase_order', 'biz_sales_order']) {
+  covers(calc, 6, [
+    ['four at 150.00', buy(['150.00', '4']), ...Array(2).fill(papers('600.00', ['4.00'], ['600.00'], '600.00'))],
+    ['more digits than are kept', buy(['100.00', '1.239']), ...THIRDS],
+    ['lines that end in half a centavo', TWO_HALVES, ...HALVES],
+    ['a line of zero', buy(['100.00', '0'], ['50.00', '1']), ...REFUSED, { screen_total: 'aboveZero' }],
+    ['a quantity below zero', buy(['100.00', '-2']), ...MINUS],
+    ['no line at all', buy(), ...REFUSED, { screen_total: 'nothingToSave' }],
+  ]);
+}
+
+covers('biz_receiving_report', 5, [
+  ['ten at 110.00', buy(['110.00', '10']), ...Array(2).fill(papers('1100.00', ['10.00'], ['1100.00'], '1100.00'))],
+  ['more digits than are kept', buy(['100.00', '1.239']), ...THIRDS],
+  ['lines that end in half a centavo', TWO_HALVES, ...HALVES],
+  ['a line of zero', buy(['100.00', '0'], ['50.00', '1']), papers('50.00', ['0.00', '1.00'], ['0.00', '50.00'], '50.00'), papers('50.00', ['1.00'], ['50.00'], '50.00'), { saved_quantities: 'zeroLineLeftOut' }],
+  ['a quantity below zero', buy(['100.00', '-2']), ...MINUS],
+]);
+
+const move = (kind, quantity) => ({ kind, item: 'X', quantity });
+const MOVED = [move('adjustment', '20'), move('purchase_order', '100'), move('received', '60'), move('sold', '25')];
+const X = [{ item: 'X', cost: '185.50' }];
+const changed = (current_shown, change, adjustment_value, on_hand) => ({ changes: [{ item: 'X', current_shown, change }], adjustment_value, inventory_list_after: [{ item: 'X', on_hand }] });
+covers('biz_stock_adjustment', 3, [
+  ['counted 54', { items: X, movements: MOVED, typed_quantity: { X: '54' } }, changed('205.00', '-151.00', '-28010.50', '-96.00'), changed('55.00', '-1.00', '-185.50', '54.00'), { changes: 'onHandOnly', adjustment_value: 'countValue', inventory_list_after: 'onHandOnly' }],
+  ['not counted', { items: X, movements: MOVED, typed_quantity: {} }, changed('205.00', '-205.00', '-38027.50', '-150.00'), { changes: [], adjustment_value: '0.00', inventory_list_after: [{ item: 'X', on_hand: '55.00' }] }, { inventory_list_after: 'onlyCountedItems' }],
+  ['only adjustments before', { items: X, movements: [move('adjustment', '20')], typed_quantity: { X: '18' } }, ...Array(2).fill(changed('20.00', '-2.00', '-371.00', '18.00'))],
+]);
+
+const listed = (on_hand, on_order, expected, value) => ({ rows: [{ item: 'X', on_hand, on_order, expected, value }] });
+covers('biz_inventory_report', 5, [
+  ['the shared example', { items: X, movements: MOVED }, listed('55.00', '40.00', '95.00', '17622.50'), listed('55.00', '40.00', '95.00', '10202.50'), { rows: 'stockAtHand' }],
+  ['an order received in two parts', { items: X, movements: [move('purchase_order', '100'), move('received', '60'), move('received', '40')] }, ...Array(2).fill(listed('100.00', '0.00', '100.00', '18550.00'))],
+  ['more received than ordered, then a new order', { items: X, movements: [move('purchase_order', '10'), move('received', '12'), move('purchase_order', '5')] }, listed('12.00', '3.00', '15.00', '2782.50'), listed('12.00', '5.00', '17.00', '2226.00')],
+  ['two orders received at once', { items: X, movements: [move('purchase_order', '10'), move('purchase_order', '10'), move('received', '15')] }, listed('15.00', '5.00', '20.00', '3710.00'), listed('15.00', '5.00', '20.00', '2782.50')],
+  ['an item that never moved', { items: X, movements: [] }, ...Array(2).fill(listed('0.00', '0.00', '0.00', '0.00'))],
+]);
+
+const trade = (kind, supplier, cost, quantity) => ({ kind, supplier, lines: [{ item: 'X', cost, quantity }] });
+const balance = (purchase_cost, received_cost, left) => ({ rows: [{ supplier: 'North', purchase_cost, received_cost, balance: left }] });
+covers('biz_supplier_balance_report', 3, [
+  ['the cost rose before the delivery', { transactions: [trade('purchase_order', 'North', '100.00', '10'), trade('received', 'North', '110.00', '10')] }, balance('1000.00', '1100.00', '-100.00'), balance(null, '1100.00', '1100.00'), { rows: 'owedNotOrdered' }],
+  ['more received than ordered', { transactions: [trade('purchase_order', 'North', '100.00', '10'), trade('received', 'North', '100.00', '12')] }, balance('1000.00', '1200.00', '-200.00'), balance(null, '1200.00', '1200.00')],
+  ['nothing received yet', { transactions: [trade('purchase_order', 'North', '100.00', '10')] }, balance('1000.00', '0.00', '1000.00'), balance(null, '0.00', '0.00')],
+]);
+
+const typed = (...lines) => ({ lines: lines.map(([unit_price, quantity_typed]) => ({ unit_price, quantity_typed })) });
+covers('suite_purchase_order', 5, [
+  ['the worked example', typed(['125.75', '10'], ['33.33', '2.5']), ...Array(2).fill({ quantities_used: ['10.00', '2.50'], total_amount: '1340.83' })],
+  ['the first quantity is changed', typed(['125.75', '20'], ['33.33', '2.5']), ...Array(2).fill({ total_amount: '2598.33' })],
+  ['a letter for a zero', typed(['100.00', '12o']), { quantities_used: ['1.00'], total_amount: '100.00' }, { quantities_used: null, total_amount: null }, { quantities_used: 'numberOnly' }],
+  ['a blank', typed(['100.00', '']), { quantities_used: ['1.00'] }, { quantities_used: null }],
+  ['zero', typed(['100.00', '0']), { quantities_used: ['0.00'], total_amount: '0.00' }, { quantities_used: null }, { total_amount: 'aboveZero' }],
+]);
+
+test('Every reason is one plain sentence with a side to trust, and every calculation of the shop is there', () => {
+  assert.equal(Object.keys(SHOP).length, 21);
+  const reasons = Object.values(SHOP_REASONS);
+  assert.equal(reasons.length, 34);
+  for (const { text, right } of reasons) {
+    assert.match(text, /^[A-Z][ -~]+\.$/);
+    assert.ok(['suite', 'earlier', 'ask'].includes(right));
+  }
+});

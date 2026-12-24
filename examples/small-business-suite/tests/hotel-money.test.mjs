@@ -117,7 +117,7 @@ test('Closing a shift compares each kind of money and lists every cheque with it
   // The pieces: 1,000.00 + 500.00 + 300.00 + 10.00 = 1,810.00.
   const count = { 1000: 1, 500: 1, 100: 3, 5: 2 };
   await refused(hotel.do('closeShift', { shift, counted: { cash: 1800 }, count }), /written as 1800\.00, but the pieces come to 1810\.00/);
-  const closed = await hotel.do('closeShift', { shift, counted: { cheque: 3740 }, count });
+  const closed = await hotel.do('closeShift', { shift, counted: { cheque: 3740 }, count, note: 'Counted twice' });
   // Cash: 1,000.00 + 860.00 = 1,860.00 expected, 1,810.00 counted. Cheques: 1,500.00 + 2,240.00.
   assert.deepEqual([closed.expected, closed.overShort, closed.differences.cheque], [{ cash: 1860, card: 0, cheque: 3740, other: 0 }, -50, 0]);
   const report = await shiftReport(hotel.store, { shift });
@@ -131,7 +131,8 @@ test('A day posted to the books balances, leaves the opening cash out, and is ri
   const [plain, old] = [await hotel.book(), await hotel.book({ rooms: ['102'], discount: senior() })];
   await hotel.pay(plain, 1120);
   await hotel.pay(old, 500);
-  await hotel.closeShift(2600);
+  await refused(hotel.closeShift(2600), /short by PHP 20\.00/);
+  await hotel.closeShift(2600, 'Counted twice');
   const { posted, lines } = await hotel.do('postDay', { date: day(0) });
   assert.equal(posted, true);
   const net = (code) => lines.filter((l) => l.Account === code).reduce((sum, l) => sum + l.Debit * 100 - l.Credit * 100, 0) / 100;

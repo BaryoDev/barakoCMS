@@ -157,3 +157,11 @@ test('Stock taken for the business itself can be partly put back at the cost it 
   await shop.as('owner').run(stock.postDay, { date: DAY });
   assert.deepEqual(await booksOf(shop.store), { 1210: 70, 3010: -100, 6050: 30 });
 });
+
+test('The stock part works in a business without a till', async () => {
+  const shop = await openShop({ packageName: 'construction', openingCash: null, goods: { cement: { price: 260, cost: 230, opening: 100 } } });
+  await shop.as('clerk').run(stock.issueStock, { lines: [shop.line('cement', 40)], note: 'Site 1' });
+  assert.equal((await stockOnHand(shop.store)).totals.value, 13800);
+  await noProblems(shop);
+  assert.equal((await shop.as('owner').run(stock.postDay, { date: DAY })).posted, true);
+});

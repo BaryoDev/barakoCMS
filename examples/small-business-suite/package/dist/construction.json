@@ -123,6 +123,17 @@
           "name": "Detail",
           "displayName": "Detail",
           "type": "text"
+        },
+        {
+          "name": "ApprovedBy",
+          "displayName": "Approved by",
+          "type": "reference",
+          "referenceType": "staff"
+        },
+        {
+          "name": "Reason",
+          "displayName": "Reason",
+          "type": "text"
         }
       ]
     },
@@ -425,6 +436,11 @@
           "name": "LateRate",
           "displayName": "Late check-out, share of the room rate",
           "type": "decimal"
+        },
+        {
+          "name": "EventTerms",
+          "displayName": "Terms for events",
+          "type": "text"
         }
       ],
       "isSingleton": true
@@ -740,6 +756,14 @@
           "displayName": "Merged into",
           "type": "reference",
           "referenceType": "customer"
+        },
+        {
+          "name": "DaysToPay",
+          "displayName": "Days to pay",
+          "type": "int",
+          "validationRules": {
+            "min": 0
+          }
         }
       ],
       "lifecycle": {
@@ -2269,6 +2293,12 @@
           "name": "VoidReason",
           "displayName": "Void reason",
           "type": "text"
+        },
+        {
+          "name": "ApprovedBy",
+          "displayName": "Approved by",
+          "type": "reference",
+          "referenceType": "staff"
         }
       ],
       "lifecycle": {
@@ -2466,6 +2496,35 @@
             }
           ],
           "message": "That shift is closed, so its report is final. Enter a refund instead."
+        },
+        {
+          "name": "refund-approved",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "Refund"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "ApprovedBy",
+              "op": "notEmpty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "ref": "{{ApprovedBy}}",
+              "contentType": "staff",
+              "field": "Position",
+              "op": "in",
+              "value": "Owner,Supervisor"
+            }
+          ],
+          "message": "A refund needs the name of the owner or a supervisor who approved it."
         }
       ]
     },
@@ -6685,6 +6744,15 @@
           }
         },
         {
+          "name": "Seq",
+          "displayName": "Place in the account of the supplier",
+          "type": "int",
+          "isRequired": true,
+          "validationRules": {
+            "min": 1
+          }
+        },
+        {
           "name": "BusinessDate",
           "displayName": "Business date",
           "type": "string",
@@ -6751,6 +6819,15 @@
           }
         ]
       },
+      "uniqueness": [
+        {
+          "name": "OnePlaceInTheAccount",
+          "fields": [
+            "Supplier",
+            "Seq"
+          ]
+        }
+      ],
       "rules": [
         {
           "name": "dates",

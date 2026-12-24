@@ -1,6 +1,7 @@
 import { html, Dialog, Form, Stack, Columns, SearchPicker, TextInput, MoneyInput, QuantityInput, Panel, useForm, useMemo, dec, money } from '../../../shell/kit.mjs';
 import { addCharge } from '../commands.mjs';
 import { inUse, said } from './common.mjs';
+import { Approver, anyApprover } from './approver.mjs';
 import { DiscountFields, checkDiscount, isByLaw, noDiscount, toDiscount } from './discount.mjs';
 import { PricePreview, usePrice } from './price.mjs';
 
@@ -31,14 +32,15 @@ export function knownDiscount(lines) {
 }
 export const withKnown = (known) => (next) => (known && next.group === known.kind && next.cards.every((c) => !c.id) ? { ...next, ...known } : next);
 
-function toInput(v, found, booking, draft) {
+function toInput(v, found, booking, draft, staff) {
   const minus = found.kind === 'Deduction';
   const price = v.unitPrice || '0';
   return {
     booking, kind: found.kind, item: found.kind === 'Item' ? found.id : null, package: found.kind === 'Package' ? found.id : null,
     description: v.description.trim() || found.title, qty: minus ? '1' : v.qty || '1', unitPrice: minus ? dec(price).neg().toFixed(2) : found.kind === 'LateCheckOut' ? v.unitPrice || null : price,
     guests: found.kind === 'Package' && v.guests ? Number(v.guests) : null,
-    discount: minus ? null : toDiscount(v.discount, { draft }),
+    discount: minus ? null : toDiscount(v.discount, { draft, staff }),
+    reason: v.reason.trim(), approvedBy: v.approvedBy || (draft ? anyApprover(staff) : null),
   };
 }
 
@@ -49,10 +51,10 @@ export function ChargeDialog({ store, ctx, run, data, lists, onClose }) {
   const fill = withKnown(known);
   const pick = (id) => list.find((c) => c.id === id);
   const form = useForm({
-    initial: { what: '', description: '', qty: '1', unitPrice: '', guests: '', discount: noDiscount },
+    initial: { what: '', description: '', qty: '1', unitPrice: '', guests: '', reason: '', approvedBy: '', discount: noDiscount },
     check: (v) => ({
       description: pick(v.what)?.id === 'kind:Other' && !v.description.trim() && 'Type what the charge is for.',
-      discount: pick(v.what)?.kind !== 'Deduction' && checkDiscount(v.discount),
+      discount: pick(v.what)?.kind !== 'Deduction' && checkDiscount(v.discount, ctx),
     }),
     submit: async (v) => {
       const found = pick(v.what);
@@ -64,7 +66,8 @@ export function ChargeDialog({ store, ctx, run, data, lists, onClose }) {
   const found = pick(v.what);
   const late = found?.kind === 'LateCheckOut';
   const readable = found && (/^\d+(\.\d+)?$/.test(v.unitPrice) || (late && !v.unitPrice)) && /^\d+(\.\d+)?$/.test(v.qty);
-  const price = usePrice(store, ctx, addCharge, readable ? toInput(v, found, booking.id, true) : null);
+  const price = usePrice(store, ctx, addCharge, readable ? toInput(v, found, booking.id, true, lists.staff) : null);
+  const agreed = found && (found.kind === 'Deduction' || (['Item', 'Package'].includes(found.kind) && !dec(found.price ?? 0).isZero() && readable && dec(v.unitPrice).cmp(dec(found.price)) < 0));
   const discount = form.field('discount');
   return html`<${Dialog} open title="Add a charge" onClose=${onClose}>
     <${Form} form=${form} submitLabel="Add to the bill" onCancel=${onClose}><${Stack}>
@@ -77,7 +80,8 @@ export function ChargeDialog({ store, ctx, run, data, lists, onClose }) {
           ${found.kind === 'Package' && html`<${QuantityInput} label="Number of guests" places=${0} min="1" hint="Guests above the number in the package are added." ...${form.field('guests')} />`}
         <//>
         <${TextInput} label=${found.id === 'kind:Other' || found.id === 'kind:Deduction' ? 'What is it?' : 'Words on the bill'} placeholder=${found.title} required=${found.id === 'kind:Other'} ...${form.field('description')} />
-        ${found.kind !== 'Deduction' && html`<${DiscountFields} staff=${lists.staff} ...${discount} onValue=${(next) => discount.onValue(fill(next))} />`}
+        ${agreed && html`<${Columns} min=${200}><${TextInput} label=${found.kind === 'Deduction' ? 'Why is it taken off?' : 'Why is the price lower?'} required ...${form.field('reason')} /><${Approver} ctx=${ctx} staff=${lists.staff} ...${form.field('approvedBy')} /><//>`}
+        ${found.kind !== 'Deduction' && html`<${DiscountFields} ctx=${ctx} staff=${lists.staff} ...${discount} onValue=${(next) => discount.onValue(fill(next))} />`}
         <${Panel} title="Price"><${PricePreview} price=${price} waiting="Type the price to see the amount." /><//>`}
     <//><//>
   <//>`;

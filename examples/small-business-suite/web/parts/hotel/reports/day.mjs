@@ -1,7 +1,8 @@
 // The daily cash report. Every payment of the day's shifts is counted once, by shift and never by clock.
 import { cmp, dayFrom, dec, fail, getOne, listAll, stored, sumOf, today } from '../commands/common.mjs';
 import { heldOn } from '../commands/rooms.mjs';
-import { moneyFigures, shiftFigures, withNames } from './shift.mjs';
+import { drawerFigures, moneyFigures } from '../../shared/drawer.mjs';
+import { withNames } from './shift.mjs';
 import { arrivals, departures, inHouse } from './stays.mjs';
 import { byId, guestRooms, kindRows, lineTotals, roomMoney, share, trueAmounts } from './reading.mjs';
 
@@ -26,10 +27,10 @@ export async function dayReport(store, { date: asked, shift: only } = {}, ctx) {
 
 async function moneyOf(store, shifts) {
   const ordered = [...shifts].sort((a, b) => cmp(a.OpenedAt, b.OpenedAt));
-  const [figures, cashiers] = await Promise.all([Promise.all(ordered.map((shift) => shiftFigures(store, shift))), byId(store, ordered.map((s) => s.Cashier))]);
+  const [figures, cashiers] = await Promise.all([Promise.all(ordered.map((shift) => drawerFigures(store, shift))), byId(store, ordered.map((s) => s.Cashier))]);
   const payments = figures.flatMap((f) => f.payments);
   const allClosed = ordered.length > 0 && ordered.every((s) => s.state === 'Closed');
-  const total = moneyFigures(payments, sumOf(ordered, 'OpeningCash'));
+  const total = moneyFigures(payments, sumOf(ordered, 'OpeningCash'), figures.flatMap((f) => f.takenOut));
   const countedCash = allClosed ? stored(sumOf(ordered, 'CountedCash')) : null;
   return {
     shifts: ordered.map((shift, i) => {

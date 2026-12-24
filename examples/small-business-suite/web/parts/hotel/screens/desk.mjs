@@ -1,5 +1,6 @@
-import { html, Screen, Stack, Tabs, Button, Notice, Loading, KeyFigures, KeyFigure, DataTable, useLoad, useState, dec, showDate } from '../../../shell/kit.mjs';
-import { arrivals, departures, housekeeping, inHouse } from '../reports.mjs';
+import { html, Screen, Stack, Tabs, Button, Notice, Loading, KeyFigures, KeyFigure, useLoad, useState, dec, showDate, addDays, daysBetween } from '../../../shell/kit.mjs';
+import { arrivals, bill, departures, housekeeping, inHouse } from '../reports.mjs';
+import { ListTable } from './list-table.mjs';
 import { BOOKING_STATUS, BookingTag, NoShift, flat, plural, useShift } from './common.mjs';
 
 const isReady = (r) => ['Clean', 'Inspected'].includes(r.state);
@@ -10,15 +11,30 @@ const arrives = { key: 'Arrival', title: 'Arrives', type: 'date' };
 const leaves = { key: 'Departure', title: 'Leaves', type: 'date' };
 const people = { key: 'people', title: 'Guests', type: 'number', value: (r) => (r.Adults ?? 0) + (r.Children ?? 0) };
 const owed = { key: 'balance', title: 'Left to pay', type: 'money' };
+const nights = { key: 'nights', title: 'Nights', type: 'number', value: (r) => daysBetween(r.Arrival, r.Departure) };
+const breakfast = { key: 'breakfast', title: 'Breakfast', value: (r) => (r.breakfast ? 'Yes' : 'No') };
 const number = { key: 'Number', title: 'Bill' };
 
+/** A booking that is on none of today's lists, with its rooms and what is left to pay. */
+async function fullRow(store, booking) {
+  const { booking: b, nights: held, totals } = await bill(store, { booking: booking.id });
+  return { ...b, balance: totals.balance, breakfast: held.some((n) => n.Breakfast) };
+}
+
 async function readDesk(store, day, ctx) {
-  const [coming, leaving, staying, rooms, reserved] = await Promise.all([
+  const [coming, leaving, staying, rooms, reserved, tonight, lastNight] = await Promise.all([
     ...[arrivals, departures, inHouse, housekeeping].map((report) => report(store, { date: day }, ctx)), store.list('booking', { state: 'Reserved' }),
+    ...[day, addDays(day, -1)].map((night) => store.list('roomNight', { where: { Night: night }, state: 'Held' })),
   ]);
-  const known = new Map([...coming.rows, ...leaving.rows, ...staying.rows].map((r) => [r.id, r]));
-  const open = [...staying.rows, ...reserved.map(flat).map((b) => known.get(b.id) ?? b)];
-  return { coming: coming.rows, leaving: leaving.rows, staying: staying.rows, rooms: rooms.rows, open: [...new Map(open.map((b) => [b.id, b])).values()].sort((a, b) => (a.Arrival < b.Arrival ? -1 : a.Arrival > b.Arrival ? 1 : 0)) };
+  const eats = (list) => new Set(list.filter((n) => n.data.Breakfast).map((n) => n.data.Booking));
+  const mark = (rows, list) => { const fed = eats(list); return rows.map((r) => ({ ...r, breakfast: fed.has(r.id) })); };
+  const here = mark([...coming.rows, ...staying.rows], tonight);
+  const going = mark(leaving.rows, lastNight);
+  const known = new Map([...going, ...here].map((r) => [r.id, r]));
+  const ahead = await Promise.all(reserved.map(flat).filter((b) => !known.has(b.id)).map((b) => fullRow(store, b)));
+  const open = [...known.values(), ...ahead].filter((b) => ['Reserved', 'InHouse'].includes(b.state));
+  const pick = (rows) => rows.map((r) => known.get(r.id));
+  return { coming: pick(coming.rows), leaving: going, staying: pick(staying.rows), rooms: rooms.rows, open: open.sort((a, b) => (a.Arrival < b.Arrival ? -1 : a.Arrival > b.Arrival ? 1 : 0)) };
 }
 
 export function Desk({ store, ctx, navigate }) {
@@ -40,11 +56,12 @@ function Today({ day, coming, leaving, staying, rooms, open, tab, setTab, naviga
   const paid = going.filter((r) => dec(r.balance || 0).isZero());
   const toClean = rooms.filter((r) => !isReady(r)).length;
   const lists = {
-    coming: [expected, [guest, room, leaves, people, owed], 'Nobody else is expected today'],
-    leaving: [going, [guest, room, arrives, owed], 'Nobody else is leaving today'],
-    staying: [staying, [guest, room, arrives, leaves, people, owed], 'No guests in house'],
-    open: [open, [guest, number, arrives, leaves, status], 'No open bookings'],
+    coming: [expected, [guest, number, room, leaves, nights, people, breakfast, owed], 'Nobody else is expected today'],
+    leaving: [going, [guest, number, room, arrives, nights, breakfast, owed], 'Nobody else is leaving today'],
+    staying: [staying, [guest, number, room, leaves, nights, people, breakfast, owed], 'No guests in house'],
+    open: [open, [guest, number, room, arrives, leaves, nights, owed, status], 'No open bookings'],
   };
+  const tabName = { coming: 'arriving', leaving: 'leaving', staying: 'in-house', open: 'open-bookings' };
   const [rows, columns, empty] = lists[tab];
   return html`<${Stack}>
     <${KeyFigures} label="Today">
@@ -57,7 +74,7 @@ function Today({ day, coming, leaving, staying, rooms, open, tab, setTab, naviga
     ${paid.length > 0 && html`<${Notice} tone="info" title=${`${plural(paid.length, 'guest')} leaving today paid in full`}>${paid.map((r) => r.GuestName).join(', ')}. Check them out when they hand in the key.<//>`}
     <${Tabs} label="Guests" value=${tab} onValue=${setTab} tabs=${[
       { id: 'coming', title: 'Arriving', count: expected.length }, { id: 'leaving', title: 'Leaving', count: going.length }, { id: 'staying', title: 'In house', count: staying.length }, { id: 'open', title: 'Open bookings', count: open.length }]}>
-      <${DataTable} key=${tab} caption="Guests" columns=${columns} rows=${rows} openLabel="Open the bill of" onOpen=${(r) => navigate('hotel-bill', { id: r.id })} empty=${{ title: empty }} />
+      <${ListTable} key=${tab} file=${`${tabName[tab]}-${day}`} caption="Guests" columns=${columns} rows=${rows} openLabel="Open the bill of" onOpen=${(r) => navigate('hotel-bill', { id: r.id })} empty=${{ title: empty }} />
     <//>
   <//>`;
 }

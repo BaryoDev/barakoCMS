@@ -6,7 +6,7 @@ import { STATUTORY, discountOf } from '../commands/pricing.mjs';
 const FINISHED = new Set(['Completed', 'Returned']);
 const MANILA_HOURS = 8;
 export const customerName = (customer) => customer?.Company || [customer?.LastName, customer?.FirstName].filter(Boolean).join(', ') || '';
-export const hourOf = (instant) => (new Date(instant).getUTCHours() + MANILA_HOURS) % 24;
+const hourOf = (instant) => (new Date(instant).getUTCHours() + MANILA_HOURS) % 24;
 
 /** The finished sales of { from, to }, returns among them, and their lines, each line with its sale. */
 export async function soldIn(store, { from, to }) {

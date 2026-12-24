@@ -1,0 +1,48 @@
+import { html, Choice, Columns, Dialog, Form, MoneyInput, Notice, Stack, TextInput, checkMoney, dec, money, useForm } from '../../../shell/kit.mjs';
+import { above } from './common.mjs';
+import { collectNoted } from './noted.mjs';
+
+const readable = (text) => Boolean(text) && !checkMoney(text, { min: 0 });
+
+export const moneyMethods = (methods) => methods.filter((m) => !m.Inactive && !['OnCredit', 'FromDeposit'].includes(m.Kind));
+export const checkSlip = (method, v) => ({
+  reference: v.reference.replace(/\D/g, '').length >= 12 && method?.Kind === 'Card' ? 'Never type the whole card number here. Type the approval code on the slip.' : method?.NeedsReference && !v.reference.trim() && 'Type the reference number.',
+  chequeNumber: method?.Kind === 'Cheque' && !v.chequeNumber.trim() && 'Type the cheque number.',
+});
+
+export function SlipFields({ form, method }) {
+  if (!method || method.Kind === 'Cash') return null;
+  if (method.Kind === 'Cheque') return html`<${Columns} min=${170}><${TextInput} label="Bank" ...${form.field('bank')} /><${TextInput} label="Cheque number" required ...${form.field('chequeNumber')} /><//>`;
+  return html`<${TextInput} label=${method.Kind === 'Card' ? 'Approval code on the slip' : 'Reference number'} required=${Boolean(method.NeedsReference)} autoComplete="off" ...${form.field('reference')} />`;
+}
+
+/** Money for what was bought earlier: one sale, or with only a customer the oldest sales first. */
+export function CollectDialog({ run, me, methods, customer, sale, name, owed, onClose }) {
+  const offered = moneyMethods(methods);
+  const methodOf = (id) => offered.find((m) => m.id === id);
+  const form = useForm({
+    initial: { method: offered[0]?.id ?? '', amount: dec(owed).toFixed(2), tendered: '', reference: '', bank: '', chequeNumber: '' },
+    check: (v) => ({
+      amount: readable(v.amount) && (!above(v.amount) ? 'Type an amount above zero.' : dec(v.amount).cmp(dec(owed)) > 0 && `Only ${money(owed)} is owed.`),
+      tendered: readable(v.tendered) && readable(v.amount) && dec(v.tendered).cmp(dec(v.amount)) < 0 && 'This is less than the amount to pay. Lower the amount for a part payment.', ...checkSlip(methodOf(v.method), v),
+    }),
+    submit: async (v) => {
+      const cash = methodOf(v.method).Kind === 'Cash';
+      await run(collectNoted, { ...(sale ? { sale } : { customer }), by: me?.id, method: v.method, amount: v.amount, ...(cash ? { tendered: v.tendered || undefined } : { reference: v.reference.trim(), bank: v.bank.trim(), chequeNumber: v.chequeNumber.trim() }) }, {
+        saved: ({ result: r }) => ({ title: `${money(r.amount, { currency: true })} collected from ${name}`, detail: [above(r.change) && `Give ${money(r.change, { currency: true })} change.`, above(r.left) ? `${money(r.left, { currency: true })} is still owed${sale ? ' on this sale' : ''}.` : 'Nothing is owed any more.'].filter(Boolean).join(' ') }),
+      });
+      onClose();
+    },
+  });
+  const v = form.values;
+  const method = methodOf(v.method);
+  const change = method?.Kind === 'Cash' && readable(v.tendered) && readable(v.amount) ? dec(v.tendered).sub(dec(v.amount)) : null;
+  return html`<${Dialog} open title=${`Collect from ${name}`} onClose=${onClose}><${Form} form=${form} big submitLabel="Save the payment" onCancel=${onClose}><${Stack}>
+    <${Notice} tone="info" title=${`${money(owed, { currency: true })} is owed`}>${sale ? 'On this sale.' : 'The oldest sale is paid first.'}<//>
+    <${Choice} label="Paid by" required options=${offered.map((m) => ({ value: m.id, label: m.Name }))} ...${form.field('method')} />
+    <${MoneyInput} label="Amount to pay" big required min="0" autoFocus ...${form.field('amount')} />
+    ${method?.Kind === 'Cash' && html`<${MoneyInput} label="Cash received" min="0" hint="Fill this in to see the change." ...${form.field('tendered')} />`}
+    <${SlipFields} form=${form} method=${method} />
+    ${change && change.cmp(0) >= 0 && html`<p role="status" style=${{ fontSize: '1.75rem', fontWeight: 650 }}>Change ${money(change)}</p>`}
+  <//><//><//>`;
+}

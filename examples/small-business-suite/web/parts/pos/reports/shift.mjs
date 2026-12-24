@@ -1,31 +1,8 @@
-// The money of a shift at the till. It is the same shift the front desk uses, so the payments are added up by the same code; here the money
-// taken out of the drawer for suppliers, vouchers and the bank is counted too.
-import { CODES } from '../../books/chart.mjs';
-import { byId, dec, flat, getOne, has, isBlank, listAll, stored, sumOf } from '../../inventory/commands/common.mjs';
-import { shiftFigures } from '../../hotel/reports/shift.mjs';
+// One shift at the till. It is the same shift the front desk uses, so its money is added up by the same code.
+import { byId, dec, flat, getOne, isBlank, listAll, stored } from '../../inventory/commands/common.mjs';
+import { drawerFigures } from '../../shared/drawer.mjs';
 
-const TAKEN_OUT = [
-  { type: 'supplierPayment', what: 'Supplier', isFrom: (row, means) => means === 'cash' && row.MethodKind === 'Cash' },
-  { type: 'cashVoucher', what: 'Voucher', isFrom: (row, means) => row.PaidFrom === DRAWER[means] },
-  { type: 'bankDeposit', what: 'Bank deposit', isFrom: (row, means) => row.FromAccount === DRAWER[means] },
-];
-const DRAWER = { cash: CODES.cash, cheque: CODES.chequesOnHand };
-
-export async function takenOut(store, shift) {
-  const lists = await Promise.all(TAKEN_OUT.filter(({ type }) => has(store, type)).map(async ({ type, what, isFrom }) => {
-    const rows = await listAll(store, type, { where: { Shift: shift.id }, state: 'Posted' });
-    return rows.flatMap((row) => Object.keys(DRAWER).filter((means) => isFrom(row, means)).map((means) => ({ id: row.id, number: row.Number, what, means, amount: row.Amount, note: row.Payee ?? row.Note ?? '' })));
-  }));
-  return lists.flat();
-}
-
-/** What should be in the drawer now: opening cash and money received, less change, refunds and money taken out. */
-export async function drawerFigures(store, shift) {
-  const [figures, out] = await Promise.all([shiftFigures(store, shift), takenOut(store, shift)]);
-  const less = (means) => sumOf(out.filter((row) => row.means === means), 'amount');
-  const expected = { ...figures.expected, cash: stored(dec(figures.expected.cash).sub(less('cash'))), cheque: stored(dec(figures.expected.cheque).sub(less('cheque'))) };
-  return { ...figures, expected, expectedCash: expected.cash, takenOut: out, takenOutCash: stored(less('cash')) };
-}
+export { drawerFigures };
 
 const difference = (counted, expected) => (isBlank(counted) ? null : stored(dec(counted).sub(expected)));
 

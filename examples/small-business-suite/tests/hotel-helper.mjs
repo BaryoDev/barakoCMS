@@ -6,7 +6,7 @@ import { LocalStore } from '../web/engine/local-store.mjs';
 import { CommandError } from '../web/engine/errors.mjs';
 import { ACCOUNTS } from '../web/parts/books/chart.mjs';
 import * as commands from '../web/parts/hotel/commands.mjs';
-import { bill, guestLedger } from '../web/parts/hotel/reports.mjs';
+import { activityLog, bill, guestLedger, shiftReport } from '../web/parts/hotel/reports.mjs';
 import { addDays } from '../web/shell/dates.mjs';
 
 const { files } = buildPackages(readParts(fileURLToPath(new URL('../package/parts', import.meta.url))));
@@ -48,7 +48,8 @@ export class Hotel {
     add('deluxe', 'roomType', { Name: 'Deluxe', Use: 'Guest', Capacity: 3 });
     add('hall', 'roomType', { Name: 'Hall', Use: 'Function' });
     for (const [code, type] of [['101', 'standard'], ['102', 'standard'], ['201', 'deluxe'], ['HALL', 'hall']]) add(code, 'room', { Code: code, RoomType: this.ids[type] });
-    add('rate', 'roomRate', { RoomType: this.ids.standard, Name: 'Normal', RoomOnly: 1120, WithBreakfast: 1344, ExtraBed: 350, DefaultFor: this.ids.standard });
+    add('rate', 'roomRate', { RoomType: this.ids.standard, Name: 'Normal', RoomOnly: 1120, WithBreakfast: 1344, ExtraBed: 350, ExtraBreakfast: 180, DefaultFor: this.ids.standard });
+    add('lowRate', 'roomRate', { RoomType: this.ids.standard, Name: 'Low season', RoomOnly: 1008, WithBreakfast: 1200, ExtraBed: 300 });
     add('deluxeRate', 'roomRate', { RoomType: this.ids.deluxe, Name: 'Normal', RoomOnly: 2240, DefaultFor: this.ids.deluxe });
     add('hallRate', 'roomRate', { RoomType: this.ids.hall, Name: 'Normal', RoomOnly: 5600, DefaultFor: this.ids.hall });
     add('towel', 'item', { Code: 'TOWEL', Name: 'Extra towel', Kind: 'Service', Unit: 'piece', Price: 75, DiscountEligible: false });
@@ -80,15 +81,15 @@ export class Hotel {
     return this.ctx.shift;
   }
 
-  async closeShift(cash) {
-    const result = await this.do('closeShift', { shift: this.ctx.shift, counted: { cash } });
+  async closeShift(cash, note) {
+    const result = await this.do('closeShift', { shift: this.ctx.shift, counted: { cash }, note });
     this.ctx.shift = null;
     return result;
   }
 
   /** Closes the shift with its expected cash and starts the shift of another day. */
   async nextDay(n) {
-    const { expected } = (await commands.closeShift(this.store, { shift: this.ctx.shift, counted: { cash: 0 } }, this.ctx)).result;
+    const { expected } = await shiftReport(this.store, { shift: this.ctx.shift });
     await this.closeShift(expected.cash);
     this.at(n);
     await this.openShift();
@@ -104,6 +105,12 @@ export class Hotel {
 
   pay(booking, amount, more = {}) {
     return this.do('takePayment', { booking, method: this.ids.Cash, amount, ...more });
+  }
+
+  /** The newest note in the activity log, as { action, subject, detail, approvedBy, name }. */
+  async lastNote() {
+    const { rows } = await activityLog(this.store, { from: day(0), to: day(40) });
+    return rows[0] ?? null;
   }
 
   bill(booking) {

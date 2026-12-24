@@ -1,0 +1,207 @@
+// The selling screen. The box for scanning is always ready: whatever is typed anywhere on the screen ends up in it.
+import { html, useEffect, useMemo, useRef, useState, Button, Empty, Loading, Notice, Screen, SearchPicker, Stack, money, qty, showTime, useHotkeys, useList } from '../../../shell/kit.mjs';
+import { drafts } from '../../../shell/session.mjs';
+import { CommandError } from '../../hotel/commands/common.mjs';
+import { quote } from '../commands.mjs';
+import { justNote, dropNoted, sellNoted } from './noted.mjs';
+import { addLine, currentLine, EMPTY, findItems, fromHeld, isChanged, isNearlyFull, stepLine, takeOffLine, toInput } from './ticket.mjs';
+import { describe, quick, useCatalog } from './catalog.mjs';
+import { ShiftNotice, flat, itemsIn, plural, useTill, useWaiting } from './common.mjs';
+import { useAsking } from './approve.mjs';
+import { LastSale, Lines, TotalPanel, useAccount } from './sell-parts.mjs';
+import { LineDialog } from './sell-line.mjs';
+import { DiscountDialog } from './sell-discount.mjs';
+import { CustomerDialog } from './sell-customer.mjs';
+import { HeldDialog, HoldDialog } from './sell-hold.mjs';
+import { PayDialog } from './sell-pay.mjs';
+import { SlipPrint } from './slip.mjs';
+
+const DRAFT = 'pos-sell';
+const isTouch = () => globalThis.matchMedia?.('(pointer: coarse)').matches ?? false;
+
+function useTicket() {
+  const [ticket, setTicket] = useState(() => ({ ...EMPTY, ...drafts.load(DRAFT)?.values }));
+  const [keptFrom, setKeptFrom] = useState(() => (drafts.load(DRAFT)?.values.lines.length ? drafts.load(DRAFT).at : null));
+  const latest = useRef(ticket);
+  const put = (next) => {
+    latest.current = next;
+    setTicket(next);
+    if (next.lines.length || next.customer || next.ticket) drafts.save(DRAFT, next); else drafts.clear(DRAFT);
+  };
+  const change = (patch) => put({ ...latest.current, ...(typeof patch === 'function' ? patch(latest.current) : patch) });
+  return { ticket, change, latest, keptFrom, clear: (next = {}) => { setKeptFrom(null); put({ ...EMPTY, ...next }); } };
+}
+
+/** The sums of the sale. `ready` is false for the moment in which they belong to the sale as it was before the last key. */
+function useQuote(store, catalog, ticket, ctx) {
+  const [state, setState] = useState({ key: '', value: null, error: null });
+  const input = toInput(ticket);
+  const key = `${JSON.stringify(input)}|${ctx.businessDate}`;
+  useEffect(() => {
+    if (!catalog || ticket.lines.length === 0) { setState({ key, value: null, error: null }); return undefined; }
+    let on = true;
+    quote(quick(store), input, ctx).then((value) => on && setState({ key, value, error: null }), (error) => on && setState({ key, value: null, error }));
+    return () => { on = false; };
+  }, [key, catalog]);
+  return { ...state, ready: state.key === key };
+}
+
+function useNarrow() {
+  const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 699px)').matches);
+  useEffect(() => {
+    const query = matchMedia('(max-width: 699px)');
+    const tell = () => setNarrow(query.matches);
+    query.addEventListener('change', tell);
+    return () => query.removeEventListener('change', tell);
+  }, []);
+  return narrow;
+}
+
+/** A scanner types without looking where the cursor is, so its first digit brings the cursor back to the box. */
+function useAlwaysReady(box) {
+  useEffect(() => {
+    if (!isTouch()) box.current?.focus();
+    const back = (event) => {
+      if (event.key.length !== 1 || event.key === ' ' || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (document.querySelector('dialog[open]') || event.target.matches?.('input, select, textarea')) return;
+      box.current?.focus();
+    };
+    document.addEventListener('keydown', back, true);
+    return () => document.removeEventListener('keydown', back, true);
+  }, []);
+}
+
+function WaitingNotice({ store }) {
+  const { online, items } = useWaiting(store);
+  const sales = items.filter((item) => item.status !== 'conflict' && item.steps.some((step) => step.transition === 'Complete')).length;
+  const refused = items.filter((item) => item.status === 'conflict').length;
+  if (refused > 0) return html`<${Notice} tone="bad" title=${`${plural(refused, 'entry', 'entries')} not accepted by the server`}>Press the red status in the menu to see why. Nothing is lost while it is listed there.<//>`;
+  if (online) return null;
+  return html`<${Notice} tone="wait" title="No internet. You can keep selling">${sales > 0 ? `${plural(sales, 'sale')} kept on this device, not sent yet. ` : 'Sales are kept on this device. '}They are sent by themselves when the internet is back, and get their numbers then.<//>`;
+}
+
+export function Sell({ store, ctx, run, navigate }) {
+  const till = useTill(store, ctx);
+  const goods = useCatalog(store);
+  return html`<${Loading} of=${{ value: goods.catalog, loading: goods.catalog === null, error: goods.catalog ? null : goods.error, reload: goods.reload }}>
+    ${() => goods.catalog && html`<${Till} ...${{ store, ctx, run, navigate, till, goods }} />`}<//>`;
+}
+
+function Till({ store, ctx, run, navigate, till, goods }) {
+  const { catalog, onHand } = goods;
+  const { ticket, change, latest, keptFrom, clear } = useTicket();
+  const sums = useQuote(store, catalog, ticket, ctx);
+  const box = useRef(null);
+  const [open, setOpen] = useState('');
+  const [last, setLast] = useState(null);
+  const [problem, setProblem] = useState('');
+  const [printing, setPrinting] = useState(null);
+  const held = useList(store, 'sale', { state: 'Open', where: { Kind: 'Sale' } });
+  const account = useAccount(store, ticket.customer);
+  const [askBox, ask] = useAsking({ store, ctx, staff: till.staff });
+  const narrow = useNarrow();
+  useAlwaysReady(box);
+  const options = useMemo(() => catalog.options.map((o) => ({ ...o, sub: describe(o, onHand) })), [catalog, goods.levels]);
+  const find = useMemo(() => async (text) => findItems(options, text), [options]);
+  const factors = useMemo(() => new Map(catalog.options.map((o) => [o.id, o.factor])), [catalog]);
+  const line = currentLine(ticket);
+  const any = ticket.lines.length > 0;
+  const waiting = held.rows.filter((sale) => sale.id !== ticket.ticket).map(flat);
+  const close = () => setOpen('');
+  const ready = () => { if (!isTouch()) box.current?.focus(); };
+
+  const pick = (option) => {
+    setProblem('');
+    if (option.missing) return setProblem(`No item has the code or name "${option.missing}". Look at the code, or type part of the name.`);
+    if (option.price === undefined || option.price === null) return setProblem(`${option.title} has no price yet. A supervisor can set it in Setup, Items.`);
+    if (isNearlyFull(latest.current, (item) => catalog.items.get(item)?.TrackStock) && !latest.current.lines.some((l) => l.item === option.item)) {
+      return setProblem('This sale is as long as one sale can be. Take the payment, then start a second sale for the rest.');
+    }
+    setLast(null);
+    return change((now) => addLine(now, option, ctx.id()));
+  };
+
+  const finish = async (payments, more = {}) => {
+    if (!sums.ready || !sums.value) throw new CommandError('The total is still being worked out. Try once more.');
+    const sold = latest.current;
+    const total = money(sums.value.totals.total, { currency: true });
+    const me = till.me?.id;
+    const done = await run(sellNoted, {
+      ...toInput(sold, me), ticket: sold.ticket || undefined, payments, by: me, dueDate: more.dueDate, approvedBy: more.approvedBy ?? (sold.approvedBy || undefined), log: [...logOf(sold, total), ...(more.log ?? [])],
+    });
+    const entry = await store.get(done.result.id).catch(() => null);
+    setLast({ ...done.result, number: entry?.data.Number, queued: done.queued, customer: account.name });
+    clear();
+    goods.afterSale(sold.lines.map((l) => l.item));
+    close();
+  };
+  const cancel = () => ask({
+    title: 'Cancel this sale?', submitLabel: 'Cancel the sale', body: `${plural(ticket.lines.length, 'line')} for ${money(sums.value?.totals.total ?? 0, { currency: true })}. Nothing was paid yet.`,
+    onYes: async ({ reason, name }) => {
+      const log = { action: 'Sale cancelled before payment', subject: ticket.label ? `Held sale ${ticket.label}` : 'Sale', reason, approver: name, detail: linesText(ticket) };
+      if (ticket.ticket) await run(dropNoted, { ticket: ticket.ticket, reason, by: till.me?.id, log });
+      else await run(justNote, { by: till.me?.id, log }, { saved: { title: 'Sale cancelled', detail: 'Nothing was sold. The reason is kept in the activity log.' } });
+      clear();
+    },
+  });
+  const takeOff = (key) => ask({
+    title: 'Take this line off?', submitLabel: 'Take it off', body: linesText({ lines: ticket.lines.filter((l) => l.key === key) }),
+    onYes: async ({ reason, name }) => {
+      const [gone] = latest.current.lines.filter((l) => l.key === key);
+      await run(justNote, { by: till.me?.id, log: { action: 'Line taken off a sale', subject: gone.name, reason, approver: name, detail: linesText({ lines: [gone] }) } });
+      change((now) => takeOffLine(now, key));
+    },
+  });
+
+  useHotkeys({
+    F2: () => box.current?.focus(), F3: any ? () => setOpen('line') : null,
+    PageDown: any ? () => change((now) => ({ current: stepLine(now, 1) })) : null, PageUp: any ? () => change((now) => ({ current: stepLine(now, -1) })) : null,
+  });
+  const total = sums.value?.totals.total ?? 0;
+  const canPay = any && sums.ready && sums.value !== null && Boolean(till.shift);
+  const pay = html`<${Button} main big disabled=${!canPay} hotkey="F9" onClick=${() => setOpen('pay')}>Pay<//>`;
+  const actions = {
+    onCustomer: () => setOpen('customer'), onDiscount: () => setOpen('discount'), onHold: () => setOpen('hold'), onHeld: () => setOpen('held'), onCancel: cancel, held: waiting.length,
+  };
+  const dialog = { store, ctx, run, staff: till.staff, me: till.me, ticket, change, sums, catalog, onHand, account, onClose: () => { close(); } };
+  return html`<${Screen} title="Sell" wide sub=${till.shift ? `${till.shift.Drawer}, ${till.me?.Name ?? ctx.user.name}` : ''}
+    main=${narrow && any && html`<div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--gap)' }}><div><span class="hint">${qty(itemsIn(sums.value?.lines ?? []))} items</span>
+      <strong role="status" style=${{ display: 'block', fontSize: '1.75rem', lineHeight: 1.1 }}>${money(total)}</strong></div>${pay}</div>`}>
+    <${ShiftNotice} ...${{ till, ctx, navigate }} />
+    ${catalog.rates.length === 0 && html`<${Notice} tone="wait" title="The tax rates are not set yet" action=${html`<${Button} onClick=${() => navigate('setup-tax')}>Set the tax rates<//>`}>Nothing can be sold before the shop says whether it charges VAT.<//>`}
+    <${WaitingNotice} store=${store} />
+    ${keptFrom && any && html`<${Notice} tone="info" title="This sale was left open">It was begun ${showTime(keptFrom)} on this device and is not paid. Carry on with it, hold it, or cancel it.<//>`}
+    <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'calc(var(--gap) * 3)', alignItems: 'flex-start' }}>
+      <div style=${{ flex: '3 1 300px', minWidth: 0 }}><${Stack}>
+        <${SearchPicker} label="Scan or type an item" value="" onValue=${() => {}} find=${find} onPick=${pick} clearOnPick inputRef=${box} placeholder="Barcode, code or name"
+          hint=${narrow ? '3*rice is three of rice.' : 'F2 comes back here. 3*rice is three of rice. The last six digits of a barcode are enough.'} error=${problem} />
+        ${any ? html`<${Lines} ...${{ ticket, sums, onHand, factors, line }} onOpen=${(key) => { change({ current: key }); setOpen('line'); }} />`
+          : !last && html`<${Empty} title="Ready for the next customer" body=${waiting.length ? `Scan the first item, or take up a sale on hold.` : 'Scan the first item, or type part of its name.'} />`}
+      <//></div>
+      <div style=${{ flex: '2 1 270px', minWidth: 0, position: narrow ? 'static' : 'sticky', top: '16px' }}>
+        ${last && !any ? html`<${LastSale} last=${last} onPrint=${() => setPrinting({ id: last.id })} onOpen=${() => navigate('pos-sale', { id: last.id })} actions=${actions} />`
+          : html`<${TotalPanel} ...${{ ticket, sums, account, narrow, any, total, actions, pay }} />`}
+      </div>
+    </div>
+    ${open === 'line' && line && html`<${LineDialog} ...${dialog} line=${line} onTakeOff=${() => { close(); takeOff(line.key); }} />`}
+    ${open === 'discount' && html`<${DiscountDialog} ...${dialog} />`}
+    ${open === 'customer' && html`<${CustomerDialog} ...${dialog} />`}
+    ${open === 'hold' && html`<${HoldDialog} ...${dialog} onHeld=${() => { clear(); close(); }} />`}
+    ${open === 'held' && html`<${HeldDialog} ...${dialog} rows=${waiting} onTake=${(sale) => { setLast(null); clear(fromHeld(sale, catalog.options)); close(); }} />`}
+    ${open === 'pay' && html`<${PayDialog} ...${dialog} onFinish=${finish} onCustomer=${() => setOpen('customer')} />`}
+    ${askBox}
+    ${printing && html`<${SlipPrint} store=${store} ctx=${ctx} sale=${printing.id} onClose=${() => { setPrinting(null); ready(); }} />`}
+  <//>`;
+}
+
+const linesText = ({ lines }) => lines.map((l) => `${qty(l.qty)} ${l.unitName} ${l.name} at ${money(l.price ?? l.first)}`).join('; ');
+
+/** What a supervisor agreed to while the sale was open, written down when it is saved. */
+function logOf(ticket, total) {
+  const prices = ticket.lines.filter((l) => isChanged(l) && l.approver).map((l) => ({
+    action: 'Price changed at the till', subject: l.name, reason: l.priceReason, approver: l.approver, detail: `${qty(l.qty)} ${l.unitName}: ${money(l.price)} in place of ${money(l.keptPrice ?? l.first)}`,
+  }));
+  const { discount } = ticket;
+  const promo = discount?.reason && { action: 'Discount given at the till', subject: `Sale of ${total}`, reason: discount.reason, approver: ticket.approver, detail: discount.percentOff ? `${qty(discount.percentOff)}% off` : `${money(discount.amountOff)} off` };
+  return [...prices, promo].filter(Boolean);
+}

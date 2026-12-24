@@ -25,7 +25,9 @@ export async function purchasesBySupplier(store, { from, to }) {
 export async function purchasesByItem(store, { from, to }) {
   const [lines, items] = await Promise.all([between(store, 'receiptLine', { from, to }), listAll(store, 'item')]);
   const named = byId(items);
-  const rows = group(lines, (line) => line.Item).map(([id, list]) => ({ item: id, code: named.get(id)?.Code ?? '', name: named.get(id)?.Name ?? '', unit: named.get(id)?.Unit ?? '', qty: sumOf(list, (l) => dec(l.Qty).mul(l.Factor)).toNumber(), ...bought(list) }));
+  const rows = group(lines, (line) => line.Item).map(([id, list]) => ({
+    item: id, code: named.get(id)?.Code ?? '', name: named.get(id)?.Name ?? '', unit: named.get(id)?.Unit ?? '', qty: sumOf(list, (l) => dec(l.Qty).mul(l.Factor)).toNumber(), ...bought(list),
+  }));
   return { rows: rows.sort((a, b) => cmp(a.name, b.name)), total: bought(lines), capped: lines.capped };
 }
 
@@ -38,7 +40,9 @@ export async function payables(store, options, ctx) {
     ...ahead.map(({ supplier, amount }) => ({ supplier, bill: null, amount: amount.neg(), age: 'notDue' }))];
   const shown = group(open, (row) => row.supplier).map(([id, list]) => ({
     supplier: id, name: named.get(id)?.Name ?? '', ...agesOf(list),
-    bills: list.filter((row) => row.bill).map(({ bill, age }) => ({ id: bill.id, number: bill.Number, invoice: bill.SupplierInvoice ?? '', date: bill.BusinessDate, due: bill.DueDate, total: stored(bill.total), paid: stored(bill.paid), balance: stored(bill.balance), age })),
+    bills: list.filter((row) => row.bill).map(({ bill, age }) => ({
+      id: bill.id, number: bill.Number, invoice: bill.SupplierInvoice ?? '', date: bill.BusinessDate, due: bill.DueDate, total: stored(bill.total), paid: stored(bill.paid), balance: stored(bill.balance), age,
+    })),
   }));
   return { date, rows: shown.sort((a, b) => cmp(a.name, b.name)), totals: agesOf(open), capped };
 }

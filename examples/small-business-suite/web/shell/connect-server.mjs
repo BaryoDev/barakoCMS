@@ -38,6 +38,12 @@ export function watchQueue(store, { lasting, later = setTimeout }) {
   return { status: () => shown, onStatus: (fn) => { listeners.add(fn); return () => listeners.delete(fn); } };
 }
 
+/** Staff sign in with a short name. The accounts tools/setup-business.mjs makes are named after an address that no mail can reach. */
+export function accountName(typed, staffDomain) {
+  const name = typed.trim();
+  return !staffDomain || name.includes('@') || name.toLowerCase() === 'admin' ? name : `${name.toLowerCase()}@${staffDomain}`;
+}
+
 export async function connectServer(baseUrl, config, { packageDocument, selfTransitions }) {
   const lasting = await canKeep();
   const signedOut = new Set();
@@ -54,7 +60,11 @@ export async function connectServer(baseUrl, config, { packageDocument, selfTran
     if (offline && madeFor !== tenant) throw new StoreError(400, 'This page was open for another business. Reload it, then sign in again.');
     if (!offline) {
       const persistence = lasting ? new IndexedDbPersistence(`suite-${new URL(baseUrl).host}-${tenant}`) : new MemoryPersistence();
-      offline = new OfflineStore(api, { packageDocument, persistence, selfTransitions, timeZone: TIME_ZONE });
+      offline = new OfflineStore(api, {
+        packageDocument, persistence, selfTransitions, timeZone: TIME_ZONE,
+        // A browser refuses its own setTimeout when it is called as the method of another object.
+        schedule: (fn, ms) => setTimeout(fn, ms),
+      });
       madeFor = tenant;
       Object.assign(connection, watchQueue(offline, { lasting }));
       window.addEventListener('online', () => offline.sync().catch((error) => console.warn(error.message)));
@@ -69,7 +79,7 @@ export async function connectServer(baseUrl, config, { packageDocument, selfTran
 
   Object.assign(connection, {
     signIn: async (username, password) => {
-      const answer = await api.login(username, password);
+      const answer = await api.login(accountName(username, config.staffDomain), password);
       if (!answer.user) throw new StoreError(400, 'This account asks for a second step to sign in, and the suite cannot do that yet. Use an account without it.');
       await enter();
     },

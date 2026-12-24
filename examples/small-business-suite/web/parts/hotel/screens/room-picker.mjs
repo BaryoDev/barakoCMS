@@ -25,8 +25,10 @@ export function useRooms(store, from, to) {
   }, [store, from, to]);
 }
 
-export const pickOf = (room) => ({ room: room.id, rate: room.rates[0]?.id ?? '', breakfast: false, extraBeds: '0', ownPrice: false, price: '' });
-export const toRoom = (p) => ({ room: p.room, rate: p.rate, breakfast: p.breakfast, extraBeds: Number(p.extraBeds) || 0, ...(p.ownPrice && p.price ? { price: p.price } : {}) });
+export const pickOf = (room) => ({ room: room.id, rate: room.rates[0]?.id ?? '', breakfast: false, extraBeds: '0', extraBreakfasts: '0', ownPrice: false, price: '' });
+export const toRoom = (p) => ({ room: p.room, rate: p.rate, breakfast: p.breakfast, extraBeds: Number(p.extraBeds) || 0, extraBreakfasts: Math.min(Number(p.extraBreakfasts) || 0, Number(p.extraBeds) || 0), ...(p.ownPrice && p.price ? { price: p.price } : {}) });
+
+export const roomLabel = (r) => [r.Code, r.type?.Name, r.rates[0] && money(r.rates[0].RoomOnly), ROOM_STATE[r.condition]?.tone !== 'good' && ROOM_STATE[r.condition]?.label].filter(Boolean).join(', ');
 
 const grid = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(148px, 1fr))', gap: 'var(--gap)' };
 const card = { justifyContent: 'flex-start', textAlign: 'left', minHeight: '64px' };
@@ -42,13 +44,14 @@ function RoomCard({ room, on, toggle }) {
   <//>`;
 }
 
-function PickedRoom({ room, pick, onValue }) {
+export function PickedRoom({ room, pick, onValue }) {
   const set = (patch) => onValue({ ...pick, ...patch });
   const rate = room.rates.find((r) => r.id === pick.rate) ?? room.rates[0];
   return html`<div style=${{ borderTop: '1px solid var(--line)', paddingTop: 'calc(var(--gap) * 2)' }}><${Stack}>
     <${Columns} min=${190}>
       <${Select} label=${`Price for room ${room.Code}`} value=${rate?.id ?? ''} onValue=${(next) => set({ rate: next })} options=${room.rates.map((r) => ({ value: r.id, label: `${r.Name}, ${money(r.RoomOnly)}` }))} />
       ${rate?.ExtraBed !== undefined && html`<${QuantityInput} label="Extra beds" places=${0} min="0" max="5" buttons value=${pick.extraBeds} onValue=${(extraBeds) => set({ extraBeds })} />`}
+      ${Number(pick.extraBeds) > 0 && rate?.ExtraBreakfast !== undefined && html`<${QuantityInput} label="Extra breakfasts" places=${0} min="0" max=${pick.extraBeds} buttons hint="For the people in the extra beds." value=${pick.extraBreakfasts} onValue=${(extraBreakfasts) => set({ extraBreakfasts })} />`}
       ${pick.ownPrice && html`<${MoneyInput} label="Price a night" min="0" required value=${pick.price} onValue=${(price) => set({ price })} />`}
     <//>
     <${Columns} min=${190}>

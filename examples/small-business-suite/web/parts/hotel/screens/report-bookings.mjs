@@ -1,0 +1,61 @@
+import { html, Screen, Stack, Columns, Row, Button, DateRange, Select, TextInput, Loading, SheetRows, useEffect, useLoad, useState, money, showDate } from '../../../shell/kit.mjs';
+import { PaperTable } from './paper-table.mjs';
+import { pastBookings, salesByBooking } from '../reports.mjs';
+import { BOOKING_STATUS, inUse, plural, useLists } from './common.mjs';
+import { ListTable } from './list-table.mjs';
+import { ReportPrint as PrintSheet, ReportScreen } from './report-kit.mjs';
+
+const added = (key, title, totals) => ({ key, title, type: 'money', total: totals?.[key] ?? true });
+const roomsText = { key: 'rooms', title: 'Room', value: (r) => r.rooms.filter(Boolean).join(', ') };
+const blank = { from: '', to: '', state: '', room: '', agent: '' };
+const FEW = 200;
+
+const columns = (totals) => [
+  { key: 'GuestName', title: 'Guest' }, { key: 'Number', title: 'Bill' }, { key: 'Arrival', title: 'Arrives', type: 'date' }, { key: 'Departure', title: 'Leaves', type: 'date' }, { key: 'nights', title: 'Nights', type: 'number', total: totals?.nights ?? true }, roomsText,
+  { key: 'state', title: 'Status', value: (r) => BOOKING_STATUS[r.state]?.label ?? r.state }, added('balance', 'Left to pay', totals), added('charges', 'Charges', totals), added('discounts', 'Discounts', totals), added('paid', 'Paid', totals)];
+
+/** Every booking ever made. Without dates it shows the newest ones, and a search looks through all of them. */
+export function Bookings({ store, ctx, navigate }) {
+  const lists = useLists(store, ['room', 'agent']);
+  const [only, setOnly] = useState(blank);
+  const [typed, setTyped] = useState('');
+  const [search, setSearch] = useState('');
+  const [many, setMany] = useState(false);
+  const [printing, setPrinting] = useState(false);
+  useEffect(() => { const timer = setTimeout(() => setSearch(typed.trim()), 300); return () => clearTimeout(timer); }, [typed]);
+  const wrongWay = only.from && only.to && only.to < only.from;
+  const read = useLoad(() => (wrongWay ? null : pastBookings(store, { ...only, search, limit: many ? 5000 : FEW })), [store, JSON.stringify(only), search, many]);
+  const v = read.value;
+  const more = v && v.found > v.rows.length;
+  const set = (patch) => setOnly({ ...only, ...patch });
+  const pick = (rows, title) => [{ value: '', label: title }, ...rows];
+  const filtered = search || Object.values(only).some(Boolean);
+  const when = only.from || only.to ? `${only.from ? showDate(only.from) : 'The first'} to ${only.to ? showDate(only.to) : 'the last'}` : 'Any day';
+  return html`<${Screen} wide title="All bookings" sub="Every booking, past ones too." more=${html`<${Button} icon="print" disabled=${!v} onClick=${() => setPrinting(true)}>Print<//>`}>
+    <${TextInput} label="Search" value=${typed} onValue=${setTyped} placeholder="Guest, bill number, phone or event" />
+    <${DateRange} label="Arriving" value=${only} onValue=${set} />
+    <${Columns} min=${180}>
+      <${Select} label="Status" value=${only.state} onValue=${(state) => set({ state })} options=${pick(Object.entries(BOOKING_STATUS).map(([value, s]) => ({ value, label: s.label })), 'Any status')} />
+      <${Select} label="Room" value=${only.room} onValue=${(room) => set({ room })} options=${pick((lists.value?.room ?? []).map((r) => ({ value: r.id, label: r.Code })), 'Any room')} />
+      ${inUse(lists.value?.agent ?? []).length > 0 && html`<${Select} label="Agent" value=${only.agent} onValue=${(agent) => set({ agent })} options=${pick(lists.value.agent.map((a) => ({ value: a.id, label: a.Name })), 'Any agent')} />`}
+    <//>
+    ${(filtered || typed) && html`<${Row}><${Button} quiet onClick=${() => { setOnly(blank); setTyped(''); }}>Clear the search<//><//>`}
+    <${Loading} of=${read}>${() => v && html`<${Stack}>
+      <p role="status">${more ? `The newest ${v.rows.length} of ${plural(v.found, 'booking')}. The totals are for the ones shown.` : plural(v.found, 'booking')}</p>
+      <${ListTable} caption="Bookings" search=${false} file="bookings" columns=${columns(v.totals)} rows=${v.rows} onOpen=${(r) => navigate('hotel-bill', { id: r.id })} openLabel="Open the bill of"
+        empty=${filtered ? { title: 'No booking matches', body: 'Type less, or clear the search.' } : { title: 'No bookings yet' }} />
+      ${more && !many && html`<${Row}><${Button} onClick=${() => setMany(true)}>Show all ${v.found}<//><//>`}
+    <//>`}<//>
+    ${printing && html`<${PrintSheet} name="bookings-list" store=${store} ctx=${ctx} title="Bookings" onClose=${() => setPrinting(false)}>${() => html`<${Stack}>
+      <${SheetRows} rows=${[['Arriving', when], ['Bookings', String(v.rows.length)]]} /><${PaperTable} columns=${columns(v.totals)} rows=${v.rows} /><//>`}<//>`}
+  <//>`;
+}
+
+export const BookingSales = ({ store, ctx, navigate }) => html`<${ReportScreen} ...${{ store, ctx }} title="Sales by booking" name="booking-sales" load=${salesByBooking} intro="Guests who checked out on these days, each once with the whole bill."
+  print=${(p) => html`<${PrintSheet} name="booking-sales" ...${p} />`}
+  figures=${(v) => [{ label: 'Charges', value: v.totals.charges, type: 'money', note: plural(v.totals.bookings, 'booking') }, { label: 'VAT', value: v.totals.vat, type: 'money' }, { label: 'Discount by law', value: v.totals.statutoryDiscount, type: 'money' }, { label: 'Paid', value: v.totals.paid, type: 'money' }]}
+  onOpen=${(r) => navigate('hotel-bill', { id: r.id })} openLabel="Open the bill of" empty=${{ title: 'Nobody checked out on these days', body: 'Choose other days to see more.' }}
+  paper=${['GuestName', 'Number', 'checkedOut', 'nights', 'gross', 'lessVat', 'statutoryDiscount', 'otherDiscount', 'vat', 'charges', 'paid', 'onCredit', 'balance']} columns=${(v) => [
+    { key: 'GuestName', title: 'Guest' }, { key: 'Number', title: 'Bill' }, { key: 'checkedOut', title: 'Checked out', type: 'date' }, { key: 'nights', title: 'Nights', type: 'number', total: v.totals.nights }, added('gross', 'Price', v.totals),
+    added('lessVat', 'VAT taken off', v.totals), added('statutoryDiscount', 'Discount by law', v.totals), added('otherDiscount', 'Other discount', v.totals), added('vat', 'VAT', v.totals), added('charges', 'Charges', v.totals), added('paid', 'Paid', v.totals),
+    added('onCredit', 'On account', v.totals), added('refunds', 'Given back', v.totals), added('balance', 'Left to pay', v.totals)]} />`;

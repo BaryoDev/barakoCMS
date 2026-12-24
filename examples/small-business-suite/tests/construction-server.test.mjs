@@ -1,6 +1,6 @@
 // The same rules on a running barakoCMS, with many people posting at once. Skipped unless a server is named:
 //   SUITE_SERVER=http://127.0.0.1:5102 SUITE_USER=admin SUITE_PASSWORD=... node --test tests/construction-server.test.mjs
-// The server needs the construction package installed and the settings in package/dist/self-transitions.env.
+// The server needs the construction package installed and the settings in package/dist/self-transitions.example.txt.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiStore } from '../web/engine/api-store.mjs';

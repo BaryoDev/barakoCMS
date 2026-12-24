@@ -1,0 +1,135 @@
+// A small shop in memory, made for one comparison and worked with the same commands and reports the screens use.
+import { dec } from '../../engine/decimal.mjs';
+import { LocalStore } from '../../engine/local-store.mjs';
+import { run } from '../../engine/run.mjs';
+import { packageDocument, selfTransitions } from '../../package/suite.mjs';
+import { create } from '../../parts/inventory/commands/common.mjs';
+import * as stock from '../../parts/inventory/commands.mjs';
+import { purchaseOrders, stockCard } from '../../parts/inventory/reports.mjs';
+import * as till from '../../parts/pos/commands.mjs';
+
+const OWNER = { id: '30000000-0000-4000-8000-000000000001', name: 'Sample owner', roles: ['Owner'] };
+/** Voiding a sale takes a second person. */
+const SECOND = { ...OWNER, id: '30000000-0000-4000-8000-000000000002', name: 'Sample supervisor' };
+const DAY = '2026-03-05';
+const MEANS = { cash: 'Cash', credit_card: 'Card', credit: 'OnCredit' };
+
+export const number = (value) => dec(value).toNumber();
+export const payTypeOf = (means) => Object.keys(MEANS).find((type) => MEANS[type] === means);
+
+/** What the suite refuses has no figures. Any other failure is a fault here and is passed on. */
+export async function attempt(work) {
+  try {
+    return await work();
+  } catch (error) {
+    if (error.name === 'CommandError' || (error.name === 'StoreError' && error.status < 500)) return null;
+    throw error;
+  }
+}
+
+export class Shop {
+  #count = 0;
+
+  static async open({ day = DAY, vatRate = '0.12', seniorRate = '0.20' } = {}) {
+    const shop = new Shop();
+    shop.store = new LocalStore(packageDocument, { user: OWNER, selfTransitions, timeZone: 'Asia/Manila', clock: () => shop.now });
+    shop.at(day);
+    shop.staff = new Map();
+    shop.shifts = new Map();
+    shop.owner = await shop.add('staff', { Name: OWNER.name, Position: 'Owner' });
+    shop.place = await shop.add('location', { Name: 'Store', Kind: 'Store' });
+    shop.supplier = await shop.add('supplier', { Name: 'Sample supplier' });
+    await shop.add('taxSetting', {
+      EffectiveFrom: '2000-01-01', VatRegistered: true, VatRate: number(vatRate), PricesIncludeVat: true, SeniorRate: number(seniorRate), PwdRate: number(seniorRate), ServiceRate: 0, RoomShare: 'OwnShare',
+    });
+    await shop.add('stockSetting', { BelowZero: 'Warn', Location: shop.place });
+    await shop.add('shopSetting', { Location: shop.place, OverCredit: 'Approve', CreditDays: 15 });
+    for (const kind of Object.values(MEANS)) await shop.add('payMethod', { Name: kind, Kind: kind });
+    return shop;
+  }
+
+  at(day, time = '09:00') {
+    this.day = day;
+    this.now = new Date(`${day}T${time}:00+08:00`);
+  }
+
+  async add(type, data) {
+    const step = create(type, crypto.randomUUID(), data);
+    await this.store.batch([step]);
+    return step.id;
+  }
+
+  async do(command, input, user = OWNER) {
+    this.store.user = user;
+    const ctx = { now: this.now, businessDate: this.day, user, shift: this.shift, settings: {}, id: () => crypto.randomUUID() };
+    try {
+      return (await run(this.store, command, input, ctx)).result;
+    } finally {
+      this.store.user = OWNER;
+    }
+  }
+
+  async addItem({ name, cost, price, vatable = true, senior = false, tracked = false, reorderLevel }) {
+    this.#count += 1;
+    return (await this.do(stock.addItem, {
+      code: `ITEM-${this.#count}`, name, unit: 'piece', cost: cost && number(cost), price: price && number(price), vat: vatable ? 'Vatable' : 'Exempt', discountEligible: senior, trackStock: tracked, reorderLevel,
+    })).id;
+  }
+
+  /** The shift of this cashier on the day the shop is at. */
+  async openShift(cashier = OWNER.name) {
+    const key = `${this.day}|${cashier}`;
+    if (!this.staff.has(cashier)) this.staff.set(cashier, await this.add('staff', { Name: cashier, Position: 'Cashier' }));
+    if (!this.shifts.has(key)) {
+      const { shift } = await this.do(till.openShift, { drawer: key, cashier: this.staff.get(cashier), openingCash: 0 });
+      this.shifts.set(key, { shift, day: this.day, cashier });
+    }
+    this.shift = this.shifts.get(key).shift;
+  }
+
+  async customer(data = {}) {
+    return this.add('customer', { LastName: 'Sample', ...data });
+  }
+
+  sell(lines, { payType = 'cash', customer, ...more } = {}) {
+    return this.do(till.sell, { lines, customer, approvedBy: this.owner, payments: [{ method: MEANS[payType] ?? MEANS.cash }], ...more });
+  }
+
+  voidSale(sale) {
+    return this.do(till.voidSale, { sale, reason: 'Sample', voidedBy: this.owner }, SECOND);
+  }
+
+  order(lines, supplier = this.supplier) {
+    return this.do(stock.createOrder, { supplier, location: this.place, lines, approvedBy: this.owner });
+  }
+
+  receive(lines, more = {}) {
+    return this.do(stock.receiveDelivery, { supplier: this.supplier, location: this.place, lines, ...more });
+  }
+
+  /** A delivery goes to the orders still waiting for this item, oldest first. What no order asked for is received by itself. */
+  async receiveAgainstOrders(item, quantity) {
+    let left = dec(quantity);
+    const waiting = left.cmp(0) > 0 ? (await purchaseOrders(this.store)).rows.reverse() : [];
+    for (const order of waiting) {
+      for (const line of order.lines) {
+        if (line.Item !== item || line.left === 0 || left.isZero()) continue;
+        const qty = left.min(line.left);
+        await this.receive([{ orderLine: line.id, qty: qty.toNumber() }], { order: order.id });
+        left = left.sub(qty);
+      }
+    }
+    if (!left.isZero() || waiting.length === 0) await this.receive([{ item, qty: left.toNumber() }]);
+  }
+
+  /** A count sheet with one item, posted at once. */
+  async countAs(item, quantity) {
+    const { id } = await this.do(stock.recordCount, { location: this.place, lines: [{ item, counted: quantity }] });
+    await this.do(stock.postCount, { count: id });
+  }
+
+  /** What the stock card of an item ends with: { qty, value }. */
+  async inStock(item) {
+    return (await stockCard(this.store, { item, location: this.place })).closing;
+  }
+}

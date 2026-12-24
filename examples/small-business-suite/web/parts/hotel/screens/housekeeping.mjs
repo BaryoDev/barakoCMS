@@ -1,8 +1,8 @@
-import { html, Screen, Tabs, Loading, Button, Empty, useLoad, useState, useAction, useToast, showDate, showTime, SheetTable, Stack } from '../../../shell/kit.mjs';
+import { html, Screen, Tabs, Loading, Button, Empty, useLoad, useState, useAction, showDate, showTime, SheetTable, Stack } from '../../../shell/kit.mjs';
 import { housekeeping } from '../reports.mjs';
 import { setRoomState } from '../commands.mjs';
 import { ROOM_STATE, RoomTag, flat } from './common.mjs';
-import { ReportPrint } from './report-kit.mjs';
+import { ReportPrint as PrintSheet } from './report-kit.mjs';
 import { RoomStateDialog } from './room-dialogs.mjs';
 
 const isReady = (r) => ['Clean', 'Inspected'].includes(r.state);
@@ -44,12 +44,10 @@ export function Housekeeping({ store, ctx, run }) {
   const [room, setRoom] = useState(null);
   const [saving, setSaving] = useState(null);
   const act = useAction();
-  const toast = useToast();
   const mark = (r) => act.go(async () => {
     setSaving(r.id);
     try {
-      await run(setRoomState, { room: r.id, state: 'Clean' });
-      toast.good({ title: `Room ${r.code} is marked clean`, undo: () => run(setRoomState, { room: r.id, state: r.state, note: r.note }) });
+      await run(setRoomState, { room: r.id, state: 'Clean' }, { saved: { title: `Room ${r.code} is marked clean`, undo: () => run(setRoomState, { room: r.id, state: r.state, note: r.note }, { saved: `Room ${r.code} is as it was` }) } });
     } finally { setSaving(null); }
   });
   return html`<${Screen} title="Housekeeping" sub="Tap once when a room is clean." more=${html`<${Button} icon="print" disabled=${!read.value} onClick=${() => setPrinting(true)}>Print the list<//>`}>
@@ -62,7 +60,7 @@ export function Housekeeping({ store, ctx, run }) {
           : html`<ul style=${{ ...grid, listStyle: 'none', margin: 0, padding: 0 }}>${lists[tab].map((r) => html`<${RoomCard} key=${r.id} room=${r} mark=${mark} more=${setRoom} busy=${saving === r.id} />`)}</ul>`}
       <//>`;
     }}<//>
-    ${printing && html`<${ReportPrint} name="housekeeping-list" store=${store} ctx=${ctx} title="Housekeeping list" onClose=${() => setPrinting(false)}>${() => html`<${Stack}><p>${showDate(day)}</p><${SheetTable} columns=${paper} rows=${read.value.rows} totals=${false} /><//>`}<//>`}
+    ${printing && html`<${PrintSheet} name="housekeeping-list" store=${store} ctx=${ctx} title="Housekeeping list" onClose=${() => setPrinting(false)}>${() => html`<${Stack}><p>${showDate(day)}</p><${SheetTable} columns=${paper} rows=${read.value.rows} totals=${false} /><//>`}<//>`}
     <${RoomStateDialog} key=${room?.id} room=${room} run=${run} onClose=${() => setRoom(null)} />
   <//>`;
 }

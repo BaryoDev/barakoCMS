@@ -40,6 +40,17 @@ export async function roomState(store, roomId) {
   return newest ?? null;
 }
 
+/** How many rooms stand now: { room id: state }. The newest hundred nearly always hold them all; older ones are asked for one by one. */
+export async function roomStates(store, roomIds) {
+  const newest = await listAll(store, 'roomState', { limit: 100 });
+  const found = new Map();
+  for (const state of newest) if (!found.has(state.Room)) found.set(state.Room, state);
+  const missing = newest.capped ? roomIds.filter((id) => !found.has(id)) : [];
+  const older = await Promise.all(missing.map((id) => roomState(store, id)));
+  older.filter(Boolean).forEach((state) => found.set(state.Room, state));
+  return found;
+}
+
 export async function mustBeReady(store, rooms) {
   const states = await Promise.all(rooms.map((room) => roomState(store, room.id)));
   rooms.forEach((room, i) => {

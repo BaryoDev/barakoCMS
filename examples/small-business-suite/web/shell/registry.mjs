@@ -17,7 +17,7 @@ const plainRole = (role) => String(role ?? '').toLowerCase().replace(/[^a-z0-9]/
 export function makeRegistry() {
   const parts = new Map();
 
-  function registerPart({ id, title, icon, order, screens = [] }) {
+  function registerPart({ id, title, icon, order, for: users, screens = [] }) {
     if (!NAME.test(id)) throw new Error(`Part id "${id}" may hold only small letters, digits and single hyphens.`);
     const part = parts.get(id) ?? { id, title: id, icon: 'dot', order: 100, ...KNOWN[id], screens: [] };
     if (title) part.title = title;
@@ -28,7 +28,7 @@ export function makeRegistry() {
       if (!NAME.test(route)) throw new Error(`Screen id "${screen.id}" may hold only small letters, digits and single hyphens.`);
       if (typeof screen.component !== 'function') throw new Error(`Screen "${route}" has no component.`);
       if (findScreen(route) || part.screens.some((s) => s.route === route)) throw new Error(`Screen "${route}" is registered twice.`);
-      part.screens.push({ order: 50, ...screen, route, part: id });
+      part.screens.push({ order: 50, for: users, ...screen, route, part: id });
     }
     part.screens.sort((a, b) => a.order - b.order);
     parts.set(id, part);
@@ -37,11 +37,13 @@ export function makeRegistry() {
 
   const findScreen = (route) => [...parts.values()].flatMap((p) => p.screens).find((s) => s.route === route) ?? null;
 
-  /** only: the ids of the parts a business uses, or nothing for all of them. Reports and Setup are always there. */
+  const isUsed = (screen, only) => !only || !screen.for || [screen.for].flat().some((id) => only.includes(id));
+
+  /** only: the ids of the parts a business uses, or nothing for all of them. Reports and Setup show what those parts put there. */
   function visibleParts(roles, only) {
     return [...parts.values()]
       .filter((part) => !only || only.includes(part.id) || ALWAYS.includes(part.id))
-      .map((part) => ({ ...part, screens: part.screens.filter((s) => !s.hidden && mayOpen(s, roles)) }))
+      .map((part) => ({ ...part, screens: part.screens.filter((s) => !s.hidden && mayOpen(s, roles) && isUsed(s, only)) }))
       .filter((part) => part.screens.length > 0)
       .sort((a, b) => a.order - b.order);
   }

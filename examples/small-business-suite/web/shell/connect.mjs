@@ -2,6 +2,7 @@ import { LocalStore, MemoryPersistence, IndexedDbPersistence } from '../engine/l
 import { packageDocument, selfTransitions } from '../package/suite.mjs';
 import { session, newId } from './session.mjs';
 import { storage } from './storage.mjs';
+import { registry } from './registry.mjs';
 import { today } from './dates.mjs';
 
 export const TIME_ZONE = 'Asia/Manila';
@@ -48,14 +49,17 @@ async function readDemo() {
   }
 }
 
+/** What a kind of business has on its menu when nothing else says so. Any other kind has everything. */
+const PARTS_OF = { Hotel: ['hotel', 'pos', 'inventory', 'books'], Shop: ['pos', 'inventory', 'books'], Construction: ['construction', 'inventory', 'books'] };
+
 /** Follows the store's own record of the business, so a changed name or address shows at once. */
 let stopFollowing = () => {};
 export function followBusiness(store, tenant) {
   stopFollowing();
   const read = async () => {
     const [entry] = await store.list('business', { limit: 1 });
-    const { Name, Address, Phone, PrintFooter } = entry?.data ?? {};
-    session.update({ tenant: { ...tenant, name: Name ?? tenant.name, address: Address ?? tenant.address, phone: Phone, footer: PrintFooter }, settings: entry?.data ?? {} });
+    const { Name, Address, Phone, PrintFooter, Kind } = entry?.data ?? {};
+    session.update({ tenant: { ...tenant, name: Name ?? tenant.name, address: Address ?? tenant.address, phone: Phone, footer: PrintFooter, parts: tenant.parts ?? PARTS_OF[Kind] }, settings: entry?.data ?? {} });
   };
   const quietly = () => read().catch((error) => console.warn(error.message));
   stopFollowing = store.on('change', ({ types } = {}) => { if (!types || types.length === 0 || types.includes('business')) quietly(); });
@@ -77,7 +81,9 @@ async function namedFromStaff(store, users) {
 }
 
 async function connectDemo() {
-  const [{ businesses, users = demoUsers() }, lasting] = await Promise.all([readDemo(), canKeep()]);
+  const [{ businesses: offered, users = demoUsers() }, lasting] = await Promise.all([readDemo(), canKeep()]);
+  const installed = offered.filter((b) => !b.parts || registry.parts().some((part) => part.id === b.parts[0]));
+  const businesses = installed.length > 0 ? installed : offered;
   const open = new Map();
   const notes = [];
   let store = null;

@@ -1,0 +1,20 @@
+# Copy this file to settings.txt and fill it in. settings.txt holds passwords: keep it on this computer only.
+# Make each password with:  openssl rand -hex 24
+
+# The one address every phone, tablet and till opens: a name you own, or this computer's address on the shop network.
+SITE_ADDRESS=192.168.1.10
+
+# How the address gets HTTPS. "internal" makes certificates here, and each device has to accept them once.
+# With a name of your own that the internet can reach, write your e-mail address instead. deploy/README.md explains both.
+TLS_WITH=internal
+
+DB_PASSWORD=
+DB_APP_PASSWORD=
+JWT_SECRET=
+
+# The first sign-in, for setting up. At least 12 characters. Staff get accounts of their own.
+ADMIN_PASSWORD=
+
+# Nightly backup, in Philippine time, and how many days are kept.
+BACKUP_CRON_SCHEDULE=0 2 * * *
+BACKUP_KEEP_DAYS=30

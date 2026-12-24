@@ -1,5 +1,6 @@
-import { ZERO, amountFrom, command, create, dayFrom, dec, fail, getOne, isBlank, listAll, nowText, numberFrom, stored, today, transition } from './common.mjs';
-import { shiftFigures } from '../reports/shift.mjs';
+import { ZERO, amountFrom, command, create, dayFrom, dec, fail, getOne, isBlank, listAll, nowText, numberFrom, peso, stored, today, transition } from './common.mjs';
+import { note } from './approvals.mjs';
+import { drawerFigures } from '../../shared/drawer.mjs';
 import { staffOf } from './rooms.mjs';
 
 /** { '1000': 2, '0.25': 4 } comes to 2,001.00. */
@@ -42,7 +43,7 @@ export async function openShift(store, input, ctx) {
 export async function closeShift(store, input, ctx) {
   const shift = await getOne(store, 'shift', input.shift ?? ctx.shift, 'Choose the shift to close.', 'shift');
   if (shift.state !== 'Open') fail(`Shift ${shift.Number} is already closed.`, 'shift');
-  const { payments, capped, ...figures } = await shiftFigures(store, shift);
+  const { payments, capped, ...figures } = await drawerFigures(store, shift);
   if (capped) fail('This shift has too many payments to add up here. Ask the owner for help.', 'shift');
   const counted = { cash: cashCounted(input.counted?.cash, input.count, 'cash', 'The cash counted') };
   for (const name of ['card', 'cheque', 'other']) counted[name] = amountFrom(input.counted?.[name], name, 'The amount counted');
@@ -52,11 +53,17 @@ export async function closeShift(store, input, ctx) {
   const overShort = stored(counted.cash.sub(expected.cash));
   const differences = Object.fromEntries(Object.entries(counted).map(([name, amount]) => [name, amount ? stored(amount.sub(expected[name])) : null]));
   const amounts = Object.fromEntries(Object.entries(counted).map(([name, amount]) => [name, amount ? stored(amount) : null]));
+  if (overShort !== 0 && isBlank(String(input.note ?? '').trim())) fail(`The cash is ${overShort < 0 ? 'short' : 'over'} by ${peso(Math.abs(overShort))}. Count again, or write a note.`, 'note');
   const report = { businessDate: shift.BusinessDate, drawer: shift.Drawer, payments: payments.length, ...figures, counted: amounts, differences, overShort };
   const step = transition(shift.id, 'Close', {
     ClosedAt: nowText(ctx), CountedCash: amounts.cash, CountedCard: amounts.card, CountedCheque: amounts.cheque, CountedOther: amounts.other,
     ClosingCount: hasPieces(input.count) ? input.count : null, ExpectedCash: expected.cash, ExpectedOther: stored(dec(expected.card).add(expected.cheque).add(expected.other)),
     OverShort: overShort, Report: report, CloseNote: input.note,
   });
-  return command(ctx, [step], { id: shift.id, shift: shift.id, businessDate: shift.BusinessDate, expected, counted: amounts, differences, overShort });
+  const steps = [step];
+  if (overShort !== 0) {
+    const detail = `${overShort < 0 ? 'Short' : 'Over'} by ${peso(Math.abs(overShort))}`;
+    steps.push(note(ctx, { action: 'Shift closed over or short', subject: `Shift ${shift.Number ?? ''}`.trim(), id: shift.id, detail, reason: input.note }, { staff: await staffOf(store, ctx) }));
+  }
+  return command(ctx, steps, { id: shift.id, shift: shift.id, businessDate: shift.BusinessDate, expected, counted: amounts, differences, overShort });
 }

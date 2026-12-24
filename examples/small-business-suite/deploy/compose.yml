@@ -1,0 +1,210 @@
+# The suite for one business on one computer: database, server, nightly backup, and one HTTPS address for everything.
+#
+#   cp settings.example.txt settings.txt      then fill it in
+#   docker compose --env-file settings.txt up -d --build
+#
+# deploy/README.md has the whole way, from nothing to the first booking.
+name: small-business-suite
+
+services:
+  caddy:
+    image: caddy:alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 # caddy:alpine
+    restart: always
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in settings.txt}
+      TLS_WITH: ${TLS_WITH:-internal}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../web:/srv/web:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+    networks:
+      proxy:
+        ipv4_address: ${PROXY_ADDRESS:-10.87.52.14}
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=16m
+    cap_drop: [ALL]
+    cap_add:
+      - NET_BIND_SERVICE # binds ports 80 and 443
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      org.barakocms.hardening.root: "its volumes are owned by root"
+    mem_limit: 256m
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:2019/config/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # The names postgres, postgres-extensions, app and the database barako_cms are the ones scripts/restore-db.sh works with.
+  postgres:
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93 # postgres:16-alpine
+    restart: always
+    environment:
+      POSTGRES_DB: barako_cms
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in settings.txt}
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+      - /var/run/postgresql:mode=1777,size=8m
+    cap_drop: [ALL]
+    cap_add:
+      - CHOWN # the entrypoint fixes the data directory's owner on a fresh volume
+      - DAC_OVERRIDE # initdb and the entrypoint write into directories they do not own
+      - FOWNER # initdb sets modes on files it created as root
+      - SETGID # drops to the postgres group
+      - SETUID # drops to the postgres user
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      org.barakocms.hardening.root: "the image entrypoint starts as root to prepare the data directory, then drops to the postgres user"
+    mem_limit: 1g
+    pids_limit: 512
+
+  # Makes the role the server connects as, which is not a superuser, then stops.
+  postgres-extensions:
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93 # postgres:16-alpine
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGDATABASE: barako_cms
+      PGUSER: postgres
+      PGPASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in settings.txt}
+      DB_APP_USER: barako_app
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?set DB_APP_PASSWORD in settings.txt}
+    command: ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-f", "/db-app-role.sql"]
+    volumes:
+      - ../../../scripts/db-app-role.sql:/db-app-role.sql:ro
+    user: "70:70"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    pids_limit: 64
+    labels:
+      org.barakocms.hardening.one-shot: "runs the app role script and exits, so it has nothing to check"
+
+  app:
+    image: ${SUITE_IMAGE:-small-business-suite-server}
+    build:
+      context: ../../..
+      dockerfile: Dockerfile.suite
+    restart: always
+    ports:
+      # For tools/setup-business.mjs, from this computer only. Everybody else comes in through the HTTPS address.
+      - "127.0.0.1:${API_PORT:-5005}:8080"
+    # Lets the person who wrote an entry also void or close it. The package decides which ones.
+    env_file: ../package/dist/self-transitions.example.txt
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: Host=postgres;Database=barako_cms;Username=barako_app;Password=${DB_APP_PASSWORD:?set DB_APP_PASSWORD in settings.txt}
+      JWT__Key: ${JWT_SECRET:?set JWT_SECRET in settings.txt}
+      InitialAdmin__Username: admin
+      InitialAdmin__Password: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in settings.txt}
+      AllowedHosts: ${SITE_ADDRESS:?set SITE_ADDRESS in settings.txt};localhost;127.0.0.1
+      ForwardedHeaders__Enabled: "true"
+      ForwardedHeaders__KnownProxies__0: ${PROXY_ADDRESS:-10.87.52.14}
+      Swagger__Enabled: "false"
+      # A device brings its lists along when somebody signs in, and Docker on Windows or a Mac shows every device as one.
+      # An account still locks after a few wrong passwords.
+      RateLimiting__Global__PermitLimit: "3000"
+      RateLimiting__Auth__PermitLimit: "60"
+      RateLimiting__Refresh__PermitLimit: "600"
+      Serilog__MinimumLevel__Default: Warning
+    networks:
+      - default
+      - proxy
+    depends_on:
+      postgres:
+        condition: service_healthy
+      postgres-extensions:
+        condition: service_completed_successfully
+    user: "1654:1654"
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+      - /home/app:uid=1654,gid=1654,mode=0700,size=16m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    pids_limit: 512
+    healthcheck:
+      test: ["CMD", "dotnet", "barakoCMS.dll", "--health-probe"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  db-backup:
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93 # postgres:16-alpine
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - backups:/backups
+      - ../../../scripts/backup-cron.sh:/backup-cron.sh:ro
+    environment:
+      TZ: Asia/Manila
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: barako_cms
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in settings.txt}
+      BACKUP_CRON_SCHEDULE: ${BACKUP_CRON_SCHEDULE:-0 2 * * *}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
+    entrypoint: ["/bin/sh", "/backup-cron.sh"]
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    cap_drop: [ALL]
+    cap_add:
+      - SETUID # crond switches to the crontab's user before it runs the job
+      - SETGID # crond sets the group list the same way
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      org.barakocms.hardening.root: "busybox crond has to start as root to run a job"
+    mem_limit: 512m
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD-SHELL", "pidof crond >/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+networks:
+  default: {}
+  proxy:
+    ipam:
+      config:
+        - subnet: ${PROXY_SUBNET:-10.87.52.0/28}
+
+volumes:
+  database:
+  backups:
+  caddy_data:
+  caddy_config:

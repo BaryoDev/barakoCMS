@@ -24,11 +24,15 @@ export async function dayReport(store, { date }) {
   const named = byId(staff);
   const drawers = await Promise.all(shifts.reverse().map(async (shift) => {
     const { expected, cashIn, cashOut, takenOutCash } = await drawerFigures(store, shift);
-    return { id: shift.id, number: shift.Number, drawer: shift.Drawer, cashier: named.get(shift.Cashier)?.Name ?? '', state: shift.state, opening: shift.OpeningCash, cashIn, cashOut, takenOut: takenOutCash, expected: expected.cash, counted: shift.CountedCash ?? null, overShort: shift.state === 'Closed' ? stored(dec(shift.CountedCash).sub(expected.cash)) : null };
+    return {
+      id: shift.id, number: shift.Number, drawer: shift.Drawer, cashier: named.get(shift.Cashier)?.Name ?? '', state: shift.state, opening: shift.OpeningCash, cashIn, cashOut, takenOut: takenOutCash,
+      expected: expected.cash, counted: shift.CountedCash ?? null, overShort: shift.state === 'Closed' ? stored(dec(shift.CountedCash).sub(expected.cash)) : null,
+    };
   }));
   const count = (wanted) => all.filter(wanted).length;
   return {
-    date, counts: { sales: count((s) => s.Kind !== 'Return' && sales.some((one) => one.id === s.id)), returns: count((s) => s.Kind === 'Return' && s.state === 'Completed'), voided: count((s) => s.state === 'Voided'), parked: count((s) => s.state === 'Open' && s.Kind === 'Sale') },
+    date,
+    counts: { sales: sales.filter((s) => s.Kind !== 'Return').length, returns: sales.filter((s) => s.Kind === 'Return').length, voided: count((s) => s.state === 'Voided'), parked: count((s) => s.state === 'Open' && s.Kind === 'Sale') },
     ...figure, vatSummary: vatSummary(lines), byMeans: byMeans(own), byKind: byKind(own), money: stored(moneyIn(own)),
     account: { added: stored(onAccount), collected: stored(collected) }, deposits: { net: stored(deposits), released: stored(released) }, drawers,
     check: stored(dec(figure.total).sub(moneyIn(own)).add(collected).add(deposits).sub(onAccount).sub(released)), capped: Boolean(capped || payments.capped),
@@ -50,7 +54,8 @@ export async function ticket(store, { sale: id }) {
   const posted = payments.filter((p) => p.state === 'Posted' || sale.state === 'Voided');
   const original = sale.ReturnOf ? await store.get(sale.ReturnOf) : null;
   const shown = lines.map((line) => ({
-    description: line.Description, qty: line.Qty, unit: line.Unit, price: line.UnitPrice, gross: line.Gross, lessVat: line.LessVat, discount: stored(discountOf(line)), discountKind: line.DiscountKind, total: line.LineTotal, vatClass: line.VatRate > 0 ? 'V' : line.VatClass === 'ZeroRated' ? 'Z' : 'E',
+    description: line.Description, qty: line.Qty, unit: line.Unit, price: line.UnitPrice, gross: line.Gross, lessVat: line.LessVat, discount: stored(discountOf(line)), discountKind: line.DiscountKind,
+    total: line.LineTotal, vatClass: line.VatRate > 0 ? 'V' : line.VatClass === 'ZeroRated' ? 'Z' : 'E',
   }));
   return {
     title: { Return: 'Return slip', Layaway: 'Layaway' }[sale.Kind] ?? 'Sales slip', notice: 'Not an official receipt', width: '80mm',

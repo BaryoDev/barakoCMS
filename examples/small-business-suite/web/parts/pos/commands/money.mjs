@@ -1,6 +1,6 @@
 // Money at the till: how a ticket is paid, and what is still owed on a sale.
 import {
-  ZERO, amountFrom, create, dec, fail, getOne, isBlank, listAll, nowText, orZero, peso, stored, sumOf,
+  ZERO, amountFrom, create, dec, fail, getOne, isBlank, listAll, nowText, peso, stored, sumOf,
 } from '../../inventory/commands/common.mjs';
 
 export async function openShiftOf(store, ctx) {
@@ -44,10 +44,10 @@ export function settle(methods, payments, due) {
 
 const typed = ({ reference, bank, chequeNumber, note }) => ({ Reference: reference, Bank: bank, ChequeNumber: chequeNumber, Note: note });
 
-export function paymentStep(ctx, shift, { kind, method, amount, sale, customer, seq, given, change, payment = {}, refundOf }) {
+export function paymentStep(ctx, shift, { kind, method, amount, sale, customer, seq, given, change, payment = {}, refundOf, approvedBy }) {
   return create('payment', ctx.id(), {
     Kind: kind, Method: method.id, MethodKind: method.Kind, Amount: stored(amount), Sale: sale, Customer: customer, Shift: shift.id, BusinessDate: shift.BusinessDate,
-    PaidAt: nowText(ctx), Seq: seq, RefundOf: refundOf, ...typed(payment), ...(given && { Tendered: stored(given), Change: stored(change) }),
+    PaidAt: nowText(ctx), Seq: seq, RefundOf: refundOf, ApprovedBy: approvedBy, ...typed(payment), ...(given && { Tendered: stored(given), Change: stored(change) }),
   });
 }
 
@@ -55,7 +55,7 @@ export function paymentStep(ctx, shift, { kind, method, amount, sale, customer, 
  * Gives `amount` back against the payments it came from, one refund for each, because a payment can never be refunded twice.
  * `sources` are the payments still to draw on, with `left`, and they are used up as this goes.
  */
-export function refundSteps(ctx, shift, sources, { method, amount, sale, customer, seq, payment }) {
+export function refundSteps(ctx, shift, sources, { method, amount, sale, customer, seq, payment, approvedBy }) {
   const steps = [];
   let left = amount;
   for (const source of sources) {
@@ -63,7 +63,7 @@ export function refundSteps(ctx, shift, sources, { method, amount, sale, custome
     if (part.cmp(0) <= 0) continue;
     source.left = source.left.sub(part);
     left = left.sub(part);
-    steps.push(paymentStep(ctx, shift, { kind: 'Refund', method, amount: part, sale, customer, seq: seq + steps.length, payment, refundOf: source.id }));
+    steps.push(paymentStep(ctx, shift, { kind: 'Refund', method, amount: part, sale, customer, seq: seq + steps.length, payment, refundOf: source.id, approvedBy }));
   }
   if (!left.isZero()) fail(`Only ${peso(amount.sub(left))} was received and can be given back.`, 'amount');
   return steps;
@@ -121,9 +121,13 @@ export async function openAccounts(store, { customer, date } = {}) {
   return Object.assign(rows, { capped: credits.capped });
 }
 
+/** What a customer may still buy on account, or null when there is no limit. It is below zero when more is owed than the limit. */
+export const creditLeft = (customer, owed) => (isBlank(customer.CreditLimit) ? null : dec(customer.CreditLimit).sub(owed));
+
 export function withinCredit({ settings, customer, owed, more, approvedBy }) {
-  if (isBlank(customer.CreditLimit)) return;
-  const over = owed.add(more).sub(orZero(customer.CreditLimit));
+  const left = creditLeft(customer, owed);
+  if (!left) return;
+  const over = more.sub(left);
   if (over.cmp(0) <= 0) return;
   const text = `This is ${peso(over)} over the credit limit of ${peso(customer.CreditLimit)}.`;
   if (settings.OverCredit !== 'Approve') fail(text, 'method');

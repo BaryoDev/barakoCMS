@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as till from '../web/parts/pos/commands.mjs';
-import { customerStatement, layaways, receivables, returnsAndVoids, salesByDay } from '../web/parts/pos/reports.mjs';
+import { customerCredit, customerStatement, layaways, receivables, returnsAndVoids, salesByDay } from '../web/parts/pos/reports.mjs';
 import { stockOnHand } from '../web/parts/inventory/reports.mjs';
 import { addDays } from '../web/shell/dates.mjs';
 import { DAY, openShop, refuses } from './pos-helper.mjs';
@@ -92,6 +92,20 @@ test('A credit sale is owed until it is collected, oldest first, and the money c
   assert.equal((await shop.entry(first.id)).state, 'Completed');
 });
 
+test('Two sales on account at the same moment cannot pass the credit limit together', async () => {
+  const shop = await openShop({ goods: { sack: { price: 150, cost: 100, opening: 50 } } });
+  const customer = await shop.add('customer', { LastName: 'Digal', CreditLimit: 1000 });
+  const credit = (qty) => till.sell(shop.store, { customer, lines: [shop.line('sack', qty)], payments: [shop.pay('OnCredit')] }, shop.ctx());
+  const both = await Promise.all([credit(4), credit(4)]);
+  const answers = await Promise.allSettled(both.map(({ steps, key }) => shop.store.batch(steps, { key })));
+  assert.deepEqual(answers.map((answer) => answer.reason?.status), [undefined, 409]);
+  await refuses(credit(4), /PHP 200\.00 over the credit limit/);
+  const { steps, key } = await credit(2);
+  await shop.store.batch(steps, { key });
+  assert.equal((await receivables(shop.store, { date: DAY })).totals.total, 900);
+  assert.deepEqual(await customerCredit(shop.store, { customer }), { limit: 1000, owed: 900, left: 100, capped: false });
+});
+
 test('Goods returned from a sale on account lower what is owed before any money is given back', async () => {
   const shop = await openShop({ goods: { rice: { price: 100, cost: 80, opening: 50 } } });
   const customer = await shop.add('customer', { LastName: 'Digal' });
@@ -130,8 +144,9 @@ test('A cancelled layaway gives every deposit back', async () => {
   const shop = await openShop({ goods: { fan: { price: 1290, cost: 980, opening: 3 } } });
   const customer = await shop.add('customer', { LastName: 'Pacatang' });
   const held = await shop.run(till.startLayaway, { customer, lines: [shop.line('fan', 1)], deposit: shop.pay('Cash', 500) });
-  await refuses(shop.run(till.cancelLayaway, { sale: held.id, reason: 'No longer needed' }), /deposit of PHP 500\.00/);
-  assert.equal((await shop.run(till.cancelLayaway, { sale: held.id, reason: 'No longer needed', refunds: shop.cash() })).refunded, 500);
+  await refuses(shop.run(till.cancelLayaway, { sale: held.id, reason: 'No longer needed', refunds: shop.cash() }), /needs someone who approves it/);
+  await refuses(shop.run(till.cancelLayaway, { sale: held.id, reason: 'No longer needed', approvedBy: shop.staff.Owner }), /deposit of PHP 500\.00/);
+  assert.equal((await shop.run(till.cancelLayaway, { sale: held.id, reason: 'No longer needed', approvedBy: shop.staff.Owner, refunds: shop.cash() })).refunded, 500);
   assert.equal((await shop.entry(held.id)).state, 'Cancelled');
   assert.equal((await layaways(shop.store)).rows.length, 0);
 });

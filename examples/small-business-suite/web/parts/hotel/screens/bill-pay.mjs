@@ -1,5 +1,6 @@
 import { html, Dialog, Form, Stack, Columns, Row, Choice, Select, MoneyInput, TextInput, Button, Facts, Notice, useForm, useAction, dec, money } from '../../../shell/kit.mjs';
 import { takePayment, takeDeposit, useDeposit } from '../commands.mjs';
+import { Approver } from './approver.mjs';
 import { above, inUse, said } from './common.mjs';
 
 const BILLS = ['20', '50', '100', '200', '500', '1000'];
@@ -20,13 +21,13 @@ export function PayDialog(props) {
   return html`<${Pay} ...${props} deposit=${mode === 'deposit'} />`;
 }
 
-function Pay({ run, data, lists, deposit, onClose }) {
+function Pay({ ctx, run, data, lists, deposit, onClose }) {
   const { booking, totals } = data;
   const due = above(totals.balance) ? dec(totals.balance).toFixed(2) : '';
   const methods = inUse(lists.payMethod).filter((m) => m.Kind !== 'FromDeposit' && !(deposit && m.Kind === 'OnCredit'));
   const methodOf = (id) => methods.find((m) => m.id === id);
   const form = useForm({
-    initial: { method: (methods.find((m) => m.Kind === 'Cash') ?? methods[0])?.id ?? '', amount: deposit ? '' : due, tendered: '', reference: '', bank: '', chequeNumber: '' },
+    initial: { method: (methods.find((m) => m.Kind === 'Cash') ?? methods[0])?.id ?? '', amount: deposit ? '' : due, tendered: '', reference: '', bank: '', chequeNumber: '', approvedBy: '' },
     check: (v) => ({
       amount: readable(v.amount) && !above(v.amount) ? 'Type an amount above zero.' : !deposit && readable(v.amount) && dec(v.amount).cmp(dec(due || 0)) > 0 ? `Only ${money(due)} is left to pay. Take anything more as a deposit.` : '',
       tendered: v.tendered && readable(v.tendered) && readable(v.amount) && dec(v.tendered).cmp(dec(v.amount)) < 0 && 'This is less than the amount to pay. Lower the amount to pay for a part payment.',
@@ -38,7 +39,7 @@ function Pay({ run, data, lists, deposit, onClose }) {
       const change = cash && readable(v.tendered) ? dec(v.tendered).sub(dec(v.amount)) : dec(0);
       const left = deposit ? null : dec(due).sub(dec(v.amount));
       await run(deposit ? takeDeposit : takePayment, {
-        booking: booking.id, method: v.method, amount: v.amount, tendered: cash && v.tendered ? v.tendered : null, reference: v.reference.trim(), bank: v.bank.trim(), chequeNumber: v.chequeNumber.trim(),
+        booking: booking.id, method: v.method, amount: v.amount, tendered: cash && v.tendered ? v.tendered : null, reference: v.reference.trim(), bank: v.bank.trim(), chequeNumber: v.chequeNumber.trim(), approvedBy: v.approvedBy || null,
       }, { saved: said(`${deposit ? 'Deposit' : 'Payment'} of ${money(v.amount, { currency: true })} taken from ${booking.GuestName}`,
         [change.isZero() ? '' : `Give ${money(change, { currency: true })} change.`, deposit ? 'It is held for the guest until you use it on the bill.' : left.isZero() ? 'Nothing is left to pay.' : `${money(left, { currency: true })} is left to pay.`].filter(Boolean).join(' ')) });
       onClose();
@@ -47,6 +48,8 @@ function Pay({ run, data, lists, deposit, onClose }) {
   const v = form.values;
   const method = methodOf(v.method);
   const list = methods.map((m) => ({ value: m.id, label: m.Name }));
+  // Only the command knows what is already owed, so the name is asked for once it says that the limit is passed.
+  const overLimit = method?.Kind === 'OnCredit' && (form.errors.approvedBy || v.approvedBy);
   const change = method?.Kind === 'Cash' && readable(v.tendered) && readable(v.amount) ? dec(v.tendered).sub(dec(v.amount)) : null;
   return html`<${Dialog} open title=${deposit ? 'Take a deposit' : 'Take payment'} onClose=${onClose}>
     <${Form} form=${form} big submitLabel=${deposit ? 'Save the deposit' : 'Save the payment'} hotkey="F9" onCancel=${onClose}><${Stack}>
@@ -61,6 +64,7 @@ function Pay({ run, data, lists, deposit, onClose }) {
       ${method?.Kind === 'Cheque' && html`<${Columns} min=${170}><${TextInput} label="Bank" ...${form.field('bank')} /><${TextInput} label="Cheque number" required ...${form.field('chequeNumber')} /><//>`}
       ${method && !['Cash', 'Cheque'].includes(method.Kind) && html`<${TextInput} label="Reference number" required=${Boolean(method.NeedsReference)} ...${form.field('reference')} />`}
       ${method?.Kind === 'OnCredit' && html`<${Notice} tone="info" title="No money is received now">The amount is written to the guest's account and shows under the guest ledger.<//>`}
+      ${overLimit && html`<${Approver} ctx=${ctx} staff=${lists.staff} ...${form.field('approvedBy')} />`}
     <//><//>
   <//>`;
 }

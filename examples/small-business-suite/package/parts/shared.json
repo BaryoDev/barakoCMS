@@ -225,7 +225,8 @@
     {"name":"CheckInTime","displayName":"Check in time","type":"string"},
     {"name":"CheckOutTime","displayName":"Check out time","type":"string"},
     {"name":"LateUntil","displayName":"Late check-out until","type":"string"},
-    {"name":"LateRate","displayName":"Late check-out, share of the room rate","type":"decimal"}
+    {"name":"LateRate","displayName":"Late check-out, share of the room rate","type":"decimal"},
+    {"name":"EventTerms","displayName":"Terms for events","type":"text"}
    ],
    "isSingleton": true
   },
@@ -301,7 +302,15 @@
      }
     },
     {"name":"Notes","displayName":"Notes","type":"text"},
-    {"name":"MergedInto","displayName":"Merged into","type":"reference","referenceType":"customer"}
+    {"name":"MergedInto","displayName":"Merged into","type":"reference","referenceType":"customer"},
+    {
+     "name": "DaysToPay",
+     "displayName": "Days to pay",
+     "type": "int",
+     "validationRules": {
+      "min": 0
+     }
+    }
    ],
    "lifecycle": {
     "states": [
@@ -535,7 +544,8 @@
     {"name":"Seq","displayName":"Place in the bill","type":"int"},
     {"name":"RefundOf","displayName":"Refund of","type":"reference","referenceType":"payment"},
     {"name":"Note","displayName":"Note","type":"text"},
-    {"name":"VoidReason","displayName":"Void reason","type":"text"}
+    {"name":"VoidReason","displayName":"Void reason","type":"text"},
+    {"name":"ApprovedBy","displayName":"Approved by","type":"reference","referenceType":"staff"}
    ],
    "lifecycle": {
     "states": [
@@ -689,6 +699,25 @@
       }
      ],
      "message": "That shift is closed, so its report is final. Enter a refund instead."
+    },
+    {
+     "name": "refund-approved",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Refund"}
+     ],
+     "all": [
+      {"kind":"field","field":"ApprovedBy","op":"notEmpty","value":""},
+      {
+       "kind": "field",
+       "ref": "{{ApprovedBy}}",
+       "contentType": "staff",
+       "field": "Position",
+       "op": "in",
+       "value": "Owner,Supervisor"
+      }
+     ],
+     "message": "A refund needs the name of the owner or a supervisor who approved it."
     }
    ]
   },
@@ -700,7 +729,9 @@
     {"name":"Action","displayName":"Action","type":"string","isRequired":true},
     {"name":"Subject","displayName":"Subject","type":"string"},
     {"name":"SubjectId","displayName":"Subject id","type":"string"},
-    {"name":"Detail","displayName":"Detail","type":"text"}
+    {"name":"Detail","displayName":"Detail","type":"text"},
+    {"name":"ApprovedBy","displayName":"Approved by","type":"reference","referenceType":"staff"},
+    {"name":"Reason","displayName":"Reason","type":"text"}
    ]
   }
  },
@@ -1191,6 +1222,9 @@
   ],
   "customer": [
    "Merge"
+  ],
+  "payment": [
+   "Void"
   ]
  }
 }

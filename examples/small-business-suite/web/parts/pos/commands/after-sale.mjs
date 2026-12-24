@@ -29,7 +29,7 @@ export async function returnGoods(store, input, ctx) {
   });
   const made = chosen.map((one, index) => ({ ...one, data: returnedLine(at, id, index + 1, one) }));
   const total = sumOf(made, ({ data }) => store.preview('saleLine', data).LineTotal).neg();
-  const money = await giveBack(store, at, shift, loaded, { id, total, refunds: input.refunds });
+  const money = await giveBack(store, at, shift, loaded, { id, total, refunds: input.refunds, approvedBy: input.approvedBy });
   const lines = made.flatMap(({ line, data, qty, before, damaged }) => {
     const step = create('saleLine', at.id(), data);
     if (!line.Level || damaged) return [step];
@@ -69,14 +69,14 @@ function returnedLine(at, sale, number, { line, qty, before, damaged }) {
   };
 }
 
-async function giveBack(store, at, shift, loaded, { id, total, refunds }) {
+async function giveBack(store, at, shift, loaded, { id, total, refunds, approvedBy }) {
   const methods = await listAll(store, 'payMethod');
   const sources = refundable(loaded);
   const account = sources.filter((p) => p.Kind === 'OnAccount');
   const owed = positionOf(loaded).owed;
   const offAccount = account.length === 0 || owed.cmp(0) <= 0 ? ZERO : (owed.cmp(total) < 0 ? owed : total);
   const refunded = total.sub(offAccount);
-  const to = { sale: id, customer: loaded.sale.Customer };
+  const to = { sale: id, customer: loaded.sale.Customer, approvedBy };
   const steps = offAccount.isZero() ? [] : refundSteps(at, shift, account, { ...to, method: methodIn(methods, 'OnCredit'), amount: offAccount, seq: 1 });
   if (!refunded.isZero()) {
     if (!refunds?.length) fail(`Choose how ${peso(refunded)} is given back.`, 'method');
@@ -97,7 +97,7 @@ async function basicGoodsBack(store, at, sale, id, made) {
   return use ? [create('basicGoodsUse', at.id(), { Sale: id, IdNumber: use.IdNumber, Week: use.Week, Amount: stored(amount.neg()) })] : [];
 }
 
-/** { sale, reason, refunds: [{ method, amount }] }. Every deposit is given back. */
+/** { sale, reason, approvedBy, refunds: [{ method, amount }] }. Every deposit is given back. */
 export async function cancelLayaway(store, input, ctx) {
   const { shift, at } = await atTill(store, ctx);
   const loaded = await loadSale(store, input.sale);
@@ -107,11 +107,12 @@ export async function cancelLayaway(store, input, ctx) {
   const steps = [];
   const last = payments.reduce((top, p) => Math.max(top, p.Seq ?? 0), 0);
   if (!held.isZero()) {
+    if (!input.approvedBy) fail('Giving a deposit back needs someone who approves it.', 'approvedBy');
     if (!input.refunds?.length) fail(`Choose how the deposit of ${peso(held)} is given back.`, 'method');
     const sources = refundable(loaded);
     for (const { method, amount, payment } of settle(await listAll(store, 'payMethod'), input.refunds, held)) {
       if (method.Kind === 'OnCredit') fail('A deposit is given back in money.', 'method');
-      steps.push(...refundSteps(at, shift, sources, { sale: sale.id, customer: sale.Customer, method, amount, payment, seq: last + steps.length + 1 }));
+      steps.push(...refundSteps(at, shift, sources, { sale: sale.id, customer: sale.Customer, approvedBy: input.approvedBy, method, amount, payment, seq: last + steps.length + 1 }));
     }
   }
   return command(at, [...steps, transition(sale.id, 'Cancel', { EndReason: reasonOf(input, 'cancelling the layaway') })], { id: sale.id, refunded: stored(held) });

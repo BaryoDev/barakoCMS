@@ -22,13 +22,13 @@ export function DiscountDialog({ store, ctx, run, data, lists, onClose }) {
   const people = String((booking.Adults || 1) + (booking.Children || 0));
   const form = useForm({
     initial: { discount: { ...noDiscount, people }, lines: lines.map((l) => l.id), reason: '' },
-    check: (v) => ({ discount: v.discount.kind === 'None' && !discounted ? 'Choose a discount.' : checkDiscount(v.discount), lines: v.lines.length ? '' : 'Tick at least one charge.' }),
+    check: (v) => ({ discount: v.discount.kind === 'None' && !discounted ? 'Choose a discount.' : checkDiscount(v.discount, ctx), lines: v.lines.length ? '' : 'Tick at least one charge.' }),
     submit: async (v) => {
       await run(applyDiscount, toInput(v, false), { saved: { title: v.discount.kind === 'None' ? `Discount taken off bill ${booking.Number}` : `Discount given on bill ${booking.Number}`, detail: 'The earlier charges stay in the record.' } });
       onClose();
     },
   });
-  const toInput = (v, draft) => ({ booking: booking.id, discount: toDiscount(v.discount, { draft }), lines: v.lines.length === lines.length ? 'all' : v.lines, reason: v.reason.trim() || (draft ? 'Discount' : '') });
+  const toInput = (v, draft) => ({ booking: booking.id, discount: toDiscount(v.discount, { draft, staff: lists.staff }), lines: v.lines.length === lines.length ? 'all' : v.lines, reason: v.reason.trim() || (draft ? 'Discount' : '') });
   const v = form.values;
   const [price, setPrice] = useState(null);
   const key = JSON.stringify([v.discount, v.lines]);
@@ -42,7 +42,7 @@ export function DiscountDialog({ store, ctx, run, data, lists, onClose }) {
   return html`<${Dialog} open title="Give a discount" onClose=${onClose}>
     ${lines.length === 0 ? html`<${Notice} tone="info" title="There is no charge to discount" />` : html`
     <${Form} form=${form} submitLabel="Save the discount" onCancel=${onClose}><${Stack}>
-      <${DiscountFields} staff=${lists.staff} ...${discount} onValue=${(next) => discount.onValue(withKnown(known)(next))} />
+      <${DiscountFields} ctx=${ctx} staff=${lists.staff} ...${discount} onValue=${(next) => discount.onValue(withKnown(known)(next))} />
       <fieldset><legend><strong>Which charges?</strong></legend>
         ${lines.map((l) => html`<${Checkbox} key=${l.id} name="lines" label=${`${l.Description}, ${showDate(l.BusinessDate, 'short')}, ${money(l.Gross)}`} value=${v.lines.includes(l.id)} onValue=${(on) => tick(l.id, on)} />`)}
         ${form.errors.lines && html`<p class="error">${form.errors.lines}</p>`}

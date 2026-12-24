@@ -28,6 +28,9 @@
   "folioLine": [
     "Void"
   ],
+  "payment": [
+    "Void"
+  ],
   "periodClose": [
     "Reopen"
   ],

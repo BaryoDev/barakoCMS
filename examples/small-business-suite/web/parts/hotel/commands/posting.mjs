@@ -2,7 +2,7 @@
 // number of times and a late change is caught up with a second, smaller entry.
 import { CODES, MEANS } from '../../books/chart.mjs';
 import { ZERO, command, create, dayFrom, dayText, dec, fail, listAll, stored, today } from './common.mjs';
-import { shiftFigures } from '../reports/shift.mjs';
+import { drawerFigures } from '../../shared/drawer.mjs';
 import { isPaidOut } from './money.mjs';
 
 const INCOME = {
@@ -56,7 +56,7 @@ function addPayment(entry, payment) {
 
 /** A shift that only sold at the till belongs to the till's own posting. */
 async function addOverShort(entry, store, shift) {
-  const { payments, expected } = await shiftFigures(store, shift);
+  const { payments, expected } = await drawerFigures(store, shift);
   if (payments.length > 0 && payments.every((p) => p.Sale && !p.Booking)) return;
   const over = dec(shift.CountedCash).sub(expected.cash);
   entry.add(CODES.cash, 'Counted over or short', over);

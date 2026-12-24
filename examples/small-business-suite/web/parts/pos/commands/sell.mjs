@@ -51,7 +51,7 @@ async function complete(store, at, shift, input, { id, saved = null, before = ZE
   if (due.cmp(0) < 0) fail('The deposits are more than these goods come to. Give the difference back first.', 'amount');
   const paid = settle(await listAll(store, 'payMethod'), input.payments, due);
   const credit = sumOf(paid.filter(({ method }) => method.Kind === 'OnCredit'), 'amount');
-  const dueDate = credit.isZero() ? undefined : await checkCredit(store, at, settings, input, credit);
+  const account = credit.isZero() ? {} : await onAccount(store, at, settings, input, credit);
 
   const head = saved ? [] : [newSale(at, shift, input, { Key: id, Kind: 'Sale', Location: place?.id })];
   const use = priced.basic ? [create('basicGoodsUse', at.id(), { Sale: id, IdNumber: priced.basic.id, Week: priced.basic.week, Amount: stored(priced.basic.amount) })] : [];
@@ -62,19 +62,21 @@ async function complete(store, at, shift, input, { id, saved = null, before = ZE
   });
   const finish = transition(id, 'Complete', {
     Total: stored(priced.total), CompletedAt: nowText(at), Tenders: seq - 1 + tenders.length, Shift: shift.id, Cashier: input.cashier ?? shift.Cashier, BusinessDate: shift.BusinessDate,
-    DueDate: dueDate, Customer: input.customer, CustomerName: input.customerName, ApprovedBy: input.approvedBy,
+    ...account, Customer: input.customer, CustomerName: input.customerName, ApprovedBy: input.approvedBy,
   });
   const result = { id, sale: id, total: stored(priced.total), change: stored(sumOf(paid, 'change')), onAccount: stored(credit), warnings: [...priced.warnings, ...levels.warnings] };
   return command(at, [...head, ...use, ...tenders, ...lines, finish], result, TOO_MANY);
 }
 
-async function checkCredit(store, at, settings, input, credit) {
+/** What a sale on account keeps besides its payment. The place makes two sales at the same moment collide, so the limit is checked one sale at a time. */
+async function onAccount(store, at, settings, input, credit) {
   if (isBlank(input.customer)) fail('Choose the customer who will pay later.', 'customer');
   const customer = await getOne(store, 'customer', input.customer, 'Choose the customer who will pay later.', 'customer');
   if (customer.state === 'Merged') fail('This customer was joined with another one. Choose the other one.', 'customer');
   const accounts = await openAccounts(store, { customer: customer.id });
   withinCredit({ settings, customer, owed: sumOf(accounts, 'owed'), more: credit, approvedBy: input.approvedBy });
-  return input.dueDate ?? dueAfter(at, settings.CreditDays);
+  const before = await listAll(store, 'payment', { where: { Kind: 'OnAccount', Customer: customer.id } });
+  return { DueDate: input.dueDate ?? dueAfter(at, settings.CreditDays), CreditSeq: before.length + 1 };
 }
 
 /** Puts a ticket aside: { lines, discount, label, customer, ticket }. Parking a ticket again replaces the one it came from. */

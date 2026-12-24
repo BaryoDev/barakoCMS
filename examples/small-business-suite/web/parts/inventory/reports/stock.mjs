@@ -3,7 +3,8 @@ import { ZERO, byId, dec, flat, getOne, has, isBlank, levelId, listAll, orZero, 
 import { movements, onHand } from '../ledger.mjs';
 
 const plain = ({ item, location, qty, value, average }) => ({
-  item: item.id, code: item.Code, name: item.Name, unit: item.Unit, category: item.Category ?? null, price: item.Price ?? null, location: location.id, place: location.Name, qty: qty.toNumber(), value: stored(value), average: average.toNumber(),
+  item: item.id, code: item.Code, name: item.Name, unit: item.Unit, category: item.Category ?? null, price: item.Price ?? null, location: location.id, place: location.Name,
+  qty: qty.toNumber(), value: stored(value), average: average.toNumber(),
 });
 
 /** { location, date }. Below zero means sold before it was received. `reserved` is held for open layaways. */
@@ -55,7 +56,7 @@ export async function stockCard(store, { item: id, location, from = '0000-01-01'
   const numbers = await numbersOf(store, shown);
   const opening = { qty: sumOf(before, 'qty'), value: sumOf(before, 'value') };
   const rows = shown.map((move) => ({
-    id: move.id, date: move.date, at: move.at, kind: move.kind, reason: move.reason, number: numbers.get(move.parent?.[1]) ?? '', note: move.note,
+    id: move.id, date: move.date, at: move.at, kind: move.kind, reason: move.reason, number: numbers.get(move.parent) ?? '', note: move.note,
     in: move.qty.cmp(0) > 0 ? move.qty.toNumber() : 0, out: move.qty.cmp(0) < 0 ? move.qty.neg().toNumber() : 0, value: stored(move.value), costFix: stored(move.costFix), balance: move.after.toNumber(), valueAfter: stored(move.valueAfter),
   }));
   return {
@@ -65,7 +66,7 @@ export async function stockCard(store, { item: id, location, from = '0000-01-01'
 }
 
 async function numbersOf(store, moves) {
-  const ids = [...new Set(moves.map((move) => move.parent?.[1]).filter(Boolean))];
+  const ids = [...new Set(moves.map((move) => move.parent).filter(Boolean))];
   const found = await Promise.all(ids.map((id) => store.get(id)));
   return new Map(found.filter(Boolean).map((entry) => [entry.id, entry.data.Number]));
 }
@@ -92,12 +93,13 @@ export async function reorder(store) {
     const onOrder = orZero(coming.get(item.id));
     const qty = orZero(held.get(item.id));
     const last = bought.get(item.id);
-    return { item, qty, onOrder, last, needed: dec(item.ReorderLevel).mul(2).sub(qty).sub(onOrder) };
-  }).filter(({ item, qty, onOrder }) => qty.add(onOrder).cmp(item.ReorderLevel) <= 0);
+    const expected = qty.add(onOrder);
+    return { item, qty, onOrder, expected, last, needed: dec(item.ReorderLevel).mul(2).sub(expected) };
+  }).filter(({ item, expected }) => expected.cmp(item.ReorderLevel) <= 0);
   rows.sort((a, b) => (a.item.Name < b.item.Name ? -1 : 1));
   return {
-    rows: rows.map(({ item, qty, onOrder, last, needed }) => ({
-      item: item.id, code: item.Code, name: item.Name, unit: item.Unit, qty: qty.toNumber(), onOrder: onOrder.toNumber(), reorderLevel: item.ReorderLevel, suggested: needed.toNumber(),
+    rows: rows.map(({ item, qty, onOrder, expected, last, needed }) => ({
+      item: item.id, code: item.Code, name: item.Name, unit: item.Unit, qty: qty.toNumber(), onOrder: onOrder.toNumber(), expected: expected.toNumber(), reorderLevel: item.ReorderLevel, suggested: needed.toNumber(),
       supplier: last?.Supplier ?? null, supplierName: named.get(last?.Supplier)?.Name ?? '', lastCost: last ? dec(last.NetCost).add(last.InputVat).div(dec(last.Qty).mul(last.Factor)).round(4).toNumber() : item.Cost ?? null,
     })),
     capped: [levels, items, orders, lines, receipts].some((list) => list.capped),
@@ -115,7 +117,10 @@ export async function countSheet(store, { location, category, withExpected = fal
   const [rows, categories] = await Promise.all([onHand(store, { location }), listAll(store, 'itemCategory')]);
   const named = byId(categories);
   const shown = rows.filter((row) => !row.item.Inactive && (!category || row.item.Category === category));
-  return { rows: shown.map((row) => ({ item: row.item.id, code: row.item.Code, barcode: row.item.Barcode ?? '', name: row.item.Name, unit: row.item.Unit, category: named.get(row.item.Category)?.Name ?? '', ...(withExpected && { expected: row.qty.toNumber() }) })), capped: rows.capped };
+  const sheet = shown.map(({ item, qty }) => ({
+    item: item.id, code: item.Code, barcode: item.Barcode ?? '', name: item.Name, unit: item.Unit, category: named.get(item.Category)?.Name ?? '', ...(withExpected && { expected: qty.toNumber() }),
+  }));
+  return { rows: sheet, capped: rows.capped };
 }
 
 /** One count with its differences and what they are worth: { count }. Posted differences show the value they were posted with. */
@@ -151,5 +156,8 @@ export async function adjustments(store, { from, to }) {
   const [moves, items] = await Promise.all([movements(store, { from, to }), listAll(store, 'item')]);
   const named = byId(items);
   const rows = moves.filter((move) => ['Adjust', 'Count', 'Issue', 'IssueBack'].includes(move.kind)).sort((a, b) => (a.date + a.at < b.date + b.at ? -1 : 1));
-  return { rows: rows.map((move) => ({ id: move.id, date: move.date, kind: move.kind, reason: move.reason, note: move.note, name: named.get(move.item)?.Name ?? '', qty: move.qty.toNumber(), value: stored(move.value) })), total: stored(sumOf(rows, 'value')), capped: moves.capped };
+  const shown = rows.map((move) => ({
+    id: move.id, date: move.date, kind: move.kind, reason: move.reason, note: move.note, name: named.get(move.item)?.Name ?? '', qty: move.qty.toNumber(), value: stored(move.value),
+  }));
+  return { rows: shown, total: stored(sumOf(rows, 'value')), capped: moves.capped };
 }

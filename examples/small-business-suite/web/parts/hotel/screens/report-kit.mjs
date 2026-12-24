@@ -1,5 +1,7 @@
-import { html, Screen, Stack, Loading, DateRange, DateInput, Button, CsvExport, DataTable, PrintSheet, SheetTable, SheetRows, Notice, Dialog, KeyFigure, KeyFigures, useLoad, useState, showDate, money } from '../../../shell/kit.mjs';
+import { html, Screen, Stack, Loading, DateRange, DateInput, Button, Tabs, PrintSheet, SheetRows, Notice, Dialog, KeyFigure, KeyFigures, useLoad, useState, showDate, money } from '../../../shell/kit.mjs';
+import { PaperTable } from './paper-table.mjs';
 import { flat } from './common.mjs';
+import { ListTable } from './list-table.mjs';
 
 // The dates last looked at, so that going from one report to the next keeps them.
 const kept = { range: null, day: null };
@@ -23,37 +25,47 @@ export function ReportPrint({ store, ctx, name, title, number, sizes, onClose, c
     <//><//>`;
   }
   const head = { name: business?.Name ?? ctx.tenant.name, address: business?.Address ?? ctx.tenant.address };
-  return html`<${PrintSheet} name=${name} open onClose=${onClose} size=${size} title=${title} number=${number} business=${head}>${children(size)}<//>`;
+  return html`<${PrintSheet} name=${name} open onClose=${onClose} size=${size} title=${title} number=${number} business=${head}>${children(size)}<p style=${{ textAlign: 'right' }}>Printed by ${ctx.user.name}</p><//>`;
 }
 
 /**
  * One report: choose the days, see the figures, open a row, print or save.
- * load(store, options, ctx) is the report. figures(value) gives [{ label, value, type, note }]. columns may be a function of the value.
+ * load(store, options, ctx) is the report. figures(value) gives [{ label, value, type, note }]. Either columns and rows (both functions of
+ * the value and of what the filters chose), or tabs [{ id, title, columns, rows, onOpen }] for more than one table. paper is a shorter list of column keys for the print.
  */
-export function ReportScreen({ store, ctx, title, intro, name, load, by = 'range', figures, columns, rows = (v) => v.rows, onOpen, empty, sort, children }) {
+export function ReportScreen({ store, ctx, title, intro, name, load, by = 'range', figures, children, tabs, extra, filters, print, ...only }) {
   const [range, setRange] = useDays(ctx);
   const [day, setDay] = useDay(ctx);
+  const [tab, setTab] = useState(tabs?.[0].id ?? 'only');
   const [printing, setPrinting] = useState(false);
-  const options = by === 'range' ? range : { date: day };
+  const [chosen, setChosen] = useState({});
+  const options = { ...(by === 'range' ? range : { date: day }), ...chosen };
   const ready = by === 'range' ? range.from && range.to && range.from <= range.to : Boolean(day);
   const read = useLoad(() => (ready ? load(store, options, ctx) : null), [store, JSON.stringify(options)]);
   const value = read.value;
-  const list = value ? rows(value) : [];
-  const shown = typeof columns === 'function' ? columns(value) : columns;
+  const table = tabs?.find((t) => t.id === tab) ?? only;
+  const list = value ? (table.rows ?? ((v) => v.rows))(value, chosen) : [];
+  const columns = value ? table.columns(value) : [];
+  const paper = table.paper ? columns.filter((c) => table.paper.includes(c.key)) : columns;
   const top = value && figures ? figures(value) : [];
+  const capped = value?.capped;
   const when = by === 'range' ? `${showDate(range.from)} to ${showDate(range.to)}` : showDate(day);
-  return html`<${Screen} title=${title} sub=${intro}
-    more=${html`<${Button} icon="print" disabled=${!value} onClick=${() => setPrinting(true)}>Print<//><${CsvExport} name=${`${name}-${by === 'range' ? `${range.from}-to-${range.to}` : day}`} columns=${shown} rows=${list} capped=${value?.capped} />`}>
+  const paperOf = print ?? ((p) => html`<${ReportPrint} name=${name} ...${p} />`);
+  const body = () => html`<${ListTable} key=${tab} file=${`${name}${tabs ? `-${tab}` : ''}-${by === 'range' ? `${range.from}-to-${range.to}` : day}`} caption=${table.title ?? title} columns=${columns} rows=${list} capped=${capped} onOpen=${table.onOpen} openLabel=${table.openLabel} sort=${table.sort}
+    empty=${table.empty ?? { title: 'Nothing on these days', body: 'Choose other days to see more.' }} />`;
+  return html`<${Screen} title=${title} sub=${intro} more=${html`<${Button} icon="print" disabled=${!value} onClick=${() => setPrinting(true)}>Print<//>`}>
     ${by === 'range' ? html`<${DateRange} value=${range} onValue=${setRange} label="Days" />` : html`<${DateInput} label="Day" buttons value=${day} onValue=${setDay} />`}
+    ${filters?.({ chosen, value, set: (patch) => setChosen({ ...chosen, ...patch }) })}
     <${Loading} of=${read}>${() => value && html`<${Stack}>
       ${top.length > 0 && html`<${KeyFigures} label=${title}>${top.map((f) => html`<${KeyFigure} key=${f.label} ...${f} />`)}<//>`}
       ${children?.(value)}
-      <${DataTable} caption=${title} columns=${shown} rows=${list} capped=${value.capped} onOpen=${onOpen} sort=${sort} empty=${empty ?? { title: 'Nothing on these days', body: 'Choose other days to see more.' }} />
+      ${tabs ? html`<${Tabs} label=${title} value=${tab} onValue=${setTab} tabs=${tabs.map((t) => ({ id: t.id, title: t.title, count: t.count?.(value) }))}>${body()}<//>` : body()}
     <//>`}<//>
-    ${printing && html`<${ReportPrint} name=${name} store=${store} ctx=${ctx} title=${title} onClose=${() => setPrinting(false)}>${() => html`<${Stack}>
+    ${printing && paperOf({ store, ctx, title: tabs ? `${title}: ${table.title.toLowerCase()}` : title, onClose: () => setPrinting(false), children: () => html`<${Stack}>
       <${SheetRows} rows=${[['Days', when], ...top.map((f) => [f.label, f.type === 'money' ? money(f.value) : String(f.value)])]} />
-      ${value.capped && html`<${Notice} tone="wait">This list was cut off. Choose fewer days.<//>`}
-      <${SheetTable} columns=${shown} rows=${list} totals=${!value.capped} />
-    <//>`}<//>`}
+      ${capped && html`<${Notice} tone="wait">This list was cut off. Choose fewer days.<//>`}
+      <${PaperTable} columns=${paper} rows=${list} totals=${!capped} />
+      ${extra?.(value)}
+    <//>` })}
   <//>`;
 }

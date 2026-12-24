@@ -1,5 +1,6 @@
-import { html, Dialog, Button, Facts, Stack, Row, Notice, Form, TextInput, MoneyInput, QuantityInput, Columns, SearchPicker, Loading, useForm, useState, useConfirm, useAction, useList, dec, money, showDate, showTime } from '../../../shell/kit.mjs';
+import { html, Dialog, Button, Facts, Stack, Row, Notice, Form, TextInput, MoneyInput, QuantityInput, Columns, SearchPicker, Loading, useForm, useState, useList, checkMoney, checkQuantity, dec, money, showDate, showTime } from '../../../shell/kit.mjs';
 import { voidCharge, correctCharge, transferCharge } from '../commands.mjs';
+import { Approver, VoidDialog } from './approver.mjs';
 import { DISCOUNT_KINDS, flat, stayText } from './common.mjs';
 import { Sums } from './sums.mjs';
 
@@ -9,21 +10,14 @@ export function LineDialog(props) {
   const line = [...props.data.lines, ...props.data.voided.lines].find((l) => l.id === props.subject);
   const [step, setStep] = useState('show');
   if (!line) return null;
+  if (step === 'void') return html`<${VoidLine} ...${props} line=${line} />`;
   if (step === 'correct') return html`<${Correct} ...${props} line=${line} />`;
   if (step === 'transfer') return html`<${Transfer} ...${props} line=${line} />`;
   return html`<${Show} ...${props} line=${line} go=${setStep} />`;
 }
 
-function Show({ data, run, line, onClose, go, lists }) {
-  const ask = useConfirm();
-  const act = useAction();
+function Show({ line, onClose, go, lists }) {
   const open = line.canChange;
-  const remove = () => act.go(async () => {
-    const yes = await ask({ title: `Void ${line.Description}?`, body: `${money(line.LineTotal, { currency: true })} comes off the bill. The charge stays in the record, crossed out.`, confirmLabel: 'Void the charge', danger: true, reason: 'Why is it voided?' });
-    if (!yes) return;
-    await run(voidCharge, { booking: data.booking.id, line: line.id, reason: yes.reason }, { saved: { title: `${line.Description} voided`, detail: `${money(line.LineTotal, { currency: true })} was taken off bill ${data.booking.Number}.` } });
-    onClose();
-  });
   return html`<${Dialog} open title=${line.Description} onClose=${onClose} footer=${html`<${Button} onClick=${onClose}>Close<//>`}><${Stack}>
     ${line.state === 'Voided' && html`<${Notice} tone="neutral" title="This charge was voided">${line.VoidReason}<//>`}
     ${line.isReversal && html`<${Notice} tone="neutral" title="This takes back an earlier charge">It was posted to correct a charge from an earlier day.<//>`}
@@ -42,29 +36,42 @@ function Show({ data, run, line, onClose, go, lists }) {
     ${open && html`<${Row}>
       <${Button} icon="edit" onClick=${() => go('correct')}>Correct it<//>
       <${Button} onClick=${() => go('transfer')}>Move to another bill<//>
-      <${Button} danger busy=${act.busy} onClick=${remove}>Void<//>
+      <${Button} danger onClick=${() => go('void')}>Void<//>
     <//>`}
   <//><//>`;
 }
 
-function Correct({ data, run, line, onClose }) {
+function VoidLine({ ctx, lists, data, run, line, onClose }) {
+  const amount = money(line.LineTotal, { currency: true });
+  return html`<${VoidDialog} ctx=${ctx} staff=${lists.staff} title=${`Void ${line.Description}?`} body=${`${amount} comes off the bill. The charge stays in the record, crossed out.`} ask="Why is it voided?" submitLabel="Void the charge" onClose=${onClose}
+    onYes=${async (why) => { await run(voidCharge, { booking: data.booking.id, line: line.id, ...why }, { saved: { title: `${line.Description} voided`, detail: `${amount} was taken off bill ${data.booking.Number}.` } }); onClose(); }} />`;
+}
+
+function Correct({ ctx, data, run, line, lists, onClose }) {
+  const pack = line.Package && !line.Description.endsWith('extra guests') && lists.hotelPackage.find((p) => p.id === line.Package);
+  const extra = pack && data.lines.find((l) => l.Package === line.Package && l.id !== line.id && !l.isReversal && !l.isReversed);
+  const guests = pack ? String((pack.GuestsIncluded ?? 0) + (extra?.Qty ?? 0)) : '';
   const nightly = Boolean(line.RoomNight);
   const form = useForm({
-    initial: { qty: String(line.Qty), unitPrice: dec(line.UnitPrice).toFixed(2), description: line.Description, reason: '' },
+    initial: { qty: String(line.Qty), unitPrice: dec(line.UnitPrice).toFixed(2), description: line.Description, reason: '', guests, approvedBy: '' },
     submit: async (v) => {
-      await run(correctCharge, { booking: data.booking.id, line: line.id, reason: v.reason.trim(), change: { ...(nightly ? {} : { qty: v.qty }), unitPrice: v.unitPrice, description: v.description.trim() } },
+      await run(correctCharge, { booking: data.booking.id, line: line.id, reason: v.reason.trim(), approvedBy: v.approvedBy || null, change: { ...(pack && v.guests !== guests ? { guests: v.guests } : {}), ...(nightly ? {} : { qty: v.qty }), unitPrice: v.unitPrice, description: v.description.trim() } },
         { saved: { title: `${v.description.trim()} corrected on bill ${data.booking.Number}`, detail: 'The earlier charge stays in the record.' } });
       onClose();
     },
   });
+  const v = form.values;
+  const lower = !checkMoney(v.unitPrice) && !checkQuantity(v.qty) && v.unitPrice && v.qty && dec(v.qty).mul(dec(v.unitPrice)).cmp(dec(line.Qty).mul(dec(line.UnitPrice))) < 0;
   return html`<${Dialog} open title=${`Correct ${line.Description}`} onClose=${onClose}>
     <${Form} form=${form} submitLabel="Save the correction" onCancel=${onClose}><${Stack}>
       <${Columns} min=${170}>
         ${!nightly && html`<${QuantityInput} label="How many" min="0.001" buttons required ...${form.field('qty')} />`}
         <${MoneyInput} label=${nightly ? 'Price of the night' : 'Price each'} min=${line.Kind === 'Deduction' ? undefined : '0'} allowNegative=${line.Kind === 'Deduction'} required ...${form.field('unitPrice')} />
+        ${pack && html`<${QuantityInput} label="Number of guests" places=${0} min="1" buttons hint=${`${pack.GuestsIncluded ?? 0} are in the price, each one more is ${money(pack.ExtraGuestPrice)}.`} ...${form.field('guests')} />`}
       <//>
       <${TextInput} label="Words on the bill" required ...${form.field('description')} />
       <${TextInput} label="Why is it corrected?" required ...${form.field('reason')} />
+      ${lower && html`<${Approver} ctx=${ctx} staff=${lists.staff} ...${form.field('approvedBy')} />`}
     <//><//>
   <//>`;
 }

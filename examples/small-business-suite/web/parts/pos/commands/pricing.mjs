@@ -151,7 +151,10 @@ export async function quote(store, input, ctx) {
   const total = (field) => stored(sumOf(shown, field));
   return {
     lines: shown, warnings: priced.warnings,
-    totals: { gross: total('Gross'), statutoryDiscount: stored(sumOf(shown.filter((l) => isStatutory(l.DiscountKind)), discountOf)), otherDiscount: stored(sumOf(shown.filter((l) => !isStatutory(l.DiscountKind)), discountOf)), lessVat: total('LessVat'), vat: total('VatAmount'), total: stored(priced.total) },
+    totals: {
+      gross: total('Gross'), statutoryDiscount: stored(sumOf(shown.filter((line) => isStatutory(line.DiscountKind)), discountOf)),
+      otherDiscount: stored(sumOf(shown.filter((line) => !isStatutory(line.DiscountKind)), discountOf)), lessVat: total('LessVat'), vat: total('VatAmount'), total: stored(priced.total),
+    },
   };
 }
 

@@ -33,6 +33,7 @@ registerPart({
 - `hidden: true` keeps a screen out of the menu but reachable with `navigate`: use it for one record opened from a list.
 - Registering the same part id again adds screens to it. That is how a part puts its reports under Reports:
   `registerPart({ id: 'reports', screens: [{ id: 'hotel-day', title: 'Hotel day', ... }] })` gives `#reports-hotel-day`. `setup` works the same way.
+  Add `for: 'hotel'` beside `id` (or on one screen; a list is fine) so that a business without the hotel does not see it. Leave it out for what every business needs.
 - Known part ids have a title, icon and place in the menu already: `hotel`, `pos` (Till), `inventory` (Stock), `construction` (Projects), `books`, `reports`, `setup`.
 - `web/parts/index.mjs` lists the parts to load. A part that fails to load does not stop the others; Setup says which one and why.
 
@@ -58,7 +59,8 @@ await run(checkIn, values, {
 });
 ```
 
-`saved` returns a string or `{ title, detail, undo, undoLabel, open, openLabel }`. The message stays until it is closed.
+`saved` returns a string or `{ title, detail, undo, undoLabel, open, openLabel }`. The message stays until it is closed. Use `saved` rather than calling
+`toast.good` after `run`: without internet it adds that the entry is kept on this device and sent later.
 
 Lists:
 

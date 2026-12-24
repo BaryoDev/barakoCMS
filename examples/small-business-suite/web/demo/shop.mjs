@@ -8,7 +8,7 @@ import { create, has, listAll } from '../parts/inventory/commands/common.mjs';
 import { balanceDue, supplierBills } from '../parts/inventory/payables.mjs';
 import { drawerFigures } from '../parts/pos/reports/shift.mjs';
 
-export const SHOP_DAYS = 14;
+const SHOP_DAYS = 14;
 
 const item = (code, name, category, unit, price, cost, opening, reorder, supplier, more = {}) => ({ code, name, category, unit, price, cost, opening, reorder, supplier, ...more });
 const BASIC = { basic: true };
@@ -141,7 +141,9 @@ export async function setUpShop(store, { day, id, vat = true, belowZero = 'Warn'
     return steps.at(-1).id;
   };
   const [existing] = await listAll(store, 'business');
-  if (!existing) add('business', { Name: 'Aling Nena General Store', Address: '14 Mabini Street, Barangay San Roque, Loboc, Bohol', Phone: '038 555 0142', TaxId: '000-000-000-000', Kind: 'Shop', PrintFooter: 'Thank you. Please keep this slip for returns within 7 days.' });
+  if (!existing) add('business', {
+    Name: 'Aling Nena General Store', Address: '14 Mabini Street, Barangay San Roque, Loboc, Bohol', Phone: '038 555 0142', TaxId: '000-000-000-000', Kind: 'Shop', PrintFooter: 'Thank you. Please keep this slip for returns within 7 days.',
+  });
   if ((await listAll(store, 'taxSetting')).length === 0) {
     add('taxSetting', { EffectiveFrom: `${day.slice(0, 4) - 1}-01-01`, VatRegistered: vat, VatRate: 0.12, PricesIncludeVat: true, SeniorRate: 0.2, PwdRate: 0.2, ServiceRate: 0, RoomShare: 'OwnShare' });
   }
@@ -152,7 +154,7 @@ export async function setUpShop(store, { day, id, vat = true, belowZero = 'Warn'
   const store1 = add('location', { Name: 'Store', Kind: 'Store', Address: '14 Mabini Street' });
   const warehouse = add('location', { Name: 'Stock room', Kind: 'Warehouse', Address: 'Behind the store' });
   add('stockSetting', { BelowZero: belowZero, Location: store1 });
-  add('shopSetting', { Location: store1, BasicRate: 0.05, BasicWeeklyCap: 2500, BasicKinds: 4, OverCredit: 'Approve', CreditDays: 15 });
+  if (has(store, 'shopSetting')) add('shopSetting', { Location: store1, BasicRate: 0.05, BasicWeeklyCap: 2500, BasicKinds: 4, OverCredit: 'Approve', CreditDays: 15 });
   if (has(store, 'account')) {
     const known = new Set((await listAll(store, 'account')).map((row) => row.Code));
     for (const account of ACCOUNTS.filter((row) => !known.has(row.Code))) add('account', { ...account });

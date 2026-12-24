@@ -1,0 +1,7 @@
+Code,Type,Floor,Use,Guests,Price,WithBreakfast,ExtraBed,ExtraBreakfast
+101,Standard,1,Guest,2,1500,1750,400,180
+102,Standard,1
+103,Twin,1,Guest,2,1800,2100,400,180
+201,Deluxe,2,Guest,3,2400,2750,500,180
+202,Family,2,Guest,5,3200,3900,500,180
+HALL,Hall,Ground,Function,60,6000

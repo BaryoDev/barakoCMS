@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CLERK, Hotel, day, refused, senior } from './hotel-helper.mjs';
+import { CLERK, Hotel, SUPERVISOR, day, refused, senior } from './hotel-helper.mjs';
 import { arrivals, calendar, dayReport, departures, housekeeping, inHouse } from '../web/parts/hotel/reports.mjs';
 
 const held = async (hotel, state = 'Held') => (await hotel.store.list('roomNight', { state })).map((n) => [n.data.Room, n.data.Night]).sort();
@@ -134,7 +134,7 @@ test('Only the owner or a supervisor checks out a guest who still owes, and only
   const booking = await hotel.book();
   hotel.at(1).as(CLERK);
   await refused(hotel.do('checkOut', { booking, balanceNote: 'Company pays' }), /Only the owner or a supervisor/);
-  hotel.as({ id: CLERK.id, name: 'Sol Cruz', role: 'Supervisor', roles: ['Supervisor'] });
+  hotel.as(SUPERVISOR);
   assert.equal((await hotel.do('checkOut', { booking, balanceNote: 'Company pays' })).balance, 1120);
   await hotel.do('reopenBooking', { booking, reason: 'Forgot the minibar' });
   assert.equal((await hotel.bill(booking)).booking.state, 'InHouse');

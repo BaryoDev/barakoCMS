@@ -2,7 +2,7 @@ import { html, Screen, Panel, Stack, Columns, Row, DateInput, Choice, Loading, K
 import { dayReport } from '../reports.mjs';
 import { CHARGE_KINDS, GIVEN_BACK, PAYMENT_KINDS, flat, plural } from './common.mjs';
 import { MoneySheet, cashRows, dayTitle, meansName, paymentColumns, percent } from './money-report.mjs';
-import { ReportPrint, useDay } from './report-kit.mjs';
+import { ReportPrint as PrintSheet, useDay } from './report-kit.mjs';
 import { Sums } from './sums.mjs';
 
 const less = (l) => dec(l.StatutoryDiscount || 0).add(dec(l.OtherDiscount || 0)).add(dec(l.LessVat || 0));
@@ -53,7 +53,7 @@ export function DayReport({ store, ctx, navigate }) {
       <${Tables} r=${r} see=${see} />
     <//>`}<//>
     ${entries && html`<${Entries} ...${entries} navigate=${navigate} onClose=${() => setEntries(null)} />`}
-    ${printing && html`<${ReportPrint} name="hotel-day" store=${store} ctx=${ctx} title="Daily cash report" sizes onClose=${() => setPrinting(false)}>${(size) => html`<${MoneySheet} report=${{ ...r, shift: shift ? r.shift : null }} title=${dayTitle(day)} small=${size === '80mm'} extra=${[['Rooms and guests', undefined, 'strong'], ...roomRows(r)]} />`}<//>`}
+    ${printing && html`<${PrintSheet} name="hotel-day" store=${store} ctx=${ctx} title="Daily cash report" sizes onClose=${() => setPrinting(false)}>${(size) => html`<${MoneySheet} report=${{ ...r, shift: shift ? r.shift : null }} title=${dayTitle(day)} small=${size === '80mm'} extra=${[['Rooms and guests', undefined, 'strong'], ...roomRows(r)]} />`}<//>`}
   <//>`;
 }
 

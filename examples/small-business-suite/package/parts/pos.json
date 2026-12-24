@@ -95,6 +95,14 @@
     {"name":"Total","displayName":"Total","type":"money","currency":"PHP"},
     {"name":"Tenders","displayName":"Payments made at the till","type":"int"},
     {"name":"DueDate","displayName":"Due date","type":"string"},
+    {
+     "name": "CreditSeq",
+     "displayName": "Place among the sales on account of the customer",
+     "type": "int",
+     "validationRules": {
+      "min": 1
+     }
+    },
     {"name":"ReturnOf","displayName":"Returns goods of","type":"reference","referenceType":"sale"},
     {"name":"Reason","displayName":"Reason","type":"text"},
     {"name":"ApprovedBy","displayName":"Approved by","type":"reference","referenceType":"staff"},
@@ -114,14 +122,15 @@
     ],
     "initialState": "Open",
     "transitions": [
-     {"name":"Complete","from":"Open","to":"Completed","requiredFields":["Total","CompletedAt","Tenders","Shift","Cashier","BusinessDate"],"optionalFields":["DueDate","Customer","CustomerName","ApprovedBy"]},
+     {"name":"Complete","from":"Open","to":"Completed","requiredFields":["Total","CompletedAt","Tenders","Shift","Cashier","BusinessDate"],"optionalFields":["DueDate","Customer","CustomerName","ApprovedBy","CreditSeq"]},
      {"name":"Cancel","from":"Open","to":"Cancelled","requiredFields":["EndReason"]},
      {"name":"Void","from":"Completed","to":"Voided","requiredFields":["VoidReason","VoidedAt"],"optionalFields":["VoidedBy"]},
      {"name":"MarkReturned","from":"Completed","to":"Returned"}
     ]
    },
    "uniqueness": [
-    {"name":"OneKey","fields":["Key"]}
+    {"name":"OneKey","fields":["Key"]},
+    {"name":"OneAtATimeOnAccount","fields":["Customer","CreditSeq"]}
    ],
    "rules": [
     {
@@ -195,16 +204,16 @@
      "when": "Transition",
      "transition": "Complete",
      "if": [
-      {"kind":"field","field":"Customer","op":"empty","value":""}
-     ],
-     "all": [
       {
        "kind": "related",
        "contentType": "payment",
        "where": "Sale={{Key}};Kind=OnAccount",
-       "state": "Posted",
-       "negate": true
+       "state": "Posted"
       }
+     ],
+     "all": [
+      {"kind":"field","field":"Customer","op":"notEmpty","value":""},
+      {"kind":"field","field":"CreditSeq","op":"notEmpty","value":""}
      ],
      "message": "Choose the customer who will pay later."
     },

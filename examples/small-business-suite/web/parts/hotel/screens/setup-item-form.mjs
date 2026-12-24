@@ -29,7 +29,7 @@ export function checkItem(v, { all, lists }) {
   return {
     Code: all.some((r) => same(r.Code, v.Code)) && 'Another item has this code.',
     Barcode: other && `${other.Name} has this barcode already.`,
-    units: bad >= 0 ? `Other unit ${bad + 1} needs a name, and how many ${v.Unit || 'of the smallest unit'} it contains.` : twice && 'Two units have the same name.',
+    units: bad >= 0 ? `Other unit ${bad + 1} needs a name, and how much it contains.` : twice && 'Two units have the same name.',
   };
 }
 
@@ -78,10 +78,10 @@ function Units({ form }) {
   const { Unit } = form.values;
   return html`<${Panel} title="Other units"><${Stack}>
     ${units.length === 0 && html`<p class="hint">If you also sell or buy it by the box or dozen, add that unit here. Stock is always counted in ${Unit || 'the smallest unit'}.</p>`}
-    ${units.map((u, i) => html`<${Columns} key=${u.id ?? `new${i}`} min=${150}>
+    ${units.map((u, i) => html`<${Stack} tight key=${u.id ?? `new${i}`}><${Columns} min=${150}>
       <${TextInput} label=${`Unit ${i + 1}`} placeholder="box" value=${u.name} onValue=${(name) => set(i, { name })} /><${QuantityInput} label=${`Unit ${i + 1} contains`} unit=${Unit} value=${u.factor} onValue=${(factor) => set(i, { factor })} />
-      <${MoneyInput} label=${`Unit ${i + 1} price`} min="0" value=${u.price} onValue=${(price) => set(i, { price })} /><${TextInput} label=${`Unit ${i + 1} barcode`} value=${u.barcode} onValue=${(barcode) => set(i, { barcode })} />
-      ${u.id ? html`<${Checkbox} label=${`Unit ${i + 1} is in use`} value=${u.use} onValue=${(use) => set(i, { use })} />` : html`<${Button} quiet icon="trash" onClick=${() => form.set({ units: units.filter((_, n) => n !== i) })}>Take off unit ${i + 1}<//>`}<//>`)}
+      <${MoneyInput} label=${`Unit ${i + 1} price`} min="0" value=${u.price} onValue=${(price) => set(i, { price })} /><${TextInput} label=${`Unit ${i + 1} barcode`} value=${u.barcode} onValue=${(barcode) => set(i, { barcode })} /><//>
+      <${Row}>${u.id ? html`<${Checkbox} label=${`Unit ${i + 1} is in use`} value=${u.use} onValue=${(use) => set(i, { use })} />` : html`<${Button} quiet icon="trash" onClick=${() => form.set({ units: units.filter((_, n) => n !== i) })}>Take off unit ${i + 1}<//>`}<//><//>`)}
     ${form.errors.units && html`<${Notice} tone="bad" live title=${form.errors.units} />`}
     <${Row}><${Button} icon="plus" onClick=${() => form.set({ units: [...units, blankUnit] })}>Add a unit<//><//>
   <//><//>`;

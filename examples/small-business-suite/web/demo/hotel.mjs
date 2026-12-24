@@ -166,7 +166,7 @@ class Desk {
     if (offset === -3) await this.afterMidnight(offset);
     const { expected } = await shiftReport(this.store, { shift });
     const cash = expected.cash + ({ [-9]: -50, [-4]: 20 }[offset] ?? 0);
-    await this.run(closeShift, { shift, counted: { ...expected, cash }, note: cash < expected.cash ? 'Fifty pesos short, counted twice.' : '' });
+    await this.run(closeShift, { shift, counted: { ...expected, cash }, note: { [-9]: 'Fifty pesos short, counted twice.', [-4]: 'Twenty pesos over, counted twice.' }[offset] });
     this.ctx.shift = null;
     await this.run(postDay, { date: this.date(offset) });
   }

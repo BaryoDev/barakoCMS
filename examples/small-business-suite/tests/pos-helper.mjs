@@ -8,6 +8,8 @@ import * as stock from '../web/parts/inventory/commands.mjs';
 import * as till from '../web/parts/pos/commands.mjs';
 
 const { files } = buildPackages(readParts(new URL('../package/parts', import.meta.url).pathname));
+export const packageDocument = (name) => JSON.parse(files[`${name}.json`]);
+export const selfTransitions = JSON.parse(files['self-transitions.json']);
 export const DAY = '2026-07-06';
 
 export const PEOPLE = {
@@ -19,7 +21,7 @@ export const PEOPLE = {
 export async function openShop({ goods, packageName = 'shop', vat = true, belowZero = 'Refuse', openingCash = 1000 } = {}) {
   const clock = { now: manila(DAY, 9) };
   const luck = dice(7);
-  const store = new LocalStore(JSON.parse(files[`${packageName}.json`]), { user: { id: 'u-setup', name: 'Setup', roles: ['SuperAdmin'] }, clock: () => clock.now, selfTransitions: JSON.parse(files['self-transitions.json']), timeZone: 'Asia/Manila' });
+  const store = new LocalStore(packageDocument(packageName), { user: { id: 'u-setup', name: 'Setup', roles: ['SuperAdmin'] }, clock: () => clock.now, selfTransitions, timeZone: 'Asia/Manila' });
   const places = await setUpShop(store, { day: DAY, id: luck.id, vat, belowZero });
   const shop = {
     ...places, store, place: places.store, clock, luck, day: DAY, shift: null, items: {},

@@ -9,7 +9,7 @@ import {
   ZERO, byId, cost4, create, dec, fail, first, isBlank, itemsFor, levelId, orZero, qtyText, stored, transition,
 } from './common.mjs';
 
-export async function stockSettings(store) {
+async function stockSettings(store) {
   return (await first(store, 'stockSetting')) ?? {};
 }
 

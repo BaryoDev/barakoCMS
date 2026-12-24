@@ -1,0 +1,86 @@
+// The sale being rung up, before it is saved: plain data and functions, so that it can be kept as a draft and tested without a page.
+import { dec, matchOptions, checkQuantity, qty as showQty } from '../../../shell/kit.mjs';
+
+export const EMPTY = { lines: [], current: '', discount: null, customer: '', ticket: '', heldFor: '', label: '', approvedBy: '', approver: '' };
+
+const same = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+
+/** "3*4800" is three of 4800. Gives { qty, text, problem }. */
+export function readScan(typed) {
+  const at = typed.indexOf('*');
+  if (at < 0) return { qty: '1', text: typed.trim() };
+  const qty = typed.slice(0, at).trim();
+  const problem = checkQuantity(qty, { required: true }) || (dec(qty).isZero() ? 'The quantity must be more than zero.' : '');
+  return { qty, text: typed.slice(at + 1).trim(), problem };
+}
+
+const told = (title, sub) => [{ id: 'told', title, sub, disabled: true }];
+
+/**
+ * What the find box shows for a text. One exact code or barcode comes back alone and named by the text, which is what makes the box
+ * take it when the scanner sends Enter before the list is drawn. A code two items share is never guessed.
+ */
+export function findItems(options, typed) {
+  const { qty, text, problem } = readScan(typed);
+  if (problem) return told(problem, 'Type a number, a star, then the item. 3* is three.');
+  if (text === '') return qty === '1' ? options : told(`${showQty(qty)} of what?`, 'Scan the item, or type part of its name.');
+  const exact = options.filter((o) => same(o.barcode, text) || same(o.itemCode, text));
+  const hits = exact.length > 0 || !/^\d{6}$/.test(text) ? exact : options.filter((o) => o.barcode?.endsWith(text));
+  const withQty = (o) => ({ ...o, qty });
+  if (hits.length === 1) return [{ ...withQty(hits[0]), code: typed }];
+  if (hits.length > 1) return [...told(`${hits.length} items have this code`, 'Choose the right one below.'), ...hits.map(withQty)];
+  const found = matchOptions(options, text);
+  return found.length > 0 ? found.map(withQty) : [{ id: 'missing', code: typed, title: `Nothing matches "${text}"`, sub: 'Check the code, or type part of the name.', missing: text }];
+}
+
+const joins = (line, option) => line.item === option.item && (line.unit ?? '') === (option.unit ?? '') && line.price === undefined && (line.keptPrice === undefined || dec(line.keptPrice).eq(dec(option.price)));
+
+/** The newest line is the last one. Scanning an item again adds to its line and brings it to the front. */
+export function addLine(ticket, option, key) {
+  const known = ticket.lines.find((line) => joins(line, option));
+  const line = known
+    ? { ...known, qty: dec(known.qty).add(dec(option.qty)).toString() }
+    : { key, item: option.item, unit: option.unit, name: option.name, unitName: option.unitName, first: option.price, qty: option.qty };
+  return { lines: [...ticket.lines.filter((l) => l !== known), line], current: line.key };
+}
+
+export const changeLine = (ticket, key, patch) => ({ lines: ticket.lines.map((line) => (line.key === key ? { ...line, ...patch } : line)), current: key });
+
+export function takeOffLine(ticket, key) {
+  const lines = ticket.lines.filter((line) => line.key !== key);
+  return { lines, current: lines.at(-1)?.key ?? '' };
+}
+
+export const currentLine = (ticket) => ticket.lines.find((line) => line.key === ticket.current) ?? ticket.lines.at(-1) ?? null;
+
+/** One line up or down as they are shown, newest first. */
+export function stepLine(ticket, by) {
+  const at = ticket.lines.indexOf(currentLine(ticket)) - by;
+  return ticket.lines[Math.min(ticket.lines.length - 1, Math.max(0, at))]?.key ?? '';
+}
+
+export const isChanged = (line) => line.price !== undefined && !dec(line.price).eq(dec(line.keptPrice ?? line.first));
+
+/** What the commands take. "None" is said outright: a held sale would otherwise fall back on the discount it was held with. */
+export const toInput = (ticket, cashier) => ({
+  lines: ticket.lines.map(({ item, unit, qty, price, keptPrice, priceReason }) => ({ item, unit, qty, price, keptPrice, priceReason })),
+  discount: ticket.discount ?? { kind: 'None' }, approvedBy: ticket.approvedBy || undefined, customer: ticket.customer || undefined, cashier: cashier || undefined,
+});
+
+/** A held sale back on the screen, at the prices first given. */
+export function fromHeld(sale, options) {
+  const { lines, discount, approvedBy } = sale.Basket;
+  const shown = lines.map((line, index) => {
+    const option = options.find((o) => o.item === line.item && (o.unit ?? '') === (line.unit ?? ''));
+    const isFirst = dec(line.price).eq(dec(line.keptPrice));
+    return { key: `held-${index}`, item: line.item, unit: line.unit, name: option?.name ?? 'Item', unitName: option?.unitName ?? '', first: line.keptPrice, keptPrice: line.keptPrice, price: isFirst ? undefined : line.price, priceReason: line.priceReason, qty: String(line.qty) };
+  });
+  return {
+    ...EMPTY, lines: shown, current: shown.at(-1)?.key ?? '', discount: discount && discount.kind !== 'None' ? discount : null, approvedBy: approvedBy ?? '',
+    customer: sale.Customer ?? '', heldFor: sale.Customer ?? '', ticket: sale.id, label: sale.Label ?? '',
+  };
+}
+
+const MOST_STEPS = 100;
+/** A sale is saved in one go of at most a hundred steps, three for each line with stock. Said before the customer stands at the end of the line. */
+export const isNearlyFull = (ticket, tracked) => ticket.lines.reduce((steps, line) => steps + (tracked(line.item) ? 3 : 1), 8) > MOST_STEPS - 6;

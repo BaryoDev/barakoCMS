@@ -1,7 +1,7 @@
 // What customers owe, and the goods held for them.
-import { byId, cmp, dec, listAll, stored, sumOf, today } from '../../inventory/commands/common.mjs';
+import { byId, cmp, dec, getOne, listAll, stored, sumOf, today } from '../../inventory/commands/common.mjs';
 import { ageOf, agesOf } from '../../inventory/ages.mjs';
-import { loadSale, openAccounts, positionOf } from '../commands/money.mjs';
+import { creditLeft, loadSale, openAccounts, positionOf } from '../commands/money.mjs';
 import { customerName, group } from './sales.mjs';
 
 /** Open sales on account at the end of a day, by customer and by how long they have been due: { date, customer }. */
@@ -17,20 +17,30 @@ export async function receivables(store, options, ctx) {
   return { date, rows: rows.sort((a, b) => cmp(a.name, b.name)), totals: agesOf(open), capped: accounts.capped };
 }
 
+/** The credit limit of one customer, what is owed now, and what may still be bought on account: { customer }. Without a limit both are null. */
+export async function customerCredit(store, { customer: id }) {
+  const [customer, accounts] = await Promise.all([getOne(store, 'customer', id, 'Choose the customer.', 'customer'), openAccounts(store, { customer: id })]);
+  const owed = sumOf(accounts, 'owed');
+  const left = creditLeft(customer, owed);
+  return { limit: customer.CreditLimit ?? null, owed: stored(owed), left: left && stored(left), capped: accounts.capped };
+}
+
 /** Everything on account with one customer and a running balance: { customer, from, to }. */
 export async function customerStatement(store, { customer, from = '0000-01-01', to = '9999-12-31' }) {
   const credits = await listAll(store, 'payment', { where: { Kind: 'OnAccount', Customer: customer }, state: 'Posted' });
   const sales = await Promise.all([...new Set(credits.map((row) => row.Sale))].filter(Boolean).map((id) => loadSale(store, id)));
+  const row = (what, sign, number) => (p) => ({ id: p.id, at: p.PaidAt, date: p.BusinessDate, number: number ?? p.Number, what, reference: p.Reference ?? p.ChequeNumber ?? '', amount: dec(p.Amount).mul(sign) });
+  const posted = (payments, wanted) => payments.filter((p) => p.state === 'Posted' && wanted(p));
   const all = sales.flatMap(({ sale, payments, returns }) => [
-    ...payments.filter((p) => p.state === 'Posted' && p.Kind === 'OnAccount').map((p) => ({ id: p.id, at: p.PaidAt, date: p.BusinessDate, number: sale.Number, what: 'Sale', reference: '', amount: dec(p.Amount) })),
-    ...payments.filter((p) => p.state === 'Posted' && p.Kind === 'Payment' && p.Seq > sale.Tenders).map((p) => ({ id: p.id, at: p.PaidAt, date: p.BusinessDate, number: p.Number, what: 'Payment', reference: p.Reference ?? p.ChequeNumber ?? '', amount: dec(p.Amount).neg() })),
-    ...returns.flatMap((row) => row.payments.filter((p) => p.state === 'Posted' && p.MethodKind === 'OnCredit').map((p) => ({ id: p.id, at: p.PaidAt, date: p.BusinessDate, number: row.sale.Number, what: 'Return', reference: '', amount: dec(p.Amount).neg() }))),
+    ...posted(payments, (p) => p.Kind === 'OnAccount').map(row('Sale', 1, sale.Number)),
+    ...posted(payments, (p) => p.Kind === 'Payment' && p.Seq > sale.Tenders).map(row('Payment', -1)),
+    ...returns.flatMap((slip) => posted(slip.payments, (p) => p.MethodKind === 'OnCredit').map(row('Return', -1, slip.sale.Number))),
   ]).sort((a, b) => cmp(a.date, b.date) || cmp(a.at, b.at) || cmp(a.number, b.number));
-  const opening = sumOf(all.filter((row) => row.date < from), 'amount');
+  const opening = sumOf(all.filter((entry) => entry.date < from), 'amount');
   let balance = opening;
-  const rows = all.filter((row) => row.date >= from && row.date <= to).map((row) => {
-    balance = balance.add(row.amount);
-    return { ...row, amount: stored(row.amount), balance: stored(balance) };
+  const rows = all.filter((entry) => entry.date >= from && entry.date <= to).map((entry) => {
+    balance = balance.add(entry.amount);
+    return { ...entry, amount: stored(entry.amount), balance: stored(balance) };
   });
   return { opening: stored(opening), rows, closing: stored(balance), capped: credits.capped };
 }
@@ -41,12 +51,19 @@ export async function layaways(store) {
   const named = byId(customers);
   const rows = await Promise.all(open.map(async (sale) => {
     const paid = positionOf(await loadSale(store, sale.id)).deposit;
-    return { id: sale.id, number: sale.Number, date: sale.BusinessDate, pickUpBy: sale.PickUpBy ?? null, customer: sale.Customer, name: customerName(named.get(sale.Customer)), lines: sale.Basket.lines, total: sale.Basket.total, paid: stored(paid), left: stored(dec(sale.Basket.total).sub(paid)) };
+    const { lines, total } = sale.Basket;
+    return {
+      id: sale.id, number: sale.Number, date: sale.BusinessDate, pickUpBy: sale.PickUpBy ?? null, customer: sale.Customer, name: customerName(named.get(sale.Customer)),
+      lines, total, paid: stored(paid), left: stored(dec(total).sub(paid)),
+    };
   }));
   return { rows, totals: { total: stored(sumOf(rows, 'total')), paid: stored(sumOf(rows, 'paid')), left: stored(sumOf(rows, 'left')) }, capped: open.capped };
 }
 
 export async function parkedTickets(store) {
   const open = await listAll(store, 'sale', { where: { Kind: 'Sale' }, state: 'Open' });
-  return { rows: open.map((sale) => ({ id: sale.id, number: sale.Number, label: sale.Label ?? '', date: sale.BusinessDate, at: sale.OpenedAt, lines: sale.Basket?.lines ?? [], discount: sale.Basket?.discount ?? null, total: sale.Basket?.total ?? 0 })), capped: open.capped };
+  const rows = open.map((sale) => ({
+    id: sale.id, number: sale.Number, label: sale.Label ?? '', date: sale.BusinessDate, at: sale.OpenedAt, lines: sale.Basket?.lines ?? [], discount: sale.Basket?.discount ?? null, total: sale.Basket?.total ?? 0,
+  }));
+  return { rows, capped: open.capped };
 }

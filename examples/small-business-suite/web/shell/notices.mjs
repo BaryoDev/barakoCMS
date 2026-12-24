@@ -1,4 +1,4 @@
-import { html, useState, useEffect, useRef } from './ui.mjs';
+import { html, useState, useEffect, useLayoutEffect, useRef } from './ui.mjs';
 import { Icon } from './icons.mjs';
 import { Button } from './layout.mjs';
 import { errorText } from './errors.mjs';
@@ -52,28 +52,28 @@ function Toast({ toast, close }) {
 }
 
 /** Tells the style sheet how high the messages are, so that whatever sticks to the bottom moves up and nothing stays under them. */
-function useReservedRoom(list, wanted) {
+function useReservedRoom(holder, wanted, shown) {
+  const measure = () => document.documentElement.style.setProperty('--messages', `${holder.current?.offsetHeight ?? 0}px`);
+  useLayoutEffect(() => {
+    if (!wanted) return;
+    measure();
+    const at = document.activeElement;
+    if (at?.closest('.content') && !document.querySelector('dialog[open]')) at.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [shown.length, shown.at(-1)?.id]);
   useEffect(() => {
     if (!wanted) return undefined;
-    const root = document.documentElement;
-    const measure = () => root.style.setProperty('--messages', `${list.current?.offsetHeight ?? 0}px`);
-    const watch = new ResizeObserver(() => {
-      measure();
-      const at = document.activeElement;
-      if (at?.closest('.content') && !document.querySelector('dialog[open]')) at.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    });
-    measure();
-    watch.observe(list.current);
-    return () => { watch.disconnect(); root.style.removeProperty('--messages'); };
+    const watch = new ResizeObserver(measure);
+    watch.observe(holder.current);
+    return () => { watch.disconnect(); document.documentElement.style.removeProperty('--messages'); };
   }, []);
 }
 
 /** reserve: this is the list at the foot of the page, not one inside a dialog. */
 export function ToastList({ since = 0, reserve = false }) {
-  const holder = useRef(null);
-  useReservedRoom(holder, reserve);
   const [list, setList] = useState(toasts.list());
   useEffect(() => { setList(toasts.list()); return toasts.subscribe(setList); }, []);
   const shown = list.filter((t) => t.id > since);
+  const holder = useRef(null);
+  useReservedRoom(holder, reserve, shown);
   return html`<ul class="toasts" ref=${holder} aria-label="Messages">${shown.map((t) => html`<${Toast} key=${t.id} toast=${t} close=${() => toasts.close(t.id)} />`)}</ul>`;
 }

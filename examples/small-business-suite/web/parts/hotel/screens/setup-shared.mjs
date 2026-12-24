@@ -58,7 +58,7 @@ export function SetupTax({ store, ctx }) {
   const read = useLoad(async () => (await store.list('taxSetting')).sort((a, b) => (a.data.EffectiveFrom < b.data.EffectiveFrom ? 1 : -1)), [store]);
   const rows = read.value ?? [];
   const now = rows.find((r) => r.data.EffectiveFrom <= ctx.businessDate);
-  return html`<${SetupList} ...${{ store, ctx }} type="taxSetting" title="Tax and discounts" one="new rates" sort="-EffectiveFrom" intro="Rates change from a day on. Bills made before that day keep the rates they had."
+  return html`<${SetupList} ...${{ store, ctx }} type="taxSetting" title="Tax and discounts" one="rates" sort="-EffectiveFrom" intro="Rates change from a day on. Bills made before that day keep the rates they had."
     note=${() => read.value && html`<${Confirmed} now=${now?.data} />`}
     columns=${() => [
       { key: 'EffectiveFrom', title: 'From', type: 'date' }, { key: 'VatRegistered', title: 'VAT registered', value: (r) => (r.VatRegistered ? 'Yes' : 'No') }, { key: 'VatRate', title: 'VAT', value: (r) => `${percent(r.VatRate)}%` },

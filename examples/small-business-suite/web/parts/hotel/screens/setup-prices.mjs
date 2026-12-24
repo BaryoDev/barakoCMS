@@ -1,4 +1,5 @@
 import { html, TextInput, MoneyInput, QuantityInput, Select, Checkbox, Columns, Notice, dec } from '../../../shell/kit.mjs';
+import { priceNote } from './notes.mjs';
 import { SetupList } from './setup-list.mjs';
 
 const amount = (text) => (text === '' || text === undefined || text === null ? undefined : dec(text).toNumber());
@@ -9,7 +10,7 @@ const nameOf = (list, id) => list?.find((x) => x.id === id)?.Name ?? '';
 const rates = {
   type: 'roomRate', title: 'Room prices', one: 'a price', intro: 'What each type of room costs for one night, or for one day in a function room.', lists: ['roomType'], sort: 'RoomType',
   columns: ({ roomType }) => [
-    { key: 'RoomType', title: 'Type of room', value: (r) => nameOf(roomType, r.RoomType) }, { key: 'Name', title: 'Price name' }, { key: 'RoomOnly', title: 'Room only', type: 'money' }, { key: 'WithBreakfast', title: 'With breakfast', type: 'money' },
+    { key: 'RoomType', title: 'Type of room and price', value: (r) => `${nameOf(roomType, r.RoomType)}, ${r.Name}` }, { key: 'RoomOnly', title: 'Room only', type: 'money' }, { key: 'WithBreakfast', title: 'With breakfast', type: 'money' },
     { key: 'ExtraBed', title: 'Extra bed', type: 'money' }, { key: 'ExtraBreakfast', title: 'Extra breakfast', type: 'money' }, { key: 'DefaultFor', title: 'Used first', value: (r) => (r.DefaultFor ? 'Yes' : '') }],
   toForm: (r) => ({ RoomType: r?.RoomType ?? '', Name: r?.Name ?? 'Standard', RoomOnly: shown(r?.RoomOnly), WithBreakfast: shown(r?.WithBreakfast), ExtraBed: shown(r?.ExtraBed), ExtraBreakfast: shown(r?.ExtraBreakfast), first: Boolean(r?.DefaultFor), use: !r?.Inactive }),
   toData: (v) => ({ RoomType: v.RoomType, Name: v.Name.trim(), RoomOnly: amount(v.RoomOnly), WithBreakfast: amount(v.WithBreakfast), ExtraBed: amount(v.ExtraBed), ExtraBreakfast: amount(v.ExtraBreakfast), DefaultFor: v.first ? v.RoomType : undefined, Inactive: !v.use }),
@@ -27,6 +28,7 @@ const rates = {
       <${MoneyInput} label="Extra bed" min="0" ...${form.field('ExtraBed')} /><${MoneyInput} label="Extra breakfast" min="0" ...${form.field('ExtraBreakfast')} /><//>
     <${Checkbox} label="Use this price first" hint="New bookings start with this price for this type of room." ...${form.field('first')} />
     <${Checkbox} label="This price is in use" ...${form.field('use')} />`,
+  saved: ({ store, ctx, entry, data, lists }) => entry && priceNote(store, ctx, { subject: `${nameOf(lists.roomType, data.RoomType)}, ${data.Name}`, id: entry.id, from: entry.data.RoomOnly, to: data.RoomOnly }),
   note: (value) => {
     const without = value?.lists.roomType.filter((t) => !value.entries.some((r) => r.data.RoomType === t.id && !r.data.Inactive)) ?? [];
     return without.length > 0 && html`<${Notice} tone="wait" title=${`No price yet: ${without.map((t) => t.Name).join(', ')}`}>Rooms of this type cannot be booked before they have a price.<//>`;

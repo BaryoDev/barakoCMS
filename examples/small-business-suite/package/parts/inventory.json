@@ -1108,6 +1108,15 @@
       "min": 0.01
      }
     },
+    {
+     "name": "Seq",
+     "displayName": "Place in the account of the supplier",
+     "type": "int",
+     "isRequired": true,
+     "validationRules": {
+      "min": 1
+     }
+    },
     {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true},
     {"name":"PaidAt","displayName":"Paid at","type":"datetime","isRequired":true},
     {"name":"Shift","displayName":"Paid from the drawer of shift","type":"reference","referenceType":"shift"},
@@ -1128,6 +1137,9 @@
      {"name":"Void","from":"Posted","to":"Voided","requiredFields":["VoidReason"]}
     ]
    },
+   "uniqueness": [
+    {"name":"OnePlaceInTheAccount","fields":["Supplier","Seq"]}
+   ],
    "rules": [
     {
      "name": "dates",

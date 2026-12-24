@@ -103,20 +103,30 @@ export async function loadFolio(store, bookingId) {
   ]);
   const posted = (rows) => rows.filter((row) => row.state === 'Posted');
   const voided = (rows) => rows.filter((row) => row.state === 'Voided');
+  const halls = new Set(lines.filter((line) => line.Kind === 'Function').map((line) => line.RoomNight));
   return {
     booking, allPayments: payments,
     lines: posted(lines).sort(byDay), payments: posted(payments).sort((a, b) => (a.Seq ?? 0) - (b.Seq ?? 0)),
     voided: { lines: voided(lines), payments: voided(payments) },
-    nights: nights.sort((a, b) => cmp(a.Night, b.Night) || cmp(a.Room, b.Room)),
+    nights: nights.map((n) => ({ ...n, isDay: halls.has(n.id) })).sort((a, b) => cmp(a.Night, b.Night) || cmp(a.Room, b.Room)),
   };
 }
 
 export const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const byDay = (a, b) => cmp(a.BusinessDate, b.BusinessDate) || cmp(a.Night ?? '', b.Night ?? '');
 
+/** The nights that are slept. A function room is held by the day, and counts here only when the booking has nothing else. */
+export function sleptIn(nights) {
+  const slept = nights.filter((n) => !n.isDay);
+  return slept.length > 0 ? slept : nights;
+}
+
 /** The dates really held. A booking with no nights left (cancelled) shows the dates first booked. */
 export function stayOf({ booking, nights }) {
   if (nights.length === 0) return { arrival: booking.Arrival, departure: booking.Departure, count: 0 };
   const days = nights.map((n) => n.Night).sort();
-  return { arrival: days[0], departure: addDays(days.at(-1), 1), count: nights.length };
+  const planned = later(addDays(sleptIn(nights).map((n) => n.Night).sort().at(-1), 1), days.at(-1));
+  // Someone who comes and goes on one day leaves before the night they paid for is over.
+  const left = booking.state === 'CheckedOut' && booking.ActualOut ? dayOf(booking.ActualOut) : planned;
+  return { arrival: days[0], departure: left < planned ? later(left, days[0]) : planned, count: nights.length };
 }

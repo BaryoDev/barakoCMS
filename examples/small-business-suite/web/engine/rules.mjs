@@ -681,7 +681,14 @@ function canonical(value) {
 
 // --- The clock ----------------------------------------------------------------------------------
 
+const zones = new Map();
+
 export function isZone(zone) {
+  if (!zones.has(zone)) zones.set(zone, zoneExists(zone));
+  return zones.get(zone);
+}
+
+function zoneExists(zone) {
   try {
     return Boolean(new Intl.DateTimeFormat('en-US', { timeZone: zone }));
   } catch {

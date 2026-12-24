@@ -8,6 +8,7 @@ import { makeDrafts, makeStorage } from '../web/shell/storage.mjs';
 import { makeRegistry, mayOpen } from '../web/shell/registry.mjs';
 import { makeHash, makeRouter, parseHash } from '../web/shell/router.mjs';
 import { makeRunner } from '../web/shell/runner.mjs';
+import { watchQueue } from '../web/shell/connect-server.mjs';
 import { makeSession, newId } from '../web/shell/session.mjs';
 import { makeToasts } from '../web/shell/notices.mjs';
 import { matchOptions } from '../web/shell/picker.mjs';
@@ -189,6 +190,19 @@ test('Moving to a screen passes its values on, also in a frame that refuses hist
   }
 });
 
+test('A business sees only the reports of the parts it uses', () => {
+  const r = makeRegistry();
+  const component = () => null;
+  r.registerPart({ id: 'hotel', screens: [{ id: 'desk', title: 'Desk', component }] });
+  r.registerPart({ id: 'pos', screens: [{ id: 'sell', title: 'Sell', component }] });
+  r.registerPart({ id: 'reports', for: 'hotel', screens: [{ id: 'rooms', title: 'Rooms', component }, { id: 'day', title: 'Day', component, for: ['hotel', 'pos'] }] });
+  r.registerPart({ id: 'setup', screens: [{ id: 'staff', title: 'Staff', component }] });
+  const seen = (only) => r.visibleParts('Owner', only).flatMap((p) => p.screens.map((s) => s.route));
+  assert.deepEqual(seen(['pos', 'books']), ['pos-sell', 'reports-day', 'setup-staff']);
+  assert.deepEqual(seen(['hotel']), ['hotel-desk', 'reports-rooms', 'reports-day', 'setup-staff']);
+  assert.equal(seen().length, 5);
+});
+
 test('After a lost answer the same command is sent again with the same ids and time', async () => {
   const sent = [];
   let answers = [() => { throw Object.assign(new Error(''), { status: 0 }); }, () => ({ ok: true }), () => ({ ok: true })];
@@ -207,6 +221,50 @@ test('After a lost answer the same command is sent again with the same ids and t
   assert.deepEqual(sent[1], sent[0]);
   assert.notDeepEqual(sent[2], sent[1]);
   assert.deepEqual(said, ['Saved']);
+});
+
+test('A save that waits for the internet says so', async () => {
+  const said = [];
+  const queued = [true, false];
+  const run = makeRunner({
+    ctx: { id: newId, now: new Date(), businessDate: '2026-12-24', user: { id: 'u' }, tenant: { id: 't' } }, toasts: { good: (m) => said.push(m) },
+    submit: async () => ({ queued: queued.shift() }),
+  });
+  await run(() => {}, {}, { saved: { title: 'Room 204 is clean', detail: 'Marked now.' } });
+  await run(() => {}, {}, { saved: { title: 'Room 204 is clean', detail: 'Marked now.' } });
+  assert.equal(said.length, 2);
+  assert.match(said[0].detail, /^Marked now\. No internet: it is kept on this device/);
+  assert.equal(said[1].detail, 'Marked now.');
+});
+
+test('The status line shows the queue, and stays calm while a save is on its way', () => {
+  const tell = {};
+  const steps = [{ op: 'create', contentType: 'payment' }, { op: 'create', contentType: 'folioLine' }];
+  let state = { online: true, needsSignIn: false, waiting: 0, conflicts: 0 };
+  let items = [];
+  const store = { get status() { return state; }, queue: () => items, definition: () => ({ displayName: 'Payment' }), on: (what, fn) => { tell[what] = fn; } };
+  const waits = [];
+  const seen = [];
+  const watched = watchQueue(store, { lasting: true, later: (fn) => { waits.push(fn); return 1; } });
+  watched.onStatus((status) => seen.push(status));
+
+  state = { ...state, waiting: 1 };
+  items = [{ key: 'k1', steps, status: 'waiting' }];
+  tell.queue();
+  assert.equal(seen.length, 0);
+  assert.equal(waits.length, 1);
+  waits[0]();
+  assert.deepEqual(seen.map((s) => s.waiting), [1]);
+  assert.equal(watched.status().items[0].title, 'Payment, with 1 more');
+
+  state = { ...state, waiting: 2, online: false };
+  tell.queue();
+  assert.deepEqual([seen.length, watched.status().online, watched.status().waiting], [2, false, 2]);
+
+  state = { ...state, waiting: 1, conflicts: 1, online: true };
+  items = [{ key: 'k1', steps, status: 'conflict', message: 'The room is taken.' }];
+  tell.change();
+  assert.deepEqual([watched.status().refused, watched.status().items[0].status], [1, 'conflict']);
 });
 
 test('A clear refusal is not a retry: the corrected entry gets new ids', async () => {

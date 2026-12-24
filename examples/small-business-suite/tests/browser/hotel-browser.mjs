@@ -44,9 +44,9 @@ async function openHotel(browser, site, name, width, role) {
   };
 }
 
-/** Runs the steps once on a desk screen and once on a phone, signed in with one role. The page must report no fault of its own. */
-export async function check(name, title, steps, { role = 'Front desk' } = {}) {
-  const site = await serve({ roots: [process.env.OVERLAY, WEB].filter(Boolean), extra: { '/demo/index.mjs': sample } });
+/** Runs the steps on the sample above, or with demo on the demo hotel itself: once on a desk screen and once on a phone, signed in with one role. The page must report no fault of its own. */
+export async function check(name, title, steps, { role = 'Front desk', demo = false } = {}) {
+  const site = await serve({ roots: [process.env.OVERLAY, WEB].filter(Boolean), extra: demo ? {} : { '/demo/index.mjs': sample } });
   const browser = await chromium.launch();
   for (const width of [1280, 390]) {
     const hotel = await openHotel(browser, site, name, width, role);

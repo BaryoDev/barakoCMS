@@ -106,7 +106,7 @@ test('An unknown section is an error', () => {
 
 test('The self transition settings name the type as declared, and only transitions it has', () => {
   const { files } = buildPackages(parts());
-  assert.equal(files['self-transitions.env'], 'Lifecycle__AllowSelfTransition__folioLine__Void=true\n');
+  assert.equal(files['self-transitions.example.txt'], 'Lifecycle__AllowSelfTransition__folioLine__Void=true\n');
   assert.deepEqual(JSON.parse(files['self-transitions.json']), { folioLine: ['Void'] });
   assert.throws(refusal((source) => { source.hotel.selfTransitions = { folioLine: ['Erase'] }; }), /'folioLine\.Erase', which is not a transition/);
   assert.throws(refusal((source) => { source.hotel.selfTransitions = { folio: ['Void'] }; }), /'folio', which no part declares/);

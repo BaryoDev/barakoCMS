@@ -1,8 +1,11 @@
 // Money at the desk. Every entry belongs to an open shift and takes that shift's business date, whatever the clock says.
 import {
-  ZERO, amountFrom, command, create, fail, getOne, isBlank, listAll, loadFolio, nowText, peso, reasonOf, stored, transition,
+  ZERO, amountFrom, command, create, fail, getOne, isBlank, listAll, loadFolio, nowText, peso, reasonOf, stored, sumOf, transition,
 } from './common.mjs';
-import { owedOn, refundsOf } from './money.mjs';
+import { overLimit, stayAccounts } from './accounts.mjs';
+import { approval, billOf, note } from './approvals.mjs';
+import { currentCustomer, nameOf } from './customers.mjs';
+import { creditLeft, owedOn, refundsOf } from './money.mjs';
 
 const NEEDS_SHIFT = 'Open a shift first. Money can be taken only while a shift is open.';
 
@@ -65,6 +68,7 @@ const open = ['Reserved', 'InHouse', 'CheckedOut', 'Cancelled', 'NoShow'];
 export async function takePayment(store, input, ctx) {
   const [shift, method, folio] = await Promise.all([openShiftOf(store, ctx), methodOf(store, input.method), loadFolio(store, input.booking)]);
   if (method.Kind === 'FromDeposit') return useDeposit(store, input, ctx);
+  const notes = method.Kind === 'OnCredit' ? await withinLimit(store, input, ctx, folio.booking, positive(input.amount)) : [];
   mustHaveReference(method, input.reference);
   const amount = positive(input.amount);
   const { balance } = owedOn(folio.lines, folio.payments);
@@ -73,10 +77,46 @@ export async function takePayment(store, input, ctx) {
   }
   const change = changeFor(method, amount, input);
   const step = await moneyStep(store, ctx, { shift, folio, method, kind: 'Payment', amount, ...change, ...typed(input) });
-  return done(ctx, step, folio, { change: change.Change ?? 0, balance: stored(balance.sub(amount)) });
+  return done(ctx, step, folio, { change: change.Change ?? 0, balance: stored(balance.sub(amount)) }, notes);
 }
 
-const done = (ctx, step, folio, result) => command(ctx, [step], { id: step.id, payment: step.id, booking: folio.booking.id, amount: step.data.Amount, ...result });
+const done = (ctx, step, folio, result, notes = []) => command(ctx, [step, ...notes], { id: step.id, payment: step.id, booking: folio.booking.id, amount: step.data.Amount, ...result });
+
+/** Above the credit limit someone has to approve. A customer without a limit written down has none. */
+async function withinLimit(store, input, ctx, booking, amount) {
+  const customer = await currentCustomer(store, booking.Customer);
+  const over = overLimit(customer, sumOf(await stayAccounts(store, { customer: customer.id }), 'owed'), amount);
+  if (!over || over.cmp(0) <= 0) return [];
+  const text = `${peso(over)} over the credit limit of ${peso(customer.CreditLimit)}`;
+  return [note(ctx, { action: 'Over the credit limit', ...billOf(booking), detail: text }, await approval(store, input, ctx, `This is ${text}. It`))];
+}
+
+/**
+ * Money received later for stays that were charged to an account: { customer, booking, method, amount, tendered, reference }.
+ * Without a booking the oldest stay is paid first. Each part takes its own place on the booking, so two people cannot collect the same money.
+ */
+export async function collectAccount(store, input, ctx) {
+  const [shift, method, customer] = await Promise.all([openShiftOf(store, ctx), methodOf(store, input.method), currentCustomer(store, input.customer)]);
+  if (['OnCredit', 'FromDeposit'].includes(method.Kind)) fail('Choose how the money is received.', 'method');
+  mustHaveReference(method, input.reference);
+  const owing = (await stayAccounts(store, { customer: customer.id })).filter((row) => row.owed.cmp(0) > 0 && (!input.booking || row.booking.id === input.booking));
+  const owed = sumOf(owing, 'owed');
+  if (owed.isZero()) fail(`${nameOf(customer)} owes nothing on account.`, 'customer');
+  const amount = isBlank(input.amount) ? owed : positive(input.amount);
+  if (amount.cmp(owed) > 0) fail(`Only ${peso(owed)} is owed on account.`, 'amount');
+  const { Change = 0 } = changeFor(method, amount, input);
+  const steps = [];
+  let left = amount;
+  for (const { booking, owed: due } of owing) {
+    if (left.isZero()) break;
+    const part = left.min(due);
+    left = left.sub(part);
+    const change = left.isZero() ? Change : 0;
+    const given = isBlank(input.tendered) || method.Kind !== 'Cash' ? {} : { Tendered: stored(part.add(change)), Change: change };
+    steps.push(await moneyStep(store, ctx, { shift, folio: await loadFolio(store, booking.id), method, kind: 'OnAccount', amount: part, ...given, ...typed(input) }));
+  }
+  return command(ctx, steps, { id: steps[0].id, payments: steps.map((s) => s.id), customer: customer.id, amount: stored(amount), change: Change, left: stored(owed.sub(amount)) });
+}
 
 export async function takeDeposit(store, input, ctx) {
   const [shift, method, folio] = await Promise.all([openShiftOf(store, ctx), methodOf(store, input.method), loadFolio(store, input.booking)]);
@@ -129,8 +169,8 @@ export async function refundPayment(store, input, ctx) {
   if (CANNOT_REFUND[paid.Kind]) fail(CANNOT_REFUND[paid.Kind], 'payment');
   if (paid.state !== 'Posted') fail('This payment was voided, so there is nothing to give back.', 'payment');
   const reason = reasonOf(input, 'the refund');
-  const folio = await loadFolio(store, paid.Booking);
-  const left = leftOf(folio.payments, paid);
+  const [folio, who] = await Promise.all([loadFolio(store, paid.Booking), approval(store, input, ctx, 'A refund')]);
+  const left = paid.MethodKind === 'OnCredit' ? leftOf(folio.payments, paid).min(creditLeft(folio.payments)) : leftOf(folio.payments, paid);
   if (left.cmp(0) <= 0) fail('All of this payment was already given back.', 'amount');
   const amount = isBlank(input.amount) ? left : positive(input.amount);
   if (amount.cmp(left) > 0) fail(`Only ${peso(left)} of this payment can still be given back.`, 'amount');
@@ -138,8 +178,9 @@ export async function refundPayment(store, input, ctx) {
   if (method.Kind === 'FromDeposit') fail('Choose how the money is given back.', 'method');
   // Credit was never money, so it is taken off what the guest owes and nothing leaves the drawer.
   if ((method.Kind === 'OnCredit') !== (paid.MethodKind === 'OnCredit')) fail('A charge on credit is given back on credit, and money is given back as money.', 'method');
-  const step = await moneyStep(store, ctx, { shift, folio, method, kind: 'Refund', amount, RefundOf: paid.id, Reference: input.reference, Note: reason });
-  return done(ctx, step, folio, { balance: stored(owedOn(folio.lines, folio.payments).balance.add(amount)), left: stored(left.sub(amount)) });
+  const step = await moneyStep(store, ctx, { shift, folio, method, kind: 'Refund', amount, RefundOf: paid.id, ApprovedBy: who.approver.id, Reference: input.reference, Note: reason });
+  const kept = note(ctx, { action: 'Refund', ...billOf(folio.booking), detail: `${peso(amount)} by ${method.Name ?? method.Kind}, payment ${paid.Number ?? ''}`.trim(), reason }, who);
+  return done(ctx, step, folio, { balance: stored(owedOn(folio.lines, folio.payments).balance.add(amount)), left: stored(left.sub(amount)) }, [kept]);
 }
 
 export const leftOf = (payments, paid) => (['Payment', 'DepositUse'].includes(paid.Kind) ? amountFrom(paid.Amount).sub(refundsOf(payments, paid.id)) : ZERO);
@@ -151,12 +192,17 @@ export async function voidPayment(store, input, ctx) {
   const reason = reasonOf(input, 'voiding this payment');
   const shift = await getOne(store, 'shift', payment.Shift, 'The shift of this payment was not found.', 'payment');
   if (shift.state !== 'Open') fail('The shift that took this payment is closed. Give the money back with a refund instead.', 'payment');
-  if (payment.Booking) mustStillAddUp(await loadFolio(store, payment.Booking), payment);
-  return command(ctx, [transition(payment.id, 'Void', { VoidReason: reason })], { id: payment.id, payment: payment.id, booking: payment.Booking });
+  if (!store.can('transition', 'payment', 'Void')) fail('Only the owner or a supervisor can void a payment. Ask one of them to sign in.', 'payment');
+  const folio = payment.Booking ? await loadFolio(store, payment.Booking) : null;
+  if (folio) mustStillAddUp(folio, payment);
+  const about = folio ? billOf(folio.booking) : { subject: `Payment ${payment.Number ?? ''}`.trim(), id: payment.id };
+  const kept = note(ctx, { action: 'Payment voided', ...about, detail: `${peso(payment.Amount)}, payment ${payment.Number ?? ''}`.trim(), reason }, await approval(store, input, ctx, 'Voiding a payment'));
+  return command(ctx, [transition(payment.id, 'Void', { VoidReason: reason }), kept], { id: payment.id, payment: payment.id, booking: payment.Booking });
 }
 
 function mustStillAddUp({ payments }, payment) {
   if (refundsOf(payments, payment.id).cmp(0) > 0) fail('Part of this payment was given back. Void that refund first.', 'payment');
+  if (payment.MethodKind === 'OnCredit' && payment.Kind === 'Payment' && creditLeft(payments).cmp(payment.Amount) < 0) fail('Part of this was already paid by the customer. Void that payment first.', 'payment');
   if (payment.Kind !== 'Deposit') return;
   const { depositHeld } = owedOn([], payments);
   if (depositHeld.cmp(payment.Amount) < 0) fail('This deposit was already used or returned. Void that first.', 'payment');

@@ -1,0 +1,4 @@
+settings.txt
+passwords*.txt
+*.sql.gz
+restore/

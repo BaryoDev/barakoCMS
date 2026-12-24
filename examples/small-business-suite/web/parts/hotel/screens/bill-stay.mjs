@@ -1,35 +1,8 @@
-import { html, Dialog, Form, Stack, Facts, DateInput, Select, Choice, Panel, Loading, Notice, useForm, useEffect, useState, addDays, money, sum, showDate } from '../../../shell/kit.mjs';
+import { html, Dialog, Form, Stack, Facts, DateInput, Select, Choice, Loading, Notice, useForm, addDays, showDate } from '../../../shell/kit.mjs';
 import { extendStay, shortenStay, moveRoom } from '../commands.mjs';
-import { ROOM_STATE, nightsText, said, stayText } from './common.mjs';
-import { useRooms } from './room-picker.mjs';
-import { priceOf } from './price.mjs';
-import { Sums } from './sums.mjs';
-
-/** What a change does to the bill, worked out by the command itself without saving. */
-function useChange(store, ctx, command, input, lines) {
-  const [state, setState] = useState(null);
-  const key = input ? JSON.stringify(input) : '';
-  useEffect(() => {
-    if (!key) { setState(null); return undefined; }
-    let on = true;
-    const timer = setTimeout(async () => {
-      let next;
-      try {
-        const made = await priceOf(store, command, input, ctx);
-        const { steps } = await command(store, input, ctx);
-        const gone = new Set(steps.filter((s) => s.op === 'transition').map((s) => s.id));
-        const now = sum(lines.map((l) => l.LineTotal));
-        next = { now, next: sum(lines.filter((l) => !gone.has(l.id)).map((l) => l.LineTotal)).add(sum(made.map((l) => l.LineTotal))) };
-      } catch (error) { next = { error: error.message }; }
-      if (on) setState(next);
-    }, 200);
-    return () => { on = false; clearTimeout(timer); };
-  }, [key]);
-  return state;
-}
-
-const Change = ({ change }) => (!change ? null : change.error ? html`<${Notice} tone="wait" title="This cannot be done yet">${change.error}<//>`
-  : html`<${Panel} title="The bill"><${Sums} rows=${[['Charges now', change.now], ['Difference', change.next.sub(change.now), 'note'], ['Charges after', change.next, 'total']]} /><//>`);
+import { nightsText, said, stayText } from './common.mjs';
+import { roomLabel, useRooms } from './room-picker.mjs';
+import { Change, useChange } from './bill-change.mjs';
 
 export function DatesDialog({ store, ctx, run, data, subject, onClose }) {
   const { booking } = data;
@@ -85,7 +58,7 @@ export function MoveDialog({ store, ctx, run, data, lists, onClose }) {
         const free = (rooms.value ?? []).filter((r) => r.free);
         return free.length === 0 ? html`<${Notice} tone="wait" title="No other room is free for the rest of the stay">Shorten the stay or choose a later first night.<//>`
           : html`<${Select} label="Move into room" required placeholder="Choose a free room" ...${form.field('toRoom')}
-            options=${free.map((r) => ({ value: r.id, label: [r.Code, r.type?.Name, r.rates[0] && money(r.rates[0].RoomOnly), ROOM_STATE[r.condition]?.tone !== 'good' && ROOM_STATE[r.condition]?.label].filter(Boolean).join(', ') }))} />`;
+            options=${free.map((r) => ({ value: r.id, label: roomLabel(r) }))} />`;
       }}<//>
       <${DateInput} label="First night in the new room" required min=${first} max=${addDays(booking.Departure, -1)} ...${form.field('from')} />
       <${Choice} label="Price of the new room" value=${v.keepPrice} onValue=${(keepPrice) => form.set({ keepPrice })} options=${[{ value: 'yes', label: 'Keep the same price' }, { value: 'no', label: 'Use its own price' }]} />

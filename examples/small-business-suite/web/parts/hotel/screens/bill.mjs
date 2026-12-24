@@ -1,6 +1,6 @@
 import { html, Screen, Panel, Row, Stack, Button, Notice, Loading, KeyFigures, KeyFigure, Facts, DataTable, StatusTag, useLoad, useState, money, sum, showDate, showTime, dec } from '../../../shell/kit.mjs';
 import { bill } from '../reports.mjs';
-import { BookingTag, GIVEN_BACK, NoShift, PAYMENT_KINDS, SOURCES, above, below, guestName, isManager, paidBy, plural, stayText, useLists, useShift } from './common.mjs';
+import { BookingTag, GIVEN_BACK, NoShift, PAYMENT_KINDS, SOURCES, above, below, guestName, paidBy, plural, stayText, useLists, useShift } from './common.mjs';
 import { Sums } from './sums.mjs';
 import { ChargeDialog } from './bill-charge.mjs';
 import { LineDialog } from './bill-line.mjs';
@@ -8,23 +8,36 @@ import { DiscountDialog } from './bill-discount.mjs';
 import { PayDialog } from './bill-pay.mjs';
 import { PaymentDialog } from './bill-payment.mjs';
 import { CheckInDialog, CheckOutDialog, EndDialog, ReopenDialog } from './bill-status.mjs';
+import { AddRoomDialog, RemoveRoomDialog, RoomsMenu } from './bill-rooms.mjs';
+import { BreakfastDialog, NightPriceDialog } from './bill-nights.mjs';
 import { DatesDialog, MoveDialog } from './bill-stay.mjs';
 import { PrintDialog } from './bill-print.mjs';
 
 const DIALOGS = {
   charge: ChargeDialog, line: LineDialog, discount: DiscountDialog, pay: PayDialog, deposit: PayDialog, payment: PaymentDialog, giveBack: PaymentDialog, checkIn: CheckInDialog,
-  checkOut: CheckOutDialog, cancel: EndDialog, noShow: EndDialog, reopen: ReopenDialog, dates: DatesDialog, move: MoveDialog, print: PrintDialog,
+  checkOut: CheckOutDialog, cancel: EndDialog, noShow: EndDialog, reopen: ReopenDialog, dates: DatesDialog, move: MoveDialog, rooms: RoomsMenu, addRoom: AddRoomDialog, removeRoom: RemoveRoomDialog, nightPrice: NightPriceDialog, nightBreakfast: BreakfastDialog, print: PrintDialog,
 };
+
+const FIRST = ['Room', 'Function', 'ExtraBed', 'ExtraBreakfast'];
+const place = (l) => [l.Night ?? l.BusinessDate, l.RoomNight ? 0 : 1, String(FIRST.indexOf(l.Kind) + 1 || 9), l.Room ?? '', l.Description].join(' ');
+const inOrder = (a, b) => place(a).localeCompare(place(b));
+
+async function readBill(store, id, ctx) {
+  const data = await bill(store, { booking: id }, ctx);
+  const rooms = [...(data.booking.rooms ?? [])].sort((a, b) => String(a).localeCompare(String(b), 'en', { numeric: true }));
+  return { ...data, lines: [...data.lines].sort(inOrder), booking: { ...data.booking, rooms } };
+}
 
 export function Bill({ store, ctx, run, navigate, params }) {
   const lists = useLists(store, ['payMethod', 'item', 'hotelPackage', 'staff', 'room', 'roomType', 'roomRate', 'business']);
-  const read = useLoad(async () => (params.id ? bill(store, { booking: params.id }, ctx) : null), [store, params.id]);
+  const read = useLoad(() => (params.id ? readBill(store, params.id, ctx) : null), [store, params.id]);
   const { shift } = useShift(store, ctx);
-  const [dialog, setDialog] = useState(null);
+  const [dialog, setDialog] = useState(params.add ? { name: 'addRoom', subject: { room: params.add, from: params.from, to: params.to } } : null);
+  const close = () => { setDialog(null); if (params.add) navigate('hotel-bill', { id: params.id }); };
   if (!params.id) return html`<${Screen} title="Bill"><${Notice} tone="info" title="No bill chosen" action=${html`<${Button} onClick=${() => navigate('hotel-desk')}>Go to the front desk<//>`}>Open a guest from the front desk or the room calendar.<//><//>`;
   if (!read.value || !lists.value) return html`<${Screen} title="Bill"><${Loading} of=${read.error ? read : lists.error ? lists : { loading: true, value: null }}>${() => null}<//><//>`;
 
-  const shared = { store, ctx, run, navigate, data: read.value, lists: lists.value, shift, open: (name, extra) => setDialog({ name, ...extra }), onClose: () => setDialog(null) };
+  const shared = { store, ctx, run, navigate, data: read.value, lists: lists.value, shift, open: (name, extra) => setDialog({ name, ...extra }), onClose: close };
   const Open = dialog && DIALOGS[dialog.name];
   return html`<${Opened} ...${shared} />${Open && html`<${Open} key=${dialog.name} ...${shared} mode=${dialog.name} subject=${dialog.subject} />`}`;
 }
@@ -40,7 +53,7 @@ function nextStep({ booking, totals, payments }, open, shift) {
   return null;
 }
 
-function Opened({ ctx, navigate, data, lists, shift, open }) {
+function Opened({ store, ctx, navigate, data, lists, shift, open }) {
   const { booking, customer, lines, payments, totals, voided } = data;
   const day = ctx.businessDate;
   const live = ['Reserved', 'InHouse'].includes(booking.state);
@@ -61,7 +74,7 @@ function Opened({ ctx, navigate, data, lists, shift, open }) {
       ${!dec(totals.depositHeld).isZero() && html`<${KeyFigure} label="Deposit held" value=${totals.depositHeld} type="money" />`}
       <${KeyFigure} label=${over ? 'To give back' : 'Left to pay'} value=${over ? dec(totals.balance).neg() : totals.balance} type="money" tone=${dec(totals.balance).isZero() ? 'good' : 'wait'} />
     <//>
-    <${Actions} next=${next} data=${data} open=${open} live=${live} shift=${shift} manager=${isManager(ctx)} />
+    <${Actions} next=${next} data=${data} open=${open} live=${live} shift=${shift} mayReopen=${store.can('transition', 'booking', 'Reopen')} />
     <${Charges} lines=${lines} voided=${voided.lines} rooms=${lists.room} open=${open} live=${live} />
     <${Payments} payments=${payments} voided=${voided.payments} open=${open} />
     <${Panel} title="How the total is made up"><${Totals} totals=${totals} /><//>
@@ -74,17 +87,17 @@ function Opened({ ctx, navigate, data, lists, shift, open }) {
   <//>`;
 }
 
-function Actions({ next, data, open, live, shift, manager }) {
+function Actions({ next, data, open, live, shift, mayReopen }) {
   const { booking, totals } = data;
   const inHouse = booking.state === 'InHouse';
-  if (!live) return next || (booking.state === 'CheckedOut' && manager) ? html`<${Row}>${next}${booking.state === 'CheckedOut' && manager && html`<${Button} icon="undo" onClick=${() => open('reopen')}>Reopen this bill<//>`}<//>` : null;
+  if (!live) return next || (booking.state === 'CheckedOut' && mayReopen) ? html`<${Row}>${next}${booking.state === 'CheckedOut' && mayReopen && html`<${Button} icon="undo" onClick=${() => open('reopen')}>Reopen this bill<//>`}<//>` : null;
   return html`<${Stack}>${next && html`<${Row}>${next}<//>`}<${Row}>
     <${Button} icon="plus" hotkey="F4" onClick=${() => open('charge')}>Add charge<//>
     <${Button} onClick=${() => open('discount')}>Give discount<//>
     ${shift && booking.state === 'Reserved' && above(totals.balance) && html`<${Button} onClick=${() => open('pay')}>Take payment<//>`}
     ${shift && html`<${Button} onClick=${() => open('deposit')}>Take deposit<//>`}
     <${Button} icon="calendar" onClick=${() => open('dates')}>Change dates<//>
-    <${Button} onClick=${() => open('move')}>Move room<//>
+    <${Button} onClick=${() => open('rooms')}>Rooms and nights<//>
     ${inHouse && above(totals.balance) && html`<${Button} onClick=${() => open('checkOut')}>Check out<//>`}
     ${!inHouse && html`<${Button} quiet onClick=${() => open('noShow')}>No show<//><${Button} quiet onClick=${() => open('cancel')}>Cancel booking<//>`}
   <//><//>`;

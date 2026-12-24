@@ -26,4 +26,10 @@ export function moneyBy(payments, wanted = () => true) {
   return { received, paidOut, net: received.sub(paidOut), count: rows.length };
 }
 
+/** What a customer still owes on account for one booking: charged, less taken off again, less paid later. */
+export function creditLeft(payments) {
+  const onCredit = payments.filter((p) => p.MethodKind === 'OnCredit');
+  return ofKind(onCredit, 'Payment').sub(ofKind(onCredit, 'Refund')).sub(ofKind(payments, 'OnAccount'));
+}
+
 export const refundsOf = (payments, id) => payments.reduce((total, p) => (p.Kind === 'Refund' && p.RefundOf === id ? total.add(p.Amount) : total), ZERO);

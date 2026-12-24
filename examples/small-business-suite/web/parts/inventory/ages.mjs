@@ -1,7 +1,7 @@
 // How long an amount has been due. Receivables and payables are aged the same way.
 import { ZERO, daysBetween, stored } from './commands/common.mjs';
 
-export const AGES = ['notDue', 'days30', 'days60', 'days90', 'over90'];
+const AGES = ['notDue', 'days30', 'days60', 'days90', 'over90'];
 export const ageOf = (dueDate, date) => {
   const late = dueDate ? daysBetween(dueDate, date) : 0;
   if (late <= 0) return 'notDue';

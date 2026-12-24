@@ -71,7 +71,7 @@ export async function closeOrder(store, input, ctx) {
 }
 
 /** The lines of an order with what was received and what is still to come. */
-export async function orderLines(store, orderId) {
+async function orderLines(store, orderId) {
   const lines = await listAll(store, 'purchaseLine', { where: { Order: orderId } });
   return Promise.all(lines.reverse().map(async (line) => {
     const received = sumOf(await listAll(store, 'receiptLine', { where: { OrderLine: line.id } }), 'Qty');
@@ -171,7 +171,10 @@ export async function returnToSupplier(store, input, ctx) {
   return command(ctx, [head, ...steps], { id: head.id, total: stored(sumOf(billed, 'LineTotal').neg()), warnings: levels.warnings }, TOO_MANY);
 }
 
-/** { supplier, method, amount, reference, bank, chequeNumber, receipt, fromDrawer, note }. More than what is owed needs `advance: true`. */
+/**
+ * { supplier, method, amount, reference, bank, chequeNumber, receipt, fromDrawer, note }. More than what is owed needs `advance: true`. Two people
+ * cannot pay one bill at the same moment: both payments would take the same place in the account, and the server gives a place only once.
+ */
 export async function paySupplier(store, input, ctx) {
   const supplier = await supplierOf(store, input.supplier);
   const methods = await listAll(store, 'payMethod');
@@ -185,8 +188,9 @@ export async function paySupplier(store, input, ctx) {
   const bills = await supplierBills(store, { supplier: supplier.id });
   const owed = input.receipt ? bills.rows.find((row) => row.id === input.receipt)?.balance ?? ZERO : balanceDue(bills);
   if (amount.cmp(owed) > 0 && !input.advance) fail(`Only ${peso(owed)} is owed. Tick "advance" to pay ahead.`, 'amount');
+  const seq = (await listAll(store, 'supplierPayment', { where: { Supplier: supplier.id } })).reduce((top, row) => Math.max(top, row.Seq ?? 0), 0) + 1;
   const step = create('supplierPayment', ctx.id(), {
-    Supplier: supplier.id, Method: method.id, MethodKind: method.Kind, Amount: stored(amount), BusinessDate: today(ctx), PaidAt: nowText(ctx), Shift: input.fromDrawer ? ctx.shift : undefined,
+    Supplier: supplier.id, Method: method.id, MethodKind: method.Kind, Amount: stored(amount), Seq: seq, BusinessDate: today(ctx), PaidAt: nowText(ctx), Shift: input.fromDrawer ? ctx.shift : undefined,
     Receipt: input.receipt, Reference: input.reference, Bank: input.bank, ChequeNumber: input.chequeNumber, Note: input.note,
   });
   return command(ctx, [step], { id: step.id, balance: stored(owed.sub(amount)) });

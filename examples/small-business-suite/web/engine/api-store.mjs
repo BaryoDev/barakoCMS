@@ -9,6 +9,7 @@
 // An entry's createdBy is known only while nobody has changed the entry: the API answers with who changed it last.
 
 import { asJson, NO_REASON, PackageView, plain, lower, same, StoreError } from './package.mjs';
+import { conditionsOf, meets } from './filters.mjs';
 import { refuseAppendOnly, withTotals } from './local-store.mjs';
 
 export { StoreError } from './package.mjs';
@@ -16,6 +17,7 @@ export { StoreError } from './package.mjs';
 const PAGE = 100;
 const LIST_CAP = 10_000;
 const MAX_FILTERS = 5;
+const PAGES_AT_ONCE = 6;
 const FORBIDDEN = 'Forbidden.';
 
 export class ApiStore {
@@ -121,20 +123,29 @@ export class ApiStore {
 
   async list(typeName, { where = {}, state, limit = LIST_CAP } = {}) {
     const type = this.#knownType(typeName);
-    const wanted = Object.entries(where).map(([name, value]) => [declared(type, name), value]);
-    const query = wanted.slice(0, MAX_FILTERS).map(([name, value]) => [`filter[${name}][eq]`, String(value)]);
-    const local = wanted.slice(MAX_FILTERS);
-    const matches = (entry) => (state === undefined || same(entry.state, state)) && local.every(([name, value]) => entry.data[name] === value);
+    const wanted = conditionsOf(type, where);
+    const sent = wanted.filter(({ value }) => value !== null).slice(0, MAX_FILTERS);
+    // An equal value is the server's to decide. The others are looked at again, because the server also finds entries that hold an explicit null.
+    const here = wanted.filter((condition) => !sent.includes(condition) || condition.op !== 'is');
+    const matches = (entry) => (state === undefined || same(entry.state, state)) && meets(entry.data, here);
+    const size = state === undefined && here.length === 0 ? Math.min(PAGE, limit) : PAGE;
+    const query = [['contentType', type.name], ['pageSize', size], ...sent.map(({ name, op, value }) => [`filter[${name}][${op === 'is' ? 'eq' : op}]`, String(value)])];
+    const pageOf = (page) => this.#call('GET', `/api/contents?${new URLSearchParams([...query, ['page', page]])}`);
 
     const found = new Map();
     let total = Infinity;
     let read = 0;
-    for (let page = 1; read < total && read < Math.max(limit, LIST_CAP) && found.size < limit; page++) {
-      const answer = await this.#call('GET', `/api/contents?${new URLSearchParams([['contentType', type.name], ['page', page], ['pageSize', PAGE], ...query])}`);
-      total = answer.totalItems;
-      read += answer.items.length;
-      if (answer.items.length === 0) break;
-      for (const item of answer.items) if (matches({ state: item.lifecycleState, data: item.data })) found.set(item.id, this.#entry(item));
+    const most = Math.max(limit, LIST_CAP);
+    for (let next = 1; read < total && read < most && found.size < limit;) {
+      // The first page says how many there are, and the rest is asked for side by side.
+      const left = next === 1 ? 1 : Math.min(PAGES_AT_ONCE, Math.ceil((Math.min(total, most) - read) / size));
+      const answers = await Promise.all(Array.from({ length: left }, (_, i) => pageOf(next + i)));
+      next += left;
+      const items = answers.flatMap((answer) => answer.items);
+      total = answers.at(-1).totalItems;
+      read += items.length;
+      if (items.length === 0) break;
+      for (const item of items) if (matches({ state: item.lifecycleState, data: item.data })) found.set(item.id, this.#entry(item));
     }
     const entries = [...found.values()].slice(0, limit);
     const complete = read >= total && found.size <= limit;
@@ -236,12 +247,6 @@ const sessionOf = ({ token, refreshToken = null, expiry = null }) => ({ token, r
 
 const STATUS_NAMES = ['Draft', 'Published', 'Archived'];
 const statusName = (status) => (typeof status === 'number' ? STATUS_NAMES[status] : status);
-
-function declared(type, name) {
-  const field = type.byName.get(lower(name));
-  if (!field) throw new StoreError(400, `'${type.name}' does not declare '${name}'.`);
-  return field.name;
-}
 
 function parsed(text) {
   if (text === '') return null;

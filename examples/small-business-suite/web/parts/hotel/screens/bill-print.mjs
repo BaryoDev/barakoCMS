@@ -1,5 +1,9 @@
-import { html, Dialog, Button, Stack, PrintSheet, SheetRows, SheetTable, dec, money, showDate, showTime, sum, useState } from '../../../shell/kit.mjs';
+import { html, Dialog, Button, Stack, Loading, PrintSheet, SheetRows, SheetTable, dec, money, showDate, showTime, sum, useLoad, useState } from '../../../shell/kit.mjs';
 import { PAYMENT_KINDS, GIVEN_BACK, below, guestName, paidBy, stayText } from './common.mjs';
+import { eventContract, registrationCard } from '../reports.mjs';
+import { EventPaper } from './paper-event.mjs';
+import { RegistrationPaper } from './paper-registration.mjs';
+import { Signatures } from './signatures.mjs';
 import { groupLines } from './price.mjs';
 
 const some = (x) => !dec(x || 0).isZero();
@@ -41,33 +45,30 @@ function Wide({ data }) {
   <//>`;
 }
 
-export const Signatures = ({ names }) => html`<div style=${{ display: 'flex', gap: '48px', marginTop: '48px' }}>${names.map((name) => html`<div style=${{ flex: 1, borderTop: '1px solid #000', textAlign: 'center' }}>${name}</div>`)}</div>`;
+const PAPERS = [{ value: 'A4', label: 'Bill, full page' }, { value: '80mm', label: 'Bill, small roll' }, { value: 'card', label: 'Registration card' }, { value: 'event', label: 'Event contract' }];
 
-function RegistrationCard({ data, business }) {
-  const { booking, customer } = data;
-  return html`<${Stack}>
-    <${SheetRows} rows=${[
-      ['Guest', guestName(customer)], ['Address', customer?.Address || ' '], ['Phone', customer?.Phone || ' '], ['Nationality', customer?.Nationality || ' '],
-      ['ID shown', booking.IdShown || ' '], ['Room', booking.rooms.join(', ')], ['Arrives', showDate(booking.Arrival)], ['Leaves', showDate(booking.Departure)],
-      ['Adults and children', `${booking.Adults} and ${booking.Children || 0}`], business?.CheckOutTime && ['Check-out time', business.CheckOutTime]]} />
-    ${business?.HouseRules && html`<div><strong>House rules</strong><p style=${{ whiteSpace: 'pre-line' }}>${business.HouseRules}</p></div>`}
-    <${Signatures} names=${['Guest', 'Front desk']} />
-  <//>`;
-}
-
-const PAPERS = [{ value: 'A4', label: 'Bill, full page' }, { value: '80mm', label: 'Bill, small roll' }, { value: 'card', label: 'Registration card' }];
-
-export function PrintDialog({ ctx, data, lists, onClose }) {
+export function PrintDialog({ store, ctx, data, lists, onClose }) {
   const [paper, setPaper] = useState('');
   const business = lists.business[0];
   const head = { name: business?.Name ?? ctx.tenant.name, address: business?.Address ?? ctx.tenant.address };
   if (!paper) {
     return html`<${Dialog} open title="What do you want to print?" size="small" onClose=${onClose}><${Stack} tight>
-      ${PAPERS.map((p) => html`<${Button} key=${p.value} big icon="print" onClick=${() => setPaper(p.value)}>${p.label}<//>`)}
+      ${PAPERS.filter((p) => p.value !== 'event' || isEvent(data)).map((p) => html`<${Button} key=${p.value} big icon="print" onClick=${() => setPaper(p.value)}>${p.label}<//>`)}
     <//><//>`;
   }
-  return html`<${PrintSheet} name=${paper === 'card' ? 'registration-card' : 'guest-bill'} open onClose=${onClose} size=${paper === '80mm' ? '80mm' : 'A4'} title=${paper === 'card' ? 'Guest registration card' : 'Guest bill'} number=${data.booking.Number} business=${head}>
-    ${paper === 'card' ? html`<${RegistrationCard} data=${data} business=${business} />` : paper === 'A4' ? html`<${Wide} data=${data} />` : html`<${Narrow} data=${data} />`}
-    ${paper !== 'card' && business?.PrintFooter && html`<p style=${{ textAlign: 'center', marginTop: '10px' }}>${business.PrintFooter}</p>`}
+  if (paper === 'card' || paper === 'event') return html`<${Agreement} key=${paper} ...${{ store, ctx, data, head, paper, onClose }} />`;
+  return html`<${PrintSheet} name="guest-bill" open onClose=${onClose} size=${paper} title="Guest bill" number=${data.booking.Number} business=${head}>
+    ${paper === 'A4' ? html`<${Wide} data=${data} />` : html`<${Narrow} data=${data} />`}
+    ${business?.PrintFooter && html`<p style=${{ textAlign: 'center', marginTop: '10px' }}>${business.PrintFooter}</p>`}
+  <//>`;
+}
+
+const isEvent = ({ booking, lines }) => Boolean(booking.EventName) || lines.some((l) => ['Function', 'Package'].includes(l.Kind));
+
+function Agreement({ store, ctx, data, head, paper, onClose }) {
+  const read = useLoad(() => (paper === 'card' ? registrationCard : eventContract)(store, { booking: data.booking.id }, ctx), [store, data.booking.id]);
+  if (!read.value) return html`<${Dialog} open title="Getting it ready" size="small" onClose=${onClose}><${Loading} of=${read}>${() => null}<//><//>`;
+  return html`<${PrintSheet} name=${paper === 'card' ? 'registration-card' : 'event-contract'} open onClose=${onClose} size="A4" title=${paper === 'card' ? 'Guest registration card' : 'Event contract'} number=${data.booking.Number} business=${head}>
+    ${paper === 'card' ? html`<${RegistrationPaper} card=${read.value} />` : html`<${EventPaper} paper=${read.value} />`}
   <//>`;
 }

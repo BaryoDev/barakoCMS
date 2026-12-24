@@ -1,0 +1,58 @@
+{
+	default_sni {$SITE_ADDRESS}
+	skip_install_trust
+	servers {
+		protocols h1 h2
+	}
+}
+
+(security) {
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+	}
+}
+
+http://{$SITE_ADDRESS} {
+	# A device has to fetch the certificate before it can trust HTTPS here, so this one file is on plain HTTP.
+	handle /suite-certificate.crt {
+		root * /data/caddy/pki/authorities/local
+		rewrite * /root.crt
+		header Content-Type application/x-x509-ca-cert
+		header Content-Disposition "attachment; filename=suite-certificate.crt"
+		file_server
+	}
+	handle {
+		redir https://{host}{uri}
+	}
+}
+
+https://{$SITE_ADDRESS} {
+	tls {$TLS_WITH}
+	encode zstd gzip
+
+	# Accounts are made in tools/setup-business.mjs. Nobody on the shop network signs up by themselves.
+	handle /api/auth/register {
+		respond 404
+	}
+
+	@server path /api/* /health
+	handle @server {
+		reverse_proxy app:8080
+	}
+
+	handle /config.json {
+		header Content-Type application/json
+		header Cache-Control no-cache
+		respond `{"baseUrl":"/","offline":true,"staffDomain":"staff.invalid"}`
+	}
+
+	handle {
+		import security
+		header Cache-Control no-cache
+		root * /srv/web
+		file_server
+	}
+}

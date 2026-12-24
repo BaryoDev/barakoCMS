@@ -94,6 +94,17 @@ test('Payments are taken off the oldest bill, payables are aged, and the stateme
   assert.equal((await payables(shop.store, { date: DAY })).totals.total, 300);
 });
 
+test('A bill paid from two desks at the same moment is paid once', async () => {
+  const shop = await withSupplier({});
+  await shop.run(stock.receiveDelivery, { supplier: shop.supplier, lines: [shop.line('oil', 5, { unitCost: 100 })] });
+  const pay = () => stock.paySupplier(shop.store, { supplier: shop.supplier, ...shop.pay('Cash', 500) }, shop.ctx());
+  const both = await Promise.all([pay(), pay()]);
+  const answers = await Promise.allSettled(both.map(({ steps, key }) => shop.store.batch(steps, { key })));
+  assert.deepEqual(answers.map((answer) => answer.reason?.status), [undefined, 409]);
+  assert.equal((await payables(shop.store, { date: DAY })).totals.total, 0);
+  await refuses(pay(), /Only PHP 0\.00 is owed/);
+});
+
 test('The purchase day is posted balanced, and posting it again adds nothing', async () => {
   const shop = await withSupplier({ chargesVat: true });
   await shop.run(stock.receiveDelivery, { supplier: shop.supplier, lines: [shop.line('oil', 10, { unitCost: 112 })] });

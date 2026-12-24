@@ -15,7 +15,8 @@
 import { Dec, dec } from './decimal.mjs';
 import { evaluateRules, UnsupportedRule, wallClock } from './rules.mjs';
 import { asJson, keyOf, lower, NO_REASON, PackageView, plain, same, StoreError, valueOf } from './package.mjs';
-import { deepEqual, validateEntry } from './validate.mjs';
+import { validateEntry } from './validate.mjs';
+import { conditionsOf, meets } from './filters.mjs';
 import { MemoryPersistence } from './persistence.mjs';
 
 export { StoreError } from './package.mjs';
@@ -81,12 +82,12 @@ export class LocalStore {
   async list(typeName, { where = {}, state, limit = Infinity } = {}) {
     await this.#ready();
     const type = this.#knownType(typeName);
-    const wanted = Object.entries(where).map(([name, value]) => [declaredName(type, name), value]);
+    const wanted = conditionsOf(type, where);
     const found = [];
     let total = 0;
     for (const entry of this.#state.newestFirst(type.name)) {
       if (state !== undefined && !same(entry.state, state)) continue;
-      if (!wanted.every(([name, value]) => deepEqual(entry.data[name] ?? null, value))) continue;
+      if (!meets(entry.data, wanted)) continue;
       if (!this.#view.allows(this.user, 'read', type.name, { entry })) continue;
       total++;
       if (found.length < limit) found.push(publicEntry(entry));
@@ -216,12 +217,6 @@ export class LocalStore {
     if (!type) throw new StoreError(400, `'${name}' is not a content type of this package.`);
     return type;
   }
-}
-
-function declaredName(type, name) {
-  const field = type.byName.get(lower(name));
-  if (!field) throw new StoreError(400, `'${type.name}' does not declare '${name}'.`);
-  return field.name;
 }
 
 /** The list says how many entries matched, and whether it holds fewer than that. */

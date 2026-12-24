@@ -427,12 +427,13 @@ test('A long list is read page by page, and one that is cut short says so', asyn
   assert.equal(some.total, 270);
 });
 
-test('A command runs as one batch under its key, and one with nothing to save is refused', async () => {
+test('A command runs as one batch under its key, and one with nothing new to keep says so and sends nothing', async () => {
   const { server, store } = await start();
   const ctx = { id };
   const open = async (_, input) => ({ steps: [make('shift', id(), { Drawer: input.drawer, OpeningCash: 0 })], key: 'open-1', result: { drawer: input.drawer } });
   const done = await run(store, open, { drawer: 'Front' }, ctx);
   assert.deepEqual([done.key, done.result, done.queued, done.steps.length], ['open-1', { drawer: 'Front' }, false, 1]);
   assert.equal(server.bodies.at(-1)[0], 'open-1');
-  await assert.rejects(run(store, async () => ({ steps: [] }), {}, ctx), refusedWith(400, /nothing to save/));
+  assert.equal((await run(store, async () => ({ steps: [], result: 'posted' }), {}, ctx)).nothing, true);
+  await assert.rejects(run(store, async () => ({}), {}, ctx), refusedWith(400, /nothing to save/));
 });

@@ -7,6 +7,13 @@ import { Bill } from './screens/bill.mjs';
 import { Housekeeping } from './screens/housekeeping.mjs';
 import { Shift } from './screens/shift.mjs';
 import { DayReport } from './screens/day.mjs';
+import { AgentReport, RoomRevenue, SourceReport } from './screens/report-rooms.mjs';
+import { DiscountReport, KindReport, VoidReport } from './screens/report-sales.mjs';
+import { BookingSales, Bookings } from './screens/report-bookings.mjs';
+import { Activity } from './screens/report-activity.mjs';
+import { ShiftList } from './screens/report-shifts.mjs';
+import { GuestLedger, GuestLists } from './screens/report-guests.mjs';
+import { Customers } from './screens/customers.mjs';
 import { SetupRooms } from './screens/setup-rooms.mjs';
 import { SetupAgents, SetupPackages, SetupRates } from './screens/setup-prices.mjs';
 import { SetupBusiness, SetupPayMethods, SetupStaff, SetupTax } from './screens/setup-shared.mjs';
@@ -18,6 +25,7 @@ registerPart({
     { id: 'desk', title: 'Front desk', roles: DESK, component: Desk, order: 10 },
     { id: 'calendar', title: 'Room calendar', roles: DESK, component: Calendar, order: 20 },
     { id: 'new', title: 'New booking', roles: DESK, component: BookingForm, order: 30 },
+    { id: 'bookings', title: 'All bookings', roles: [...DESK, 'Bookkeeper'], component: Bookings, order: 35 },
     { id: 'housekeeping', title: 'Housekeeping', roles: EVERYONE, component: Housekeeping, order: 40 },
     { id: 'shift', title: 'Shift', roles: [...DESK, 'Bookkeeper'], component: Shift, order: 50 },
     { id: 'bill', title: 'Bill', roles: [...DESK, 'Bookkeeper'], component: Bill, order: 90, hidden: true },
@@ -25,24 +33,37 @@ registerPart({
 });
 
 registerPart({
-  id: 'reports',
+  id: 'reports', for: 'hotel',
   screens: [
     { id: 'hotel-day', title: 'Hotel day', roles: [...REPORT_READERS, 'Front desk'], component: DayReport, order: 10 },
+    { id: 'guests', title: 'Guests of the day', roles: [...REPORT_READERS, 'Front desk'], component: GuestLists, order: 12 },
+    { id: 'shifts', title: 'Shifts', roles: REPORT_READERS, component: ShiftList, order: 13 },
+    { id: 'room-revenue', title: 'Room revenue', roles: REPORT_READERS, component: RoomRevenue, order: 14 },
+    { id: 'sales-kind', title: 'Sales by kind', roles: REPORT_READERS, component: KindReport, order: 16 },
+    { id: 'booking-sales', title: 'Sales by booking', roles: REPORT_READERS, component: BookingSales, order: 18 },
+    { id: 'guest-ledger', title: 'Guest ledger', roles: REPORT_READERS, component: GuestLedger, order: 20 },
+    { id: 'discounts', title: 'Discount register', roles: REPORT_READERS, component: DiscountReport, order: 22 },
+    { id: 'voids', title: 'Voids', roles: REPORT_READERS, component: VoidReport, order: 24 },
+    { id: 'agents', title: 'Agent commission', roles: REPORT_READERS, component: AgentReport, order: 26 },
+    { id: 'sources', title: 'Where bookings come from', roles: REPORT_READERS, component: SourceReport, order: 28 },
+    { id: 'activity', title: 'Activity', roles: ['Supervisor'], component: Activity, order: 30 },
   ],
 });
 
 const setUp = (id, title, component, order, roles = ['Supervisor']) => ({ id, title, component, order, roles });
+const onlyHotel = (...screen) => ({ ...setUp(...screen), for: 'hotel' });
 
 registerPart({
   id: 'setup',
   screens: [
+    setUp('customers', 'Customers', Customers, 5, ['Front desk', 'Cashier', 'Supervisor', 'Bookkeeper']),
     setUp('business', 'Business', SetupBusiness, 10, ['Owner']),
     setUp('tax', 'Tax and discounts', SetupTax, 12, ['Supervisor', 'Bookkeeper']),
     setUp('staff', 'Staff', SetupStaff, 14),
-    setUp('rooms', 'Rooms', SetupRooms, 20),
-    setUp('rates', 'Room prices', SetupRates, 22),
-    setUp('packages', 'Packages', SetupPackages, 24),
-    setUp('agents', 'Agents', SetupAgents, 26),
+    onlyHotel('rooms', 'Rooms', SetupRooms, 20),
+    onlyHotel('rates', 'Room prices', SetupRates, 22),
+    onlyHotel('packages', 'Packages', SetupPackages, 24),
+    onlyHotel('agents', 'Agents', SetupAgents, 26),
     setUp('items', 'Items', SetupItems, 30),
     setUp('pay-methods', 'Ways to pay', SetupPayMethods, 40),
   ],
