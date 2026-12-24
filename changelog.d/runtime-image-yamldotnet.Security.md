@@ -1,0 +1,1 @@
+- **The runtime image and YamlDotNet are past two known advisories.** The .NET runtime base image moves to a rebuild of the same tag with the fixed glibc (CVE-2026-136270), in both Dockerfiles and the service template, and YamlDotNet moves to 18.1.2 (CVE-2026-142212).
