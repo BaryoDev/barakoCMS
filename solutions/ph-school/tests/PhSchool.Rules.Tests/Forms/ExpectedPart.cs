@@ -5,14 +5,15 @@ namespace PhSchool.Rules.Tests.Forms;
 /// <summary>What may differ in the parts of a filled copy that are not sheets, worked out without the code under test.</summary>
 internal static class ExpectedPart
 {
-    private static readonly string[] Personal = ["creator", "lastModifiedBy", "Company", "Manager", "HyperlinkBase"];
+    private static readonly string[] Personal = ["creator", "lastModifiedBy", "Company", "Manager", "HyperlinkBase", "lpwstr"];
 
     public static bool IsAsExpected(string part, byte[] before, byte[] after, bool clears) => part switch
     {
-        "docProps/core.xml" or "docProps/app.xml" => Same(before, after, EmptyPersonal) && !Any(after, element => Personal.Contains(element.Name.LocalName) && element.Value.Length > 0),
+        "docProps/core.xml" or "docProps/app.xml" or "docProps/custom.xml" => Same(before, after, EmptyPersonal) && !Any(after, element => Personal.Contains(element.Name.LocalName) && element.Value.Length > 0),
         "xl/workbook.xml" => Same(before, after, DropPathAndRecalculation) && !Any(after, element => element.Name.LocalName == "absPath"),
         "xl/sharedStrings.xml" => clears && OnlyEmptiesTexts(before, after),
         _ when part.StartsWith("xl/comments", StringComparison.Ordinal) => Same(before, after, DropAuthors),
+        _ when part.StartsWith("xl/worksheets/_rels/", StringComparison.Ordinal) => clears && Same(before, after, DropLinksOut),
         _ when part.StartsWith("xl/externalLinks/_rels/", StringComparison.Ordinal) => Same(before, after, DropTargets),
         _ => false,
     };
@@ -48,6 +49,9 @@ internal static class ExpectedPart
     }
 
     private static void DropTargets(XDocument document) => document.Descendants().Attributes("Target").Remove();
+
+    private static void DropLinksOut(XDocument document) =>
+        document.Root!.Elements().Where(link => ((string?)link.Attribute("Type"))?.EndsWith("/hyperlink", StringComparison.Ordinal) == true).Remove();
 
     private static bool OnlyEmptiesTexts(byte[] before, byte[] after)
     {

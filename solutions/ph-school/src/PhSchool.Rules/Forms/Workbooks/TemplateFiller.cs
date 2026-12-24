@@ -45,6 +45,8 @@ public enum FormulaCells
     Replace,
 }
 
+public sealed record RowsToMerge(string Sheet, CellRange Range);
+
 public sealed record FillOptions
 {
     public static FillOptions Default { get; } = new();
@@ -61,6 +63,9 @@ public sealed record FillOptions
     /// <summary>Values to take out before anything is filled, for a template somebody left data in.</summary>
     public IReadOnlyList<CellsToClear> Clear { get; init; } = [];
 
+    /// <summary>Ranges in which each row becomes one merged cell, for a template that splits a cell too narrow to fill.</summary>
+    public IReadOnlyList<RowsToMerge> Merge { get; init; } = [];
+
     /// <summary>Takes out the author, last editor, company, folders and comment authors that the template names.</summary>
     public bool StripPersonalProperties { get; init; }
 
@@ -68,8 +73,9 @@ public sealed record FillOptions
 }
 
 /// <param name="File">The filled workbook.</param>
+/// <param name="Merged">The rows of <see cref="FillOptions.Merge"/> that were not one cell in the template.</param>
 /// <param name="FormulasMet">Cells that held a formula which was kept or replaced, as <c>Sheet!B7</c>.</param>
-public sealed record FilledTemplate(byte[] File, IReadOnlyList<string> FormulasMet);
+public sealed record FilledTemplate(byte[] File, IReadOnlyList<string> FormulasMet, IReadOnlyList<RowsToMerge> Merged);
 
 /// <summary>
 /// Puts values into an existing workbook. Every part it does not have to touch comes out byte for byte, and
@@ -104,6 +110,9 @@ public static class TemplateFiller
         {
             TemplateCleaner.Clear(package, map, options.Clear, Open);
         }
+
+        List<RowsToMerge> merged = [.. options.Merge.SelectMany(rows =>
+            Open(map.Find(rows.Sheet)).MergeRows(rows.Range).Select(range => new RowsToMerge(rows.Sheet, range)))];
 
         foreach (CellFill fill in fills)
         {
@@ -144,7 +153,7 @@ public static class TemplateFiller
             TemplateCleaner.StripPersonalProperties(package, map);
         }
 
-        return new FilledTemplate(package.ToBytes(), met);
+        return new FilledTemplate(package.ToBytes(), met, merged);
     }
 
     /// <summary>True when any sheet has a formula.</summary>

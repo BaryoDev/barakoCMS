@@ -14,7 +14,15 @@ public sealed class OfficialBlankTests
 {
     private static readonly Dictionary<string, FormObject> Samples = new()
     {
+        ["sf1-shs"] = SampleShsData.Sf1(),
         ["sf2-shs"] = SampleBlankData.Sf2Shs(),
+        ["sf3-shs"] = SampleShsData.Sf3(),
+        ["sf4-shs"] = SampleShsData.Sf4(),
+        ["sf5a-shs"] = SampleShsData.Sf5A(),
+        ["sf5b-shs"] = SampleShsData.Sf5B(),
+        ["sf6-shs"] = SampleShsData.Sf6(),
+        ["sf7-shs"] = SampleShsData.Sf7(),
+        ["sf10-shs"] = SampleShsData.Sf10(),
         ["sf5"] = SampleBlankData.Sf5(),
         ["sf5k"] = SampleBlankData.Sf5Kinder(),
         ["sf6"] = SampleBlankData.Sf6(),
@@ -36,6 +44,42 @@ public sealed class OfficialBlankTests
         [
             "0|F3|Invented Academy", "0|F10|1", "0|L10|6", "0|AQ10|30", "0|C12|BATANG, SUBOK 1 KATHA", "0|AQ28|x", "0|C30|DALAGANG, SUBOK 501 KATHA", "0|C56|DALAGANG, SUBOK 527 KATHA",
             "0|F29|0", "0|AQ58|89", "0|AT57|1002", "0|AW62|10", "0|AY74|2021", "0|AU61|21",
+        ],
+        ["sf1-shs"] =
+        [
+            "0|A11|999900000001", "0|C50|BATANG, SUBOK 40 K.", "0|A52|999900000501", "0|C91|DALAGANG, SUBOK 540 K.", "0|H12|01/03/2010", "0|R12|Sample Town", "0|X91|INA K. HALIMB",
+            "0|A51|40", "0|A93|42", "0|U97|42", "0|W99|44", "0|Y96|GURO A. HALIMBAWA", "0|Y99|Beginning of the Semester Date: 06/07/2027", "0|AD99|End of the Semester Date: 10/08/2027",
+        ],
+        ["sf3-shs"] =
+        [
+            "0|D10|Invented Book 1", "0|Z10|Invented Book 10", "0|B13|BATANG, SUBOK 1 K.", "0|B91|DALAGANG, SUBOK 538 K.", "0|D13|6/7", "0|AA52|FM", "0|X91|10/15", "0|D53|1", "0|AA93|32", "0|T95|GURO A. HALIMBAWA",
+        ],
+        ["sf4-shs"] =
+        [
+            "0|AW6|August", "0|B22|Strand 11", "0|C12|100", "0|F13|30", "0|K34|32", "0|D23|301", "0|E36|502", "0|L12|0", "0|T12|4", "0|BD36|8", "0|AA41|PUNONG B. HALIMBAWA",
+        ],
+        ["sf5a-shs"] =
+        [
+            "0|B13|1", "0|B43|31", "0|C45|999900000501", "0|D66|DALAGANG, SUBOK 522 K.", "0|N13|COMPLETE", "0|O66|REGULAR", "0|R15|1", "0|T23|8", "0|S28|9", "0|Q52|GURO A. HALIMBAWA", "0|Q59|PUNONG B. HALIMBAWA",
+        ],
+        ["sf5b-shs"] =
+        [
+            "0|A43|29", "0|B15|999900000001", "0|C65|DALAGANG, SUBOK 521 K.", "0|S65|Y", "0|T15|NC II 1", "0|X17|1", "0|Z25|5", "0|Y31|5", "0|Z34|9", "0|W47|GURO A. HALIMBAWA", "0|W54|PUNONG B. HALIMBAWA",
+        ],
+        ["sf6-shs"] =
+        [
+            "0|A13|Invented Strand 1", "0|A32|Invented Strand 9", "0|D13|10", "0|U20|87", "0|H33|212", "0|U34|227", "0|D36|PUNONG B. HALIMBAWA",
+        ],
+        ["sf7-shs"] =
+        [
+            "0|A12|Invented Teacher 1", "0|I15|14", "0|T14|23", "0|B19|GURO 1 SUBOK HALIMBAWA", "0|B104|GURO 6 SUBOK HALIMBAWA", "0|M20|Invented Subject 1", "0|M117|Invented Subject 16", "0|R33|221", "0|R119|222", "0|R35|301",
+            "0|R120|306", "0|R130|08/09/2027", "0|P132|School Form 7, Page 1 of 1",
+        ],
+        ["sf10-shs"] =
+        [
+            "0|C9|999900000003", "0|S13|\u2044", "0|E23|Invented Academy 0", "0|E66|Invented Academy 1", "1|E4|Invented Academy 2", "1|E46|Invented Academy 3", "0|I31|Invented Subject 1", "0|I85|Invented Subject 32", "1|I11|Invented Subject 41",
+            "1|I65|Invented Subject 72", "0|BK66|2ND", "0|E45|Sample remark", "0|F88|Sample remark", "1|F68|Sample remark", "0|A92|GURO A. HALIMBAWA", "0|AY58|81", "0|AT104|74", "1|J86|GURO E. HALIMBAWA", "1|BA46|2026-2027",
+            "1|A94|PUNONG B. HALIMBAWA", "2|C27|Invented Substitution 2", "2|C47|Invented Specialized Subject 9", "2|C52|Invented Other Subject 3",
         ],
         ["sf5k"] =
         [
@@ -61,7 +105,7 @@ public sealed class OfficialBlankTests
         ["sf10-sshs-2026"] =
         [
             "0|C8|999900000003", "0|C22|Invented Academy 0", "0|C61|Invented Academy 1", "1|C3|Invented Academy 2", "1|C38|Invented Academy 3", "0|D41|Invented Elective 7",
-            "0|D74|Invented Elective 11", "1|D18|Invented Elective 30", "1|D53|Invented Elective 40", "0|S62|2027-2028", "1|S39|2028-2029", "0|R53|71", "1|S68|84",
+            "0|D74|Invented Elective 11", "1|D18|Invented Elective 30", "1|D53|Invented Elective 40", "0|D58|GURO E. HALIMBAWA", "0|D97|GURO E. HALIMBAWA", "0|S62|2027-2028", "1|S39|2028-2029", "0|R53|71", "1|S68|84",
             "2|D31|Invented Academic Elective 15", "2|D34|Invented TechPro Elective 1", "2|H61|2", "1|W95|04/05/2029",
         ],
         ["sf10-jhs"] =
@@ -114,6 +158,7 @@ public sealed class OfficialBlankTests
         HashSet<(string, string)> expected = Mapped(map);
         expected.Should().NotBeEmpty();
         expected.UnionWith(HeldInClearedCells(map, blank));
+        expected.UnionWith(MergedRows(map));
         (string, string)[] changed = [.. WorkbookComparer.Compare(blank, copy).Select(difference => (Label(blank, difference.Sheet), difference.At ?? "the sheet"))];
         changed.Where(cell => !expected.Contains(cell)).Should().BeEmpty();
         expected.Except(changed).Should().BeEmpty();
@@ -136,7 +181,7 @@ public sealed class OfficialBlankTests
         {
             // Cleared cells are on one sheet and mapped cells on others, so an address of one is looser than needed on the other.
             bool same = part.StartsWith("xl/worksheets/sheet", StringComparison.Ordinal)
-                ? WithoutValues(after[part], Addresses(map), before[part]) == WithoutValues(before[part], Addresses(map), before[part])
+                ? WithoutValues(after[part], map, before[part]) == WithoutValues(before[part], map, before[part])
                 : ExpectedPart.IsAsExpected(part, before[part], after[part], clears: map.Clear.Count > 0);
             same.Should().BeTrue($"{part} may only differ in mapped, cleared and personal values");
         }
@@ -207,12 +252,13 @@ public sealed class OfficialBlankTests
         IReadOnlyList<WorkbookDifference> changed = WorkbookComparer.Compare(blank, copy);
         changed.Should().NotBeEmpty();
         changed.Should().NotContain(difference => map.Open.Any(open =>
-            open.Sheet == difference.Sheet && CellRange.Parse(open.Range).Contains(CellAddress.Parse(difference.At!))));
+            open.Sheet == difference.Sheet && CellRange.Parse(open.Range).Intersects(CellRange.Parse(difference.At!))));
     }
 
     [Theory]
     [InlineData("sf10-es", "Front!K30:O45 Front!AJ30:AS45 Front!K60:O75 Front!AJ60:AS75 Back!H10:K25 Back!AB10:AF25 Back!H39:K54 Back!AB39:AF54")]
     [InlineData("sf10-jhs", "Front!U26:AI39 Front!U54:AI67 Back!U8:AI21 Back!U36:AI49")]
+    [InlineData("sf10-shs", "FRONT!AT31:BC42 FRONT!AT74:BC85 BACK!AT11:BC22 BACK!AT54:BC65")]
     [InlineData("sf10-sshs-2026", "FRONT!R28:S41 FRONT!R67:S80 BACK!R9:S18 BACK!R44:S53")]
     public void The_quarters_of_a_permanent_record_are_open_until_three_terms_have_a_place(string name, string quarters)
     {
@@ -256,7 +302,7 @@ public sealed class OfficialBlankTests
             cells.UnionWith(sheet.Cells.Select(cell => (sheet.Name, cell.At)));
             foreach (BlockLayout block in sheet.Blocks)
             {
-                cells.UnionWith(Enumerable.Range(0, block.ItemsPerPage).SelectMany(row => block.Cells.Select(cell => (sheet.Name, Down(cell.At, row)))));
+                cells.UnionWith(Enumerable.Range(0, block.ItemsPerPage).SelectMany(item => block.Cells.Select(cell => (sheet.Name, Down(cell.At, item * block.RowsPerItem)))));
             }
         }
 
@@ -267,6 +313,13 @@ public sealed class OfficialBlankTests
 
         return cells;
     }
+
+    private static IEnumerable<(string, string)> MergedRows(BlankMap map) => map.Merge.SelectMany(rows =>
+    {
+        CellRange range = CellRange.Parse(rows.Range);
+        return Enumerable.Range(range.From.Row, range.To.Row - range.From.Row + 1)
+            .Select(row => (rows.Sheet, new CellRange(new CellAddress(range.From.Column, row), new CellAddress(range.To.Column, row)).ToString()));
+    });
 
     /// <summary>The cells the map clears, by address on the whole workbook, with the mapped ones.</summary>
     private static HashSet<string> Addresses(BlankMap map) =>
@@ -294,11 +347,14 @@ public sealed class OfficialBlankTests
     private static string Spaced(string text) => Regex.Replace(text, @"\s+", " ", RegexOptions.CultureInvariant).Trim();
 
     /// <summary>
-    /// The sheet with every mapped or cleared cell emptied and without the stored results of formulas.
+    /// The sheet with every mapped or cleared cell emptied, without the cells the map merges, the links it clears
+    /// and the stored results of formulas.
     /// A mapped cell the blank does not have at all is taken out.
     /// </summary>
-    private static string WithoutValues(byte[] sheet, HashSet<string> mapped, byte[] blank)
+    private static string WithoutValues(byte[] sheet, BlankMap map, byte[] blank)
     {
+        HashSet<string> mapped = Addresses(map);
+        HashSet<string> merged = [.. MergedRows(map).Select(row => row.Item2)];
         static string At(XElement cell) => (string)cell.Attribute("r")!;
         static IEnumerable<XElement> Cells(XDocument document) => document.Descendants().Where(element => element.Name.LocalName == "c");
         HashSet<string> onBlank = [.. Cells(XDocument.Load(new MemoryStream(blank))).Select(At)];
@@ -322,6 +378,10 @@ public sealed class OfficialBlankTests
             formula.Parent.Attribute("t")?.Remove();
         }
 
+        document.Descendants().Where(element => element.Name.LocalName == "mergeCell" && merged.Contains((string)element.Attribute("ref")!)).ToList().ForEach(merge => merge.Remove());
+        document.Descendants().Where(element => element.Name.LocalName == "mergeCells").Attributes("count").Remove();
+        document.Descendants().Where(element => element.Name.LocalName == "hyperlink" && map.Clear.Any(clear => clear.Range == (string?)element.Attribute("ref"))).ToList().ForEach(link => link.Remove());
+        document.Descendants().Where(element => element.Name.LocalName == "hyperlinks" && !element.HasElements).ToList().ForEach(links => links.Remove());
         return document.ToString(SaveOptions.DisableFormatting);
     }
 }
