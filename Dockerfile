@@ -28,7 +28,7 @@ FROM build AS publish
 RUN dotnet publish "barakoCMS.csproj" -c Release -o /app/publish /p:UseAppHost=false
 
 # mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled-extra
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled-extra@sha256:ec3eec864c197dc642d95cb0c5439cf4c8b8b2d12a1de3d93438580f3dace63e AS final
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled-extra@sha256:d423e62cc92855b5bfcd0ddde7d03d11731d5e689ec82f7e93a1756302a400a8 AS final
 WORKDIR /app
 COPY --from=publish /app/publish .
 EXPOSE 8080

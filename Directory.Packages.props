@@ -99,6 +99,9 @@
          GHSA-jhxf-6qff-p2jg (High, denial of service, fixed in 10.0.16). Transitive pinning is on,
          so this is the whole fix. -->
     <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <!-- Transitive via KubernetesClient and NJsonSchema.Yaml, which both ask for 16.3.0. Pinned to
+         18.1.2 for GHSA-r5w3-c3gf-w53h (High, stack exhaustion, fixed in 18.1.2). -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
   <ItemGroup Label="Aspire spike">
