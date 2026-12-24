@@ -1,0 +1,60 @@
+using PhSchool.Rules.Enrolments;
+using PhSchool.Rules.Ledger;
+using PhSchool.Rules.Model;
+
+namespace PhSchool.Module.ContentTypes;
+
+/// <summary>The content type names, spelled the one way every entry must be stored under.</summary>
+public static class SchoolTypes
+{
+    public const string Profile = "school-profile";
+    public const string SchoolYear = "school-year";
+    public const string Term = "school-term";
+    public const string Section = "section";
+    public const string Subject = "subject";
+    public const string Class = "class";
+    public const string Learner = "learner";
+    public const string Guardian = "guardian";
+    public const string Enrolment = "enrolment";
+    public const string ClassRecordItem = "class-record-item";
+    public const string Score = "score";
+    public const string FeeScheduleLine = "fee-schedule-line";
+    public const string LedgerEntry = "ledger-entry";
+    public const string AttendanceDay = "attendance-day";
+    public const string SubsidyGrant = "subsidy-grant";
+    public const string BillingLine = "billing-line";
+    public const string LearnerDocument = "learner-document";
+    public const string DocumentRequirement = "document-requirement";
+}
+
+/// <summary>How the choice values of these types line up with the enums of <c>PhSchool.Rules</c>.</summary>
+public static class Choices
+{
+    public static readonly IReadOnlyDictionary<string, LedgerEntryKind> LedgerKinds = new Dictionary<string, LedgerEntryKind>
+    {
+        ["charge"] = LedgerEntryKind.Charge,
+        ["discount"] = LedgerEntryKind.Discount,
+        ["subsidy"] = LedgerEntryKind.SubsidyCredit,
+        ["payment"] = LedgerEntryKind.Payment,
+        ["refund"] = LedgerEntryKind.Refund,
+        ["void"] = LedgerEntryKind.Void,
+    };
+
+    public static readonly IReadOnlyDictionary<string, LearnerOrigin> Origins = new Dictionary<string, LearnerOrigin>
+    {
+        ["new"] = LearnerOrigin.New,
+        ["continuing"] = LearnerOrigin.Continuing,
+        ["transferred-in"] = LearnerOrigin.TransferredIn,
+        ["returning"] = LearnerOrigin.Returning,
+    };
+
+    /// <summary>The steps a document can be asked for at.</summary>
+    public static readonly IReadOnlyDictionary<string, EnrolmentStatus> DocumentSteps = new Dictionary<string, EnrolmentStatus>
+    {
+        ["applying"] = EnrolmentStatus.Applied,
+        ["assessment"] = EnrolmentStatus.Assessed,
+        ["enrolment"] = EnrolmentStatus.Enrolled,
+    };
+
+    public static readonly IReadOnlyDictionary<string, Sex> Sexes = new Dictionary<string, Sex> { ["male"] = Sex.Male, ["female"] = Sex.Female };
+}
