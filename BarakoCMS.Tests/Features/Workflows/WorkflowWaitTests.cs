@@ -651,17 +651,17 @@ public class WorkflowWaitTests(IntegrationTestFixture fixture)
             await runner.RunOnceAsync(Ct);
             await runner.RunOnceAsync(Ct);
             await runner.RunOnceAsync(Ct);
+
+            var all = new[] { await _harness.LoadRunAsync(first.Id), await _harness.LoadRunAsync(second.Id) };
+            all.Count(r => r.Status == RunStatus.Parked).Should().Be(1, "one of the two fits under the bound");
+
+            var refused = all.Single(r => r.Status != RunStatus.Parked).Actions[0];
+            refused.Status.Should().Be(AttemptStatus.Pending, "a refused park is tried again after the usual backoff");
+            refused.Error.Should().Contain("runs waiting");
+            refused.Attempts.Should().Be(1);
+            refused.NextAttemptAt.Should().BeAfter(DateTimeOffset.UtcNow);
+            refused.Wait.Should().BeNull("a refused park stores no wait");
         });
-
-        var all = new[] { await _harness.LoadRunAsync(first.Id), await _harness.LoadRunAsync(second.Id) };
-        all.Count(r => r.Status == RunStatus.Parked).Should().Be(1, "one of the two fits under the bound");
-
-        var refused = all.Single(r => r.Status != RunStatus.Parked).Actions[0];
-        refused.Status.Should().Be(AttemptStatus.Pending, "a refused park is tried again after the usual backoff");
-        refused.Error.Should().Contain("runs waiting");
-        refused.Attempts.Should().Be(1);
-        refused.NextAttemptAt.Should().BeAfter(DateTimeOffset.UtcNow);
-        refused.Wait.Should().BeNull("a refused park stores no wait");
     }
 
     [Fact]

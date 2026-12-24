@@ -524,14 +524,14 @@ public class WorkflowDrainTests(IntegrationTestFixture fixture) : IAsyncLifetime
         {
             run = await SeedAsync(tenant, entry, Probe("fail"));
             result = await DrainAsync(tenant);
-        });
 
-        var done = await LoadAsync(tenant, run.Id);
-        TimesRun(run).Should().Be(1, "the retry is not due, and a tenant the loop lists keeps the loop's backoff");
-        done.Actions[0].Status.Should().Be(AttemptStatus.Pending);
-        done.Actions[0].NextAttemptAt.Should().BeAfter(DateTimeOffset.UtcNow.AddSeconds(-1), "the wait was written as the loop writes it");
-        result.Attempts.Should().Be(1);
-        result.Stopped.Should().Be(DrainStop.Idle, "nothing is due and nothing was passed over");
+            var done = await LoadAsync(tenant, run.Id);
+            TimesRun(run).Should().Be(1, "the retry is not due, and a tenant the loop lists keeps the loop's backoff");
+            done.Actions[0].Status.Should().Be(AttemptStatus.Pending);
+            done.Actions[0].NextAttemptAt.Should().BeAfter(DateTimeOffset.UtcNow.AddSeconds(-1), "the wait was written as the loop writes it");
+            result.Attempts.Should().Be(1);
+            result.Stopped.Should().Be(DrainStop.Idle, "nothing is due and nothing was passed over");
+        });
     }
 
     [Fact]
