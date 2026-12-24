@@ -10,8 +10,11 @@ using Microsoft.Extensions.Logging;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Features;
 using PhSchool.Module.Features.Assessment.GradeLevel;
+using PhSchool.Module.Features.Classes;
+using PhSchool.Module.Features.Learners.ReleaseCheck;
 using PhSchool.Module.Features.Ledger;
 using PhSchool.Module.Forms;
+using PhSchool.Module.Grading;
 using PhSchool.Module.Guards;
 using PhSchool.Module.Hooks;
 using PhSchool.Module.Install;
@@ -45,7 +48,18 @@ public sealed class PhSchoolModule : IBarakoModule
 
         services.AddScoped<IContentLifecycleHook, SchoolYearHook>();
         services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.Section, "SchoolYear", "GradeLevel"));
-        services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.Class, "Section", "Subject"));
+
+        services.AddScoped<IContentLifecycleHook, ClassHook>();
+        services.AddScoped<IContentLifecycleHook, SubjectHook>();
+        services.AddScoped<IContentLifecycleHook, SchoolTermHook>();
+        services.AddScoped<IContentLifecycleHook, GradingPolicyHook>();
+        services.AddScoped<IContentLifecycleHook, ApprovedWeightsHook>();
+        services.AddScoped<IContentLifecycleHook, ScoreExcuseHook>();
+        services.AddScoped<IContentLifecycleHook, LearningRatingHook>();
+        services.AddScoped<IContentLifecycleHook, YearEndRatingHook>();
+        services.AddScoped<IContentLifecycleHook, OutsideGradeHook>();
+        services.AddScoped<IContentLifecycleHook, TermLockHook>();
+        services.AddScoped<IContentLifecycleHook, TermReopeningHook>();
 
         services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.SubsidyGrant, "Enrolment", "Program"));
         services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.BillingStatement, "SchoolYear", "Program"));
@@ -67,6 +81,11 @@ public sealed class PhSchoolModule : IBarakoModule
         services.AddScoped<SchoolEntries>();
         services.AddScoped<SchoolCaller>();
         services.AddScoped<LedgerPoster>();
+        services.AddScoped<ReleaseAdvice>();
+        services.AddScoped<SchoolWriter>();
+        services.AddScoped<GradeAccess>();
+        services.AddScoped<GradeSheets>();
+        services.AddScoped<TermSteps>();
         services.TryAddSingleton(TimeProvider.System);
 
         services.ConfigureMarten(options => options.Listeners.Add(new SchoolRecordGuard()));

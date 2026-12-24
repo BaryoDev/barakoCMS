@@ -23,11 +23,12 @@ public static class SchoolTypeDefinitions
     [
         Profile(), SchoolYear(), Term(), Section(), Subject(), Class(),
         DocumentRequirement(), Learner(), Guardian(), LearnerDocument(), Enrolment(),
-        ClassRecordItem(), Score(), AttendanceDay(), HealthRecord(),
+        AttendanceDay(), HealthRecord(),
         FeeScheduleLine(), PaymentPlan(), PaymentPlanDate(), Instalment(),
         VoucherProgramme(), ProgrammeTerm(), SlotAllotment(), SubsidyGrant(), BillingStatement(), BillingLine(),
         BillingSummaryLine(), TransferRecord(),
         LedgerEntry(), TuitionIncrease(), TuitionIncreaseUse(),
+        .. GradeTypeDefinitions.All(),
     ];
 
     /// <summary>The fields that hold a person's name, by type. They are cleaned before they are stored.</summary>
@@ -68,7 +69,9 @@ public static class SchoolTypeDefinitions
         SchoolTypes.Term, "Term", "One term of a school year. How many there are is the number of entries.",
         [OneEach("OneTermPerNumber", "SchoolYear", "Number")],
         Reference("SchoolYear", SchoolTypes.SchoolYear).Required(), Whole("Number", 1, 12).Required(),
-        Text("Name").Required(), Date("StartsOn").Required(), Date("EndsOn").Required());
+        Text("Name").Required(), Date("StartsOn").Required(), Date("EndsOn").Required(),
+        // Attendance is told on a report card only when every class day has a mark.
+        Whole("ClassDays", 1, 366));
 
     private static ContentTypeDefinition Section() => Type(
         SchoolTypes.Section, "Section", "A group of learners in one grade level for one school year.",
@@ -86,7 +89,15 @@ public static class SchoolTypeDefinitions
         SchoolTypes.Class, "Class", "One subject taught to one section by one teacher.",
         [OneEach("OneClassPerSubjectAndSection", "Subject", "Section")],
         Reference("Subject", SchoolTypes.Subject).Required(), Reference("Section", SchoolTypes.Section).Required(),
-        UserId("Teacher").Required(), Text("TeacherName"));
+        UserId("Teacher").Required(), Text("TeacherName"),
+        // Only where the name of the subject does not say it, as for most senior high subjects.
+        Choice("WeightGroup", Choices.WeightGroups.Keys),
+        // Senior high: the general average is weighted by units.
+        Number("Units", 0.01m, 100m),
+        // The learning area this subject is one part of, such as MAPEH for Music.
+        Reference("PartOf", SchoolTypes.Subject),
+        // Numbers of the terms it is taught in, such as 1,2. Left out, it is every term.
+        Text("TermsTaught", 20, "^[1-9](,[1-9])*$"));
 
     private static ContentTypeDefinition Learner() => Type(
         SchoolTypes.Learner, "Learner", "A child the school keeps records for.",
@@ -143,18 +154,6 @@ public static class SchoolTypeDefinitions
         };
         return type;
     }
-
-    private static ContentTypeDefinition ClassRecordItem() => Type(
-        SchoolTypes.ClassRecordItem, "Class record item", "One assessment given to a class in a term.",
-        Reference("Class", SchoolTypes.Class).Required(), Reference("Term", SchoolTypes.Term).Required(),
-        Text("Component", 40).Required(), Text("Title").Required(),
-        Number("HighestPossibleScore", 0.01m).Required(), Date("GivenOn").Required());
-
-    private static ContentTypeDefinition Score() => Type(
-        SchoolTypes.Score, "Score", "What one learner got on one class record item.",
-        [OneEach("OneScorePerItem", "Item", "Enrolment")],
-        Reference("Item", SchoolTypes.ClassRecordItem).Required(), Reference("Class", SchoolTypes.Class).Required(),
-        Reference("Enrolment", SchoolTypes.Enrolment).Required(), Number("Points", 0m).Required());
 
     private static ContentTypeDefinition AttendanceDay() => Type(
         SchoolTypes.AttendanceDay, "Attendance", "One learner on one school day.",
@@ -288,10 +287,10 @@ public static class SchoolTypeDefinitions
         return type;
     }
 
-    private static ContentTypeDefinition Type(string name, string display, string description, params FieldDefinition[] fields) =>
+    internal static ContentTypeDefinition Type(string name, string display, string description, params FieldDefinition[] fields) =>
         Type(name, display, description, [], fields);
 
-    private static ContentTypeDefinition Type(
+    internal static ContentTypeDefinition Type(
         string name, string display, string description, List<UniquenessRule> uniqueness, params FieldDefinition[] fields) => new()
         {
             Id = Guid.NewGuid(),

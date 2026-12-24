@@ -48,6 +48,25 @@ internal sealed class SchoolRecordGuard : DocumentSessionListenerBase
         }
 
         await RefuseLedgerChangesAsync(session, entries.Where(IsLedger).ToList(), token);
+        await RefuseKeptChangesAsync(session, entries.Where(GradeRecords.IsKept).ToList(), token);
+    }
+
+    private static async Task RefuseKeptChangesAsync(IDocumentSession session, List<Content> entries, CancellationToken ct)
+    {
+        if (entries.Count == 0)
+        {
+            return;
+        }
+
+        var stored = await CommittedAsync(session, [.. entries.Select(e => e.Id)], ct);
+        foreach (var entry in entries)
+        {
+            var isNewOrSame = !stored.TryGetValue(entry.Id, out var before) || Fingerprint(before) == Fingerprint(entry);
+            if (GradeRecords.SaveProblem(entry, isNewOrSame) is { } why)
+            {
+                throw Refused(why);
+            }
+        }
     }
 
     /// <summary>A ledger entry stays, and so does the enrolment that says whose it is.</summary>
@@ -65,6 +84,11 @@ internal sealed class SchoolRecordGuard : DocumentSessionListenerBase
         }
 
         await using var committed = session.DocumentStore.QuerySession(session.TenantId);
+        if (await GradeRecords.RemovalProblemAsync(committed, [.. going.Values], ct) is { } graded)
+        {
+            throw Refused(graded);
+        }
+
         foreach (var enrolment in going.Values.Where(e => e.ContentType == SchoolTypes.Enrolment))
         {
             if ((await new SchoolEntries(committed).PointingAtAsync(SchoolTypes.LedgerEntry, "Enrolment", enrolment.Id, int.MaxValue - 1, ct)).Count > 0)

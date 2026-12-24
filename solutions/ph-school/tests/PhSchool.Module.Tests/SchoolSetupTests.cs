@@ -123,9 +123,11 @@ public class SchoolSetupTests(SchoolHost host)
 
         var report = JsonDocument.Parse(await ShouldBeAsync(await school.Admin.PostAsync("/api/schools/setup", null, Ct), HttpStatusCode.OK)).RootElement;
 
-        Texts(report, "created").Should().Equal("health-record", "billing-summary-line", "transfer-record", "tuition-increase", "tuition-increase-use");
+        Texts(report, "created").Should().Equal("health-record", "billing-summary-line", "transfer-record", "tuition-increase", "tuition-increase-use",
+            "grading-policy", "approved-weights", "score-excuse", "learning-rating", "year-end-rating", "outside-grade", "term-lock", "term-reopening");
         Texts(report, "fieldsAdded").Should().Equal(
-            "school-profile.SchoolHead", "school-year.EnrolmentOpensOn", "school-year.WithdrawnSubsidyDueDays", "school-year.WithdrawnSubsidyDueOn");
+            "school-profile.SchoolHead", "school-year.EnrolmentOpensOn", "school-year.WithdrawnSubsidyDueDays", "school-year.WithdrawnSubsidyDueOn",
+            "school-term.ClassDays", "class.WeightGroup", "class.Units", "class.PartOf", "class.TermsTaught");
         Texts(report, "leftAsIs").Should().BeEmpty();
         Texts(report, "alreadyThere").Should().HaveCount(25);
 

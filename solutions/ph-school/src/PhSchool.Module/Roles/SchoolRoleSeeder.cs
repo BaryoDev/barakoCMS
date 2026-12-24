@@ -50,7 +50,7 @@ internal static class SchoolRoleSeeder
         var permission = new ContentTypePermission
         {
             ContentTypeSlug = access.ContentType,
-            // Core follows no reference on a create, so ClassRecordHook holds a teacher to their class there.
+            // Core follows no reference on a create, so the hooks hold a teacher to their class there.
             Create = Rule(access.Create, owned: false),
             Read = Rule(access.Read, owned: true),
             Update = Rule(access.Update, owned: true),

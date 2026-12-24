@@ -13,7 +13,7 @@ namespace PhSchool.Module.Tests;
 internal sealed class TestSchool
 {
     /// <summary>How many content types the module has, by hand, so a change is noticed.</summary>
-    public const int TypeCount = 30;
+    public const int TypeCount = 38;
 
     private static int _references;
 
@@ -80,11 +80,23 @@ internal sealed class TestSchool
         Name = name, GradeLevel = grade, SchoolYear = Year, Adviser = UserIdOf(adviser), Capacity = capacity,
     });
 
-    public async Task<Guid> AddClassAsync(Guid section, HttpClient teacher, string subjectCode)
+    /// <remarks>The name of a sample subject does not say which weights it uses, so <c>more</c> has to when it is graded.</remarks>
+    public async Task<Guid> AddClassAsync(Guid section, HttpClient teacher, string subjectCode, string? name = null, params (string Field, object Value)[] more)
     {
-        var subject = await AddAsync(Registrar, SchoolTypes.Subject, new { Code = subjectCode, Name = $"Sample subject {subjectCode}" });
-        return await AddAsync(Registrar, SchoolTypes.Class, new { Subject = subject, Section = section, Teacher = UserIdOf(teacher) });
+        var subject = await AddAsync(Registrar, SchoolTypes.Subject, new { Code = subjectCode, Name = name ?? $"Sample subject {subjectCode}" });
+        var data = new Dictionary<string, object> { ["Subject"] = subject, ["Section"] = section, ["Teacher"] = UserIdOf(teacher) };
+        foreach (var (field, value) in more)
+        {
+            data[field] = value;
+        }
+
+        return await AddAsync(Registrar, SchoolTypes.Class, data);
     }
+
+    public Task<Guid> AddTermAsync(int number, string startsOn, string endsOn) => AddAsync(Registrar, SchoolTypes.Term, new
+    {
+        SchoolYear = Year, Number = number, Name = $"Sample term {number}", StartsOn = startsOn, EndsOn = endsOn,
+    });
 
     public Task<Guid> AddLearnerAsync(string lastName = "Halimbawa", string? lrn = null) =>
         AddAsync(Registrar, SchoolTypes.Learner, LearnerData(lastName, lrn));
@@ -140,7 +152,7 @@ internal sealed class TestSchool
 
     public object ItemData(Guid inClass, decimal highest = 20) => new
     {
-        Class = inClass, Term, Component = "sample-component", Title = "Sample quiz", HighestPossibleScore = highest, GivenOn = "2027-07-01",
+        Class = inClass, Term, Component = "written-work", Title = "Sample quiz", HighestPossibleScore = highest, GivenOn = "2027-07-01",
     };
 
     public static object Entry(

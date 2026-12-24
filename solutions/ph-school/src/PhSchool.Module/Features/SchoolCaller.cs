@@ -16,6 +16,8 @@ internal sealed class SchoolCaller(IQuerySession session, IPermissionResolver pe
         return entry?.ContentType == type && await MayAsync(caller, "read", entry, ct) ? entry : null;
     }
 
+    public Task<bool> HoldsAsync(Guid userId, string capability, CancellationToken ct) => permissions.HasCapabilityAsync(userId, capability, ct);
+
     public async Task<bool> MayAsync(ClaimsPrincipal caller, string action, Content entry, CancellationToken ct) =>
         caller.TryGetUserId(out var userId)
         && await session.LoadAsync<User>(userId, ct) is { } user

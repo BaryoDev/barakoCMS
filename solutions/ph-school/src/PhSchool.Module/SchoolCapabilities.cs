@@ -29,6 +29,24 @@ public static class SchoolCapabilities
     /// <summary>Fill the school's own copy of an official form.</summary>
     public const string FillOfficialForms = "fill_official_forms";
 
+    /// <summary>Save the scores of a class. A teacher still writes only in the classes they teach.</summary>
+    public const string RecordGrades = "record_grades";
+
+    /// <summary>Read grades. A teacher sees the classes they teach and an adviser the section they advise.</summary>
+    public const string ReadGrades = "read_grades";
+
+    /// <summary>Read the grades of every class.</summary>
+    public const string ReadAllGrades = "read_all_grades";
+
+    /// <summary>Lock a term. A teacher still locks only the classes they teach.</summary>
+    public const string LockTerm = "lock_term";
+
+    /// <summary>Lock a term of any class.</summary>
+    public const string LockAnyTerm = "lock_any_term";
+
+    /// <summary>Open a locked term again, with a reason on record.</summary>
+    public const string ReopenTerm = "reopen_term";
+
     /// <summary>Read weights, heights and remarks on a child's health, which is sensitive personal data.</summary>
     public const string ReadHealthRecords = "read_health_records";
 

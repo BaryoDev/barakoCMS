@@ -174,6 +174,24 @@ internal sealed class SchoolEntries(IQuerySession session)
         ];
     }
 
+    /// <summary>What a class has of a type about one learner.</summary>
+    public async Task<IReadOnlyList<Content>> OfClassAndLearnerAsync(string type, Guid taught, Guid enrolment, CancellationToken ct)
+    {
+        const int atMost = 2000;
+        var found = await session.Query<Content>()
+            .Where(c => c.ContentType == type && c.MatchesSql(
+                "d.data -> 'Data' ->> 'Class' = ? AND d.data -> 'Data' ->> 'Enrolment' = ?", taught.ToString(), enrolment.ToString()))
+            .Take(atMost + 1)
+            .ToListAsync(ct);
+        return found.Count <= atMost ? found : throw new UnreadableRecordException($"More than {atMost} {type} entries were found for one learner in one class.");
+    }
+
+    public Task<bool> AnyPointsAtAsync(string type, string field, Guid id, CancellationToken ct)
+    {
+        var value = id.ToString();
+        return session.Query<Content>().Where(c => c.ContentType == type && c.MatchesSql("d.data -> 'Data' ->> ? = ?", field, value)).AnyAsync(ct);
+    }
+
     /// <summary>The entries of a type whose reference field holds any of some ids.</summary>
     public async Task<IReadOnlyList<Content>> PointingAtAnyAsync(string type, string field, Guid[] ids, int atMost, CancellationToken ct)
     {

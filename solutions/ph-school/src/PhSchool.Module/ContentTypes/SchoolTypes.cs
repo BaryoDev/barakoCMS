@@ -1,5 +1,6 @@
 using PhSchool.Rules;
 using PhSchool.Rules.Enrolments;
+using PhSchool.Rules.Grading;
 using PhSchool.Rules.Ledger;
 using PhSchool.Rules.Model;
 using PhSchool.Rules.Vouchers;
@@ -39,6 +40,14 @@ public static class SchoolTypes
     public const string TransferRecord = "transfer-record";
     public const string TuitionIncrease = "tuition-increase";
     public const string TuitionIncreaseUse = "tuition-increase-use";
+    public const string GradingPolicy = "grading-policy";
+    public const string ApprovedWeights = "approved-weights";
+    public const string ScoreExcuse = "score-excuse";
+    public const string LearningRating = "learning-rating";
+    public const string YearEndRating = "year-end-rating";
+    public const string OutsideGrade = "outside-grade";
+    public const string TermLock = "term-lock";
+    public const string TermReopening = "term-reopening";
 }
 
 /// <summary>What the money of a tuition increase was spent on, as RA 12327 Sec. 4 divides it.</summary>
@@ -117,9 +126,29 @@ public static class Choices
         ["assumption"] = RuleStatus.Assumption,
     };
 
+    public static readonly IReadOnlyDictionary<string, AdoptionKind> Adoptions = Spelled<AdoptionKind>();
+
+    public static readonly IReadOnlyDictionary<string, IntermediateRounding> IntermediateRoundings = Spelled<IntermediateRounding>();
+
+    public static readonly IReadOnlyDictionary<string, HalfRounding> HalfRoundings = Spelled<HalfRounding>();
+
+    /// <summary>Where the lowest grade of a report card is applied.</summary>
+    public static readonly IReadOnlyDictionary<string, FloorPlace> FloorPlaces = Spelled<FloorPlace>();
+
+    /// <summary>What is averaged first in an area graded in parts.</summary>
+    public static readonly IReadOnlyDictionary<string, CompositeOrder> CompositeOrders = Spelled<CompositeOrder>();
+
+    /// <summary>The rows of the table of weights.</summary>
+    public static readonly IReadOnlyDictionary<string, LearningAreaGroup> WeightGroups = Spelled<LearningAreaGroup>();
+
     public static readonly IReadOnlyDictionary<string, SubsidyCeiling> Ceilings = new Dictionary<string, SubsidyCeiling>
     {
         ["tuition-only"] = SubsidyCeiling.TuitionOnly,
         ["tuition-and-other-fees"] = SubsidyCeiling.TuitionAndOtherFees,
     };
+
+    /// <summary>Every value of an enum, written the way choices are, such as <c>shs-core</c>.</summary>
+    private static Dictionary<string, T> Spelled<T>()
+        where T : struct, Enum => Enum.GetValues<T>().ToDictionary(
+            v => string.Concat(v.ToString().Select((c, i) => char.IsUpper(c) ? $"{(i > 0 ? "-" : string.Empty)}{char.ToLowerInvariant(c)}" : c.ToString())));
 }

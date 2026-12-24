@@ -55,6 +55,28 @@ internal static class OneOfEach
         await Add(school.Principal, "payment-plan-date", new { Plan = plan, Number = 1, DueOn = "2027-08-15" });
         await Add(school.Cashier, "instalment", new { Enrolment = enrolment, Number = 1, DueOn = "2027-08-15", Amount = 20 });
         await Add(school.Cashier, "ledger-entry", Entry(enrolment, "charge", 20m));
+        await AddGradingAsync(school, enrolment, Add);
         return made;
+    }
+
+    private static async Task AddGradingAsync(TestSchool school, Guid enrolment, Func<HttpClient, string, object, Task<Guid>> add)
+    {
+        var policy = await add(school.Principal, "grading-policy", new { SchoolYear = school.Year, Adoption = "modified", ApprovalNumber = "SAMPLE-RO-1", ApprovedOn = "2027-05-03" });
+        await add(school.Principal, "approved-weights", new { Policy = policy, WeightGroup = "academic", WrittenWorks = 30, PerformanceTasks = 40, Examinations = 30 });
+
+        // The learner has a score in the other class, and only one of a score, an excuse and an outside grade can stand.
+        var second = await school.AddClassAsync(school.Section, school.Teacher, "SAMPLE-2", null, ("WeightGroup", "academic"));
+        var excusedFrom = await school.AddItemAsync(inClass: second);
+        await add(school.Principal, "score-excuse", new { Item = excusedFrom, Class = second, Enrolment = enrolment, Reason = "Sample excuse" });
+        var third = await school.AddClassAsync(school.Section, school.Teacher, "SAMPLE-3", null, ("WeightGroup", "academic"));
+        await add(school.Registrar, "outside-grade", new { Class = third, school.Term, Enrolment = enrolment, School = "Sample Other School", Grade = 88, Evidence = "Sample report card" });
+
+        var gradeOne = await school.AddSectionAsync("Sample Sampaguita", school.Teacher, grade: 1);
+        var reading = await school.AddClassAsync(gradeOne, school.Teacher, "SAMPLE-4", null, ("WeightGroup", "academic"));
+        var small = await school.EnrolAsync(await school.AddLearnerAsync("Munti"), gradeOne, 1);
+        await add(school.Teacher, "learning-rating", new { Class = reading, school.Term, Enrolment = small, Code = "B", Narrative = "Sample narrative" });
+        await add(school.Teacher, "year-end-rating", new { Class = reading, Enrolment = small, Code = "A" });
+        await add(school.Teacher, "term-lock", new { school.Class, school.Term });
+        await add(school.Principal, "term-reopening", new { school.Class, school.Term, Reason = "Sample correction" });
     }
 }

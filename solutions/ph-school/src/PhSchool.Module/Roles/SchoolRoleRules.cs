@@ -16,7 +16,7 @@ internal sealed record TypeAccess(string ContentType, bool Read, bool Create, bo
     /// <summary>Changes what is there and makes nothing new.</summary>
     public static TypeAccess Updates(string type) => new(type, true, false, true);
 
-    public static TypeAccess Posts(string type) => new(type, true, true, false);
+    public static TypeAccess Posts(string type, string? ownerPath = null) => new(type, true, true, false, ownerPath);
 
     /// <summary>Writes, and finds nothing of it by the entry routes: no list, no search, no history.</summary>
     public static TypeAccess WritesUnseen(string type) => new(type, false, true, true);
@@ -51,18 +51,28 @@ internal static class SchoolRoleRules
 
     private static readonly TypeAccess[] BillingDetailReads = [TypeAccess.Reads(SchoolTypes.BillingSummaryLine), TypeAccess.Reads(SchoolTypes.TransferRecord)];
 
+    private static readonly TypeAccess[] PolicyReads = [TypeAccess.Reads(SchoolTypes.GradingPolicy), TypeAccess.Reads(SchoolTypes.ApprovedWeights)];
+
+    private static readonly TypeAccess[] ClassRecordReads =
+    [
+        TypeAccess.Reads(SchoolTypes.ClassRecordItem), TypeAccess.Reads(SchoolTypes.Score), TypeAccess.Reads(SchoolTypes.LearningRating),
+        TypeAccess.Reads(SchoolTypes.YearEndRating),
+    ];
+
     public static readonly IReadOnlyList<RoleDefaults> All =
     [
         new(SchoolRoles.Registrar, "Keeps learners, guardians, sections and enrolment.",
             [SchoolCapabilities.TakeEnrolmentStep, SchoolCapabilities.ReadLearnerRecord, SchoolCapabilities.ReadClassList, SchoolCapabilities.CheckVouchers,
-                SchoolCapabilities.FillOfficialForms, SchoolCapabilities.ReadHealthRecords],
+                SchoolCapabilities.FillOfficialForms, SchoolCapabilities.ReadHealthRecords, SchoolCapabilities.ReadGrades, SchoolCapabilities.ReadAllGrades,
+                SchoolCapabilities.LockTerm, SchoolCapabilities.LockAnyTerm],
             [
                 TypeAccess.Reads(SchoolTypes.Profile), .. SetupWrites, TypeAccess.WritesUnseen(SchoolTypes.HealthRecord),
                 TypeAccess.Writes(SchoolTypes.Learner), TypeAccess.Writes(SchoolTypes.Guardian),
                 TypeAccess.Writes(SchoolTypes.LearnerDocument), TypeAccess.Writes(SchoolTypes.Enrolment),
                 TypeAccess.Writes(SchoolTypes.SubsidyGrant), TypeAccess.Writes(SchoolTypes.BillingStatement), TypeAccess.Writes(SchoolTypes.BillingLine),
                 TypeAccess.Writes(SchoolTypes.BillingSummaryLine), TypeAccess.Writes(SchoolTypes.TransferRecord),
-                TypeAccess.Reads(SchoolTypes.ClassRecordItem), TypeAccess.Reads(SchoolTypes.Score),
+                .. PolicyReads, .. ClassRecordReads, TypeAccess.Reads(SchoolTypes.ScoreExcuse), TypeAccess.Writes(SchoolTypes.OutsideGrade),
+                TypeAccess.Posts(SchoolTypes.TermLock), TypeAccess.Reads(SchoolTypes.TermReopening),
                 TypeAccess.Reads(SchoolTypes.AttendanceDay), TypeAccess.Reads(SchoolTypes.FeeScheduleLine),
             ]),
         new(SchoolRoles.Cashier, "Posts charges and payments. Sees no grades.",
@@ -76,18 +86,22 @@ internal static class SchoolRoleRules
                 TypeAccess.Writes(SchoolTypes.Instalment), TypeAccess.Posts(SchoolTypes.LedgerEntry),
             ]),
         new(SchoolRoles.Teacher, "Records scores for the classes they teach and attendance for the section they advise.",
-            [SchoolCapabilities.ReadClassList],
+            [SchoolCapabilities.ReadClassList, SchoolCapabilities.RecordGrades, SchoolCapabilities.ReadGrades, SchoolCapabilities.LockTerm],
             [
-                .. SetupReads,
+                .. SetupReads, .. PolicyReads,
                 TypeAccess.Reads(SchoolTypes.Class, "Teacher"),
                 TypeAccess.Reads(SchoolTypes.Learner), TypeAccess.Reads(SchoolTypes.Enrolment),
                 TypeAccess.Writes(SchoolTypes.ClassRecordItem, "Class.Teacher"), TypeAccess.Writes(SchoolTypes.Score, "Class.Teacher"),
+                TypeAccess.Writes(SchoolTypes.LearningRating, "Class.Teacher"), TypeAccess.Writes(SchoolTypes.YearEndRating, "Class.Teacher"),
+                TypeAccess.Reads(SchoolTypes.ScoreExcuse, "Class.Teacher"), TypeAccess.Reads(SchoolTypes.OutsideGrade, "Class.Teacher"),
+                TypeAccess.Posts(SchoolTypes.TermLock, "Class.Teacher"), TypeAccess.Reads(SchoolTypes.TermReopening, "Class.Teacher"),
                 TypeAccess.Writes(SchoolTypes.AttendanceDay, "Section.Adviser"),
             ]),
         new(SchoolRoles.Principal, "Sets up the school year and fees, and reads everything but health records.",
             [
                 SchoolCapabilities.ReadStatement, SchoolCapabilities.ReadLearnerRecord, SchoolCapabilities.ReadClassList,
-                SchoolCapabilities.CheckVouchers, SchoolCapabilities.ReadAssistance,
+                SchoolCapabilities.CheckVouchers, SchoolCapabilities.ReadAssistance, SchoolCapabilities.ReadGrades, SchoolCapabilities.ReadAllGrades,
+                SchoolCapabilities.LockTerm, SchoolCapabilities.LockAnyTerm, SchoolCapabilities.ReopenTerm,
             ],
             [
                 TypeAccess.Writes(SchoolTypes.Profile), .. SetupWrites, TypeAccess.Writes(SchoolTypes.FeeScheduleLine),
@@ -95,16 +109,23 @@ internal static class SchoolRoleRules
                 TypeAccess.Writes(SchoolTypes.TuitionIncrease), TypeAccess.Writes(SchoolTypes.TuitionIncreaseUse), .. BillingDetailReads,
                 TypeAccess.Reads(SchoolTypes.Learner), TypeAccess.Reads(SchoolTypes.Guardian),
                 TypeAccess.Reads(SchoolTypes.LearnerDocument), TypeAccess.Reads(SchoolTypes.Enrolment),
-                TypeAccess.Reads(SchoolTypes.ClassRecordItem), TypeAccess.Reads(SchoolTypes.Score),
+                TypeAccess.Writes(SchoolTypes.GradingPolicy), TypeAccess.Writes(SchoolTypes.ApprovedWeights), .. ClassRecordReads,
+                // Whoever records an excuse is the one who approved it, so a teacher does not.
+                TypeAccess.Writes(SchoolTypes.ScoreExcuse), TypeAccess.Reads(SchoolTypes.OutsideGrade),
+                TypeAccess.Posts(SchoolTypes.TermLock), TypeAccess.Posts(SchoolTypes.TermReopening),
                 TypeAccess.Reads(SchoolTypes.AttendanceDay), TypeAccess.Reads(SchoolTypes.SubsidyGrant),
                 TypeAccess.Reads(SchoolTypes.BillingStatement), TypeAccess.Reads(SchoolTypes.BillingLine), TypeAccess.Reads(SchoolTypes.LedgerEntry),
             ]),
         new(SchoolRoles.Auditor, "Reads records, changes nothing, and sees no family contacts.",
-            [SchoolCapabilities.ReadStatement, SchoolCapabilities.CheckVouchers, SchoolCapabilities.ReadAssistance],
+            [
+                SchoolCapabilities.ReadStatement, SchoolCapabilities.CheckVouchers, SchoolCapabilities.ReadAssistance, SchoolCapabilities.ReadGrades,
+                SchoolCapabilities.ReadAllGrades,
+            ],
             [
                 .. SetupReads, .. VoucherReads, .. PlanReads, .. IncreaseReads, .. BillingDetailReads, TypeAccess.Reads(SchoolTypes.Instalment), TypeAccess.Reads(SchoolTypes.Class),
                 TypeAccess.Reads(SchoolTypes.Learner), TypeAccess.Reads(SchoolTypes.LearnerDocument), TypeAccess.Reads(SchoolTypes.Enrolment),
-                TypeAccess.Reads(SchoolTypes.ClassRecordItem), TypeAccess.Reads(SchoolTypes.Score), TypeAccess.Reads(SchoolTypes.AttendanceDay),
+                .. PolicyReads, .. ClassRecordReads, TypeAccess.Reads(SchoolTypes.ScoreExcuse), TypeAccess.Reads(SchoolTypes.OutsideGrade),
+                TypeAccess.Reads(SchoolTypes.TermLock), TypeAccess.Reads(SchoolTypes.TermReopening), TypeAccess.Reads(SchoolTypes.AttendanceDay),
                 TypeAccess.Reads(SchoolTypes.FeeScheduleLine), TypeAccess.Reads(SchoolTypes.SubsidyGrant),
                 TypeAccess.Reads(SchoolTypes.BillingStatement), TypeAccess.Reads(SchoolTypes.BillingLine), TypeAccess.Reads(SchoolTypes.LedgerEntry),
             ]),

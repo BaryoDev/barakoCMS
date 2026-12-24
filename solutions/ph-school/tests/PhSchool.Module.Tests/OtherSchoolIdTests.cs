@@ -78,7 +78,10 @@ public class OtherSchoolIdTests(SchoolHost host)
 
     /// <summary>What a teacher may update goes by the class or section, so an unknown one is refused before the reference is looked up.</summary>
     private static bool GoesByTheRow(string type, string field) =>
-        (type, field) is (SchoolTypes.ClassRecordItem, "Class") or (SchoolTypes.Score, "Class") or (SchoolTypes.AttendanceDay, "Section");
+        (type, field) is (SchoolTypes.ClassRecordItem, "Class") or (SchoolTypes.Score, "Class") or (SchoolTypes.AttendanceDay, "Section")
+            or (SchoolTypes.LearningRating, "Class") or (SchoolTypes.YearEndRating, "Class")
+        // Nobody updates these at all.
+        || type is SchoolTypes.TermLock or SchoolTypes.TermReopening;
 
     [Fact]
     public async Task No_route_for_one_entry_knows_an_id_of_another_school()
@@ -112,6 +115,34 @@ public class OtherSchoolIdTests(SchoolHost host)
         }
     }
 
+    private static IEnumerable<IdUse> GradeUses(TestSchool school)
+    {
+        var (row, never) = (Guid.NewGuid(), Guid.NewGuid());
+        Func<HttpClient, Guid, Task<HttpResponseMessage>> Scores(Func<Guid, (Guid Class, Guid Item, Guid Enrolment)> of) => (by, id) =>
+        {
+            var (taught, item, enrolment) = of(id);
+            return by.PutAsJsonAsync($"/api/schools/classes/{taught}/scores", new { scores = new[] { new { itemId = item, enrolmentId = enrolment, points = 1 } } }, Ct);
+        };
+        const string scores = "PUT /api/schools/classes/{id}/scores";
+        yield return new(scores, school.Teacher, "class", Scores(id => (id, row, never)));
+        yield return new(scores, school.Teacher, "class-record-item", Scores(id => (school.Class, id, never)), HttpStatusCode.BadRequest);
+        yield return new(scores, school.Teacher, "enrolment", Scores(id => (school.Class, row, id)), HttpStatusCode.BadRequest);
+        yield return new("GET /api/schools/classes/{id}/grades", school.Principal, "class", (by, id) => by.GetAsync($"/api/schools/classes/{id}/grades", Ct));
+        yield return new("GET /api/schools/classes/{id}/grades", school.Principal, "school-term", (by, id) => by.GetAsync($"/api/schools/classes/{school.Class}/grades?termId={id}", Ct));
+        foreach (var (step, body) in new[] { ("lock", (object?)null), ("reopening", new { reason = "Sample" }) })
+        {
+            var route = $"POST /api/schools/classes/{{id}}/terms/{{termId}}/{step}";
+            Task<HttpResponseMessage> Send(HttpClient by, Guid taught, Guid term)
+            {
+                var path = $"/api/schools/classes/{taught}/terms/{term}/{step}";
+                return body is null ? by.PostAsync(path, null, Ct) : by.PostAsJsonAsync(path, body, Ct);
+            }
+
+            yield return new(route, school.Principal, "class", (by, id) => Send(by, id, school.Term));
+            yield return new(route, school.Principal, "school-term", (by, id) => Send(by, school.Class, id));
+        }
+    }
+
     private static List<IdUse> ModuleUses(TestSchool school, Guid assessed)
     {
         static Func<HttpClient, Guid, Task<HttpResponseMessage>> Get(string path) => (by, id) => by.GetAsync(string.Format(null, path, id), Ct);
@@ -133,6 +164,7 @@ public class OtherSchoolIdTests(SchoolHost host)
             new("POST /api/schools/assessments", school.Cashier, "payment-plan", (by, id) => Assess(by, id), HttpStatusCode.Conflict),
             new("POST /api/schools/assessments", school.Cashier, "enrolment", (by, id) => Assess(by, null, id), HttpStatusCode.OK),
         };
+        uses.AddRange(GradeUses(school));
         uses.Add(new("GET /api/schools/learners/{id}/health", school.HealthOfficer, "learner", Get("/api/schools/learners/{0}/health")));
         foreach (var form in OfficialForms.All.Where(f => f.FilledFrom is FormSubject.Section or FormSubject.Learner))
         {

@@ -3,41 +3,40 @@ using barakoCMS.Models;
 using Marten;
 using Marten.Linq.MatchesSql;
 using PhSchool.Module.ContentTypes;
+using PhSchool.Module.Grading;
 using PhSchool.Module.Mapping;
 
 namespace PhSchool.Module.Hooks;
 
-/// <summary>What both halves of a class record are held to. Only the teacher of the class writes in it, whatever else a caller may do.</summary>
-internal abstract class ClassRecordHook : SchoolHook
+/// <summary>An assessment. Only the teacher of the class writes in its record, whatever else a caller may do.</summary>
+internal sealed class ClassRecordItemHook(IDocumentSession session) : GradeHook(session)
 {
-    protected const string NotYourClass = "Only the teacher of this class may write in its record.";
+    // Two rows of one import are checked before either is stored.
+    private readonly HashSet<(Guid Class, Guid Term, string Component)> _examsHere = [];
+    private readonly IDocumentSession _session = session;
 
-    // Taken by both hooks, so the highest possible score cannot drop while a score is being saved.
-    protected static Task LockItemAsync(IContentHookContext context, Guid item, CancellationToken ct) =>
-        context.LockAsync($"phschool:item:{item}", ct);
-}
-
-internal sealed class ClassRecordItemHook(IDocumentSession session) : ClassRecordHook
-{
     public override string ContentType => SchoolTypes.ClassRecordItem;
 
     protected override async Task<IReadOnlyList<string>> CheckAsync(IContentHookContext context, EntryReader entry, CancellationToken ct)
     {
-        var taught = await FollowAsync(context, entry, "Class", SchoolTypes.Class, ct);
+        var taught = await HoldClassAsync(context, entry, ct);
         if (taught.RequiredReference("Teacher") != context.UserId)
         {
             return [NotYourClass];
         }
 
-        var errors = Moved(context, entry, "Class", "Term").ToList();
-        var section = await FollowAsync(context, taught, "Section", SchoolTypes.Section, ct);
-        var term = await FollowAsync(context, entry, "Term", SchoolTypes.Term, ct);
-        if (term.RequiredReference("SchoolYear") != section.RequiredReference("SchoolYear"))
+        List<string> errors = [.. await SavedMeanwhileAsync(context, ct), .. Moved(context, entry, "Class", "Term"), .. await TermProblemsAsync(context, taught, entry, ct)];
+        var component = entry.RequiredText("Component");
+        if (!AssessmentComponents.All.Contains(component))
         {
-            errors.Add("The term belongs to another school year than the class.");
+            errors.Add($"Field 'Component' is one of {string.Join(", ", AssessmentComponents.All)}.");
+        }
+        else if (AssessmentComponents.IsExam(component) && await IsSecondAsync(entry, component, ct))
+        {
+            errors.Add($"This class already has its {component} for this term. A term has one.");
         }
 
-        if (context.EntryId is { } id && await IsBelowAScoreAsync(context, id, entry.RequiredDecimal("HighestPossibleScore"), ct))
+        if (context.EntryId is { } id && await IsBelowAScoreAsync(id, entry.RequiredDecimal("HighestPossibleScore"), ct))
         {
             errors.Add("A learner already has a higher score than this highest possible score.");
         }
@@ -45,31 +44,42 @@ internal sealed class ClassRecordItemHook(IDocumentSession session) : ClassRecor
         return errors;
     }
 
-    private async Task<bool> IsBelowAScoreAsync(IContentHookContext context, Guid item, decimal highest, CancellationToken ct)
+    private async Task<bool> IsSecondAsync(EntryReader entry, string component, CancellationToken ct)
     {
-        await LockItemAsync(context, item, ct);
-        return await session.Query<Content>()
+        var (taught, term, own) = (entry.RequiredReference("Class"), entry.RequiredReference("Term"), entry.EntryId);
+        var held = await _session.Query<Content>()
+            .Where(c => c.ContentType == SchoolTypes.ClassRecordItem && c.Id != own && c.MatchesSql(
+                "d.data -> 'Data' ->> 'Class' = ? AND d.data -> 'Data' ->> 'Term' = ? AND d.data -> 'Data' ->> 'Component' = ?",
+                taught.ToString(), term.ToString(), component))
+            .AnyAsync(ct);
+        return held || (own == Guid.Empty && !_examsHere.Add((taught, term, component)));
+    }
+
+    private Task<bool> IsBelowAScoreAsync(Guid item, decimal highest, CancellationToken ct) =>
+        _session.Query<Content>()
             .Where(c => c.ContentType == SchoolTypes.Score && c.MatchesSql(
                 "d.data -> 'Data' ->> 'Item' = ? AND (d.data -> 'Data' ->> 'Points')::numeric > ?", item.ToString(), highest))
             .AnyAsync(ct);
-    }
 }
 
-internal sealed class ScoreHook : ClassRecordHook
+internal sealed class ScoreHook(IDocumentSession session) : GradeHook(session)
 {
     public override string ContentType => SchoolTypes.Score;
 
     protected override async Task<IReadOnlyList<string>> CheckAsync(IContentHookContext context, EntryReader entry, CancellationToken ct)
     {
-        var taught = await FollowAsync(context, entry, "Class", SchoolTypes.Class, ct);
+        var taught = await HoldClassAsync(context, entry, ct);
         if (taught.RequiredReference("Teacher") != context.UserId)
         {
             return [NotYourClass];
         }
 
-        await LockItemAsync(context, entry.RequiredReference("Item"), ct);
-        var errors = Moved(context, entry, "Item", "Enrolment").ToList();
         var item = await FollowAsync(context, entry, "Item", SchoolTypes.ClassRecordItem, ct);
+        List<string> errors =
+        [
+            .. await SavedMeanwhileAsync(context, ct), .. Moved(context, entry, "Item", "Enrolment"), .. await TermProblemsAsync(context, taught, item, ct),
+            .. await SeatProblemsAsync(context, taught, entry, ct),
+        ];
         if (item.RequiredReference("Class") != taught.EntryId)
         {
             errors.Add("The class record item belongs to another class.");
@@ -80,12 +90,76 @@ internal sealed class ScoreHook : ClassRecordHook
             errors.Add("The score is higher than the highest possible score.");
         }
 
-        var enrolment = await FollowAsync(context, entry, "Enrolment", SchoolTypes.Enrolment, ct);
-        if (enrolment.Reference("Section") != taught.RequiredReference("Section"))
+        if ((await OfLearnerAsync(SchoolTypes.ScoreExcuse, entry, ct)).Any(e => e.RequiredReference("Item") == item.EntryId))
         {
-            errors.Add("The learner is not in the section of this class.");
+            errors.Add("This learner is excused from it. The excuse has to be cancelled before a score is recorded.");
+        }
+
+        if ((await OfLearnerAsync(SchoolTypes.OutsideGrade, entry, ct)).Any(e => e.RequiredReference("Term") == item.RequiredReference("Term")))
+        {
+            errors.Add("This learner has a grade from another school for this term, so no score is recorded in it.");
         }
 
         return errors;
+    }
+}
+
+/// <summary>Whoever records an excuse is the one who approved it. A score and an excuse for one assessment cannot both stand.</summary>
+internal sealed class ScoreExcuseHook(IDocumentSession session) : GradeHook(session)
+{
+    public override string ContentType => SchoolTypes.ScoreExcuse;
+
+    protected override async Task<IReadOnlyList<string>> CheckAsync(IContentHookContext context, EntryReader entry, CancellationToken ct)
+    {
+        var taught = await HoldClassAsync(context, entry, ct);
+        var item = await FollowAsync(context, entry, "Item", SchoolTypes.ClassRecordItem, ct);
+        List<string> errors =
+        [
+            .. await SavedMeanwhileAsync(context, ct), .. Moved(context, entry, "Item", "Class", "Enrolment"), .. await TermProblemsAsync(context, taught, item, ct),
+            .. await SeatProblemsAsync(context, taught, entry, ct),
+        ];
+        if (item.RequiredReference("Class") != taught.EntryId)
+        {
+            errors.Add("The class record item belongs to another class.");
+        }
+
+        var stands = entry.YesNo("Cancelled") != true;
+        if (stands && (await OfLearnerAsync(SchoolTypes.Score, entry, ct)).Any(s => s.RequiredReference("Item") == item.EntryId))
+        {
+            errors.Add("This learner already has a score for it.");
+        }
+
+        // Never the caller's to say.
+        var before = context.Existing is { } held ? new EntryReader(entry.EntryId, ContentType, held) : null;
+        context.Data["ApprovedBy"] = (stands ? context.UserId : before?.Reference("ApprovedBy") ?? context.UserId).ToString();
+        return errors;
+    }
+}
+
+internal sealed class OutsideGradeHook(IDocumentSession session) : GradeHook(session)
+{
+    public override string ContentType => SchoolTypes.OutsideGrade;
+
+    protected override async Task<IReadOnlyList<string>> CheckAsync(IContentHookContext context, EntryReader entry, CancellationToken ct)
+    {
+        var taught = await HoldClassAsync(context, entry, ct);
+        List<string> errors =
+        [
+            .. await SavedMeanwhileAsync(context, ct), .. Moved(context, entry, "Class", "Term", "Enrolment"), .. await TermProblemsAsync(context, taught, entry, ct),
+            .. await SeatProblemsAsync(context, taught, entry, ct),
+        ];
+        if (entry.YesNo("Cancelled") != true && await HasAScoreAsync(entry, ct))
+        {
+            errors.Add("This learner already has scores in this class and term, so a grade from another school cannot stand for it.");
+        }
+
+        return errors;
+    }
+
+    private async Task<bool> HasAScoreAsync(EntryReader entry, CancellationToken ct)
+    {
+        var scores = await Entries.OfClassAndLearnerAsync(SchoolTypes.Score, entry.RequiredReference("Class"), entry.RequiredReference("Enrolment"), ct);
+        return (await Entries.TargetsAsync(scores, "Item", ct)).Values
+            .Any(i => new EntryReader(i, SchoolTypes.ClassRecordItem).Reference("Term") == entry.RequiredReference("Term"));
     }
 }
