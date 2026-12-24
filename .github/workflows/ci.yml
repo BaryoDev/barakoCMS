@@ -694,8 +694,19 @@ jobs:
           tar -xzf /tmp/gitleaks.tar.gz -C /usr/local/bin gitleaks
           gitleaks version
 
+      # HEAD, because the default reads every branch the checkout fetched: a finding on one branch
+      # then failed every open pull request. That branch still fails its own run, and everything
+      # that reaches master is in the history of the run that lets it in.
       - name: Secret scan (gitleaks)
-        run: gitleaks git . --config .gitleaks.toml --redact --verbose
+        run: |
+          set -euo pipefail
+          # The -- keeps HEAD a revision when a file has that name. gitleaks exits 0 when git fails
+          # and it read nothing, so a run that scanned no commits fails here.
+          gitleaks git . --log-opts="HEAD --" --config .gitleaks.toml --redact --verbose 2>&1 | tee /tmp/gitleaks.log
+          if ! grep -qE '[1-9][0-9]* commits scanned' /tmp/gitleaks.log; then
+            echo "::error::The secret scan read no commits."
+            exit 1
+          fi
 
       # Advisory only, and continue-on-error is correct here precisely because it is not the gate.
       # The Action annotates findings inline on the diff, which the binary cannot do. It needs an
