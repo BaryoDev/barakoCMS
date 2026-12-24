@@ -185,9 +185,9 @@ internal sealed partial class GradeSheet
             .. before.Select(e => StateOf(e.Class.Id, term.Id).Locked
                 ? OfEarlier(e, term).HasMark
                     ? $"{e.Section}, which the learner left{On(e)}, locked a grade for this term, and so did another section."
-                    : $"The learner has scores for this term in {e.Section}, which they left{On(e)}, and it was locked there without a grade for them."
-                : $"The learner has scores for this term in {e.Section}, which they left{On(e)}, and it is not locked there."),
-            "The school head decides which scores count.",
+                    : $"The learner has {Records} for this term in {e.Section}, which they left{On(e)}, and it was locked there without a grade for them."
+                : $"The learner has {Records} for this term in {e.Section}, which they left{On(e)}, and it is not locked there."),
+            $"The school head decides which {Records} count.",
         ]) with { NeedsDecision = true };
 
     private TermOutcome Decided(MovedTermDecision decision, SheetClass taught, Guid enrolment, IReadOnlyList<EarlierRecord> before, SheetTerm term)
@@ -208,7 +208,7 @@ internal sealed partial class GradeSheet
         }
     }
 
-    private static string On(EarlierRecord e) => e.GoneOn is { } on ? $" on {on:yyyy-MM-dd}" : string.Empty;
+    private static string On(EarlierRecord e) => e.GoneOn is { } on ? $" on {on.InWords()}" : string.Empty;
 
     private TermOutcome WorkOut(SheetClass taught, SheetTerm term, IReadOnlyList<Part> parts)
     {
@@ -219,8 +219,7 @@ internal sealed partial class GradeSheet
 
         if (Policy.Value.Descriptive is not null)
         {
-            var rating = parts is [var rated] ? Ratings.GetValueOrDefault((rated.Class.Id, term.Id, rated.Enrolment)) : null;
-            return None(term.Number, AnswerState.Refused, [TermGrading.NotNumerical(Policy.Value)]) with { Rating = rating };
+            return RatedOf(term, parts);
         }
 
         if (parts.Any(p => Outside.ContainsKey((p.Class.Id, term.Id, p.Enrolment))))
@@ -245,6 +244,19 @@ internal sealed partial class GradeSheet
         return new TermOutcome(TermMark.From(term.Number, result), result.State, result.Reasons, GradeWork.From(result));
     }
 
+    /// <summary>A rating is no number, so the mark stays empty and says why.</summary>
+    private TermOutcome RatedOf(SheetTerm term, IReadOnlyList<Part> parts)
+    {
+        (Guid, Guid, Guid)? key = parts is [var rated] ? (rated.Class.Id, term.Id, rated.Enrolment) : null;
+        var brought = key is { } one ? Outside.GetValueOrDefault(one) : null;
+        var rating = key is { } own && Ratings.GetValueOrDefault(own) is { } given ? given
+            : brought?.Code is { } code ? new SheetRating(code, $"Rated by {brought.School}.", brought.School)
+            : null;
+        return rating is not null
+            ? new TermOutcome(new TermMark(term.Number, null, TermGrading.NotNumerical(Policy.Value)), AnswerState.Given, [], Rating: rating)
+            : None(term.Number, AnswerState.Held, [brought is null ? "No rating is recorded for this term." : "What another school gave is a number, and this grade level has ratings. Cancel it and enter the rating."]);
+    }
+
     private TermOutcome OutsideOf(SheetTerm term, IReadOnlyList<Part> parts)
     {
         if (parts is not [var one])
@@ -253,7 +265,12 @@ internal sealed partial class GradeSheet
         }
 
         var brought = Outside[(one.Class.Id, term.Id, one.Enrolment)];
-        var mark = TermMark.From(new OutsideGrade(brought.School, term.Number, brought.Grade, brought.Evidence));
+        if (brought.Grade is not { } grade)
+        {
+            return None(term.Number, AnswerState.Refused, ["What another school gave is a rating, and this grade level has grades. Cancel it and enter the grade."]);
+        }
+
+        var mark = TermMark.From(new OutsideGrade(brought.School, term.Number, grade, brought.Evidence));
         return new TermOutcome(mark, mark.Grade is null ? AnswerState.Refused : AnswerState.Given, mark.Grade is null ? ["The grade from another school cannot be used as it is written."] : []);
     }
 

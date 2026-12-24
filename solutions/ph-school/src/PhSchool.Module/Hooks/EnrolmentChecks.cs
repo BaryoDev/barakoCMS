@@ -45,6 +45,22 @@ internal sealed class EnrolmentChecks(IDocumentSession session)
         return [.. seating.Problems.Where(p => codes.Contains(p.Code)).Select(p => p.Message)];
     }
 
+    /// <summary>Whether a section has attendance of a learner, or a class of it has a score, a grade or a rating.</summary>
+    public async Task<bool> HasRecordsInAsync(Guid section, Guid enrolment, CancellationToken ct)
+    {
+        var classes = (await _entries.PointingAtAsync(SchoolTypes.Class, "Section", section, SchoolEntries.MostInASection, ct)).Select(c => (Guid?)c.Id).ToList();
+        foreach (var type in (string[])[SchoolTypes.AttendanceDay, .. SchoolTypes.RecordsOfLearners])
+        {
+            var held = (await _entries.PointingAtAsync(type, "Enrolment", enrolment, SchoolEntries.MostInASchool, ct)).Select(e => new EntryReader(e, type));
+            if (held.Any(e => type == SchoolTypes.AttendanceDay ? e.Reference("Section") == section : classes.Contains(e.Reference("Class"))))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Whether a completed enrolment may be open again. A next year that has begun was built on it being finished.</summary>
     public async Task<IReadOnlyList<string>> UndoAsync(Enrolment completed, EntryReader entry, CancellationToken ct)
     {

@@ -3,18 +3,29 @@ using System.Text.Json.Serialization;
 using barakoCMS.Models;
 using PhSchool.Module.Features;
 using PhSchool.Module.Forms;
+using PhSchool.Module.Mapping;
 using PhSchool.Rules.Grading;
 using PhSchool.Rules.Model;
 
 namespace PhSchool.Module.Grading;
 
-internal sealed record SheetTerm(Guid Id, int Number, DateOnly StartsOn, DateOnly EndsOn, int? ClassDays);
+internal sealed record SheetTerm(Guid Id, int Number, DateOnly StartsOn, DateOnly EndsOn, int? ClassDays)
+{
+    public static SheetTerm From(EntryReader term) =>
+        new(term.EntryId, term.RequiredInt("Number"), term.RequiredDate("StartsOn"), term.RequiredDate("EndsOn"), term.Int("ClassDays"));
+}
 
 internal sealed record SheetItem(Guid Id, Guid Class, Guid Term, string Title, string Component, decimal Highest, DateOnly GivenOn);
 
 internal sealed record SheetExcuse(string Reason, Guid ApprovedBy);
 
-internal sealed record SheetRating(string Code, string? Narrative);
+/// <param name="Code">As the rules write it.</param>
+/// <param name="Narrative">What the teacher said about it.</param>
+/// <param name="School">The other school that gave it.</param>
+internal sealed record SheetRating(string Code, string? Narrative, string? School = null);
+
+/// <summary>What another school gave for a term: a grade, or a rating at a level that has those.</summary>
+internal sealed record SheetOutside(string School, int? Grade, string? Code, string Evidence);
 
 /// <summary>What one learner has in one learning area for one term. Without a grade there is always a reason.</summary>
 /// <param name="Mark">The grade as the rules read it.</param>
@@ -107,7 +118,7 @@ internal sealed partial class GradeSheet
 
     public required IReadOnlyDictionary<(Guid Item, Guid Enrolment), SheetExcuse> Excuses { get; init; }
 
-    public required IReadOnlyDictionary<(Guid Class, Guid Term, Guid Enrolment), (string School, int Grade, string Evidence)> Outside { get; init; }
+    public required IReadOnlyDictionary<(Guid Class, Guid Term, Guid Enrolment), SheetOutside> Outside { get; init; }
 
     public required IReadOnlyDictionary<(Guid Class, Guid Term, Guid Enrolment), SheetRating> Ratings { get; init; }
 
@@ -125,6 +136,9 @@ internal sealed partial class GradeSheet
     public required string Rules { get; init; }
 
     public bool IsDescriptive => Policy.IsGiven && Policy.Value.Descriptive is not null;
+
+    /// <summary>What teachers record about a learner at this grade level, as it is said in a message.</summary>
+    public string Records => IsDescriptive ? "ratings" : "scores";
 
     public TermState StateOf(Guid taught, Guid term) => States.GetValueOrDefault((taught, term), TermState.NeverLocked);
 

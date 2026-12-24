@@ -47,11 +47,31 @@ internal sealed class MovedLearners(IDocumentSession session)
 
             if (item.RequiredDate("GivenOn") >= on)
             {
-                return $"The learner left this section on {on:yyyy-MM-dd}, before this was given.";
+                return $"The learner left this section on {on.InWords()}, before this was given.";
             }
         }
 
         return await LockedProblemAsync(taught, enrolment, item.RequiredReference("Term"), ct);
+    }
+
+    /// <summary>Why no rating is recorded for this learner in a term, or null. The section they left can still correct one of a term they were there in.</summary>
+    public async Task<string?> RatingProblemAsync(EntryReader taught, EntryReader enrolment, SheetTerm term, CancellationToken ct)
+    {
+        var section = taught.RequiredReference("Section");
+        if (enrolment.Reference("Section") != section)
+        {
+            if (SectionMoves.LeftOn(enrolment, section) is not { } on)
+            {
+                return "The learner is not in the section of this class.";
+            }
+
+            if (term.StartsOn >= on)
+            {
+                return $"The learner left this section on {on.InWords()}, before this term began.";
+            }
+        }
+
+        return await LockedProblemAsync(taught, enrolment, term.Id, ct);
     }
 
     /// <summary>Why a class changes nothing in this term about a learner who is in another section now, or null.</summary>
@@ -154,7 +174,7 @@ internal sealed class MovedTermDecisionHook(IDocumentSession session, TimeProvid
         var choice = entry.RequiredChoice("Choice", Choices.MovedTermChoices);
         if ((choice == MovedTermChoice.NotCounted) == isHere && choice != MovedTermChoice.EarlierSection)
         {
-            return [isHere ? "The section teaches this learning area, so some of the scores have to count." : "The section the learner is in now does not teach this learning area."];
+            return [isHere ? $"The section teaches this learning area, so some of the {sheet.Records} have to count." : "The section the learner is in now does not teach this learning area."];
         }
 
         if (choice == MovedTermChoice.BothSections && sheet.IsDescriptive)

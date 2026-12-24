@@ -63,15 +63,15 @@ internal static class GradeTypeDefinitions
         Reference("Class", SchoolTypes.Class).Required(), Reference("Enrolment", SchoolTypes.Enrolment).Required(), Text("Code", 10).Required()).Clearable();
 
     private static ContentTypeDefinition OutsideGrade() => Type(
-        SchoolTypes.OutsideGrade, "Grade from another school", "A term grade a transferee brought. It is kept as the other school gave it.",
+        SchoolTypes.OutsideGrade, "Grade from another school", "A term grade a transferee brought, or the rating at a grade level that has ratings. It is kept as the other school gave it.",
         [OneEach("OneGradePerTerm", "Class", "Term", "Enrolment")],
         Reference("Class", SchoolTypes.Class).Required(), Reference("Term", SchoolTypes.Term).Required(),
-        Reference("Enrolment", SchoolTypes.Enrolment).Required(), Text("School").Required(), Whole("Grade", 0, 100).Required(),
+        Reference("Enrolment", SchoolTypes.Enrolment).Required(), Text("School").Required(), Whole("Grade", 0, 100), Text("Code", 10),
         Text("Evidence", 500).Required(), YesNo("Cancelled"));
 
     private static ContentTypeDefinition MovedTermDecision() => Type(
         SchoolTypes.MovedTermDecision, "Term of a learner who moved",
-        "Which scores count for a learner who went to another section before the term was locked. Class is the one the learner is in now.",
+        "Which scores or ratings count for a learner who went to another section before the term was locked. Class is the one the learner is in now.",
         [OneEach("OneDecisionPerTerm", "Class", "Term", "Enrolment")],
         Reference("Class", SchoolTypes.Class).Required(), Reference("Term", SchoolTypes.Term).Required(), Reference("Enrolment", SchoolTypes.Enrolment).Required(),
         Choice("Choice", Choices.MovedTermChoices.Keys).Required(), Reference("FromClass", SchoolTypes.Class),

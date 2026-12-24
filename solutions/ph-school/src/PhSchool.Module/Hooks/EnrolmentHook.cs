@@ -72,7 +72,8 @@ internal sealed class EnrolmentHook(EnrolmentChecks checks, TimeProvider clock) 
             errors.AddRange(await checks.SeatAsync(enrolment, entry, ct));
         }
 
-        errors.AddRange(SectionChange.Record(context, before, entry, enrolment.Status, clock.Today(), SchoolMapper.ToSpan(new EntryReader(year, SchoolTypes.SchoolYear))));
+        var nothingThere = Changed(before, entry, "Section").Any() && before.Reference("Section") is { } left && !await checks.HasRecordsInAsync(left, id, ct);
+        errors.AddRange(SectionChange.Record(context, before, entry, enrolment.Status, nothingThere, clock.Today(), SchoolMapper.ToSpan(new EntryReader(year, SchoolTypes.SchoolYear))));
 
         return errors;
     }

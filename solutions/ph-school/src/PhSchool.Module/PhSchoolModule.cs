@@ -68,7 +68,7 @@ public sealed class PhSchoolModule : IBarakoModule
         services.AddScoped<IContentLifecycleHook, ReportCardIssueHook>();
 
         services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.SubsidyGrant, "Enrolment", "Program"));
-        services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.BillingStatement, "SchoolYear", "Program"));
+        services.AddScoped<IContentLifecycleHook, BillingStatementHook>();
         services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.Instalment, "Enrolment", "Number"));
         services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.BillingSummaryLine, "Statement"));
         services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.TransferRecord, "Learner"));
@@ -78,6 +78,7 @@ public sealed class PhSchoolModule : IBarakoModule
         services.AddScoped<IContentLifecycleHook, BillingLineHook>();
 
         services.AddScoped<SchoolInstaller>();
+        services.AddScoped<SchoolUpdater>();
         services.AddScoped<VoucherLoader>();
         services.AddScoped<FormFilling>();
         services.AddScoped<FormLoader>();
@@ -117,7 +118,8 @@ public sealed class PhSchoolModule : IBarakoModule
 
     public async Task SeedAsync(IModuleSeedContext context, CancellationToken ct)
     {
-        // Seeds the default tenant only. Every other school gets its types from POST /api/schools/setup.
+        // Seeds the default tenant. Every other school gets its types from POST /api/schools/setup, and what a later
+        // version adds from the updater.
         var report = await context.Services.GetRequiredService<SchoolInstaller>().StageAsync(ct);
         foreach (var refused in report.Refused)
         {
@@ -128,5 +130,6 @@ public sealed class PhSchoolModule : IBarakoModule
         await SchoolRoleSeeder.SeedAsync(context.Services.GetRequiredService<IDocumentSession>(), ct);
 
         await CapabilityDefaults.For(SchoolCapabilities.SetUp).GrantedTo(SystemRoles.Admin).GrantAsync(context, ct);
+        await context.Services.GetRequiredService<SchoolUpdater>().UpdateAllAsync(ct);
     }
 }

@@ -40,7 +40,7 @@ public class StatementTests(SchoolHost host)
                 5 => ("payment", "SAMPLE-PROGRAM", 0L, -centavos),
                 _ => ("refund", null, centavos, 0L),
             };
-            var data = (Dictionary<string, object>)Entry(enrolment, kind, centavos / 100m);
+            var data = (Dictionary<string, object>)Entry(enrolment, kind, centavos / 100m, on: kind == "refund" ? "2027-06-20" : "2027-06-15");
             if (program is not null)
             {
                 data["Program"] = program;

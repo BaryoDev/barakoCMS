@@ -18,6 +18,12 @@ internal static class LockedGrades
     public static async Task<bool> InYearAsync(IDocumentSession session, SchoolEntries entries, Guid year, CancellationToken ct)
     {
         await TermStates.HoldYearAsync(session, year, ct);
+        return await AnyInYearAsync(entries, year, ct);
+    }
+
+    /// <summary>The same without holding anything, so it can be out of date a moment later.</summary>
+    public static async Task<bool> AnyInYearAsync(SchoolEntries entries, Guid year, CancellationToken ct)
+    {
         var sections = await entries.PointingAtAsync(SchoolTypes.Section, "SchoolYear", year, SchoolEntries.MostInASchool, ct);
         var classes = await entries.PointingAtAnyAsync(SchoolTypes.Class, "Section", [.. sections.Select(s => s.Id)], SchoolEntries.MostInASchool, ct);
         return await TermStates.AnyLockedAsync(entries, [.. classes.Select(c => c.Id)], ct);

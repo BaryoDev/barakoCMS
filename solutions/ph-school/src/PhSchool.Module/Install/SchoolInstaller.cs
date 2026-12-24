@@ -15,7 +15,8 @@ internal sealed record InstallReport(
 
 /// <summary>
 /// Adds the content types, fields and status steps this version needs and a school does not have yet. It never
-/// removes or changes what is stored: a difference is reported and left alone.
+/// removes or changes what is stored, but for a field that this version had to make optional. Any other difference is
+/// reported and left alone.
 /// </summary>
 internal sealed class SchoolInstaller(IDocumentSession session, IContentSourcingPolicy sourcing)
 {
@@ -73,7 +74,8 @@ internal sealed class SchoolInstaller(IDocumentSession session, IContentSourcing
     {
         var missing = wanted.Fields.Where(f => stored.Fields.All(s => s.Name != f.Name)).ToList();
         var steps = MissingSteps(stored, wanted);
-        if (missing.Count + steps.Count == 0)
+        var loosened = stored.Fields.Where(f => f.IsRequired && SchoolTypeDefinitions.NoLongerRequired(stored.Name, f.Name)).ToList();
+        if (missing.Count + steps.Count + loosened.Count == 0)
         {
             return [];
         }
@@ -94,6 +96,12 @@ internal sealed class SchoolInstaller(IDocumentSession session, IContentSourcing
         {
             stored.Lifecycle!.Transitions.Add(step);
             said.Add($"{stored.Name} step {step.Name}");
+        }
+
+        foreach (var field in loosened)
+        {
+            field.IsRequired = false;
+            said.Add($"{stored.Name}.{field.Name} (optional now)");
         }
 
         stored.UpdatedAt = DateTime.UtcNow;
