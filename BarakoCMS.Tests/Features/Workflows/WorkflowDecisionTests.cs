@@ -755,11 +755,14 @@ public class WorkflowDecisionTests(IntegrationTestFixture fixture)
     public async Task A_decision_that_is_not_ready_answers_409_with_Retry_After()
     {
         var user = await CallerAsync();
-        var (_, notReady) = await SeedHandBuiltAsync(TenantScopes.TenantIdFor(Tenant.DefaultSlug), user.Id, parked: false);
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            var (_, notReady) = await SeedHandBuiltAsync(TenantScopes.TenantIdFor(Tenant.DefaultSlug), user.Id, parked: false);
 
-        var answer = await AnswerAsync(user.Client, notReady, Approve);
-        answer.StatusCode.Should().Be(HttpStatusCode.Conflict);
-        answer.Headers.RetryAfter!.Delta.Should().Be(TimeSpan.FromSeconds(1));
+            var answer = await AnswerAsync(user.Client, notReady, Approve);
+            answer.StatusCode.Should().Be(HttpStatusCode.Conflict);
+            answer.Headers.RetryAfter!.Delta.Should().Be(TimeSpan.FromSeconds(1));
+        });
     }
 
     [Fact]

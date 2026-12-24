@@ -300,9 +300,13 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
         var calls = new Calls();
         var host = HostWith(calls);
         var tenant = NewReal();
-        var id = await SeedAsync(tenant, Unsafe);
+        Guid id = default;
 
-        await _fixture.WithWorkflowRunnersPausedAsync(() => DrainAsync(RunnerOf(host), tenant), Ct);
+        await _fixture.WithWorkflowRunnersPausedAsync(async () =>
+        {
+            id = await SeedAsync(tenant, Unsafe);
+            await DrainAsync(RunnerOf(host), tenant);
+        }, Ct);
 
         calls.Seen.Should().Equal(Unsafe);
         var step = (await LoadAsync(tenant, id)).Actions[0];
@@ -371,9 +375,13 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
         var calls = new Calls();
         var host = HostWith(calls, new RecordingEmailProvider());
         var tenant = NewReal();
-        var id = await SeedAsync(tenant, "NoSuchAction");
+        Guid id = default;
 
-        await _fixture.WithWorkflowRunnersPausedAsync(() => DrainAsync(RunnerOf(host), tenant), Ct);
+        await _fixture.WithWorkflowRunnersPausedAsync(async () =>
+        {
+            id = await SeedAsync(tenant, "NoSuchAction");
+            await DrainAsync(RunnerOf(host), tenant);
+        }, Ct);
 
         calls.Seen.Should().Contain("handler:" + id);
     }
@@ -554,9 +562,13 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
     {
         var first = new WorkflowActionAttempt { ActionType = Safe, Compensate = new WorkflowCompensation { Type = compensateType } };
         var failing = new WorkflowActionAttempt { ActionType = "NoSuchAction", OnFailure = WorkflowFailurePolicy.Halt };
-        var id = await SeedAttemptsAsync(tenant, [first, failing]);
+        Guid id = default;
 
-        await _fixture.WithWorkflowRunnersPausedAsync(() => DrainAsync(RunnerOf(host), tenant), Ct);
+        await _fixture.WithWorkflowRunnersPausedAsync(async () =>
+        {
+            id = await SeedAttemptsAsync(tenant, [first, failing]);
+            await DrainAsync(RunnerOf(host), tenant);
+        }, Ct);
 
         return await LoadAsync(tenant, id);
     }
@@ -643,9 +655,13 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
         var first = new WorkflowActionAttempt { ActionType = Safe, Compensate = new WorkflowCompensation { Type = Unsafe } };
         var second = new WorkflowActionAttempt { ActionType = Safe };
         var failing = new WorkflowActionAttempt { ActionType = "NoSuchAction", OnFailure = WorkflowFailurePolicy.Halt };
-        var id = await SeedAttemptsAsync(tenant, [first, second, failing]);
+        Guid id = default;
 
-        await _fixture.WithWorkflowRunnersPausedAsync(() => DrainAsync(RunnerOf(host), tenant), Ct);
+        await _fixture.WithWorkflowRunnersPausedAsync(async () =>
+        {
+            id = await SeedAttemptsAsync(tenant, [first, second, failing]);
+            await DrainAsync(RunnerOf(host), tenant);
+        }, Ct);
 
         var run = await LoadAsync(tenant, id);
         run.Actions[0].Compensation!.Status.Should().Be(CompensationStatus.Succeeded, "a real tenant runs the compensation whatever it says");
@@ -744,9 +760,13 @@ public class ScratchRunWorkflowGateTests : IAsyncLifetime
         var calls = new Calls();
         var host = HostWith(calls);
         var tenant = NewReal();
-        var id = await SeedAsync(tenant, Unsafe);
+        Guid id = default;
 
-        await _fixture.WithWorkflowRunnersPausedAsync(async () => await RunnerOf(host).DrainAsync(tenant, Roomy, Ct), Ct);
+        await _fixture.WithWorkflowRunnersPausedAsync(async () =>
+        {
+            id = await SeedAsync(tenant, Unsafe);
+            await RunnerOf(host).DrainAsync(tenant, Roomy, Ct);
+        }, Ct);
 
         calls.Seen.Should().Equal(Unsafe);
         (await LoadAsync(tenant, id)).Actions[0].SkippedInTest.Should().BeFalse();

@@ -856,13 +856,13 @@ public class WorkflowWaitTests(IntegrationTestFixture fixture)
 
             using var scope = fixture.Services.CreateScopeForTenant(other);
             woken = await scope.ServiceProvider.GetRequiredService<IWorkflowWaits>().SignalAsync("Iso.Kind", key, null, null, Ct);
+
+            woken.Should().Be(1, "the run on the key in the signal's own tenant is resumed");
+            (await _harness.LoadRunAsync(here.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked, "the same key in another tenant is another wait");
+
+            await using var session = _harness.Store.QuerySession(other);
+            (await session.LoadAsync<WorkflowRun>(there.Id, Ct))!.Actions[0].Status.Should().Be(AttemptStatus.Pending);
         });
-
-        woken.Should().Be(1, "the run on the key in the signal's own tenant is resumed");
-        (await _harness.LoadRunAsync(here.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked, "the same key in another tenant is another wait");
-
-        await using var session = _harness.Store.QuerySession(other);
-        (await session.LoadAsync<WorkflowRun>(there.Id, Ct))!.Actions[0].Status.Should().Be(AttemptStatus.Pending);
     }
 
     /// <summary>

@@ -5,6 +5,7 @@ using barakoCMS.Features.Workflows;
 using barakoCMS.Infrastructure.Realtime;
 using barakoCMS.Models;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using BarakoCMS.Tests.SampleProbe;
 using FluentAssertions;
 using Microsoft.AspNetCore.SignalR;
@@ -82,6 +83,21 @@ public class WorkflowRunLiveTests(SampleProbeHost host) : IClassFixture<SamplePr
         return run;
     }
 
+    // The probe host has its own database and runner, so the fixture's pause does not reach it.
+    private async Task WithProbeRunnerPausedAsync(Func<Task> body)
+    {
+        var runner = host.Services.GetServices<IHostedService>().OfType<WorkflowRunner>().Single();
+        await runner.StopAsync(Ct);
+        try
+        {
+            await body();
+        }
+        finally
+        {
+            await runner.StartAsync(CancellationToken.None);
+        }
+    }
+
     [Fact]
     public async Task A_caller_without_view_workflow_runs_cannot_subscribe()
     {
@@ -114,28 +130,31 @@ public class WorkflowRunLiveTests(SampleProbeHost host) : IClassFixture<SamplePr
     {
         var caller = await host.CallerHoldingAsync(ViewRuns);
         var workflowId = Guid.NewGuid();
-        var run = await StoreRunAsync(workflowId);
-        await using var listening = await Listening.StartAsync(host, caller.Token);
-
-        await using (var session = host.OpenSession())
+        await WithProbeRunnerPausedAsync(async () =>
         {
-            var stored = await session.LoadAsync<WorkflowRun>(run.Id, Ct);
-            stored!.Actions[0].Status = AttemptStatus.Succeeded;
-            stored.Recompute();
-            session.Update(stored);
-            await session.SaveChangesAsync(Ct);
-        }
+            var run = await StoreRunAsync(workflowId);
+            await using var listening = await Listening.StartAsync(host, caller.Token);
 
-        var seen = await listening.UntilRunAsync(run.Id);
-        seen.Should().NotBeEmpty();
+            await using (var session = host.OpenSession())
+            {
+                var stored = await session.LoadAsync<WorkflowRun>(run.Id, Ct);
+                stored!.Actions[0].Status = AttemptStatus.Succeeded;
+                stored.Recompute();
+                session.Update(stored);
+                await session.SaveChangesAsync(Ct);
+            }
 
-        var res = await caller.Client.GetAsync($"/api/workflow-runs?workflowId={workflowId}&changedSince=2020-01-01T00:00:00Z", Ct);
-        res.StatusCode.Should().Be(HttpStatusCode.OK);
-        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(Ct));
-        var items = doc.RootElement.GetProperty("items");
-        items.GetArrayLength().Should().Be(1);
-        items[0].GetProperty("id").GetGuid().Should().Be(run.Id);
-        items[0].GetProperty("actions")[0].GetProperty("status").GetString().Should().Be("Succeeded");
+            var seen = await listening.UntilRunAsync(run.Id);
+            seen.Should().NotBeEmpty();
+
+            var res = await caller.Client.GetAsync($"/api/workflow-runs?workflowId={workflowId}&changedSince=2020-01-01T00:00:00Z", Ct);
+            res.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(Ct));
+            var items = doc.RootElement.GetProperty("items");
+            items.GetArrayLength().Should().Be(1);
+            items[0].GetProperty("id").GetGuid().Should().Be(run.Id);
+            items[0].GetProperty("actions")[0].GetProperty("status").GetString().Should().Be("Succeeded");
+        });
     }
 
     [Fact]
@@ -160,37 +179,40 @@ public class WorkflowRunLiveTests(SampleProbeHost host) : IClassFixture<SamplePr
     {
         var caller = await host.CallerHoldingAsync(ViewRuns);
         var workflowId = Guid.NewGuid();
-        var run = await StoreRunAsync(workflowId);
-        var url = $"/api/workflow-runs?workflowId={workflowId}";
-
-        var first = await caller.Client.GetAsync(url, Ct);
-        first.StatusCode.Should().Be(HttpStatusCode.OK);
-        var etag = first.Headers.ETag;
-        etag.Should().NotBeNull();
-        etag!.IsWeak.Should().BeTrue();
-        using (var doc = JsonDocument.Parse(await first.Content.ReadAsStringAsync(Ct)))
-            doc.RootElement.GetProperty("items").GetArrayLength().Should().Be(1);
-
-        var again = new HttpRequestMessage(HttpMethod.Get, url);
-        again.Headers.IfNoneMatch.Add(etag);
-        var second = await caller.Client.SendAsync(again, Ct);
-        second.StatusCode.Should().Be(HttpStatusCode.NotModified);
-        (await second.Content.ReadAsStringAsync(Ct)).Should().BeEmpty();
-
-        await using (var session = host.OpenSession())
+        await WithProbeRunnerPausedAsync(async () =>
         {
-            var stored = await session.LoadAsync<WorkflowRun>(run.Id, Ct);
-            stored!.Actions[0].Status = AttemptStatus.Succeeded;
-            stored.Recompute();
-            session.Update(stored);
-            await session.SaveChangesAsync(Ct);
-        }
+            var run = await StoreRunAsync(workflowId);
+            var url = $"/api/workflow-runs?workflowId={workflowId}";
 
-        var changed = new HttpRequestMessage(HttpMethod.Get, url);
-        changed.Headers.IfNoneMatch.Add(etag);
-        var third = await caller.Client.SendAsync(changed, Ct);
-        third.StatusCode.Should().Be(HttpStatusCode.OK);
-        third.Headers.ETag.Should().NotBe(etag);
+            var first = await caller.Client.GetAsync(url, Ct);
+            first.StatusCode.Should().Be(HttpStatusCode.OK);
+            var etag = first.Headers.ETag;
+            etag.Should().NotBeNull();
+            etag!.IsWeak.Should().BeTrue();
+            using (var doc = JsonDocument.Parse(await first.Content.ReadAsStringAsync(Ct)))
+                doc.RootElement.GetProperty("items").GetArrayLength().Should().Be(1);
+
+            var again = new HttpRequestMessage(HttpMethod.Get, url);
+            again.Headers.IfNoneMatch.Add(etag);
+            var second = await caller.Client.SendAsync(again, Ct);
+            second.StatusCode.Should().Be(HttpStatusCode.NotModified);
+            (await second.Content.ReadAsStringAsync(Ct)).Should().BeEmpty();
+
+            await using (var session = host.OpenSession())
+            {
+                var stored = await session.LoadAsync<WorkflowRun>(run.Id, Ct);
+                stored!.Actions[0].Status = AttemptStatus.Succeeded;
+                stored.Recompute();
+                session.Update(stored);
+                await session.SaveChangesAsync(Ct);
+            }
+
+            var changed = new HttpRequestMessage(HttpMethod.Get, url);
+            changed.Headers.IfNoneMatch.Add(etag);
+            var third = await caller.Client.SendAsync(changed, Ct);
+            third.StatusCode.Should().Be(HttpStatusCode.OK);
+            third.Headers.ETag.Should().NotBe(etag);
+        });
     }
 
     [Fact]
@@ -198,15 +220,18 @@ public class WorkflowRunLiveTests(SampleProbeHost host) : IClassFixture<SamplePr
     {
         var caller = await host.CallerHoldingAsync(ViewRuns);
         var workflowId = Guid.NewGuid();
-        await StoreRunAsync(workflowId);
-        var url = $"/api/workflow-runs?workflowId={workflowId}";
+        await WithProbeRunnerPausedAsync(async () =>
+        {
+            await StoreRunAsync(workflowId);
+            var url = $"/api/workflow-runs?workflowId={workflowId}";
 
-        var first = await caller.Client.GetAsync(url, Ct);
-        var second = await caller.Client.GetAsync(url, Ct);
+            var first = await caller.Client.GetAsync(url, Ct);
+            var second = await caller.Client.GetAsync(url, Ct);
 
-        first.StatusCode.Should().Be(HttpStatusCode.OK);
-        second.StatusCode.Should().Be(HttpStatusCode.OK);
-        second.Headers.ETag.Should().Be(first.Headers.ETag, "the same list gives the same tag");
+            first.StatusCode.Should().Be(HttpStatusCode.OK);
+            second.StatusCode.Should().Be(HttpStatusCode.OK);
+            second.Headers.ETag.Should().Be(first.Headers.ETag, "the same list gives the same tag");
+        });
     }
 
     [Fact]
@@ -275,20 +300,23 @@ public class WorkflowRunLiveTests(SampleProbeHost host) : IClassFixture<SamplePr
     {
         var caller = await host.CallerHoldingAsync(ViewRuns);
         var workflowId = Guid.NewGuid();
-        await StoreRunAsync(workflowId);
-        var url = $"/api/workflow-runs?workflowId={workflowId}";
-
-        var ok = await caller.Client.GetAsync(url, Ct);
-        var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.IfNoneMatch.Add(ok.Headers.ETag!);
-        var notModified = await caller.Client.SendAsync(request, Ct);
-
-        ok.StatusCode.Should().Be(HttpStatusCode.OK);
-        notModified.StatusCode.Should().Be(HttpStatusCode.NotModified);
-        foreach (var response in new[] { ok, notModified })
+        await WithProbeRunnerPausedAsync(async () =>
         {
-            response.Headers.CacheControl!.Private.Should().BeTrue();
-            response.Headers.CacheControl.NoCache.Should().BeTrue();
-        }
+            await StoreRunAsync(workflowId);
+            var url = $"/api/workflow-runs?workflowId={workflowId}";
+
+            var ok = await caller.Client.GetAsync(url, Ct);
+            var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.IfNoneMatch.Add(ok.Headers.ETag!);
+            var notModified = await caller.Client.SendAsync(request, Ct);
+
+            ok.StatusCode.Should().Be(HttpStatusCode.OK);
+            notModified.StatusCode.Should().Be(HttpStatusCode.NotModified);
+            foreach (var response in new[] { ok, notModified })
+            {
+                response.Headers.CacheControl!.Private.Should().BeTrue();
+                response.Headers.CacheControl.NoCache.Should().BeTrue();
+            }
+        });
     }
 }

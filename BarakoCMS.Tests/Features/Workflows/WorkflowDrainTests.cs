@@ -719,16 +719,16 @@ public class WorkflowDrainTests(IntegrationTestFixture fixture) : IAsyncLifetime
             }
 
             result = await DrainAsync(drained);
-        });
 
-        runs.Should().HaveCount(3);
-        result.Completed.Should().ContainSingle().Which.RunId.Should().Be(runs[drained].Id);
-        TimesRun(runs[drained]).Should().Be(1);
-        foreach (var tenant in new[] { otherScratch, real })
-        {
-            TimesRun(runs[tenant]).Should().Be(0, $"{tenant} was not named");
-            (await LoadAsync(tenant, runs[tenant].Id)).Status.Should().Be(RunStatus.Pending);
-        }
+            runs.Should().HaveCount(3);
+            result.Completed.Should().ContainSingle().Which.RunId.Should().Be(runs[drained].Id);
+            TimesRun(runs[drained]).Should().Be(1);
+            foreach (var tenant in new[] { otherScratch, real })
+            {
+                TimesRun(runs[tenant]).Should().Be(0, $"{tenant} was not named");
+                (await LoadAsync(tenant, runs[tenant].Id)).Status.Should().Be(RunStatus.Pending);
+            }
+        });
     }
 
     [Theory]
