@@ -168,7 +168,8 @@ public class KeptGradeTests(SchoolHost host)
         var path = $"/api/tenants/{two.School.Slug}/exports";
         var job = JsonDocument.Parse(await ShouldBeAsync(await platform.PostAsJsonAsync(path, new { }, Ct), HttpStatusCode.Accepted)).RootElement.GetProperty("id").GetGuid();
         var state = string.Empty;
-        for (var tries = 0; tries < 240 && state is not ("Completed" or "Failed"); tries++)
+        // On a busy machine the job may wait for core's next look at its queue, which is once a minute.
+        for (var tries = 0; tries < 600 && state is not ("Completed" or "Failed"); tries++)
         {
             await Task.Delay(250, Ct);
             state = (await ReadAsync(platform, $"{path}/{job}")).GetProperty("state").GetString();
