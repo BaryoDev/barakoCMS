@@ -23,6 +23,20 @@ public sealed class OfficialDocumentTests
     }
 
     [Fact]
+    public void Every_field_stands_with_the_label_it_was_checked_against()
+    {
+        string file = Path.Combine(BlankMapFiles.PinFolder, "beef.tsv");
+        string[] lines = [.. Map.Fields.Select(field => $"{field.Kind} {field.At}{(field.Kind == DocumentFieldKind.Tick ? $" box {field.Nth} is {field.Is}" : "")}\t{field.Bind}\t{field.Label}{(field.After is null ? "" : $" (after: {field.After})")}")];
+        if (Environment.GetEnvironmentVariable("PHSCHOOL_WRITE_PINS") == "1")
+        {
+            File.WriteAllLines(file, lines);
+        }
+
+        lines.Should().NotBeEmpty();
+        lines.Should().Equal(File.ReadAllLines(file));
+    }
+
+    [Fact]
     public void Every_field_of_the_map_gets_its_value_and_every_box_its_mark()
     {
         FilledDocument filled = DocumentFiller.Fill(Map, Blank(), SampleEnrollmentData.Beef(everyBox: true));
@@ -53,6 +67,26 @@ public sealed class OfficialDocumentTests
         XElement[] after = Paragraphs(DocumentFiller.Fill(Map, Blank(), SampleEnrollmentData.Beef()).File);
 
         string.Concat(after[at..(at + boxes)].Select(box => Own(box) switch { "" => "_", "\u00A0 " => " ", string letter => letter.Trim() })).Should().Be(expected.PadRight(boxes, '_'));
+    }
+
+    [Fact]
+    public void The_widest_letter_is_drawn_in_its_box_whatever_fonts_the_computer_has()
+    {
+        // The parts of the font size that Arial, and each font made to replace it, take. No other letter is wider than O.
+        double Width(string text) => text.Sum(letter => letter switch { '\u00A0' => 0.278, 'W' => 0.944, 'M' => 0.833, _ => 0.778 });
+        FilledDocument filled = DocumentFiller.Fill(Map, Blank(), SampleEnrollmentData.Beef());
+        XElement[] letters = [.. Map.Fields.Where(field => field.Kind == DocumentFieldKind.Boxes)
+            .SelectMany(field => Paragraphs(filled.File)[field.At..(field.At + field.Count)]).SelectMany(Added)];
+
+        letters.Should().HaveCountGreaterThan(50);
+        foreach (XElement letter in letters)
+        {
+            double width = (double)letter.Ancestors(Word + "tc").First().Element(Word + "tcPr")!.Element(Word + "tcW")!.Attribute(Word + "w")! / 20;
+            ((string?)letter.Element(Word + "rPr")!.Element(Word + "rFonts")?.Attribute(Word + "ascii")).Should().Be("Arial");
+            ((double)letter.Element(Word + "rPr")!.Element(Word + "sz")!.Attribute(Word + "val")! / 2 * Width(letter.Element(Word + "t")!.Value)).Should().BeLessThan(width - 1);
+        }
+
+        filled.PrintNote.Should().Contain("Arial Narrow");
     }
 
     [Theory]
@@ -127,8 +161,8 @@ public sealed class OfficialDocumentTests
     private static byte[] Blank() => BlankMapFiles.Blank(Map.Blank);
 
     /// <summary>The runs in the size this system writes in, which the blank does not use.</summary>
-    private static IEnumerable<XElement> Added(XDocument document) => document.Descendants(Word + "r")
-        .Where(run => (string?)run.Element(Word + "rPr")?.Element(Word + "sz")?.Attribute(Word + "val") == "18" && (string?)run.Element(Word + "rPr")?.Element(Word + "b")?.Attribute(Word + "val") == "0");
+    private static IEnumerable<XElement> Added(XContainer document) => document.Descendants(Word + "r")
+        .Where(run => (string?)run.Element(Word + "rPr")?.Element(Word + "sz")?.Attribute(Word + "val") is "18" or "16" && (string?)run.Element(Word + "rPr")?.Element(Word + "b")?.Attribute(Word + "val") == "0");
 
     private static XElement[] Paragraphs(byte[] file) => [.. Load(WorkbookFiles.Parts(file)["word/document.xml"]).Descendants(Word + "p")];
 

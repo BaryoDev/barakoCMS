@@ -1,0 +1,68 @@
+Nutritional Status!E5	{school.name}	left: School Name | above: (For All Grade Levels) / School Form 8 Learner's Basic Health and Nutriti / Department of Education | here:  | below: Grade
+Nutritional Status!E114	{summary.male.wasted}	left: MALE | above: Wasted / Nutritional Status Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!E115	{summary.female.wasted}	left: FEMALE | above: Wasted / Nutritional Status Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!E116	{summary.total.wasted}	left: TOTAL | above: Wasted / Nutritional Status Summary Table / SUMMARY TABLE | here:  | below: Conducted/Assessed By:
+Nutritional Status!E119	{assessedBy}	left:  | above: Conducted/Assessed By: / Wasted / Nutritional Status Summary Table | here:  | below: 
+Nutritional Status!I5	{school.district}	left: District | above: (For All Grade Levels) / School Form 8 Learner's Basic Health and Nutriti / Department of Education | here:  | below: 
+Nutritional Status!I12:I56	{boys.0.weightKg} to {boys.44.weightKg}	left:  | above: Weight (kg) / (For All Grade Levels) / School Form 8 Learner's Basic Health and Nutriti | here:  | below: 
+Nutritional Status!I65:I108	{girls.0.weightKg} to {girls.43.weightKg}	left:  | above: Weight (kg) / (For All Grade Levels) / School Form 8 Learner's Basic Health and Nutriti | here:  | below: 
+Nutritional Status!I114	{summary.male.bmiTotal}	left: MALE | above: TOTAL / Nutritional Status Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!I115	{summary.female.bmiTotal}	left: FEMALE | above: TOTAL / Nutritional Status Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!I116	{summary.total.bmiTotal}	left: TOTAL | above: TOTAL / Nutritional Status Summary Table / SUMMARY TABLE | here:  | below: Certified Correct By:
+Nutritional Status!I119	{certifiedBy}	left:  | above: Certified Correct By: / TOTAL / Nutritional Status Summary Table | here:  | below: 
+Nutritional Status!L5	{school.division}	left: Division | above: (For All Grade Levels) / School Form 8 Learner's Basic Health and Nutriti / Department of Education | here:  | below: 
+Nutritional Status!L7	{trackStrand}	left: Track/Strand (SHS) | above: (For All Grade Levels) / School Form 8 Learner's Basic Health and Nutriti / Department of Education | here:  | below: Nutritional Status
+Nutritional Status!L12:L56	{boys.0.bmi} to {boys.44.bmi}	left:  | above: BMI (kg/m²) / Nutritional Status / (For All Grade Levels) | here:  | below: 
+Nutritional Status!L65:L108	{girls.0.bmi} to {girls.43.bmi}	left:  | above: BMI (kg/m²) / Nutritional Status / (For All Grade Levels) | here:  | below: 
+Nutritional Status!L114	{summary.male.normalHeight}	left: MALE | above: Normal / Height for Age (HFA) Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!L115	{summary.female.normalHeight}	left: FEMALE | above: Normal / Height for Age (HFA) Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!L116	{summary.total.normalHeight}	left: TOTAL | above: Normal / Height for Age (HFA) Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!O5	{school.region}	left: Region | above: (For All Grade Levels) | here:  | below: 
+Nutritional Status!O7	{schoolYear}	left: School Year | above: (For All Grade Levels) | here:  | below: Remarks
+Nutritional Status!O12:O56	{boys.0.remarks} to {boys.44.remarks}	left:  | above: Remarks / (For All Grade Levels) | here:  | below: 
+Nutritional Status!O65:O108	{girls.0.remarks} to {girls.43.remarks}	left:  | above: Remarks / (For All Grade Levels) | here:  | below: 
+Nutritional Status!C7	{school.id}	left: School ID | above: School Name / (For All Grade Levels) / School Form 8 Learner's Basic Health and Nutriti | here:  | below: Learner's Name (Last Name, First Name, Name Exte
+Nutritional Status!C12:C56	{boys.0.name} to {boys.44.name}	left:  | above: Learner's Name (Last Name, First Name, Name Exte / School Name / (For All Grade Levels) | here:  | below: 
+Nutritional Status!C65:C108	{girls.0.name} to {girls.43.name}	left:  | above: Learner's Name (Last Name, First Name, Name Exte / School Name / (For All Grade Levels) | here:  | below: 
+Nutritional Status!C114	{summary.male.severelyWasted}	left: MALE | above: Severely Wasted / Nutritional Status Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!C115	{summary.female.severelyWasted}	left: FEMALE | above: Severely Wasted / Nutritional Status Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!C116	{summary.total.severelyWasted}	left: TOTAL | above: Severely Wasted / Nutritional Status Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!F7	{gradeLevel}	left: Grade | above: (For All Grade Levels) / School Form 8 Learner's Basic Health and Nutriti / Department of Education | here:  | below: Learner's Name (Last Name, First Name, Name Exte
+Nutritional Status!F114	{summary.male.normal}	left: MALE | above: Normal / Nutritional Status Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!F115	{summary.female.normal}	left: FEMALE | above: Normal / Nutritional Status Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!F116	{summary.total.normal}	left: TOTAL | above: Normal / Nutritional Status Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!H7	{section}	left: Section | above: District / (For All Grade Levels) / School Form 8 Learner's Basic Health and Nutriti | here:  | below: Age
+Nutritional Status!H12:H56	{boys.0.age} to {boys.44.age}	left:  | above: Age / District / (For All Grade Levels) | here:  | below: 
+Nutritional Status!H65:H108	{girls.0.age} to {girls.43.age}	left:  | above: Age / District / (For All Grade Levels) | here:  | below: 
+Nutritional Status!H114	{summary.male.obese}	left: MALE | above: Obese / Nutritional Status Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!H115	{summary.female.obese}	left: FEMALE | above: Obese / Nutritional Status Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!H116	{summary.total.obese}	left: TOTAL | above: Obese / Nutritional Status Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!B12:B56	{boys.0.lrn} to {boys.44.lrn}	left:  | above: MALE / LRN / School ID | here:  | below: 
+Nutritional Status!B65:B108	{girls.0.lrn} to {girls.43.lrn}	left:  | above: MALE / LRN / School ID | here:  | below: 
+Nutritional Status!G12:G56	{boys.0.birthDate} to {boys.44.birthDate}	left:  | above: Birthdate (MM/DD/YYYY) / Section / (For All Grade Levels) | here:  | below: 
+Nutritional Status!G65:G108	{girls.0.birthDate} to {girls.43.birthDate}	left:  | above: Birthdate (MM/DD/YYYY) / Section / (For All Grade Levels) | here:  | below: 
+Nutritional Status!G114	{summary.male.overweight}	left: MALE | above: Overweight / Nutritional Status Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!G115	{summary.female.overweight}	left: FEMALE | above: Overweight / Nutritional Status Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!G116	{summary.total.overweight}	left: TOTAL | above: Overweight / Nutritional Status Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!J12:J56	{boys.0.heightM} to {boys.44.heightM}	left:  | above: Height (m) / Track/Strand (SHS) / (For All Grade Levels) | here:  | below: 
+Nutritional Status!J65:J108	{girls.0.heightM} to {girls.43.heightM}	left:  | above: Height (m) / Track/Strand (SHS) / (For All Grade Levels) | here:  | below: 
+Nutritional Status!J114	{summary.male.severelyStunted}	left: MALE | above: Severely Stunted / Height for Age (HFA) Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!J115	{summary.female.severelyStunted}	left: FEMALE | above: Severely Stunted / Height for Age (HFA) Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!J116	{summary.total.severelyStunted}	left: TOTAL | above: Severely Stunted / Height for Age (HFA) Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!K12:K56	{boys.0.heightSquared} to {boys.44.heightSquared}	left:  | above: Height² (m²) / Track/Strand (SHS) / Division | here:  | below: 
+Nutritional Status!K65:K108	{girls.0.heightSquared} to {girls.43.heightSquared}	left:  | above: Height² (m²) / Track/Strand (SHS) / Division | here:  | below: 
+Nutritional Status!K114	{summary.male.stunted}	left: MALE | above: Stunted / Height for Age (HFA) Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!K115	{summary.female.stunted}	left: FEMALE | above: Stunted / Height for Age (HFA) Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!K116	{summary.total.stunted}	left: TOTAL | above: Stunted / Height for Age (HFA) Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!M12:M56	{boys.0.bmiCategory} to {boys.44.bmiCategory}	left:  | above: BMI Category / Nutritional Status / (For All Grade Levels) | here:  | below: 
+Nutritional Status!M65:M108	{girls.0.bmiCategory} to {girls.43.bmiCategory}	left:  | above: BMI Category / Nutritional Status / (For All Grade Levels) | here:  | below: 
+Nutritional Status!M114	{summary.male.tall}	left: MALE | above: Tall / Height for Age (HFA) Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!M115	{summary.female.tall}	left: FEMALE | above: Tall / Height for Age (HFA) Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!M116	{summary.total.tall}	left: TOTAL | above: Tall / Height for Age (HFA) Summary Table / SUMMARY TABLE | here:  | below: Reviewed By:
+Nutritional Status!M119	{reviewedBy}	left:  | above: Reviewed By: / Tall / Height for Age (HFA) Summary Table | here:  | below: 
+Nutritional Status!N12:N56	{boys.0.heightForAge} to {boys.44.heightForAge}	left:  | above: Height for Age (HFA) / School Year / Region | here:  | below: 
+Nutritional Status!N65:N108	{girls.0.heightForAge} to {girls.43.heightForAge}	left:  | above: Height for Age (HFA) / School Year / Region | here:  | below: 
+Nutritional Status!N114	{summary.male.heightTotal}	left: MALE | above: Total / Height for Age (HFA) Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!N115	{summary.female.heightTotal}	left: FEMALE | above: Total / Height for Age (HFA) Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!N116	{summary.total.heightTotal}	left: TOTAL | above: Total / Height for Age (HFA) Summary Table / SUMMARY TABLE | here:  | below: 
+Nutritional Status!A119	{assessedOn}	left:  | above: Date of Assessment: / TOTAL / FEMALE | here:  | below: 

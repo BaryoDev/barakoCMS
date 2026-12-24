@@ -1,0 +1,48 @@
+School Form 5 (SF5)!C3	{school.region}	left: Region | above: Revised to conform with the instructions of Depe / School Form 5 (SF 5) Report on Promotion and Lea | here:  | below: 
+School Form 5 (SF5)!C5	{school.id}	left: School ID | above: Revised to conform with the instructions of Depe / School Form 5 (SF 5) Report on Promotion and Lea | here:  | below: 
+School Form 5 (SF5)!C7	{school.name}	left: School Name | above: Revised to conform with the instructions of Depe / School Form 5 (SF 5) Report on Promotion and Lea | here:  | below: LEARNER'S NAME (Last Name, First Name, Middle Na
+School Form 5 (SF5)!E3	{school.division}	left: Division | above: Revised to conform with the instructions of Depe / School Form 5 (SF 5) Report on Promotion and Lea | here:  | below: School Year
+School Form 5 (SF5)!J3	{school.district}	left: District | above: Revised to conform with the instructions of Depe / School Form 5 (SF 5) Report on Promotion and Lea | here:  | below: 
+School Form 5 (SF5)!J5	{curriculum}	left: Curriculum | above: Revised to conform with the instructions of Depe / School Form 5 (SF 5) Report on Promotion and Lea | here:  | below: 
+School Form 5 (SF5)!J7	{gradeLevel}	left: Grade Level | above: Revised to conform with the instructions of Depe / School Form 5 (SF 5) Report on Promotion and Lea | here:  | below: Did Not Meet Expectations of the ff. Learning Ar
+School Form 5 (SF5)!G5	{schoolYear}	left: School Year | above: Revised to conform with the instructions of Depe / School Form 5 (SF 5) Report on Promotion and Lea | here:  | below: 
+School Form 5 (SF5)!G13:G32	{boys.0.actionTaken} to {boys.19.actionTaken}	left:  | above: ACTION TAKEN: PROMOTED, CONDITIONAL, or RETAINED / Revised to conform with the instructions of Depe / School Form 5 (SF 5) Report on Promotion and Lea | here:  | below: 
+School Form 5 (SF5)!G34:G59	{girls.0.actionTaken} to {girls.25.actionTaken}	left:  | above: ACTION TAKEN: PROMOTED, CONDITIONAL, or RETAINED / Revised to conform with the instructions of Depe / School Form 5 (SF 5) Report on Promotion and Lea | here:  | below: 
+School Form 5 (SF5)!M7	{section}	left: Section | above: Revised to conform with the instructions of Depe / School Form 5 (SF 5) Report on Promotion and Lea | here:  | below: 
+School Form 5 (SF5)!M15	{summary.promoted.male}	left: PROMOTED | above: MALE / SUMMARY TABLE / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 5 (SF5)!M17	{summary.conditional.male}	left: *Conditional | above: MALE / SUMMARY TABLE / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 5 (SF5)!M19	{summary.retained.male}	left: RETAINED | above: MALE / SUMMARY TABLE / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 5 (SF5)!M24	{summary.didNotMeetExpectations.male}	left: Did Not Meet Expectations ( 74 and below) | above: MALE / LEARNING PROGRESS AND ACHIEVEMENT (Based on Lear / SUMMARY TABLE | here:  | below: 
+School Form 5 (SF5)!M26	{summary.fairlySatisfactory.male}	left: Fairly Satisfactory ( 75-79) | above: MALE / LEARNING PROGRESS AND ACHIEVEMENT (Based on Lear / SUMMARY TABLE | here:  | below: 
+School Form 5 (SF5)!M28	{summary.satisfactory.male}	left: Satisfactory ( 80-84) | above: MALE / LEARNING PROGRESS AND ACHIEVEMENT (Based on Lear / SUMMARY TABLE | here:  | below: 
+School Form 5 (SF5)!M30	{summary.verySatisfactory.male}	left: Very Satisfactory ( 85 -89) | above: MALE / LEARNING PROGRESS AND ACHIEVEMENT (Based on Lear / SUMMARY TABLE | here:  | below: 
+School Form 5 (SF5)!M32	{summary.outstanding.male}	left: Outstanding ( 90 -100) | above: MALE / LEARNING PROGRESS AND ACHIEVEMENT (Based on Lear / SUMMARY TABLE | here:  | below: 
+School Form 5 (SF5)!A13:A32	{boys.0.lrn} to {boys.19.lrn}	left:  | above: LRN / School Name / School ID | here:  | below: 
+School Form 5 (SF5)!A33	{learnerCount.boys}	left:  | above: LRN / School Name / School ID | here:  | below: 
+School Form 5 (SF5)!A34:A59	{girls.0.lrn} to {girls.25.lrn}	left:  | above: LRN / School Name / School ID | here:  | below: 
+School Form 5 (SF5)!A60	{learnerCount.girls}	left:  | above: LRN / School Name / School ID | here:  | below: Revised as of 3/10/2016 SFRT
+School Form 5 (SF5)!A61	{learnerCount.all}	left:  | above: LRN / School Name / School ID | here:  | below: Revised as of 3/10/2016 SFRT
+School Form 5 (SF5)!B13:B32	{boys.0.name} to {boys.19.name}	left:  | above: LEARNER'S NAME (Last Name, First Name, Middle Na / School Name / School ID | here:  | below: 
+School Form 5 (SF5)!B34:B59	{girls.0.name} to {girls.25.name}	left:  | above: TOTAL MALE / LEARNER'S NAME (Last Name, First Name, Middle Na / School Name | here:  | below: 
+School Form 5 (SF5)!F13:F32	{boys.0.generalAverage} to {boys.19.generalAverage}	left:  | above: GENERAL AVERAGE (Whole numbers for non-honor) / School Year / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 5 (SF5)!F34:F59	{girls.0.generalAverage} to {girls.25.generalAverage}	left:  | above: GENERAL AVERAGE (Whole numbers for non-honor) / School Year / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 5 (SF5)!I13:I32	{boys.0.areasNotMet} to {boys.19.areasNotMet}	left:  | above: Incomplete Failed Learning Area/s as of end of c / Did Not Meet Expectations of the ff. Learning Ar / Grade Level | here:  | below: 
+School Form 5 (SF5)!I34:I59	{girls.0.areasNotMet} to {girls.25.areasNotMet}	left:  | above: Incomplete Failed Learning Area/s as of end of c / Did Not Meet Expectations of the ff. Learning Ar / Grade Level | here:  | below: 
+School Form 5 (SF5)!N15	{summary.promoted.female}	left: PROMOTED | above: FEMALE / SUMMARY TABLE / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 5 (SF5)!N17	{summary.conditional.female}	left: *Conditional | above: FEMALE / SUMMARY TABLE / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 5 (SF5)!N19	{summary.retained.female}	left: RETAINED | above: FEMALE / SUMMARY TABLE / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 5 (SF5)!N24	{summary.didNotMeetExpectations.female}	left: Did Not Meet Expectations ( 74 and below) | above: FEMALE / LEARNING PROGRESS AND ACHIEVEMENT (Based on Lear / SUMMARY TABLE | here:  | below: 
+School Form 5 (SF5)!N26	{summary.fairlySatisfactory.female}	left: Fairly Satisfactory ( 75-79) | above: FEMALE / LEARNING PROGRESS AND ACHIEVEMENT (Based on Lear / SUMMARY TABLE | here:  | below: 
+School Form 5 (SF5)!N28	{summary.satisfactory.female}	left: Satisfactory ( 80-84) | above: FEMALE / LEARNING PROGRESS AND ACHIEVEMENT (Based on Lear / SUMMARY TABLE | here:  | below: 
+School Form 5 (SF5)!N30	{summary.verySatisfactory.female}	left: Very Satisfactory ( 85 -89) | above: FEMALE / LEARNING PROGRESS AND ACHIEVEMENT (Based on Lear / SUMMARY TABLE | here:  | below: 
+School Form 5 (SF5)!N32	{summary.outstanding.female}	left: Outstanding ( 90 -100) | above: FEMALE / LEARNING PROGRESS AND ACHIEVEMENT (Based on Lear / SUMMARY TABLE | here:  | below: 
+School Form 5 (SF5)!O15	{summary.promoted.total}	left: PROMOTED | above: TOTAL / SUMMARY TABLE / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 5 (SF5)!O17	{summary.conditional.total}	left: *Conditional | above: TOTAL / SUMMARY TABLE / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 5 (SF5)!O19	{summary.retained.total}	left: RETAINED | above: TOTAL / SUMMARY TABLE / Revised to conform with the instructions of Depe | here:  | below: 
+School Form 5 (SF5)!O24	{summary.didNotMeetExpectations.total}	left: Did Not Meet Expectations ( 74 and below) | above: TOTAL / LEARNING PROGRESS AND ACHIEVEMENT (Based on Lear / SUMMARY TABLE | here:  | below: 
+School Form 5 (SF5)!O26	{summary.fairlySatisfactory.total}	left: Fairly Satisfactory ( 75-79) | above: TOTAL / LEARNING PROGRESS AND ACHIEVEMENT (Based on Lear / SUMMARY TABLE | here:  | below: 
+School Form 5 (SF5)!O28	{summary.satisfactory.total}	left: Satisfactory ( 80-84) | above: TOTAL / LEARNING PROGRESS AND ACHIEVEMENT (Based on Lear / SUMMARY TABLE | here:  | below: 
+School Form 5 (SF5)!O30	{summary.verySatisfactory.total}	left: Very Satisfactory ( 85 -89) | above: TOTAL / LEARNING PROGRESS AND ACHIEVEMENT (Based on Lear / SUMMARY TABLE | here:  | below: 
+School Form 5 (SF5)!O32	{summary.outstanding.total}	left: Outstanding ( 90 -100) | above: TOTAL / LEARNING PROGRESS AND ACHIEVEMENT (Based on Lear / SUMMARY TABLE | here:  | below: 
+School Form 5 (SF5)!L36	{adviser}	left:  | above: PREPARED BY: / Outstanding ( 90 -100) / Very Satisfactory ( 85 -89) | here:  | below: Class Adviser
+School Form 5 (SF5)!L41	{schoolHead}	left:  | above: CERTIFIED CORRECT & SUBMITTED: / (Name and Signature) / Class Adviser | here:  | below: School Head

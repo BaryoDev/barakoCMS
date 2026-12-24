@@ -1,0 +1,166 @@
+SHSF-7!C5	{school.name}	left: School Name | above: School Form 7 School Personnel Basic Profile and | here:  | below: 
+SHSF-7!C7	{semester}	left: Semester | above: School Form 7 School Personnel Basic Profile and | here:  | below: (A) Nationally-Funded Teaching & Teaching Relate
+SHSF-7!C12:C15	{teachingItems.0.incumbents} to {teachingItems.3.incumbents}	left:  | above: Number of Incumbent / (A) Nationally-Funded Teaching & Teaching Relate / School Form 7 School Personnel Basic Profile and | here:  | below: 
+SHSF-7!C19:C104 every 17 rows	{personnel.0.sex} to {personnel.5.sex}	left:  | above: Sex / Number of Incumbent / (A) Nationally-Funded Teaching & Teaching Relate | here:  | below: 
+SHSF-7!H5	{school.id}	left: School ID | above: School Form 7 School Personnel Basic Profile and | here:  | below: School Year
+SHSF-7!H19:H104 every 17 rows	{personnel.0.degree} to {personnel.5.degree}	left:  | above: Degree/ Postgraduate / EDUCATIONAL QUALIFICATION / Title of Plantilla Position (as it appears in th | here:  | below: 
+SHSF-7!J5	{school.district}	left: District | above: School Form 7 School Personnel Basic Profile and | here:  | below: 
+SHSF-7!P5	{school.division}	left: Division | above: School Form 7 School Personnel Basic Profile and | here:  | below: 
+SHSF-7!P20:P25	{personnel.0.firstSemester.0.from} to {personnel.0.firstSemester.5.from}	left:  | above: First Semester: / From (00:00) / Daily Program (time duration) | here:  | below: 
+SHSF-7!P27:P32	{personnel.0.secondSemester.0.from} to {personnel.0.secondSemester.5.from}	left:  | above: Second Semester: / First Semester: / From (00:00) | here:  | below: 
+SHSF-7!P33	{personnel.0.advisory.from}	left: Advisory: | above: Second Semester: / First Semester: / From (00:00) | here:  | below: Ave. Minutes per Day
+SHSF-7!P34	{personnel.0.ancillary.from}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / From (00:00) | here:  | below: Ave. Minutes per Day
+SHSF-7!P37:P42	{personnel.1.firstSemester.0.from} to {personnel.1.firstSemester.5.from}	left:  | above: First Semester: / Ave. Minutes per Day / Second Semester: | here:  | below: 
+SHSF-7!P44:P49	{personnel.1.secondSemester.0.from} to {personnel.1.secondSemester.5.from}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!P50	{personnel.1.advisory.from}	left: Advisory: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!P51	{personnel.1.ancillary.from}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!P54:P59	{personnel.2.firstSemester.0.from} to {personnel.2.firstSemester.5.from}	left:  | above: First Semester: / Ave. Minutes per Day / Second Semester: | here:  | below: 
+SHSF-7!P61:P66	{personnel.2.secondSemester.0.from} to {personnel.2.secondSemester.5.from}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!P67	{personnel.2.advisory.from}	left: Advisory: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!P68	{personnel.2.ancillary.from}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!P71:P76	{personnel.3.firstSemester.0.from} to {personnel.3.firstSemester.5.from}	left:  | above: First Semester: / Ave. Minutes per Day / Second Semester: | here:  | below: 
+SHSF-7!P78:P83	{personnel.3.secondSemester.0.from} to {personnel.3.secondSemester.5.from}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!P84	{personnel.3.advisory.from}	left: Advisory: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!P85	{personnel.3.ancillary.from}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!P88:P93	{personnel.4.firstSemester.0.from} to {personnel.4.firstSemester.5.from}	left:  | above: First Semester: / Ave. Minutes per Day / Second Semester: | here:  | below: 
+SHSF-7!P95:P100	{personnel.4.secondSemester.0.from} to {personnel.4.secondSemester.5.from}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!P101	{personnel.4.advisory.from}	left: Advisory: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!P102	{personnel.4.ancillary.from}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!P105:P110	{personnel.5.firstSemester.0.from} to {personnel.5.firstSemester.5.from}	left:  | above: First Semester: / Ave. Minutes per Day / Second Semester: | here:  | below: 
+SHSF-7!P112:P117	{personnel.5.secondSemester.0.from} to {personnel.5.secondSemester.5.from}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!P118	{personnel.5.advisory.from}	left: Advisory: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!P119	{personnel.5.ancillary.from}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!P127	{schoolHead}	left: 1. This form shall be accomplished at the beginn | above: Ave. Minutes per Day / Second Semester: / First Semester: | here:  | below: Signature of School Head over Printed Name
+SHSF-7!T5	{school.region}	left: Region | above: School Form 7 School Personnel Basic Profile and | here:  | below: 
+SHSF-7!T12:T15	{otherAppointments.0.nonTeaching} to {otherAppointments.3.nonTeaching}	left:  | above: Non-Teaching / Number of Incumbent / (C ) Other Appointments and Funding Sources | here:  | below: 
+SHSF-7!I7	{schoolYear}	left: School Year | above: District / School Form 7 School Personnel Basic Profile and | here:  | below: (B) Nationally-Funded Non-Teaching Items
+SHSF-7!I12:I15	{nonTeachingItems.0.incumbents} to {nonTeachingItems.3.incumbents}	left:  | above: Number of Incumbent / (B) Nationally-Funded Non-Teaching Items / District | here:  | below: 
+SHSF-7!I19:I104 every 17 rows	{personnel.0.major} to {personnel.5.major}	left:  | above: Major/ Specialization/ Specialized Training Atte / EDUCATIONAL QUALIFICATION / Number of Incumbent | here:  | below: 
+SHSF-7!A12:A15	{teachingItems.0.title} to {teachingItems.3.title}	left:  | above: Title of Plantilla Position (as it appears in th / (A) Nationally-Funded Teaching & Teaching Relate / School Form 7 School Personnel Basic Profile and | here:  | below: 
+SHSF-7!A19:A104 every 17 rows	{personnel.0.employeeNumber} to {personnel.5.employeeNumber}	left:  | above: Employee No. (or Tax Identification Number -T.I. / Title of Plantilla Position (as it appears in th / (A) Nationally-Funded Teaching & Teaching Relate | here:  | below: 
+SHSF-7!F12:F15	{nonTeachingItems.0.title} to {nonTeachingItems.3.title}	left:  | above: Title of Plantilla Position (as it appears in th / (B) Nationally-Funded Non-Teaching Items / School Form 7 School Personnel Basic Profile and | here:  | below: 
+SHSF-7!F19:F104 every 17 rows	{personnel.0.position} to {personnel.5.position}	left:  | above: Position/ Designation / Title of Plantilla Position (as it appears in th / (B) Nationally-Funded Non-Teaching Items | here:  | below: 
+SHSF-7!K12:K15	{otherAppointments.0.title} to {otherAppointments.3.title}	left:  | above: Title of Designation (as it appears in the contr / (C ) Other Appointments and Funding Sources / School Form 7 School Personnel Basic Profile and | here:  | below: 
+SHSF-7!K19:K104 every 17 rows	{personnel.0.minor} to {personnel.5.minor}	left:  | above: Minor / EDUCATIONAL QUALIFICATION / Title of Designation (as it appears in the contr | here:  | below: 
+SHSF-7!O12:O15	{otherAppointments.0.appointment} to {otherAppointments.3.appointment}	left:  | above: Appointment: (Contractual, Substitute, Volunteer / (C ) Other Appointments and Funding Sources / Division | here:  | below: 
+SHSF-7!O20:O25	{personnel.0.firstSemester.0.days} to {personnel.0.firstSemester.5.days}	left:  | above: First Semester: / DAY (M/T/W/TH/F) / Daily Program (time duration) | here:  | below: 
+SHSF-7!O27:O32	{personnel.0.secondSemester.0.days} to {personnel.0.secondSemester.5.days}	left:  | above: Second Semester: / First Semester: / DAY (M/T/W/TH/F) | here:  | below: 
+SHSF-7!O33	{personnel.0.advisory.days}	left: Advisory: | above: Second Semester: / First Semester: / DAY (M/T/W/TH/F) | here:  | below: Ave. Minutes per Day
+SHSF-7!O34	{personnel.0.ancillary.days}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / DAY (M/T/W/TH/F) | here:  | below: Ave. Minutes per Day
+SHSF-7!O37:O42	{personnel.1.firstSemester.0.days} to {personnel.1.firstSemester.5.days}	left:  | above: First Semester: / Ave. Minutes per Day / Second Semester: | here:  | below: 
+SHSF-7!O44:O49	{personnel.1.secondSemester.0.days} to {personnel.1.secondSemester.5.days}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!O50	{personnel.1.advisory.days}	left: Advisory: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!O51	{personnel.1.ancillary.days}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!O54:O59	{personnel.2.firstSemester.0.days} to {personnel.2.firstSemester.5.days}	left:  | above: First Semester: / Ave. Minutes per Day / Second Semester: | here:  | below: 
+SHSF-7!O61:O66	{personnel.2.secondSemester.0.days} to {personnel.2.secondSemester.5.days}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!O67	{personnel.2.advisory.days}	left: Advisory: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!O68	{personnel.2.ancillary.days}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!O71:O76	{personnel.3.firstSemester.0.days} to {personnel.3.firstSemester.5.days}	left:  | above: First Semester: / Ave. Minutes per Day / Second Semester: | here:  | below: 
+SHSF-7!O78:O83	{personnel.3.secondSemester.0.days} to {personnel.3.secondSemester.5.days}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!O84	{personnel.3.advisory.days}	left: Advisory: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!O85	{personnel.3.ancillary.days}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!O88:O93	{personnel.4.firstSemester.0.days} to {personnel.4.firstSemester.5.days}	left:  | above: First Semester: / Ave. Minutes per Day / Second Semester: | here:  | below: 
+SHSF-7!O95:O100	{personnel.4.secondSemester.0.days} to {personnel.4.secondSemester.5.days}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!O101	{personnel.4.advisory.days}	left: Advisory: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!O102	{personnel.4.ancillary.days}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!O105:O110	{personnel.5.firstSemester.0.days} to {personnel.5.firstSemester.5.days}	left:  | above: First Semester: / Ave. Minutes per Day / Second Semester: | here:  | below: 
+SHSF-7!O112:O117	{personnel.5.secondSemester.0.days} to {personnel.5.secondSemester.5.days}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!O118	{personnel.5.advisory.days}	left: Advisory: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!O119	{personnel.5.ancillary.days}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!Q12:Q15	{otherAppointments.0.fundSource} to {otherAppointments.3.fundSource}	left:  | above: Fund Source (SEF, PTA, NGO's etc.) / (C ) Other Appointments and Funding Sources / School Form 7 School Personnel Basic Profile and | here:  | below: 
+SHSF-7!Q20:Q25	{personnel.0.firstSemester.0.to} to {personnel.0.firstSemester.5.to}	left:  | above: First Semester: / To (00:00) / Daily Program (time duration) | here:  | below: 
+SHSF-7!Q27:Q32	{personnel.0.secondSemester.0.to} to {personnel.0.secondSemester.5.to}	left:  | above: Second Semester: / First Semester: / To (00:00) | here:  | below: 
+SHSF-7!Q33	{personnel.0.advisory.to}	left: Advisory: | above: Second Semester: / First Semester: / To (00:00) | here:  | below: Ave. Minutes per Day
+SHSF-7!Q34	{personnel.0.ancillary.to}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / To (00:00) | here:  | below: Ave. Minutes per Day
+SHSF-7!Q37:Q42	{personnel.1.firstSemester.0.to} to {personnel.1.firstSemester.5.to}	left:  | above: First Semester: / Ave. Minutes per Day / Second Semester: | here:  | below: 
+SHSF-7!Q44:Q49	{personnel.1.secondSemester.0.to} to {personnel.1.secondSemester.5.to}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!Q50	{personnel.1.advisory.to}	left: Advisory: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!Q51	{personnel.1.ancillary.to}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!Q54:Q59	{personnel.2.firstSemester.0.to} to {personnel.2.firstSemester.5.to}	left:  | above: First Semester: / Ave. Minutes per Day / Second Semester: | here:  | below: 
+SHSF-7!Q61:Q66	{personnel.2.secondSemester.0.to} to {personnel.2.secondSemester.5.to}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!Q67	{personnel.2.advisory.to}	left: Advisory: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!Q68	{personnel.2.ancillary.to}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!Q71:Q76	{personnel.3.firstSemester.0.to} to {personnel.3.firstSemester.5.to}	left:  | above: First Semester: / Ave. Minutes per Day / Second Semester: | here:  | below: 
+SHSF-7!Q78:Q83	{personnel.3.secondSemester.0.to} to {personnel.3.secondSemester.5.to}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!Q84	{personnel.3.advisory.to}	left: Advisory: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!Q85	{personnel.3.ancillary.to}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!Q88:Q93	{personnel.4.firstSemester.0.to} to {personnel.4.firstSemester.5.to}	left:  | above: First Semester: / Ave. Minutes per Day / Second Semester: | here:  | below: 
+SHSF-7!Q95:Q100	{personnel.4.secondSemester.0.to} to {personnel.4.secondSemester.5.to}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!Q101	{personnel.4.advisory.to}	left: Advisory: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!Q102	{personnel.4.ancillary.to}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!Q105:Q110	{personnel.5.firstSemester.0.to} to {personnel.5.firstSemester.5.to}	left:  | above: First Semester: / Ave. Minutes per Day / Second Semester: | here:  | below: 
+SHSF-7!Q112:Q117	{personnel.5.secondSemester.0.to} to {personnel.5.secondSemester.5.to}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!Q118	{personnel.5.advisory.to}	left: Advisory: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!Q119	{personnel.5.ancillary.to}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!S12:S15	{otherAppointments.0.teaching} to {otherAppointments.3.teaching}	left:  | above: Teaching / Number of Incumbent / (C ) Other Appointments and Funding Sources | here:  | below: 
+SHSF-7!S19:S104 every 17 rows	{personnel.0.remarks} to {personnel.5.remarks}	left: First Semester: | above: Remarks: *For Detailed Items, Indicate name of s / Teaching / Number of Incumbent | here:  | below: 
+SHSF-7!B19:B104 every 17 rows	{personnel.0.name} to {personnel.5.name}	left:  | above: Name of School Personnel (Arrange by Position, D / Title of Plantilla Position (as it appears in th / (A) Nationally-Funded Teaching & Teaching Relate | here:  | below: 
+SHSF-7!D19:D104 every 17 rows	{personnel.0.fundSource} to {personnel.5.fundSource}	left:  | above: Fund Source / Number of Incumbent / (A) Nationally-Funded Teaching & Teaching Relate | here:  | below: 
+SHSF-7!G19:G104 every 17 rows	{personnel.0.appointment} to {personnel.5.appointment}	left:  | above: Nature of Appointment/ Employment Status (Regula / Title of Plantilla Position (as it appears in th / (B) Nationally-Funded Non-Teaching Items | here:  | below: 
+SHSF-7!M20:M25	{personnel.0.firstSemester.0.subject} to {personnel.0.firstSemester.5.subject}	left:  | above: First Semester: / Subjects Taught, Advisory Class & Other Ancillar / Title of Designation (as it appears in the contr | here:  | below: 
+SHSF-7!M27:M32	{personnel.0.secondSemester.0.subject} to {personnel.0.secondSemester.5.subject}	left:  | above: Second Semester: / First Semester: / Subjects Taught, Advisory Class & Other Ancillar | here:  | below: 
+SHSF-7!M37:M42	{personnel.1.firstSemester.0.subject} to {personnel.1.firstSemester.5.subject}	left:  | above: First Semester: / Ave. Minutes per Day / Ancillary Assignment/s: | here:  | below: 
+SHSF-7!M44:M49	{personnel.1.secondSemester.0.subject} to {personnel.1.secondSemester.5.subject}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!M54:M59	{personnel.2.firstSemester.0.subject} to {personnel.2.firstSemester.5.subject}	left:  | above: First Semester: / Ave. Minutes per Day / Ancillary Assignment/s: | here:  | below: 
+SHSF-7!M61:M66	{personnel.2.secondSemester.0.subject} to {personnel.2.secondSemester.5.subject}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!M71:M76	{personnel.3.firstSemester.0.subject} to {personnel.3.firstSemester.5.subject}	left:  | above: First Semester: / Ave. Minutes per Day / Ancillary Assignment/s: | here:  | below: 
+SHSF-7!M78:M83	{personnel.3.secondSemester.0.subject} to {personnel.3.secondSemester.5.subject}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!M88:M93	{personnel.4.firstSemester.0.subject} to {personnel.4.firstSemester.5.subject}	left:  | above: First Semester: / Ave. Minutes per Day / Ancillary Assignment/s: | here:  | below: 
+SHSF-7!M95:M100	{personnel.4.secondSemester.0.subject} to {personnel.4.secondSemester.5.subject}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!M105:M110	{personnel.5.firstSemester.0.subject} to {personnel.5.firstSemester.5.subject}	left:  | above: First Semester: / Ave. Minutes per Day / Ancillary Assignment/s: | here:  | below: 
+SHSF-7!M112:M117	{personnel.5.secondSemester.0.subject} to {personnel.5.secondSemester.5.subject}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!N20:N25	{personnel.0.firstSemester.0.sections} to {personnel.0.firstSemester.5.sections}	left:  | above: First Semester: / Grade and Sections (Enumerate sections taught) / Title of Designation (as it appears in the contr | here:  | below: 
+SHSF-7!N27:N32	{personnel.0.secondSemester.0.sections} to {personnel.0.secondSemester.5.sections}	left:  | above: Second Semester: / First Semester: / Grade and Sections (Enumerate sections taught) | here:  | below: 
+SHSF-7!N33	{personnel.0.advisory.sections}	left: Advisory: | above: Second Semester: / First Semester: / Grade and Sections (Enumerate sections taught) | here:  | below: Ave. Minutes per Day
+SHSF-7!N34	{personnel.0.ancillary.sections}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Grade and Sections (Enumerate sections taught) | here:  | below: Ave. Minutes per Day
+SHSF-7!N37:N42	{personnel.1.firstSemester.0.sections} to {personnel.1.firstSemester.5.sections}	left:  | above: First Semester: / Ave. Minutes per Day / Second Semester: | here:  | below: 
+SHSF-7!N44:N49	{personnel.1.secondSemester.0.sections} to {personnel.1.secondSemester.5.sections}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!N50	{personnel.1.advisory.sections}	left: Advisory: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!N51	{personnel.1.ancillary.sections}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!N54:N59	{personnel.2.firstSemester.0.sections} to {personnel.2.firstSemester.5.sections}	left:  | above: First Semester: / Ave. Minutes per Day / Second Semester: | here:  | below: 
+SHSF-7!N61:N66	{personnel.2.secondSemester.0.sections} to {personnel.2.secondSemester.5.sections}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!N67	{personnel.2.advisory.sections}	left: Advisory: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!N68	{personnel.2.ancillary.sections}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!N71:N76	{personnel.3.firstSemester.0.sections} to {personnel.3.firstSemester.5.sections}	left:  | above: First Semester: / Ave. Minutes per Day / Second Semester: | here:  | below: 
+SHSF-7!N78:N83	{personnel.3.secondSemester.0.sections} to {personnel.3.secondSemester.5.sections}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!N84	{personnel.3.advisory.sections}	left: Advisory: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!N85	{personnel.3.ancillary.sections}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!N88:N93	{personnel.4.firstSemester.0.sections} to {personnel.4.firstSemester.5.sections}	left:  | above: First Semester: / Ave. Minutes per Day / Second Semester: | here:  | below: 
+SHSF-7!N95:N100	{personnel.4.secondSemester.0.sections} to {personnel.4.secondSemester.5.sections}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!N101	{personnel.4.advisory.sections}	left: Advisory: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!N102	{personnel.4.ancillary.sections}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!N105:N110	{personnel.5.firstSemester.0.sections} to {personnel.5.firstSemester.5.sections}	left:  | above: First Semester: / Ave. Minutes per Day / Second Semester: | here:  | below: 
+SHSF-7!N112:N117	{personnel.5.secondSemester.0.sections} to {personnel.5.secondSemester.5.sections}	left:  | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: 
+SHSF-7!N118	{personnel.5.advisory.sections}	left: Advisory: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!N119	{personnel.5.ancillary.sections}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Ave. Minutes per Day | here:  | below: Ave. Minutes per Day
+SHSF-7!R20:R25	{personnel.0.firstSemester.0.minutesPerWeek} to {personnel.0.firstSemester.5.minutesPerWeek}	left:  | above: First Semester: / Total Actual Teaching Minutes per Week / Daily Program (time duration) | here:  | below: 
+SHSF-7!R27:R32	{personnel.0.secondSemester.0.minutesPerWeek} to {personnel.0.secondSemester.5.minutesPerWeek}	left:  | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: 
+SHSF-7!R33	{personnel.0.advisory.minutesPerWeek}	left: Advisory: | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: 
+SHSF-7!R34	{personnel.0.ancillary.minutesPerWeek}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: First Semester:
+SHSF-7!R35	{personnel.0.averageMinutesPerDay}	left: Ave. Minutes per Day | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: First Semester:
+SHSF-7!R37:R42	{personnel.1.firstSemester.0.minutesPerWeek} to {personnel.1.firstSemester.5.minutesPerWeek}	left:  | above: First Semester: / Second Semester: / Total Actual Teaching Minutes per Week | here:  | below: 
+SHSF-7!R44:R49	{personnel.1.secondSemester.0.minutesPerWeek} to {personnel.1.secondSemester.5.minutesPerWeek}	left:  | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: 
+SHSF-7!R50	{personnel.1.advisory.minutesPerWeek}	left: Advisory: | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: 
+SHSF-7!R51	{personnel.1.ancillary.minutesPerWeek}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: First Semester:
+SHSF-7!R52	{personnel.1.averageMinutesPerDay}	left: Ave. Minutes per Day | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: First Semester:
+SHSF-7!R54:R59	{personnel.2.firstSemester.0.minutesPerWeek} to {personnel.2.firstSemester.5.minutesPerWeek}	left:  | above: First Semester: / Second Semester: / Total Actual Teaching Minutes per Week | here:  | below: 
+SHSF-7!R61:R66	{personnel.2.secondSemester.0.minutesPerWeek} to {personnel.2.secondSemester.5.minutesPerWeek}	left:  | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: 
+SHSF-7!R67	{personnel.2.advisory.minutesPerWeek}	left: Advisory: | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: 
+SHSF-7!R68	{personnel.2.ancillary.minutesPerWeek}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: First Semester:
+SHSF-7!R69	{personnel.2.averageMinutesPerDay}	left: Ave. Minutes per Day | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: First Semester:
+SHSF-7!R71:R76	{personnel.3.firstSemester.0.minutesPerWeek} to {personnel.3.firstSemester.5.minutesPerWeek}	left:  | above: First Semester: / Second Semester: / Total Actual Teaching Minutes per Week | here:  | below: 
+SHSF-7!R78:R83	{personnel.3.secondSemester.0.minutesPerWeek} to {personnel.3.secondSemester.5.minutesPerWeek}	left:  | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: 
+SHSF-7!R84	{personnel.3.advisory.minutesPerWeek}	left: Advisory: | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: 
+SHSF-7!R85	{personnel.3.ancillary.minutesPerWeek}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: First Semester:
+SHSF-7!R86	{personnel.3.averageMinutesPerDay}	left: Ave. Minutes per Day | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: First Semester:
+SHSF-7!R88:R93	{personnel.4.firstSemester.0.minutesPerWeek} to {personnel.4.firstSemester.5.minutesPerWeek}	left:  | above: First Semester: / Second Semester: / Total Actual Teaching Minutes per Week | here:  | below: 
+SHSF-7!R95:R100	{personnel.4.secondSemester.0.minutesPerWeek} to {personnel.4.secondSemester.5.minutesPerWeek}	left:  | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: 
+SHSF-7!R101	{personnel.4.advisory.minutesPerWeek}	left: Advisory: | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: 
+SHSF-7!R102	{personnel.4.ancillary.minutesPerWeek}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: First Semester:
+SHSF-7!R103	{personnel.4.averageMinutesPerDay}	left: Ave. Minutes per Day | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: First Semester:
+SHSF-7!R105:R110	{personnel.5.firstSemester.0.minutesPerWeek} to {personnel.5.firstSemester.5.minutesPerWeek}	left:  | above: First Semester: / Second Semester: / Total Actual Teaching Minutes per Week | here:  | below: 
+SHSF-7!R112:R117	{personnel.5.secondSemester.0.minutesPerWeek} to {personnel.5.secondSemester.5.minutesPerWeek}	left:  | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: 
+SHSF-7!R118	{personnel.5.advisory.minutesPerWeek}	left: Advisory: | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: 
+SHSF-7!R119	{personnel.5.ancillary.minutesPerWeek}	left: Ancillary Assignment/s: | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: 
+SHSF-7!R120	{personnel.5.averageMinutesPerDay}	left: Ave. Minutes per Day | above: Second Semester: / First Semester: / Total Actual Teaching Minutes per Week | here:  | below: 
+SHSF-7!R130	{updatedOn}	left: Updated as of: | above: Signature of School Head over Printed Name / Second Semester: / First Semester: | here:  | below: School Form 7, Page ___ of ________

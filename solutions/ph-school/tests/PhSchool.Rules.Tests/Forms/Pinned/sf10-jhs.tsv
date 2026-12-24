@@ -1,0 +1,211 @@
+Front!G7	{learner.lastName}	left: LAST NAME: | above: LEARNER'S INFORMATION / (Formerly Form 137) / Learner Permanent Academic Record for Junior Hig | here:  | below: Learner Reference Number (LRN):
+Front!W7	{learner.firstName}	left: FIRST NAME: | above: LEARNER'S INFORMATION / (Formerly Form 137) / Learner Permanent Academic Record for Junior Hig | here:  | below: 
+Front!AN7	{learner.nameExtension}	left: NAME EXT. (Jr,I,II): | above: LEARNER'S INFORMATION / (Formerly Form 137) / Learner Permanent Academic Record for Junior Hig | here:  | below: 
+Front!AX7	{learner.middleName}	left: MIDDLE NAME: | above: LEARNER'S INFORMATION / (Formerly Form 137) / Learner Permanent Academic Record for Junior Hig | here:  | below: 
+Front!AX16	{otherCredential.other}	left: Others (Pls. Specify): | above: Other Credential Presented / ELIGIBILITY FOR JHS ENROLLMENT / LEARNER'S INFORMATION | here:  | below: 
+Front!M8	{learner.lrn}	left: Learner Reference Number (LRN): | above: LEARNER'S INFORMATION / (Formerly Form 137) / Learner Permanent Academic Record for Junior Hig | here:  | below: ELIGIBILITY FOR JHS ENROLLMENT
+Front!M13	{elementary.schoolName}	left: Name of Elementary School: | above: Elementary School Completer / ELIGIBILITY FOR JHS ENROLLMENT / LEARNER'S INFORMATION | here:  | below: Other Credential Presented
+Front!AH8	{learner.birthDate}	left: Birthdate (mm/dd/yyyy): | above: NAME EXT. (Jr,I,II): / LEARNER'S INFORMATION / (Formerly Form 137) | here:  | below: ELIGIBILITY FOR JHS ENROLLMENT
+Front!AH13	{elementary.schoolId}	left: School ID: | above: ELIGIBILITY FOR JHS ENROLLMENT / NAME EXT. (Jr,I,II): / LEARNER'S INFORMATION | here:  | below: Other Credential Presented
+Front!AH46:AH47	{records.0.remedial.areas.0.recomputed} to {records.0.remedial.areas.1.recomputed}	left:  | above: Recomputed Final Grade / to (mm/dd/yyyy) / General Average | here:  | below: 
+Front!AH74:AH75	{records.1.remedial.areas.0.recomputed} to {records.1.remedial.areas.1.recomputed}	left:  | above: Recomputed Final Grade / to (mm/dd/yyyy) / General Average | here:  | below: 
+Front!AV8	{learner.sex}	left: Sex: | above: MIDDLE NAME: / LEARNER'S INFORMATION / (Formerly Form 137) | here:  | below: ELIGIBILITY FOR JHS ENROLLMENT
+Front!AC12	{elementary.generalAverage}	left: General Average: | above: ELIGIBILITY FOR JHS ENROLLMENT / Birthdate (mm/dd/yyyy): / LEARNER'S INFORMATION | here:  | below: School ID:
+Front!AC80	{certificationOnFront.schoolId}	left: School ID: | above: with LRN / CERTIFICATION / Remedial Class Mark | here:  | below: 
+Front!AP12	{elementary.citation}	left: Citation (if Any): | above: ELIGIBILITY FOR JHS ENROLLMENT / LEARNER'S INFORMATION / (Formerly Form 137) | here:  | below: Address of School:
+Front!AP21	{records.0.school.division}	left: Division: | above: SCHOLASTIC RECORD / Other Credential Presented / Address of School: | here:  | below: 
+Front!AP26	{records.0.areas.filipino.remarks}	left: Filipino | above: REMARKS / SCHOLASTIC RECORD / Other Credential Presented | here:  | below: 
+Front!AP27	{records.0.areas.english.remarks}	left: English | above: REMARKS / SCHOLASTIC RECORD / Other Credential Presented | here:  | below: 
+Front!AP28	{records.0.areas.mathematics.remarks}	left: Mathematics | above: REMARKS / SCHOLASTIC RECORD / Other Credential Presented | here:  | below: 
+Front!AP29	{records.0.areas.science.remarks}	left: Science | above: REMARKS / SCHOLASTIC RECORD / Other Credential Presented | here:  | below: 
+Front!AP30	{records.0.areas.aralingPanlipunan.remarks}	left: Araling Panlipunan (AP) | above: REMARKS / SCHOLASTIC RECORD / Other Credential Presented | here:  | below: 
+Front!AP31	{records.0.areas.valuesEducation.remarks}	left: Values Education | above: REMARKS / SCHOLASTIC RECORD / Other Credential Presented | here:  | below: 
+Front!AP32	{records.0.areas.technologyAndLivelihood.remarks}	left: Technology and Livelihood Education (TLE) | above: REMARKS / SCHOLASTIC RECORD / Other Credential Presented | here:  | below: 
+Front!AP33	{records.0.areas.mapeh.remarks}	left: MAPEH | above: REMARKS / SCHOLASTIC RECORD / Other Credential Presented | here:  | below: 
+Front!AP34	{records.0.areas.musicAndArts.remarks}	left: Music & Arts | above: REMARKS / SCHOLASTIC RECORD / Other Credential Presented | here:  | below: 
+Front!AP35	{records.0.areas.physicalEducationAndHealth.remarks}	left: Physical Education & Health | above: REMARKS / SCHOLASTIC RECORD / Other Credential Presented | here:  | below: 
+Front!AP36:AP39	{records.0.otherAreas.0.remarks} to {records.0.otherAreas.3.remarks}	left:  | above: REMARKS / SCHOLASTIC RECORD / Other Credential Presented | here:  | below: 
+Front!AP40	{records.0.generalRemarks}	left: General Average | above: REMARKS / SCHOLASTIC RECORD / Other Credential Presented | here:  | below: 
+Front!AP46:AP47	{records.0.remedial.areas.0.remarks} to {records.0.remedial.areas.1.remarks}	left:  | above: Remarks / REMARKS / SCHOLASTIC RECORD | here:  | below: 
+Front!AP49	{records.1.school.division}	left: Division: | above: Remarks / REMARKS / SCHOLASTIC RECORD | here:  | below: 
+Front!AP54	{records.1.areas.filipino.remarks}	left: Filipino | above: REMARKS / Remarks / SCHOLASTIC RECORD | here:  | below: 
+Front!AP55	{records.1.areas.english.remarks}	left: English | above: REMARKS / Remarks / SCHOLASTIC RECORD | here:  | below: 
+Front!AP56	{records.1.areas.mathematics.remarks}	left: Mathematics | above: REMARKS / Remarks / SCHOLASTIC RECORD | here:  | below: 
+Front!AP57	{records.1.areas.science.remarks}	left: Science | above: REMARKS / Remarks / SCHOLASTIC RECORD | here:  | below: 
+Front!AP58	{records.1.areas.aralingPanlipunan.remarks}	left: Araling Panlipunan (AP) | above: REMARKS / Remarks / SCHOLASTIC RECORD | here:  | below: 
+Front!AP59	{records.1.areas.valuesEducation.remarks}	left: Values Education | above: REMARKS / Remarks / SCHOLASTIC RECORD | here:  | below: 
+Front!AP60	{records.1.areas.technologyAndLivelihood.remarks}	left: Technology and Livelihood Education (TLE) | above: REMARKS / Remarks / SCHOLASTIC RECORD | here:  | below: 
+Front!AP61	{records.1.areas.mapeh.remarks}	left: MAPEH | above: REMARKS / Remarks / SCHOLASTIC RECORD | here:  | below: 
+Front!AP62	{records.1.areas.musicAndArts.remarks}	left: Music & Arts | above: REMARKS / Remarks / SCHOLASTIC RECORD | here:  | below: 
+Front!AP63	{records.1.areas.physicalEducationAndHealth.remarks}	left: Physical Education & Health | above: REMARKS / Remarks / SCHOLASTIC RECORD | here:  | below: 
+Front!AP64:AP67	{records.1.otherAreas.0.remarks} to {records.1.otherAreas.3.remarks}	left:  | above: REMARKS / Remarks / SCHOLASTIC RECORD | here:  | below: 
+Front!AP68	{records.1.generalRemarks}	left: General Average | above: REMARKS / Remarks / SCHOLASTIC RECORD | here:  | below: 
+Front!AP74:AP75	{records.1.remedial.areas.0.remarks} to {records.1.remedial.areas.1.remarks}	left:  | above: Remarks / REMARKS / SCHOLASTIC RECORD | here:  | below: 
+Front!AR13	{elementary.schoolAddress}	left: Address of School: | above: ELIGIBILITY FOR JHS ENROLLMENT / MIDDLE NAME: / LEARNER'S INFORMATION | here:  | below: Other Credential Presented
+Front!L16	{otherCredential.peptRating}	left: Rating: | above: Other Credential Presented / Elementary School Completer / ELIGIBILITY FOR JHS ENROLLMENT | here:  | below: Date of Examination/Assessment (mm/dd/yyyy):
+Front!L46:L47	{records.0.remedial.areas.0.final} to {records.0.remedial.areas.1.final}	left:  | above: Final Rating / Conducted from (mm/dd/yyyy) / Physical Education & Health | here:  | below: 
+Front!L74:L75	{records.1.remedial.areas.0.final} to {records.1.remedial.areas.1.final}	left:  | above: Final Rating / Conducted from (mm/dd/yyyy) / Physical Education & Health | here:  | below: 
+Front!AI16	{otherCredential.alsRating}	left: Rating: | above: Other Credential Presented / ELIGIBILITY FOR JHS ENROLLMENT / NAME EXT. (Jr,I,II): | here:  | below: Name and Address of Testing Center:
+Front!AI22:AI50 every 28 rows	{records.0.adviser} to {records.1.adviser}	left: Name of Adviser/Teacher: | above: SCHOLASTIC RECORD / Name and Address of Testing Center: / Other Credential Presented | here:  | below: Quarterly Rating
+Front!T17	{otherCredential.assessedOn}	left: Date of Examination/Assessment (mm/dd/yyyy): | above: Other Credential Presented / Elementary School Completer / ELIGIBILITY FOR JHS ENROLLMENT | here:  | below: SCHOLASTIC RECORD
+Front!AO17	{otherCredential.testingCentre}	left: Name and Address of Testing Center: | above: Other Credential Presented / Address of School: / Citation (if Any): | here:  | below: SCHOLASTIC RECORD
+Front!E21:E49 every 28 rows	{records.0.school.name} to {records.1.school.name}	left: School: | above: SCHOLASTIC RECORD / Date of Examination/Assessment (mm/dd/yyyy): / PEPT Passer | here:  | below: Classified as Grade:
+Front!U21	{records.0.school.id}	left: School ID: | above: SCHOLASTIC RECORD / Other Credential Presented / Elementary School Completer | here:  | below: School Year:
+Front!U46:U47	{records.0.remedial.areas.0.mark} to {records.0.remedial.areas.1.mark}	left:  | above: Remedial Class Mark / Conducted from (mm/dd/yyyy) / General Average | here:  | below: 
+Front!U49	{records.1.school.id}	left: School ID: | above: Remedial Class Mark / Conducted from (mm/dd/yyyy) / General Average | here:  | below: School Year:
+Front!U74:U75	{records.1.remedial.areas.0.mark} to {records.1.remedial.areas.1.mark}	left:  | above: Remedial Class Mark / Conducted from (mm/dd/yyyy) / General Average | here:  | below: 
+Front!AD21:AD49 every 28 rows	{records.0.school.district} to {records.1.school.district}	left: District: | above: SCHOLASTIC RECORD / Name and Address of Testing Center: / ALS A & E Passer | here:  | below: Name of Adviser/Teacher:
+Front!BB21:BB49 every 28 rows	{records.0.school.region} to {records.1.school.region}	left: Region: | above: SCHOLASTIC RECORD / Other Credential Presented / ELIGIBILITY FOR JHS ENROLLMENT | here:  | below: 
+Front!BB79	{certificationOnFront.eligibleForGrade}	left: and that he/she is eligible for admission to Gra | above: CERTIFICATION / Remarks / REMARKS | here:  | below: 
+Front!I22:I50 every 28 rows	{records.0.gradeLevel} to {records.1.gradeLevel}	left: Classified as Grade: | above: SCHOLASTIC RECORD / Date of Examination/Assessment (mm/dd/yyyy): / Rating: | here:  | below: LEARNING AREAS
+Front!N22:N50 every 28 rows	{records.0.section} to {records.1.section}	left: Section: | above: SCHOLASTIC RECORD / Date of Examination/Assessment (mm/dd/yyyy): / Other Credential Presented | here:  | below: LEARNING AREAS
+Front!V22:V50 every 28 rows	{records.0.schoolYear} to {records.1.schoolYear}	left: School Year: | above: SCHOLASTIC RECORD / Other Credential Presented / Elementary School Completer | here:  | below: Quarterly Rating
+Front!AJ26	{records.0.areas.filipino.final}	left: Filipino | above: FINAL RATING / SCHOLASTIC RECORD / Name and Address of Testing Center: | here:  | below: 
+Front!AJ27	{records.0.areas.english.final}	left: English | above: FINAL RATING / SCHOLASTIC RECORD / Name and Address of Testing Center: | here:  | below: 
+Front!AJ28	{records.0.areas.mathematics.final}	left: Mathematics | above: FINAL RATING / SCHOLASTIC RECORD / Name and Address of Testing Center: | here:  | below: 
+Front!AJ29	{records.0.areas.science.final}	left: Science | above: FINAL RATING / SCHOLASTIC RECORD / Name and Address of Testing Center: | here:  | below: 
+Front!AJ30	{records.0.areas.aralingPanlipunan.final}	left: Araling Panlipunan (AP) | above: FINAL RATING / SCHOLASTIC RECORD / Name and Address of Testing Center: | here:  | below: 
+Front!AJ31	{records.0.areas.valuesEducation.final}	left: Values Education | above: FINAL RATING / SCHOLASTIC RECORD / Name and Address of Testing Center: | here:  | below: 
+Front!AJ32	{records.0.areas.technologyAndLivelihood.final}	left: Technology and Livelihood Education (TLE) | above: FINAL RATING / SCHOLASTIC RECORD / Name and Address of Testing Center: | here:  | below: 
+Front!AJ33	{records.0.areas.mapeh.final}	left: MAPEH | above: FINAL RATING / SCHOLASTIC RECORD / Name and Address of Testing Center: | here:  | below: 
+Front!AJ34	{records.0.areas.musicAndArts.final}	left: Music & Arts | above: FINAL RATING / SCHOLASTIC RECORD / Name and Address of Testing Center: | here:  | below: 
+Front!AJ35	{records.0.areas.physicalEducationAndHealth.final}	left: Physical Education & Health | above: FINAL RATING / SCHOLASTIC RECORD / Name and Address of Testing Center: | here:  | below: 
+Front!AJ36:AJ39	{records.0.otherAreas.0.final} to {records.0.otherAreas.3.final}	left:  | above: FINAL RATING / SCHOLASTIC RECORD / Name and Address of Testing Center: | here:  | below: 
+Front!AJ40	{records.0.generalAverage}	left: General Average | above: FINAL RATING / SCHOLASTIC RECORD / Name and Address of Testing Center: | here:  | below: to (mm/dd/yyyy)
+Front!AJ54	{records.1.areas.filipino.final}	left: Filipino | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Front!AJ55	{records.1.areas.english.final}	left: English | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Front!AJ56	{records.1.areas.mathematics.final}	left: Mathematics | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Front!AJ57	{records.1.areas.science.final}	left: Science | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Front!AJ58	{records.1.areas.aralingPanlipunan.final}	left: Araling Panlipunan (AP) | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Front!AJ59	{records.1.areas.valuesEducation.final}	left: Values Education | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Front!AJ60	{records.1.areas.technologyAndLivelihood.final}	left: Technology and Livelihood Education (TLE) | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Front!AJ61	{records.1.areas.mapeh.final}	left: MAPEH | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Front!AJ62	{records.1.areas.musicAndArts.final}	left: Music & Arts | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Front!AJ63	{records.1.areas.physicalEducationAndHealth.final}	left: Physical Education & Health | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Front!AJ64:AJ67	{records.1.otherAreas.0.final} to {records.1.otherAreas.3.final}	left:  | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Front!AJ68	{records.1.generalAverage}	left: General Average | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: to (mm/dd/yyyy)
+Front!B36:B39	{records.0.otherAreas.0.name} to {records.0.otherAreas.3.name}	left:  | above: Physical Education & Health / Music & Arts / MAPEH | here:  | below: 
+Front!B46:B47	{records.0.remedial.areas.0.name} to {records.0.remedial.areas.1.name}	left:  | above: Learning Areas / Remedial Classes / Physical Education & Health | here:  | below: 
+Front!B64:B67	{records.1.otherAreas.0.name} to {records.1.otherAreas.3.name}	left:  | above: Physical Education & Health / Music & Arts / MAPEH | here:  | below: 
+Front!B74:B75	{records.1.remedial.areas.0.name} to {records.1.remedial.areas.1.name}	left:  | above: Learning Areas / Remedial Classes / Physical Education & Health | here:  | below: 
+Front!B81	{certificationOnFront.date}	left:  | above: Name of School: / I CERTIFY that this is a true record of / CERTIFICATION | here:  | below: 
+Front!X42:X70 every 28 rows	{records.0.remedial.from} to {records.1.remedial.from}	left: Conducted from (mm/dd/yyyy) | above: General Average / Quarterly Rating / SCHOLASTIC RECORD | here:  | below: Remedial Class Mark
+Front!AL42:AL70 every 28 rows	{records.0.remedial.to} to {records.1.remedial.to}	left: to (mm/dd/yyyy) | above: FINAL RATING / SCHOLASTIC RECORD / Name and Address of Testing Center: | here:  | below: Recomputed Final Grade
+Front!O79	{certificationOnFront.learnerName}	left: I CERTIFY that this is a true record of | above: CERTIFICATION / Final Rating / Conducted from (mm/dd/yyyy) | here:  | below: 
+Front!AF79	{certificationOnFront.lrn}	left: with LRN | above: CERTIFICATION / Remedial Class Mark / General Average | here:  | below: 
+Front!H80	{certificationOnFront.schoolName}	left: Name of School: | above: I CERTIFY that this is a true record of / CERTIFICATION / Learning Areas | here:  | below: 
+Front!AS80	{certificationOnFront.lastSchoolYear}	left: Last School Year Attended: | above: CERTIFICATION / Remarks / REMARKS | here:  | below: 
+Front!S81	{certificationOnFront.schoolHead}	left:  | above: CERTIFICATION / Final Rating / Conducted from (mm/dd/yyyy) | here:  | below: 
+Back!E3:E59 every 28 rows	{records.2.school.name} to {records.4.school.name}	left: School: | above:  | here:  | below: Classified as Grade:
+Back!U3	{records.2.school.id}	left: School ID: | above:  | here:  | below: School Year:
+Back!U28:U29	{records.2.remedial.areas.0.mark} to {records.2.remedial.areas.1.mark}	left:  | above: Remedial Class Mark / Conducted from (mm/dd/yyyy) / General Average | here:  | below: 
+Back!U31	{records.3.school.id}	left: School ID: | above: Remedial Class Mark / Conducted from (mm/dd/yyyy) / General Average | here:  | below: School Year:
+Back!U56:U57	{records.3.remedial.areas.0.mark} to {records.3.remedial.areas.1.mark}	left:  | above: Remedial Class Mark / Conducted from (mm/dd/yyyy) / General Average | here:  | below: 
+Back!U59	{records.4.school.id}	left: School ID: | above: Remedial Class Mark / Conducted from (mm/dd/yyyy) / General Average | here:  | below: School Year:
+Back!U84:U85	{records.4.remedial.areas.0.mark} to {records.4.remedial.areas.1.mark}	left:  | above: Remedial Class Mark / Conducted from (mm/dd/yyyy) / General Average | here:  | below: 
+Back!AD3:AD59 every 28 rows	{records.2.school.district} to {records.4.school.district}	left: District: | above:  | here:  | below: Name of Adviser/Teacher:
+Back!AP3	{records.2.school.division}	left: Division: | above:  | here:  | below: 
+Back!AP8	{records.2.areas.filipino.remarks}	left: Filipino | above: REMARKS | here:  | below: 
+Back!AP9	{records.2.areas.english.remarks}	left: English | above: REMARKS | here:  | below: 
+Back!AP10	{records.2.areas.mathematics.remarks}	left: Mathematics | above: REMARKS | here:  | below: 
+Back!AP11	{records.2.areas.science.remarks}	left: Science | above: REMARKS | here:  | below: 
+Back!AP12	{records.2.areas.aralingPanlipunan.remarks}	left: Araling Panlipunan (AP) | above: REMARKS | here:  | below: 
+Back!AP13	{records.2.areas.valuesEducation.remarks}	left: Values Education | above: REMARKS | here:  | below: 
+Back!AP14	{records.2.areas.technologyAndLivelihood.remarks}	left: Technology and Livelihood Education (TLE) | above: REMARKS | here:  | below: 
+Back!AP15	{records.2.areas.mapeh.remarks}	left: MAPEH | above: REMARKS | here:  | below: 
+Back!AP16	{records.2.areas.musicAndArts.remarks}	left: Music & Arts | above: REMARKS | here:  | below: 
+Back!AP17	{records.2.areas.physicalEducationAndHealth.remarks}	left: Physical Education & Health | above: REMARKS | here:  | below: 
+Back!AP18:AP21	{records.2.otherAreas.0.remarks} to {records.2.otherAreas.3.remarks}	left:  | above: REMARKS | here:  | below: 
+Back!AP22	{records.2.generalRemarks}	left: General Average | above: REMARKS | here:  | below: 
+Back!AP28:AP29	{records.2.remedial.areas.0.remarks} to {records.2.remedial.areas.1.remarks}	left:  | above: Remarks / REMARKS | here:  | below: 
+Back!AP31	{records.3.school.division}	left: Division: | above: Remarks / REMARKS | here:  | below: 
+Back!AP36	{records.3.areas.filipino.remarks}	left: Filipino | above: REMARKS / Remarks | here:  | below: 
+Back!AP37	{records.3.areas.english.remarks}	left: English | above: REMARKS / Remarks | here:  | below: 
+Back!AP38	{records.3.areas.mathematics.remarks}	left: Mathematics | above: REMARKS / Remarks | here:  | below: 
+Back!AP39	{records.3.areas.science.remarks}	left: Science | above: REMARKS / Remarks | here:  | below: 
+Back!AP40	{records.3.areas.aralingPanlipunan.remarks}	left: Araling Panlipunan (AP) | above: REMARKS / Remarks | here:  | below: 
+Back!AP41	{records.3.areas.valuesEducation.remarks}	left: Values Education | above: REMARKS / Remarks | here:  | below: 
+Back!AP42	{records.3.areas.technologyAndLivelihood.remarks}	left: Technology and Livelihood Education (TLE) | above: REMARKS / Remarks | here:  | below: 
+Back!AP43	{records.3.areas.mapeh.remarks}	left: MAPEH | above: REMARKS / Remarks | here:  | below: 
+Back!AP44	{records.3.areas.musicAndArts.remarks}	left: Music & Arts | above: REMARKS / Remarks | here:  | below: 
+Back!AP45	{records.3.areas.physicalEducationAndHealth.remarks}	left: Physical Education & Health | above: REMARKS / Remarks | here:  | below: 
+Back!AP46:AP49	{records.3.otherAreas.0.remarks} to {records.3.otherAreas.3.remarks}	left:  | above: REMARKS / Remarks | here:  | below: 
+Back!AP50	{records.3.generalRemarks}	left: General Average | above: REMARKS / Remarks | here:  | below: 
+Back!AP56:AP57	{records.3.remedial.areas.0.remarks} to {records.3.remedial.areas.1.remarks}	left:  | above: Remarks / REMARKS | here:  | below: 
+Back!AP59	{records.4.school.division}	left: Division: | above: Remarks / REMARKS | here:  | below: 
+Back!AP64	{records.4.areas.filipino.remarks}	left: Filipino | above: REMARKS / Remarks | here:  | below: 
+Back!AP65	{records.4.areas.english.remarks}	left: English | above: REMARKS / Remarks | here:  | below: 
+Back!AP66	{records.4.areas.mathematics.remarks}	left: Mathematics | above: REMARKS / Remarks | here:  | below: 
+Back!AP67	{records.4.areas.science.remarks}	left: Science | above: REMARKS / Remarks | here:  | below: 
+Back!AP68	{records.4.areas.aralingPanlipunan.remarks}	left: Araling Panlipunan (AP) | above: REMARKS / Remarks | here:  | below: 
+Back!AP69	{records.4.areas.valuesEducation.remarks}	left: Values Education | above: REMARKS / Remarks | here:  | below: 
+Back!AP70	{records.4.areas.technologyAndLivelihood.remarks}	left: Technology and Livelihood Education (TLE) | above: REMARKS / Remarks | here:  | below: 
+Back!AP71	{records.4.areas.mapeh.remarks}	left: MAPEH | above: REMARKS / Remarks | here:  | below: 
+Back!AP72	{records.4.areas.musicAndArts.remarks}	left: Music & Arts | above: REMARKS / Remarks | here:  | below: 
+Back!AP73	{records.4.areas.physicalEducationAndHealth.remarks}	left: Physical Education & Health | above: REMARKS / Remarks | here:  | below: 
+Back!AP74:AP77	{records.4.otherAreas.0.remarks} to {records.4.otherAreas.3.remarks}	left:  | above: REMARKS / Remarks | here:  | below: 
+Back!AP78	{records.4.generalRemarks}	left: General Average | above: REMARKS / Remarks | here:  | below: 
+Back!AP84:AP85	{records.4.remedial.areas.0.remarks} to {records.4.remedial.areas.1.remarks}	left:  | above: Remarks / REMARKS | here:  | below: 
+Back!BB3:BB59 every 28 rows	{records.2.school.region} to {records.4.school.region}	left: Region: | above:  | here:  | below: 
+Back!BB89	{certificationOnBack.eligibleForGrade}	left: and that he/she is eligible for admission to Gra | above: CERTIFICATION / Remarks / REMARKS | here:  | below: 
+Back!I4:I60 every 28 rows	{records.2.gradeLevel} to {records.4.gradeLevel}	left: Classified as Grade: | above:  | here:  | below: LEARNING AREAS
+Back!N4:N60 every 28 rows	{records.2.section} to {records.4.section}	left: Section: | above:  | here:  | below: LEARNING AREAS
+Back!V4:V60 every 28 rows	{records.2.schoolYear} to {records.4.schoolYear}	left: School Year: | above:  | here:  | below: Quarterly Rating
+Back!AI4:AI60 every 28 rows	{records.2.adviser} to {records.4.adviser}	left: Name of Adviser/Teacher: | above:  | here:  | below: Quarterly Rating
+Back!AJ8	{records.2.areas.filipino.final}	left: Filipino | above: FINAL RATING | here:  | below: 
+Back!AJ9	{records.2.areas.english.final}	left: English | above: FINAL RATING | here:  | below: 
+Back!AJ10	{records.2.areas.mathematics.final}	left: Mathematics | above: FINAL RATING | here:  | below: 
+Back!AJ11	{records.2.areas.science.final}	left: Science | above: FINAL RATING | here:  | below: 
+Back!AJ12	{records.2.areas.aralingPanlipunan.final}	left: Araling Panlipunan (AP) | above: FINAL RATING | here:  | below: 
+Back!AJ13	{records.2.areas.valuesEducation.final}	left: Values Education | above: FINAL RATING | here:  | below: 
+Back!AJ14	{records.2.areas.technologyAndLivelihood.final}	left: Technology and Livelihood Education (TLE) | above: FINAL RATING | here:  | below: 
+Back!AJ15	{records.2.areas.mapeh.final}	left: MAPEH | above: FINAL RATING | here:  | below: 
+Back!AJ16	{records.2.areas.musicAndArts.final}	left: Music & Arts | above: FINAL RATING | here:  | below: 
+Back!AJ17	{records.2.areas.physicalEducationAndHealth.final}	left: Physical Education & Health | above: FINAL RATING | here:  | below: 
+Back!AJ18:AJ21	{records.2.otherAreas.0.final} to {records.2.otherAreas.3.final}	left:  | above: FINAL RATING | here:  | below: 
+Back!AJ22	{records.2.generalAverage}	left: General Average | above: FINAL RATING | here:  | below: to (mm/dd/yyyy)
+Back!AJ36	{records.3.areas.filipino.final}	left: Filipino | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ37	{records.3.areas.english.final}	left: English | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ38	{records.3.areas.mathematics.final}	left: Mathematics | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ39	{records.3.areas.science.final}	left: Science | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ40	{records.3.areas.aralingPanlipunan.final}	left: Araling Panlipunan (AP) | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ41	{records.3.areas.valuesEducation.final}	left: Values Education | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ42	{records.3.areas.technologyAndLivelihood.final}	left: Technology and Livelihood Education (TLE) | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ43	{records.3.areas.mapeh.final}	left: MAPEH | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ44	{records.3.areas.musicAndArts.final}	left: Music & Arts | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ45	{records.3.areas.physicalEducationAndHealth.final}	left: Physical Education & Health | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ46:AJ49	{records.3.otherAreas.0.final} to {records.3.otherAreas.3.final}	left:  | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ50	{records.3.generalAverage}	left: General Average | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: to (mm/dd/yyyy)
+Back!AJ64	{records.4.areas.filipino.final}	left: Filipino | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ65	{records.4.areas.english.final}	left: English | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ66	{records.4.areas.mathematics.final}	left: Mathematics | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ67	{records.4.areas.science.final}	left: Science | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ68	{records.4.areas.aralingPanlipunan.final}	left: Araling Panlipunan (AP) | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ69	{records.4.areas.valuesEducation.final}	left: Values Education | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ70	{records.4.areas.technologyAndLivelihood.final}	left: Technology and Livelihood Education (TLE) | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ71	{records.4.areas.mapeh.final}	left: MAPEH | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ72	{records.4.areas.musicAndArts.final}	left: Music & Arts | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ73	{records.4.areas.physicalEducationAndHealth.final}	left: Physical Education & Health | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ74:AJ77	{records.4.otherAreas.0.final} to {records.4.otherAreas.3.final}	left:  | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: 
+Back!AJ78	{records.4.generalAverage}	left: General Average | above: FINAL RATING / Recomputed Final Grade / to (mm/dd/yyyy) | here:  | below: to (mm/dd/yyyy)
+Back!B18:B21	{records.2.otherAreas.0.name} to {records.2.otherAreas.3.name}	left:  | above: Physical Education & Health / Music & Arts / MAPEH | here:  | below: 
+Back!B28:B29	{records.2.remedial.areas.0.name} to {records.2.remedial.areas.1.name}	left:  | above: Learning Areas / Remedial Classes / Physical Education & Health | here:  | below: 
+Back!B46:B49	{records.3.otherAreas.0.name} to {records.3.otherAreas.3.name}	left:  | above: Physical Education & Health / Music & Arts / MAPEH | here:  | below: 
+Back!B56:B57	{records.3.remedial.areas.0.name} to {records.3.remedial.areas.1.name}	left:  | above: Learning Areas / Remedial Classes / Physical Education & Health | here:  | below: 
+Back!B74:B77	{records.4.otherAreas.0.name} to {records.4.otherAreas.3.name}	left:  | above: Physical Education & Health / Music & Arts / MAPEH | here:  | below: 
+Back!B84:B85	{records.4.remedial.areas.0.name} to {records.4.remedial.areas.1.name}	left:  | above: Learning Areas / Remedial Classes / Physical Education & Health | here:  | below: For Transfer Out / JHS Completer Only
+Back!B91	{certificationOnBack.date}	left:  | above: Name of School: / I CERTIFY that this is a true record of / CERTIFICATION | here:  | below: 
+Back!X24:X80 every 28 rows	{records.2.remedial.from} to {records.4.remedial.from}	left: Conducted from (mm/dd/yyyy) | above: General Average / Quarterly Rating | here:  | below: Remedial Class Mark
+Back!AL24:AL80 every 28 rows	{records.2.remedial.to} to {records.4.remedial.to}	left: to (mm/dd/yyyy) | above: FINAL RATING | here:  | below: Recomputed Final Grade
+Back!L28:L29	{records.2.remedial.areas.0.final} to {records.2.remedial.areas.1.final}	left:  | above: Final Rating / Conducted from (mm/dd/yyyy) / Physical Education & Health | here:  | below: 
+Back!L56:L57	{records.3.remedial.areas.0.final} to {records.3.remedial.areas.1.final}	left:  | above: Final Rating / Conducted from (mm/dd/yyyy) / Physical Education & Health | here:  | below: 
+Back!L84:L85	{records.4.remedial.areas.0.final} to {records.4.remedial.areas.1.final}	left:  | above: Final Rating / Conducted from (mm/dd/yyyy) / Physical Education & Health | here:  | below: 
+Back!AH28:AH29	{records.2.remedial.areas.0.recomputed} to {records.2.remedial.areas.1.recomputed}	left:  | above: Recomputed Final Grade / to (mm/dd/yyyy) / General Average | here:  | below: 
+Back!AH56:AH57	{records.3.remedial.areas.0.recomputed} to {records.3.remedial.areas.1.recomputed}	left:  | above: Recomputed Final Grade / to (mm/dd/yyyy) / General Average | here:  | below: 
+Back!AH84:AH85	{records.4.remedial.areas.0.recomputed} to {records.4.remedial.areas.1.recomputed}	left:  | above: Recomputed Final Grade / to (mm/dd/yyyy) / General Average | here:  | below: 
+Back!O89	{certificationOnBack.learnerName}	left: I CERTIFY that this is a true record of | above: CERTIFICATION / Final Rating / Conducted from (mm/dd/yyyy) | here:  | below: 
+Back!AF89	{certificationOnBack.lrn}	left: with LRN | above: CERTIFICATION / Remedial Class Mark / General Average | here:  | below: 
+Back!H90	{certificationOnBack.schoolName}	left: Name of School: | above: I CERTIFY that this is a true record of / CERTIFICATION / Learning Areas | here:  | below: 
+Back!AC90	{certificationOnBack.schoolId}	left: School ID: | above: with LRN / CERTIFICATION / Remedial Class Mark | here:  | below: 
+Back!AS90	{certificationOnBack.lastSchoolYear}	left: Last School Year Attended: | above: CERTIFICATION / Remarks / REMARKS | here:  | below: 
+Back!S91	{certificationOnBack.schoolHead}	left:  | above: CERTIFICATION / Final Rating / Conducted from (mm/dd/yyyy) | here:  | below: 

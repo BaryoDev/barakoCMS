@@ -1,0 +1,50 @@
+SHSF-5A!F3	{school.name}	left: School Name | above: School Form 5A End of Semester and School Year S | here:  | below: 
+SHSF-5A!M3	{school.id}	left: School ID | above: School Form 5A End of Semester and School Year S | here:  | below: 
+SHSF-5A!O3	{school.district}	left: District | above: School Form 5A End of Semester and School Year S | here:  | below: 
+SHSF-5A!O5	{gradeLevel}	left: Grade Level | above: School Form 5A End of Semester and School Year S | here:  | below: Course/s (only for TVL)
+SHSF-5A!O13:O43	{boys.0.schoolYearStatus} to {boys.30.schoolYearStatus}	left:  | above: MALE / END OF SCHOOL YEAR STATUS (Regular/ Irregular) / Course/s (only for TVL) | here:  | below: 
+SHSF-5A!O45:O66	{girls.0.schoolYearStatus} to {girls.21.schoolYearStatus}	left:  | above: FEMALE / MALE / END OF SCHOOL YEAR STATUS (Regular/ Irregular) | here:  | below: 
+SHSF-5A!R3	{school.division}	left: Division | above: School Form 5A End of Semester and School Year S | here:  | below: 
+SHSF-5A!R5	{section}	left: Section | above: School Form 5A End of Semester and School Year S | here:  | below: 
+SHSF-5A!R15	{summary.firstSemester.complete.male}	left: COMPLETE | above: MALE / SUMMARY TABLE 1ST SEM / School Form 5A End of Semester and School Year S | here:  | below: 
+SHSF-5A!R16	{summary.firstSemester.incomplete.male}	left: INCOMPLETE | above: MALE / SUMMARY TABLE 1ST SEM / School Form 5A End of Semester and School Year S | here:  | below: 
+SHSF-5A!R17	{summary.firstSemester.total.male}	left: TOTAL | above: MALE / SUMMARY TABLE 1ST SEM / School Form 5A End of Semester and School Year S | here:  | below: SUMMARY TABLE 2ND SEM
+SHSF-5A!R21	{summary.secondSemester.complete.male}	left: COMPLETE | above: MALE / SUMMARY TABLE 2ND SEM / SUMMARY TABLE 1ST SEM | here:  | below: 
+SHSF-5A!R22	{summary.secondSemester.incomplete.male}	left: INCOMPLETE | above: MALE / SUMMARY TABLE 2ND SEM / SUMMARY TABLE 1ST SEM | here:  | below: 
+SHSF-5A!R23	{summary.secondSemester.total.male}	left: TOTAL | above: MALE / SUMMARY TABLE 2ND SEM / SUMMARY TABLE 1ST SEM | here:  | below: SUMMARY TABLE (End of the School Year Only)
+SHSF-5A!R27	{summary.schoolYear.regular.male}	left: REGULAR | above: MALE / SUMMARY TABLE (End of the School Year Only) / SUMMARY TABLE 2ND SEM | here:  | below: 
+SHSF-5A!R28	{summary.schoolYear.irregular.male}	left: IRREGULAR | above: MALE / SUMMARY TABLE (End of the School Year Only) / SUMMARY TABLE 2ND SEM | here:  | below: 
+SHSF-5A!R29	{summary.schoolYear.total.male}	left: TOTAL | above: MALE / SUMMARY TABLE (End of the School Year Only) / SUMMARY TABLE 2ND SEM | here:  | below: 
+SHSF-5A!U3	{school.region}	left: Region | above:  | here:  | below: 
+SHSF-5A!E5	{semester}	left: Semester | above: School Name / School Form 5A End of Semester and School Year S | here:  | below: 
+SHSF-5A!E7	{trackStrand}	left: Track and Strand | above: School Name / School Form 5A End of Semester and School Year S | here:  | below: 
+SHSF-5A!L5	{schoolYear}	left: School Year | above: School ID / School Form 5A End of Semester and School Year S | here:  | below: 
+SHSF-5A!P7	{course}	left: Course/s (only for TVL) | above: School Form 5A End of Semester and School Year S | here:  | below: 
+SHSF-5A!C13:C43	{boys.0.lrn} to {boys.30.lrn}	left:  | above: MALE / LRN / School Form 5A End of Semester and School Year S | here:  | below: 
+SHSF-5A!C45:C66	{girls.0.lrn} to {girls.21.lrn}	left:  | above: FEMALE / MALE / LRN | here:  | below: 
+SHSF-5A!D13:D43	{boys.0.name} to {boys.30.name}	left:  | above: MALE / LEARNER'S NAME (Last Name, First Name, Name Exte / Track and Strand | here:  | below: 
+SHSF-5A!D45:D66	{girls.0.name} to {girls.21.name}	left:  | above: FEMALE / MALE / LEARNER'S NAME (Last Name, First Name, Name Exte | here:  | below: 
+SHSF-5A!J13:J43	{boys.0.backSubjects} to {boys.30.backSubjects}	left:  | above: MALE / BACK SUBJECT/S List down subjects where learner  / School Year | here:  | below: 
+SHSF-5A!J45:J66	{girls.0.backSubjects} to {girls.21.backSubjects}	left:  | above: FEMALE / MALE / BACK SUBJECT/S List down subjects where learner  | here:  | below: 
+SHSF-5A!N13:N43	{boys.0.semesterStatus} to {boys.30.semesterStatus}	left:  | above: MALE / END OF SEMESTER STATUS (Complete/ Incomplete) / Course/s (only for TVL) | here:  | below: 
+SHSF-5A!N45:N66	{girls.0.semesterStatus} to {girls.21.semesterStatus}	left:  | above: FEMALE / MALE / END OF SEMESTER STATUS (Complete/ Incomplete) | here:  | below: 
+SHSF-5A!S15	{summary.firstSemester.complete.female}	left: COMPLETE | above: FEMALE / SUMMARY TABLE 1ST SEM / School Form 5A End of Semester and School Year S | here:  | below: 
+SHSF-5A!S16	{summary.firstSemester.incomplete.female}	left: INCOMPLETE | above: FEMALE / SUMMARY TABLE 1ST SEM / School Form 5A End of Semester and School Year S | here:  | below: 
+SHSF-5A!S17	{summary.firstSemester.total.female}	left: TOTAL | above: FEMALE / SUMMARY TABLE 1ST SEM / School Form 5A End of Semester and School Year S | here:  | below: SUMMARY TABLE 2ND SEM
+SHSF-5A!S21	{summary.secondSemester.complete.female}	left: COMPLETE | above: FEMALE / SUMMARY TABLE 2ND SEM / SUMMARY TABLE 1ST SEM | here:  | below: 
+SHSF-5A!S22	{summary.secondSemester.incomplete.female}	left: INCOMPLETE | above: FEMALE / SUMMARY TABLE 2ND SEM / SUMMARY TABLE 1ST SEM | here:  | below: 
+SHSF-5A!S23	{summary.secondSemester.total.female}	left: TOTAL | above: FEMALE / SUMMARY TABLE 2ND SEM / SUMMARY TABLE 1ST SEM | here:  | below: SUMMARY TABLE (End of the School Year Only)
+SHSF-5A!S27	{summary.schoolYear.regular.female}	left: REGULAR | above: FEMALE / SUMMARY TABLE (End of the School Year Only) / SUMMARY TABLE 2ND SEM | here:  | below: 
+SHSF-5A!S28	{summary.schoolYear.irregular.female}	left: IRREGULAR | above: FEMALE / SUMMARY TABLE (End of the School Year Only) / SUMMARY TABLE 2ND SEM | here:  | below: 
+SHSF-5A!S29	{summary.schoolYear.total.female}	left: TOTAL | above: FEMALE / SUMMARY TABLE (End of the School Year Only) / SUMMARY TABLE 2ND SEM | here:  | below: 
+SHSF-5A!T15	{summary.firstSemester.complete.total}	left: COMPLETE | above: TOTAL / SUMMARY TABLE 1ST SEM / Region | here:  | below: 
+SHSF-5A!T16	{summary.firstSemester.incomplete.total}	left: INCOMPLETE | above: TOTAL / SUMMARY TABLE 1ST SEM / Region | here:  | below: 
+SHSF-5A!T17	{summary.firstSemester.total.total}	left: TOTAL | above: TOTAL / SUMMARY TABLE 1ST SEM / Region | here:  | below: SUMMARY TABLE 2ND SEM
+SHSF-5A!T21	{summary.secondSemester.complete.total}	left: COMPLETE | above: TOTAL / SUMMARY TABLE 2ND SEM / SUMMARY TABLE 1ST SEM | here:  | below: 
+SHSF-5A!T22	{summary.secondSemester.incomplete.total}	left: INCOMPLETE | above: TOTAL / SUMMARY TABLE 2ND SEM / SUMMARY TABLE 1ST SEM | here:  | below: 
+SHSF-5A!T23	{summary.secondSemester.total.total}	left: TOTAL | above: TOTAL / SUMMARY TABLE 2ND SEM / SUMMARY TABLE 1ST SEM | here:  | below: SUMMARY TABLE (End of the School Year Only)
+SHSF-5A!T27	{summary.schoolYear.regular.total}	left: REGULAR | above: TOTAL / SUMMARY TABLE (End of the School Year Only) / SUMMARY TABLE 2ND SEM | here:  | below: 
+SHSF-5A!T28	{summary.schoolYear.irregular.total}	left: IRREGULAR | above: TOTAL / SUMMARY TABLE (End of the School Year Only) / SUMMARY TABLE 2ND SEM | here:  | below: 
+SHSF-5A!T29	{summary.schoolYear.total.total}	left: TOTAL | above: TOTAL / SUMMARY TABLE (End of the School Year Only) / SUMMARY TABLE 2ND SEM | here:  | below: 
+SHSF-5A!Q52	{adviser}	left:  | above: Prepared By: / TOTAL / IRREGULAR | here:  | below: Signature of Class Adviser over Printed Name
+SHSF-5A!Q59	{schoolHead}	left:  | above: Signature of Class Adviser over Printed Name / Prepared By: / TOTAL | here:  | below: Signature of School Head over Printed Name

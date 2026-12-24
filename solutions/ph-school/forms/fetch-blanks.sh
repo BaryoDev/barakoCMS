@@ -7,7 +7,7 @@
 # downloaded otherwise. Nothing with another SHA-256 is kept. Exits 1 when any blank is missing.
 set -euo pipefail
 
-page=https://support.lis.deped.gov.ph/support/downloads/
+page=https://support.lis.deped.gov.ph/support/
 list=${BLANKS_LIST:-$(dirname "${BASH_SOURCE[0]}")/blanks.tsv}
 target=${1:?usage: fetch-blanks.sh <folder> [<folder with your own downloads>]}
 own=${2:-}

@@ -8,7 +8,7 @@ DepEd has not checked or approved this. Look at every filled form before you sig
 ## Get the blanks
 
 The blanks are not part of this system. Each school gets them from the DepEd LIS support page:
-https://support.lis.deped.gov.ph/support/downloads/
+https://support.lis.deped.gov.ph/support/ (under Downloads)
 
 Ask the person who looks after your computers to run this once:
 
@@ -20,7 +20,9 @@ download that form yourself and run:
     bash fetch-blanks.sh <folder for the blanks> <folder with your downloads>
 
 If DepEd puts out a new version, the script says MISMATCH and does not keep the file. Tell us, because the
-places on the form have to be checked again. Do not use an old filled form as a blank. The system refuses it.
+places on the form have to be checked again. Do not use an old filled form as a blank. The system refuses it,
+also when only one name is left in a row at the end. It also refuses a file with a macro, a link to another file
+or a formula the official blank does not have.
 
 ## Forms that are ready
 
@@ -89,11 +91,16 @@ Some printed text is also written over:
 
 - **SF4-SHS numbers.** Most columns have room for two digits. Excel shows ### or a rounded number when a
   number does not fit. The system tells you where. Make the column wider in your copy, or write the number by hand.
-- **BEEF.** We could only look at it in LibreOffice, which draws even the empty form wrongly. Open the first
-  one in Microsoft Word and check it. A name with more letters than boxes is left out, and the system tells you.
+- **BEEF.** Print it from Microsoft Word on a computer that has the font Arial Narrow. Without that font, or in
+  another program, the lines and boxes of the form move. We could only look at it in LibreOffice, so check the
+  first one. A name with more letters than boxes is left out, and the system tells you.
+- **SF8 row numbers.** The numbers start at 2 for boys and at 3 for girls. The official file counts them that way
+  with its own formula, and we left it as it is.
 - **A second copy.** When a class has more learners than the form has rows, you get another copy. The totals
   are on the last one. More books, subjects or school years than the form has room for are not written, and
   the system tells you.
+- **What the form has no box for.** When a learner has something the form has no box for, the system tells you. The
+  older SF10-SHS, for example, has no box for a name extension such as III. Write it by hand after the name.
 
 ## Personal data
 
@@ -102,6 +109,7 @@ Some printed text is also written over:
 - SF7 allows a tax number (TIN) in place of the employee number. Use the employee number. A TIN on a shared
   form is not needed.
 - Some official files came with things another person left in them, such as a name, an address or old numbers.
-  The system takes out the ones we found in every copy it fills. They are still in the blank you downloaded, so do not
+  The system takes out the ones we found in every copy it fills, and all the file details, such as author, title and
+  company. They are still in the blank you downloaded, so do not
   pass the blank on.
 - Some official files have hidden sheets. The form needs them, so they stay, with the names they have.

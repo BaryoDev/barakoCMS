@@ -1,0 +1,41 @@
+SHSF-5B!E3	{school.name}	left: School Name | above: School Form 5B List of Learners with Complete SH | here:  | below: 
+SHSF-5B!E5	{semester}	left: Semester | above: School Form 5B List of Learners with Complete SH | here:  | below: 
+SHSF-5B!E7	{trackStrand}	left: Track and Strand | above: School Form 5B List of Learners with Complete SH | here:  | below: LEARNER'S FULL NAME (Last Name, First Name, Name
+SHSF-5B!Q3	{school.id}	left: School ID | above: School Form 5B List of Learners with Complete SH | here:  | below: 
+SHSF-5B!Q5	{schoolYear}	left: School Year | above: School Form 5B List of Learners with Complete SH | here:  | below: Course/s (only for TVL)
+SHSF-5B!T3	{school.district}	left: District | above: School Form 5B List of Learners with Complete SH | here:  | below: 
+SHSF-5B!T5	{section}	left: Section | above: School Form 5B List of Learners with Complete SH | here:  | below: 
+SHSF-5B!T7	{course}	left: Course/s (only for TVL) | above: School Form 5B List of Learners with Complete SH | here:  | below: National Certification Level Attained (only if a
+SHSF-5B!T15:T43	{boys.0.nationalCertificate} to {boys.28.nationalCertificate}	left:  | above: National Certification Level Attained (only if a / School Form 5B List of Learners with Complete SH | here:  | below: 
+SHSF-5B!T45:T65	{girls.0.nationalCertificate} to {girls.20.nationalCertificate}	left:  | above: FEMALE / National Certification Level Attained (only if a / School Form 5B List of Learners with Complete SH | here:  | below: 
+SHSF-5B!X3	{school.division}	left: Division | above: School Form 5B List of Learners with Complete SH | here:  | below: 
+SHSF-5B!X17	{summary.completed.withinTwoYears.male}	left: Learners who completed SHS Program within 2 SYs  | above: MALE / SUMMARY TABLE A / School Form 5B List of Learners with Complete SH | here:  | below: 
+SHSF-5B!X21	{summary.completed.moreThanTwoYears.male}	left: Learners who completed SHS Program in more than  | above: MALE / SUMMARY TABLE A / School Form 5B List of Learners with Complete SH | here:  | below: 
+SHSF-5B!X25	{summary.completed.total.male}	left: TOTAL | above: MALE / SUMMARY TABLE A / School Form 5B List of Learners with Complete SH | here:  | below: 
+SHSF-5B!X31	{summary.certificates.nc3.male}	left: NC III | above: MALE / SUMMARY TABLE B / SUMMARY TABLE A | here:  | below: 
+SHSF-5B!X32	{summary.certificates.nc2.male}	left: NC II | above: MALE / SUMMARY TABLE B / SUMMARY TABLE A | here:  | below: 
+SHSF-5B!X33	{summary.certificates.nc1.male}	left: NC I | above: MALE / SUMMARY TABLE B / SUMMARY TABLE A | here:  | below: Note: NCs are recorded here for documentation bu
+SHSF-5B!X34	{summary.certificates.total.male}	left: TOTAL | above: MALE / SUMMARY TABLE B / SUMMARY TABLE A | here:  | below: Note: NCs are recorded here for documentation bu
+SHSF-5B!Z3	{school.region}	left: Region | above: School Form 5B List of Learners with Complete SH | here:  | below: 
+SHSF-5B!Z17	{summary.completed.withinTwoYears.total}	left: Learners who completed SHS Program within 2 SYs  | above: TOTAL / SUMMARY TABLE A / School Form 5B List of Learners with Complete SH | here:  | below: 
+SHSF-5B!Z21	{summary.completed.moreThanTwoYears.total}	left: Learners who completed SHS Program in more than  | above: TOTAL / SUMMARY TABLE A / School Form 5B List of Learners with Complete SH | here:  | below: 
+SHSF-5B!Z25	{summary.completed.total.total}	left: TOTAL | above: TOTAL / SUMMARY TABLE A / School Form 5B List of Learners with Complete SH | here:  | below: 
+SHSF-5B!Z31	{summary.certificates.nc3.total}	left: NC III | above: TOTAL / SUMMARY TABLE B / SUMMARY TABLE A | here:  | below: 
+SHSF-5B!Z32	{summary.certificates.nc2.total}	left: NC II | above: TOTAL / SUMMARY TABLE B / SUMMARY TABLE A | here:  | below: 
+SHSF-5B!Z33	{summary.certificates.nc1.total}	left: NC I | above: TOTAL / SUMMARY TABLE B / SUMMARY TABLE A | here:  | below: Note: NCs are recorded here for documentation bu
+SHSF-5B!Z34	{summary.certificates.total.total}	left: TOTAL | above: TOTAL / SUMMARY TABLE B / SUMMARY TABLE A | here:  | below: Note: NCs are recorded here for documentation bu
+SHSF-5B!B15:B43	{boys.0.lrn} to {boys.28.lrn}	left:  | above: MALE / LRN / Track and Strand | here:  | below: 
+SHSF-5B!B45:B65	{girls.0.lrn} to {girls.20.lrn}	left:  | above: FEMALE / MALE / LRN | here:  | below: 
+SHSF-5B!C15:C43	{boys.0.name} to {boys.28.name}	left:  | above: LEARNER'S FULL NAME (Last Name, First Name, Name / Track and Strand / Semester | here:  | below: 
+SHSF-5B!C45:C65	{girls.0.name} to {girls.20.name}	left:  | above: FEMALE / LEARNER'S FULL NAME (Last Name, First Name, Name / Track and Strand | here:  | below: 
+SHSF-5B!S15:S43	{boys.0.completedInTwoYears} to {boys.28.completedInTwoYears}	left:  | above: Completed SHS in 2 SYs? (Y/N) / Course/s (only for TVL) / Section | here:  | below: 
+SHSF-5B!S45:S65	{girls.0.completedInTwoYears} to {girls.20.completedInTwoYears}	left:  | above: FEMALE / Completed SHS in 2 SYs? (Y/N) / Course/s (only for TVL) | here:  | below: 
+SHSF-5B!Y17	{summary.completed.withinTwoYears.female}	left: Learners who completed SHS Program within 2 SYs  | above: FEMALE / SUMMARY TABLE A / Region | here:  | below: 
+SHSF-5B!Y21	{summary.completed.moreThanTwoYears.female}	left: Learners who completed SHS Program in more than  | above: FEMALE / SUMMARY TABLE A / Region | here:  | below: 
+SHSF-5B!Y25	{summary.completed.total.female}	left: TOTAL | above: FEMALE / SUMMARY TABLE A / Region | here:  | below: 
+SHSF-5B!Y31	{summary.certificates.nc3.female}	left: NC III | above: FEMALE / SUMMARY TABLE B / SUMMARY TABLE A | here:  | below: 
+SHSF-5B!Y32	{summary.certificates.nc2.female}	left: NC II | above: FEMALE / SUMMARY TABLE B / SUMMARY TABLE A | here:  | below: 
+SHSF-5B!Y33	{summary.certificates.nc1.female}	left: NC I | above: FEMALE / SUMMARY TABLE B / SUMMARY TABLE A | here:  | below: Note: NCs are recorded here for documentation bu
+SHSF-5B!Y34	{summary.certificates.total.female}	left: TOTAL | above: FEMALE / SUMMARY TABLE B / SUMMARY TABLE A | here:  | below: Note: NCs are recorded here for documentation bu
+SHSF-5B!W47	{adviser}	left:  | above: Reviewed By: / 1. This form should be accomplished by the Class / GUIDELINES: | here:  | below: Signature of Class Adviser over Printed Name
+SHSF-5B!W54	{schoolHead}	left:  | above: Certified Correct & Submitted By: / Signature of Class Adviser over Printed Name / Reviewed By: | here:  | below: Signature of School Head over Printed Name

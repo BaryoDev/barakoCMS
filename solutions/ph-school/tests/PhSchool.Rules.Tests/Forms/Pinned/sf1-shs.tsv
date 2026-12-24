@@ -1,0 +1,55 @@
+SHSF-1!F3	{school.name}	left: School Name | above: School Form 1 School Register for Senior High Sc | here:  | below: 
+SHSF-1!F5	{semester}	left: Semester | above: School Form 1 School Register for Senior High Sc | here:  | below: 
+SHSF-1!F7	{section}	left: Section | above: School Form 1 School Register for Senior High Sc | here:  | below: NAME (Last Name, First Name, Name Extension, Mid
+SHSF-1!M3	{school.id}	left: School ID | above: School Form 1 School Register for Senior High Sc | here:  | below: 
+SHSF-1!M5	{schoolYear}	left: School Year | above: School Form 1 School Register for Senior High Sc | here:  | below: Course (For TVL Only)
+SHSF-1!M11:M50	{boys.0.address.street} to {boys.39.address.street}	left:  | above: House No./ Street/ Sitio/ Purok / COMPLETE ADDRESS / Course (For TVL Only) | here:  | below: 
+SHSF-1!M52:M91	{girls.0.address.street} to {girls.39.address.street}	left:  | above: <=== TOTAL MALE / House No./ Street/ Sitio/ Purok / COMPLETE ADDRESS | here:  | below: 
+SHSF-1!U3	{school.district}	left: District | above: School Form 1 School Register for Senior High Sc | here:  | below: Grade Level
+SHSF-1!U11:U50	{boys.0.address.province} to {boys.39.address.province}	left:  | above: Province / COMPLETE ADDRESS / Grade Level | here:  | below: 
+SHSF-1!U52:U91	{girls.0.address.province} to {girls.39.address.province}	left:  | above: <=== TOTAL MALE / Province / COMPLETE ADDRESS | here:  | below: 
+SHSF-1!U96	{registered.semesterBegins.male}	left: MALE | above: Beginning of the Semester / <=== COMBINED / <=== TOTAL FEMALE | here:  | below: 
+SHSF-1!U97	{registered.semesterBegins.female}	left: FEMALE | above: Beginning of the Semester / <=== COMBINED / <=== TOTAL FEMALE | here:  | below: 
+SHSF-1!U99	{registered.semesterBegins.total}	left: TOTAL | above: Beginning of the Semester / <=== COMBINED / <=== TOTAL FEMALE | here:  | below: 
+SHSF-1!Z3	{school.division}	left: Division | above: School Form 1 School Register for Senior High Sc | here:  | below: Track and Strand
+SHSF-1!Z11:Z50	{boys.0.guardian.name} to {boys.39.guardian.name}	left:  | above: Name (Last Name, First Name, Name Extension, Mid / GUARDIAN (if learner is not Living with Parent) / Track and Strand | here:  | below: 
+SHSF-1!Z52:Z91	{girls.0.guardian.name} to {girls.39.guardian.name}	left:  | above: <=== TOTAL MALE / Name (Last Name, First Name, Name Extension, Mid / GUARDIAN (if learner is not Living with Parent) | here:  | below: 
+SHSF-1!AF3	{school.region}	left: Region | above: School Form 1 School Register for Senior High Sc | here:  | below: 
+SHSF-1!W5	{gradeLevel}	left: Grade Level | above: School Form 1 School Register for Senior High Sc | here:  | below: 
+SHSF-1!W11:W50	{boys.0.father} to {boys.39.father}	left:  | above: Father's Name (Last Name, First Name, Name Exten / PARENTS / School Form 1 School Register for Senior High Sc | here:  | below: 
+SHSF-1!W52:W91	{girls.0.father} to {girls.39.father}	left:  | above: <=== TOTAL MALE / Father's Name (Last Name, First Name, Name Exten / PARENTS | here:  | below: 
+SHSF-1!W96	{registered.semesterEnds.male}	left: MALE | above: End of the Semester / <=== COMBINED / <=== TOTAL FEMALE | here:  | below: 
+SHSF-1!W97	{registered.semesterEnds.female}	left: FEMALE | above: End of the Semester / <=== COMBINED / <=== TOTAL FEMALE | here:  | below: 
+SHSF-1!W99	{registered.semesterEnds.total}	left: TOTAL | above: End of the Semester / <=== COMBINED / <=== TOTAL FEMALE | here:  | below: 
+SHSF-1!AC5	{trackStrand}	left: Track and Strand | above: School Form 1 School Register for Senior High Sc | here:  | below: 
+SHSF-1!AC11:AC50	{boys.0.guardian.relationship} to {boys.39.guardian.relationship}	left:  | above: Relationship / GUARDIAN (if learner is not Living with Parent) / School Form 1 School Register for Senior High Sc | here:  | below: 
+SHSF-1!AC52:AC91	{girls.0.guardian.relationship} to {girls.39.guardian.relationship}	left:  | above: <=== TOTAL MALE / Relationship / GUARDIAN (if learner is not Living with Parent) | here:  | below: 
+SHSF-1!P7	{course}	left: Course (For TVL Only) | above: School Form 1 School Register for Senior High Sc | here:  | below: COMPLETE ADDRESS
+SHSF-1!A11:A50	{boys.0.lrn} to {boys.39.lrn}	left:  | above: LRN / Section / School Form 1 School Register for Senior High Sc | here:  | below: 
+SHSF-1!A51	{learnerCount.male}	left:  | above: LRN / Section / School Form 1 School Register for Senior High Sc | here:  | below: 
+SHSF-1!A52:A91	{girls.0.lrn} to {girls.39.lrn}	left:  | above: LRN / Section / School Form 1 School Register for Senior High Sc | here:  | below: 
+SHSF-1!A92	{learnerCount.female}	left:  | above: LRN / Section / School Form 1 School Register for Senior High Sc | here:  | below: Legend: List and Code of Indicators under REMARK
+SHSF-1!A93	{learnerCount.total}	left:  | above: LRN / Section / School Form 1 School Register for Senior High Sc | here:  | below: Legend: List and Code of Indicators under REMARK
+SHSF-1!C11:C50	{boys.0.name} to {boys.39.name}	left:  | above: NAME (Last Name, First Name, Name Extension, Mid / Section / School Name | here:  | below: 
+SHSF-1!C52:C91	{girls.0.name} to {girls.39.name}	left:  | above: <=== TOTAL MALE / NAME (Last Name, First Name, Name Extension, Mid / Section | here:  | below: 
+SHSF-1!G11:G50	{boys.0.sex} to {boys.39.sex}	left:  | above: Sex (M/F) / School Form 1 School Register for Senior High Sc | here:  | below: 
+SHSF-1!G52:G91	{girls.0.sex} to {girls.39.sex}	left:  | above: <=== TOTAL MALE / Sex (M/F) / School Form 1 School Register for Senior High Sc | here:  | below: 
+SHSF-1!H11:H50	{boys.0.birthDate} to {boys.39.birthDate}	left:  | above: BIRTHDATE (mm/dd/yyyy) / School Form 1 School Register for Senior High Sc | here:  | below: 
+SHSF-1!H52:H91	{girls.0.birthDate} to {girls.39.birthDate}	left:  | above: <=== TOTAL MALE / BIRTHDATE (mm/dd/yyyy) / School Form 1 School Register for Senior High Sc | here:  | below: 
+SHSF-1!J11:J50	{boys.0.age} to {boys.39.age}	left:  | above: AGE / School Form 1 School Register for Senior High Sc | here:  | below: 
+SHSF-1!J52:J91	{girls.0.age} to {girls.39.age}	left:  | above: <=== TOTAL MALE / AGE / School Form 1 School Register for Senior High Sc | here:  | below: 
+SHSF-1!L11:L50	{boys.0.religion} to {boys.39.religion}	left:  | above: Religious Affiliation / Course (For TVL Only) / School Year | here:  | below: 
+SHSF-1!L52:L91	{girls.0.religion} to {girls.39.religion}	left:  | above: <=== TOTAL MALE / Religious Affiliation / Course (For TVL Only) | here:  | below: 
+SHSF-1!N11:N50	{boys.0.address.barangay} to {boys.39.address.barangay}	left:  | above: Barangay / COMPLETE ADDRESS / Course (For TVL Only) | here:  | below: 
+SHSF-1!N52:N91	{girls.0.address.barangay} to {girls.39.address.barangay}	left:  | above: <=== TOTAL MALE / Barangay / COMPLETE ADDRESS | here:  | below: 
+SHSF-1!R11:R50	{boys.0.address.municipality} to {boys.39.address.municipality}	left:  | above: Municipality/ City / COMPLETE ADDRESS / School Form 1 School Register for Senior High Sc | here:  | below: 
+SHSF-1!R52:R91	{girls.0.address.municipality} to {girls.39.address.municipality}	left:  | above: <=== TOTAL MALE / Municipality/ City / COMPLETE ADDRESS | here:  | below: 
+SHSF-1!X11:X50	{boys.0.mother} to {boys.39.mother}	left:  | above: Mother's Maiden Name (Last Name, First Name, Nam / PARENTS / School Form 1 School Register for Senior High Sc | here:  | below: 
+SHSF-1!X52:X91	{girls.0.mother} to {girls.39.mother}	left:  | above: <=== TOTAL MALE / Mother's Maiden Name (Last Name, First Name, Nam / PARENTS | here:  | below: 
+SHSF-1!AD11:AD50	{boys.0.contactNumber} to {boys.39.contactNumber}	left:  | above: Contact Number of Parent/ Guardian / School Form 1 School Register for Senior High Sc | here:  | below: 
+SHSF-1!AD52:AD91	{girls.0.contactNumber} to {girls.39.contactNumber}	left:  | above: <=== TOTAL MALE / Contact Number of Parent/ Guardian / School Form 1 School Register for Senior High Sc | here:  | below: 
+SHSF-1!AD99	End of the Semester Date: {semesterEnds}	left: Beginning of the Semester Date: | above: Signature of Adviser over Printed Name / <=== COMBINED / <=== TOTAL FEMALE | here: End of the Semester Date: | below: 
+SHSF-1!AE11:AE50	{boys.0.remarks} to {boys.39.remarks}	left:  | above: (Please refer to the legend) / REMARKS / Region | here:  | below: 
+SHSF-1!AE52:AE91	{girls.0.remarks} to {girls.39.remarks}	left:  | above: <=== TOTAL MALE / (Please refer to the legend) / REMARKS | here:  | below: 
+SHSF-1!Y96	{adviser}	left: MALE | above: Prepared By: / <=== COMBINED / <=== TOTAL FEMALE | here:  | below: Signature of Adviser over Printed Name
+SHSF-1!Y99	Beginning of the Semester Date: {semesterBegins}	left: TOTAL | above: Signature of Adviser over Printed Name / Prepared By: / <=== COMBINED | here: Beginning of the Semester Date: | below: 

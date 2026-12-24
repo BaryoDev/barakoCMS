@@ -1,0 +1,104 @@
+FRONT!C7	{learner.lastName}	left: Last Name: | above:  | here:  | below: 
+FRONT!C8	{learner.lrn}	left: LRN: | above:  | here:  | below: 
+FRONT!C22	{semesters.0.school.name}	left: SCHOOL: | above:  | here:  | below: 
+FRONT!C23	{semesters.0.track}	left: TRACK: | above:  | here:  | below: TRACK
+FRONT!C43	{semesters.0.remarks}	left: Remarks: | above: CORE / Core/Academic/TechPro / TRACK | here:  | below: 
+FRONT!C61	{semesters.1.school.name}	left: SCHOOL: | above: Core/Academic/TechPro / TRACK / CORE | here:  | below: 
+FRONT!C62	{semesters.1.track}	left: TRACK: | above: Core/Academic/TechPro / TRACK / CORE | here:  | below: TRACK
+FRONT!C82	{semesters.1.remarks}	left: Remarks: | above: CORE / Core/Academic/TechPro / TRACK | here:  | below: 
+FRONT!K7	{learner.firstName}	left: First Name: | above:  | here:  | below: MM / DD / YYYY
+FRONT!K8	{learner.birthDate}	left: Date of Birth: | above:  | here:  | below: MM / DD / YYYY
+FRONT!S7	{learner.middleName}	left: Middle Name: | above:  | here:  | below: 
+FRONT!S23	{semesters.0.schoolYear}	left: SCHOOL YEAR: | above: Others (Pls.Specify): | here:  | below: QUARTERLY GRADE
+FRONT!S53:S56	{semesters.0.remediation.subjects.0.mark} to {semesters.0.remediation.subjects.3.mark}	left:  | above: Remedial Mark / Q2 / QUARTERLY GRADE | here:  | below: 
+FRONT!S62	{semesters.1.schoolYear}	left: SCHOOL YEAR: | above: Signature: / Remedial Mark / Q2 | here:  | below: QUARTERLY GRADE
+FRONT!S92:S95	{semesters.1.remediation.subjects.0.mark} to {semesters.1.remediation.subjects.3.mark}	left:  | above: Remedial Mark / Q4 / QUARTERLY GRADE | here:  | below: 
+FRONT!Y7	{learner.nameExtension}	left: Extension: | above: SF-10 for SHS | here:  | below: MM / DD / YYYY
+FRONT!P8	{learner.sex}	left: Sex: | above:  | here:  | below: 
+FRONT!P15	{eligibility.alsRating}	left: Rating: | above:  | here:  | below: 
+FRONT!W8	{learner.shsAdmissionDate}	left: Date of SHS Admission: | above:  | here:  | below: MM / DD / YYYY
+FRONT!W22	{semesters.0.section}	left: SECTION: | above: MM / DD / YYYY | here:  | below: FIRST
+FRONT!W46	{semesters.0.checkedOn}	left:  | above: Date Checked: / The General Average / Final Grade is the average / Final Grade Computation | here:  | below: MM / DD / YYYY
+FRONT!W53:W56	{semesters.0.remediation.subjects.0.remark} to {semesters.0.remediation.subjects.3.remark}	left:  | above: REMARK / School ID: / MM / DD / YYYY | here:  | below: 
+FRONT!W61	{semesters.1.section}	left: SECTION: | above: REMARK / School ID: / MM / DD / YYYY | here:  | below: SECOND
+FRONT!W85	{semesters.1.checkedOn}	left:  | above: Date Checked: / The General Average / Final Grade is the average / Final Grade Computation | here:  | below: MM / DD / YYYY
+FRONT!W92:W95	{semesters.1.remediation.subjects.0.remark} to {semesters.1.remediation.subjects.3.remark}	left:  | above: REMARK / School ID: / MM / DD / YYYY | here:  | below: 
+FRONT!H12	{eligibility.highSchool.generalAverage}	left: Gen. Ave: | above:  | here:  | below: MM / DD / YYYY
+FRONT!H15	{eligibility.peptRating}	left: Rating: | above: MM / DD / YYYY | here:  | below: MM / DD / YYYY
+FRONT!H49:H88 every 39 rows	{semesters.0.remediation.from} to {semesters.1.remediation.from}	left: Conducted from: | above: Pag-aaral ng Kasaysayan at Lipunang Pilipino / Life and Career Skills / General Science | here:  | below: MM / DD / YYYY
+FRONT!R12	{eligibility.juniorHighSchool.generalAverage}	left: Gen. Ave: | above:  | here:  | below: 
+FRONT!R53:R56	{semesters.0.remediation.subjects.0.failedFinal} to {semesters.0.remediation.subjects.3.failedFinal}	left:  | above: Failed Final Gr. / Q1 / QUARTERLY GRADE | here:  | below: 
+FRONT!R92:R95	{semesters.1.remediation.subjects.0.failedFinal} to {semesters.1.remediation.subjects.3.failedFinal}	left:  | above: Failed Final Gr. / Q3 / QUARTERLY GRADE | here:  | below: 
+FRONT!G13	{eligibility.completedOn}	left: Date of Graduation/Completion: | above: Gen. Ave: | here:  | below: MM / DD / YYYY
+FRONT!G16	{eligibility.assessedOn}	left: Date of Examination/Assessment: | above: Rating: / MM / DD / YYYY / Gen. Ave: | here:  | below: MM / DD / YYYY
+FRONT!M13	{eligibility.school.name}	left: Name of School: | above: MM / DD / YYYY | here:  | below: 
+FRONT!V13	{eligibility.school.address}	left: School Add.: | above: Date of SHS Admission: | here:  | below: 
+FRONT!V15	{eligibility.other}	left: Others (Pls.Specify): | above: Date of SHS Admission: | here:  | below: 
+FRONT!N16	{eligibility.learningCenter}	left: Name & Address of CLC: | above:  | here:  | below: 
+FRONT!N22:N61 every 39 rows	{semesters.0.school.id} to {semesters.1.school.id}	left: SCHOOL ID: | above:  | here:  | below: 
+FRONT!B35:B41	{semesters.0.electives.0.track} to {semesters.0.electives.6.track}	left:  | above: CORE / Core/Academic/TechPro / TRACK | here:  | below: 
+FRONT!B53:B56	{semesters.0.remediation.subjects.0.track} to {semesters.0.remediation.subjects.3.track}	left:  | above: Core/Academic/TechPro / TRACK / CORE | here:  | below: 
+FRONT!B74:B80	{semesters.1.electives.0.track} to {semesters.1.electives.6.track}	left:  | above: CORE / Core/Academic/TechPro / TRACK | here:  | below: 
+FRONT!B92:B95	{semesters.1.remediation.subjects.0.track} to {semesters.1.remediation.subjects.3.track}	left:  | above: Core/Academic/TechPro / TRACK / CORE | here:  | below: 
+FRONT!D35:D41	{semesters.0.electives.0.subject} to {semesters.0.electives.6.subject}	left:  | above: Pag-aaral ng Kasaysayan at Lipunang Pilipino / Life and Career Skills / General Science | here:  | below: 
+FRONT!D53:D56	{semesters.0.remediation.subjects.0.subject} to {semesters.0.remediation.subjects.3.subject}	left:  | above: Specific core or elective subject / SUBJECTS / Pag-aaral ng Kasaysayan at Lipunang Pilipino | here:  | below: 
+FRONT!D58	{semesters.0.remediation.teacher}	left: Name of Teacher/Adviser: | above: Specific core or elective subject / SUBJECTS / Pag-aaral ng Kasaysayan at Lipunang Pilipino | here: NAME | below: 
+FRONT!D74:D80	{semesters.1.electives.0.subject} to {semesters.1.electives.6.subject}	left:  | above: Pag-aaral ng Kasaysayan at Lipunang Pilipino / Life and Career Skills / General Science | here:  | below: 
+FRONT!D92:D95	{semesters.1.remediation.subjects.0.subject} to {semesters.1.remediation.subjects.3.subject}	left:  | above: Specific core or elective subject / SUBJECTS / Pag-aaral ng Kasaysayan at Lipunang Pilipino | here:  | below: 
+FRONT!D97	{semesters.1.remediation.teacher}	left: Name of Teacher/Adviser: | above: Specific core or elective subject / SUBJECTS / Pag-aaral ng Kasaysayan at Lipunang Pilipino | here: NAME | below: 
+FRONT!A46:A85 every 39 rows	{semesters.0.adviser} to {semesters.1.adviser}	left:  | above: Prepared by: / Remarks: / 1B | here:  | below: Signature of Adviser over Printed Name
+FRONT!L46	{semesters.0.authorizedPerson}	left:  | above: Certified True and Correct: / Pag-aaral ng Kasaysayan at Lipunang Pilipino / Life and Career Skills | here:  | below: Signature of Authorized Person over Printed Name
+FRONT!L49	{semesters.0.remediation.to}	left: to | above: Signature of Authorized Person over Printed Name / Certified True and Correct: / Pag-aaral ng Kasaysayan at Lipunang Pilipino | here:  | below: MM / DD / YYYY
+FRONT!L85	{semesters.1.authorizedPerson}	left:  | above: Certified True and Correct: / Pag-aaral ng Kasaysayan at Lipunang Pilipino / Life and Career Skills | here:  | below: Signature of Authorized Person over Printed Name
+FRONT!L88	{semesters.1.remediation.to}	left: to | above: Signature of Authorized Person over Printed Name / Certified True and Correct: / Pag-aaral ng Kasaysayan at Lipunang Pilipino | here:  | below: MM / DD / YYYY
+FRONT!Q49:Q88 every 39 rows	{semesters.0.remediation.school.name} to {semesters.1.remediation.school.name}	left: School: | above: Pag-aaral ng Kasaysayan at Lipunang Pilipino / Life and Career Skills / General Science | here:  | below: SUBJECTS
+FRONT!X49:X88 every 39 rows	{semesters.0.remediation.school.id} to {semesters.1.remediation.school.id}	left: School ID: | above: MM / DD / YYYY / The General Average / Final Grade is the average / Final Grade Computation | here:  | below: REMARK
+BACK!C3	{semesters.2.school.name}	left: SCHOOL: | above:  | here:  | below: 
+BACK!C4	{semesters.2.track}	left: TRACK: | above:  | here:  | below: TRACK
+BACK!C20	{semesters.2.remarks}	left: Remarks: | above: Academic/TechPro / TRACK | here:  | below: 
+BACK!C38	{semesters.3.school.name}	left: SCHOOL: | above: Academic/TechPro / TRACK | here:  | below: 
+BACK!C39	{semesters.3.track}	left: TRACK: | above: Academic/TechPro / TRACK | here:  | below: TRACK
+BACK!C55	{semesters.3.remarks}	left: Remarks: | above: Academic/TechPro / TRACK | here:  | below: 
+BACK!C114	{remarks}	left: REMARKS: | above: This permanent record or a photocopy of this per / Core/Academic/TechPro / TRACK | here:  | below: Please indicate the purpose for which this perma
+BACK!C116	{issuedOn}	left: Date Issued: | above: Please indicate the purpose for which this perma / This permanent record or a photocopy of this per / Core/Academic/TechPro | here:  | below: MM / DD / YYYY
+BACK!N3:N38 every 35 rows	{semesters.2.school.id} to {semesters.3.school.id}	left: SCHOOL ID: | above:  | here:  | below: 
+BACK!W3	{semesters.2.section}	left: SECTION: | above:  | here:  | below: FIRST
+BACK!W23	{semesters.2.checkedOn}	left:  | above: Date Checked: / Final Grade Computation / REMARK | here:  | below: MM / DD / YYYY
+BACK!W30:W33	{semesters.2.remediation.subjects.0.remark} to {semesters.2.remediation.subjects.3.remark}	left:  | above: REMARK / School ID: / MM / DD / YYYY | here:  | below: 
+BACK!W38	{semesters.3.section}	left: SECTION: | above: REMARK / School ID: / MM / DD / YYYY | here:  | below: SECOND
+BACK!W58	{semesters.3.checkedOn}	left:  | above: Date Checked: / Final Grade Computation / REMARK | here:  | below: MM / DD / YYYY
+BACK!W65:W68	{semesters.3.remediation.subjects.0.remark} to {semesters.3.remediation.subjects.3.remark}	left:  | above: REMARK / School ID: / MM / DD / YYYY | here:  | below: 
+BACK!W95	{graduatedOn}	left: Date of SHS Graduation: | above: GEN. AVE. / FINAL GRADE / SUMMARY OF FINAL GRADES FOR GRADE 12 | here:  | below: MM / DD / YYYY
+BACK!S4	{semesters.2.schoolYear}	left: SCHOOL YEAR: | above:  | here:  | below: QUARTERLY GRADE
+BACK!S30:S33	{semesters.2.remediation.subjects.0.mark} to {semesters.2.remediation.subjects.3.mark}	left:  | above: Remedial Mark / Q2 / QUARTERLY GRADE | here:  | below: 
+BACK!S39	{semesters.3.schoolYear}	left: SCHOOL YEAR: | above: Signature: / Remedial Mark / Q2 | here:  | below: QUARTERLY GRADE
+BACK!S65:S68	{semesters.3.remediation.subjects.0.mark} to {semesters.3.remediation.subjects.3.mark}	left:  | above: Remedial Mark / Q4 / QUARTERLY GRADE | here:  | below: 
+BACK!B9:B18	{semesters.2.electives.0.track} to {semesters.2.electives.9.track}	left:  | above: Academic/TechPro / TRACK | here:  | below: 
+BACK!B30:B33	{semesters.2.remediation.subjects.0.track} to {semesters.2.remediation.subjects.3.track}	left:  | above: Academic/TechPro / TRACK | here:  | below: 
+BACK!B44:B53	{semesters.3.electives.0.track} to {semesters.3.electives.9.track}	left:  | above: Academic/TechPro / TRACK | here:  | below: 
+BACK!B65:B68	{semesters.3.remediation.subjects.0.track} to {semesters.3.remediation.subjects.3.track}	left:  | above: Academic/TechPro / TRACK | here:  | below: 
+BACK!D9:D18	{semesters.2.electives.0.subject} to {semesters.2.electives.9.subject}	left:  | above: Specific core or elective subject / SUBJECTS | here:  | below: 
+BACK!D30:D33	{semesters.2.remediation.subjects.0.subject} to {semesters.2.remediation.subjects.3.subject}	left:  | above: Specific core or elective subject / SUBJECTS | here:  | below: 
+BACK!D35	{semesters.2.remediation.teacher}	left: Name of Teacher/Adviser: | above: Specific core or elective subject / SUBJECTS | here:  | below: 
+BACK!D44:D53	{semesters.3.electives.0.subject} to {semesters.3.electives.9.subject}	left:  | above: Specific core or elective subject / SUBJECTS | here:  | below: 
+BACK!D65:D68	{semesters.3.remediation.subjects.0.subject} to {semesters.3.remediation.subjects.3.subject}	left:  | above: Specific core or elective subject / SUBJECTS | here:  | below: 
+BACK!D70	{semesters.3.remediation.teacher}	left: Name of Teacher/Adviser: | above: Specific core or elective subject / SUBJECTS | here:  | below: 
+BACK!A23:A58 every 35 rows	{semesters.2.adviser} to {semesters.3.adviser}	left:  | above: Prepared by: / Remarks: / Academic/TechPro | here:  | below: Signature of Adviser over Printed Name
+BACK!A99	{confirmedBy}	left:  | above: Confirmed by: / Awards/Honors Received: / Track Accomplished: | here:  | below: NOTE:
+BACK!L23	{semesters.2.authorizedPerson}	left:  | above: Certified True and Correct: / Specific core or elective subject / SUBJECTS | here:  | below: Signature of Authorized Person over Printed Name
+BACK!L26	{semesters.2.remediation.to}	left: to | above: Signature of Authorized Person over Printed Name / Certified True and Correct: / Specific core or elective subject | here:  | below: MM / DD / YYYY
+BACK!L58	{semesters.3.authorizedPerson}	left:  | above: Certified True and Correct: / Specific core or elective subject / SUBJECTS | here:  | below: Signature of Authorized Person over Printed Name
+BACK!L61	{semesters.3.remediation.to}	left: to | above: Signature of Authorized Person over Printed Name / Certified True and Correct: / Specific core or elective subject | here:  | below: MM / DD / YYYY
+BACK!H26:H61 every 35 rows	{semesters.2.remediation.from} to {semesters.3.remediation.from}	left: Conducted from: | above: Specific core or elective subject / SUBJECTS | here:  | below: MM / DD / YYYY
+BACK!Q26:Q61 every 35 rows	{semesters.2.remediation.school.name} to {semesters.3.remediation.school.name}	left: School: | above: Specific core or elective subject / SUBJECTS | here:  | below: SUBJECTS
+BACK!X26:X61 every 35 rows	{semesters.2.remediation.school.id} to {semesters.3.remediation.school.id}	left: School ID: | above: MM / DD / YYYY / Final Grade Computation / REMARK | here:  | below: REMARK
+BACK!R30:R33	{semesters.2.remediation.subjects.0.failedFinal} to {semesters.2.remediation.subjects.3.failedFinal}	left:  | above: Failed Final Gr. / Q1 / QUARTERLY GRADE | here:  | below: 
+BACK!R65:R68	{semesters.3.remediation.subjects.0.failedFinal} to {semesters.3.remediation.subjects.3.failedFinal}	left:  | above: Failed Final Gr. / Q3 / QUARTERLY GRADE | here:  | below: 
+BACK!E93	{trackAccomplished}	left: Track Accomplished: | above: Specific core or elective subject / SUBJECTS / SUMMARY OF FINAL GRADES FOR GRADE 12 | here:  | below: 
+BACK!E95	{awards}	left: Awards/Honors Received: | above: Specific core or elective subject / SUBJECTS / SUMMARY OF FINAL GRADES FOR GRADE 12 | here:  | below: 
+BACK!I99	{confirmedOn}	left:  | above: Date: / Specific core or elective subject / SUBJECTS | here:  | below: MM / DD / YYYY
+ANNEX!D17:D31	{academicElectives.0} to {academicElectives.14}	left:  | above: Pag-aaral ng Kasaysayan at Lipunang Pilipino / Life and Career Skills / General Science | here:  | below: 
+ANNEX!D34:D48	{techProElectives.0} to {techProElectives.14}	left:  | above: Pag-aaral ng Kasaysayan at Lipunang Pilipino / Life and Career Skills / General Science | here:  | below: 
+ANNEX!D52:D61	{otherSubjects.0.track} to {otherSubjects.9.track}	left:  | above: Track / Pag-aaral ng Kasaysayan at Lipunang Pilipino / Life and Career Skills | here:  | below: 
+ANNEX!F52:F61	{otherSubjects.0.subject} to {otherSubjects.9.subject}	left:  | above: Subject / Pag-aaral ng Kasaysayan at Lipunang Pilipino / Life and Career Skills | here:  | below: 
+ANNEX!H52:H61	{otherSubjects.0.quarters} to {otherSubjects.9.quarters}	left:  | above: No. of Quarters / Please list the subjects and indicate the corres / Pag-aaral ng Kasaysayan at Lipunang Pilipino | here:  | below: 

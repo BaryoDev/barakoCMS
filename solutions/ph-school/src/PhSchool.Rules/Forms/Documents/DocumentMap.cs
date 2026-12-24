@@ -10,6 +10,7 @@ namespace PhSchool.Rules.Forms.Documents;
 /// Of all the text the blank prints. A file with another hash is filled only when it prints exactly the same.
 /// </param>
 /// <param name="Capitals">Whether the form asks for capital letters.</param>
+/// <param name="PrintNote">What the person who prints the form has to know, such as a font the computer needs.</param>
 /// <param name="Open">What stays blank, and why.</param>
 public sealed record DocumentMap(
     string Form,
@@ -20,7 +21,8 @@ public sealed record DocumentMap(
     string PrintedSha256,
     IReadOnlyList<DocumentField> Fields,
     IReadOnlyList<OpenPart> Open,
-    bool Capitals = false)
+    bool Capitals = false,
+    string? PrintNote = null)
 {
     public static DocumentMap Parse(string json)
     {
