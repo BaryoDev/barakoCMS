@@ -144,6 +144,17 @@ public class SlugLookupIndexTests
             .Should().HaveCount(2, "the published entry and the draft both hold it");
     }
 
+    [Fact]
+    public async Task The_key_lower_cases_the_content_type_and_the_slug()
+    {
+        await using var connection = new NpgsqlConnection(_factory.ConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(
+            "select public.barako_slug_key('Post', 'Hello') = public.barako_slug_key('post', 'HELLO')", connection);
+
+        (await command.ExecuteScalarAsync(Ct)).Should().Be(true);
+    }
+
     private async Task RewriteDataAsync(Guid id, string expression)
     {
         await using var connection = new NpgsqlConnection(_factory.ConnectionString);
