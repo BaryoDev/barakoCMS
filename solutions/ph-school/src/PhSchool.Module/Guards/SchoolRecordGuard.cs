@@ -50,6 +50,7 @@ internal sealed class SchoolRecordGuard : DocumentSessionListenerBase
         await RefusePublishingAsync(session, entries, token);
         await RefuseLedgerChangesAsync(session, entries.Where(IsLedger).ToList(), token);
         await RefuseKeptChangesAsync(session, entries.Where(GradeRecords.IsKept).ToList(), token);
+        await UniqueEntries.CheckAsync(session, entries, token);
     }
 
     /// <summary>

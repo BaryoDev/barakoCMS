@@ -101,7 +101,11 @@ public sealed class PhSchoolModule : IBarakoModule
         services.AddSingleton(new FormCatalog(OfficialForms.All));
         services.TryAddSingleton(TimeProvider.System);
 
-        services.ConfigureMarten(options => options.Listeners.Add(new SchoolRecordGuard()));
+        services.ConfigureMarten(options =>
+        {
+            options.Listeners.Add(new SchoolRecordGuard());
+            EntryIndexes.LeaveAlone(options);
+        });
     }
 
     public void ConfigureSchema(IModuleSchema schema)
@@ -118,12 +122,15 @@ public sealed class PhSchoolModule : IBarakoModule
 
     public async Task SeedAsync(IModuleSeedContext context, CancellationToken ct)
     {
+        var logger = context.Services.GetRequiredService<ILogger<PhSchoolModule>>();
+        await EntryIndexes.CreateMissingAsync(context.Services.GetRequiredService<IDocumentStore>(), logger, ct);
+
         // Seeds the default tenant. Every other school gets its types from POST /api/schools/setup, and what a later
         // version adds from the updater.
         var report = await context.Services.GetRequiredService<SchoolInstaller>().StageAsync(ct);
         foreach (var refused in report.Refused)
         {
-            context.Services.GetRequiredService<ILogger<PhSchoolModule>>().LogWarning("School types were not installed in the default tenant: {Reason}", refused);
+            logger.LogWarning("School types were not installed in the default tenant: {Reason}", refused);
         }
 
         // The session the host commits after this returns.

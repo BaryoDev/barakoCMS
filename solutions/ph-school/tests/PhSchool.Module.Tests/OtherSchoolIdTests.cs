@@ -166,6 +166,7 @@ public class OtherSchoolIdTests(SchoolHost host)
         {
             new("GET /api/schools/learners/{id}/record", school.Principal, "learner", Get("/api/schools/learners/{0}/record")),
             new("GET /api/schools/learners/{id}/statement", school.Cashier, "learner", Get("/api/schools/learners/{0}/statement?schoolYear=2027")),
+            new("GET /api/schools/balances", school.Cashier, "section", Get("/api/schools/balances?schoolYear=2027&section={0}")),
             new("GET /api/schools/learners/{id}/release", school.Principal, "learner", Get("/api/schools/learners/{0}/release")),
             new("GET /api/schools/classes/{id}/learners", school.Principal, "class", Get("/api/schools/classes/{0}/learners")),
             new("POST /api/schools/enrolments/{id}/steps", school.Registrar, "enrolment", (by, id) => StepAsync(by, id, "Completed", "2028-03-31")),

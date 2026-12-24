@@ -11,12 +11,17 @@ internal sealed record InstallReport(
     IReadOnlyList<string> FieldsAdded,
     IReadOnlyList<string> AlreadyThere,
     IReadOnlyList<string> LeftAsIs,
-    IReadOnlyList<string> Refused);
+    IReadOnlyList<string> Refused)
+{
+    /// <summary>Rules of an earlier version that this module now checks itself, so they are off the type.</summary>
+    public IReadOnlyList<string> RulesTakenOver { get; init; } = [];
+}
 
 /// <summary>
 /// Adds the content types, fields and status steps this version needs and a school does not have yet. It never
-/// removes or changes what is stored, but for a field that this version had to make optional. Any other difference is
-/// reported and left alone.
+/// removes or changes what is stored, but for a field that this version had to make optional and a rule of this
+/// module's own that <c>UniqueEntries</c> now checks, which would make every save slow if it stayed. Any other
+/// difference is reported and left alone.
 /// </summary>
 internal sealed class SchoolInstaller(IDocumentSession session, IContentSourcingPolicy sourcing)
 {
@@ -57,6 +62,7 @@ internal sealed class SchoolInstaller(IDocumentSession session, IContentSourcing
         }
 
         var added = new List<string>();
+        List<string> taken = [.. pairs.Where(p => p.Stored is not null).SelectMany(p => TakeOverRules(p.Stored!))];
         foreach (var (type, held) in pairs.Where(p => p.Stored is not null))
         {
             added.AddRange(await AddFieldsAsync(held!, type, ct));
@@ -67,7 +73,25 @@ internal sealed class SchoolInstaller(IDocumentSession session, IContentSourcing
             added,
             [.. stored.Select(t => t.Name)],
             [.. pairs.Where(p => p.Stored is not null).SelectMany(p => TypeDifferences.LeftAsIs(p.Stored!, p.Wanted))],
-            []);
+            [])
+        {
+            RulesTakenOver = taken,
+        };
+    }
+
+    private IEnumerable<string> TakeOverRules(ContentTypeDefinition stored)
+    {
+        var ours = SchoolTypeDefinitions.CheckedHere.GetValueOrDefault(stored.Name, []);
+        var taken = (stored.Uniqueness ?? []).Where(s => ours.Any(o => TypeDifferences.SameRule(s, o))).ToList();
+        if (taken.Count == 0)
+        {
+            return [];
+        }
+
+        stored.Uniqueness = stored.Uniqueness!.Count == taken.Count ? null : [.. stored.Uniqueness.Except(taken)];
+        stored.UpdatedAt = DateTime.UtcNow;
+        session.Store(stored);
+        return taken.Select(r => $"{stored.Name}: one entry for each {string.Join(", ", r.Fields)}");
     }
 
     private async Task<IReadOnlyList<string>> AddFieldsAsync(ContentTypeDefinition stored, ContentTypeDefinition wanted, CancellationToken ct)

@@ -27,7 +27,7 @@ internal sealed class Endpoint(IDocumentSession session, SchoolInstaller install
         report.Refused.ToList().ForEach(r => AddError(r));
         ThrowIfAnyErrors(409);
 
-        if (report.Created.Count + report.FieldsAdded.Count > 0)
+        if (report.Created.Count + report.FieldsAdded.Count + report.RulesTakenOver.Count > 0)
         {
             User.TryGetUserId(out var userId);
             await AuditLog.RecordAsync(session, tenant.Slug, "school.set_up", userId, User.FindFirst("Username")?.Value,
@@ -35,10 +35,11 @@ internal sealed class Endpoint(IDocumentSession session, SchoolInstaller install
                 {
                     ["created"] = string.Join(", ", report.Created),
                     ["fieldsAdded"] = string.Join(", ", report.FieldsAdded),
+                    ["rulesTakenOver"] = string.Join(", ", report.RulesTakenOver),
                 }, ct: ct);
             await session.SaveChangesAsync(ct);
         }
 
-        await Send.OkAsync(new Response(report.Created, report.FieldsAdded, report.AlreadyThere, report.LeftAsIs), ct);
+        await Send.OkAsync(new Response(report.Created, report.FieldsAdded, report.AlreadyThere, report.LeftAsIs, report.RulesTakenOver), ct);
     }
 }

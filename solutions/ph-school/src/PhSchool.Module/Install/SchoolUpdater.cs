@@ -45,10 +45,10 @@ internal sealed class SchoolUpdater(IServiceProvider services, IDocumentStore st
             return;
         }
 
-        if (report.Created.Count + report.FieldsAdded.Count > 0)
+        if (report.Created.Count + report.FieldsAdded.Count + report.RulesTakenOver.Count > 0)
         {
             await session.SaveChangesAsync(ct);
-            logger.LogInformation("School {School} was brought up to date: {Added}", slug, string.Join(", ", report.Created.Concat(report.FieldsAdded)));
+            logger.LogInformation("School {School} was brought up to date: {Added}", slug, string.Join(", ", report.Created.Concat(report.FieldsAdded).Concat(report.RulesTakenOver)));
         }
     }
 }

@@ -16,6 +16,9 @@ namespace PhSchool.Module.Loading;
 /// <summary>One posted entry with its place in the learner's ledger.</summary>
 internal sealed record PostedEntry(int Sequence, Guid Enrolment, LedgerEntry Entry, Guid? Fee, Guid? Grant, bool AcceptedUsedReceipt);
 
+/// <summary>Every posted entry of a learner in the order they were posted, and the due dates of one year.</summary>
+internal sealed record LearnerBook(IReadOnlyList<LedgerEntry> Entries, InstalmentPlan? Plan);
+
 /// <summary>One weighing and measuring of a learner.</summary>
 internal sealed record HealthRecord(Guid Id, Guid Enrolment, DateOnly MeasuredOn, decimal WeightKg, decimal HeightCm, string? Remarks);
 
@@ -122,9 +125,25 @@ internal sealed class SchoolEntries(IQuerySession session)
     /// </summary>
     public async Task<InstalmentPlan?> InstalmentPlanAsync(IReadOnlyList<Enrolment> enrolments, CancellationToken ct)
     {
-        var entries = await PointingAtAnyAsync(SchoolTypes.Instalment, "Enrolment", [.. enrolments.Select(e => Guid.Parse(e.Id))], MostPerLearner * 2, ct);
-        var ordered = entries
+        var found = await PointingAtAnyAsync(SchoolTypes.Instalment, "Enrolment", [.. enrolments.Select(e => Guid.Parse(e.Id))], MostPerLearner * 2, ct);
+        return ToPlan(found.Select(e => new EntryReader(e, SchoolTypes.Instalment)));
+    }
+
+    /// <summary>What the statements of many learners are built from, by learner.</summary>
+    public async Task<IReadOnlyDictionary<string, LearnerBook>> BooksAsync(Guid[] learners, SchoolYear year, CancellationToken ct)
+    {
+        var enrolments = await EnrolmentsAsync(await PointingAtAnyAsync(SchoolTypes.Enrolment, "Learner", learners, MostInALedgerYear, ct), ct);
+        var ledger = (await LedgerAsync(enrolments, MostInALedgerYear, ct)).ToLookup(p => p.Entry.LearnerId, p => p.Entry);
+        var learnerOf = enrolments.Where(e => e.SchoolYear == year).ToDictionary(e => Guid.Parse(e.Id), e => e.LearnerId);
+        var instalments = (await PointingAtAnyAsync(SchoolTypes.Instalment, "Enrolment", [.. learnerOf.Keys], MostInALedgerYear, ct))
             .Select(e => new EntryReader(e, SchoolTypes.Instalment))
+            .ToLookup(e => learnerOf[e.RequiredReference("Enrolment")]);
+        return learners.Select(l => l.ToString()).ToDictionary(l => l, l => new LearnerBook([.. ledger[l]], ToPlan(instalments[l])));
+    }
+
+    private static InstalmentPlan? ToPlan(IEnumerable<EntryReader> instalments)
+    {
+        var ordered = instalments
             .Select(e => new Instalment(e.RequiredInt("Number"), e.RequiredDate("DueOn"), e.RequiredPesos("Amount")))
             .OrderBy(i => i.DueDate)
             .ThenBy(i => i.Number)
@@ -141,7 +160,7 @@ internal sealed class SchoolEntries(IQuerySession session)
     public async Task<IReadOnlyList<Content>> HoldingAsync(string type, string field, string value, int atMost, CancellationToken ct)
     {
         var found = await session.Query<Content>()
-            .Where(c => c.ContentType == type && c.MatchesSql("d.data -> 'Data' ->> ? = ?", field, value))
+            .Where(c => c.ContentType == type && c.MatchesSql($"{EntrySql.Text(field)} = ?", value))
             .OrderBy(c => c.CreatedAt)
             .Take(atMost + 1)
             .ToListAsync(ct);
@@ -180,10 +199,11 @@ internal sealed class SchoolEntries(IQuerySession session)
     public async Task<IReadOnlyList<Content>> AttendanceOfMonthAsync(Guid section, DateOnly month, CancellationToken ct)
     {
         const int atMost = MostInASection * 31;
+        var first = new DateOnly(month.Year, month.Month, 1);
         var found = await session.Query<Content>()
             .Where(c => c.ContentType == SchoolTypes.AttendanceDay && c.MatchesSql(
-                "d.data -> 'Data' ->> 'Section' = ? and left(d.data -> 'Data' ->> 'Day', 7) = ? and " + NotCleared,
-                section.ToString(), month.ToString("yyyy-MM", CultureInfo.InvariantCulture)))
+                "d.data -> 'Data' ->> 'Section' = ? and d.data -> 'Data' ->> 'Day' >= ? and d.data -> 'Data' ->> 'Day' <= ? and " + NotCleared,
+                section.ToString(), Day(first), Day(first.AddMonths(1).AddDays(-1))))
             .Take(atMost + 1)
             .ToListAsync(ct);
         return found.Count <= atMost ? found : throw new UnreadableRecordException($"More than {atMost} attendance entries were found for one month.");
@@ -201,8 +221,7 @@ internal sealed class SchoolEntries(IQuerySession session)
             select jsonb_build_object('Enrolment', m.enrolment, 'Month', m.month, 'Days', count(*), 'Present', count(*) filter (where m.mark <> 'absent'))
             from (select d.data -> 'Data' ->> 'Enrolment' as enrolment, left(d.data -> 'Data' ->> 'Day', 7) as month, d.data -> 'Data' ->> 'Mark' as mark
                   from {session.DocumentStore.Options.DatabaseSchemaName}.mt_doc_contents d
-                  where d.tenant_id = ? and d.data ->> 'ContentType' = ? and {NotCleared}) m
-            where m.enrolment = ANY(?)
+                  where d.tenant_id = ? and d.data ->> 'ContentType' = ? and d.data -> 'Data' ->> 'Enrolment' = ANY(?) and {NotCleared}) m
             group by m.enrolment, m.month
             """;
         var rows = await session.QueryAsync<MonthRow>(sql, ct, session.TenantId, SchoolTypes.AttendanceDay, byId.Keys.ToArray());
@@ -227,7 +246,7 @@ internal sealed class SchoolEntries(IQuerySession session)
             """;
         var rows = await session.QueryAsync<DaysRow>(
             sql, ct, session.TenantId, SchoolTypes.AttendanceDay, enrolments.Select(e => e.ToString()).ToArray(),
-            from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), to.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            Day(from), Day(to));
         return rows.ToDictionary(r => Guid.Parse(r.Enrolment), r => new MarkedDays(r.Days, r.Absent, r.Late));
     }
 
@@ -257,10 +276,10 @@ internal sealed class SchoolEntries(IQuerySession session)
         var sql = $"""
             select distinct jsonb_build_object('Class', d.data -> 'Data' ->> 'Class', 'Enrolment', d.data -> 'Data' ->> 'Enrolment')
             from {session.DocumentStore.Options.DatabaseSchemaName}.mt_doc_contents d
-            where d.tenant_id = ? and d.data ->> 'ContentType' = ANY(?) and d.data -> 'Data' ->> ? = ANY(?)
+            where d.tenant_id = ? and d.data ->> 'ContentType' = ANY(?) and {EntrySql.Text(field)} = ANY(?)
               and {NotCleared} and coalesce(d.data -> 'Data' ->> 'Cancelled', 'false') <> 'true'
             """;
-        var rows = await session.QueryAsync<RecordRow>(sql, ct, session.TenantId, SchoolTypes.RecordsOfLearners, field, ids.Select(i => i.ToString()).ToArray());
+        var rows = await session.QueryAsync<RecordRow>(sql, ct, session.TenantId, SchoolTypes.RecordsOfLearners, ids.Select(i => i.ToString()).ToArray());
         return [.. rows.Select(r => (Guid.Parse(r.Class), Guid.Parse(r.Enrolment))).Order()];
     }
 
@@ -279,15 +298,17 @@ internal sealed class SchoolEntries(IQuerySession session)
     public Task<bool> AnyPointsAtAsync(string type, string field, Guid id, CancellationToken ct)
     {
         var value = id.ToString();
-        return session.Query<Content>().Where(c => c.ContentType == type && c.MatchesSql("d.data -> 'Data' ->> ? = ?", field, value)).AnyAsync(ct);
+        return session.Query<Content>().Where(c => c.ContentType == type && c.MatchesSql($"{EntrySql.Text(field)} = ?", value)).AnyAsync(ct);
     }
 
     /// <summary>The entries of a type whose reference field holds any of some ids.</summary>
     public async Task<IReadOnlyList<Content>> PointingAtAnyAsync(string type, string field, Guid[] ids, int atMost, CancellationToken ct)
     {
         var values = ids.Select(i => i.ToString()).ToArray();
+        // Said as the index on the field says it, or a plan made without the ids cannot use it.
+        var there = EntryIndexes.Has(field, out var has) ? $"{has} and " : string.Empty;
         var found = await session.Query<Content>()
-            .Where(c => c.ContentType == type && c.MatchesSql("d.data -> 'Data' ->> ? = ANY(?)", field, values))
+            .Where(c => c.ContentType == type && c.MatchesSql($"{there}{EntrySql.Text(field)} = ANY(?)", (object)values))
             .OrderBy(c => c.Id)
             .Take(atMost + 1)
             .ToListAsync(ct);
@@ -295,6 +316,8 @@ internal sealed class SchoolEntries(IQuerySession session)
             ? found
             : throw new UnreadableRecordException($"More than {atMost} {type} entries were found, so the answer would be incomplete.");
     }
+
+    private static string Day(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     private sealed class RecordRow
     {

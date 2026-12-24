@@ -49,6 +49,14 @@ internal static class ReceiptNumbers
         (0x30A0, 0x30A0),
     ];
 
+    public const string IsPaymentSql = "d.data -> 'Data' ->> 'Kind' = 'payment'";
+
+    /// <summary>The number of a payment as <see cref="Plain"/> compares it. The index on it is made from this same text.</summary>
+    /// <remarks>An index keeps the text it was made with, so a change here needs another name for the index.</remarks>
+    public static string NumberSql { get; } =
+        "upper(regexp_replace(regexp_replace(normalize(coalesce(d.data -> 'Data' ->> 'ReferenceNumber', d.data -> 'Data' ->> 'Number'), NFKC), "
+        + $"'{ClassOf(Unseen)}', '', 'g'), '{ClassOf(Dashes)}', '-', 'g'))";
+
     public static LedgerProblem Shared { get; } = new(
         LedgerCodes.ReferenceSharedBySubsidy, false, "This subsidy reference is used for more than one learner. That is normal for one remittance that covers many.");
 
@@ -65,9 +73,7 @@ internal static class ReceiptNumbers
         var number = Plain(payment.Reference);
         await SchoolLock.HoldAsync(session, $"receipt:{number}", ct);
         var used = await session.Query<Content>()
-            .Where(c => c.ContentType == SchoolTypes.LedgerEntry && c.MatchesSql(
-                "d.data -> 'Data' ->> 'Kind' = 'payment' and upper(regexp_replace(regexp_replace(normalize(coalesce(d.data -> 'Data' ->> 'ReferenceNumber', d.data -> 'Data' ->> 'Number'), NFKC), ?, '', 'g'), ?, '-', 'g')) = upper(?)",
-                ClassOf(Unseen), ClassOf(Dashes), number))
+            .Where(c => c.ContentType == SchoolTypes.LedgerEntry && c.MatchesSql($"{IsPaymentSql} and {NumberSql} = upper(?)", number))
             .OrderBy(c => c.Id)
             .Take(MostOfOneNumber)
             .ToListAsync(ct);

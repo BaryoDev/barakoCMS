@@ -10,7 +10,7 @@ namespace PhSchool.Module.Features.Assessment.GradeLevel;
 /// <summary>
 /// POST /api/schools/assessments. Charges the fee schedule to every learner of a grade level, puts active
 /// grants on their accounts, and sets the due dates. All of it is stored or none of it, and running it
-/// again does only what is missing.
+/// again does only what is missing. A learner who left and came back in the same year is passed over and named.
 /// </summary>
 internal sealed class Endpoint(IContentBatchRunner batches) : Endpoint<Request, Response>
 {
@@ -33,7 +33,7 @@ internal sealed class Endpoint(IContentBatchRunner batches) : Endpoint<Request, 
                 ct);
             outcome.Problems.ToList().ForEach(p => AddError(p));
             ThrowIfAnyErrors(outcome.Forbidden ? 403 : 409);
-            await Send.OkAsync(new Response(!req.DryRun, outcome.Assessed, outcome.AlreadyDone, outcome.LeftOut), ct);
+            await Send.OkAsync(new Response(!req.DryRun, outcome.Assessed, outcome.AlreadyDone, outcome.LeftOut, outcome.NotDone), ct);
         }
         catch (UnreadableRecordException e)
         {

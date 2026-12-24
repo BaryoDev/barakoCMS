@@ -233,46 +233,77 @@ To turn it off, type `docker compose rm --stop --force office`, delete the two l
 What we tried: on Linux, with containers as the other computers and a browser that has the certificate. `bash office/try.sh` in the
 `run` folder does it again. We did not try Docker Desktop, a real office network, or the steps for Windows, Mac and Firefox in the table.
 
+### What families owe
+
+`GET /api/schools/balances?schoolYear=2027` lists the families of a school year with what was charged, the discounts
+and vouchers, what they paid, what they still owe, and for how long. `section=` gives one section, `asOf=` another
+day than today, and `page=` and `pageSize=` a page. The cashier, the principal and the auditor can read it, as they
+can a statement. The most overdue come first, and `totals` is of all of them and not of the page.
+
+- Every amount is the one on that learner's statement, and the totals are their sum to the centavo.
+- What is overdue is split into 1 to 30, 31 to 60, 61 to 90 and more than 90 days. These ages are our own choice, not
+  a rule of DepEd or anyone else. An amount due today is not overdue yet.
+- `balance` is `notDue`, the four ages and `dueDateNotDecided` together, less `credit`, which is money paid ahead.
+- A balance of earlier years is told in `fromEarlierYears` and is not in the balance. A family that is not enrolled in
+  the year asked for is not in the list: ask for the year they were in.
+- A learner who left and came back is one account, in the section they are in now.
+- If the ledger of one learner breaks a rule, the answer names the entry and gives no total, since it would be wrong.
+
+### A learner who left and came back in the same year
+
+Charging the fees of a grade level passes over such a learner, charges the others, and says why in `notDone`. **How much
+of the first stay still counts is an open question for the school.** Until it is answered the system takes the most
+careful way: it charges nothing twice by itself, and a person decides. The cashier voids what no longer counts, posts what is
+owed as an "extra charge" on the new enrolment, and charges the fees again, which then takes the learner to the next step.
+
 ### Backing up and restoring
 
+In the `run` folder, while people go on working:
+
 ```
-docker compose exec postgres pg_dump -U postgres -Fc -f /tmp/school.dump school
-docker compose cp postgres:/tmp/school.dump ./school.dump
+docker compose run --rm backup
 ```
 
-Keep the copy somewhere other than this computer. To put it back, which replaces what is there now:
+This makes one file in `run/backups`, such as `school-2027-06-14-170000.tar`. It holds every record **and the
+passwords**, because without them nobody can sign in as `admin` on another computer, and a second step at sign-in would
+stop working. The file is not encrypted. Whoever has it can read every child's record, so copy it to a USB drive or
+disk that is locked or encrypted, keep that away from this computer, and do not send it by email or chat.
+
+**On a new computer:**
+
+1. Install Docker, and copy this whole project folder there, in the same version or a newer one.
+2. Put the backup file in `run/backups`.
+3. In the `run` folder, before starting anything else, put it back with the name of your file:
+   `docker compose run --rm restore school-2027-06-14-170000.tar`
+4. If your school runs without the made-up schools, set `SAMPLE_SCHOOLS` to `false` as on the old computer. The restore
+   says so when it matters.
+5. Start it: `docker compose up --build --detach --wait`
+
+**How to see that it worked.** The restore counts the rows of every table and says that they are as many as when the
+backup was made. If they are not, it stops and changes nothing. Then sign in as `admin` with the password that
+`docker compose run --rm passwords` shows, which is the one of the old computer, and look up a learner and a statement you
+know. With the made-up schools in it, `docker compose run --rm check` says the same as before. Do this once in a while
+with a real backup: one that nobody has tried is only a hope.
+
+**On a computer that already has a school**, the restore refuses. To throw away what is there and put the backup in its
+place, make a backup of today first, and then:
 
 ```
 docker compose stop school
-docker compose cp ./school.dump postgres:/tmp/school.dump
-docker compose exec postgres pg_restore -U postgres -d school --clean --if-exists --single-transaction /tmp/school.dump
+docker compose run --rm restore school-2027-06-14-170000.tar --replace
 docker compose up --detach --wait
 ```
-
-The sign-in of every person is in the copy, that of `admin` too. On another computer `docker compose run --rm
-passwords` shows a new password for `admin`, and after putting the copy back only the old one works. So keep the old one.
-
-To see whether a copy opens without touching the records, put it in a second database and count:
-
-```
-docker compose cp ./school.dump postgres:/tmp/school.dump
-docker compose exec postgres createdb -U postgres trial
-docker compose exec postgres pg_restore -U postgres -d trial --single-transaction /tmp/school.dump
-docker compose exec postgres psql -U postgres -d trial -c "select count(*) from mt_doc_contents"
-docker compose exec postgres psql -U postgres -d school -c "select count(*) from mt_doc_contents"
-docker compose exec postgres dropdb -U postgres trial
-docker compose exec postgres rm /tmp/school.dump
-```
-
-The two numbers are the same when nobody worked since the copy was made.
 
 ### Updating
 
 Back up, get the new version of this folder, and start it with the first command again. As it starts it gives
 every school the record types and fields the new version needs. It never changes or removes what is there, but for a
-field that has to become optional. The log says what each school got, and which school was not brought up to date.
+field that has to become optional and rules, such as one attendance mark for a learner and day, that now hold in a quicker way
+(`rulesTakenOver`). The log says what each school got, and which school was not brought up to date.
 To see why, sign in there as `admin` and press Staff, "Add what this version needs", which does the same and says in
 full what it added and what it left. Without the screens it is `POST /api/schools/setup`.
+
+The first start after an update may also make database indexes, which takes longer when there are many records. The log says so.
 
 ### Erasing a record
 

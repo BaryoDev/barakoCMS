@@ -17,7 +17,8 @@ using PhSchool.Rules.Vouchers;
 namespace PhSchool.Module.Features.Assessment.GradeLevel;
 
 internal sealed record AssessmentOutcome(
-    IReadOnlyList<AssessedEnrolment> Assessed, IReadOnlyList<Guid> AlreadyDone, IReadOnlyList<Guid> LeftOut, IReadOnlyList<string> Problems, bool Forbidden);
+    IReadOnlyList<AssessedEnrolment> Assessed, IReadOnlyList<Guid> AlreadyDone, IReadOnlyList<Guid> LeftOut, IReadOnlyList<EnrolmentNotDone> NotDone,
+    IReadOnlyList<string> Problems, bool Forbidden);
 
 /// <summary>
 /// Assesses a grade level inside the batch it is resolved in. It goes on past a learner it cannot assess,
@@ -29,7 +30,12 @@ internal sealed class GradeLevelAssessment(
     // No discount is given here, so neither choice is ever used.
     private static readonly AssessmentPolicy NoDiscounts = new(CentavoRounding.HalfUp, PercentageBase.FullAmount);
 
+    private const string CameBack =
+        "This learner was charged on an earlier enrolment of this school year and came back. How much of that still counts is for the school to decide, " +
+        "so nothing was charged. Post the charge on this enrolment by hand, then charge the fees again.";
+
     private readonly List<string> _problems = [];
+    private readonly List<EnrolmentNotDone> _notDone = [];
     private bool _forbidden;
 
     public async Task<AssessmentOutcome> RunAsync(HttpContext http, Request req, CancellationToken ct)
@@ -66,20 +72,29 @@ internal sealed class GradeLevelAssessment(
         var assessed = new List<AssessedEnrolment>();
         foreach (var enrolment in wanted[false])
         {
-            assessed.Add(await AssessAsync(http, enrolment, fees, plan, req.On, ct));
+            if (await AssessAsync(http, enrolment, fees, plan, req.On, ct) is { } done)
+            {
+                assessed.Add(done);
+            }
         }
 
         var touched = assessed.ToLookup(a => a.Moved || a.Instalments > 0 || a.Charged > 0 || a.Subsidised > 0);
         return new AssessmentOutcome(
-            [.. touched[true]], [.. touched[false].Select(a => a.EnrolmentId)], [.. wanted[true].Select(e => Guid.Parse(e.Id))], _problems, _forbidden);
+            [.. touched[true]], [.. touched[false].Select(a => a.EnrolmentId)], [.. wanted[true].Select(e => Guid.Parse(e.Id))], _notDone,
+            _problems, _forbidden);
     }
 
-    private async Task<AssessedEnrolment> AssessAsync(
+    private async Task<AssessedEnrolment?> AssessAsync(
         HttpContext http, Enrolment enrolment, List<Content> fees, PaymentPlan? plan, DateOnly on, CancellationToken ct)
     {
         var id = Guid.Parse(enrolment.Id);
         var already = _problems.Count;
         var ledger = (await entries.LedgerOfAsync(Guid.Parse(enrolment.LearnerId), ct)).Where(p => p.Entry.SchoolYear == enrolment.SchoolYear).ToList();
+        if (ChargedOnlyBefore(id, ledger))
+        {
+            _notDone.Add(new EnrolmentNotDone(id, Guid.Parse(enrolment.LearnerId), CameBack));
+            return null;
+        }
 
         var charged = await ChargeAsync(http, enrolment, fees, ledger, on, ct);
         var subsidised = await CreditGrantsAsync(http, enrolment, ledger, on, ct);
@@ -91,6 +106,17 @@ internal sealed class GradeLevelAssessment(
         }
 
         return new AssessedEnrolment(id, Guid.Parse(enrolment.LearnerId), charged.Pesos, subsidised.Pesos, instalments, moves);
+    }
+
+    /// <summary>
+    /// Whether another enrolment of the year was charged and nothing stands on this one. A charge that was voided
+    /// counts as well, since a fee is never charged again by itself.
+    /// </summary>
+    private static bool ChargedOnlyBefore(Guid enrolment, List<PostedEntry> ledger)
+    {
+        var standing = Statements.LiveEntries(ledger.Select(p => p.Entry)).Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
+        var charges = ledger.Where(p => p.Entry.Kind == LedgerEntryKind.Charge).ToLookup(p => p.Enrolment == enrolment);
+        return charges[false].Any() && !charges[true].Any(p => standing.Contains(p.Entry.Id));
     }
 
     /// <summary>
@@ -246,7 +272,7 @@ internal sealed class GradeLevelAssessment(
         return new FeeLine(read.RequiredText("Code"), read.RequiredText("Name"), read.RequiredPesos("Amount"));
     }
 
-    private static AssessmentOutcome Refused(string problem) => new([], [], [], [problem], false);
+    private static AssessmentOutcome Refused(string problem) => new([], [], [], [], [problem], false);
 
     private static string About(Enrolment enrolment, string problem) => $"Enrolment {enrolment.Id}: {problem}";
 
