@@ -146,7 +146,7 @@ const saved = page => page.waitForSelector('.done:focus');
 const parts = Object.assign({}, ...['office', 'teacher', 'setup', 'records', 'safety', 'care', 'grades', 'cards', 'staff', 'money', 'paper'].map(file => require(`./walk-${file}.cjs`)));
 
 // What only one of the two widths may do at a time, since both work on the records of the same school.
-const SHARED = { cashier: 'money', leaving: 'money', vouchers: 'money', safety: 'money', grades: 'money', ratings: 'money', cards: 'money', anotherPerson: 'money' };
+const SHARED = { cashier: 'money', leaving: 'money', vouchers: 'money', safety: 'money', grades: 'money', ratings: 'money', cards: 'money', anotherPerson: 'money', twoChildren: 'money' };
 const turns = new Map();
 async function inTurn(name, run) {
   const before = turns.get(name);

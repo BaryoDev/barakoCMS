@@ -6,6 +6,7 @@ import { recordList } from '../list.js';
 import { once } from '../once.js';
 import { calledOf, change, create, enrolmentsOf, kept, learner, open } from '../records.js';
 import { byName, grade, recordCode, shortDate, today, yearName } from '../words.js';
+import { COMPARED, comparedWith } from './compared.js';
 import { statusTag } from './learners.js';
 import { outsideGrades } from './outside.js';
 import { releaseAdvice, yearSteps } from './steps.js';
@@ -47,20 +48,21 @@ async function details(office, id) {
   async function draw(news) {
     const data = await learner(id);
     const edit = async () => {
-      const node = await editor({ type: 'learner', id, office, cancel: () => draw(), after: async () => {
+      const node = await editor({ type: 'learner', id, office, leaveOut: COMPARED, cancel: () => draw(), after: async () => {
         fill(document.getElementById('learner-name'), await calledOf(id, office.year));
         await draw('The change is saved.');
       } });
       fill(box, panel('Change the details', node));
       node.querySelector('input').focus();
     };
+    const compared = await comparedWith(office, id, data, draw);
     const row = (label, field, show = v => v) => field in data ? [label, show(data[field])] : null;
     fill(box, h('h3', null, 'Details'), news && h('div.space-below', null, done(news)), facts([
       ['Last name', data.LastName], ['First name', data.FirstName], row('Middle name', 'MiddleName'), row('Name extension', 'NameExtension'),
       row('LRN', 'Lrn') ?? (office.me.creates('learner') ? ['LRN', 'None yet'] : null),
       ['Sex', data.Sex === 'male' ? 'Male' : 'Female'], row('Birth date', 'BirthDate', shortDate), row('Mother\u2019s maiden name', 'MothersMaidenName'), row('Mother tongue', 'MotherTongue'), row('Address', 'Address'), row('Health notes', 'HealthNotes'),
       ['In this system', recordCode(id)],
-    ]), office.me.changes('learner') && h('p.space-above', null, button('Change the details', edit, { id: 'edit-details' })));
+    ]), compared, office.me.changes('learner') && h('p.space-above', null, button('Change the details', edit, { id: 'edit-details' })));
     if (news) box.querySelector('.done').focus();
   }
   await draw();
