@@ -12,7 +12,7 @@ public class AdviceThatMovesMoneyTests
     private const string SecondBill = "bill-shs-voucher-2";
 
     private static readonly string[] AlreadyAboutInstalments =
-        [VoucherCodes.SameLearnerTwice, VoucherCodes.InstalmentWrong, VoucherCodes.InstalmentNotBilled, VoucherCodes.SummaryDiffers];
+        [VoucherCodes.BillRepeats, VoucherCodes.SameLearnerTwice, VoucherCodes.InstalmentWrong, VoucherCodes.InstalmentNotBilled, VoucherCodes.SummaryDiffers];
 
     [Theory]
     [InlineData(true)]

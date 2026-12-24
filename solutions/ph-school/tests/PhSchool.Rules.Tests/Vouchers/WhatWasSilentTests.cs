@@ -59,10 +59,10 @@ public class WhatWasSilentTests
         finding.Problem.Should().Contain("Instalment 2").And.Contain(TestSchool.Senior);
         finding.Evidence.Should().Contain("2027-10-20");
 
-        TestSchool notYet = WithTwoCutOffs(new DateOnly(2028, 1, 20));
+        TestSchool notYet = WithTwoCutOffs(TestSchool.Clean().AsOf);
         notYet.Lines.RemoveAll(l => l.Instalment == 2);
         notYet.Summarise();
-        notYet.Problems().Should().BeEmpty();
+        notYet.Problems().Should().BeEmpty("the day of the cut-off has not passed");
     }
 
     [Fact]
@@ -114,6 +114,9 @@ public class WhatWasSilentTests
 
         question.Records.Should().Contain(r => r.Id == "bill-esc");
         question.Evidence.Should().Contain("2027-09-29").And.Contain("2027-09-30").And.Contain("No official text that was read here");
+
+        TestSchool.Edit(school.Bills, b => b.BillingId == "bill-esc", b => b with { BilledOn = TestSchool.CutOff });
+        VoucherCheck.Run(school.ToRecords()).Should().NotContain(f => f.Code == VoucherCodes.BillBeforeCutOff);
     }
 
     [Fact]

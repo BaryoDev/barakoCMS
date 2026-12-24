@@ -104,6 +104,15 @@ public class SchoolsInOrderTests
     }
 
     [Fact]
+    public void A_waived_paper_is_not_coming_so_the_grant_is_not_waiting_for_it()
+    {
+        (TestSchool school, string id) = NotBilled();
+        TestSchool.Edit(school.Documents, d => d.LearnerId == id && d.Kind == "signed-grant-form", d => d with { IsWaived = true, ReceivedOn = null });
+
+        Only(school, VoucherCodes.NotBilled).Records.Should().Contain(r => r.Id == id);
+    }
+
+    [Fact]
     public void A_paper_that_nobody_has_on_file_does_not_excuse_a_learner_who_was_left_off()
     {
         (TestSchool school, _) = NotBilled();
