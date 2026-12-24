@@ -164,7 +164,9 @@ core_rollbacks_all=$(grep '^rollback ' <<< "$out" | while read -r _ path; do
 done)
 expected_rollbacks=$(reverse_lines <<< "$core_50" | sed 's#/\([^/]*\)$#/rollback-\1#')
 core_without_later=$(grep -vxF -f <(printf '%s\n' "$core_later" "") <<< "$core_all" || true)
-rollbacks_50=$(tail -n +"$((count_later + 1))" <<< "$core_rollbacks_all" | head -n "$count_50")
+# Counted from the rollbacks, not the forward files: a file with nothing to undo has no rollback.
+count_later_rollbacks=$(newer_than_50 <<< "$core_rollbacks_all" | grep -c . || true)
+rollbacks_50=$(tail -n +"$((count_later_rollbacks + 1))" <<< "$core_rollbacks_all" | head -n "$count_50")
 if [ "$count_50" -gt 0 ] \
     && grep -qxF migrations/5.0.0/marten-9-49-quick-append-events.sql <<< "$core_50" \
     && [ "$(tail -n "$count_50" <<< "$core_without_later")" = "$core_50" ] \
