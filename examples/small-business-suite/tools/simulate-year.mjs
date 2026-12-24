@@ -812,7 +812,7 @@ export class Simulation {
     const nights = booking.nights.filter((night) => night.room === room && night.night >= this.today && this.goingWith([night], booking).some((line) => line.kind === 'Room'));
     if (nights.length === 0 || (nights.some((night) => this.typeOfPrice(night) !== record.rooms.get(room).type) && !this.wants('change-after-kept-price'))) return;
     const what = chance.one(['changeRate', 'setBreakfast', 'setExtras']);
-    const prices = this.prices[record.rooms.get(room).type];
+    const prices = this.prices[this.typeOfPrice(nights[0])];
     const plan = { nights: [], lines: [], release: [], undo: [] };
     const input = { booking: booking.id, room, ...this.approved };
     const price = chance.from(900, 3000) * 100;

@@ -2,6 +2,7 @@
 import {
   ZERO, amountFrom, command, create, fail, getOne, isBlank, listAll, loadFolio, nowText, peso, reasonOf, stored, sumOf, transition,
 } from './common.mjs';
+import { owedOnAccount } from '../../shared/credit.mjs';
 import { overLimit, stayAccounts } from './accounts.mjs';
 import { approval, billOf, note } from './approvals.mjs';
 import { currentCustomer, nameOf } from './customers.mjs';
@@ -82,10 +83,10 @@ export async function takePayment(store, input, ctx) {
 
 const done = (ctx, step, folio, result, notes = []) => command(ctx, [step, ...notes], { id: step.id, payment: step.id, booking: folio.booking.id, amount: step.data.Amount, ...result });
 
-/** Above the credit limit someone has to approve. A customer without a limit written down has none. */
+/** Above the credit limit someone has to approve, and what is owed at the till counts too. A customer without a limit written down has none. */
 async function withinLimit(store, input, ctx, booking, amount) {
   const customer = await currentCustomer(store, booking.Customer);
-  const over = overLimit(customer, sumOf(await stayAccounts(store, { customer: customer.id }), 'owed'), amount);
+  const over = overLimit(customer, (await owedOnAccount(store, customer.id)).owed, amount);
   if (!over || over.cmp(0) <= 0) return [];
   const text = `${peso(over)} over the credit limit of ${peso(customer.CreditLimit)}`;
   return [note(ctx, { action: 'Over the credit limit', ...billOf(booking), detail: text }, await approval(store, input, ctx, `This is ${text}. It`))];

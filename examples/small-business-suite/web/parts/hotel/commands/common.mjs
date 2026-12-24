@@ -94,13 +94,18 @@ export function mayApprove(store, ctx) {
   return Boolean(store.can?.('transition', 'booking', 'Reopen'));
 }
 
-/** Everything on one booking. Voided entries are kept apart so that no total can pick them up. */
+/** Everything on one booking. */
 export async function loadFolio(store, bookingId) {
   const where = { Booking: bookingId };
   const [booking, lines, payments, nights] = await Promise.all([
     getBooking(store, bookingId), listAll(store, 'folioLine', { where }), listAll(store, 'payment', { where }),
     listAll(store, 'roomNight', { where, state: 'Held' }),
   ]);
+  return folioOf({ booking, lines, payments, nights });
+}
+
+/** Voided entries are kept apart so that no total can pick them up. */
+export function folioOf({ booking, lines, payments, nights }) {
   const posted = (rows) => rows.filter((row) => row.state === 'Posted');
   const voided = (rows) => rows.filter((row) => row.state === 'Voided');
   const halls = new Set(lines.filter((line) => line.Kind === 'Function').map((line) => line.RoomNight));

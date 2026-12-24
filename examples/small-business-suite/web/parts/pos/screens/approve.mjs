@@ -1,6 +1,7 @@
 // Approval at the till: the owner or a supervisor is signed in, or types a name and password in the box where it is needed. Both people are then on record.
 import { html, Columns, Dialog, Form, Select, Stack, TextInput, dec, useForm, useState } from '../../../shell/kit.mjs';
 import { demoUsers, serverOf } from '../../../shell/connect.mjs';
+import { accountName } from '../../../shell/connect-server.mjs';
 import { ApiStore } from '../../../engine/api-store.mjs';
 import { packageDocument } from '../../../package/suite.mjs';
 import { fail } from '../../inventory/commands/common.mjs';
@@ -32,7 +33,7 @@ async function askServer({ approver, password }, ctx) {
   const tenant = ctx.tenant.id === 'main' ? config.tenant ?? null : ctx.tenant.id;
   const own = new ApiStore({ baseUrl: serverOf(config), packageDocument, tenant });
   try {
-    await own.login(approver.trim(), password);
+    await own.login(accountName(approver, config.staffDomain), password);
   } catch (error) {
     if (error.offline || error.status === 0) fail('The password cannot be checked without internet. Try again when it is back.', 'password');
     if ([400, 401, 403].includes(error.status)) fail('That name and password do not match.', 'password');

@@ -15,6 +15,43 @@ const change = (next) => { state = next; listeners.forEach((tell) => tell(state)
 export const offlineState = () => state;
 export function onOffline(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 
+const TAKE_ALONG = 1000;
+let lists = 'off';
+/** 'off' (the practice copy), 'getting' or 'here': whether what this person may read is on the device. */
+export const listsState = () => lists;
+
+/**
+ * Brings what this person may read onto the device while the internet is there, one list after the other. Prices, settings and people come
+ * first: without them nothing can be entered. What a lost connection cut short goes on when it is back.
+ */
+export function bringLists(store, packageDocument) {
+  const isRecord = (type) => Boolean(packageDocument.contentTypes[type].lifecycle || packageDocument.numbering?.[type]);
+  const left = Object.keys(packageDocument.contentTypes).filter((type) => store.can('read', type)).sort((a, b) => isRecord(a) - isRecord(b));
+  let going = false;
+  const go = async () => {
+    if (going || left.length === 0) return;
+    going = true;
+    while (left.length > 0 && await isHere(store, left[0])) left.shift();
+    going = false;
+    if (left.length === 0) { lists = 'here'; storage.set('lists-here', store.user?.id); change(state); }
+  };
+  lists = storage.get('lists-here') === store.user?.id ? 'here' : 'getting';
+  change(state);
+  const off = store.on('queue', ({ online }) => { if (online) go(); });
+  go();
+  return () => { off(); left.length = 0; };
+}
+
+/** A list the server refuses is as good as here: asking again gives the same answer. */
+async function isHere(store, type) {
+  try {
+    return !(await store.list(type, { limit: TAKE_ALONG })).fromDevice;
+  } catch (error) {
+    console.warn(`${type}: ${error.message}`);
+    return true;
+  }
+}
+
 export async function keepForOffline(config) {
   if (!mayKeep(config)) return;
   change(storage.get('offline-kept') ? 'kept' : 'getting');

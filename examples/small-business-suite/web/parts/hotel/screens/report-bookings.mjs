@@ -24,14 +24,17 @@ export function Bookings({ store, ctx, navigate }) {
   const [printing, setPrinting] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setSearch(typed.trim()), 300); return () => clearTimeout(timer); }, [typed]);
   const wrongWay = only.from && only.to && only.to < only.from;
-  const read = useLoad(() => (wrongWay ? null : pastBookings(store, { ...only, search, limit: many ? 5000 : FEW })), [store, JSON.stringify(only), search, many]);
+  const asked = JSON.stringify([only, search, many]);
+  const read = useLoad(async () => (wrongWay ? null : { ...await pastBookings(store, { ...only, search, limit: many ? 5000 : FEW }), asked }), [store, asked]);
   const v = read.value;
+  // While the answer to a new question is on its way, the list still shows the old one. That must not get on paper.
+  const isOld = v?.asked !== asked;
   const more = v && v.found > v.rows.length;
   const set = (patch) => setOnly({ ...only, ...patch });
   const pick = (rows, title) => [{ value: '', label: title }, ...rows];
   const filtered = search || Object.values(only).some(Boolean);
   const when = only.from || only.to ? `${only.from ? showDate(only.from) : 'The first'} to ${only.to ? showDate(only.to) : 'the last'}` : 'Any day';
-  return html`<${Screen} wide title="All bookings" sub="Every booking, past ones too." more=${html`<${Button} icon="print" disabled=${!v} onClick=${() => setPrinting(true)}>Print<//>`}>
+  return html`<${Screen} wide title="All bookings" sub="Every booking, past ones too." more=${html`<${Button} icon="print" disabled=${!v || isOld} onClick=${() => setPrinting(true)}>Print<//>`}>
     <${TextInput} label="Search" value=${typed} onValue=${setTyped} placeholder="Guest, bill number, phone or event" />
     <${DateRange} label="Arriving" value=${only} onValue=${set} />
     <${Columns} min=${180}>
@@ -41,7 +44,7 @@ export function Bookings({ store, ctx, navigate }) {
     <//>
     ${(filtered || typed) && html`<${Row}><${Button} quiet onClick=${() => { setOnly(blank); setTyped(''); }}>Clear the search<//><//>`}
     <${Loading} of=${read}>${() => v && html`<${Stack}>
-      <p role="status">${more ? `The newest ${v.rows.length} of ${plural(v.found, 'booking')}. The totals are for the ones shown.` : plural(v.found, 'booking')}</p>
+      <p role="status">${isOld ? 'Searching...' : more ? `The newest ${v.rows.length} of ${plural(v.found, 'booking')}. The totals are for the ones shown.` : plural(v.found, 'booking')}</p>
       <${ListTable} caption="Bookings" search=${false} file="bookings" columns=${columns(v.totals)} rows=${v.rows} onOpen=${(r) => navigate('hotel-bill', { id: r.id })} openLabel="Open the bill of"
         empty=${filtered ? { title: 'No booking matches', body: 'Type less, or clear the search.' } : { title: 'No bookings yet' }} />
       ${more && !many && html`<${Row}><${Button} onClick=${() => setMany(true)}>Show all ${v.found}<//><//>`}

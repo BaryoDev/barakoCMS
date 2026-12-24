@@ -55,7 +55,7 @@ export class Rush {
     await admin.login(username, password);
     Object.assign(this, { owner: Owner, supervisor: Supervisor, crew: { owner: Owner, clerk: desk, admin }[this.as] });
     await this.#settings();
-    this.shift = (await this.do('openShift', { drawer: `Front ${this.mark}`, openingCash: 1000 }, { store: desk })).shift;
+    this.shift = (await this.do('openShift', { drawer: `Front ${this.mark}`, openingCash: 1000, cashier: this.ids['Front desk'] }, { store: this.crew })).shift;
   }
 
   async #settings() {
@@ -76,7 +76,7 @@ export class Rush {
     add('Front desk', 'staff', { Name: `Dan ${mark}`, Position: 'Front desk', UserId: this.crew.user.id });
     add('type', 'roomType', { Name: `Standard ${mark}`, Use: 'Guest', Capacity: 2 });
     add('rate', 'roomRate', { RoomType: ids.type, Name: 'Normal', RoomOnly: PRICE / 100, WithBreakfast: PRICE / 100 + 200, DefaultFor: ids.type });
-    this.rooms = Array.from({ length: 30 }, (_, i) => {
+    this.rooms = Array.from({ length: 40 }, (_, i) => {
       add(`room${i}`, 'room', { Code: `${mark}-${i + 1}`, RoomType: ids.type });
       return ids[`room${i}`];
     });
@@ -169,7 +169,7 @@ export class Rush {
       alone: () => this.alone(),
       book: () => this.bookTheSameRooms(), pay: () => this.payOnce(), split: () => this.payInParts(), deposit: () => this.returnOnce(), refund: () => this.refundOnce(),
       leave: () => this.leaveOnce(), move: () => this.moveToOneRoom(), shift: () => this.oneDrawer(), charge: () => this.chargeWhileLeaving(),
-      close: () => this.payWhileClosing(), end: () => this.arriveOrCancel(), post: () => this.postOnce(), numbers: () => this.numbers(),
+      close: () => this.payWhileClosing(), pairs: () => this.pairs(), end: () => this.arriveOrCancel(), post: () => this.postOnce(), numbers: () => this.numbers(),
     };
     for (const [name, scene] of Object.entries(all)) {
       if (only && !only.includes(name)) continue;
@@ -293,29 +293,60 @@ export class Rush {
   /** A charge is saved while the guest is checked out. Whoever is first, nobody may leave with an open bill unnoticed. */
   async chargeWhileLeaving() {
     const scene = 'charge a guest who is being checked out';
-    for (let round = 0; round < 5; round++) {
-      const booking = await this.booking([this.rooms[15 + round]], 1);
+    for (let round = 0; round < 10; round++) {
+      const booking = await this.booking([this.rooms[30 + round]], 1);
       await this.do('takePayment', { booking, method: this.ids.Cash, amount: 1120 });
-      const answers = await this.together(scene, 10, (i, store) => (i === 5 ? this.do('checkOut', { booking }, { store })
-        : this.do('addCharge', { booking, kind: 'Other', description: `Charge ${i}`, unitPrice: 100 }, { store })));
+      const answers = await this.together(scene, 2, (i, store) => (i === 1 ? this.do('checkOut', { booking }, { store })
+        : this.do('addCharge', { booking, kind: 'Other', description: 'Telephone', unitPrice: 100 }, { store })));
       const { totals } = await bill(this.owner, { booking });
       const { state } = await this.owner.get(booking);
-      if (state === 'CheckedOut' && totals.balance !== 0) return this.differs(scene, 'a guest is checked out with an open bill that nobody approved', `balance ${totals.balance}, ${this.wins(answers).length - 1} charges`);
+      if (state === 'CheckedOut' && totals.balance !== 0) return this.differs(scene, 'a guest is checked out with an open bill that nobody approved', `round ${round + 1}, two clerks at once: balance ${totals.balance}, both got through: ${this.wins(answers).length === 2}`);
     }
   }
 
   /** The count of a shift must hold every payment that was saved in it. */
   async payWhileClosing() {
     const scene = 'take payments while the shift is being closed';
-    for (let round = 0; round < 5; round++) {
+    for (let round = 0; round < 10; round++) {
       const { shift } = await this.do('openShift', { drawer: `Closing ${this.mark} ${round}`, openingCash: 0, cashier: this.ids['Front desk'] });
-      const guests = await Promise.all(Array.from({ length: 5 }, (_, i) => this.do('book', this.guest([this.rooms[i]], 1, { input: { arrival: plus(this.today, 30 + round), departure: plus(this.today, 31 + round), checkInNow: false } }))));
-      await this.together(scene, 6, (i, store) => (i === 3 ? this.do('closeShift', { shift, counted: { cash: 0 }, note: 'x' }, { store, shift })
-        : this.do('takePayment', { booking: guests[Math.min(i, 4)].booking, method: this.ids.Cash, amount: 100 }, { store, shift })));
+      const { booking } = await this.do('book', this.guest([this.rooms[0]], 1, { input: { arrival: plus(this.today, 30 + round), departure: plus(this.today, 31 + round), checkInNow: false } }));
+      await this.together(scene, 2, (i, store) => (i === 1 ? this.do('closeShift', { shift, counted: { cash: 0 }, note: 'x' }, { store, shift })
+        : this.do('takePayment', { booking, method: this.ids.Cash, amount: 100 }, { store, shift })));
       const [entry, report] = [await this.owner.get(shift), await shiftReport(this.owner, { shift })];
       if (entry.state !== 'Closed') continue;
       const paid = sum(await this.owner.list('payment', { where: { Shift: shift }, state: 'Posted' }), (payment) => payment.data.Amount);
-      if (entry.data.ExpectedCash !== paid) return this.differs(scene, 'a payment is in a closed shift but not in its count', `the shift was closed with ${entry.data.ExpectedCash} expected, and holds ${paid} of payments; the shift report shows ${report.expected?.cash}`);
+      if (entry.data.ExpectedCash !== paid) return this.differs(scene, 'a payment is in a closed shift but not in its count', `round ${round + 1}, two clerks at once: the shift was closed with ${entry.data.ExpectedCash} expected, and holds ${paid} of payments; the shift report shows ${report.expected?.cash}`);
+    }
+  }
+
+  /** Two people do two things that do not go together, each of them allowed alone. */
+  async pairs() {
+    const cash = this.ids.Cash;
+    for (let round = 0; round < 5; round++) {
+      const arrival = plus(this.today, 45 + round);
+      const { booking } = await this.do('book', this.guest([this.rooms[1]], 1, { input: { arrival, departure: plus(arrival, 1), checkInNow: false } }));
+      const { payment } = await this.do('takePayment', { booking, method: cash, amount: 1120 }, { store: this.device() });
+      const scene = 'refund a payment and void it at once';
+      await this.together(scene, 2, (i, store) => (i === 0 ? this.do('refundPayment', { payment, reason: 'Paid twice', approvedBy: this.ids.Supervisor }, { store })
+        : this.do('voidPayment', { payment, reason: 'Wrong guest' }, { store: this.device(this.supervisor) })));
+      const { totals } = await bill(this.owner, { booking });
+      if (totals.balance > 1120) {
+        this.differs(scene, 'money is given back that the bill no longer holds', `round ${round + 1}: the guest paid 1120 once and owes ${totals.balance} for a stay of 1120`);
+        break;
+      }
+    }
+    for (let round = 0; round < 5; round++) {
+      const scene = 'make a stay longer while the guest is checked out';
+      const room = this.rooms[2 + round];
+      const { booking } = await this.do('book', this.guest([room], 1, { input: { arrival: this.today, departure: plus(this.today, 1) } }));
+      await this.do('takePayment', { booking, method: cash, amount: 1120 });
+      await this.together(scene, 2, (i, store) => (i === 0 ? this.do('extendStay', { booking, departure: plus(this.today, 2) }, { store }) : this.do('checkOut', { booking }, { store })));
+      const { nights } = await this.folio(booking);
+      const held = nights.filter((night) => night.state === 'Held').length;
+      if ((await this.owner.get(booking)).state === 'CheckedOut' && held > 1) {
+        this.differs(scene, 'a guest who left still holds a room', `round ${round + 1}: ${held} nights held, balance ${(await bill(this.owner, { booking })).totals.balance}`);
+        break;
+      }
     }
   }
 

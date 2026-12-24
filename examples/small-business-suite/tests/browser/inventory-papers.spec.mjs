@@ -2,16 +2,16 @@
 import assert from 'node:assert/strict';
 import { check } from './inventory-browser.mjs';
 
-const sheet = async ({ page, button, dialog, closed, text }, name, words) => {
+const sheet = async ({ page, button, dialog, text }, name, words) => {
   const paper = page.locator(`[data-print="${name}"]`);
   await paper.waitFor();
   assert.match(await text(paper), words);
   await button('Close', dialog).click();
-  await closed();
+  await paper.waitFor({ state: 'detached' });
 };
 
 await check('order', 'an order by the case, printed, copied and cancelled', async (shop) => {
-  const { box, button, dialog, go, keep, line, main, page, pick, sees, text } = shop;
+  const { box, button, dialog, go, keep, main, page, pick, sees, text } = shop;
   await go('#inventory-order');
   await button('Save and approve').click();
   await sees('Choose the supplier.');
@@ -39,7 +39,6 @@ await check('order', 'an order by the case, printed, copied and cancelled', asyn
   await button('Cancel the order', dialog).click();
   await sees('Why it was cancelled');
   assert.match(await text(), /Ordered twice/);
-  assert.ok(line);
 });
 
 await check('free', 'goods without an order, then some sent back', async (shop) => {
@@ -67,14 +66,14 @@ await check('free', 'goods without an order, then some sent back', async (shop) 
 });
 
 await check('pay', 'a supplier is paid in part, and the payment is voided', async (shop) => {
-  const { box, button, closed, dialog, go, keep, main, page, sees, text } = shop;
+  const { box, button, closed, dialog, go, keep, main, page, sees } = shop;
   await go('#inventory-suppliers');
   await main.getByText('San Roque Farm Produce').first().click();
   await sees('Bills to pay');
   await keep('supplier');
   await button('Pay the supplier').click();
-  assert.equal(await box('Amount', dialog).inputValue(), '2433.40');
-  await dialog.getByText('Cash', { exact: true }).first().click();
+  assert.equal(await box('Amount', dialog).inputValue(), '2,433.40');
+  await dialog.getByRole('radio', { name: 'Cash', exact: true }).check();
   await box('Amount', dialog).fill('1000');
   await keep('pay');
   await button('Save the payment', dialog).click();
@@ -91,13 +90,12 @@ await check('pay', 'a supplier is paid in part, and the payment is voided', asyn
   await keep('statement');
   await button('Print the statement').click();
   await sheet(shop, 'supplier-statement', /San Roque Farm Produce.*We owe PHP 2,433\.40/);
-  assert.ok(await text());
 });
 
 await check('adjust', 'broken goods are taken off, seen on the stock card, and put back', async (shop) => {
   const { box, button, dialog, go, keep, main, page, pick, sees } = shop;
   await go('#inventory-adjust');
-  await main.getByText('Damaged', { exact: true }).click();
+  await main.getByRole('radio', { name: 'Damaged' }).check();
   await pick('Add an item', 'bleach');
   await box('How many are gone: Bleach 500 ml').fill('3');
   await box('Note').fill('Fell from the shelf');
@@ -134,6 +132,12 @@ await check('lists', 'the printed lists, a new item, a new place and a count fro
   await keep('new-item');
   await go('#inventory-reorder');
   await closed();
+  await go('#inventory-stock');
+  await button('New item').click();
+  assert.equal(await box('Name', dialog).inputValue(), 'Dried mango 100 g', 'what was typed is kept');
+  await button('Save the item', dialog).click();
+  await sees(/Dried mango 100 g is saved/, page.locator('body'));
+  await go('#inventory-reorder');
   await sees('The orders');
   await button('Print', main).click();
   await sheet(shop, 'reorder-list', /Extension cord 3 m/);
@@ -142,7 +146,7 @@ await check('lists', 'the printed lists, a new item, a new place and a count fro
   await box('Name', dialog).fill('Garage');
   await button('Save', dialog).click();
   await closed();
-  await sees('Garage');
+  await button(/Garage/, main).waitFor();
   await go('#inventory-count');
   await sees('Go to an item');
   if (shop.phone) await main.getByText('Choose items, print a sheet or load a file').click();

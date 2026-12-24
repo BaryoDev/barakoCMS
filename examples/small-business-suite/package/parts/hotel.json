@@ -204,6 +204,7 @@
     {"name":"Notes","displayName":"Notes","type":"text"},
     {"name":"ActualIn","displayName":"Checked in at","type":"datetime"},
     {"name":"ActualOut","displayName":"Checked out at","type":"datetime"},
+    {"name":"Staying","displayName":"Staying now","type":"bool"},
     {"name":"IdShown","displayName":"Id shown","type":"string"},
     {"name":"EndReason","displayName":"End reason","type":"text"},
     {"name":"BalanceNote","displayName":"Balance note","type":"text"}
@@ -218,11 +219,11 @@
     ],
     "initialState": "Reserved",
     "transitions": [
-     {"name":"CheckIn","from":"Reserved","to":"InHouse","requiredFields":["ActualIn"],"optionalFields":["IdShown"]},
-     {"name":"CheckOut","from":"InHouse","to":"CheckedOut","requiredFields":["ActualOut"],"optionalFields":["BalanceNote"]},
+     {"name":"CheckIn","from":"Reserved","to":"InHouse","requiredFields":["ActualIn","Staying"],"optionalFields":["IdShown"]},
+     {"name":"CheckOut","from":"InHouse","to":"CheckedOut","requiredFields":["ActualOut","Staying"],"optionalFields":["BalanceNote"]},
      {"name":"Cancel","from":"Reserved","to":"Cancelled","requiredFields":["EndReason"]},
      {"name":"MarkNoShow","from":"Reserved","to":"NoShow","requiredFields":["EndReason"]},
-     {"name":"Reopen","from":"CheckedOut","to":"InHouse","requiredFields":["BalanceNote"]}
+     {"name":"Reopen","from":"CheckedOut","to":"InHouse","requiredFields":["BalanceNote","Staying"]}
     ]
    },
    "rules": [
@@ -251,6 +252,33 @@
       }
      ],
      "message": "Check the dates."
+    },
+    {
+     "name": "staying-from-check-in",
+     "when": "Transition",
+     "transition": "CheckIn",
+     "all": [
+      {"kind":"field","field":"Staying","op":"eq","value":"true"}
+     ],
+     "message": "A guest who is checked in must be written down as staying."
+    },
+    {
+     "name": "staying-when-opened-again",
+     "when": "Transition",
+     "transition": "Reopen",
+     "all": [
+      {"kind":"field","field":"Staying","op":"eq","value":"true"}
+     ],
+     "message": "A guest who is checked in must be written down as staying."
+    },
+    {
+     "name": "gone-from-check-out",
+     "when": "Transition",
+     "transition": "CheckOut",
+     "all": [
+      {"kind":"field","field":"Staying","op":"eq","value":"false"}
+     ],
+     "message": "A guest who left must be written down as no longer staying."
     }
    ]
   },

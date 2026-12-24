@@ -2,6 +2,7 @@
 import {
   ZERO, amountFrom, command, create, dec, fail, isBlank, itemsFor, listAll, nowText, orZero, peso, qtyFrom, reasonOf, shareOf, stored, sumOf, transition, unitFor,
 } from '../../inventory/commands/common.mjs';
+import { ownApproval } from '../../hotel/commands/approvals.mjs';
 import { bringIn, openLevels } from '../../inventory/commands/stock.mjs';
 import { loadSale, methodIn, openAccounts, paymentStep, positionOf, refundSteps, refundable, settle } from './money.mjs';
 import { discountOf } from './pricing.mjs';
@@ -17,7 +18,8 @@ export async function returnGoods(store, input, ctx) {
   const loaded = await loadSale(store, input.sale);
   const { sale } = loaded;
   if (sale.Kind === 'Return' || sale.state !== 'Completed') fail('Only a finished sale can have goods returned.', 'sale');
-  if (!input.approvedBy) fail('A return needs someone who approves it.', 'approvedBy');
+  const approvedBy = input.approvedBy ?? await ownApproval(store, at);
+  if (!approvedBy) fail('A return needs someone who approves it.', 'approvedBy');
   const chosen = chooseLines(loaded, input.lines);
   const items = await itemsFor(store, chosen.map(({ line }) => line.Item));
   const levels = await openLevels(store, chosen.filter(({ line }) => line.Level).map(({ line }) => ({ item: items.get(line.Item), location: line.Location })));
@@ -25,11 +27,11 @@ export async function returnGoods(store, input, ctx) {
   const id = at.id();
   const head = create('sale', id, {
     Key: id, Kind: 'Return', ReturnOf: sale.id, Customer: sale.Customer, CustomerName: sale.CustomerName, Shift: shift.id, Cashier: input.cashier ?? shift.Cashier, Location: sale.Location,
-    BusinessDate: shift.BusinessDate, OpenedAt: nowText(at), Reason: reasonOf(input, 'this return'), ApprovedBy: input.approvedBy,
+    BusinessDate: shift.BusinessDate, OpenedAt: nowText(at), Reason: reasonOf(input, 'this return'), ApprovedBy: approvedBy,
   });
   const made = chosen.map((one, index) => ({ ...one, data: returnedLine(at, id, index + 1, one) }));
   const total = sumOf(made, ({ data }) => store.preview('saleLine', data).LineTotal).neg();
-  const money = await giveBack(store, at, shift, loaded, { id, total, refunds: input.refunds, approvedBy: input.approvedBy });
+  const money = await giveBack(store, at, shift, loaded, { id, total, refunds: input.refunds, approvedBy });
   const lines = made.flatMap(({ line, data, qty, before, damaged }) => {
     const step = create('saleLine', at.id(), data);
     if (!line.Level || damaged) return [step];
@@ -107,12 +109,13 @@ export async function cancelLayaway(store, input, ctx) {
   const steps = [];
   const last = payments.reduce((top, p) => Math.max(top, p.Seq ?? 0), 0);
   if (!held.isZero()) {
-    if (!input.approvedBy) fail('Giving a deposit back needs someone who approves it.', 'approvedBy');
+    const approvedBy = input.approvedBy ?? await ownApproval(store, at);
+    if (!approvedBy) fail('Giving a deposit back needs someone who approves it.', 'approvedBy');
     if (!input.refunds?.length) fail(`Choose how the deposit of ${peso(held)} is given back.`, 'method');
     const sources = refundable(loaded);
     for (const { method, amount, payment } of settle(await listAll(store, 'payMethod'), input.refunds, held)) {
       if (method.Kind === 'OnCredit') fail('A deposit is given back in money.', 'method');
-      steps.push(...refundSteps(at, shift, sources, { sale: sale.id, customer: sale.Customer, approvedBy: input.approvedBy, method, amount, payment, seq: last + steps.length + 1 }));
+      steps.push(...refundSteps(at, shift, sources, { sale: sale.id, customer: sale.Customer, approvedBy, method, amount, payment, seq: last + steps.length + 1 }));
     }
   }
   return command(at, [...steps, transition(sale.id, 'Cancel', { EndReason: reasonOf(input, 'cancelling the layaway') })], { id: sale.id, refunded: stored(held) });

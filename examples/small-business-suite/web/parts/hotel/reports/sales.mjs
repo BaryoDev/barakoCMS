@@ -2,6 +2,7 @@
 import { addDays, cmp, dayFrom, daysBetween, dec, listAll, orZero, stored, sumOf, today } from '../commands/common.mjs';
 import { isReversal } from '../commands/lines.mjs';
 import { owedOn } from '../commands/money.mjs';
+import { postedLines } from './many.mjs';
 import { between, byId, groupBy, guestRooms, kindRows, lineTotals, rangeOf, roomMoney, share, trueAmounts } from './reading.mjs';
 
 const REPORT_LIMIT = 20000;
@@ -65,8 +66,8 @@ export async function voidRegister(store, options) {
 
 async function arrivingIn(store, range) {
   const bookings = await between(store, 'booking', 'Arrival', range);
-  const lines = await Promise.all(bookings.map((b) => listAll(store, 'folioLine', { where: { Booking: b.id }, state: 'Posted' })));
-  const rows = bookings.map((booking, i) => ({ booking, charges: sumOf(lines[i], 'LineTotal'), nights: sumOf(lines[i].filter((l) => l.Kind === 'Room'), 'Qty').toNumber() }));
+  const lines = await postedLines(store, bookings);
+  const rows = bookings.map((booking) => ({ booking, charges: sumOf(lines.get(booking.id), 'LineTotal'), nights: sumOf(lines.get(booking.id).filter((l) => l.Kind === 'Room'), 'Qty').toNumber() }));
   rows.capped = bookings.capped;
   return rows;
 }

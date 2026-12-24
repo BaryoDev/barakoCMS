@@ -19,6 +19,7 @@ export function ItemDialog({ store, ctx, run, id, name = '', onSaved, onClose })
 function ItemForm({ store, ctx, run, entry, all, lists, name, onSaved, onClose }) {
   const toast = useToast();
   const form = useForm({
+    draft: entry || name ? undefined : 'stock-item',
     initial: { ...itemForm(entry ? flat(entry) : null, lists), ...(!entry && { Name: name }) },
     check: (v) => checkItem(v, { all: all.filter((r) => r.id !== entry?.id), lists }),
     submit: async (v) => {

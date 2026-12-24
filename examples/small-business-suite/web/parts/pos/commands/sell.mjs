@@ -5,7 +5,8 @@ import {
 } from '../../inventory/commands/common.mjs';
 import { bringIn, openLevels, placeFor, takeOut } from '../../inventory/commands/stock.mjs';
 import { moveStep } from '../../inventory/commands/moves.mjs';
-import { loadSale, openAccounts, openShiftOf, positionOf, settle, tenderSteps, withinCredit } from './money.mjs';
+import { owedOnAccount } from '../../shared/credit.mjs';
+import { loadSale, openShiftOf, positionOf, settle, tenderSteps, withinCredit } from './money.mjs';
 import { priceTicket, shopSettings } from './pricing.mjs';
 
 export const TOO_MANY = 'This ticket has too many lines to save at once. Finish it as two tickets.';
@@ -73,10 +74,10 @@ async function onAccount(store, at, settings, input, credit) {
   if (isBlank(input.customer)) fail('Choose the customer who will pay later.', 'customer');
   const customer = await getOne(store, 'customer', input.customer, 'Choose the customer who will pay later.', 'customer');
   if (customer.state === 'Merged') fail('This customer was joined with another one. Choose the other one.', 'customer');
-  const accounts = await openAccounts(store, { customer: customer.id });
-  withinCredit({ settings, customer, owed: sumOf(accounts, 'owed'), more: credit, approvedBy: input.approvedBy });
+  const { owed } = await owedOnAccount(store, customer.id);
+  withinCredit({ settings, customer, owed, more: credit, approvedBy: input.approvedBy });
   const before = await listAll(store, 'payment', { where: { Kind: 'OnAccount', Customer: customer.id } });
-  return { DueDate: input.dueDate ?? dueAfter(at, settings.CreditDays), CreditSeq: before.length + 1 };
+  return { DueDate: input.dueDate ?? dueAfter(at, customer.DaysToPay ?? settings.CreditDays), CreditSeq: before.length + 1 };
 }
 
 /** Puts a ticket aside: { lines, discount, label, customer, ticket }. Parking a ticket again replaces the one it came from. */

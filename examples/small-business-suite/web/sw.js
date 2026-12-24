@@ -58,7 +58,8 @@ self.addEventListener('message', (event) => {
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
-  if (request.method !== 'GET' || !url.href.startsWith(self.registration.scope) || url.pathname.includes('/api/')) return;
+  // The server's own answers are never kept, so its requests pass by untouched.
+  if (request.method !== 'GET' || !url.href.startsWith(self.registration.scope) || /\/api\/|\/health$/.test(url.pathname)) return;
   url.hash = '';
   url.search = '';
   if (url.href === self.registration.scope) url.href = here('./index.html');

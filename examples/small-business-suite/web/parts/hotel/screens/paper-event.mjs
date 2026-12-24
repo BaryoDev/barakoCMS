@@ -19,7 +19,7 @@ export function EventPaper({ paper }) {
       ['Event', paper.eventName || '-'], ['Date', b.Departure === b.Arrival ? showDate(b.Arrival) : `${showDate(b.Arrival)} to ${showDate(b.Departure)}`], ['Guests', String(included + extra || paper.guests)],
       included > 0 && ['Guests in the package price', String(included)], extra > 0 && ['Extra guests', String(extra)]]} />
     ${paper.packages.some((p) => !p.isExtraGuests) && html`<div><strong>What is in the package</strong>${paper.packages.map(inside)}</div>`}
-    <${Part} title="Packages" rows=${paper.packages} columns=${lineColumns(day)} />
+    <${Part} title="Packages" rows=${[...paper.packages].sort((a, b) => Number(a.isExtraGuests) - Number(b.isExtraGuests))} columns=${lineColumns(day)} />
     <${Part} title="Function rooms" rows=${paper.functionRooms} columns=${lineColumns(day)} />
     <${Part} title="Other charges" rows=${paper.others} columns=${lineColumns(day)} />
     <${Part} title="Payments" rows=${paper.payments} columns=${[{ key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'Number', title: 'Number' }, { key: 'Kind', title: 'What', value: (p) => PAYMENT_KINDS[p.Kind] ?? p.Kind }, { key: 'MethodKind', title: 'Paid by', value: paidBy },

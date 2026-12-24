@@ -3,6 +3,7 @@ import { command, fail, getOne, isBlank, listAll, transition } from './common.mj
 import { approval, note } from './approvals.mjs';
 
 export const CUSTOMER_FIELDS = ['LastName', 'FirstName', 'Company', 'Phone', 'Email', 'Address', 'Nationality', 'BirthDate', 'IdKind', 'IdNumber', 'CreditLimit', 'Notes'];
+const KEPT_FIELDS = [...CUSTOMER_FIELDS, 'DaysToPay'];
 export const nameOf = (customer) => [customer.FirstName, customer.LastName].filter(Boolean).join(' ');
 
 /** The entry that stands for this customer now, however many times it was merged. */
@@ -31,8 +32,8 @@ export async function mergeCustomers(store, input, ctx) {
   if (!store.can('transition', 'customer', 'Merge')) fail('Only the owner or a supervisor can merge customers. Ask one of them to sign in.', 'merge');
   const who = await approval(store, input, ctx, 'Merging two customers');
   const take = new Set(input.take ?? []);
-  const data = Object.fromEntries(CUSTOMER_FIELDS.map((name) => [name, (take.has(name) || isBlank(keep[name])) && !isBlank(gone[name]) ? gone[name] : keep[name]]).filter(([, value]) => !isBlank(value)));
-  const isChanged = CUSTOMER_FIELDS.some((name) => (data[name] ?? null) !== (keep[name] ?? null));
+  const data = Object.fromEntries(KEPT_FIELDS.map((name) => [name, (take.has(name) || isBlank(keep[name])) && !isBlank(gone[name]) ? gone[name] : keep[name]]).filter(([, value]) => !isBlank(value)));
+  const isChanged = KEPT_FIELDS.some((name) => (data[name] ?? null) !== (keep[name] ?? null));
   const steps = [
     transition(gone.id, 'Merge', { MergedInto: keep.id }),
     note(ctx, { action: 'Customers merged', subject: `Customer ${nameOf(keep)}`, id: keep.id, detail: `${nameOf(gone)}${gone.Phone ? `, ${gone.Phone}` : ''} is now ${nameOf(keep)}`, reason: input.reason }, who),

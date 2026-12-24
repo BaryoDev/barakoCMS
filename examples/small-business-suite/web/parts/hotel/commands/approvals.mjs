@@ -17,6 +17,12 @@ export async function approval(store, input, ctx, what) {
   return { staff, approver: staff };
 }
 
+/** The staff id of whoever is signed in when they may approve themselves, for a command that only needs the name. */
+export async function ownApproval(store, ctx) {
+  const staff = mayApprove(store, ctx) ? await staffOf(store, ctx) : null;
+  return staff && mayGive(staff) ? staff.id : undefined;
+}
+
 const APPROVED = 'Approved by ';
 
 export function note(ctx, { action, subject, id, detail, reason }, { staff, approver }) {

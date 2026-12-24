@@ -33,6 +33,7 @@ export function SupplierDialog({ store, ctx, run, supplier, onSaved, onClose }) 
   const toast = useToast();
   const s = supplier ?? {};
   const form = useForm({
+    draft: supplier ? undefined : 'stock-supplier',
     initial: { name: s.Name ?? '', contact: s.Contact ?? '', phone: s.Phone ?? '', email: s.Email ?? '', address: s.Address ?? '', taxId: s.TaxId ?? '', chargesVat: s.ChargesVat ?? false, terms: String(s.TermsDays ?? 0), used: !s.Inactive },
     check: (v) => ({ name: !v.name.trim() && 'Write the name.' }),
     submit: async (v) => {
@@ -112,8 +113,9 @@ export function Supplier({ store, ctx, run, navigate, params }) {
 
 function Bills({ ctx, supplier, mayPay, pay, navigate }) {
   return html`<${ShortTable} caption="Bills to pay" rows=${supplier.bills} sort="due" onOpen=${(r) => navigate('inventory-receipt', { id: r.id })} empty=${{ title: 'Nothing is owed', body: 'A delivery that is not paid yet is listed here.' }}
-    columns=${[{ key: 'number', title: 'Delivery' }, { key: 'invoice', title: 'Their number' }, { key: 'date', title: 'Day', type: 'date', desk: true }, { key: 'due', title: 'Due', render: (r) => (r.due < ctx.businessDate ? html`<${StatusTag} tone="bad">${dueWords(r.due, ctx.businessDate)}<//>` : showDate(r.due)) }, { key: 'total', title: 'Total', type: 'money', total: true }, { key: 'paid', title: 'Paid', type: 'money', total: true }, { key: 'balance', title: 'Left to pay', type: 'money', total: true },
-      mayPay && { key: 'do', title: 'Pay', sort: false, value: () => '', render: (r) => above(r.balance) && html`<${Button} onClick=${(event) => { event.stopPropagation(); pay(r); }}>Pay this<span class="unseen"> bill ${r.number}</span><//>` }].filter(Boolean)} />`;
+    columns=${[{ key: 'number', title: 'Delivery' }, { key: 'due', title: 'Due', render: (r) => (r.due < ctx.businessDate ? html`<${StatusTag} tone="bad">${dueWords(r.due, ctx.businessDate)}<//>` : showDate(r.due)) }, { key: 'balance', title: 'Left to pay', type: 'money', total: true },
+      mayPay && { key: 'do', title: 'Pay', sort: false, value: () => '', render: (r) => above(r.balance) && html`<${Button} onClick=${(event) => { event.stopPropagation(); pay(r); }}>Pay this<span class="unseen"> bill ${r.number}</span><//>` },
+      { key: 'total', title: 'Total', type: 'money', total: true, desk: true }, { key: 'paid', title: 'Paid', type: 'money', total: true }, { key: 'invoice', title: 'Their number' }].filter(Boolean)} />`;
 }
 
 function Payments({ store, ctx, run, payments }) {

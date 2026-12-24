@@ -31,7 +31,7 @@ export const HOTEL_REASONS = {
   settleRule: suite('A guest can leave when the bill comes to nothing after every discount. Money paid too much or a deposit still held is given back first.'),
   // Payments
   perBill: ask('A payment goes against the whole bill and is not divided over rooms, items, halls and packages, so there is no such figure.'),
-  onlyWhatIsOwed: suite('No more than what is owed is taken. Cash above it is given back as change, and any other extra can be taken as a deposit.'),
+  noMoreThanBill: suite('No more than what is owed is taken. Cash above it is given back as change, and any other extra can be taken as a deposit.'),
   changeOfTotal: suite('Change is the cash given less what is owed on all the charges together, deductions included.'),
   depositOnce: suite('What was already given back counts, so a deposit cannot be returned twice.'),
   depositEnough: suite('No more of a deposit can be used than what is left of it, so what remains does not go below zero.'),

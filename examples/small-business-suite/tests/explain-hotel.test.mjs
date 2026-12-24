@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HOTEL, HOTEL_REASONS } from '../web/compare/explain/hotel.mjs';
+import { REASONS } from '../web/compare/explain.mjs';
 
 // The amounts here were worked out by hand from the written rules. Every name in the facts is made up.
 const none = { kind: 'none', percent: '0.00', amount: '0.00' };
@@ -109,6 +110,8 @@ const CASES = {
     ['A new booking lost its discount twice', billed({ rooms: ['6000.00'], whole_bill_discount: amount('500.00'), booking_already_saved: false }), { balance: '5000.00' }, { balance: '5500.00' }],
     ['With no guests the senior discount failed and the general one came off twice', billed({ rooms: ['6000.00'], whole_bill_discount: amount('500.00'), senior_or_pwd_ids: 1, guests: 0 }), { senior_pwd_discount: '0.00', balance: '5000.00' }, { discount: '0.00', senior_pwd_discount: '1071.43' }],
     ['A percent and an amount were both taken whatever the kind', billed({ rooms: ['6000.00'], whole_bill_discount: { kind: 'amount', percent: '10.00', amount: '50.00' } }), { discount: '650.00' }, { discount: '50.00' }],
+    ['An amount above the largest charge goes on to the next one', billed({ rooms: ['300.00', '200.00'], whole_bill_discount: amount('400.00') }), { discount: '400.00', balance: '100.00' }, SAME],
+    ['An amount above the whole bill stopped nowhere', billed({ rooms: ['300.00'], whole_bill_discount: amount('400.00') }), { discount: '400.00', balance: '-100.00' }, { discount: '300.00', balance: '0.00' }],
     ['A percent and then an amount', billed({ rooms: ['6000.00'], whole_bill_discount: both('10.00', '50.00') }), { discount: '650.00', balance: '5350.00' }, SAME],
   ],
   hotel_bill_saved: [
@@ -216,7 +219,7 @@ const CASES = {
 };
 
 const COUNTS = {
-  hotel_room_nights: 4, hotel_room_senior_rate: 5, hotel_room_general_discount: 7, hotel_amenity_discount: 4, hotel_bill_screen: 9, hotel_bill_saved: 9, hotel_agent_share: 2, hotel_package_total: 1, hotel_other_charges: 2,
+  hotel_room_nights: 4, hotel_room_senior_rate: 5, hotel_room_general_discount: 7, hotel_amenity_discount: 4, hotel_bill_screen: 11, hotel_bill_saved: 9, hotel_agent_share: 2, hotel_package_total: 1, hotel_other_charges: 2,
   hotel_payment_spread: 7, hotel_deposit_balance: 4, hotel_open_balance: 3, hotel_guest_receivable: 2, hotel_registration_card: 3, hotel_shift_close: 3, hotel_daily_cash_report: 9, hotel_cash_summary_report: 4,
   hotel_accounting_entries_report: 4, hotel_room_revenue_report: 3, hotel_sales_by_transaction_report: 4, hotel_statement_of_account: 3, hotel_event_contract: 2,
 };
@@ -274,4 +277,10 @@ test('Every reason is one plain sentence or two, and says which figure to trust'
     assert.ok(['suite', 'earlier', 'ask'].includes(right), id);
     assert.match(text, /^[A-Z][^\u2000-\uffff]{30,220}\.$/, id);
   }
+});
+
+test('No other list takes the id of a reason of the hotel', () => {
+  const ids = Object.keys(HOTEL_REASONS);
+  assert.equal(ids.length, 52);
+  assert.deepEqual(ids.filter((id) => REASONS[id].text !== HOTEL_REASONS[id].text), []);
 });

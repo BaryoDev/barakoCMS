@@ -4,7 +4,7 @@ import { ThemeChoice } from './app-shell.mjs';
 import { ConfirmDialog } from './dialog.mjs';
 import { storage } from './storage.mjs';
 import { framed } from './device.mjs';
-import { offlineState, onOffline } from './offline.mjs';
+import { offlineState, listsState, onOffline } from './offline.mjs';
 import { toasts } from './notices.mjs';
 
 /** Parts whose files did not load: { id, why }. Filled in by app.mjs before anything is drawn. */
@@ -20,8 +20,13 @@ const tag = ([tone, words]) => html`<${StatusTag} tone=${tone}>${words}<//>`;
 
 export function DeviceScreen() {
   const [offline, setOffline] = useState(offlineState());
+  const [lists, setLists] = useState(listsState());
   const [asking, setAsking] = useState(false);
-  useEffect(() => { setOffline(offlineState()); return onOffline(setOffline); }, []);
+  useEffect(() => {
+    const read = () => { setOffline(offlineState()); setLists(listsState()); };
+    read();
+    return onOffline(read);
+  }, []);
   const kept = () => storage.keys('draft:');
   const clear = () => {
     const count = kept().length;
@@ -36,6 +41,7 @@ export function DeviceScreen() {
     <${Panel} title="Working here">
       <${Facts} items=${[
         ['Works without internet', tag(OFFLINE[offline])],
+        ...(lists === 'off' ? [] : [['Prices, rooms and lists', tag(lists === 'here' ? ['good', 'Yes, on this device'] : ['wait', 'Being copied to this device'])]]),
         ['Keeps unfinished typing', tag(storage.lasting ? ['good', 'Yes, on this device'] : ['wait', 'Only until this page closes'])],
         ['Printing', tag(framed() ? ['wait', 'Preview and copy only'] : ['good', 'Yes'])],
       ]} />

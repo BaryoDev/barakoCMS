@@ -1,7 +1,7 @@
 // The activity log, and several shifts side by side.
 import { drawerFigures } from '../../shared/drawer.mjs';
 import { cmp, dayOf, dec, fail, getOne, isBlank, listAll, stored, sumOf } from '../commands/common.mjs';
-import { byId, rangeOf } from './reading.mjs';
+import { aroundDays, byId, rangeOf } from './reading.mjs';
 
 const LOG_LIMIT = 20000;
 
@@ -9,7 +9,7 @@ const LOG_LIMIT = 20000;
 export async function activityLog(store, options) {
   const range = rangeOf(options);
   const { staff, action, search } = options;
-  const [notes, people] = await Promise.all([listAll(store, 'auditNote', { limit: LOG_LIMIT, ...(staff && { where: { Staff: staff } }) }), listAll(store, 'staff')]);
+  const [notes, people] = await Promise.all([listAll(store, 'auditNote', { where: { At: aroundDays(range), ...(staff && { Staff: staff }) }, limit: LOG_LIMIT }), listAll(store, 'staff')]);
   const named = new Map(people.map((p) => [p.id, p.Name]));
   const inDays = notes.filter((n) => dayOf(n.At) >= range.from && dayOf(n.At) <= range.to).sort((a, b) => cmp(b.At, a.At));
   const words = String(search ?? '').trim().toLowerCase();

@@ -1,6 +1,7 @@
 // What customers owe, and the goods held for them.
 import { byId, cmp, dec, getOne, listAll, stored, sumOf, today } from '../../inventory/commands/common.mjs';
 import { ageOf, agesOf } from '../../inventory/ages.mjs';
+import { owedOnAccount } from '../../shared/credit.mjs';
 import { creditLeft, loadSale, openAccounts, positionOf } from '../commands/money.mjs';
 import { customerName, group } from './sales.mjs';
 
@@ -17,12 +18,11 @@ export async function receivables(store, options, ctx) {
   return { date, rows: rows.sort((a, b) => cmp(a.name, b.name)), totals: agesOf(open), capped: accounts.capped };
 }
 
-/** The credit limit of one customer, what is owed now, and what may still be bought on account: { customer }. Without a limit both are null. */
+/** The credit limit of one customer, what is owed now at the till and for stays, and what may still be bought on account: { customer }. Without a limit both are null. */
 export async function customerCredit(store, { customer: id }) {
-  const [customer, accounts] = await Promise.all([getOne(store, 'customer', id, 'Choose the customer.', 'customer'), openAccounts(store, { customer: id })]);
-  const owed = sumOf(accounts, 'owed');
+  const [customer, { owed, capped }] = await Promise.all([getOne(store, 'customer', id, 'Choose the customer.', 'customer'), owedOnAccount(store, id)]);
   const left = creditLeft(customer, owed);
-  return { limit: customer.CreditLimit ?? null, owed: stored(owed), left: left && stored(left), capped: accounts.capped };
+  return { limit: customer.CreditLimit ?? null, owed: stored(owed), left: left && stored(left), capped };
 }
 
 /** Everything on account with one customer and a running balance: { customer, from, to }. */

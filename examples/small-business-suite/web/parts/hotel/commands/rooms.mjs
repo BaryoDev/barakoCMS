@@ -4,16 +4,18 @@ import {
 } from './common.mjs';
 
 export const MOST_NIGHTS = 45;
+const NIGHTS_LIMIT = 20_000;
 const NOT_READY = { Dirty: 'is not cleaned yet', Cleaning: 'is still being cleaned', OutOfOrder: 'is out of order' };
 const STATES = ['Clean', 'Dirty', 'Cleaning', 'Inspected', 'OutOfOrder'];
 
 export const nightsOf = (arrival, departure) => (departure > arrival ? eachDay(arrival, addDays(departure, -1)) : []);
 
 export async function heldOn(store, days) {
-  const found = await Promise.all(days.map((day) => listAll(store, 'roomNight', { where: { Night: day }, state: 'Held' })));
-  const rows = found.flat();
-  rows.capped = found.some((list) => list.capped);
-  return rows;
+  if (days.length === 0) return Object.assign([], { capped: false });
+  const wanted = new Set(days);
+  const ordered = [...wanted].sort();
+  const found = await listAll(store, 'roomNight', { where: { Night: { gte: ordered[0], lte: ordered.at(-1) } }, state: 'Held', limit: NIGHTS_LIMIT });
+  return Object.assign(found.filter((night) => wanted.has(night.Night)), { capped: found.capped });
 }
 
 /** Says which nights are taken. The store's own rule still decides when two people save at once. */
@@ -40,13 +42,13 @@ export async function roomState(store, roomId) {
   return newest ?? null;
 }
 
-/** How many rooms stand now: { room id: state }. The newest hundred nearly always hold them all; older ones are asked for one by one. */
-export async function roomStates(store, roomIds) {
-  const newest = await listAll(store, 'roomState', { limit: 100 });
+/** How the rooms stand now: { room id: state }. The newest hundred nearly always hold them all; older ones are asked for room by room. */
+export async function roomStates(store) {
+  const [newest, rooms] = await Promise.all([listAll(store, 'roomState', { limit: 100 }), listAll(store, 'room')]);
   const found = new Map();
   for (const state of newest) if (!found.has(state.Room)) found.set(state.Room, state);
-  const missing = newest.capped ? roomIds.filter((id) => !found.has(id)) : [];
-  const older = await Promise.all(missing.map((id) => roomState(store, id)));
+  const missing = newest.capped ? rooms.filter((room) => !found.has(room.id)) : [];
+  const older = await Promise.all(missing.map((room) => roomState(store, room.id)));
   older.filter(Boolean).forEach((state) => found.set(state.Room, state));
   return found;
 }

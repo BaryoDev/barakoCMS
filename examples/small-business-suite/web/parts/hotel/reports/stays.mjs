@@ -1,16 +1,12 @@
 // Who is where: the calendar, one bill, and the lists of the day.
-import { addDays, cmp, dayFrom, dayOf, eachDay, fail, listAll, loadFolio, stayOf, stored, today } from '../commands/common.mjs';
+import { addDays, cmp, dayFrom, dayOf, fail, listAll, loadFolio, stayOf, stored, today } from '../commands/common.mjs';
 import { isReversal, mirrorId, reversedIds } from '../commands/lines.mjs';
 import { owedOn, refundsOf } from '../commands/money.mjs';
 import { leftOf } from '../commands/payments.mjs';
-import { heldOn, roomStates } from '../commands/rooms.mjs';
-import { withNames } from './shift.mjs';
+import { roomStates } from '../commands/rooms.mjs';
+import { foliosOf, moneyOf, staysOn } from './many.mjs';
 import { byId, groupBy, guestRooms, lineTotals, trueAmounts } from './reading.mjs';
-
-export async function foliosOf(store, ids) {
-  const folios = await Promise.all([...new Set(ids.filter(Boolean))].map((id) => loadFolio(store, id)));
-  return new Map(folios.map((folio) => [folio.booking.id, folio]));
-}
+import { withNames } from './shift.mjs';
 
 /** Days next to each other as one span; `to` is the day after the last. */
 function spans(days) {
@@ -23,15 +19,17 @@ function spans(days) {
   return found;
 }
 
-/** With balances: false the bars come without what is owed, in fewer than half the requests; balances() reads it afterwards. */
+/** With balances: false the bars come without what is owed, much sooner; balances() reads it afterwards. */
 export async function calendar(store, { from, days = 7, balances: withBalances = true }) {
   dayFrom(from, 'from', 'first');
   if (!(days >= 1 && days <= 92)) fail('Show from 1 to 92 days.', 'days');
   const to = addDays(from, days);
-  const [{ all }, held] = await Promise.all([guestRooms(store), heldOn(store, eachDay(from, addDays(to, -1)))]);
+  const [{ all }, states, { held, bookings, nightsOf, capped }] = await Promise.all([guestRooms(store), roomStates(store), staysOn(store, { from, to: addDays(to, -1) })]);
   const guestNights = held.filter((n) => n.Hold === 'Guest');
   const rooms = all.filter((room) => !room.Inactive || guestNights.some((n) => n.Room === room.id));
-  const [states, stays] = await Promise.all([roomStates(store, rooms.map((r) => r.id)), staysOn(store, guestNights, { from, to, withBalances })]);
+  const shown = [...new Set(guestNights.map((n) => n.Booking))].map((id) => bookings.get(id));
+  const owed = withBalances ? await owedOf(store, shown) : {};
+  const stays = shown.map((booking) => ({ booking, nights: nightsOf(booking.id), balance: owed[booking.id] ?? null }));
 
   const bars = stays.flatMap(({ booking, balance, nights: own }) => [...groupBy(own, 'Room')].flatMap(([room, nights]) => spans(nights.map((n) => n.Night))
     .filter((span) => span.from < to && span.to > from)
@@ -40,38 +38,19 @@ export async function calendar(store, { from, days = 7, balances: withBalances =
     .flatMap((nights) => spans(nights.map((n) => n.Night)).map((span) => ({ room: nights[0].Room, ...span, note: nights[0].Note ?? '' })));
   return {
     from, to, rooms: rooms.map((r) => ({ id: r.id, code: r.Code, type: r.type?.Name ?? '', floor: r.Floor ?? '', state: states.get(r.id)?.State ?? 'Clean', note: states.get(r.id)?.Note ?? '' })),
-    bars: bars.sort((a, b) => cmp(a.from, b.from) || cmp(a.guest, b.guest)), blocks, capped: held.capped,
+    bars: bars.sort((a, b) => cmp(a.from, b.from) || cmp(a.guest, b.guest)), blocks, capped,
   };
 }
 
-/** What is owed on each of these bookings: { bookings: [ids] } gives { id: amount }. */
-export async function balances(store, { bookings }) {
-  const found = await Promise.all([...new Set(bookings)].map(async (id) => {
-    const [lines, payments] = await Promise.all(['folioLine', 'payment'].map((type) => listAll(store, type, { where: { Booking: id }, state: 'Posted' })));
-    return [id, stored(owedOn(lines, payments).balance)];
-  }));
-  return Object.fromEntries(found);
-}
+const owedOf = async (store, bookings) => Object.fromEntries([...await moneyOf(store, bookings)].map(([id, { lines, payments }]) => [id, stored(owedOn(lines, payments).balance)]));
 
-/** The bookings of these nights, read by day of arrival first, because a booking at a time is a request for each. */
-async function bookingsOf(store, ids, days) {
-  const byArrival = await Promise.all(days.map((day) => listAll(store, 'booking', { where: { Arrival: day } })));
-  const known = new Map(byArrival.flat().map((b) => [b.id, b]));
-  for (const [id, booking] of await byId(store, ids.filter((id) => !known.has(id)))) known.set(id, booking);
-  return known;
-}
-
-/** Only a stay that touches the edge can go on outside the days shown, so only for those are the other nights read. */
-async function staysOn(store, nights, { from, to, withBalances }) {
-  const inside = groupBy(nights, 'Booking');
-  const ids = [...inside.keys()];
-  const edges = [...new Set(nights.filter((n) => n.Night === from || n.Night === addDays(to, -1)).map((n) => n.Booking))];
-  const [bookings, owed, whole] = await Promise.all([
-    bookingsOf(store, ids, eachDay(from, addDays(to, -1))), withBalances ? balances(store, { bookings: ids }) : {},
-    Promise.all(edges.map((id) => listAll(store, 'roomNight', { where: { Booking: id }, state: 'Held' }))),
-  ]);
-  edges.forEach((id, i) => inside.set(id, whole[i]));
-  return ids.map((id) => ({ booking: bookings.get(id), nights: inside.get(id), balance: owed[id] ?? null }));
+/** What is owed on each of these bookings: { bookings: [ids] } gives { id: amount }. With from and to, the days they are shown on, they are read together. */
+export async function balances(store, { bookings: ids, from, to }) {
+  const wanted = new Set(ids);
+  const near = from && to ? await listAll(store, 'booking', { where: { Arrival: { gte: from, lte: to } } }) : [];
+  const known = near.filter((b) => wanted.has(b.id));
+  known.forEach((b) => wanted.delete(b.id));
+  return owedOf(store, [...known, ...(await byId(store, [...wanted])).values()]);
 }
 
 const OPEN = ['Reserved', 'InHouse'];
@@ -105,14 +84,14 @@ export async function bill(store, { booking: id }) {
   };
 }
 
-async function bookingRows(store, ids, wanted) {
-  const folios = [...(await foliosOf(store, ids)).values()].filter(wanted);
-  const rooms = await byId(store, folios.flatMap((f) => f.nights.map((n) => n.Room)));
+/** Rows as the desk reads them: by room, then by name. */
+function rowsFrom(folios, rooms) {
+  const codes = new Map(rooms.map((r) => [r.id, r.Code]));
   return folios.map((folio) => {
     const stay = stayOf(folio);
     const { balance, depositHeld } = owedOn(folio.lines, folio.payments);
     return {
-      ...folio.booking, Arrival: stay.arrival, Departure: stay.departure, nights: stay.count, rooms: [...new Set(folio.nights.map((n) => rooms.get(n.Room)?.Code))],
+      ...folio.booking, Arrival: stay.arrival, Departure: stay.departure, nights: stay.count, rooms: [...new Set(folio.nights.map((n) => codes.get(n.Room)))],
       balance: stored(balance), depositHeld: stored(depositHeld), overdue: false,
     };
   }).sort((a, b) => cmp(a.rooms[0] ?? '', b.rooms[0] ?? '') || cmp(a.GuestName, b.GuestName));
@@ -120,45 +99,59 @@ async function bookingRows(store, ids, wanted) {
 
 const dateOf = ({ date } = {}, ctx) => dayFrom(date ?? (ctx && today(ctx)), 'date', 'report');
 const guestsOn = (nights) => nights.filter((n) => n.Hold === 'Guest').map((n) => n.Booking);
-
-export async function arrivals(store, options, ctx) {
-  const date = dateOf(options, ctx);
-  const booked = await listAll(store, 'booking', { where: { Arrival: date } });
-  const rows = await bookingRows(store, booked.map((b) => b.id), (f) => !['Cancelled', 'NoShow'].includes(f.booking.state));
-  return { date, rows, capped: booked.capped };
-}
-
-/** Everyone who leaves today, and anyone still checked in whose last night is over. */
-export async function departures(store, options, ctx) {
-  const date = dateOf(options, ctx);
-  const [last, tonight, inside, { guest }] = await Promise.all([heldOn(store, [addDays(date, -1)]), heldOn(store, [date]), listAll(store, 'booking', { state: 'InHouse' }), guestRooms(store)]);
-  const isRoom = new Set(guest.map((r) => r.id));
-  const bookings = await byId(store, guestsOn(tonight));
-  // A hall is used until its own day, and someone can come and go on one day: both still hold tonight.
-  const sameDay = tonight.filter((n) => n.Hold === 'Guest' && (!isRoom.has(n.Room) || leftOn(bookings.get(n.Booking)) === date)).map((n) => n.Booking);
-  const found = await bookingRows(store, [...guestsOn(last), ...sameDay, ...inside.map((b) => b.id)], (f) => ['InHouse', 'CheckedOut'].includes(f.booking.state) && stayOf(f).departure <= date);
-  const rows = found.map((row) => ({ ...row, overdue: row.state === 'InHouse' && row.Departure < date })).filter((row) => row.Departure === date || row.overdue);
-  return { date, rows, capped: last.capped || inside.capped };
-}
-
 const leftOn = (booking) => (booking?.state === 'CheckedOut' ? dayOf(booking.ActualOut) : null);
 const stillThere = (booking, date) => booking.state === 'InHouse' || (booking.state === 'CheckedOut' && dayOf(booking.ActualOut) > date);
 
-export async function inHouse(store, options, ctx) {
-  const date = dateOf(options, ctx);
-  const [held, inside] = await Promise.all([heldOn(store, [date]), listAll(store, 'booking', { state: 'InHouse' })]);
-  const tonight = new Set(guestsOn(held));
-  const late = inside.filter((b) => !tonight.has(b.id) && b.Arrival <= date);
-  const rows = await bookingRows(store, [...tonight, ...late.map((b) => b.id)], (f) => stillThere(f.booking, date) && (tonight.has(f.booking.id) || stayOf(f).departure <= date));
-  return { date, rows: rows.map((row) => ({ ...row, overdue: row.state === 'InHouse' && row.Departure <= date })), capped: held.capped || inside.capped };
+/** The bookings that may belong on each list of a day, before their bills are read. */
+const CANDIDATES = {
+  arrivals: ({ date, bookings }) => [...bookings.values()].filter((b) => b.Arrival === date && !['Cancelled', 'NoShow'].includes(b.state)).map((b) => b.id),
+  // A hall is used until its own day, and someone can come and go on one day: both still hold tonight.
+  departures: ({ date, before, tonight, inside, bookings, isRoom }) => [
+    ...guestsOn(before), ...tonight.filter((n) => n.Hold === 'Guest' && (!isRoom.has(n.Room) || leftOn(bookings.get(n.Booking)) === date)).map((n) => n.Booking), ...inside.map((b) => b.id),
+  ],
+  inHouse: ({ date, tonight, inside }) => [...guestsOn(tonight), ...inside.filter((b) => b.Arrival <= date).map((b) => b.id)],
+};
+
+const LISTS = {
+  arrivals: (folios, { all }) => rowsFrom(folios, all),
+  /** Everyone who leaves today, and anyone still checked in whose last night is over. */
+  departures: (folios, { date, all }) => rowsFrom(folios.filter((f) => ['InHouse', 'CheckedOut'].includes(f.booking.state) && stayOf(f).departure <= date), all)
+    .map((row) => ({ ...row, overdue: row.state === 'InHouse' && row.Departure < date })).filter((row) => row.Departure === date || row.overdue),
+  inHouse: (folios, { date, all, tonight }) => {
+    const slept = new Set(guestsOn(tonight));
+    return rowsFrom(folios.filter((f) => stillThere(f.booking, date) && (slept.has(f.booking.id) || stayOf(f).departure <= date)), all)
+      .map((row) => ({ ...row, overdue: row.state === 'InHouse' && row.Departure <= date }));
+  },
+};
+
+/** Who comes, goes and stays on one day, and the nights held. Every bill is read once, however many of the lists it is on. */
+export async function dayOfStays(store, date, names = Object.keys(LISTS)) {
+  const [{ all, guest }, { held, bookings, capped }, inside] = await Promise.all([
+    guestRooms(store), staysOn(store, { from: addDays(date, -1), to: date }), listAll(store, 'booking', { where: { Staying: true } }),
+  ]);
+  for (const booking of inside) bookings.set(booking.id, booking);
+  const facts = { date, all, guest, inside, bookings, isRoom: new Set(guest.map((r) => r.id)), before: held.filter((n) => n.Night < date), tonight: held.filter((n) => n.Night === date) };
+  const ids = Object.fromEntries(names.map((name) => [name, [...new Set(CANDIDATES[name](facts))]]));
+  const folios = await foliosOf(store, Object.values(ids).flat().map((id) => bookings.get(id)));
+  return { ...facts, lists: Object.fromEntries(names.map((name) => [name, LISTS[name](ids[name].map((id) => folios.get(id)), facts)])), capped: Boolean(capped || inside.capped) };
 }
+
+async function listOf(store, name, options, ctx) {
+  const date = dateOf(options, ctx);
+  const { lists, capped } = await dayOfStays(store, date, [name]);
+  return { date, rows: lists[name], capped };
+}
+
+export const arrivals = (store, options, ctx) => listOf(store, 'arrivals', options, ctx);
+export const departures = (store, options, ctx) => listOf(store, 'departures', options, ctx);
+export const inHouse = (store, options, ctx) => listOf(store, 'inHouse', options, ctx);
 
 export async function housekeeping(store, options, ctx) {
   const date = dateOf(options, ctx);
-  const [{ all }, before, tonight] = await Promise.all([guestRooms(store), heldOn(store, [addDays(date, -1)]), heldOn(store, [date])]);
+  const [{ all }, states, people, { held, bookings, capped }] = await Promise.all([guestRooms(store), roomStates(store), listAll(store, 'staff'), staysOn(store, { from: addDays(date, -1), to: date })]);
   const rooms = all.filter((room) => !room.Inactive);
-  const [states, bookings] = await Promise.all([roomStates(store, rooms.map((r) => r.id)), byId(store, [...before, ...tonight].map((n) => n.Booking))]);
-  const staff = await byId(store, [...states.values()].map((s) => s.Staff));
+  const staff = new Map(people.map((p) => [p.id, p]));
+  const [before, tonight] = [held.filter((n) => n.Night < date), held.filter((n) => n.Night === date)];
   const holder = (nights, room) => bookings.get(nights.find((n) => n.Room === room && n.Hold === 'Guest')?.Booking);
   const rows = rooms.map((room) => {
     const state = states.get(room.id);
@@ -170,5 +163,5 @@ export async function housekeeping(store, options, ctx) {
       leaving: !staying && last?.state === 'InHouse' ? last.GuestName : '', arriving: !staying && next?.state === 'Reserved' ? next.GuestName : '',
     };
   });
-  return { date, rows, capped: false };
+  return { date, rows, capped };
 }

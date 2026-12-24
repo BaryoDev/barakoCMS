@@ -21,7 +21,7 @@ export async function checkIn(store, input, ctx) {
   if (departure <= today(ctx)) fail(`This booking ended on ${dayText(departure)}. Mark it as a no show and make a new one.`, 'booking');
   const rooms = await Promise.all(roomsOn(nights, later(arrival, today(ctx))).map((id) => getRoom(store, id)));
   await mustBeReady(store, rooms);
-  return command(ctx, [transition(booking.id, 'CheckIn', { ActualIn: nowText(ctx), IdShown: input.idShown })], { id: booking.id, booking: booking.id, rooms: rooms.map((r) => r.Code) });
+  return command(ctx, [transition(booking.id, 'CheckIn', { ActualIn: nowText(ctx), Staying: true, IdShown: input.idShown })], { id: booking.id, booking: booking.id, rooms: rooms.map((r) => r.Code) });
 }
 
 /** After midnight the clock is a day ahead of a shift that is still open, and that night has been slept. */
@@ -51,7 +51,7 @@ export async function checkOut(store, input, ctx) {
   const balanceNote = String(input.balanceNote ?? '').trim();
   const open = mustBeSettled(owed, balanceNote, mayApprove(store, ctx) || !isBlank(input.approvedBy));
 
-  const steps = [...dropped.steps, transition(booking.id, 'CheckOut', { ActualOut: nowText(ctx), BalanceNote: balanceNote || booking.BalanceNote })];
+  const steps = [...dropped.steps, transition(booking.id, 'CheckOut', { ActualOut: nowText(ctx), Staying: false, BalanceNote: balanceNote || booking.BalanceNote })];
   if (open) steps.push(note(ctx, { action: 'Checked out with an amount open', ...billOf(booking), detail: open, reason: balanceNote }, await approval(store, input, ctx, 'Checking out with an amount open')));
   const toClean = await roomsToClean(store, booking, nights.filter((n) => !unused.includes(n)), day);
   steps.push(...toClean.map((room) => markRoom(ctx, room, 'Dirty', { Note: 'Guest checked out' })));
@@ -111,7 +111,7 @@ export async function reopenBooking(store, input, ctx) {
   if (!mayApprove(store, ctx)) fail('Only the owner or a supervisor can open a booking again.', 'booking');
   const reason = reasonOf(input, 'opening it again');
   const kept = note(ctx, { action: 'Bill opened again', ...billOf(booking), reason }, await approval(store, input, ctx, 'Opening a booking again'));
-  return command(ctx, [transition(booking.id, 'Reopen', { BalanceNote: reason }), kept], { id: booking.id, booking: booking.id });
+  return command(ctx, [transition(booking.id, 'Reopen', { BalanceNote: reason, Staying: true }), kept], { id: booking.id, booking: booking.id });
 }
 
 /** Adds nights in the room of the last night, at that night's price and discount. */

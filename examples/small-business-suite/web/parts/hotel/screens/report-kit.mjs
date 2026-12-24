@@ -41,7 +41,8 @@ export function ReportScreen({ store, ctx, title, intro, name, load, by = 'range
   const [chosen, setChosen] = useState({});
   const options = { ...(by === 'range' ? range : { date: day }), ...chosen };
   const ready = by === 'range' ? range.from && range.to && range.from <= range.to : Boolean(day);
-  const read = useLoad(() => (ready ? load(store, options, ctx) : null), [store, JSON.stringify(options)]);
+  const asked = JSON.stringify(options);
+  const read = useLoad(async () => (ready ? { ...await load(store, options, ctx), asked } : null), [store, asked]);
   const value = read.value;
   const table = tabs?.find((t) => t.id === tab) ?? only;
   const list = value ? (table.rows ?? ((v) => v.rows))(value, chosen) : [];
@@ -53,7 +54,7 @@ export function ReportScreen({ store, ctx, title, intro, name, load, by = 'range
   const paperOf = print ?? ((p) => html`<${ReportPrint} name=${name} ...${p} />`);
   const body = () => html`<${ListTable} key=${tab} file=${`${name}${tabs ? `-${tab}` : ''}-${by === 'range' ? `${range.from}-to-${range.to}` : day}`} caption=${table.title ?? title} columns=${columns} rows=${list} capped=${capped} onOpen=${table.onOpen} openLabel=${table.openLabel} sort=${table.sort}
     empty=${table.empty ?? { title: 'Nothing on these days', body: 'Choose other days to see more.' }} />`;
-  return html`<${Screen} title=${title} sub=${intro} more=${html`<${Button} icon="print" disabled=${!value} onClick=${() => setPrinting(true)}>Print<//>`}>
+  return html`<${Screen} title=${title} sub=${intro} more=${html`<${Button} icon="print" disabled=${value?.asked !== asked} onClick=${() => setPrinting(true)}>Print<//>`}>
     ${by === 'range' ? html`<${DateRange} value=${range} onValue=${setRange} label="Days" />` : html`<${DateInput} label="Day" buttons value=${day} onValue=${setDay} />`}
     ${filters?.({ chosen, value, set: (patch) => setChosen({ ...chosen, ...patch }) })}
     <${Loading} of=${read}>${() => value && html`<${Stack}>

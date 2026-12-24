@@ -1,6 +1,6 @@
 // The front desk on a running barakoCMS, signed in as somebody whose only role is Front desk. Skipped unless a server is named:
 //   SUITE_SERVER=http://127.0.0.1:5005 SUITE_USER=carla SUITE_PASSWORD=... node tests/browser/hotel-server.spec.mjs
-// The server is prepared with tools/setup-business.mjs, and rooms 101 and 102 must be free. It leaves two bookings a run.
+// The server is prepared with tools/setup-business.mjs, and two of its guest rooms must be free. It leaves two bookings a run.
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { check } from './hotel-browser.mjs';
@@ -24,10 +24,8 @@ async function oneAddress() {
 if (!SUITE_SERVER) console.log('skip the front desk on a server: SUITE_SERVER is not set');
 else {
   const site = await oneAddress();
-  let run = 0;
   await check('server', 'a walk-in, an approval and a check-out on a real server', async (hotel) => {
     const { page, main, dialog, keep, button, box, go, sees, closed, text } = hotel;
-    run += 1;
     const guest = `Desk${Date.now().toString(36)}`;
     const save = async (name) => { await button(name, dialog).click(); await closed(); };
     await keep('signed-in');
@@ -43,16 +41,20 @@ else {
     await sees('Payments in this shift');
 
     await go('#hotel-new');
-    await button(new RegExp(`^10${run}`), main).click();
+    const free = main.getByRole('button', { name: /^\d{3}/, disabled: false }).first();
+    const room = (await free.innerText()).match(/\d{3}/)[0];
+    await free.click();
     await page.getByPlaceholder('Type a name or phone number').fill(`Tina ${guest}`);
     await page.getByText('Add new guest').first().click();
     await main.getByRole('radio', { name: 'Senior' }).check();
     await box('Senior citizen ID number').fill('SC-77');
-    await sees('1,071.43');
+    await main.getByText('To pay').first().waitFor();
+    const due = (await text()).match(/To pay (?:PHP )?([\d,]+\.\d\d)/)[1];
     await keep('new');
     await button(/^Save and check in/).click();
     await page.getByRole('heading', { name: `Tina ${guest}` }).waitFor();
-    await sees('1,071.43');
+    const total = main.getByLabel('How the total is made up');
+    await total.getByText(due, { exact: true }).last().waitFor();
 
     await button(/^Add charge/).click();
     await dialog.getByRole('radio', { name: /Restaurant/ }).or(dialog.getByPlaceholder(/^Laundry/)).first().waitFor();
@@ -66,7 +68,8 @@ else {
     await box('Approved by', dialog).selectOption({ label: 'Noel Baguio' });
     await keep('approval');
     await save('Void the charge');
-    assert.match(await text(main.getByLabel('How the total is made up')), /Left to pay 1,071.43/);
+    await main.getByRole('button', { name: /^Open Restaurant/ }).waitFor({ state: 'detached' });
+    assert.ok((await text(total)).includes(`Left to pay ${due}`), 'The voided charge is off the bill.');
 
     await button(/^Take payment/).click();
     await button(/^Save the payment/, dialog).click();
@@ -77,8 +80,8 @@ else {
     await keep('done');
 
     await go('#hotel-housekeeping');
-    await button(`Mark room 10${run} clean`).click();
-    await sees(`Room 10${run} is marked clean`);
+    await button(`Mark room ${room} clean`).click();
+    await sees(`Room ${room} is marked clean`);
     await go('#hotel-bookings');
     await box('Search').fill(guest);
     await sees(/^1 booking$/);

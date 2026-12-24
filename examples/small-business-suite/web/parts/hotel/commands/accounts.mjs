@@ -20,7 +20,9 @@ export async function stayAccounts(store, { customer, date = '9999-12-31' } = {}
   }
   const rows = await Promise.all([...stays].map(async ([id, payments]) => {
     const first = payments.filter((p) => p.Kind === 'Payment').map((p) => p.BusinessDate).sort()[0] ?? payments[0].BusinessDate;
-    return { booking: flat(await store.get(id)), payments, date: first, due: addDays(first, days), owed: creditLeft(payments) };
+    const booking = flat(await store.get(id));
+    const agreed = (await store.get(booking.Customer))?.data.DaysToPay;
+    return { booking, payments, date: first, due: addDays(first, Number(agreed ?? days)), owed: creditLeft(payments) };
   }));
   rows.sort((a, b) => cmp(a.date, b.date) || cmp(a.booking.Number, b.booking.Number));
   return Object.assign(rows, { capped: found.some((list) => list.capped) });

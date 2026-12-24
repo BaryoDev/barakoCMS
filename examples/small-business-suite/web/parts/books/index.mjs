@@ -7,6 +7,7 @@ import { JournalScreen } from './screens/journal.mjs';
 import { CashBookReport, JournalReport, LedgerReport, TrialBalanceReport, VatReport } from './screens/ledgers.mjs';
 import { MonthsScreen } from './screens/months.mjs';
 import { PostScreen } from './screens/post.mjs';
+import { ReceivableScreen, ReceivablesScreen } from './screens/receivables.mjs';
 import { BalanceSheetReport, FundsReport, IncomeReport } from './screens/statements.mjs';
 import { VoucherForm, VouchersScreen } from './screens/vouchers.mjs';
 
@@ -16,11 +17,13 @@ registerPart({
     { id: 'post', title: 'Post the day', roles: KEEPERS, component: PostScreen, order: 10 },
     { id: 'vouchers', title: 'Money paid out', roles: PAYERS, component: VouchersScreen, order: 20 },
     { id: 'deposits', title: 'Bank deposits', roles: KEEPERS, component: DepositsScreen, order: 30 },
+    { id: 'receivables', title: 'Customer accounts', roles: PAYERS, component: ReceivablesScreen, order: 35 },
     { id: 'journal', title: 'Journal', roles: KEEPERS, component: JournalScreen, order: 40 },
     { id: 'months', title: 'Close a month', roles: KEEPERS, component: MonthsScreen, order: 50 },
     { id: 'accounts', title: 'Accounts', roles: KEEPERS, component: AccountsScreen, order: 60 },
     { id: 'voucher', title: 'Pay money out', roles: PAYERS, component: VoucherForm, order: 90, hidden: true },
     { id: 'entry', title: 'Write a journal entry', roles: KEEPERS, component: EntryScreen, order: 91, hidden: true },
+    { id: 'receivable', title: 'Customer account', roles: PAYERS, component: ReceivableScreen, order: 93, hidden: true },
     { id: 'opening', title: 'Opening balances', roles: KEEPERS, component: OpeningScreen, order: 92, hidden: true },
   ],
 });

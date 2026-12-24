@@ -47,9 +47,21 @@ async function openPage(browser, site, { name, width, role, start, business }) {
   };
 }
 
+/** Another practice business in place of the usual ones. `seed` is the body of its seed(store, { today, ctx, run, commands, books }) as text. */
+export const sampleWith = (seed) => ({
+  '/demo/index.mjs': `import { run as send } from '../engine/run.mjs';
+    import * as commands from '../parts/construction/commands.mjs';
+    import * as books from '../parts/books/commands.mjs';
+    export const businesses = [{ id: 'sample', name: 'Test Builders', place: 'Sample Town', parts: ['construction', 'books'], async seed(store, { users, newId, today }) {
+      const ctx = { now: new Date(), businessDate: today, user: users[0], tenant: {}, shift: null, settings: {}, id: newId };
+      const run = async (command, input) => (await send(store, command, input, ctx)).result;
+      ${seed}
+    } }];`,
+});
+
 /** Runs the steps on the practice contractor, once on a desk screen and once on a phone. The page must report no fault of its own. */
-export async function check(name, title, steps, { role = 'Owner', start = 'construction-projects', business = 'construction' } = {}) {
-  const site = await serve({ roots: [WEB] });
+export async function check(name, title, steps, { role = 'Owner', start = 'construction-projects', business = 'construction', extra = {} } = {}) {
+  const site = await serve({ roots: [WEB], extra });
   const browser = await chromium.launch();
   await Promise.all([1280, 390].map(async (width) => {
     const at = await openPage(browser, site, { name, width, role, start, business });

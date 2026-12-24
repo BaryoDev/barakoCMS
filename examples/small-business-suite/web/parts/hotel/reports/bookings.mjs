@@ -1,8 +1,8 @@
 // Bookings as a list: every booking ever made, and what the ones that ended in a range came to.
 import { cmp, dayOf, fail, isBlank, listAll, orZero, stayOf, stored, sumOf } from '../commands/common.mjs';
 import { owedOn } from '../commands/money.mjs';
-import { byId, lineTotals, rangeOf, trueAmounts } from './reading.mjs';
-import { foliosOf } from './stays.mjs';
+import { foliosOf } from './many.mjs';
+import { aroundDays, byId, lineTotals, rangeOf, trueAmounts } from './reading.mjs';
 
 const REPORT_LIMIT = 20000;
 const ROWS_SHOWN = 200;
@@ -17,8 +17,8 @@ function moneyOf(folio) {
   };
 }
 
-async function rowsOf(store, ids) {
-  const folios = [...(await foliosOf(store, ids)).values()];
+async function rowsOf(store, bookings) {
+  const folios = [...(await foliosOf(store, bookings)).values()];
   const [rooms, agents] = await Promise.all([byId(store, folios.flatMap((f) => f.nights.map((n) => n.Room))), byId(store, folios.map((f) => f.booking.Agent))]);
   return Promise.all(folios.map(async (folio) => {
     const { gross, lessVat, statutoryDiscount, otherDiscount, vat, total } = lineTotals(await trueAmounts(store, folio.lines));
@@ -48,21 +48,23 @@ function matcher(search) {
  */
 export async function pastBookings(store, { search, from, to, state, room, agent, limit = ROWS_SHOWN } = {}) {
   if (from && to && to < from) fail('The last day must not be before the first.', 'to');
+  const arrived = { ...(from && { gte: from }), ...(to && { lte: to }) };
+  const where = { ...(!isBlank(agent) && { Agent: agent }), ...((from || to) && { Arrival: arrived }) };
   const [all, inRoom] = await Promise.all([
-    listAll(store, 'booking', { where: isBlank(agent) ? {} : { Agent: agent }, limit: REPORT_LIMIT, ...(state && { state }) }), room ? listAll(store, 'roomNight', { where: { Room: room, Hold: 'Guest' }, limit: REPORT_LIMIT }) : null,
+    listAll(store, 'booking', { where, limit: REPORT_LIMIT, ...(state && { state }) }), room ? listAll(store, 'roomNight', { where: { Room: room, Hold: 'Guest' }, limit: REPORT_LIMIT }) : null,
   ]);
   const ids = inRoom && new Set(inRoom.map((n) => n.Booking));
   const matches = matcher(search);
-  const found = all.filter((b) => (!from || b.Arrival >= from) && (!to || b.Arrival <= to) && (!ids || ids.has(b.id)) && matches(b)).sort((a, b) => cmp(b.Arrival, a.Arrival) || cmp(b.Number ?? '', a.Number ?? ''));
-  const rows = await rowsOf(store, found.slice(0, limit).map((b) => b.id));
+  const found = all.filter((b) => (!ids || ids.has(b.id)) && matches(b)).sort((a, b) => cmp(b.Arrival, a.Arrival) || cmp(b.Number ?? '', a.Number ?? ''));
+  const rows = await rowsOf(store, found.slice(0, limit));
   return { rows, totals: totalsOf(rows), found: found.length, capped: found.length > rows.length || Boolean(all.capped || inRoom?.capped) };
 }
 
 /** Bookings by the day the guest left, each once whatever was paid and however often: { from, to }. */
 export async function salesByBooking(store, options) {
   const range = rangeOf(options);
-  const ended = await listAll(store, 'booking', { state: 'CheckedOut', limit: REPORT_LIMIT });
+  const ended = await listAll(store, 'booking', { where: { ActualOut: aroundDays(range) }, state: 'CheckedOut', limit: REPORT_LIMIT });
   const wanted = ended.filter((b) => dayOf(b.ActualOut) >= range.from && dayOf(b.ActualOut) <= range.to);
-  const rows = (await rowsOf(store, wanted.map((b) => b.id))).map((row) => ({ ...row, checkedOut: dayOf(row.ActualOut) })).sort((a, b) => cmp(a.checkedOut, b.checkedOut) || cmp(a.Number ?? '', b.Number ?? ''));
+  const rows = (await rowsOf(store, wanted)).map((row) => ({ ...row, checkedOut: dayOf(row.ActualOut) })).sort((a, b) => cmp(a.checkedOut, b.checkedOut) || cmp(a.Number ?? '', b.Number ?? ''));
   return { ...range, rows, totals: totalsOf(rows), capped: Boolean(ended.capped) };
 }

@@ -165,12 +165,17 @@ async function billOf({ charges, payments, whole_bill_discount, senior_or_pwd_id
   return { desk, booking, totals: (await desk.bill(booking)).totals, mayLeave: await desk.allows('checkOut', { booking }) };
 }
 
-/** The suite has no discount on a bill as a whole. The percent goes on every charge, and the amount on the largest one. */
+/** The suite has no discount on a bill as a whole. The percent goes on every charge, and the amount on the largest one, with what is left of it on the next. */
 async function promoOnBill(desk, booking, { percent, amount }) {
-  const open = (await desk.bill(booking)).lines.filter((line) => line.Kind !== 'Deduction' && isAbove(line.LineTotal)).sort((a, b) => dec(b.LineTotal).cmp(a.LineTotal));
-  const [largest, ...others] = open.map((line) => line.id);
-  if (largest) await desk.promo(booking, { percent, amount, lines: [largest] });
-  if (percent && others.length > 0) await desk.promo(booking, { percent, lines: others });
+  const open = async () => (await desk.bill(booking)).lines.filter((line) => line.Kind !== 'Deduction' && isAbove(line.LineTotal)).sort((a, b) => dec(b.LineTotal).cmp(a.LineTotal));
+  const charges = await open();
+  if (percent && charges.length > 0) await desk.promo(booking, { percent, lines: charges.map((line) => line.id) });
+  let rest = dec(amount ?? 0);
+  for (const line of amount ? await open() : []) {
+    const part = rest.min(line.LineTotal);
+    if (isAbove(part)) await desk.promo(booking, { percent, amount: part.toFixed(2), lines: [line.id] });
+    rest = rest.sub(part);
+  }
 }
 
 const NOT_BY_LAW = ['function_rooms', 'packages', 'other_charges'];
@@ -183,7 +188,10 @@ function whyDiscounts(input) {
   const general = isAbove(percent) || isAbove(amount);
   const isGiven = ids > 0 && ids <= Math.max(1, guests);
   const hasDeduction = Object.values(input.charges).flat().some((price) => isAbove(dec(price).neg()));
-  const discount = general && isGiven ? 'better' : extraFigure ? 'discountKind' : hasDeduction && isAbove(percent) ? 'notOnDeduction' : 'perCharge';
+  const charged = Object.values(input.charges).flat().reduce((sum, price) => sum.add(isAbove(price) ? price : 0), dec(0));
+  const isMoreThanBill = isAbove(amount) && dec(amount).cmp(charged) > 0;
+  const discount = general && isGiven ? 'better' : isMoreThanBill ? 'floor'
+    : extraFigure ? 'discountKind' : hasDeduction && isAbove(percent) ? 'notOnDeduction' : 'perCharge';
   const senior = !isGiven && ids > 0 ? 'tooManySeniors' : guests < 1 ? 'noGuests' : general ? 'better' : NOT_BY_LAW.some((name) => input.charges[name]?.length > 0) ? 'lawCovers' : 'perCharge';
   return { discount, senior, general, balance: ids > 0 ? (isGiven ? 'vatOut' : 'tooManySeniors') : discount };
 }
@@ -256,7 +264,7 @@ async function paymentSpread(input) {
   const earlier = before.paymentSpread(input);
   const answer = { accepted: yes(paid), amount_needed: money(balance) };
   return compared(earlier, earlier.accepted === 'no' ? { ...answer, deposit_available: money(depositHeld) } : { ...answer, change: paid ? money(paid.change ?? 0) : null }, {
-    accepted: 'onlyWhatIsOwed', payment_per_line: 'perBill', paid_so_far_per_line: 'perBill', change: paid ? 'changeOfTotal' : 'onlyWhatIsOwed', deposit_available: 'depositEnough',
+    accepted: 'noMoreThanBill', payment_per_line: 'perBill', paid_so_far_per_line: 'perBill', change: paid ? 'changeOfTotal' : 'noMoreThanBill', deposit_available: 'depositEnough',
   });
 }
 

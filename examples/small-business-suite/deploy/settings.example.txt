@@ -5,7 +5,7 @@
 SITE_ADDRESS=192.168.1.10
 
 # How the address gets HTTPS. "internal" makes certificates here, and each device has to accept them once.
-# With a name of your own that the internet can reach, write your e-mail address instead. deploy/README.md explains both.
+# With a name of your own that the internet can reach, write your e-mail address instead. The README one folder up explains both.
 TLS_WITH=internal
 
 DB_PASSWORD=

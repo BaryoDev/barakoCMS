@@ -5,9 +5,9 @@ import { followBusiness, canKeep, TIME_ZONE } from './connect.mjs';
 import { session } from './session.mjs';
 import { storage } from './storage.mjs';
 import { toasts } from './notices.mjs';
+import { bringLists } from './offline.mjs';
 
 const SAVED = 'server-session';
-const TAKE_ALONG = 1000;
 // A send that takes less than this is not worth a word: the status would flicker at every save.
 const QUIET_MS = 1500;
 
@@ -55,6 +55,7 @@ export async function connectServer(baseUrl, config, { packageDocument, selfTran
   // One store for as long as the page is open: it holds the only lock on this device's copy.
   let offline = null;
   let madeFor = null;
+  let stopBringing = () => {};
   async function enter() {
     const tenant = api.tenant ?? 'main';
     if (offline && madeFor !== tenant) throw new StoreError(400, 'This page was open for another business. Reload it, then sign in again.');
@@ -70,7 +71,8 @@ export async function connectServer(baseUrl, config, { packageDocument, selfTran
     session.update({ user: { id, name, role: roles.filter((r) => r !== 'User').join(', ') || 'No role yet', roles }, shift: null, businessDate: null });
     await followBusiness(offline, { id: tenant, name: config.name ?? tenant, parts: config.parts });
     offline.sync().catch((error) => console.warn(error.message));
-    takeAlong(offline, packageDocument).catch((error) => console.warn(error.message));
+    stopBringing();
+    stopBringing = bringLists(offline, packageDocument);
   }
 
   Object.assign(connection, {
@@ -97,10 +99,4 @@ export async function connectServer(baseUrl, config, { packageDocument, selfTran
     await enter();
   }
   return connection;
-}
-
-/** Brings what this person may read onto the device while the internet is there, one list after the other. */
-async function takeAlong(store, packageDocument) {
-  const lists = Object.keys(packageDocument.contentTypes).filter((type) => store.can('read', type)).map((type) => ({ type, limit: TAKE_ALONG }));
-  await store.prepare(lists);
 }

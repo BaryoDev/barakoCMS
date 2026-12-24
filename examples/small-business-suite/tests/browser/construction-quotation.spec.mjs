@@ -1,7 +1,7 @@
 // Changing a quotation before and after the client sees it, on the practice contractor.
 // Run: node tests/browser/construction-quotation.spec.mjs
 import assert from 'node:assert/strict';
-import { check } from './construction-browser.mjs';
+import { check, sampleWith } from './construction-browser.mjs';
 
 const price = async ({ text }) => Number((await text()).match(/Price to the client ([0-9,]+\.[0-9]{2})/)[1].replaceAll(',', ''));
 
@@ -58,3 +58,61 @@ await check('construction-quotation', 'a work item, the percentages and a new ve
   await page.getByRole('tab', { name: /Quotations ?3/ }).waitFor();
   await keep('versions');
 });
+
+const LONG = sampleWith(`
+  const { id: project } = await run(commands.createProject, { name: 'Six-storey building', customer: { LastName: 'Dalisay', Company: 'Dalisay Realty' } });
+  const items = Array.from({ length: 400 }, (_, n) => ({ division: 'Floor ' + (n % 6 + 1), description: 'Work ' + (n + 1), unit: 'lot', qty: 1, material: 100 }));
+  const { id } = await run(commands.createEstimate, { project, items: items.slice(0, 90) });
+  for (let at = 90; at < 400; at += 90) await run(commands.addItems, { estimate: id, items: items.slice(at, at + 90) });
+  await run(commands.sendEstimate, { estimate: id });
+`);
+
+await check('construction-long', 'a new version and other percentages for 400 work items', async (at) => {
+  const { button, box, sees, keep, page, dialog, main, closed } = at;
+  await main.getByText('Six-storey building').first().click();
+  await page.getByRole('tab', { name: /Quotations/ }).click();
+  await main.getByText('Quotation, version 1').first().click();
+  await sees('Price to the client');
+  assert.equal(await price(at), 40000);
+  await button('Make a new version').click();
+  await main.getByRole('heading', { name: 'Quotation, version 2' }).waitFor();
+  await page.getByText('All 400 work items are in').first().waitFor({ timeout: 60000 });
+  await button('Give it to the client', main).waitFor();
+  assert.equal(await price(at), 40000);
+  await button('Percentages and terms').click();
+  await box('Profit').fill('25');
+  await button('Price the work again').click();
+  await closed();
+  await main.getByRole('heading', { name: 'Quotation, version 3' }).waitFor();
+  await main.getByText('Price to the client').waitFor();
+  await page.waitForFunction(() => /Price to the client 50,000\.00/.test(document.querySelector('main').innerText.replace(/\s+/g, ' ')), null, { timeout: 60000 });
+  await keep('400-items');
+  await button('Give it to the client', main).click();
+  await button('It goes to the client', dialog).click();
+  await closed();
+  await sees('With the client');
+}, { business: 'sample', extra: LONG });
+
+const HALF = sampleWith(`
+  const { id: project } = await run(commands.createProject, { name: 'Six-storey building' });
+  const items = Array.from({ length: 180 }, (_, n) => ({ division: 'Floor ' + (n % 6 + 1), description: 'Work ' + (n + 1), unit: 'lot', qty: 1, material: 100 }));
+  const { id } = await run(commands.createEstimate, { project, items: items.slice(0, 90) });
+  await run(commands.addItems, { estimate: id, items: items.slice(90) });
+  await run(commands.sendEstimate, { estimate: id });
+  await run(commands.reviseEstimate, { estimate: id });
+`);
+
+await check('construction-half', 'a draft whose copying was stopped says so and is completed', async (at) => {
+  const { button, sees, keep, page, main } = at;
+  await main.getByText('Six-storey building').first().click();
+  await page.getByRole('tab', { name: /Quotations/ }).click();
+  await main.getByText('Quotation, version 2').first().click();
+  await sees('This quotation is not complete');
+  await sees('80 of 180 work items are in.');
+  assert.equal(await main.getByRole('button', { name: /Give it to the client|Print|Add work items|Percentages/ }).count(), 0);
+  await keep('half');
+  await button('Put in the rest').click();
+  await page.getByText('All 180 work items are in').first().waitFor();
+  await button('Give it to the client', main).waitFor();
+  assert.equal(await price(at), 18000);
+}, { business: 'sample', extra: HALF });

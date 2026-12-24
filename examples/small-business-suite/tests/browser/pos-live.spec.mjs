@@ -1,0 +1,134 @@
+// The till against a real server that tools/setup-business.mjs prepared: a supervisor's password for a void, and selling without internet.
+//
+//   SUITE_API=http://127.0.0.1:5005 SUITE_PASSWORDS=~/suite-passwords.csv node tests/browser/pos-live.spec.mjs
+//
+// SUITE_TILL is the cashier, jun when left out, and SUITE_BOSS a supervisor, noel. It makes entries, so run it on a server made for trying.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import http from 'node:http';
+import { createRequire } from 'node:module';
+import { ApiStore } from '../../web/engine/api-store.mjs';
+import { run } from '../../web/engine/run.mjs';
+import { today } from '../../web/shell/dates.mjs';
+import { addItem } from '../../web/parts/inventory/commands.mjs';
+import { packageDocument } from '../../web/package/suite.mjs';
+import { STAFF_DOMAIN } from '../../tools/setup-business.mjs';
+import { serve } from './server.mjs';
+
+const { SUITE_API, SUITE_PASSWORDS, SUITE_TILL = 'jun', SUITE_BOSS = 'noel', SHOTS } = process.env;
+if (!SUITE_API || !SUITE_PASSWORDS) throw new Error('Set SUITE_API and SUITE_PASSWORDS. The top of this file says what they are.');
+const passwords = new Map(readFileSync(SUITE_PASSWORDS, 'utf8').trim().split('\n').slice(1).map((line) => line.trim().split(',')));
+const root = process.env.PLAYWRIGHT_ROOT ?? execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim();
+const { chromium } = createRequire(`${root}/`)('playwright');
+
+/** The client and the server at one address, as the deployment has them. */
+async function together() {
+  const files = await serve({ extra: { '/config.json': JSON.stringify({ baseUrl: '/', staffDomain: STAFF_DOMAIN }) } });
+  const front = http.createServer((request, response) => {
+    const to = new URL(request.url, /^\/(api|health)/.test(request.url) ? SUITE_API : files.url);
+    const onward = http.request(to, { method: request.method, headers: { ...request.headers, host: to.host } }, (answer) => { response.writeHead(answer.statusCode, answer.headers); answer.pipe(response); });
+    onward.on('error', () => response.destroy());
+    request.pipe(onward);
+  });
+  await new Promise((done) => front.listen(0, '127.0.0.1', done));
+  return { url: `http://127.0.0.1:${front.address().port}`, close: async () => { front.closeAllConnections(); front.close(); await files.close(); } };
+}
+
+const boss = new ApiStore({ baseUrl: SUITE_API, packageDocument });
+await boss.login(`${SUITE_BOSS}@${STAFF_DOMAIN}`, passwords.get(SUITE_BOSS));
+const code = `T-${randomUUID().slice(0, 8)}`;
+const item = (await run(boss, addItem, { code, name: `Soap ${code}`, unit: 'piece', price: 25, cost: 15, opening: { qty: 50 } }, { now: new Date(), businessDate: today(), user: boss.user, id: randomUUID })).result.id;
+const onHand = async () => (await boss.list('stockLevel', { where: { Item: item } }))[0].data.Balance;
+
+const site = await together();
+const browser = await chromium.launch();
+
+async function atWidth(width) {
+  const context = await browser.newContext({ viewport: { width, height: 844 }, timezoneId: 'Asia/Manila', hasTouch: width < 700, isMobile: width < 700 });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  const problems = [];
+  page.on('pageerror', (error) => problems.push(error.message));
+  const main = page.locator('main');
+  const dialog = page.getByRole('dialog').last();
+  const picture = (label) => SHOTS && page.screenshot({ path: `${SHOTS}/live-${width}-${label}.png` });
+  const closed = () => page.getByRole('dialog').waitFor({ state: 'detached' });
+  const press = (label, scope = page) => scope.getByRole('button', { name: label }).first().click();
+  const go = (hash) => page.evaluate((h) => { location.hash = h; }, hash);
+  const sell = async (typed) => {
+    await page.keyboard.type(typed);
+    await page.keyboard.press('Enter');
+    await press(/^Pay/, main);
+    await dialog.getByLabel('Cash received').waitFor();
+    await press(/^Exact/, dialog);
+    await press('Finish the sale', dialog);
+    await closed();
+  };
+  try {
+    await page.goto(`${site.url}/index.html#pos-shift`);
+    await page.getByLabel('User name').fill(SUITE_TILL);
+    await page.getByLabel('Password').fill(passwords.get(SUITE_TILL));
+    await press('Sign in');
+    const opening = main.getByRole('button', { name: 'Open the shift' });
+    await opening.or(main.getByRole('button', { name: 'Count and close the shift' })).first().waitFor();
+    if (await opening.count()) {
+      await main.getByLabel('Pieces of 100', { exact: true }).fill('10');
+      await opening.click();
+      await main.getByText('Ready for the next customer').waitFor();
+    }
+    await go('#pos-sell');
+    await page.getByRole('combobox', { name: 'Scan or type an item' }).waitFor();
+    const before = await onHand();
+
+    await sell(`2*${code}`);
+    await main.getByText(/^Sale .+ saved$/).waitFor();
+    await press('Open this sale');
+    await press('Void', main);
+    await dialog.getByLabel('Why?').fill('Wrong item');
+    await dialog.getByLabel("Supervisor's sign-in name").fill(SUITE_BOSS);
+    await dialog.getByLabel("Supervisor's password").fill('not the password');
+    await press('Void the sale', dialog);
+    await dialog.getByText('That name and password do not match.').first().waitFor();
+    await picture('wrong-password');
+    await dialog.getByLabel("Supervisor's password").fill(passwords.get(SUITE_BOSS));
+    await press('Void the sale', dialog);
+    await page.locator('[data-print="void-slip"]').waitFor();
+    assert.match(await page.locator('[data-print="void-slip"]').innerText(), /Approved by: \w+/);
+    await page.keyboard.press('Escape');
+    await closed();
+    assert.equal(await onHand(), before);
+
+    await go('#pos-sell');
+    await main.getByText('Ready for the next customer').waitFor();
+    await page.waitForLoadState('networkidle');
+    await context.setOffline(true);
+    await sell(`3*${code}`);
+    await main.getByRole('heading', { name: 'Sale kept on this device' }).waitFor();
+    await main.getByText('No internet. You can keep selling').waitFor();
+    await main.getByText(/1 sale kept on this device, not sent yet/).waitFor();
+    await picture('offline');
+    await sell(code);
+    await main.getByText(/2 sales kept on this device, not sent yet/).waitFor();
+    assert.equal(await onHand(), before);
+    await context.setOffline(false);
+    await main.getByText('No internet. You can keep selling').waitFor({ state: 'detached', timeout: 40000 });
+    for (let i = 0; i < 20 && await onHand() !== before - 4; i++) await page.waitForTimeout(500);
+    assert.equal(await onHand(), before - 4);
+    await go('#pos-sales');
+    await main.getByText('Finished').first().waitFor();
+    await picture('sent');
+    assert.deepEqual(problems, []);
+    console.log(`ok   a void by password, then two sales without internet that arrive once, at ${width} px`);
+  } catch (error) {
+    process.exitCode = 1;
+    await picture('failed');
+    console.log(`FAIL at ${width} px\n${error.stack.split('\n').slice(0, 10).join('\n')}\n${problems.join('\n')}`);
+  }
+  await context.close();
+}
+
+for (const width of [1280, 390]) await atWidth(width);
+await browser.close();
+await site.close();

@@ -1,8 +1,6 @@
-// How the reports read the store: a day at a time for short ranges, and names looked up once.
-import { LIST_LIMIT, dayFrom, daysBetween, dec, eachDay, fail, flat, listAll, orZero, stored, sumOf } from '../commands/common.mjs';
+// How the reports read the store: ranges of days, and names looked up once.
+import { LIST_LIMIT, addDays, dayFrom, daysBetween, dec, fail, flat, listAll, orZero, stored, sumOf } from '../commands/common.mjs';
 import { isReversal, mirrorId } from '../commands/lines.mjs';
-
-const DAYS_ONE_BY_ONE = 62;
 
 export function rangeOf({ from, to }) {
   dayFrom(from, 'from', 'first');
@@ -12,18 +10,10 @@ export function rangeOf({ from, to }) {
 }
 
 /** Entries whose day field falls in the range, both ends included. */
-export async function between(store, type, field, { from, to, days }, state) {
-  if (days > DAYS_ONE_BY_ONE) {
-    const all = await listAll(store, type, { state, limit: LIST_LIMIT * 4 });
-    const rows = all.filter((row) => row[field] >= from && row[field] <= to);
-    rows.capped = all.capped;
-    return rows;
-  }
-  const found = await Promise.all(eachDay(from, to).map((day) => listAll(store, type, { where: { [field]: day }, state })));
-  const rows = found.flat();
-  rows.capped = found.some((list) => list.capped);
-  return rows;
-}
+export const between = (store, type, field, { from, to }, state) => listAll(store, type, { where: { [field]: { gte: from, lte: to } }, state, limit: LIST_LIMIT * 10 });
+
+/** Moments are kept in world time, so a range of local days asks for a day more on both sides and the days are then compared exactly. */
+export const aroundDays = ({ from, to }) => ({ gte: addDays(from, -1), lte: addDays(to, 2) });
 
 /**
  * A line that takes back a charge with a promo carries only the price after the promo. For a register it has to show the

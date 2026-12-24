@@ -13,11 +13,12 @@ export function Shift({ store, ctx, run, navigate, params }) {
   const { shift, loading } = useShift(store, ctx);
   const past = useRows(store, 'shift', { state: 'Closed', limit: 400 });
   const shown = params.id ?? shift?.id;
-  // The form must not change under somebody who is already counting, so it waits for the earlier shifts once and never again.
+  // The form must not change under somebody who is already counting, so it waits once for the staff and the earlier shifts.
+  const lists = useLists(store, ['staff']);
   const [ready, setReady] = useState(false);
-  useEffect(() => { if (!loading && !past.loading) setReady(true); }, [loading, past.loading]);
+  useEffect(() => { if (!loading && !past.loading && lists.value) setReady(true); }, [loading, past.loading, lists.value]);
   if (!shown && !ready) return html`<${Screen} title="Shift"><p class="waiting" role="status">Getting the shift...</p><//>`;
-  if (!shown) return html`<${OpenShift} ...${{ store, ctx, run, past: past.rows, navigate }} />`;
+  if (!shown) return html`<${OpenShift} ...${{ ctx, run, past: past.rows, staff: lists.value.staff, navigate }} />`;
   return html`<${OneShift} key=${shown} ...${{ store, ctx, run, navigate, id: shown, past: past.rows, current: shift }} />`;
 }
 
@@ -28,10 +29,8 @@ function PastShifts({ rows, navigate }) {
       { key: 'CountedCash', title: 'Cash counted', type: 'money' }, { key: 'OverShort', title: 'Over or short', type: 'money' }]} /><//>`;
 }
 
-function OpenShift({ store, ctx, run, past, navigate }) {
+function OpenShift({ ctx, run, past, staff, navigate }) {
   const last = [...past].sort((a, b) => (a.ClosedAt < b.ClosedAt ? 1 : -1))[0];
-  const lists = useLists(store, ['staff']);
-  const staff = lists.value?.staff ?? [];
   const me = staff.find((s) => s.UserId && s.UserId === ctx.user.id) ?? staff.find((s) => s.Name === ctx.user.name);
   const form = useForm({
     draft: 'hotel-open-shift', initial: { drawer: last?.Drawer ?? 'Front desk', cashier: '', count: {} },

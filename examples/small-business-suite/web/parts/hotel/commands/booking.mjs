@@ -32,7 +32,7 @@ export async function book(store, input, ctx) {
   const about = { id: booking, GuestName: guest.name };
   for (const wanted of rooms) steps.push(...await typedPrice(store, input, ctx, wanted, about));
   steps.push(...await agreedDiscount(store, input, ctx, about));
-  if (input.checkInNow) steps.push(transition(booking, 'CheckIn', { ActualIn: nowText(ctx), IdShown: input.idShown }));
+  if (input.checkInNow) steps.push(transition(booking, 'CheckIn', { ActualIn: nowText(ctx), Staying: true, IdShown: input.idShown }));
 
   const total = await priceAll(store, nights);
   return command(ctx, withApprover(steps), {

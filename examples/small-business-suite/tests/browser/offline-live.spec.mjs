@@ -81,7 +81,7 @@ async function device(name) {
 }
 
 /** Puts the store and the runner the screens were given within reach of the checks. */
-const reach = (page) => page.evaluate(() => {
+const reach = (page) => page.evaluate(async () => {
   const find = (node) => {
     if (!node || typeof node !== 'object') return null;
     if (node.props?.store && node.props?.run) return node.props;
@@ -93,6 +93,7 @@ const reach = (page) => page.evaluate(() => {
   };
   window.suite = find(document.getElementById('app'));
   if (!window.suite) throw new Error('No screen is open.');
+  window.copies = await import('/shell/offline.mjs');
 });
 
 /** Runs a command of a part as its screens do, in the shift of this check: somebody with an older open shift may have been given that one. */
@@ -106,9 +107,9 @@ const status = (page) => page.evaluate(() => window.suite.store.status);
 const queue = (page) => page.evaluate(() => window.suite.store.queue());
 const lists = (page, type, where) => page.evaluate(async ([type, where]) => [...await window.suite.store.list(type, { where })], [type, where]);
 
-/** The screens bring their lists along first, so the device is only cut off when it has become quiet. */
+/** Cut off as soon as Setup, This device would say that everything is on it. */
 async function goOffline(page) {
-  await page.waitForLoadState('networkidle');
+  await page.waitForFunction(() => window.copies.listsState() === 'here', null, { timeout: 60_000 });
   await page.context().setOffline(true);
 }
 const goOnline = (page) => page.context().setOffline(false);
@@ -181,7 +182,9 @@ check('A shift goes on without internet and through a reload, and everything arr
     assert.deepEqual(paid.map((payment) => payment.data.Amount).sort(), [50, 51, 52]);
     assert.ok(paid.every((payment) => payment.data.Number));
   }
-  await page.waitForFunction(async (id) => (await window.suite.store.list('sale', { where: { Shift: id } })).every((sale) => sale.data.Number && !sale.pending), page.shift);
+  const shown = await lists(page, 'sale', { Shift: page.shift });
+  assert.equal(shown.length, 4);
+  assert.ok(shown.every((sale) => sale.data.Number && !sale.pending));
   assert.match(await footer(page).innerText(), /Connected/);
   await done(page);
 });
@@ -225,6 +228,24 @@ check('Two devices sell the last piece, one of them offline: the later one is sh
   assert.equal(await boss.get(lost.id), null);
   assert.equal((await boss.get(fixed.id)).state, 'Completed');
   for (const item of [fan, lamp]) assert.equal(await onHand(item), 0);
+  await done(near);
+  await done(away);
+});
+
+check('Two devices take a payment on one bill, one of them offline: the later one is shown with what to do', async () => {
+  if (!hotel) return;
+  const [away, near] = [await device(SUITE_TILL), await device(SUITE_FRONT)];
+  const booking = await guest(near);
+  await near.evaluate((id) => window.suite.store.get(id), booking);
+  await away.evaluate(async (id) => { for (const [type, where] of [['booking', {}], ['folioLine', { Booking: id }], ['payment', { Booking: id }], ['roomNight', { Booking: id }]]) await window.suite.store.list(type, { where }); }, booking);
+  await goOffline(away);
+  await does(away, 'hotel', 'takePayment', { booking, method: 'Cash', amount: 300 });
+  await does(near, 'hotel', 'takePayment', { booking, method: 'Cash', amount: 200 });
+  await goOnline(away);
+  await settled(away);
+  console.log((await queue(away)).map(({ status: is, message }) => `${is}: ${message}`));
+  await footer(away).click();
+  await shot(away, 'same-bill');
   await done(near);
   await done(away);
 });

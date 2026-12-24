@@ -3,7 +3,7 @@
 #   cp settings.example.txt settings.txt      then fill it in
 #   docker compose --env-file settings.txt up -d --build
 #
-# deploy/README.md has the whole way, from nothing to the first booking.
+# The README one folder up has the whole way, from nothing to the first booking.
 name: small-business-suite
 
 services:
