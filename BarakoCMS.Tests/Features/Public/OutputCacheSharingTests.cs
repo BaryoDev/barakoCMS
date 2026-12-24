@@ -28,8 +28,7 @@ public class OutputCacheSharingTests(IntegrationTestFixture fixture)
 
     private static CancellationToken Ct => ShareLinkTestHost.Ct;
 
-    private sealed record Host(
-        WebApplicationFactory<Program> Factory, CapturingMartenLogger Logger, Gate Gate, Arrival Arrival)
+    private sealed record Host(WebApplicationFactory<Program> Factory, CapturingMartenLogger Logger, Gate Gate)
     {
         public IDocumentStore Store => Factory.Services.GetRequiredService<IDocumentStore>();
     }
@@ -98,7 +97,7 @@ public class OutputCacheSharingTests(IntegrationTestFixture fixture)
         var before = await ReadAsync(client, $"/api/public/{type}{stored}");
         var answer = await ReadAsync(client, $"/api/public/{type}{asked}");
 
-        before.Should().MatchRegex("beta-title.*alpha-title", "the control: the first one is in the other order");
+        before.Should().MatchRegex("beta-title.*alpha-title", "the first read is answered as it was sent");
         answer.Should().MatchRegex("alpha-title.*beta-title");
     }
 
@@ -116,6 +115,7 @@ public class OutputCacheSharingTests(IntegrationTestFixture fixture)
     [InlineData("named query value", false)]
     [InlineData("named query values out of order", false)]
     [InlineData("header", false)]
+    [InlineData("header values out of order", false)]
     [InlineData("route value", false)]
     [InlineData("vary value", false)]
     [InlineData("vary value name", false)]
@@ -159,6 +159,7 @@ public class OutputCacheSharingTests(IntegrationTestFixture fixture)
             case "named query value": request.QueryString = new("?path=%1E"); break;
             case "named query values out of order": request.QueryString = new("?path=b&path=a"); break;
             case "header": request.Headers["X-Tenant"] = separator; break;
+            case "header values out of order": request.Headers["X-Tenant"] = new[] { "two", "one" }; break;
             case "route value":
                 rules.RouteValueNames = "id";
                 request.RouteValues["id"] = separator;
@@ -180,6 +181,15 @@ public class OutputCacheSharingTests(IntegrationTestFixture fixture)
             // The private site answer is kept, so the second read reaches the output cache without waiting.
             ("Delivery:PrivateSite:CacheSeconds", "3600"));
         await using var factory = host.Factory;
+        var arrival = new Arrival();
+        host = host with
+        {
+            Factory = factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<IStartupFilter>(arrival);
+                services.AddSingleton<IOutputCacheStore>(arrival);
+            })),
+        };
         var tenant = await TenantAsync();
         var url = await LargeAnswerAsync(host, tenant, route);
         using var client = In(host, tenant);
@@ -189,7 +199,8 @@ public class OutputCacheSharingTests(IntegrationTestFixture fixture)
         var first = ReadAsync(client, url, Gate.Header);
         await host.Gate.Held.WaitAsync(Bound, Ct);
         var second = ReadAsync(client, url, Arrival.Header);
-        await host.Arrival.Arrived.WaitAsync(Bound, Ct);
+        var waiting = await arrival.Arrived.WaitAsync(Bound, Ct);
+        waiting.Should().BeTrue("the second read has looked the answer up and is waiting for the first");
         host.Gate.Release();
 
         (await second).Should().Be(whole);
@@ -249,7 +260,6 @@ public class OutputCacheSharingTests(IntegrationTestFixture fixture)
     {
         var logger = new CapturingMartenLogger(keepRaw: false);
         var gate = new Gate();
-        var arrival = new Arrival();
         var settings = new Dictionary<string, string?>
         {
             ["Delivery:ResponseCache:Enabled"] = responseCache ? "true" : "false",
@@ -263,10 +273,9 @@ public class OutputCacheSharingTests(IntegrationTestFixture fixture)
             {
                 services.ConfigureMarten(options => options.Logger(logger));
                 services.AddSingleton<IStartupFilter>(gate);
-                services.AddSingleton<IStartupFilter>(arrival);
             });
         });
-        return new Host(factory, logger, gate, arrival);
+        return new Host(factory, logger, gate);
     }
 
     private static HttpClient In(Host host, string tenant)
@@ -329,21 +338,39 @@ public class OutputCacheSharingTests(IntegrationTestFixture fixture)
         await session.SaveChangesAsync(Ct);
     }
 
-    /// <summary>Completes once the request that asks for it has run as far as it can without waiting.</summary>
-    private sealed class Arrival : IStartupFilter
+    /// <summary>A cache store that keeps nothing and tells when the marked request is waiting.</summary>
+    /// <remarks>
+    /// The request is waiting when it has looked its answer up and then stopped without finishing, all in
+    /// the one call that started it. A request that stops earlier reports false.
+    /// </remarks>
+    private sealed class Arrival : IStartupFilter, IOutputCacheStore
     {
         public const string Header = "X-Test-Arrive";
-        private readonly TaskCompletionSource _arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<bool> _arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _lookups;
 
-        public Task Arrived => _arrived.Task;
+        public Task<bool> Arrived => _arrived.Task;
+
+        public ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _lookups);
+            return ValueTask.FromResult<byte[]?>(null);
+        }
+
+        public ValueTask SetAsync(
+            string key, byte[] value, string[]? tags, TimeSpan validFor, CancellationToken cancellationToken) =>
+            ValueTask.CompletedTask;
+
+        public ValueTask EvictByTagAsync(string tag, CancellationToken cancellationToken) => ValueTask.CompletedTask;
 
         public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
         {
             app.Use(async (context, pipeline) =>
             {
+                var before = Volatile.Read(ref _lookups);
                 var running = pipeline();
                 if (context.Request.Headers.ContainsKey(Header))
-                    _arrived.TrySetResult();
+                    _arrived.TrySetResult(Volatile.Read(ref _lookups) > before && !running.IsCompleted);
                 await running;
             });
             next(app);
