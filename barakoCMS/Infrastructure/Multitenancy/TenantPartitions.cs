@@ -64,10 +64,10 @@ internal static class TenantPartitions
     /// <remarks>
     /// Under enforcement a query across tenants cannot be asked, and the list comes back as it is. So
     /// does a list whose narrowing failed, which is logged, so one bad query cannot stop the job.
+    ///
+    /// <c>dueTenantIdsSql</c> selects the tenant ids with work due at <c>@now</c>. It may name too many
+    /// tenants and never too few.
     /// </remarks>
-    /// <param name="dueTenantIdsSql">
-    /// Selects the tenant ids with work due at <c>@now</c>. It may name too many tenants and never too few.
-    /// </param>
     public static async Task<IReadOnlyList<string>> NarrowToDueAsync(
         IDocumentStore store, IConfiguration configuration, IReadOnlyList<string> listed,
         string dueTenantIdsSql, DateTimeOffset now, ILogger logger, CancellationToken ct)
