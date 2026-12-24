@@ -54,7 +54,7 @@ function withoutTrailingZeros(coef, scale) {
 /** Where System.Decimal gives a zero product as 0 rather than 0.00: only the printed places differ. */
 function losesZeroPlaces(a, b, product, scale) {
   const bothShort = magnitude(a.coef) < 2n ** 32n && magnitude(b.coef) < 2n ** 32n;
-  return bothShort ? scale >= MAX_SCALE + 19 : product === 0n;
+  return bothShort ? scale > MAX_SCALE + 19 : product === 0n;
 }
 
 function aligned(a, b) {
