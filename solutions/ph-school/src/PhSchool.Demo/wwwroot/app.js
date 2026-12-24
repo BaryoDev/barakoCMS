@@ -441,7 +441,7 @@
         button.textContent = error?.code === 'declined' ? 'Not saved. Press to try again' : 'Saving does not work here';
       }
     };
-    return h('section', null,
+    return h('section', null, h('h3', null, sheet.title), h('p.hint', { style: 'margin:-6px 0 10px' }, 'Slide the sheet sideways to see all of it.'),
       h('div.scroll.paper', { id: 'paper', tabindex: 0, role: 'region', 'aria-label': sheet.title }, h('table', { style: `width:${sheet.widths.reduce((sum, w) => sum + px(w), 0)}px` },
         h('colgroup', null, sheet.widths.map(w => h('col', { style: `width:${px(w)}px` }))),
         h('tbody', null, sheet.rows.map(r => h('tr', { style: r.height ? `height:${Math.round(r.height * 4 / 3)}px` : null }, r.cells.map(cell)))))),

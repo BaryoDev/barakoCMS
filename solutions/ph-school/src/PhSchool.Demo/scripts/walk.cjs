@@ -166,6 +166,10 @@ async function story(browser, base, width, theme) {
   await on('#move-today').click();
   assert.match(await on('#last').textContent(), /20 September 2027/);
   await shot('home-done');
+  await tab('forms');
+  assert.match(await on('.paper').textContent(), /September 2027, 0 school days counted/);
+  await on('#sheet-month').selectOption('2027-06');
+  assert.match(await on('.paper').textContent(), /June 2027, 18 school days counted/);
   assert.deepEqual(problems, []);
   await context.close();
   console.log(`ok ${width} ${theme}`);

@@ -38,12 +38,13 @@
     "Post a payment, or void one with a reason. Extra money is kept as credit",
     "Keep what the family owes apart from what the voucher program owes",
     "Take attendance and see the month sheet",
+    "See a month of attendance as a drawn sheet, and save it as an Excel file where this page allows it",
     "Type raw scores. A score above the highest possible is refused",
     "A first voucher check that finds three kinds of mistakes"
   ],
   "open": [
     "Term grades and the report card. The rules go in last, so the tests stay fair",
-    "School forms SF1 to SF10. The list says what each one still needs",
+    "School forms SF1 to SF10. The sheet drawn today uses a made-up layout, and the list says what each real form still needs",
     "The full voucher check. Only a few simple checks run on this page today",
     "Saving. This page forgets everything when you close it. The real system will not",
     "Sign-in, and who may see what"

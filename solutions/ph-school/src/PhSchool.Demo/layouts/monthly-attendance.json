@@ -14,7 +14,7 @@
     {
       "name": "Attendance",
       "page": { "paper": "Folio", "orientation": "Landscape", "margins": { "left": 0.3, "right": 0.3 } },
-      "columns": [ { "columns": "A", "width": 4 }, { "columns": "B", "width": 27 }, { "columns": "C:Y", "width": 3.6 }, { "columns": "Z:AB", "width": 8 } ],
+      "columns": [ { "columns": "A", "width": 4 }, { "columns": "B", "width": 24 }, { "columns": "C:Y", "width": 3.4 }, { "columns": "Z:AB", "width": 7.5 } ],
       "rows": [ { "row": 1, "height": 24 }, { "row": 6, "height": 18 } ],
       "merges": [ "A1:AB1", "A2:AB2", "A3:AB3", "A5:A6", "B5:B6", "Z5:Z6", "AA5:AA6", "AB5:AB6", "A32:B32", "A58:B58", "A59:B59", "A60:AB60" ],
       "styledRanges": [

@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/PhSchool.Demo/PhSchool.Demo.csproj" />
     <Project Path="src/PhSchool.Module/PhSchool.Module.csproj" />
     <Project Path="src/PhSchool.Rules/PhSchool.Rules.csproj" />
   </Folder>
