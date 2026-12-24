@@ -963,6 +963,106 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
         OAuthProviderStub.CallsTo(job.Host).Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task A_state_that_repeats_the_connectors_token_is_a_bad_poll()
+    {
+        var token = Name("echoed");
+        var job = await RequestAsync();
+        await BearerAsync(job.Subject, token);
+        Answers(job.Host, (HttpStatusCode.OK, $"{{\"state\":\"{token}\"}}"));
+
+        var parked = await OneTickAsync(job, Step(job.Request.Slug));
+
+        var poll = parked.Actions[0].Wait!.Poll!;
+        poll.LastOutcome.Should().Be(WorkflowPollOutcome.NoStatus);
+        poll.Failures.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_granted_field_in_the_job_is_not_sent_from_a_Hidden_entry()
+    {
+        var job = await RequestAsync(granted: ["Ssn"], entryLevel: SensitivityLevel.Hidden);
+        Answers(job.Host, (HttpStatusCode.OK, Working));
+
+        var failed = await OpenedAsync(job, Step(job.Request.Slug, ("Job", "{{Ssn}}")));
+
+        failed.Actions[0].Status.Should().Be(AttemptStatus.Failed);
+        failed.Actions[0].Error.Should().Contain("Job reads something this poll may not send").And.NotContain(SsnValue);
+        OAuthProviderStub.CallsTo(job.Host).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_job_longer_than_a_template_may_be_is_refused_in_the_polls_own_words()
+    {
+        var job = await RequestAsync();
+        Answers(job.Host, (HttpStatusCode.OK, Working));
+        var tooLong = new string('x', TemplateHoles.MaxScanLength + 1);
+
+        var failed = await OpenedAsync(job, Step(job.Request.Slug, ("Job", tooLong)));
+
+        failed.Actions[0].Status.Should().Be(AttemptStatus.Failed);
+        failed.Actions[0].Error.Should().Contain("Job reads something this poll may not send");
+        OAuthProviderStub.CallsTo(job.Host).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_workflow_that_was_never_saved_has_its_parameters_checked_when_the_step_opens()
+    {
+        var job = await RequestAsync();
+        Answers(job.Host, (HttpStatusCode.OK, Working));
+
+        var failed = await OpenedAsync(job, Step(job.Request.Slug, ("Failed", "[\"done\"]")));
+
+        failed.Actions[0].Status.Should().Be(AttemptStatus.Failed);
+        failed.Actions[0].Error.Should().Contain("A value may not be in both Done and Failed.");
+        OAuthProviderStub.CallsTo(job.Host).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_parked_runs_parameters_are_checked_again_before_a_poll_is_sent()
+    {
+        var job = await RequestAsync();
+        Answers(job.Host, (HttpStatusCode.OK, Working));
+        var runner = Runner();
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedAsync(job, Step(job.Request.Slug));
+            await DrainAsync(runner, run.Id);
+            await EditAsync(run.Id, r => r.Actions[0].Parameters["Failed"] = "[\"done\"]");
+            await TickAsync(runner, run.Id);
+        });
+
+        var failed = await _harness.LoadRunAsync(run.Id);
+        failed.Actions[0].Status.Should().Be(AttemptStatus.Failed);
+        failed.Actions[0].Error.Should().Contain("A value may not be in both Done and Failed.");
+        OAuthProviderStub.CallsTo(job.Host).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_done_job_fails_when_the_sender_leaves_out_an_output_the_request_keeps()
+    {
+        var job = await RequestAsync();
+        var sender = new RequestOutputsActionTests.IgnoringSender(new() { ["status"] = "done" });
+        var context = new WorkflowContext
+        {
+            Parameters = Step(job.Request.Slug).Parameters,
+            Content = await EntryAsync(fixture, job.Subject),
+            TriggerEvent = WorkflowEvents.Created,
+        };
+        using var scope = Services.CreateScope();
+        var trigger = new PollWaitTrigger(
+            scope.ServiceProvider.GetRequiredService<IQuerySession>(),
+            scope.ServiceProvider.GetRequiredService<IRequestComposer>(),
+            sender);
+
+        var result = await trigger.PollAsync(context, new WorkflowWait { Kind = trigger.Kind, Key = job.Request.Slug }, Ct);
+
+        result.IsFailed.Should().BeTrue();
+        result.Reason.Should().Contain("the sender did not return all of them");
+    }
+
     // ---- helpers -----------------------------------------------------------------------------------
 
     private async Task AddLifecycleAsync(string type)
@@ -984,9 +1084,10 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
     }
 
     private async Task<Polled> RequestAsync(
-        string[]? granted = null, string path = "/jobs/{{poll.job}}", Action<RequestDefinition>? shape = null)
+        string[]? granted = null, string path = "/jobs/{{poll.job}}", Action<RequestDefinition>? shape = null,
+        SensitivityLevel entryLevel = SensitivityLevel.Public)
     {
-        var subject = await GrantKit.SeedAsync(fixture, granted ?? []);
+        var subject = await GrantKit.SeedAsync(fixture, granted ?? [], entryLevel);
         var host = NewHost();
         await ConnectorAsync(subject, c => c.BaseUrl = "https://" + host);
 
@@ -1054,6 +1155,20 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
     private Task<WorkflowRun> SeedAsync(Polled job, WorkflowActionAttempt step) => _harness.SeedRunAsync(
         Guid.NewGuid(), job.Subject.EntryId, [step, WorkflowStopHarness.Waiting(due: true)],
         shape: r => r.ContentType = job.Subject.Type);
+
+    /// <summary>Runs the step as far as opening its wait, with no poll.</summary>
+    private async Task<WorkflowRun> OpenedAsync(Polled job, WorkflowActionAttempt step)
+    {
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedAsync(job, step);
+            await DrainAsync(Runner(), run.Id);
+        });
+
+        return await _harness.LoadRunAsync(run.Id);
+    }
 
     /// <summary>Parks the run and makes its first poll.</summary>
     private async Task<WorkflowRun> OneTickAsync(Polled job, WorkflowActionAttempt step, WorkflowRunner? runner = null)
