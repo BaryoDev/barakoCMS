@@ -45,7 +45,7 @@ async function learnerField(field, base, office, value) {
   const learnerId = value && (ofYear ? (await open(value)).data.Learner : value);
   return {
     ...base, type: 'pick', find: byTyping(office, ofYear ? l => l.status !== 'Cancelled' && l.enrolmentId : undefined),
-    options: value ? [[value, await calledOf(learnerId, office.year, office.me.reads('learner'))]] : [],
+    options: value ? [[value, await calledOf(learnerId, office.year)]] : [],
   };
 }
 

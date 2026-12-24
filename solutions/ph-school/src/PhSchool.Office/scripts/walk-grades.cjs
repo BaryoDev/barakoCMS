@@ -68,6 +68,16 @@ async function gradesOfATerm(o, t, { teacher, one, terms, learners }) {
   const told = await t.text(page, `[data-steps="${learners[0]}"] table`);
   t.ok('every part of the steps is there', steps.components.length === 3 && steps.components.every(c => told.includes(`${c.percentage}%`) && told.includes(String(c.weightedScore)) && c.parts.every(p => told.includes(p.name))));
   t.ok('and what they add up to', new RegExp(`Added together\\s+${steps.initialGrade}`).test(told));
+  const size = page.viewportSize();
+  if (t.width < 600) await page.setViewportSize({ width: 320, height: size.height });
+  t.is('no word is broken in the middle, on the smallest phone either', await page.locator(`[data-steps="${learners[0]}"] tbody th`).evaluateAll(all => all.flatMap(th => [...th.textContent.matchAll(/[\p{L}]+/gu)].filter(word => {
+    const range = document.createRange();
+    range.setStart(th.firstChild, word.index);
+    range.setEnd(th.firstChild, word.index + word[0].length);
+    return new Set([...range.getClientRects()].map(r => r.top)).size !== 1;
+  }).map(word => word[0]))), []);
+  t.ok('and the page itself does not scroll sideways', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.setViewportSize(size);
   t.is('each number stands under its name', await page.locator(`[data-steps="${learners[0]}"] tbody tr`).nth(2).locator('td').last().evaluate(td => { const at = td.closest('table').querySelector('thead th:last-child').getBoundingClientRect(); return Math.abs(td.getBoundingClientRect().right - at.right) < 1; }), true);
   await o.shot('term-grades');
 

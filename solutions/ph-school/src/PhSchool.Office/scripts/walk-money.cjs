@@ -145,6 +145,8 @@ async function voucherMoney(world, t) {
   await short.first().locator('button:has-text("Open the account of")').click();
   await t.quiet(page);
   t.ok('a finding about money leads to the account', (await t.text(page, 'h2')).includes(names[0]));
+  const programme = (await principal.all('voucher-programme')).find(p => p.data.Code === 'sample-voucher').data.Name;
+  t.ok('the programme is called by its name', (await t.text(page, '.figures')).includes(`${programme} owes the school`));
   await o.end();
 }
 
@@ -215,4 +217,32 @@ async function slowCharging(world, t) {
   await again.end();
 }
 
-module.exports = { balances, voucherMoney, slowCharging };
+// The list of the year: the counts of the server, a hundred at a time, and two children with one name.
+async function enrolmentList(world, t) {
+  const o = await t.office('registrar');
+  const { page } = o;
+  const api = await t.signInToApi('sample-one', 'registrar');
+  await o.tab('Enrolment');
+  const said = await api.get('/api/schools/enrolments?schoolYear=2027&status=Enrolled&page=1&pageSize=100');
+  await t.press(page, '[data-show=Enrolled]');
+  t.ok('somebody is enrolled', said.totalItems > 0);
+  t.is('the counts are those of the server', await page.locator('[data-show]').evaluateAll(all => all.map(b => [b.dataset.show, Number(b.textContent.split(': ')[1])])), said.counts.filter(c => c.count).map(c => [c.status, c.count]));
+  t.is('and so are the learners', await page.locator('#enrolments tbody tr').count(), said.items.length);
+  t.is('and the seats', await page.locator('#seats tbody tr').evaluateAll(all => all.map(r => Number(r.querySelector('td').textContent))), said.sections.map(s => s.enrolled));
+  await o.shot('enrolment-list');
+  const born = said.items.filter(i => i.displayName.startsWith('Halimbawa'));
+  const items = Array.from({ length: 130 }, (_, i) => ({ enrolmentId: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, learnerId: born[i % 2].learnerId, displayName: i < 2 ? `Iisa${t.NASTY}` : `Iba${i}`, gradeLevel: 7, sectionId: null, section: null, status: 'Enrolled' }));
+  await page.route('**/api/schools/enrolments?**', route => {
+    const number = Number(new URL(route.request().url()).searchParams.get('page'));
+    return route.fulfill({ json: { ...said, items: items.slice((number - 1) * 100, number * 100), totalItems: 130 } });
+  });
+  await t.press(page, '[data-show=Enrolled]');
+  t.is('a hundred at first', await page.locator('#enrolments tbody tr').count(), 100);
+  const twins = (await page.locator('#enrolments tbody th').allInnerTexts()).slice(0, 2);
+  t.ok('two with one name are told apart by the birth date', twins[0] !== twins[1] && twins.every(n => n.includes('<img') && n.includes('born')));
+  await t.press(page, '#more-enrolments');
+  t.is('then all', await page.locator('#enrolments tbody tr').count(), 130);
+  await o.end();
+}
+
+module.exports = { enrolmentList, balances, voucherMoney, slowCharging };

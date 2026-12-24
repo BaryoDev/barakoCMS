@@ -24,7 +24,7 @@ async function account(office, id) {
   const box = h('div', { id: 'account' });
   const enrolments = (await enrolmentsOf(id, office.year.id)).filter(e => e.state !== 'Cancelled');
   const programmes = office.me.reads('voucher-programme') ? await kept('voucher-programme', { SchoolYear: office.year.id }) : [];
-  const page = { office, id, name: await calledOf(id, office.year, office.me.reads('learner')), box, enrolments, programmes, asOf: null };
+  const page = { office, id, name: await calledOf(id, office.year), box, enrolments, programmes, asOf: null };
   await drawAccount(page);
   return [back, box];
 }
@@ -42,7 +42,7 @@ async function drawAccount(page, news, flags) {
     top(h('span.name', null, name), `Account for ${yearName(office.year.StartYear)}, up to ${shortDate(s.asOf)}`, h('div.actions', null,
       h('div.on-screen', null, h('label', { for: 'as-of' }, 'Show it up to'), h('input', { id: 'as-of', type: 'date', value: s.asOf, onchange: e => { if (e.target.value) { page.asOf = e.target.value; redraw(); } } })),
       button('Print', () => window.print(), { id: 'print' }))),
-    figures(s),
+    figures(s, page),
     news && h('div.space-below', null, news), flagNotes(flags),
     office.me.can('post_to_school_ledger') && (page.enrolments.length ? actions(page, working, redraw) : h('p.note.space-below', null, 'This learner has no enrolment in this school year, so nothing can be posted. The registrar saves the application first.')),
     working,
@@ -51,12 +51,15 @@ async function drawAccount(page, news, flags) {
   if (news) { box.querySelector('.done')?.focus(); box.querySelector('.done')?.scrollIntoView({ block: 'nearest' }); }
 }
 
-const figures = s => [
+const programmeNames = page => ownNames(page.programmes, p => p.Name, [p => p.Code]);
+const programmeName = (page, code) => programmeNames(page).get(page.programmes.find(p => p.Code === code)?.id) ?? code;
+
+const figures = (s, page) => [
   h('dl.figures', null,
     figure('The family owes', peso(Math.max(s.familyOwes, 0)), { id: 'family-owes' }),
     figure('Overdue for the family', peso(s.overdue), { id: 'overdue', class: s.overdue > 0 ? 'red' : null }),
     s.familyCredit > 0 && figure('Kept as credit', peso(s.familyCredit), { id: 'family-credit' }),
-    s.programs.map(p => figure(`${p.code} owes the school`, peso(p.owes), { 'data-program': p.code })),
+    s.programs.map(p => figure(`${programmeName(page, p.code)} owes the school`, peso(p.owes), { 'data-program': p.code })),
     s.familyOwesFromEarlierYears !== 0 && figure('From earlier years, family', peso(s.familyOwesFromEarlierYears)),
     s.subsidyOwesFromEarlierYears !== 0 && figure('From earlier years, programmes', peso(s.subsidyOwesFromEarlierYears))),
   s.dueDateNotDecided && h('p.note.space-below', null, `${peso(s.dueDateNotDecided.remaining)}: ${s.dueDateNotDecided.message}`),
@@ -75,7 +78,7 @@ const enrolmentField = page => page.enrolments.length > 1 && {
 };
 
 const programField = (page, label, family) => page.programmes.length > 0 && {
-  name: 'program', label, type: 'choice', required: true, value: 'family', options: [['family', family], ...page.programmes.map(p => [p.Code, ownNames(page.programmes, x => x.Name, [x => x.Code]).get(p.id)])],
+  name: 'program', label, type: 'choice', required: true, value: 'family', options: [['family', family], ...page.programmes.map(p => [p.Code, programmeNames(page).get(p.id)])],
 };
 
 function payForm(page, redraw, cancel) {
