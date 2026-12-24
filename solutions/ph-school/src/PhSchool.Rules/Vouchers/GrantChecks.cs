@@ -1,0 +1,241 @@
+using PhSchool.Rules.Model;
+
+namespace PhSchool.Rules.Vouchers;
+
+/// <summary>Whether the learner has the grant that is billed, and may use it in this grade and this school.</summary>
+internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinder finder)
+{
+    public void BeforeTheProgrammeBegan()
+    {
+        foreach (IGrouping<string, VoucherBillingLine> early in index.AllLiveLines
+            .Where(index.BeganLater)
+            .GroupBy(l => l.ProgrammeId, StringComparer.Ordinal))
+        {
+            PolicyValue<SchoolYear> start = index.StartOf(early.Key)!;
+            index.Corrected.Drop(early);
+            log.AddByRule(
+                VoucherCodes.BeforeProgrammeBegan,
+                start,
+                "first school year of the programme",
+                [.. Ref.Lines(early), Ref.Programme(early.Key)],
+                $"Programme {early.Key} is billed for a school year before it began.",
+                $"It starts in {start.Value}. Line(s) {Text.Lines(early)} are for {string.Join(", ", early.Select(l => l.SchoolYear).Distinct().OrderBy(y => y.StartYear))}.",
+                "Take these lines off the billing, or correct the school year on them.");
+        }
+    }
+
+    public void WithoutGrant()
+    {
+        foreach (LearnerCase learner in index.OpenCases)
+        {
+            foreach (string programme in learner.ProgrammeIds.Where(p => index.GrantFor(learner, p) is null))
+            {
+                learner.WithoutGrant.Add(programme);
+                IReadOnlyList<VoucherBillingLine> lines = learner.LinesOf(programme);
+                IReadOnlyList<VoucherGrant> pending = index.GrantsOf(learner.LearnerId, programme);
+                index.Corrected.Drop(lines);
+                string found = pending.Count == 0
+                    ? $"No grant is on record for {index.Year}."
+                    : $"Grant(s) {Text.Ids(pending.Select(g => g.Id))} are still pending, not awarded.";
+                log.Add(
+                    VoucherCodes.NoGrant,
+                    FindingSeverity.Error,
+                    [.. Ref.Lines(lines), Ref.Learner(learner.LearnerId), .. pending.Select(Ref.Grant)],
+                    $"Learner {learner.LearnerId} is billed under {programme} without a grant.",
+                    $"{found} The billing line(s) are {Text.Lines(lines)}.{finder.Hint(learner)}",
+                    "Find the award notice and enter the grant, or take the line off the billing.",
+                    Ra12327.FalseClaims);
+            }
+        }
+    }
+
+    public void EndedGrants()
+    {
+        foreach ((LearnerCase learner, string programme) in Claims().Where(c => !c.Learner.StandingReported))
+        {
+            VoucherGrant grant = index.GrantFor(learner, programme)!;
+            if (grant.Status == GrantStatus.Ended)
+            {
+                CheckEndedGrant(learner, programme, grant);
+            }
+        }
+    }
+
+    private void CheckEndedGrant(LearnerCase learner, string programme, VoucherGrant grant)
+    {
+        IReadOnlyList<VoucherBillingLine> lines = learner.LinesOf(programme);
+        RecordRef[] records = [.. Ref.Lines(lines), Ref.Learner(learner.LearnerId), Ref.Grant(grant)];
+        string problem = $"Learner {learner.LearnerId} is billed on a grant that has ended.";
+        const string action = "Check the date the grant ended. If it is right, take the line off the billing.";
+        DateOnly? cutOff = lines.Max(index.CutOffFor);
+        if (grant.EndedOn is not { } ended)
+        {
+            log.Add(
+                VoucherCodes.GrantEnded,
+                FindingSeverity.Warning,
+                records,
+                problem,
+                $"Grant {grant.Id} ended, with no date recorded, so nobody can tell whether that was before the billing cut-off.",
+                "Enter the date the grant ended, then check again.",
+                Ra12327.FalseClaims);
+        }
+        else if (learner.Enrolments.All(e => e.EnrolledOn > ended))
+        {
+            log.Add(
+                VoucherCodes.GrantEnded,
+                FindingSeverity.Error,
+                records,
+                problem,
+                $"Grant {grant.Id} ended on {Text.Day(ended)}, before the learner enrolled for {index.Year}.",
+                action,
+                Ra12327.FalseClaims);
+        }
+        else if (cutOff is { } date && ended < date)
+        {
+            log.AddByRule(
+                VoucherCodes.GrantEnded,
+                index.Programmes[programme].CutOffs,
+                "billing cut-off",
+                records,
+                problem,
+                $"Grant {grant.Id} ended on {Text.Day(ended)} and the billing cut-off is {Text.Day(date)}.",
+                action);
+        }
+        else if (cutOff is null && index.Programmes.TryGetValue(programme, out VoucherProgramme? known))
+        {
+            log.Undecided(programme, known.CutOffs, "billing cut-off", records);
+        }
+    }
+
+    public void TwoGrantsForOne()
+    {
+        foreach (var group in index.Grants
+            .Where(g => g.Status == GrantStatus.Active)
+            .GroupBy(g => (g.LearnerId, g.ProgrammeId))
+            .Where(g => g.Count() > 1))
+        {
+            log.Add(
+                VoucherCodes.TwoGrants,
+                FindingSeverity.Warning,
+                group.Select(Ref.Grant).Append(Ref.Learner(group.Key.LearnerId)),
+                $"Learner {group.Key.LearnerId} has {group.Count()} active grants under {group.Key.ProgrammeId} for {index.Year}.",
+                $"The grants are {Text.Ids(group.Select(g => g.Id))}.",
+                "Keep the one on the award notice and end the other.");
+        }
+    }
+
+    public void TwoProgrammesForOne()
+    {
+        foreach (LearnerCase learner in index.OpenCases)
+        {
+            List<string> programmes = [.. learner.GrantedProgrammeIds];
+            foreach ((string first, string second) in programmes.SelectMany((a, i) => programmes.Skip(i + 1).Select(b => (a, b))))
+            {
+                List<VoucherProgramme> known = [.. new[] { first, second }.Select(p => index.Programmes.GetValueOrDefault(p)).OfType<VoucherProgramme>()];
+                VoucherProgramme? excluding = known
+                    .Where(p => p.MayNotCombineWith.IsKnown && p.MayNotCombineWith.Value.Any(other => other != p.Id && (other == first || other == second)))
+                    .OrderBy(p => p.MayNotCombineWith.MaySupportAnError ? 0 : 1)
+                    .FirstOrDefault();
+                if (excluding is null)
+                {
+                    foreach (VoucherProgramme programme in known.Where(p => !p.MayNotCombineWith.IsKnown))
+                    {
+                        log.Undecided(programme.Id, programme.MayNotCombineWith, "list of programmes that may not be combined", Ref.Case(learner));
+                    }
+
+                    continue;
+                }
+
+                learner.TwoProgrammesReported = true;
+                DropTheOneOutOfGrade(learner);
+                log.AddByRule(
+                    VoucherCodes.TwoProgrammes,
+                    excluding.MayNotCombineWith,
+                    "rule that these programmes exclude each other",
+                    Ref.Case(learner),
+                    $"Learner {learner.LearnerId} is billed under two programmes in one school year.",
+                    $"Lines {Text.Lines([.. learner.LinesOf(first), .. learner.LinesOf(second)])} are under {first} and {second}.",
+                    "Keep the programme the learner was awarded and cancel the other line.");
+            }
+        }
+    }
+
+    private void DropTheOneOutOfGrade(LearnerCase learner)
+    {
+        foreach (string programme in learner.ProgrammeIds.Where(p => !CoversGrade(p, learner.Grades)))
+        {
+            index.Corrected.Drop(learner.LinesOf(programme));
+        }
+    }
+
+    private bool CoversGrade(string programmeId, IReadOnlyList<GradeLevel> grades) =>
+        !index.Programmes.TryGetValue(programmeId, out VoucherProgramme? programme)
+        || !programme.Grades.IsKnown
+        || programme.Grades.Value.Intersect(grades).Any();
+
+    public void GradeLevels()
+    {
+        foreach (LearnerCase learner in index.OpenCases)
+        {
+            List<VoucherBillingLine> different = [.. learner.Lines.Where(l => !learner.Grades.Contains(l.GradeLevel))];
+            if (different.Count == 0)
+            {
+                continue;
+            }
+
+            learner.GradeReported = true;
+            different.ForEach(l => index.Corrected.Move(l, learner.Grades[0]));
+            log.Add(
+                VoucherCodes.GradeDiffers,
+                FindingSeverity.Error,
+                [.. Ref.Lines(different), Ref.Learner(learner.LearnerId), .. Ref.Enrolments(learner.Enrolments)],
+                $"Learner {learner.LearnerId} is billed in the wrong grade level.",
+                $"The enrolment says {learner.GradeText}. Line(s) {Text.Lines(different)} say {string.Join(" and ", different.Select(l => l.GradeLevel).Distinct())}.",
+                "Check the grade level with the registrar, correct the wrong record, and check the amount for that grade.");
+        }
+
+        foreach ((LearnerCase learner, string programmeId) in Claims().Where(c => c.Learner is { GradeReported: false, TwoProgrammesReported: false }))
+        {
+            if (!CoversGrade(programmeId, learner.Grades))
+            {
+                log.AddByRule(
+                    VoucherCodes.GradeNotCovered,
+                    index.Programmes[programmeId].Grades,
+                    "list of grades",
+                    [.. Ref.Lines(learner.LinesOf(programmeId)), Ref.Learner(learner.LearnerId)],
+                    $"Learner {learner.LearnerId} is billed under a programme that does not cover the grade.",
+                    $"The learner is in {learner.GradeText}, which {programmeId} does not list. The billing line(s) are {Text.Lines(learner.LinesOf(programmeId))}.",
+                    "Check which programme the learner was awarded and correct the line.");
+            }
+        }
+    }
+
+    public void CertificateNumbers()
+    {
+        foreach ((LearnerCase learner, string programme) in Claims().Where(c => !c.Learner.SharesANumber))
+        {
+            VoucherGrant grant = index.GrantFor(learner, programme)!;
+            string? granted = Number.Normal(grant.CertificateNumber);
+            List<VoucherBillingLine> different = [.. learner.LinesOf(programme).Where(l => Number.Normal(l.CertificateNumber) != granted)];
+            if (different.Count == 0)
+            {
+                continue;
+            }
+
+            bool contradicts = granted is not null && different.Any(l => Number.Normal(l.CertificateNumber) is not null);
+            log.Add(
+                VoucherCodes.CertificateDiffers,
+                contradicts ? FindingSeverity.Error : FindingSeverity.Warning,
+                [.. Ref.Lines(different), Ref.Learner(learner.LearnerId), Ref.Grant(grant)],
+                contradicts
+                    ? $"The certificate number billed for learner {learner.LearnerId} is not the one on the grant."
+                    : $"The certificate number for learner {learner.LearnerId} is on only one of the bill and the grant.",
+                $"Compare line(s) {Text.Lines(different)} with grant {grant.Id}.",
+                "Copy the number from the certificate itself into both records.");
+        }
+    }
+
+    /// <summary>Claims that stand: the learner is not blocked and has a grant under the programme.</summary>
+    public IEnumerable<(LearnerCase Learner, string Programme)> Claims() =>
+        index.OpenCases.SelectMany(c => c.GrantedProgrammeIds.Select(p => (c, p)));
+}

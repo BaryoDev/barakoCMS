@@ -1,0 +1,130 @@
+using FluentAssertions;
+using PhSchool.Rules.Model;
+using PhSchool.Rules.Vouchers;
+using Xunit;
+
+namespace PhSchool.Rules.Tests.Vouchers;
+
+public class CoverageCheckTests
+{
+    private readonly TestSchool _school = TestSchool.Clean();
+    private readonly string _learner;
+
+    public CoverageCheckTests()
+    {
+        _learner = _school.PlainBilled(TestSchool.Esc)[8];
+    }
+
+    [Fact]
+    public void A_grade_that_is_not_billed_yet_is_one_finding_not_one_per_learner()
+    {
+        GradeLevel grade = new(9);
+        TestSchool.Remove(_school.Lines, l => l.ProgrammeId == TestSchool.Esc && l.GradeLevel == grade);
+
+        VoucherFinding finding = _school.Problems().Should().ContainSingle().Subject;
+
+        finding.Code.Should().Be(VoucherCodes.NotBilled);
+        finding.Records.Where(r => r.Kind == RecordKind.Grant).Should().HaveCountGreaterThan(5);
+    }
+
+    [Fact]
+    public void Before_the_first_bill_nobody_is_reported_as_left_off_it()
+    {
+        TestSchool.Remove(_school.Lines, l => l.ProgrammeId == TestSchool.Esc);
+        _school.Summarise();
+
+        _school.Problems().Should().BeEmpty();
+        VoucherCheck.Run(_school.ToRecords()).Should().ContainSingle(f => f.Code == VoucherCodes.NoBillingYet);
+    }
+
+    [Theory]
+    [InlineData("never came")]
+    [InlineData("stopped")]
+    [InlineData("repeats")]
+    [InlineData("not enrolled")]
+    [InlineData("grant ended")]
+    public void A_grantee_who_may_not_be_billed_is_rightly_left_off(string why)
+    {
+        TestSchool.Remove(_school.Lines, l => l.LearnerId == _learner);
+        _school.Summarise();
+        _school.Problems().Select(f => f.Code).Should().Equal(VoucherCodes.NotBilled);
+
+        switch (why)
+        {
+            case "never came":
+                TestSchool.Edit(_school.Attendance, a => a.LearnerId == _learner, a => a with { DaysPresent = 0 });
+                break;
+            case "stopped":
+                TestSchool.Edit(_school.Attendance, a => a.LearnerId == _learner && a.Month.Month > 7, a => a with { DaysPresent = 0 });
+                break;
+            case "repeats":
+                TestSchool.Edit(_school.Enrolments, e => e.LearnerId == _learner && e.SchoolYear == TestSchool.LastYear, e => e with { GradeLevel = _school.GradeOf(_learner) });
+                break;
+            case "not enrolled":
+                TestSchool.Remove(_school.Enrolments, e => e.LearnerId == _learner);
+                break;
+            default:
+                TestSchool.Remove(_school.Credits, c => c.LearnerId == _learner);
+                TestSchool.Edit(_school.Grants, g => g.LearnerId == _learner, g => g with { Status = GrantStatus.Ended, EndedOn = new DateOnly(2027, 7, 1) });
+                break;
+        }
+
+        _school.Problems().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_bill_line_cancelled_and_not_replaced_is_named()
+    {
+        _school.EditLines(_learner, l => l with { Status = BillingLineStatus.Cancelled });
+
+        VoucherFinding finding = _school.Problems().Should().ContainSingle().Subject;
+
+        finding.Code.Should().Be(VoucherCodes.NotBilled);
+        finding.Evidence.Should().Contain($"line-esc-{_learner} were cancelled");
+    }
+
+    [Fact]
+    public void Slots_exactly_used_are_fine_and_one_grantee_more_is_not()
+    {
+        SlotAllotment slot = _school.Slots.Single(s => s.GradeLevel == new GradeLevel(7));
+        _school.Slots.Remove(slot);
+        _school.Slots.Add(slot with { Slots = slot.Slots - 1 });
+
+        VoucherFinding finding = _school.Problems().Should().ContainSingle().Subject;
+        finding.Code.Should().Be(VoucherCodes.OverSlots);
+        finding.Evidence.Should().Contain($"Grade 7 has {slot.Slots - 1} slot(s)");
+    }
+
+    [Fact]
+    public void Slots_for_the_whole_programme_are_counted_over_all_grades()
+    {
+        int all = _school.Slots.Sum(s => s.Slots);
+        _school.Slots.Clear();
+        _school.Slots.Add(new SlotAllotment(TestSchool.Esc, TestSchool.Year, null, all));
+        _school.Problems().Should().BeEmpty();
+
+        _school.Slots[0] = _school.Slots[0] with { Slots = all - 2 };
+        _school.Problems().Select(f => f.Code).Should().Equal(VoucherCodes.OverSlots);
+    }
+
+    [Fact]
+    public void A_slot_refilled_after_a_grantee_left_needs_a_look_but_is_not_an_error()
+    {
+        _school.EditEnrolment(_learner, e => e with { Status = EnrolmentStatus.TransferredOut, LeftOn = new DateOnly(2027, 10, 20) });
+        SlotAllotment slot = _school.Slots.Single(s => s.GradeLevel == _school.GradeOf(_learner));
+        _school.Slots.Remove(slot);
+        _school.Slots.Add(slot with { Slots = _school.Lines.Count(l => l.ProgrammeId == TestSchool.Esc && l.GradeLevel == slot.GradeLevel && l.Status != BillingLineStatus.Cancelled) - 1 });
+
+        _school.Problems().Select(f => (f.Code, f.Severity)).Should().Equal((VoucherCodes.OverSlots, FindingSeverity.Warning));
+    }
+
+    [Fact]
+    public void A_summary_with_a_real_difference_is_reported_even_beside_a_wrong_grade()
+    {
+        _school.EditLines(_learner, l => l with { GradeLevel = new GradeLevel(l.GradeLevel.Value == 7 ? 8 : 7) });
+        _school.Problems().Select(f => f.Code).Should().Equal(VoucherCodes.GradeDiffers);
+
+        TestSchool.Edit(_school.Summary, s => s.ProgrammeId == TestSchool.Esc && s.GradeLevel == new GradeLevel(7), s => s with { Total = s.Total + new Centavos(300) });
+        _school.Problems().Select(f => f.Code).Should().Equal(VoucherCodes.GradeDiffers, VoucherCodes.SummaryDiffers);
+    }
+}

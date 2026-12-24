@@ -1,0 +1,58 @@
+namespace PhSchool.Rules.Vouchers;
+
+/// <summary>Finds mistakes in a school's subsidy records before an auditor does.</summary>
+public static class VoucherCheck
+{
+    /// <summary>
+    /// Every finding, Errors first, and among those the false claims RA 12327 punishes. The same records give
+    /// the same list whatever order they come in.
+    /// </summary>
+    /// <exception cref="ArgumentException">Two records of one kind share an id.</exception>
+    public static IReadOnlyList<VoucherFinding> Run(VoucherRecords records)
+    {
+        VoucherIndex index = new(records);
+        FindingLog log = new();
+        GrantFinder finder = new(index);
+        AttendanceView attendance = new(index);
+        IdentityChecks identity = new(index, log, finder);
+        StandingChecks standing = new(index, log, finder, attendance);
+        GrantChecks grants = new(index, log, finder);
+        ContinuingChecks continuing = new(index, log, grants);
+        MoneyChecks money = new(index, log, grants);
+        CoverageChecks coverage = new(index, log, continuing, attendance);
+        ReadinessChecks readiness = new(index, log);
+
+        // The order is the rule for one cause, one finding: each check skips what an earlier one has explained.
+        grants.BeforeTheProgrammeBegan();
+        identity.UnknownLearners();
+        identity.SharedNumbers();
+        standing.NotEnrolled();
+        identity.SameLearnerTwice();
+        standing.NeverAttended();
+        standing.OnTheCutOff();
+        standing.AttendingUpToTheCutOff();
+        standing.WithoutAttendanceRecord();
+        grants.WithoutGrant();
+        grants.EndedGrants();
+        grants.TwoGrantsForOne();
+        grants.TwoProgrammesForOne();
+        grants.GradeLevels();
+        grants.CertificateNumbers();
+        identity.LearnerReferenceNumbers();
+        identity.ProbableDuplicates();
+        continuing.Repeaters();
+        continuing.Transferees();
+        new DocumentChecks(index, log, grants).Missing();
+        money.AgainstTheGrant();
+        money.AgainstTheLedger();
+        money.AgainstTheCharges();
+        coverage.GranteesNotBilled();
+        coverage.Slots();
+        coverage.Summary();
+        standing.UndecidedStanding();
+        readiness.InputsNotSupplied();
+        readiness.ProgrammeRules();
+        readiness.WaitingForPayment();
+        return log.Finish();
+    }
+}

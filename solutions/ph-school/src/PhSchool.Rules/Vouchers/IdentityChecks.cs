@@ -1,0 +1,273 @@
+using PhSchool.Rules.Model;
+
+namespace PhSchool.Rules.Vouchers;
+
+/// <summary>Who is on the bill, and whether the same child is there twice.</summary>
+internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFinder finder)
+{
+    public void UnknownLearners()
+    {
+        foreach (LearnerCase learner in index.Cases.Where(c => c.Learner is null))
+        {
+            learner.Blocked = true;
+            index.Corrected.Drop(learner.Lines);
+            log.Add(
+                VoucherCodes.UnknownLearner,
+                FindingSeverity.Error,
+                Ref.Case(learner),
+                "A learner is billed who is not in the school's learner list.",
+                $"Line(s) {Text.Lines(learner.Lines)} name learner {learner.LearnerId}, and no such record exists.{finder.Hint(learner)}",
+                "Find out who the line is for. Correct it, or take it off the billing.",
+                Ra12327.FalseClaims);
+        }
+    }
+
+    /// <summary>Different learner records that carry the same LRN or the same certificate number on the bill.</summary>
+    public void SharedNumbers()
+    {
+        List<LearnerCase> open = [.. index.OpenCases];
+        Dictionary<LearnerCase, HashSet<string>> keys = open.ToDictionary(c => c, KeysOf);
+        foreach (List<LearnerCase> group in Grouping.Connected(open, c => keys[c]))
+        {
+            ReportSharedNumber(group, keys);
+        }
+    }
+
+    private void ReportSharedNumber(List<LearnerCase> group, Dictionary<LearnerCase, HashSet<string>> keys)
+    {
+        List<string> shared = [.. group.SelectMany(c => keys[c]).GroupBy(k => k).Where(g => g.Count() > 1).Select(g => g.Key)];
+        bool sameLrn = shared.Any(k => k.StartsWith("lrn ", StringComparison.Ordinal));
+        bool sameCertificate = shared.Any(k => k.StartsWith("certificate ", StringComparison.Ordinal));
+        string number = (sameLrn, sameCertificate) switch
+        {
+            (true, true) => "LRN and certificate number",
+            (true, false) => "LRN",
+            _ => "certificate number",
+        };
+
+        LearnerCase kept = group.OrderBy(c => c.Enrolments.Count > 0 ? 0 : 1).ThenBy(c => HasGrant(c) ? 0 : 1).First();
+        bool samePerson = false;
+        foreach (LearnerCase learner in group)
+        {
+            learner.SharesANumber = true;
+            bool looksSame = learner != kept && SamePerson.Looks(learner.Learner, kept.Learner);
+            samePerson |= looksSame;
+            learner.Blocked = learner.Enrolments.Count == 0 || looksSame;
+            if (learner.Blocked)
+            {
+                index.Corrected.Drop(learner.Lines);
+            }
+        }
+
+        log.Add(
+            sameLrn ? VoucherCodes.SameLrn : VoucherCodes.SameCertificate,
+            FindingSeverity.Error,
+            Ref.Cases(group),
+            $"The same {number} is billed for {group.Count} different learner records.",
+            $"Learners {Text.Ids(group.Select(c => c.LearnerId))}, on lines {Text.Lines(group.SelectMany(c => c.Lines))}. "
+            + (samePerson ? "Name and birth date also match, so this looks like one child entered twice." : "Names or birth dates differ, so one number was probably typed wrong."),
+            samePerson ? $"Keep one record, cancel the other line, and check again. Learner {kept.LearnerId} is the more complete one." : "Compare each number with the original paper and correct the wrong one, then check again.");
+    }
+
+    private bool HasGrant(LearnerCase learner) => learner.ProgrammeIds.Any(p => index.ActiveGrantsOf(learner.LearnerId, p).Count > 0);
+
+    private HashSet<string> KeysOf(LearnerCase learner)
+    {
+        int digits = index.Records.Settings.LrnDigits.Value;
+        IEnumerable<string> lrns = learner.Lines.Select(l => l.Lrn)
+            .Append(learner.Learner?.Lrn)
+            .Select(Number.Normal)
+            .OfType<string>()
+            .Where(n => Number.IsWellFormedLrn(n, digits))
+            .Select(n => "lrn " + n);
+        IEnumerable<string> certificates = learner.Lines
+            .Where(l => Number.Normal(l.CertificateNumber) is not null)
+            .Select(l => $"certificate {l.ProgrammeId} {Number.Normal(l.CertificateNumber)}");
+        return [.. lrns, .. certificates];
+    }
+
+    public void SameLearnerTwice()
+    {
+        foreach (LearnerCase learner in index.OpenCases)
+        {
+            List<VoucherBillingLine> repeated = [];
+            foreach (string programme in learner.ProgrammeIds)
+            {
+                List<VoucherBillingLine> kept = [];
+                foreach (VoucherBillingLine line in learner.LinesOf(programme))
+                {
+                    List<VoucherBillingLine> same = [.. kept.Where(k => BillTheSamePart(k, line))];
+                    if (same.Count == 0)
+                    {
+                        kept.Add(line);
+                        continue;
+                    }
+
+                    index.Corrected.Drop([line]);
+                    repeated.AddRange(same.Append(line));
+                }
+            }
+
+            if (repeated.Count == 0)
+            {
+                continue;
+            }
+
+            learner.BilledTwice = true;
+            log.Add(
+                VoucherCodes.SameLearnerTwice,
+                FindingSeverity.Error,
+                Ref.Lines(repeated).Append(Ref.Learner(learner.LearnerId)),
+                $"Learner {learner.LearnerId} is billed more than once for the same part of the year.",
+                $"Lines {Text.Lines(repeated)} are for the same programme and the same instalment.",
+                "Cancel the extra line. The amounts for this learner are checked after that.");
+        }
+    }
+
+    private static bool BillTheSamePart(VoucherBillingLine a, VoucherBillingLine b) =>
+        a.Instalment is null || b.Instalment is null || a.Instalment == b.Instalment;
+
+    public void ProbableDuplicates()
+    {
+        IEnumerable<List<LearnerCase>> alike = index.OpenCases
+            .Where(c => !c.NeverAttended)
+            .GroupBy(c => SamePerson.Key(c.Learner!))
+            .Where(g => g.Count() > 1)
+            .SelectMany(g => Grouping.Pairwise([.. g], (a, b) => SamePerson.NothingTellsThemApart(a.Learner!, b.Learner!)))
+            .Where(g => !g.All(c => c.SharesANumber));
+        foreach (List<LearnerCase> group in alike)
+        {
+            foreach (LearnerCase extra in group.Skip(1))
+            {
+                extra.CountedElsewhere = true;
+                index.Corrected.Drop(extra.Lines);
+            }
+
+            log.Add(
+                VoucherCodes.ProbableDuplicate,
+                FindingSeverity.Warning,
+                Ref.Cases(group),
+                $"{group.Count} billed learner records may be the same child.",
+                $"Learners {Text.Ids(group.Select(c => c.LearnerId))} have the same name and birth date but different numbers.",
+                "Compare the birth certificates. If it is one child, keep one record and cancel the other line.");
+        }
+    }
+
+    public void LearnerReferenceNumbers()
+    {
+        foreach (LearnerCase learner in index.OpenCases.Where(c => !c.SharesANumber))
+        {
+            CheckLrn(learner);
+        }
+    }
+
+    private void CheckLrn(LearnerCase learner)
+    {
+        string? recorded = Number.Normal(learner.Learner!.Lrn);
+        List<VoucherBillingLine> different = [.. learner.Lines.Where(l => recorded is not null && Number.Normal(l.Lrn) is { } n && n != recorded)];
+        if (different.Count > 0)
+        {
+            log.Add(
+                VoucherCodes.LrnDiffers,
+                FindingSeverity.Error,
+                Ref.Lines(different).Append(Ref.Learner(learner.LearnerId)),
+                $"The LRN on the bill is not the LRN on record for learner {learner.LearnerId}.",
+                $"Line(s) {Text.Lines(different)} carry another number.",
+                "Check the LRN against the learner's official record and correct the wrong one.");
+            return;
+        }
+
+        List<VoucherBillingLine> without = [.. learner.Lines.Where(l => Number.Normal(l.Lrn) is null)];
+        if (recorded is null || without.Count > 0)
+        {
+            ReportMissingLrn(learner, recorded is null, without);
+            return;
+        }
+
+        PolicyValue<int> digits = index.Records.Settings.LrnDigits;
+        if (!Number.IsWellFormedLrn(recorded, digits.Value))
+        {
+            log.AddByRule(
+                VoucherCodes.LrnMalformed,
+                digits,
+                "LRN length",
+                Ref.Case(learner),
+                $"The LRN of learner {learner.LearnerId} does not look like a real LRN.",
+                $"An LRN is {digits.Value} digits and not one digit repeated. This one has {recorded.Length} characters.",
+                "Correct it from the learner's official record before the bill goes out.");
+        }
+    }
+
+    private void ReportMissingLrn(LearnerCase learner, bool notOnRecord, List<VoucherBillingLine> without)
+    {
+        VoucherProgramme? programme = learner.ProgrammeIds
+            .Select(p => index.Programmes.GetValueOrDefault(p))
+            .FirstOrDefault(p => p is not null && p.LrnRequired.IsKnown && p.LrnRequired.Value);
+        if (programme is null)
+        {
+            return;
+        }
+
+        string where = (notOnRecord, without.Count) switch
+        {
+            (true, 0) => "The bill has one but the learner record does not.",
+            (true, _) => "Neither the learner record nor the bill has one.",
+            _ => $"The learner record has one, but line(s) {Text.Lines(without)} do not.",
+        };
+        log.AddByRule(
+            VoucherCodes.LrnMissing,
+            programme.LrnRequired,
+            "rule that an LRN is needed",
+            Ref.Case(learner),
+            $"Learner {learner.LearnerId} is billed without a complete LRN.",
+            where,
+            "Get the LRN from the learner's official record and enter it in both places.");
+    }
+}
+
+internal static class Grouping
+{
+    /// <summary>Groups of two or more items linked through any shared key.</summary>
+    public static IEnumerable<List<T>> Connected<T>(IReadOnlyList<T> items, Func<T, IEnumerable<string>> keys)
+        where T : class
+    {
+        Dictionary<string, List<T>> byKey = items
+            .SelectMany(item => keys(item).Select(key => (key, item)))
+            .GroupBy(x => x.key, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.item).ToList(), StringComparer.Ordinal);
+        return Walk(items, item => keys(item).SelectMany(key => byKey[key]));
+    }
+
+    public static IEnumerable<List<T>> Pairwise<T>(IReadOnlyList<T> items, Func<T, T, bool> linked)
+        where T : class =>
+        Walk(items, item => items.Where(other => other != item && linked(item, other)));
+
+    private static IEnumerable<List<T>> Walk<T>(IReadOnlyList<T> items, Func<T, IEnumerable<T>> neighbours)
+        where T : class
+    {
+        HashSet<T> seen = [];
+        foreach (T start in items)
+        {
+            if (!seen.Add(start))
+            {
+                continue;
+            }
+
+            HashSet<T> group = [start];
+            Queue<T> queue = new(group);
+            while (queue.TryDequeue(out T? item))
+            {
+                foreach (T next in neighbours(item).Where(seen.Add))
+                {
+                    group.Add(next);
+                    queue.Enqueue(next);
+                }
+            }
+
+            if (group.Count > 1)
+            {
+                yield return [.. items.Where(group.Contains)];
+            }
+        }
+    }
+}
