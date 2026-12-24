@@ -20,7 +20,7 @@ namespace BarakoCMS.Tests.Features.Public;
 /// Some tests hold one read while it writes its answer and then make a second one. Where the two have
 /// no key, a repeat that asks Postgres again shows that the request really could not be keyed.
 /// </remarks>
-[Collection("Integration2")]
+[Collection("Integration1")]
 public class OutputCacheSharingTests(IntegrationTestFixture fixture)
 {
     private const string Resolve = "/api/public/redirects/resolve?path=";
