@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>School office trial</title>
+<meta name="claude:search" content="A working trial of a school office system for Philippine private schools. You enrol a learner, post a tuition payment, take attendance, type raw scores and run a voucher check on one made-up Grade 7 section. It looks like a registrar's manila folder with ruled class sheets. Also called a school management system, registrar system or student information system demo. It also lists what works, what is open and what the builder needs.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Andika:wght@400;700&family=Besley:wght@700&display=swap">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <div class="wide">
+    <h1>Kunwari Academy</h1>
+    <p id="about">Grade 7 Sampaguita, school year 2027-2028</p>
+    <p class="quiet">The learners are made up, and nothing here is approved by DepEd.</p>
+  </div>
+  <nav aria-label="Parts of the school office" id="tabs"></nav>
+</header>
+<main>
+  <div class="wide">
+    <div id="bar" hidden>
+      <p id="last" role="status"></p>
+      <button id="undo" type="button">Undo</button>
+      <button id="restart" type="button">Start over</button>
+    </div>
+    <div id="view" tabindex="-1">
+      <section id="loading">
+        <h2>Opening the school office</h2>
+        <p>Soon you can enrol a learner, post a payment, take attendance and type scores. You can read “What I need” now.</p>
+        <progress id="progress" max="1" value="0" aria-label="Loading"></progress>
+        <p id="progress-text">Starting the download.</p>
+      </section>
+    </div>
+  </div>
+</main>
+<script src="status.js"></script>
+<script src="runtime-files.js"></script>
+<script src="runtime.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

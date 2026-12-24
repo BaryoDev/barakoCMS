@@ -1,0 +1,46 @@
+{
+  "updated": "2026-12-24",
+  "needs": [
+    {
+      "title": "Say which old school programs are yours",
+      "why": "Until then only rules and know-how may be taken from them. No code, names or data.",
+      "send": "A list: yours, not yours, or not sure."
+    },
+    {
+      "title": "Send the official blank school forms, SF1 to SF10",
+      "why": "The forms must match cell by cell. A form copied from memory would only look right.",
+      "send": "The files your school gets from DepEd for school year 2027-28, or the latest ones you have."
+    },
+    {
+      "title": "Send DepEd's worked examples of three-term grades",
+      "why": "The grades are done only when they match official examples that no builder saw.",
+      "send": "Any official sample class record or report card. Do not send real learners' records."
+    },
+    {
+      "title": "Name one school that will try it for a term",
+      "why": "The work ends when one real school finishes a term on it.",
+      "send": "The school, a registrar and a cashier we can ask, and the first day of classes."
+    },
+    {
+      "title": "Share a real fee list and payment plan, without names",
+      "why": "The fees here are made up. Discounts, due dates and refunds differ in every school.",
+      "send": "The printed fee list for one grade level is enough."
+    }
+  ],
+  "works": [
+    "Enrol a learner and charge the fees",
+    "Split the fees into instalments that add up to the centavo",
+    "Post a payment, or void one with a reason",
+    "Statement of account with a running balance",
+    "Take attendance and see the month sheet",
+    "Type raw scores. A score above the highest possible is refused",
+    "A first voucher check that finds three kinds of mistakes"
+  ],
+  "open": [
+    "Term grades and the report card. The rules go in last, so the tests stay fair",
+    "School forms SF1 to SF10. The list says what each one still needs",
+    "The full enrolment, fees and voucher rules. Simple stand-ins run on this page today",
+    "Saving. This page forgets everything when you close it. The real system will not",
+    "Sign-in, and who may see what"
+  ]
+}

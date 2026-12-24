@@ -1,0 +1,64 @@
+using System.Runtime.InteropServices.JavaScript;
+using System.Runtime.Versioning;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+
+namespace PhSchool.Demo;
+
+/// <summary>What the page can call. JSON in, JSON out, nothing remembered between calls.</summary>
+[SupportedOSPlatform("browser")]
+public static partial class Interop
+{
+    [JSExport]
+    internal static string SampleSchool() => Write(Demo.SampleSchool.Create(), Wire.Default.DemoState);
+
+    [JSExport]
+    internal static string ClassSheet(string state) => Write(Pending.ClassSheet(State(state)), Wire.Default.ClassSheet);
+
+    [JSExport]
+    internal static string MoveToday(string state, string date) => Write(Pending.MoveToday(State(state), date), Wire.Default.Change);
+
+    [JSExport]
+    internal static string Enrol(string state, string draft) =>
+        Write(Pending.Enrol(State(state), Read(draft, Wire.Default.EnrolmentDraft)), Wire.Default.Change);
+
+    [JSExport]
+    internal static string SetLrn(string state, string learnerId, string lrn) =>
+        Write(Pending.SetLrn(State(state), learnerId, lrn), Wire.Default.Change);
+
+    [JSExport]
+    internal static string Statement(string state, string learnerId) =>
+        Write(Pending.Statement(State(state), learnerId), Wire.Default.Statement);
+
+    [JSExport]
+    internal static string Pay(string state, string draft) =>
+        Write(Pending.Pay(State(state), Read(draft, Wire.Default.PaymentDraft)), Wire.Default.Change);
+
+    [JSExport]
+    internal static string VoidPayment(string state, string entryId, string reason) =>
+        Write(Pending.VoidPayment(State(state), entryId, reason), Wire.Default.Change);
+
+    [JSExport]
+    internal static string CheckScore(string text, string highest) =>
+        Write(Pending.CheckScore(text, highest), Wire.Default.ScoreCheck);
+
+    [JSExport]
+    internal static string TermGrade() => Write(Pending.TermGrade(), Wire.Default.NotDecided);
+
+    [JSExport]
+    internal static string CheckVouchers(string state) => Write(Pending.CheckVouchers(State(state)), Wire.Default.VoucherReport);
+
+    [JSExport]
+    internal static string SetVoucher(string state, string voucherId, string referenceNo, string amount) =>
+        Write(Pending.SetVoucher(State(state), voucherId, referenceNo, amount), Wire.Default.Change);
+
+    [JSExport]
+    internal static string Forms(string state) => Write(Pending.Forms(State(state)), Wire.Default.FormSlotArray);
+
+    private static DemoState State(string json) => Read(json, Wire.Default.DemoState);
+
+    private static T Read<T>(string json, JsonTypeInfo<T> type) =>
+        JsonSerializer.Deserialize(json, type) ?? throw new ArgumentException("Expected a JSON object.", nameof(json));
+
+    private static string Write<T>(T value, JsonTypeInfo<T> type) => JsonSerializer.Serialize(value, type);
+}
