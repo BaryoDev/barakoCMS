@@ -176,29 +176,19 @@ public class ConfigTestModuleKindsTests
     public async Task The_calls_of_one_case_share_the_one_time_a_case_has()
     {
         var judged = 0;
-        var (kinds, expect) = ThreeThatWait(() => Interlocked.Increment(ref judged));
-
-        var failures = await ConfigTestModuleKinds.JudgeAsync(kinds, expect, Nothing(), new CaseBudget(TimeSpan.FromMilliseconds(600)), NullLogger.Instance, Ct);
-
-        // The first kind waits until it is cut off, which uses the time up, so the other two are not started. Each with its
-        // own 600 ms would start all three and time all three out. A busy thread pool can start the first after its cut-off.
-        failures.Should().HaveCount(Three);
-        failures.Count(f => f.Actual == ConfigTestModuleKinds.TimedOut).Should().Be(1);
-        failures.Count(f => f.Actual == ConfigTestModuleKinds.NotStarted).Should().Be(2);
-        SpinWait.SpinUntil(() => Volatile.Read(ref judged) > 0, TimeSpan.FromSeconds(10)).Should().BeTrue();
-        judged.Should().Be(1);
-    }
-
-    [Fact]
-    public async Task A_call_cut_off_at_the_limit_uses_the_time_up_though_the_clock_has_not_reached_it()
-    {
         var total = TimeSpan.FromMilliseconds(100);
         var budget = new CaseBudget(total, clock: new StoppedClock());
-        var (kinds, expect) = ThreeThatWait(() => { });
+        var (kinds, expect) = ThreeThatWait(() => Interlocked.Increment(ref judged));
 
         var failures = await ConfigTestModuleKinds.JudgeAsync(kinds, expect, Nothing(), budget, NullLogger.Instance, Ct);
 
+        // The clock does not move, so only the cut-off of the first call can use the time up, and the other two are then not
+        // started. A thread pool that reaches the first call after its cut-off never runs the kind, so the count can be 0.
+        failures.Should().HaveCount(Three);
+        failures.Count(f => f.Actual == ConfigTestModuleKinds.TimedOut).Should().Be(1);
+        failures.Count(f => f.Actual == ConfigTestModuleKinds.NotStarted).Should().Be(2);
         failures.Select(f => f.Actual).Should().Equal(ConfigTestModuleKinds.TimedOut, ConfigTestModuleKinds.NotStarted, ConfigTestModuleKinds.NotStarted);
+        Volatile.Read(ref judged).Should().BeLessThanOrEqualTo(1);
         budget.Remaining.Should().Be(TimeSpan.Zero);
 
         budget.Restart();

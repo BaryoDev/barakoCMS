@@ -24,8 +24,8 @@ public class ServiceConformanceTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    // Far above the reference service's own 2 second write timeout, so a slow machine does not fail a service that keeps the
-    // rule. A passing check does not wait this long: it ends when the reply or the write arrives.
+    // The check waits well past the reference service's own 2 second write timeout. A stall of over 2 seconds inside the
+    // service can still fail a run. A passing check does not wait this long: it ends when the reply or the write arrives.
     private static readonly TimeSpan Patient = TimeSpan.FromSeconds(30);
 
     // For the service with no write timeout, whose slow-write check ends only at the limit and so takes all of it.
