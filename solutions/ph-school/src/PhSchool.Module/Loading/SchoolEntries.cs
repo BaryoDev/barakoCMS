@@ -4,6 +4,7 @@ using barakoCMS.Models;
 using Marten;
 using Marten.Linq.MatchesSql;
 using PhSchool.Module.ContentTypes;
+using PhSchool.Module.Grading;
 using PhSchool.Module.Hooks;
 using PhSchool.Module.Mapping;
 using PhSchool.Rules.Ledger;
@@ -212,6 +213,24 @@ internal sealed class SchoolEntries(IQuerySession session)
         ];
     }
 
+    /// <summary>The days marked for some enrolments from one day to another, whatever section marked them. An enrolment without any is left out.</summary>
+    public async Task<IReadOnlyDictionary<Guid, MarkedDays>> MarkedDaysAsync(Guid[] enrolments, DateOnly from, DateOnly to, CancellationToken ct)
+    {
+        // Written out, so nothing adds the tenant for us.
+        var sql = $"""
+            select jsonb_build_object('Enrolment', m.enrolment, 'Days', count(*), 'Absent', count(*) filter (where m.mark = 'absent'), 'Late', count(*) filter (where m.mark = 'late'))
+            from (select d.data -> 'Data' ->> 'Enrolment' as enrolment, d.data -> 'Data' ->> 'Mark' as mark
+                  from {session.DocumentStore.Options.DatabaseSchemaName}.mt_doc_contents d
+                  where d.tenant_id = ? and d.data ->> 'ContentType' = ? and d.data -> 'Data' ->> 'Enrolment' = ANY(?)
+                    and d.data -> 'Data' ->> 'Day' >= ? and d.data -> 'Data' ->> 'Day' <= ? and {NotCleared}) m
+            group by m.enrolment
+            """;
+        var rows = await session.QueryAsync<DaysRow>(
+            sql, ct, session.TenantId, SchoolTypes.AttendanceDay, enrolments.Select(e => e.ToString()).ToArray(),
+            from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), to.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        return rows.ToDictionary(r => Guid.Parse(r.Enrolment), r => new MarkedDays(r.Days, r.Absent, r.Late));
+    }
+
     /// <summary>Entries by their id. One that is gone is left out.</summary>
     public async Task<IReadOnlyDictionary<Guid, Content>> LoadAsync(IEnumerable<Guid> ids, CancellationToken ct) =>
         (await session.LoadManyAsync<Content>(ct, ids.Distinct().ToArray())).ToDictionary(c => c.Id);
@@ -284,6 +303,21 @@ internal sealed class SchoolEntries(IQuerySession session)
 
         [JsonPropertyName("Enrolment")]
         public string Enrolment { get; set; } = string.Empty;
+    }
+
+    private sealed class DaysRow
+    {
+        [JsonPropertyName("Enrolment")]
+        public string Enrolment { get; set; } = string.Empty;
+
+        [JsonPropertyName("Days")]
+        public int Days { get; set; }
+
+        [JsonPropertyName("Absent")]
+        public int Absent { get; set; }
+
+        [JsonPropertyName("Late")]
+        public int Late { get; set; }
     }
 
     private sealed class MonthRow

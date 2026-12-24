@@ -14,7 +14,7 @@ internal static class GradeRecords
     /// <summary>What was done once and never changes, with the field its hook gives it.</summary>
     private static readonly IReadOnlyDictionary<string, string> Kept = new Dictionary<string, string>
     {
-        [SchoolTypes.TermLock] = "Step", [SchoolTypes.TermReopening] = "Step",
+        [SchoolTypes.TermLock] = "Step", [SchoolTypes.TermReopening] = "Step", [SchoolTypes.ReportCardIssue] = "Version",
     };
 
     private static readonly string[] BehindAGrade =

@@ -50,6 +50,7 @@ internal sealed class Endpoint(GradeAccess access, GradeSheets sheets, IQuerySes
     private static Response Answer(GradeSheet sheet, SheetClass taught, List<SheetTerm> terms) => new(
         taught.Id, taught.Area, taught.Whole, taught.Group?.ToString(), sheet.Section.Name, sheet.Section.GradeLevel.Value, sheet.Section.SchoolYear.ToString(),
         sheet.AdoptionRecorded ? [] : [GradeSheet.NoAdoption],
+        sheet.IsDescriptive ? [.. sheet.Policy.Value.Descriptive!.Ratings.Value.Select(r => new RatingChoice(r.Code, r.English))] : null,
         [.. terms.Select(t => TermLockAnswer.From(t, sheet.StateOf(taught.Id, t.Id)))],
         [.. sheet.Members.Concat(sheet.Moved).Select(m => ToRow(sheet, taught, terms, m))]);
 
@@ -58,7 +59,11 @@ internal sealed class Endpoint(GradeAccess access, GradeSheets sheets, IQuerySes
         var id = Guid.Parse(member.Enrolment.Id);
         return new LearnerGrades(
             id, PersonNames.Display(member.Learner), member.Standing, member.GoneOn,
-            [.. terms.Select(t => GradeAnswer.From(t, member.Moved ? sheet.OfClass(taught, id, t) : sheet.TermOf(taught, id, t)))],
+            [.. terms.Select(t => GradeAnswer.From(t, member.Moved ? sheet.OfClass(taught, id, t) : sheet.TermOf(taught, id, t), EntryOf(sheet, taught, t.Id, id)))],
+            member.Moved ? sheet.YearEndRatings.GetValueOrDefault((taught.Id, id)) : sheet.YearEndRatingOf(taught, id), EntryOf(sheet, taught, null, id),
             [.. terms.SelectMany(t => sheet.EarlierIn(taught, id, t).Select(e => EarlierScores.From(sheet, e, t)))]);
     }
+
+    private static Guid? EntryOf(GradeSheet sheet, SheetClass taught, Guid? term, Guid enrolment) =>
+        sheet.RatingEntries.TryGetValue((taught.Id, term, enrolment), out var id) ? id : null;
 }

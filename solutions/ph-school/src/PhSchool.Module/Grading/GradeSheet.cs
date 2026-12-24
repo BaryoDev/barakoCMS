@@ -34,7 +34,10 @@ internal sealed record TermOutcome(TermMark Mark, AnswerState State, IReadOnlyLi
 }
 
 /// <summary>The end of the year for one learner: a final grade for each area, or why there is none.</summary>
-internal sealed record YearEnd(IReadOnlyList<(string Area, Answer<FinalGradeResult> Final)> Areas, Answer<GeneralAverageResult> Average);
+internal sealed record YearEnd(IReadOnlyList<YearEndFinal> Areas, Answer<GeneralAverageResult> Average);
+
+/// <param name="Counts">False for an area the school head left out, which this section does not teach.</param>
+internal sealed record YearEndFinal(string Area, Answer<FinalGradeResult> Final, bool Counts);
 
 /// <summary>
 /// The records behind the grades of one section, and the grades worked out from them. Nothing computed is
@@ -82,6 +85,9 @@ internal sealed partial class GradeSheet
 
     public required IReadOnlyDictionary<(Guid Class, Guid Enrolment), string> YearEndRatings { get; init; }
 
+    /// <summary>The entry of each rating, the ones that were cleared too. A year-end rating has no term.</summary>
+    public required IReadOnlyDictionary<(Guid Class, Guid? Term, Guid Enrolment), Guid> RatingEntries { get; init; }
+
     public required IReadOnlyDictionary<(Guid Class, Guid Term), TermState> States { get; init; }
 
     public bool IsDescriptive => Policy.IsGiven && Policy.Value.Descriptive is not null;
@@ -114,13 +120,14 @@ internal sealed partial class GradeSheet
 
     public YearEnd YearEndOf(Guid enrolment)
     {
-        var areas = new List<(string Area, Answer<FinalGradeResult> Final)>();
+        var areas = new List<YearEndFinal>();
         var graded = new List<GradedArea>();
         foreach (var (area, classes, hasParts) in Areas(enrolment))
         {
             var final = FinalOf(area, classes, hasParts, enrolment);
-            areas.Add((area, final));
-            if (classes.All(c => IsLeftOut(c, enrolment)))
+            var counts = !IsLeftOut(classes, enrolment);
+            areas.Add(new YearEndFinal(area, final, counts));
+            if (!counts)
             {
                 continue;
             }

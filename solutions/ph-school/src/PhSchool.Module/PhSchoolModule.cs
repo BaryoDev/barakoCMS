@@ -62,6 +62,10 @@ public sealed class PhSchoolModule : IBarakoModule
         services.AddScoped<IContentLifecycleHook, TermLockHook>();
         services.AddScoped<IContentLifecycleHook, TermReopeningHook>();
         services.AddScoped<IContentLifecycleHook, MovedTermDecisionHook>();
+        services.AddScoped<IContentLifecycleHook, HeadDecisionHook>();
+        services.AddScoped<IContentLifecycleHook, RemedialMarkHook>();
+        services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.AwardClearance, "Enrolment"));
+        services.AddScoped<IContentLifecycleHook, ReportCardIssueHook>();
 
         services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.SubsidyGrant, "Enrolment", "Program"));
         services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.BillingStatement, "SchoolYear", "Program"));
@@ -90,6 +94,8 @@ public sealed class PhSchoolModule : IBarakoModule
         services.AddScoped<RecordLabels>();
         services.AddScoped<GradeSheets>();
         services.AddScoped<TermSteps>();
+        services.AddScoped<CardMaker>();
+        services.AddScoped<CardIssuing>();
         services.AddScoped<LisList>();
         services.AddSingleton(new FormCatalog(OfficialForms.All));
         services.TryAddSingleton(TimeProvider.System);

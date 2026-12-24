@@ -71,10 +71,20 @@ public static class SchoolCapabilities
     /// <summary>Read the record of government assistance and of a tuition increase, which one section of the law asks for.</summary>
     public const string ReadAssistance = "read_assistance_record";
 
+    /// <summary>Give out a report card, which keeps it as it was given.</summary>
+    public const string IssueReportCards = "issue_report_cards";
+
+    /// <summary>Read the report cards that were given out.</summary>
+    public const string ReadIssuedReportCards = "read_issued_report_cards";
+
+    /// <summary>Read who gets an award, which also tells of a derogatory record.</summary>
+    public const string ReadAwards = "read_awards";
+
     public static IReadOnlyList<string> All { get; } =
     [
         SetUp, ReadLearnerRecord, ReadClassList, TakeEnrolmentStep, PostToLedger, ReadStatement, AssessGradeLevel, CheckVouchers,
         FillOfficialForms, RecordGrades, ReadGrades, ReadAllGrades, LockTerm, LockAnyTerm, ReopenTerm, TakeAttendance,
         ReadStaffList, SearchLearners, FindAnyLearner, ReadAnySectionList, ReadHealthRecords, ReadAssistance, UndoCompletion,
+        IssueReportCards, ReadIssuedReportCards, ReadAwards,
     ];
 }

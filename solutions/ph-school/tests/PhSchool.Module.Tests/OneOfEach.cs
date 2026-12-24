@@ -94,5 +94,13 @@ internal static class OneOfEach
         await AddMoveAsync(school, add);
         await add(school.Teacher, "term-lock", new { school.Class, school.Term });
         await add(school.Principal, "term-reopening", new { school.Class, school.Term, Reason = "Sample correction" });
+
+        // Taught in one term only, so its final grade is already there to fail.
+        var brief = await school.AddClassAsync(school.Section, school.Teacher, "SAMPLE-5", null, ("WeightGroup", "academic"), ("TermsTaught", "1"));
+        await school.AddAsync(school.Registrar, "outside-grade", new { Class = brief, school.Term, Enrolment = enrolment, School = "Sample Other School", Grade = 70, Evidence = "Sample report card" });
+        await add(school.Registrar, "remedial-mark", new { Enrolment = enrolment, Subject = (await school.StoredAsync(brief))!.Data["Subject"], Mark = 80, CompletedOn = "2028-05-30" });
+        await add(school.Principal, "head-decision", new { Enrolment = enrolment, About = "absences", Exempted = false, DecidedOn = "2026-01-05", Reason = "Sample reason" });
+        await add(school.Principal, "award-clearance", new { Enrolment = enrolment, HasDerogatoryRecord = false });
+        await add(school.Registrar, "report-card-issue", new { Enrolment = enrolment, ThroughTerm = 1 });
     }
 }

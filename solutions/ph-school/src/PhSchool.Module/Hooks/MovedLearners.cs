@@ -51,10 +51,14 @@ internal sealed class MovedLearners(IDocumentSession session)
             }
         }
 
-        return IsAway(taught, enrolment) && await IsLockedWhereTheyAreAsync(taught, enrolment, item.RequiredReference("Term"), ct)
+        return await LockedProblemAsync(taught, enrolment, item.RequiredReference("Term"), ct);
+    }
+
+    /// <summary>Why a class changes nothing in this term about a learner who is in another section now, or null.</summary>
+    public async Task<string?> LockedProblemAsync(EntryReader taught, EntryReader enrolment, Guid term, CancellationToken ct) =>
+        IsAway(taught, enrolment) && await IsLockedWhereTheyAreAsync(taught, enrolment, term, ct)
             ? "This term is locked in the section the learner is in now. It has to be reopened there first, with a reason."
             : null;
-    }
 
     /// <summary>Why a class records nothing for a term whose grade came with the learner, or null.</summary>
     public async Task<string?> BroughtProblemAsync(EntryReader taught, EntryReader enrolment, Guid term, CancellationToken ct)

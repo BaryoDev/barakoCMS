@@ -88,7 +88,7 @@ public class TwinSchoolTests(SchoolHost host)
                 : Written(await response.Content.ReadAsByteArrayAsync(Ct));
         }
 
-        foreach (var type in SchoolTypeDefinitions.All().Select(t => t.Name).Where(t => t != SchoolTypes.HealthRecord))
+        foreach (var type in SchoolTypeDefinitions.All().Select(t => t.Name).Where(t => t is not (SchoolTypes.HealthRecord or SchoolTypes.ReportCardIssue)))
         {
             await Ask($"list of {type}", school.Principal, $"/api/contents?contentType={type}&pageSize=100");
             await Ask($"entry of {type}", school.Principal, $"/api/contents/{ids[type].Id}");
@@ -100,6 +100,11 @@ public class TwinSchoolTests(SchoolHost host)
         await Ask("statement", school.Cashier, $"/api/schools/learners/{learner}/statement?schoolYear=2027&asOf=2027-09-01");
         await Ask("class list", school.Teacher, $"/api/schools/classes/{ids["class"].Id}/learners");
         await Ask("class grades", school.Teacher, $"/api/schools/classes/{ids["class"].Id}/grades?termId={ids["school-term"].Id}");
+        await Ask("section grades", school.Teacher, $"/api/schools/sections/{ids["section"].Id}/grades");
+        await Ask("awards", school.Principal, "/api/schools/awards?schoolYear=2027&gradeLevel=7");
+        await Ask("card draft", school.Teacher, $"/api/schools/enrolments/{ids["enrolment"].Id}/report-card?throughTerm=1");
+        await Ask("cards issued", school.Auditor, $"/api/schools/enrolments/{ids["enrolment"].Id}/report-cards");
+        await Ask("card file", school.Auditor, $"/api/schools/report-cards/{ids["report-card-issue"].Id}/file");
         await Ask("staff", school.Registrar, "/api/schools/staff?pageSize=100");
         await Ask("section list", school.Principal, $"/api/schools/sections/{ids["section"].Id}/learners");
         await Ask("search", school.Principal, "/api/schools/learners/search", JsonContent.Create(new { text = "paaralan", schoolYear = 2027 }));
