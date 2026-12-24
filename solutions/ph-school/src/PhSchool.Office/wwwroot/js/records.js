@@ -1,5 +1,5 @@
-import { Refused, call, get, json, newId, post, put } from './api.js';
-import { byName, grade, ownNames, recordCode, sectionName, shortDate } from './words.js';
+import { Refused, ask, call, get, json, newId, post, put } from './api.js';
+import { byName, grade, ownNames, recordCode, sectionName, shortDate, today } from './words.js';
 
 const PAGE = 100;
 const MINUTE = 60_000;
@@ -20,7 +20,7 @@ export function forget(...types) {
   forgetIf(name => types.includes(name.split('?')[0]));
   for (const list of [...lists.values()]) if (types.includes(list.type)) list.whole = list.read = 0;
 }
-export const forgetEverything = () => { known = new Map(); lists = new Map(); };
+export const forgetEverything = () => { known = new Map(); lists = new Map(); calledHere.clear(); };
 
 const query = (type, where) => Object.entries(where)
   .reduce((text, [field, value]) => `${text}&filter[${field}][eq]=${encodeURIComponent(value)}`, `contentType=${type}`);
@@ -29,8 +29,8 @@ const flat = item => ({ ...item.data, id: item.id, state: item.lifecycleState, s
 const pageOf = (type, where, page) => get(`/api/contents?${query(type, where)}&pageSize=${PAGE}&sortOrder=asc&page=${page}`);
 
 // Every entry of a type, page by page. `where` holds ids, codes and dates only, never a child's details.
-export async function all(type, where = {}, first) {
-  first ??= await pageOf(type, where, 1);
+export async function all(type, where = {}) {
+  const first = await pageOf(type, where, 1);
   const rest = await inTurns(Array.from({ length: Math.ceil(first.totalItems / PAGE) - 1 }, (_, i) => i + 2), page => pageOf(type, where, page));
   return [first, ...rest].flatMap(p => p.items.map(flat));
 }
@@ -76,11 +76,9 @@ async function readList(list, wholeFor) {
   const now = Date.now();
   const longer = list.rows && now - list.whole < wholeFor ? await readEnd(list) : null;
   if (!longer) {
-    const first = list.first && now - list.first.at < MINUTE ? list.first.answer : undefined;
-    list.rows = await all(list.type, list.where, first);
+    list.rows = await all(list.type, list.where);
     list.whole = now;
   } else list.rows = longer;
-  list.first = null;
   list.read = now;
   return list.rows;
 }
@@ -133,12 +131,61 @@ async function namesOf(rows) {
 let yearInUse = null;
 export const useYear = id => { yearInUse = id; };
 
-// How many there are, for one request. The answer is used again when the whole list is wanted next.
-export async function learnerCount() {
-  const list = listOf('learner', {});
-  if (list.rows) return list.rows.length;
-  list.first = { at: Date.now(), answer: await pageOf('learner', {}, 1) };
-  return list.first.answer.totalItems;
+// Every row of an answer that comes in pages.
+async function pages(path) {
+  const rows = [];
+  for (let page = 1; ; page++) {
+    const answer = await get(`${path}?pageSize=${PAGE}&page=${page}`);
+    rows.push(...answer.items);
+    if (rows.length >= answer.totalItems || !answer.items.length) return rows;
+  }
+}
+
+const members = path => keepFor(path, MINUTE, async () => {
+  const rows = await pages(path);
+  const names = ownNames(rows.map(l => ({ id: l.learnerId, name: l.displayName })), l => l.name);
+  return rows.map(l => ({ ...l, displayName: names.get(l.learnerId) }));
+});
+export const classList = id => members(`/api/schools/classes/${id}/learners`);
+export const sectionList = id => members(`/api/schools/sections/${id}/learners`);
+
+/*
+ * The learners a name or LRN fits, found by the server, with their place in the year. It goes in the body:
+ * a name in an address would end up in logs and in the browser's history.
+ */
+export async function find(text, year, { page = 1, size = 50, seesDates } = {}) {
+  const answer = await ask('/api/schools/learners/search', { text, schoolYear: year?.StartYear ?? Number(today().slice(0, 4)), page, pageSize: size });
+  const rows = answer.items.map(l => ({ ...l, id: l.learnerId }));
+  const several = ownNames(rows, l => l.displayName);
+  const born = new Map(seesDates ? await inTurns(rows.filter(l => several.get(l.id) !== l.displayName), async l => [l.id, (await learner(l.id))?.BirthDate]) : []);
+  const names = ownNames(rows, l => l.displayName, [l => born.get(l.id) && `born ${shortDate(born.get(l.id))}`, l => l.lrn && `LRN ends in ${l.lrn.slice(-4)}`, l => l.gradeLevel != null && placeName(l)]);
+  for (const l of rows) { l.name = names.get(l.id); calledHere.set(l.id, l.name); }
+  return { rows, total: answer.totalItems };
+}
+
+// The choices of a box where a learner is typed, or with `pick` the enrolment of the learner in the year.
+export const byTyping = (office, pick = l => l.id) => async text =>
+  (await find(text, office.year, { size: 20, seesDates: office.me.reads('learner') })).rows.filter(pick).map(l => [pick(l), l.lrn && !l.name.includes('LRN') ? `${l.name} (LRN ends in ${l.lrn.slice(-4)})` : l.name]);
+
+export const placeName = l => l.section ? `${grade(l.gradeLevel)} ${l.section}` : grade(l.gradeLevel);
+
+// What a learner was called where a person chose them, which can be more than the name when two have the same.
+const calledHere = new Map();
+
+export const learner = id => keepFor(`learner:${id}`, MINUTE, async () => {
+  try {
+    const { data } = await open(id);
+    return { ...data, id };
+  } catch (problem) {
+    if (problem instanceof Refused && problem.status === 404) return null;
+    throw problem;
+  }
+});
+
+export async function calledOf(id, year, seesDates) {
+  const it = await learner(id);
+  if (!calledHere.has(id)) await find(`${it.LastName} ${it.FirstName}`, year, { seesDates });
+  return calledHere.get(id) ?? nameOf(it);
 }
 
 // The places of one learner in a year, always as they are now, and the list of the year with them.
@@ -149,12 +196,13 @@ export async function enrolmentsOf(learner, year) {
 }
 
 // Also out of the lists of a section, which the learner may have joined or left.
-export const forgetPlace = learner => forgetIf(name => name === nameOfList('enrolment', placeOf(learner)) || name.startsWith('enrolment?{"Section"'));
+export const forgetPlace = learner => forgetIf(name => name === nameOfList('enrolment', placeOf(learner)) || name.startsWith('/api/schools/'));
 
 // After a save here. A long list is not thrown away for one entry.
 function changedHere(type, id, data) {
   if (type === 'enrolment') { forgetPlace(data.Learner); return; }
   if (type !== 'learner') { forget(type); return; }
+  if (id) { forgetIf(name => name === `learner:${id}`); calledHere.clear(); }
   const list = listOf('learner', {});
   if (id) putIn(list, [{ ...data, id }]); else list.read = 0;
 }
@@ -163,13 +211,8 @@ export const shape = type => keepFor(`shape:${type}`, 15 * MINUTE, () => get(`/a
 
 // Who works at the school, or null for a role that may not see the list.
 export const staff = () => keepFor('staff', 5 * MINUTE, async () => {
-  const people = [];
   try {
-    for (let page = 1; ; page++) {
-      const answer = await get(`/api/schools/staff?pageSize=${PAGE}&page=${page}`);
-      people.push(...answer.items);
-      if (people.length >= answer.totalItems || !answer.items.length) return people;
-    }
+    return await pages('/api/schools/staff');
   } catch (problem) {
     if (problem instanceof Refused && problem.status === 403) return null;
     throw problem;

@@ -18,7 +18,7 @@ async function vouchers(world, t) {
     await o.shot('check');
     if (role === 'registrar') {
       await t.press(page, '[data-part=billings]');
-      const lines = (await api.get('/api/contents?contentType=billing-line&pageSize=100')).items.filter((l, i, all) => l.data.Statement === all[0].data.Statement);
+      const lines = (await api.all('billing-line')).filter((l, i, all) => l.data.Statement === all[0].data.Statement);
       await t.press(page, `[data-billing="${lines[0].data.Statement}"]`);
       t.is('lines of the billing', await page.locator('#table-billing-line tbody tr').count(), lines.length);
       t.ok('the sum of the lines', (await t.text(page, '#billed-total')).includes(t.peso(lines.reduce((sum, l) => sum + Math.round(l.data.Amount * 100), 0) / 100)));
@@ -45,7 +45,7 @@ async function officialForms(world, t) {
   await o.shot('forms');
   await t.press(page, '[data-form="sf10-jhs"]');
   await t.press(page, 'form button[type=submit]');
-  await o.field('learnerId', 'HalimbawaA, Subok Una (LRN ends in 0001)');
+  await o.field('learnerId', (await t.offered(page, 'learnerId', 'HalimbawaA'))[0]);
   await t.press(page, 'form button[type=submit]');
   t.ok('it asks for the blank', (await t.text(page, '#result')).includes('Choose the blank'));
   await o.shot('no-blank');

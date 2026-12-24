@@ -8,32 +8,20 @@ import { partButtons } from './parts.js';
 const GUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g;
 const HEADINGS = { Error: ['mistake', 'Mistakes to correct before an auditor finds them'], Warning: ['warning', 'Look at these'], Info: ['note', 'Good to know'] };
 
-// The check speaks of records by their id. Here an id becomes the name a person knows it by.
-async function names(office) {
-  const { me, year } = office;
-  const read = (type, where = {}) => me.reads(type) ? kept(type, where) : [];
-  const [people, bills, lines, enrolments, grants] = await Promise.all([
-    me.reads('learner') ? learners() : { byId: new Map() }, read('billing-statement', { SchoolYear: year.id }), read('billing-line'), read('enrolment', { SchoolYear: year.id }), read('subsidy-grant'),
-  ]);
-  const known = new Map([...people.byId].map(([id, l]) => [id, nameOf(l)]));
-  for (const b of bills) known.set(b.id, b.Number);
-  for (const e of enrolments) known.set(e.id, `the enrolment of ${known.get(e.Learner) ?? 'a learner'}`);
-  for (const l of lines) known.set(l.id, `the line of ${known.get(l.Learner) ?? 'a learner'} in ${known.get(l.Statement) ?? 'a billing'}`);
-  for (const g of grants) known.set(g.id, `the voucher in ${known.get(g.Enrolment) ?? 'an enrolment'}`);
-  return text => text?.replace(GUID, id => known.get(id) ?? 'a record your role cannot see').replace(/\b\d{4}-\d{2}-\d{2}\b/g, shortDate);
-}
+// The answer names the records. An id is left where the role may not know the name.
+const say = text => text?.replace(GUID, 'a record your role cannot see').replace(/\b\d{4}-\d{2}-\d{2}\b/g, shortDate);
 
 async function check(office) {
   const box = h('div', { id: 'check' });
   const day = h('input', { id: 'as-of', type: 'date', value: today(), onchange: e => { if (e.target.value) look(e.target.value); } });
   async function look(asOf) {
     box.classList.add('busy');
-    const [answer, say] = await Promise.all([get(`/api/schools/vouchers/check?schoolYear=${office.year.StartYear}&asOf=${asOf}`), names(office)]);
+    const answer = await get(`/api/schools/vouchers/check?schoolYear=${office.year.StartYear}&asOf=${asOf}`);
     box.classList.remove('busy');
     fill(box, h('p.space-below', { role: 'status', id: 'check-counts' }, `${count(answer.errors, 'mistake')}, ${count(answer.warnings, 'warning')} and ${count(answer.notes, 'note')} on ${shortDate(answer.asOf)}.`),
       Object.entries(HEADINGS).map(([severity, [, heading]]) => {
         const found = answer.findings.filter(f => f.severity === severity);
-        return found.length > 0 && h('section', null, h('h3', { class: 'space-below' }, heading), found.map(f => finding(office, f, say)));
+        return found.length > 0 && h('section', null, h('h3', { class: 'space-below' }, heading), found.map(f => finding(office, f)));
       }));
   }
   await look(day.value);
@@ -44,7 +32,7 @@ async function check(office) {
   ];
 }
 
-const finding = (office, f, say) => {
+const finding = (office, f) => {
   const learner = f.records.find(r => r.kind === 'Learner')?.id;
   return h(`article.finding.${f.severity}`, { 'data-code': f.code }, h('b', null, say(f.problem)),
     h('dl', null, h('dt', null, 'What it saw'), h('dd', null, say(f.evidence)), h('dt', null, 'What to do'), h('dd', null, say(f.action)),

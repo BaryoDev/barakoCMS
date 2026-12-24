@@ -61,7 +61,16 @@ const holdTab = () => new Promise(answer => {
 
 const unanswered = () => new Refused(0, [{ text: 'The school server did not answer, so nobody knows yet whether it was saved. What you typed is still here. Check the connection, then press the same button again. It will not be saved twice.' }]);
 
+// Requests that take long, since the server can also let one wait without a word.
+const SLOW = 4000;
+const late = new Set();
+let quietUntil = 0;
+let tellBusy = () => {};
+export const onOfficeBusy = tell => { tellBusy = () => tell(Math.max(0, Math.ceil((quietUntil - Date.now()) / 1000)), late.size > 0); };
+
 const send = async (method, path, { body, type, school, token, headers } = {}) => {
+  const mine = {};
+  const slow = setTimeout(() => { late.add(mine); tellBusy(); }, SLOW);
   try {
     return await fetch(path, {
       method, cache: 'no-store', redirect: 'error', body,
@@ -72,6 +81,9 @@ const send = async (method, path, { body, type, school, token, headers } = {}) =
     });
   } catch {
     throw unanswered();
+  } finally {
+    clearTimeout(slow);
+    if (late.delete(mine)) tellBusy();
   }
 };
 
@@ -81,16 +93,13 @@ const send = async (method, path, { body, type, school, token, headers } = {}) =
  * The few seconds more differ on each computer, so they do not all come back in the same moment.
  */
 const LONGEST_WAIT = 150_000;
-let quietUntil = 0;
-let tellBusy = () => {};
-export const onOfficeBusy = tell => { tellBusy = tell; };
 
 async function waitItOut() {
   for (let left; (left = quietUntil - Date.now()) > 0;) {
-    tellBusy(Math.ceil(left / 1000));
+    tellBusy();
     await new Promise(next => setTimeout(next, Math.min(left, 1000)));
   }
-  tellBusy(0);
+  tellBusy();
 }
 
 const askedToWait = response => Number(response.headers.get('Retry-After')) || 10;

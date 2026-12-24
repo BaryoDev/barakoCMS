@@ -24,7 +24,7 @@ export async function recordList(office, {
       await draw(null, text);
       box.querySelector('.done').focus();
     };
-    const edit = open && panel(open.id ? `Change ${one}` : `Add ${one}`, await editor({ type, id: open.id, year: office.year?.id, ...editing, after, cancel: close }), editing.note);
+    const edit = open && panel(open.id ? `Change ${one}` : `Add ${one}`, await editor({ type, id: open.id, office, ...editing, after, cancel: close }), editing.note);
     fill(box,
       h('div.top', null, h('div', null, h('h3', null, title), note && h('p', null, note)),
         mayAdd && !open && rows.length < most && button(`Add ${one}`, () => draw({}), { 'data-add': type })),

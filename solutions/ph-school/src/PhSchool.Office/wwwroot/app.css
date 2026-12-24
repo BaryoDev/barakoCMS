@@ -89,7 +89,7 @@ tfoot tr:first-child>*{border-top:2px solid var(--rule)}
 .figures dd{margin:0;font-size:27px;font-weight:700;line-height:1.2;white-space:nowrap}
 
 .note{border:1.5px solid var(--rule);background:var(--wash);border-radius:8px;padding:14px 16px}
-.note+.facts{margin-top:16px}
+.note.space-above{margin-bottom:16px}
 .note.bad{border-color:var(--red);background:var(--red-wash)}
 .note p+p,.note p+.actions{margin-top:8px}
 

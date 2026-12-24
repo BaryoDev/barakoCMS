@@ -33,10 +33,10 @@ function say(text, bad) {
 }
 
 // The seconds are seen, and a screen reader hears the line once.
-onOfficeBusy(seconds => {
-  const text = seconds ? `The office is busy, trying again in ${count(seconds, 'second')}.` : '';
-  if (!seconds || $('busy').hidden) $('busy-told').textContent = text;
-  $('busy').hidden = !seconds;
+onOfficeBusy((seconds, late) => {
+  const text = seconds ? `The office is busy, trying again in ${count(seconds, 'second')}.` : late ? 'The school server takes long to answer. Still waiting.' : '';
+  if (!text || $('busy').hidden) $('busy-told').textContent = text;
+  $('busy').hidden = !text;
   $('busy-seconds').textContent = text;
 });
 

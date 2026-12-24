@@ -8,8 +8,7 @@ import { count, grade, peso, sumOf, today, yearName } from '../words.js';
 async function draw(office) {
   if (!office.year) return [top('Charge fees', 'There is no school year yet.')];
   const where = { SchoolYear: office.year.id };
-  const [plans, enrolments, { byId }] = await Promise.all([kept('payment-plan', where), kept('enrolment', where), learners()]);
-  const learnerOf = new Map(enrolments.map(e => [e.id, byId.get(e.Learner)]));
+  const [plans, enrolments] = await Promise.all([kept('payment-plan', where), kept('enrolment', where)]);
   const waiting = level => enrolments.filter(e => e.GradeLevel === level && e.state === 'Applied').length;
   const levels = [...new Set(enrolments.filter(e => e.state === 'Applied').map(e => e.GradeLevel))].sort((a, b) => a - b);
   const result = h('div', { id: 'result' });
@@ -25,11 +24,12 @@ async function draw(office) {
     async save(values) {
       const ask = { schoolYear: office.year.StartYear, ...values };
       const preview = await askServer('/api/schools/assessments', { ...ask, dryRun: true });
-      return () => { fill(result, show(ask, preview)); result.querySelector('[tabindex]')?.focus(); };
+      const { byId } = preview.assessed.length ? await learners() : {};
+      return () => { fill(result, show(ask, preview, byId)); result.querySelector('[tabindex]')?.focus(); };
     },
   });
 
-  function show(ask, preview) {
+  function show(ask, preview, byId) {
     if (!preview.assessed.length) return h('div.note.space-above', { tabindex: '-1', id: 'nothing' }, `Nothing to charge in ${grade(ask.gradeLevel)}. ${count(preview.alreadyDone.length, 'learner')} already charged.`);
     const out = new Set();
     const send = once((leaveOut, key) => post('/api/schools/assessments', { ...ask, leaveOut }, key));
@@ -55,7 +55,7 @@ async function draw(office) {
     label();
     return h('section.gap', { tabindex: '-1' }, h('p.space-below', null, 'Nothing is charged yet. Take the tick away from a learner who has to wait, for example for a paper.'),
       table({ id: 'preview', caption: `${grade(ask.gradeLevel)}, ${yearName(office.year.StartYear)}` }, [
-        { label: 'Learner', cell: a => h('label.tick', null, h('input', { type: 'checkbox', checked: true, onchange: e => { if (e.target.checked) out.delete(a.enrolmentId); else out.add(a.enrolmentId); label(); } }), nameOf(learnerOf.get(a.enrolmentId) ?? byId.get(a.learnerId))) },
+        { label: 'Learner', cell: a => h('label.tick', null, h('input', { type: 'checkbox', checked: true, onchange: e => { if (e.target.checked) out.delete(a.enrolmentId); else out.add(a.enrolmentId); label(); } }), nameOf(byId.get(a.learnerId))) },
         { label: 'Fees', num: true, cell: a => peso(a.charged) }, { label: 'Voucher', num: true, cell: a => peso(a.subsidised) }, { label: 'Due dates', num: true, cell: a => String(a.instalments) },
       ], preview.assessed), trouble, h('div.actions.bar-below', null, go, button('Do not charge', () => fill(result))));
   }

@@ -1,8 +1,8 @@
 import { Refused } from './api.js';
-import { $, button, h, message, select } from './dom.js';
+import { $, button, fill, h, message, select } from './dom.js';
 import { once } from './once.js';
 import { forgetEverything } from './records.js';
-import { GRADES, oddDay, ownNames, readNumber, readPesos, shortDate } from './words.js';
+import { GRADES, oddDay, ownNames, readNumber, readPesos, recordCode, shortDate } from './words.js';
 import { changed, settled } from './work.js';
 
 let made = 0;
@@ -12,6 +12,7 @@ const sureDays = new Set();
 /*
  * A form that keeps what was typed when a save fails. A field is
  * { name, label, type, value, options, required, hint, max } with type text, long, date, month, money, number, whole, grade, choice, yesno, pick or password.
+ * A `pick` with `find(text)` asks that for its choices, [id, text], while a person types.
  * A date with `within`, a school year, asks before it takes a day after today or outside that year. A field
  * with `odd(value)` asks when that gives a reason, and `sure(values)` gives what is asked before every save.
  * `save(values, key, touched)` gets money as a number of pesos, and the names of the boxes the person changed.
@@ -20,7 +21,7 @@ const sureDays = new Set();
  */
 export function form({ fields, action, save, cancel, wide, check, onedit, sure }) {
   const name = `form-${++made}`;
-  const shown = fields.filter(Boolean).map(f => f.options ? { ...f, options: options(f) } : f);
+  const shown = fields.filter(Boolean).map(f => f.options || f.find ? { ...f, options: options(f) } : f);
   const boxes = new Map(shown.map(f => [f.name, control(f, `${name}-${f.name}`)]));
   const trouble = h('div.all');
   let answered = null;
@@ -132,7 +133,7 @@ function around(f, box) {
  * longer among the choices stays one of them: a box that showed nothing there would lose it on the next save.
  */
 function options(f) {
-  const rows = f.options.map(([id, text]) => ({ id, text }));
+  const rows = (f.options ?? []).map(([id, text]) => ({ id, text }));
   const names = ownNames(rows, r => String(r.text));
   const all = rows.map(r => [r.id, names.get(r.id)]);
   if (f.value == null || f.value === '' || all.some(o => String(o[0]) === String(f.value))) return all;
@@ -154,10 +155,26 @@ function control(f, id) {
     case 'number': case 'whole': return h('input', { ...more, value, inputmode: f.type === 'whole' ? 'numeric' : 'decimal' });
     case 'grade': return select([['', 'Choose'], ...GRADES], String(value), more);
     case 'yesno': return select(YES_NO, value === '' ? '' : value ? 'yes' : 'no', more);
-    case 'pick': return h('input', { ...more, value: f.options.find(o => o[0] === value)?.[1] ?? '', list: `${id}-list`, placeholder: 'Type to search' });
+    case 'pick': return h('input', { ...more, value: f.options.find(o => o[0] === value)?.[1] ?? '', list: `${id}-list`, placeholder: 'Type to search', oninput: f.find && looker(f, id) });
     case 'choice': return select(f.required && f.options.length === 1 ? f.options : [['', 'Choose'], ...f.options], f.required && f.options.length === 1 ? f.options[0][0] : value, more);
     default: return h('input', { ...more, value, maxlength: f.max, inputmode: f.inputmode });
   }
+}
+
+// What was found before stays a choice. A text that two of them share gets the code of the record added.
+function looker(f, id) {
+  let waiting;
+  return ({ target }) => {
+    clearTimeout(waiting);
+    const text = target.value.trim();
+    if (text.length < 2 || f.options.some(o => o[1] === text)) return;
+    waiting = setTimeout(async () => {
+      let found;
+      try { found = await f.find(text); } catch (problem) { if (problem instanceof Refused) return; throw problem; }
+      for (const [value, name] of found) if (!f.options.some(o => o[0] === value)) f.options.push([value, f.options.some(o => o[1] === name) ? `${name} (${recordCode(value)})` : name]);
+      if (target.value.trim() === text) fill($(`${id}-list`), found.map(([value]) => h('option', { value: f.options.find(o => o[0] === value)[1] })));
+    }, 250);
+  };
 }
 
 const READ = {

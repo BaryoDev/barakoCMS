@@ -1,9 +1,8 @@
-import { get } from '../api.js';
 import { saveCells } from '../cells.js';
 import { button, done, fill, h, linkButton, mainButton, message, table, top } from '../dom.js';
 import { editor, panel } from '../editor.js';
-import { all, kept } from '../records.js';
-import { byName, count, ownNames, readNumber, sectionName, shortDate, statusWords, today, yearName } from '../words.js';
+import { all, classList, kept } from '../records.js';
+import { byName, count, readNumber, sectionName, shortDate, statusWords, today, yearName } from '../words.js';
 import { changed, mayLeave, settled } from '../work.js';
 import { gradesPlace } from './grades.js';
 
@@ -34,17 +33,6 @@ async function list(office) {
 
 const currentTerm = terms => { const day = today(); return terms.find(t => t.StartsOn <= day && day <= t.EndsOn) ?? terms[0]; };
 
-async function learnersOf(cls) {
-  const found = [];
-  for (let page = 1; ; page++) {
-    const answer = await get(`/api/schools/classes/${cls}/learners?pageSize=100&page=${page}`);
-    found.push(...answer.items);
-    if (found.length >= answer.totalItems || !answer.items.length) break;
-  }
-  const names = ownNames(found.map(l => ({ id: l.learnerId, name: l.displayName })), l => l.name);
-  return found.map(l => ({ ...l, displayName: names.get(l.learnerId) }));
-}
-
 async function onePage(office, { cls, term }) {
   const [classes, terms] = await Promise.all([classesOf(office), kept('school-term', { SchoolYear: office.year.id })]);
   const back = h('p', null, linkButton('Back to all classes', () => office.go('classes'), { id: 'back' }));
@@ -53,7 +41,7 @@ async function onePage(office, { cls, term }) {
   terms.sort((a, b) => a.Number - b.Number);
   const page = {
     office, cls: it, terms, term: terms.find(t => t.id === term) ?? currentTerm(terms), box: h('div'),
-    learners: await learnersOf(cls),
+    learners: await classList(cls),
     mayWrite: office.me.creates('score') && it.Teacher === office.me.userId,
   };
   if (page.term) await drawScores(page);
@@ -76,7 +64,7 @@ async function drawScores(page, news) {
     if (!mayLeave()) return;
     settled(UNSAVED);
     fill(working, panel(item ? 'Change the item' : 'Add an item to the class record', await editor({
-      type: 'class-record-item', id: item?.id, fixed: { Class: cls.id }, lockedAfter: ['Term'], year: office.year.id, values: { Term: term.id, GivenOn: today() },
+      type: 'class-record-item', id: item?.id, fixed: { Class: cls.id }, lockedAfter: ['Term'], office, values: { Term: term.id, GivenOn: today() },
       cancel: () => drawScores(page),
       choices: { Component: COUNTS_FOR },
       labels: { Component: 'Counts for', HighestPossibleScore: 'Highest possible score', GivenOn: 'Given on' },

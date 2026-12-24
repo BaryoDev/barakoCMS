@@ -1,6 +1,6 @@
 import { saveCells } from '../cells.js';
 import { button, done, figure, fill, h, mainButton, message, select, top } from '../dom.js';
-import { all, kept, learners, nameOf, sortByLearner } from '../records.js';
+import { all, kept, sectionList } from '../records.js';
 import { count, dayAfter, longDate, sectionName, statusWords, today, yearName } from '../words.js';
 import { changed, mayLeave, settled } from '../work.js';
 
@@ -34,12 +34,14 @@ const valueOf = row => `${row.Mark}|${row.Remarks ?? ''}`;
 async function drawDay(page) {
   const { office, section, day, box } = page;
   const load = () => all('attendance-day', { Section: section.id, Day: day });
-  const [{ byId }, enrolments, marks] = await Promise.all([learners(), kept('enrolment', { SchoolYear: office.year.id }), load()]);
+  const [members, marks] = await Promise.all([sectionList(section.id), load()]);
   if (page.section !== section || page.day !== day) return;
   const were = new Map(marks.map(m => [m.Enrolment, m]));
-  const there = e => e.Section === section.id && e.EnrolledOn && e.EnrolledOn <= day && !(e.LeftOn && e.LeftOn < day);
-  const rows = sortByLearner(enrolments.filter(e => there(e) || were.has(e.id)), e => byId.get(e.Learner))
-    .map(e => ({ id: e.id, name: nameOf(byId.get(e.Learner)), state: e.state, mark: were.get(e.id)?.Mark ?? '', remarks: were.get(e.id)?.Remarks ?? '' }));
+  const there = l => l.enrolledOn && l.enrolledOn <= day && !(l.leftOn && l.leftOn < day);
+  // Who moved to another section keeps the marks of the days here, and the list of a section does not name them.
+  const gone = marks.filter(m => !members.some(l => l.enrolmentId === m.Enrolment)).map(m => ({ enrolmentId: m.Enrolment, displayName: 'A learner who has moved to another section', status: 'Enrolled', gone: true }));
+  const rows = [...members.filter(l => there(l) || were.has(l.enrolmentId)), ...gone]
+    .map(l => ({ id: l.enrolmentId, name: l.displayName, state: l.status, gone: l.gone, mark: were.get(l.enrolmentId)?.Mark ?? '', remarks: were.get(l.enrolmentId)?.Remarks ?? '' }));
   const mayMark = office.me.creates('attendance-day') && section.Adviser === office.me.userId;
   const saved = new Map(rows.map(r => [r.id, r.mark && `${r.mark}|${r.remarks}`]));
   const now = r => r.mark && `${r.mark}|${r.remarks.trim()}`;
@@ -62,10 +64,10 @@ async function drawDay(page) {
   const line = r => {
     r.note = h('input', { value: r.remarks, maxlength: 300, placeholder: 'Remark, if any', 'aria-label': `Remark for ${r.name}`, oninput: e => { r.remarks = e.target.value; showCounts(); } });
     r.node = h('li', { 'data-enrolment': r.id }, h('span.name', null, r.name, r.state !== 'Enrolled' && h('small', null, statusWords(r.state))),
-      mayMark ? h('div.with-note', null, r.note, h('div.mark', { role: 'group', 'aria-label': r.name }, MARKS.map(([mark, text]) => h('button', {
+      mayMark && !r.gone ? h('div.with-note', null, r.note, h('div.mark', { role: 'group', 'aria-label': r.name }, MARKS.map(([mark, text]) => h('button', {
         type: 'button', class: mark === 'absent' ? 'a' : null, 'data-mark': mark, onclick: () => { r.mark = mark; paint(r); showCounts(); },
       }, text)))) : h('span', null, MARKS.find(m => m[0] === r.mark)?.[1] ?? 'Not marked', r.remarks && h('small', null, r.remarks)));
-    if (mayMark) paint(r);
+    if (mayMark && !r.gone) paint(r);
     return r.node;
   };
 
@@ -103,4 +105,4 @@ async function drawDay(page) {
   showCounts();
 }
 
-export const attendance = { id: 'attendance', label: 'Attendance', shows: me => me.reads('attendance-day') && me.reads('learner'), draw };
+export const attendance = { id: 'attendance', label: 'Attendance', shows: me => me.reads('attendance-day') && me.can('read_class_list'), draw };

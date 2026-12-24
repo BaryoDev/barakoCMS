@@ -1,7 +1,7 @@
-import { get, post } from '../api.js';
+import { Refused, get, post } from '../api.js';
 import { button, done, figure, fill, flagNotes, h, linkButton, message, table, top } from '../dom.js';
 import { form } from '../form.js';
-import { all, create, enrolmentsOf, forget, kept, learners, nameOf } from '../records.js';
+import { all, calledOf, create, enrolmentsOf, forget, kept, learner } from '../records.js';
 import { oddDay, ownNames, peso, plainWords, shortDate, today, yearName } from '../words.js';
 import { learnerSearch } from './learners.js';
 
@@ -14,38 +14,39 @@ const dayToStart = office => lastDay && !oddDay(lastDay, office.year) ? lastDay 
 
 const choose = async office => [
   top('Payments', 'Find the learner to see the account, post a payment or void one.'),
-  await learnerSearch(office, { wait: true, onpick: r => office.go('payments', { learner: r.id }) }),
+  learnerSearch(office, { onpick: r => office.go('payments', { learner: r.id }) }),
 ];
 
 async function account(office, id) {
-  const learner = (await learners()).byId.get(id);
+  const it = await learner(id);
   const back = h('p', null, linkButton('Back to finding a learner', () => office.go('payments')));
-  if (!learner) return [top('Account'), message('This learner is not in the records of your school', []), back];
+  if (!it) return [top('Account'), message('This learner is not in the records of your school', []), back];
   const box = h('div', { id: 'account' });
   const enrolments = (await enrolmentsOf(id, office.year.id)).filter(e => e.state !== 'Cancelled');
   const programmes = office.me.reads('voucher-programme') ? await kept('voucher-programme', { SchoolYear: office.year.id }) : [];
-  const page = { office, id, learner, box, enrolments, programmes, asOf: null };
+  const page = { office, id, name: await calledOf(id, office.year, office.me.reads('learner')), box, enrolments, programmes, asOf: null };
   await drawAccount(page);
   return [back, box];
 }
 
 async function drawAccount(page, news, flags) {
-  const { office, id, box, learner } = page;
-  const entries = (await Promise.all(page.enrolments.map(e => all('ledger-entry', { Enrolment: e.id })))).flat();
+  const { office, id, box, name } = page;
+  const upTo = asOf => get(`/api/schools/learners/${id}/statement?schoolYear=${office.year.StartYear}&asOf=${asOf}`);
+  let s = await upTo(page.asOf ?? today());
   // An entry can be dated ahead of today. The account is then shown up to that day, and says so.
-  const asOf = page.asOf ?? [today(), ...entries.map(e => e.EntryDate)].sort().at(-1);
-  const s = await get(`/api/schools/learners/${id}/statement?schoolYear=${office.year.StartYear}&asOf=${asOf}`);
+  if (!page.asOf && s.lastEntryOn > s.asOf) s = await upTo(s.lastEntryOn);
+  const voids = s.lines.some(l => l.kind === 'Void') ? (await Promise.all(page.enrolments.map(e => all('ledger-entry', { Enrolment: e.id, Kind: 'void' })))).flat() : [];
   const working = h('div', { id: 'working' });
   const redraw = (text, more) => drawAccount(page, text, more);
   fill(box,
-    top(h('span.name', null, nameOf(learner)), `Account for ${yearName(office.year.StartYear)}, up to ${shortDate(s.asOf)}`, h('div.actions', null,
+    top(h('span.name', null, name), `Account for ${yearName(office.year.StartYear)}, up to ${shortDate(s.asOf)}`, h('div.actions', null,
       h('div', null, h('label', { for: 'as-of' }, 'Show it up to'), h('input', { id: 'as-of', type: 'date', value: s.asOf, onchange: e => { if (e.target.value) { page.asOf = e.target.value; redraw(); } } })),
       button('Print', () => window.print(), { id: 'print' }))),
     figures(s),
     news && h('div.space-below', null, news), flagNotes(flags),
     office.me.can('post_to_school_ledger') && (page.enrolments.length ? actions(page, working, redraw) : h('p.note.space-below', null, 'This learner has no enrolment in this school year, so nothing can be posted. The registrar saves the application first.')),
     working,
-    h('div.two', null, h('section', null, lines(page, s, entries, working, redraw)), h('section', null, dues(s))),
+    h('div.two', null, h('section', null, lines(page, s, voids, working, redraw)), h('section', null, dues(s))),
     s.flags.length > 0 && flagNotes(s.flags));
   if (news) { box.querySelector('.done')?.focus(); box.querySelector('.done')?.scrollIntoView({ block: 'nearest' }); }
 }
@@ -77,15 +78,6 @@ const programField = (page, label, family) => page.programmes.length > 0 && {
   name: 'program', label, type: 'choice', required: true, value: 'family', options: [['family', family], ...page.programmes.map(p => [p.Code, ownNames(page.programmes, x => x.Name, [x => x.Code]).get(p.id)])],
 };
 
-// The receipt numbers of the whole school, since the server compares within one learner's account.
-async function usedReceipts(number) {
-  const same = await all('ledger-entry', { ReferenceNumber: number });
-  const payments = same.filter(e => e.Kind === 'payment');
-  const live = [];
-  for (const p of payments) if (!(await all('ledger-entry', { Voids: p.id })).length) live.push(p);
-  return live;
-}
-
 function payForm(page, redraw, cancel) {
   const { office } = page;
   const warning = h('div');
@@ -101,14 +93,17 @@ function payForm(page, redraw, cancel) {
       { name: 'description', label: 'Note', max: 500 },
     ],
     action: 'Post the payment', cancel,
-    onedit: values => { if (values.receiptNumber.trim() !== agreed) fill(warning); },
+    onedit: values => { if (values.receiptNumber.trim() !== agreed) { agreed = null; fill(warning); } },
     async save({ enrolment, program, ...payment }, key) {
       const number = payment.receiptNumber;
-      if (number && agreed !== number) {
-        const used = await usedReceipts(number);
-        if (used.length) { await warn(number, used); return 'stay'; }
+      let posted;
+      try {
+        posted = await post(`/api/schools/enrolments/${enrolment ?? page.enrolments[0].id}/payments`, { ...payment, ...(program && program !== 'family' && { program }), ...(number && agreed === number && { acceptUsedReceipt: true }) }, key);
+      } catch (problem) {
+        if (!(problem instanceof Refused) || problem.answer?.code !== 'ledger.receipt.used') throw problem;
+        warn(number, problem.answer.usedBy);
+        return 'stay';
       }
-      const posted = await post(`/api/schools/enrolments/${enrolment ?? page.enrolments[0].id}/payments`, { ...payment, ...(program && program !== 'family' && { program }) }, key);
       forget('ledger-entry');
       lastDay = payment.paidOn;
       page.asOf = page.asOf && page.asOf < payment.paidOn ? payment.paidOn : page.asOf;
@@ -116,12 +111,10 @@ function payForm(page, redraw, cancel) {
     },
   });
 
-  async function warn(number, used) {
-    const { byId } = await learners();
-    const enrolments = await kept('enrolment', { SchoolYear: office.year.id });
-    const rows = used.map(p => `${nameOf(byId.get(enrolments.find(e => e.id === p.Enrolment)?.Learner))}: ${peso(p.Amount)} on ${shortDate(p.EntryDate)}, ${p.Number}`);
+  function warn(number, usedBy) {
     const note = h('div.message.space-above', { id: 'receipt-used', role: 'alert', tabindex: '-1' },
-      h('p', null, h('b', null, `Receipt number ${number} is already used.`), ' Nothing is posted yet.'), h('ul', null, rows.map(r => h('li', null, r))),
+      h('p', null, h('b', null, `Receipt number ${number} is already used.`), ' Nothing is posted yet.'), h('ul', null, usedBy.map(p => h('li', null, `${peso(p.amount)} on ${shortDate(p.date)}`))),
+      h('p', null, 'Post it with this number only when one receipt covers both, such as for two children of one family.'),
       h('p.actions.space-above', null,
         button('Change the number', () => { fill(warning); node.box('receiptNumber').focus(); node.box('receiptNumber').select(); }),
         button('Post it with this number', () => { agreed = number; fill(warning); node.requestSubmit(); }, { id: 'post-anyway' })));
@@ -145,9 +138,13 @@ function otherForm(page, redraw, cancel) {
     ],
     action: 'Post it', cancel,
     async save({ enrolment, program, ...entry }, key) {
-      await create('ledger-entry', { Enrolment: enrolment ?? page.enrolments[0].id, ...entry, ...(program && program !== 'family' && { Program: program }) }, key);
+      const where = enrolment ?? page.enrolments[0].id;
+      const payer = program && program !== 'family' ? program : undefined;
+      const answer = entry.Kind === 'refund'
+        ? await post(`/api/schools/enrolments/${where}/refunds`, { amount: entry.Amount, refundedOn: entry.EntryDate, reason: entry.Description, referenceNumber: entry.ReferenceNumber, program: payer }, key)
+        : void await create('ledger-entry', { Enrolment: where, ...entry, Program: payer }, key);
       lastDay = entry.EntryDate;
-      return () => redraw(done(`The ${entry.Kind} of ${peso(entry.Amount)} is posted.`));
+      return () => redraw(done(`The ${entry.Kind} of ${peso(entry.Amount)} is posted.`), answer?.flags);
     },
   });
   return h('div.panel.open', null, h('h3', null, 'Discount, refund or extra charge'), node);
@@ -169,8 +166,8 @@ function voidForm(office, line, redraw, cancel) {
   return h('div.panel.open', null, h('h3', null, `Void ${KINDS[line.kind].toLowerCase()} ${line.reference}`), h('p.space-below', null, `${peso(line.amount)} of ${shortDate(line.date)}. A posted entry is never erased. This adds a second entry that takes it back.`), node);
 }
 
-function lines(page, s, entries, working, redraw) {
-  const reasons = new Map(entries.filter(e => e.Kind === 'void').map(e => [e.id, e.Reason]));
+function lines(page, s, voids, working, redraw) {
+  const reasons = new Map(voids.map(e => [e.id, e.Reason]));
   const mayVoid = page.office.me.can('post_to_school_ledger');
   const bySubsidy = s.lines.some(l => l.subsidyEffect !== 0);
   return table({ id: 'lines', caption: 'Every entry', empty: 'Nothing is on this account yet. The fees come first, under Charge fees.' }, [

@@ -13,6 +13,7 @@ async function principal(world, t) {
   const api = await t.signInToApi('sample-one', 'principal');
   t.is('tabs of a principal', await page.locator('#tabs a').allInnerTexts(), ['Learners', 'Enrolment', 'Payments', 'Vouchers', 'Classes', 'Attendance', 'School set-up']);
   t.is('a principal adds no learner', await page.locator('#add-learner').count(), 0);
+  await page.fill('#search', 'HalimbawaA');
   await t.press(page, '#learners button');
   t.is('and changes none', await page.locator('#edit-details, [data-step], #list-guardian [data-add]').count(), 0);
   await o.shot('learner');
@@ -88,7 +89,7 @@ async function leaving(world, t) {
     await open(names[i]);
     t.is(`${to} starts enrolled`, await step('Enrolled', { on: '2027-06-14' }), 'Enrolled');
     if (i === 0) {
-      await page.click('text="Move to another section"');
+      await t.press(page, 'text="Move to another section"');
       await o.field('Section', { label: (await page.locator('[data-field=Section] option').allInnerTexts()).find(x => x.includes(world.run)) });
       await t.press(page, '#this-year button[type=submit]');
       await t.saved(page);

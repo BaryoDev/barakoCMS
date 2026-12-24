@@ -1,7 +1,7 @@
 import { get, post } from '../api.js';
 import { button, done, facts, fill, flagNotes, h, table } from '../dom.js';
 import { form } from '../form.js';
-import { change, create, enrolmentsOf, forgetPlace, kept, open } from '../records.js';
+import { change, create, enrolmentsOf, forgetPlace, kept, open, sectionList } from '../records.js';
 import { grade, ownNames, peso, sectionName, shortDate, sumOf, today, yearName } from '../words.js';
 import { statusTag } from './learners.js';
 
@@ -18,11 +18,12 @@ const STEPS = {
 const NEXT = { Applied: ['Cancelled'], Assessed: ['Enrolled', 'Cancelled'], Enrolled: ['TransferredOut', 'Dropped', 'Completed', 'Cancelled'] };
 const HOLDS_THE_YEAR = ['Applied', 'Assessed', 'Enrolled', 'Completed'];
 
-async function seats(office) {
-  const [sections, enrolments] = await Promise.all([kept('section', { SchoolYear: office.year.id }), kept('enrolment', { SchoolYear: office.year.id })]);
+async function seats(office, level) {
+  const sections = (await kept('section', { SchoolYear: office.year.id })).filter(s => s.GradeLevel === Number(level));
+  const lists = await Promise.all(sections.map(s => sectionList(s.id)));
   const names = ownNames(sections, sectionName);
-  return level => sections.filter(s => s.GradeLevel === Number(level)).map(s => {
-    const taken = enrolments.filter(e => e.Section === s.id && e.state === 'Enrolled').length;
+  return sections.map((s, i) => {
+    const taken = lists[i].filter(l => l.status === 'Enrolled').length;
     return [s.id, `${names.get(s.id).replace(`${grade(level)} `, '')}, ${taken}${s.Capacity ? ` of ${s.Capacity}` : ''} enrolled`];
   });
 }
@@ -36,7 +37,6 @@ async function feesOf(office, level) {
 }
 
 async function application(office, learner, after) {
-  const sectionsOf = await seats(office);
   const fees = h('div.space-above');
   let level = '';
   const node = form({
@@ -49,11 +49,11 @@ async function application(office, learner, after) {
     async onedit(values) {
       if (values.GradeLevel === level) return;
       level = values.GradeLevel;
-      const options = level === '' ? [] : sectionsOf(level);
-      fill(node.box('Section'), [['', options.length ? 'Choose' : 'No section for this level yet'], ...options].map(([v, t]) => h('option', { value: v }, t)));
       const shown = level;
-      const list = level === '' ? null : await feesOf(office, level);
-      if (shown === level) fill(fees, list);
+      const [options, list] = level === '' ? [[], null] : await Promise.all([seats(office, level), feesOf(office, level)]);
+      if (shown !== level) return;
+      fill(node.box('Section'), [['', options.length ? 'Choose' : 'No section for this level yet'], ...options].map(([v, t]) => h('option', { value: v }, t)));
+      fill(fees, list);
     },
     async save(values, key) {
       await create('enrolment', { Learner: learner, SchoolYear: office.year.id, ...values }, key);
@@ -65,7 +65,7 @@ async function application(office, learner, after) {
 
 async function stepForm(office, enrolment, to, after, cancel) {
   const words = STEPS[to];
-  const options = to === 'Enrolled' ? (await seats(office))(enrolment.GradeLevel) : null;
+  const options = to === 'Enrolled' ? await seats(office, enrolment.GradeLevel) : null;
   const dated = !(to === 'Cancelled' && enrolment.state !== 'Enrolled');
   return form({
     fields: [
@@ -88,7 +88,7 @@ async function stepForm(office, enrolment, to, after, cancel) {
 
 async function moveSection(office, enrolment, after, cancel) {
   return form({
-    fields: [{ name: 'Section', label: 'New section', type: 'choice', options: (await seats(office))(enrolment.GradeLevel).filter(o => o[0] !== enrolment.Section), required: true }],
+    fields: [{ name: 'Section', label: 'New section', type: 'choice', options: (await seats(office, enrolment.GradeLevel)).filter(o => o[0] !== enrolment.Section), required: true }],
     action: 'Move to this section', cancel,
     async save({ Section }, key) {
       const now = await open(enrolment.id);

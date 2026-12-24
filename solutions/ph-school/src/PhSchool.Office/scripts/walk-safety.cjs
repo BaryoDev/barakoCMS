@@ -8,18 +8,22 @@ async function safety(world, t) {
 async function otherSchool(world, t) {
   const one = await t.signInToApi('sample-one', 'registrar');
   const two = await t.signInToApi('sample-two', 'registrar');
-  const theirs = (await one.get('/api/contents?contentType=learner&pageSize=100')).items;
+  const theirs = (await one.all('learner'));
   t.ok('the first school has learners', theirs.length >= 8);
   t.is('a learner of the other school by id', (await two.ask('GET', `/api/contents/${theirs[0].id}`)).status, 404);
   const o = await t.office('registrar', 'sample-two');
   const { page } = o;
-  const own = (await two.get('/api/contents?contentType=learner&pageSize=100')).items;
+  const own = (await two.all('learner'));
+  t.ok('the second school has learners', own.length > 0);
+  await page.fill('#search', 'halimbawa');
+  await t.quiet(page);
   t.is('only the own learners', (await page.locator('#learners [data-learner]').evaluateAll(all => all.map(b => b.dataset.learner))).sort(), own.map(l => l.id).sort());
   await page.evaluate(id => { history.pushState({ screen: 'learners', with: { learner: id } }, '', '#learners'); }, theirs[0].id);
   await page.reload();
   await page.waitForSelector('.message');
   t.ok('an id of the other school opens nothing', (await t.text(page, '#view')).includes('not in the records of your school'));
   await o.shot('other-school');
+  o.refusals = 1;
   await o.end();
 }
 
