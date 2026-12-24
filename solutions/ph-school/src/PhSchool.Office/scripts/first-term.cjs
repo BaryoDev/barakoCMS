@@ -177,7 +177,7 @@ PARTS.learners = async () => {
   await again.leave();
 };
 
-const NAMES = LEARNERS.map(([last, first]) => `${last}, ${first}`);
+const NAMES = LEARNERS.map(([last, first]) => `${last}, ${first} G.`);
 const openLearner = async (it, tab, last) => {
   await it.tab(tab);
   await it.type('Find a learner by name or whole LRN', last);
