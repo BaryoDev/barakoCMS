@@ -1,9 +1,9 @@
-import { Refused, claimTab, get, onSignInNeeded, signedInSchool } from './api.js';
+import { Refused, claimTab, get, onOfficeBusy, onSignInNeeded, signedInSchool } from './api.js';
 import { $, button, done, fill, h, message, select } from './dom.js';
 import { whoAmI } from './me.js';
-import { forgetEverything, kept } from './records.js';
+import { forgetEverything, kept, useYear } from './records.js';
 import { leave, signInOver, signInPage, watchIdle } from './signin.js';
-import { today, yearName } from './words.js';
+import { count, today, yearName } from './words.js';
 import { forgetAll, mayLeave } from './work.js';
 import { attendance } from './screens/attendance.js';
 import { charges } from './screens/charges.js';
@@ -31,6 +31,14 @@ function say(text, bad) {
   $('last').textContent = text ?? '';
   $('last').classList.toggle('bad', Boolean(bad));
 }
+
+// The seconds are seen, and a screen reader hears the line once.
+onOfficeBusy((seconds, late) => {
+  const text = seconds ? `The office is busy, trying again in ${count(seconds, 'second')}.` : late ? 'The school server takes long to answer. Still waiting.' : '';
+  if (!text || $('busy').hidden) $('busy-told').textContent = text;
+  $('busy').hidden = !text;
+  $('busy-seconds').textContent = text;
+});
 
 // The address only ever holds the name of the screen. What is open on it is kept in the tab's history.
 function go(screen, more = {}, text) {
@@ -74,7 +82,7 @@ async function redraw(text, list) {
 function drawTabs() {
   fill($('tabs'), office.screens.map(s => h('a', {
     href: `#${s.id}`, 'aria-current': s.id === here.screen ? 'page' : null,
-    onclick: e => { e.preventDefault(); forgetEverything(); go(s.id); },
+    onclick: e => { e.preventDefault(); if (s.id === here.screen) forgetEverything(); go(s.id); },
   }, s.label)));
   $('tabs').querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
@@ -90,6 +98,7 @@ function drawTools() {
         if (!mayLeave()) { e.target.value = office.year.id; return; }
         forgetAll();
         office.year = office.years.find(y => y.id === e.target.value);
+        useYear(office.year.id);
         draw(false, `Now showing ${yearName(office.year.StartYear)}.`);
       },
     }),
@@ -105,6 +114,7 @@ const currentYear = years => {
 async function chooseYears() {
   office.years = office.me.reads('school-year') ? [...await kept('school-year')].sort((a, b) => a.StartYear - b.StartYear) : [];
   office.year = office.years.find(y => y.id === office.year?.id) ?? currentYear(office.years);
+  useYear(office.year?.id);
   drawTools();
 }
 
@@ -114,7 +124,8 @@ async function open() {
     $('folder').classList.add('quiet-folder');
     await signInPage();
   }
-  onSignInNeeded(async () => { await signInPage('Sign in to go on.'); });
+  let asking = null;
+  onSignInNeeded(() => asking ??= signInPage('Sign in to go on.').finally(() => { asking = null; }));
   office.me = await whoAmI();
   const again = why => signInOver(office.me, signedInSchool() ?? office.me.tenant, why);
   onSignInNeeded(() => again('You were signed out.'));

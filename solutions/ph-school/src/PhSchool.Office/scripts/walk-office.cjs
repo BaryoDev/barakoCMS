@@ -6,8 +6,11 @@ async function registrar(world, t) {
   const { page } = o;
   const api = await t.signInToApi('sample-one', 'registrar');
   await o.shot('learners');
-  const all = await api.get('/api/contents?contentType=learner&pageSize=1');
-  t.is('learners found', await t.text(page, '#found [role=status]'), `${all.totalItems} learners found.`);
+  t.ok('nobody is listed before something is typed', (await t.text(page, '#found')).includes('Type at least two letters'));
+  await page.fill('#search', 'HalimbawaA');
+  await t.quiet(page);
+  const all = (await api.all('learner')).filter(l => /halimbawaa/i.test(`${l.data.LastName} ${l.data.FirstName} ${l.data.MiddleName}`));
+  t.is('learners found', await t.text(page, '#found [role=status]'), `${all.length} learner${all.length === 1 ? '' : 's'} found.`);
 
   await t.press(page, '#add-learner');
   await o.shot('add-learner-empty');
@@ -61,7 +64,7 @@ async function registrar(world, t) {
   t.ok('a reload opens the same learner', (await t.text(page, '#learner-name')).includes(world.run));
   t.ok('an address with markup stays text', (await t.text(page, '#details')).includes(t.NASTY));
   await page.goBack();
-  await page.waitForSelector('#learners');
+  await page.waitForSelector('#search');
   t.ok('the back button goes to the list', await page.locator('#add-learner').count());
   await o.tab('Enrolment');
   await o.shot('enrolment');
@@ -75,13 +78,14 @@ async function cashier(world, t) {
   const o = await t.office('cashier');
   const { page } = o;
   const api = await t.signInToApi('sample-one', 'cashier');
-  const learner = (await api.get('/api/contents?contentType=learner&pageSize=100')).items.find(l => l.data.LastName.includes(world.run)).id;
+  const learner = (await api.all('learner')).find(l => l.data.LastName === world.lastName).id;
   const statement = day => api.get(`/api/schools/learners/${learner}/statement?schoolYear=2027&asOf=${day}`);
 
   await t.spoil(page);
   await page.reload();
   await page.waitForSelector('#search');
-  await page.fill('#search', world.run);
+  await page.fill('#search', world.lastName);
+  await t.quiet(page);
   t.ok('a name with markup stays text', (await t.text(page, '#learners')).includes(t.NASTY));
   t.is('no picture came out of a name', await page.locator('#view img').count(), 0);
   await o.shot('find');
@@ -104,7 +108,7 @@ async function cashier(world, t) {
 
   await payment(o, t, { amount: '10', paidOn: '2027-06-21', receiptNumber: receipt });
   await page.waitForSelector('#receipt-used');
-  t.ok('the used receipt is named', (await t.text(page, '#receipt-used')).includes('₱2,000.35 on 20 Jun 2027'));
+  t.ok('the used receipt is told', (await t.text(page, '#receipt-used')).includes('₱2,000.35 on 20 Jun 2027'));
   t.is('nothing was posted', (await statement('2027-06-21')).familyOwes, 19499.8);
   await o.shot('receipt-used');
   await t.press(page, '#post-anyway');
@@ -137,6 +141,7 @@ async function cashier(world, t) {
   t.is('owed after a discount', await t.text(page, '#family-owes'), '₱19,400.00');
   t.is('the server agrees after the discount', (await statement('2027-06-22')).familyOwes, 19400);
   await lostAnswer(o, t, statement);
+  o.refusals = 1;
   await o.end();
 }
 
@@ -184,7 +189,7 @@ async function chargeFees(world, t) {
 async function enrolNow(world, t) {
   const o = await t.office('registrar');
   const { page } = o;
-  await page.fill('#search', world.run);
+  await page.fill('#search', world.lastName);
   await learnerRow(page, world.run).click();
   await page.waitForSelector('[data-step=Enrolled]');
   await t.press(page, '[data-step=Enrolled]');

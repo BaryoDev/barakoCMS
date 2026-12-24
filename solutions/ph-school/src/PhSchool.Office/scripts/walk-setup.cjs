@@ -13,6 +13,7 @@ async function principal(world, t) {
   const api = await t.signInToApi('sample-one', 'principal');
   t.is('tabs of a principal', await page.locator('#tabs a').allInnerTexts(), ['Learners', 'Enrolment', 'Payments', 'Vouchers', 'Classes', 'Attendance', 'School set-up']);
   t.is('a principal adds no learner', await page.locator('#add-learner').count(), 0);
+  await page.fill('#search', 'HalimbawaA');
   await t.press(page, '#learners button');
   t.is('and changes none', await page.locator('#edit-details, [data-step], #list-guardian [data-add]').count(), 0);
   await o.shot('learner');
@@ -88,11 +89,19 @@ async function leaving(world, t) {
     await open(names[i]);
     t.is(`${to} starts enrolled`, await step('Enrolled', { on: '2027-06-14' }), 'Enrolled');
     if (i === 0) {
-      await page.click('text="Move to another section"');
+      await t.press(page, 'text="Move to another section"');
       await o.field('Section', { label: (await page.locator('[data-field=Section] option').allInnerTexts()).find(x => x.includes(world.run)) });
       await t.press(page, '#this-year button[type=submit]');
       await t.saved(page);
       t.ok('the section changed', (await t.text(page, '#this-year .facts')).includes(`Moved ${world.run}`));
+    }
+    if (to === 'Completed') {
+      await t.press(page, '[data-step=Completed]');
+      await o.field('on', values.on);
+      await page.click('#this-year .panel button[type=submit]');
+      t.ok('completing asks once more', (await t.text(page, '#this-year .message')).includes('Is the school year over for this learner?'));
+      await o.shot('complete');
+      await page.click('#this-year .panel button:text("Cancel")');
     }
     t.is(`the screen after ${to}`, await step(to, values), to);
     const found = (await api.get(`/api/contents?contentType=learner&filter[LastName][eq]=${names[i]}`)).items[0].id;

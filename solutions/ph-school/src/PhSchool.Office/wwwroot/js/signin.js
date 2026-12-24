@@ -1,4 +1,4 @@
-import { Refused, answerCode, get, lock, signIn, signOut } from './api.js';
+import { Refused, answerCode, get, lock, signIn, signOut, stillUsed } from './api.js';
 import { $, button, fill, h } from './dom.js';
 import { form } from './form.js';
 import { forgetAll } from './work.js';
@@ -42,7 +42,7 @@ function askFor(place, { fixed, title, text, more }) {
       const entry = form({
         fields: [{ name: 'code', label: 'Code from your authenticator app', required: true, autocomplete: 'one-time-code', inputmode: 'numeric' }],
         action: 'Go on', cancel: first,
-        async save({ code }) { await answerCode(school, challenge, code); finish(); },
+        async save({ code }) { await answerCode(school, challenge, code.replace(/\s/g, '')); finish(); },
       });
       fill(place, h('div.wide.narrow', null, h('h2', { class: 'space-below' }, 'One more step'), entry));
       entry.box('code').focus();
@@ -89,11 +89,15 @@ export async function leave() {
 
 export function watchIdle(ask) {
   let last = Date.now();
-  for (const kind of ['pointerdown', 'keydown', 'scroll']) addEventListener(kind, () => { last = Date.now(); }, { passive: true, capture: true });
-  setInterval(() => {
+  const look = () => {
     if (Date.now() - last < IDLE_MINUTES * 60_000 || asking) return;
     last = Date.now();
     lock();
     ask(`Nobody used this page for ${IDLE_MINUTES} minutes.`);
-  }, 15_000);
+  };
+  // A computer that slept wakes up with the page still open, so the first touch looks at the clock before it counts.
+  const touched = () => { look(); last = Date.now(); if (!asking) stillUsed(); };
+  for (const kind of ['pointerdown', 'keydown', 'scroll']) addEventListener(kind, touched, { passive: true, capture: true });
+  document.addEventListener('visibilitychange', look);
+  setInterval(look, 15_000);
 }

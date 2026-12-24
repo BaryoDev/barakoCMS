@@ -1,8 +1,11 @@
-import { spaced } from './words.js';
+import { count, spaced } from './words.js';
 
 // The refresh token stays in this tab's sessionStorage, so a reload does not sign the person out and
 // two people can work in two tabs. The access token is only ever in memory. Neither goes in a URL.
+// A browser that opens its last tabs again brings sessionStorage back, so the time of the last use stands
+// with the token, and after a few minutes away the password is asked again.
 const KEPT = 'school-office';
+const AWAY = 5 * 60_000;
 let kept = JSON.parse(sessionStorage.getItem(KEPT) ?? 'null');
 let access = null;
 let refreshing = null;
@@ -13,7 +16,7 @@ export const signedInSchool = () => kept?.school ?? null;
 export const onSignInNeeded = ask => { askAgain = ask; };
 
 export class Refused extends Error {
-  constructor(status, reasons) { super(reasons[0]?.text ?? 'Refused'); this.status = status; this.reasons = reasons; }
+  constructor(status, reasons, { answer = null, text = '' } = {}) { super(reasons[0]?.text ?? 'Refused'); Object.assign(this, { status, reasons, answer, text }); }
 }
 
 const keep = value => {
@@ -23,8 +26,11 @@ const keep = value => {
 
 const useTokens = (school, answer) => {
   access = { token: answer.token, until: Date.parse(answer.expiry) };
-  keep({ school, refresh: answer.refreshToken, tab: kept?.tab ?? newId() });
+  keep({ school, refresh: answer.refreshToken, tab: kept?.tab ?? newId(), used: Date.now() });
 };
+
+export const stillUsed = () => { if (kept && Date.now() - kept.used > 10_000) keep({ ...kept, used: Date.now() }); };
+const wasUsedJustNow = () => { const away = Date.now() - kept.used; return away >= 0 && away < AWAY; };
 
 export function newId() {
   const b = crypto.getRandomValues(new Uint8Array(16));
@@ -37,6 +43,7 @@ export function newId() {
 // A duplicated tab copies sessionStorage, and two tabs spending one refresh token would sign both out.
 // The tab that holds the lock goes on; the copy has to sign in for itself.
 export async function claimTab() {
+  if (kept && (!kept.refresh || !wasUsedJustNow())) await signOut();
   if (!kept || !navigator.locks) return;
   for (let tries = 0; tries < 8; tries++) {
     if (await holdTab()) return;
@@ -52,7 +59,18 @@ const holdTab = () => new Promise(answer => {
   });
 });
 
+const unanswered = () => new Refused(0, [{ text: 'The school server did not answer, so nobody knows yet whether it was saved. What you typed is still here. Check the connection, then press the same button again. It will not be saved twice.' }]);
+
+// Requests that take long, since the server can also let one wait without a word.
+const SLOW = 4000;
+const late = new Set();
+let quietUntil = 0;
+let tellBusy = () => {};
+export const onOfficeBusy = tell => { tellBusy = () => tell(Math.max(0, Math.ceil((quietUntil - Date.now()) / 1000)), late.size > 0); };
+
 const send = async (method, path, { body, type, school, token, headers } = {}) => {
+  const mine = {};
+  const slow = setTimeout(() => { late.add(mine); tellBusy(); }, SLOW);
   try {
     return await fetch(path, {
       method, cache: 'no-store', redirect: 'error', body,
@@ -62,14 +80,45 @@ const send = async (method, path, { body, type, school, token, headers } = {}) =
       },
     });
   } catch {
-    throw new Refused(0, [{ text: 'The school server did not answer. What you typed is still here. Check the connection, then press the same button again. It will not be saved twice.' }]);
+    throw unanswered();
+  } finally {
+    clearTimeout(slow);
+    if (late.delete(mine)) tellBusy();
   }
 };
 
-const json = async response => {
-  const text = await response.text();
-  try { return text ? JSON.parse(text) : null; } catch { return null; }
-};
+/*
+ * A whole office is one address to the server, and an address gets only so many requests a minute. When it
+ * says the office is busy, everything on this page waits as long as it asks and then goes on by itself.
+ * The few seconds more differ on each computer, so they do not all come back in the same moment.
+ */
+const LONGEST_WAIT = 150_000;
+
+async function waitItOut() {
+  for (let left; (left = quietUntil - Date.now()) > 0;) {
+    tellBusy();
+    await new Promise(next => setTimeout(next, Math.min(left, 1000)));
+  }
+  tellBusy();
+}
+
+const askedToWait = response => Number(response.headers.get('Retry-After')) || 10;
+
+// Only for a request that changes nothing, or that carries a key by which the server knows it again.
+async function patiently(request) {
+  const until = Date.now() + LONGEST_WAIT;
+  for (;;) {
+    if (quietUntil > Date.now()) await waitItOut();
+    const response = await request();
+    const wait = askedToWait(response) * 1000;
+    if (response.status !== 429 || Date.now() + wait > until) return response;
+    quietUntil = Math.max(quietUntil, Date.now() + wait + Math.random() * 3000);
+  }
+}
+
+const parsed = text => { try { return text ? JSON.parse(text) : null; } catch { return null; } };
+const textOf = response => response.text().catch(() => { throw unanswered(); });
+export const json = async response => parsed(await textOf(response));
 
 const FALLBACK = {
   401: 'You are not signed in any more. Sign in again.',
@@ -78,7 +127,6 @@ const FALLBACK = {
   409: 'Somebody else changed this at the same moment. Open it again and look before you save.',
   412: 'Somebody else changed this while you were typing. Open it again to see the newer version, then type your change once more.',
   413: 'The file is too large.',
-  429: 'Too many requests from this office. Wait one minute and try again. What you typed is still here.',
 };
 
 // Server sentences name a field as "Field 'Last name' (LastName)". The name goes to the box, the rest is shown.
@@ -90,10 +138,17 @@ const readReason = ({ name, reason }) => {
   return { field, text };
 };
 
+const busy = response => {
+  const wait = askedToWait(response);
+  return `The school server gets too many requests from this office at the moment. Nothing was changed, and what you typed is still here. Try again in ${wait > 90 ? count(Math.ceil(wait / 60), 'minute') : count(wait, 'second')}.`;
+};
+
 const refusal = async response => {
-  const answer = await json(response);
+  if (response.status === 429) return new Refused(429, [{ text: busy(response) }]);
+  const text = await textOf(response);
+  const answer = parsed(text);
   const reasons = response.status !== 403 && response.status !== 412 && answer?.errors?.length ? answer.errors.map(readReason) : [];
-  return new Refused(response.status, reasons.length ? reasons : [{ text: FALLBACK[response.status] ?? `The school server had a problem (${response.status}). Nothing you typed is lost. Try again, and tell whoever looks after the system if it goes on.` }]);
+  return new Refused(response.status, reasons.length ? reasons : [{ text: FALLBACK[response.status] ?? `The school server had a problem (${response.status}). Nothing you typed is lost. Try again, and tell whoever looks after the system if it goes on.` }], { answer, text });
 };
 
 export async function signIn(school, username, password) {
@@ -119,7 +174,7 @@ function finishSignIn(school, answer) {
 const refresh = () => refreshing ??= (async () => {
   try {
     if (!kept?.refresh) return false;
-    const response = await send('POST', '/api/auth/refresh', { school: kept.school, type: 'application/json', body: JSON.stringify({ refreshToken: kept.refresh }) });
+    const response = await patiently(() => send('POST', '/api/auth/refresh', { school: kept.school, type: 'application/json', body: JSON.stringify({ refreshToken: kept.refresh }) }));
     if (response.status >= 500 || response.status === 429) throw await refusal(response);
     if (!response.ok) { access = null; return false; }
     useTokens(kept.school, await json(response));
@@ -135,14 +190,22 @@ const token = async () => {
   return access.token;
 };
 
-// Signs in again over the page when the session has ended, and then does the same request once more.
-export async function call(method, path, { body, key, file, headers } = {}) {
-  const request = async () => send(method, path, {
-    school: kept?.school, token: await token(),
-    body: file ?? (body === undefined ? undefined : JSON.stringify(body)),
-    type: file ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : body === undefined ? undefined : 'application/json',
-    headers: { ...(key && { 'Idempotency-Key': key }), ...headers },
-  });
+/*
+ * Signs in again over the page when the session has ended, and then does the same request once more.
+ * `asks` says that a POST only asks something, so it may be sent again without a key.
+ */
+export async function call(method, path, { body, key, file, headers, asks = method === 'GET' } = {}) {
+  const once = async () => {
+    // First, since a sign-in on the way can be to another school.
+    const bearer = await token();
+    return send(method, path, {
+      school: kept?.school, token: bearer,
+      body: file ?? (body === undefined ? undefined : JSON.stringify(body)),
+      type: file ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : body === undefined ? undefined : 'application/json',
+      headers: { ...(key && { 'Idempotency-Key': key }), ...headers },
+    });
+  };
+  const request = () => asks || key ? patiently(once) : once();
   let response = await request();
   if (response.status === 401) {
     access = null;
@@ -153,6 +216,7 @@ export async function call(method, path, { body, key, file, headers } = {}) {
 }
 
 export const get = async path => json(await call('GET', path));
+export const ask = async (path, body) => json(await call('POST', path, { body, asks: true }));
 export const post = async (path, body, key) => json(await call('POST', path, { body, key }));
 export const put = async (path, body, key, headers) => json(await call('PUT', path, { body, key, headers }));
 
@@ -164,8 +228,8 @@ export function lock() {
 
 export async function signOut() {
   try {
-    if (kept && !access) await refresh();
-    if (kept) await send('POST', '/api/auth/logout', { school: kept.school, token: access?.token });
+    if (kept?.refresh && !access) await refresh();
+    if (access) await send('POST', '/api/auth/logout', { school: kept.school, token: access.token });
   } catch { /* The tokens are dropped here in any case. */ }
   access = null;
   keep(null);

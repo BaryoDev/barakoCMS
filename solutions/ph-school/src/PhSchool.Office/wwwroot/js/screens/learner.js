@@ -1,35 +1,39 @@
-import { Refused, get, post } from '../api.js';
+import { Refused, get } from '../api.js';
 import { button, done, facts, fill, h, linkButton, message, table, top } from '../dom.js';
 import { editor, panel } from '../editor.js';
 import { form } from '../form.js';
 import { recordList } from '../list.js';
-import { change, create, kept, learners as allLearners, nameOf, open } from '../records.js';
-import { byName, grade, shortDate, today, yearName } from '../words.js';
+import { once } from '../once.js';
+import { calledOf, change, create, enrolmentsOf, kept, learner, open } from '../records.js';
+import { byName, grade, recordCode, shortDate, today, yearName } from '../words.js';
 import { statusTag } from './learners.js';
 import { releaseAdvice, yearSteps } from './steps.js';
+
+// Not a rule of anybody, only wide enough for a child in school, to catch weight and height typed in each other's box.
+const farFrom = (least, most, what) => value => value < least || value > most ? `Children in school mostly have a ${what} between ${least} and ${most}.` : '';
 
 const NEEDED_FOR = { applying: 'to apply', assessment: 'before the fees', enrolment: 'to enrol' };
 
 export async function learnerPage(office, id) {
   const { me } = office;
-  const learner = (await allLearners()).byId.get(id);
-  if (!learner) return [top('Learner'), message('This learner is not in the records of your school', []), back(office)];
+  const it = await learner(id);
+  if (!it) return [top('Learner'), message('This learner is not in the records of your school', []), back(office)];
   const papers = h('div');
   const past = h('div.stacked');
   const drawPast = async () => { if (me.can('read_learner_record')) fill(past, await history(id), await releaseAdvice(id)); };
-  await drawPast();
-  const steps = office.year && me.reads('enrolment') && await yearSteps(office, id, { ondone: () => Promise.all([drawPapers(office, id, papers), drawPast()]) });
-  if (me.reads('learner-document') && office.year) await drawPapers(office, id, papers);
+  const [name, steps, told, people, moved, measured] = await Promise.all([
+    calledOf(id, office.year, me.reads('learner')),
+    office.year && me.reads('enrolment') && yearSteps(office, id, { ondone: () => Promise.all([drawPapers(office, id, papers), drawPast()]) }),
+    details(office, id), me.reads('guardian') && family(office, id), me.reads('transfer-record') && transfers(id, office), me.can('read_health_records') && measurings(office, id),
+    drawPast(), me.reads('learner-document') && office.year && drawPapers(office, id, papers),
+  ]);
   return [
     h('p', null, back(office)),
-    top(h('span.name', { id: 'learner-name' }, nameOf(learner)), null, h('div.actions', null,
+    top(h('span.name', { id: 'learner-name' }, name), null, h('div.actions', null,
       me.can('read_statement_of_account') && button('Open the account', () => office.go('payments', { learner: id })))),
     h('div.two.even', null,
       h('div.stacked', null, steps, papers),
-      h('div.stacked', null, await details(office, id), me.reads('guardian') && await family(office, id),
-        past,
-        me.reads('transfer-record') && await transfers(id, office),
-        me.can('read_health_records') && await measurings(office, id))),
+      h('div.stacked', null, told, people, past, moved, measured)),
   ];
 }
 
@@ -38,10 +42,10 @@ const back = office => linkButton('Back to all learners', () => office.go('learn
 async function details(office, id) {
   const box = h('section', { id: 'details' });
   async function draw(news) {
-    const { data } = await open(id);
+    const data = await learner(id);
     const edit = async () => {
-      const node = await editor({ type: 'learner', id, cancel: () => draw(), after: async () => {
-        fill(document.getElementById('learner-name'), nameOf((await allLearners()).byId.get(id)));
+      const node = await editor({ type: 'learner', id, office, cancel: () => draw(), after: async () => {
+        fill(document.getElementById('learner-name'), await calledOf(id, office.year, office.me.reads('learner')));
         await draw('The change is saved.');
       } });
       fill(box, panel('Change the details', node));
@@ -52,6 +56,7 @@ async function details(office, id) {
       ['Last name', data.LastName], ['First name', data.FirstName], row('Middle name', 'MiddleName'), row('Name extension', 'NameExtension'),
       row('LRN', 'Lrn') ?? (office.me.creates('learner') ? ['LRN', 'None yet'] : null),
       ['Sex', data.Sex === 'male' ? 'Male' : 'Female'], row('Birth date', 'BirthDate', shortDate), row('Address', 'Address'), row('Health notes', 'HealthNotes'),
+      ['In this system', recordCode(id)],
     ]), office.me.changes('learner') && h('p.space-above', null, button('Change the details', edit, { id: 'edit-details' })));
     if (news) box.querySelector('.done').focus();
   }
@@ -76,9 +81,12 @@ const transfers = (id, office) => recordList(office, {
   ],
 });
 
+const notReadable = rows => rows?.length > 0 && h('div.note.bad.space-below', null, h('p', null, h('b', null, 'Something stored here cannot be read, so it is not shown.')), h('ul.plain', null, rows.map(r => h('li', null, r.message))));
+
 async function history(id) {
   const record = await get(`/api/schools/learners/${id}/record`);
   return h('section', { id: 'history' }, h('h3', null, 'Every school year here'),
+    notReadable(record.notReadable),
     record.flags.length > 0 && h('div.note.space-below', null, record.flags.map(f => h('p', null, f.message))),
     table({ empty: 'No enrolment yet.' }, [
       { label: 'School year', cell: e => e.schoolYear },
@@ -87,10 +95,10 @@ async function history(id) {
     ], record.enrolments));
 }
 
-async function drawPapers(office, learner, box, news) {
+async function drawPapers(office, id, box, news) {
   const year = office.year.id;
-  const [asked, held, enrolments] = await Promise.all([kept('document-requirement', { SchoolYear: year }), kept('learner-document', { Learner: learner }), kept('enrolment', { SchoolYear: year })]);
-  const enrolment = enrolments.find(e => e.Learner === learner && !['Cancelled', 'Dropped', 'TransferredOut'].includes(e.state));
+  const [asked, held, enrolments] = await Promise.all([kept('document-requirement', { SchoolYear: year }), kept('learner-document', { Learner: id }), enrolmentsOf(id, year)]);
+  const enrolment = enrolments.find(e => !['Cancelled', 'Dropped', 'TransferredOut'].includes(e.state));
   const wanted = asked.filter(r => !enrolment || ((r.FromGrade ?? 0) <= enrolment.GradeLevel && enrolment.GradeLevel <= (r.ToGrade ?? 12) && (!r.Origin || r.Origin === enrolment.Origin)));
   const counted = held.filter(d => !d.SchoolYear || d.SchoolYear === year);
   const rows = [
@@ -98,16 +106,21 @@ async function drawPapers(office, learner, box, news) {
     ...counted.filter(d => !wanted.some(r => r.Code === d.Kind)).map(d => ({ code: d.Kind, name: asked.find(r => r.Code === d.Kind)?.Name ?? d.Kind, need: 'Not on the list of this grade level' })),
   ].sort((a, b) => byName(a.name, b.name));
   const trouble = h('div');
-  const mark = async (row, status) => {
+  const save = async (row, status, key) => {
     const there = counted.find(d => d.Kind === row.code);
+    if (there) {
+      const now = await open(there.id);
+      const data = { ...now.data, Status: status };
+      if (status === 'received') data.ReceivedOn ??= today(); else delete data.ReceivedOn;
+      await change('learner-document', there.id, data, now.tag, key);
+    } else await create('learner-document', { Learner: id, Kind: row.code, SchoolYear: year, Status: status, ...(status === 'received' && { ReceivedOn: today() }) }, key);
+    return `${row.name} is marked ${status}.`;
+  };
+  for (const row of rows) row.save = once((status, key) => save(row, status, key));
+  const mark = async (row, status) => {
     try {
-      if (there) {
-        const now = await open(there.id);
-        const data = { ...now.data, Status: status };
-        if (status === 'received') data.ReceivedOn ??= today(); else delete data.ReceivedOn;
-        await change('learner-document', there.id, data, now.tag);
-      } else await create('learner-document', { Learner: learner, Kind: row.code, SchoolYear: year, Status: status, ...(status === 'received' && { ReceivedOn: today() }) });
-      await drawPapers(office, learner, box, `${row.name} is marked ${status}.`);
+      const { answer } = await row.save(status);
+      await drawPapers(office, id, box, answer);
       box.querySelector(`[data-paper="${CSS.escape(row.code)}"] [aria-pressed=true]`)?.focus();
     } catch (problem) {
       if (!(problem instanceof Refused)) throw problem;
@@ -130,32 +143,35 @@ async function drawPapers(office, learner, box, news) {
 
 async function measurings(office, id) {
   const box = h('section', { id: 'measurings' });
-  const enrolment = office.year && (await kept('enrolment', { SchoolYear: office.year.id })).find(e => e.Learner === id && e.state === 'Enrolled');
+  const enrolment = office.year && (await enrolmentsOf(id, office.year.id)).find(e => e.state === 'Enrolled');
   async function draw(news) {
-    const { measurings: rows } = await get(`/api/schools/learners/${id}/health`);
-    const add = () => {
+    const { measurings: rows, notReadable: broken } = await get(`/api/schools/learners/${id}/health`);
+    // Nobody reads a health record as an entry, only here, so there is no version to send back with a change.
+    const measure = old => {
       const node = form({
         fields: [
-          { name: 'MeasuredOn', label: 'Measured on', type: 'date', value: today(), required: true },
-          { name: 'WeightKg', label: 'Weight in kilograms', type: 'number', required: true },
-          { name: 'HeightCm', label: 'Height in centimetres', type: 'number', required: true },
-          { name: 'Remarks', label: 'Remarks', max: 500 },
+          { name: 'MeasuredOn', label: 'Measured on', type: 'date', value: old?.measuredOn ?? today(), within: office.year, required: true },
+          { name: 'WeightKg', label: 'Weight in kilograms', type: 'number', value: old?.weightKg, unit: 'kg', odd: farFrom(10, 120, 'weight in kilograms'), required: true },
+          { name: 'HeightCm', label: 'Height in centimetres', type: 'number', value: old?.heightCm, unit: 'cm', odd: farFrom(75, 200, 'height in centimetres'), required: true },
+          { name: 'Remarks', label: 'Remarks', max: 500, value: old?.remarks },
         ],
-        action: 'Save the measuring', cancel: () => draw(),
+        action: old ? 'Save the change' : 'Save the measuring', cancel: () => draw(),
         async save(values, key) {
-          await post('/api/contents', { contentType: 'health-record', data: { Enrolment: enrolment.id, ...values } }, key);
-          return () => draw('The measuring is saved.');
+          if (old) await change('health-record', old.id, { Enrolment: old.enrolmentId, ...values }, null, key);
+          else await create('health-record', { Enrolment: enrolment.id, ...values }, key);
+          return () => draw(old ? 'The measuring is changed.' : 'The measuring is saved.');
         },
       });
-      fill(box, panel('Add a measuring', node));
+      fill(box, panel(old ? 'Change a measuring' : 'Add a measuring', node));
       node.querySelector('input').focus();
     };
-    fill(box, h('h3', null, 'Weight and height'), h('p.hint.space-below', null, 'Private health data of a child, for School Form 8 only.'), news && h('div.space-below', null, done(news)),
+    fill(box, h('h3', null, 'Weight and height'), h('p.hint.space-below', null, 'Private health data of a child, for School Form 8 only.'), news && h('div.space-below', null, done(news)), notReadable(broken),
       table({ empty: 'Nothing measured yet.' }, [
         { label: 'Date', cell: m => shortDate(m.measuredOn) }, { label: 'Weight', num: true, cell: m => `${m.weightKg} kg` }, { label: 'Height', num: true, cell: m => `${m.heightCm} cm` },
         { label: 'Remarks', cell: m => m.remarks },
+        ...(office.me.changes('health-record') ? [{ label: '', cell: m => linkButton('Change', () => measure(m), { 'aria-label': `Change the measuring of ${shortDate(m.measuredOn)}` }) }] : []),
       ], rows),
-      enrolment && office.me.creates('health-record') && h('p.space-above', null, button('Add a measuring', add)));
+      enrolment && office.me.creates('health-record') && h('p.space-above', null, button('Add a measuring', () => measure())));
   }
   await draw();
   return box;

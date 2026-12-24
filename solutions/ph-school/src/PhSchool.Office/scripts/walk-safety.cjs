@@ -8,18 +8,22 @@ async function safety(world, t) {
 async function otherSchool(world, t) {
   const one = await t.signInToApi('sample-one', 'registrar');
   const two = await t.signInToApi('sample-two', 'registrar');
-  const theirs = (await one.get('/api/contents?contentType=learner&pageSize=100')).items;
+  const theirs = (await one.all('learner'));
   t.ok('the first school has learners', theirs.length >= 8);
   t.is('a learner of the other school by id', (await two.ask('GET', `/api/contents/${theirs[0].id}`)).status, 404);
   const o = await t.office('registrar', 'sample-two');
   const { page } = o;
-  const own = (await two.get('/api/contents?contentType=learner&pageSize=100')).items;
+  const own = (await two.all('learner'));
+  t.ok('the second school has learners', own.length > 0);
+  await page.fill('#search', 'halimbawa');
+  await t.quiet(page);
   t.is('only the own learners', (await page.locator('#learners [data-learner]').evaluateAll(all => all.map(b => b.dataset.learner))).sort(), own.map(l => l.id).sort());
   await page.evaluate(id => { history.pushState({ screen: 'learners', with: { learner: id } }, '', '#learners'); }, theirs[0].id);
   await page.reload();
   await page.waitForSelector('.message');
   t.ok('an id of the other school opens nothing', (await t.text(page, '#view')).includes('not in the records of your school'));
   await o.shot('other-school');
+  o.refusals = 1;
   await o.end();
 }
 
@@ -53,13 +57,17 @@ async function sessionEnds(world, t) {
   await t.press(page, '#pay');
   await o.field('amount', '123.45');
   await o.field('description', 'typed before the session ended');
+  // Asked and answered first, so the next press goes to the server.
+  await o.field('paidOn', '2027-06-30');
+  await page.click('#working button[type=submit]');
+  await page.waitForSelector('[data-sure]');
   // Ends the session at the server, as an administrator would. The next request is answered 401.
   const headers = { Authorization: bearer, 'X-Tenant': 'sample-one' };
   t.ok('the session is ended', (await fetch(`${world.URL}/api/auth/logout`, { method: 'POST', headers })).ok);
   await page.route('**/payments', async (route, request) => {
     if (request.headers().authorization && !world.ended) { world.ended = true; await route.fulfill({ status: 401, body: '' }); } else await route.continue();
   });
-  await page.click('#working button[type=submit]');
+  await page.click('[data-sure]');
   await page.waitForSelector('#cover:not([hidden]) [data-field=password]');
   t.is('no record is on the page while it asks', await page.locator('#main').isVisible(), false);
   await o.shot('sign-in-again');

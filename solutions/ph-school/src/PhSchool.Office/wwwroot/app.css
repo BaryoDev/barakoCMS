@@ -89,6 +89,7 @@ tfoot tr:first-child>*{border-top:2px solid var(--rule)}
 .figures dd{margin:0;font-size:27px;font-weight:700;line-height:1.2;white-space:nowrap}
 
 .note{border:1.5px solid var(--rule);background:var(--wash);border-radius:8px;padding:14px 16px}
+.note.space-above{margin-bottom:16px}
 .note.bad{border-color:var(--red);background:var(--red-wash)}
 .note p+p,.note p+.actions{margin-top:8px}
 
@@ -212,3 +213,5 @@ td>.link{white-space:nowrap}
 .message li,.note li{overflow-wrap:anywhere}
 @media(min-width:600px){.two-wide{grid-column:span 2}}
 .level{align-self:end}
+#busy{position:fixed;inset-inline:0;bottom:0;z-index:20;padding:12px 16px;text-align:center;background:var(--folder);color:var(--folder-ink);border-top:2px solid var(--folder-edge)}
+.unseen{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

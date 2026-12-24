@@ -3,7 +3,6 @@ using barakoCMS.Extensions;
 using barakoCMS.Infrastructure.Logging;
 using barakoCMS.Infrastructure.Security;
 using Microsoft.Extensions.Configuration.Json;
-using Microsoft.Extensions.FileProviders;
 using PhSchool.Run;
 using Serilog;
 
@@ -29,8 +28,10 @@ try
 
     var app = builder.Build();
     KeepNoCopyOfRecords(app);
+    var screens = new StaffScreens(Path.Combine(AppContext.BaseDirectory, "office"));
+    screens.ServeFiles(app);
     app.UseBarakoCMS();
-    ServeStaffScreens(app);
+    screens.ServePage(app);
     await app.ApplyMartenSchemaAsync();
     await DataSeeder.SeedAsync(app);
     await app.RunBarakoModuleSeedersAsync();
@@ -71,15 +72,3 @@ static void KeepNoCopyOfRecords(WebApplication app) => app.Use((context, next) =
 
     return next();
 });
-
-// After core, so the files get core's security headers. Asked for again each time, so an update is seen at once.
-static void ServeStaffScreens(WebApplication app)
-{
-    var files = new PhysicalFileProvider(Path.Combine(AppContext.BaseDirectory, "office"));
-    app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = files });
-    app.UseStaticFiles(new StaticFileOptions
-    {
-        FileProvider = files,
-        OnPrepareResponse = file => file.Context.Response.Headers.CacheControl = "no-cache",
-    });
-}

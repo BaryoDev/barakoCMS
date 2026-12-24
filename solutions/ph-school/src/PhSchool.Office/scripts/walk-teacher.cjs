@@ -8,13 +8,13 @@ async function teacher(world, t) {
   await t.press(page, '#classes button');
   await page.waitForSelector('#class-list');
   const cls = (await page.evaluate(() => history.state.with.cls));
-  const learners = (await api.get(`/api/schools/classes/${cls}/learners`)).items;
+  const learners = (await api.get(`/api/schools/classes/${cls}/learners?pageSize=100`)).items;
   t.is('the class list', await page.locator('#class-list tbody th').allInnerTexts(), learners.map(l => l.displayName));
 
   const title = `Quiz ${world.run}`;
   await t.press(page, '#add-item');
   await o.field('Title', title);
-  await o.field('Component', 'sample work');
+  await o.field('Component', { label: 'Written work' });
   await o.field('HighestPossibleScore', '20');
   await o.field('GivenOn', '2027-07-02');
   await o.shot('add-item');

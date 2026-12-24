@@ -1,8 +1,7 @@
-import { call, get } from '../api.js';
+import { call, get, json } from '../api.js';
 import { done, fill, h, linkButton, message, table, top } from '../dom.js';
-import { sectionName } from '../editor.js';
-import { kept, learners, nameOf } from '../records.js';
-import { byName, count, monthName, today, yearName } from '../words.js';
+import { byTyping, keepFor, kept } from '../records.js';
+import { byName, count, monthName, sectionName, today, yearName } from '../words.js';
 import { form as entryForm } from '../form.js';
 
 // The blank stays on the office's own computer. It is kept here so it is chosen once for a pile of learners.
@@ -12,8 +11,10 @@ const PROBLEMS = {
   TooManyItems: 'More items than the form has places for', MissingPath: 'The system has nothing for this box', WrongShape: 'The system could not write this box', NotANumber: 'Not a number, so it is not in the total',
 };
 
+const known = () => keepFor('forms', 15 * 60_000, async () => (await get('/api/schools/forms')).forms);
+
 async function list(office) {
-  const { forms } = await get('/api/schools/forms');
+  const forms = await known();
   const canFill = forms.filter(f => f.filledFrom);
   const cannot = forms.filter(f => !f.filledFrom);
   return [
@@ -35,10 +36,7 @@ async function needsOf(office, f) {
   const needs = new Set(f.needs);
   const fields = [];
   if (needs.has('sectionId')) fields.push({ name: 'sectionId', label: 'Section', type: 'choice', required: true, options: (await kept('section', { SchoolYear: office.year.id })).sort((a, b) => a.GradeLevel - b.GradeLevel || byName(a.Name, b.Name)).map(s => [s.id, sectionName(s)]) });
-  if (needs.has('learnerId')) {
-    const people = (await learners()).list.map(l => [l.id, `${nameOf(l)}${l.Lrn ? ` (LRN ends in ${l.Lrn.slice(-4)})` : ''}`]).sort((a, b) => byName(a[1], b[1]));
-    fields.push({ name: 'learnerId', label: 'Learner', type: 'pick', required: true, options: people });
-  }
+  if (needs.has('learnerId')) fields.push({ name: 'learnerId', label: 'Learner', type: 'pick', required: true, find: byTyping(office) });
   const own = months(office.year);
   const now = today().slice(0, 7);
   if (needs.has('month')) fields.push(own ? { name: 'month', label: 'Month', type: 'choice', required: true, options: own, value: own.some(m => m[0] === now) ? now : own[0][0] } : { name: 'month', label: 'Month', type: 'month', required: true });
@@ -48,7 +46,7 @@ async function needsOf(office, f) {
 
 async function one(office, id) {
   const back = h('p', null, linkButton('Back to all forms', () => office.go('forms'), { id: 'back' }));
-  const f = (await get('/api/schools/forms')).forms.find(x => x.id === id);
+  const f = (await known()).find(x => x.id === id);
   if (!f?.filledFrom) return [back, message('The system cannot fill this form yet', [])];
   if (!office.year) return [back, message('Add a school year first', [])];
   const result = h('div.space-above', { id: 'result' });
@@ -57,7 +55,7 @@ async function one(office, id) {
   const blank = h('input', { type: 'file', id: 'blank', accept: '.xlsx', onchange: e => { if (e.target.files[0]) blanks.set(id, e.target.files[0]); showBlank(); fill(result); } });
   showBlank();
   const query = values => new URLSearchParams({ ...values, ...(f.needs.includes('schoolYear') && { schoolYear: office.year.StartYear }) });
-  const send = (action, values) => call('POST', `/api/schools/forms/${id}/${action}?${query(values)}`, { file: blanks.get(id) });
+  const send = (action, values) => call('POST', `/api/schools/forms/${id}/${action}?${query(values)}`, { file: blanks.get(id), asks: true });
 
   const entry = entryForm({
     fields: await needsOf(office, f),
@@ -65,7 +63,7 @@ async function one(office, id) {
     onedit: () => fill(result),
     async save(values) {
       if (!blanks.has(id)) { fill(result, message('Choose the blank form first', [`Get it from ${f.blankFrom}`])); result.firstChild.focus(); return 'stay'; }
-      const answer = await send('check', values).then(r => r.json());
+      const answer = await json(await send('check', values));
       return () => { fill(result, outcome(answer, () => download(values))); result.firstChild.focus(); };
     },
   });
