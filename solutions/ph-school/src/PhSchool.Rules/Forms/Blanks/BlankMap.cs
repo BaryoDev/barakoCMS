@@ -16,6 +16,10 @@ namespace PhSchool.Rules.Forms.Blanks;
 /// Cells the blank splits too narrow to write in. The filler makes one cell of them and says so, because the
 /// form is changed there.
 /// </param>
+/// <param name="Shorten">
+/// Cells too narrow for a value as the form asks for it, such as a date without its year. The filler says so
+/// wherever it writes one.
+/// </param>
 /// <param name="Reviewed">What <see cref="BlankScan"/> points at in this blank, after somebody looked and found it to be part of the form.</param>
 /// <param name="Open">Parts nobody has decided how to fill. They stay blank.</param>
 public sealed record BlankMap(
@@ -30,7 +34,8 @@ public sealed record BlankMap(
     IReadOnlyList<OpenCells>? Open = null,
     IReadOnlyList<LeftoverCells>? Clear = null,
     IReadOnlyList<ReviewedFinding>? Reviewed = null,
-    IReadOnlyList<MergedRows>? Merge = null)
+    IReadOnlyList<ChangedCells>? Merge = null,
+    IReadOnlyList<ChangedCells>? Shorten = null)
 {
     // A map only places values, so the page a layout needs is never used.
     private static readonly PageSetup NoPage = new(PaperSize.A4, PageOrientation.Portrait);
@@ -43,7 +48,9 @@ public sealed record BlankMap(
 
     public IReadOnlyList<ReviewedFinding> Reviewed { get; init; } = Reviewed ?? [];
 
-    public IReadOnlyList<MergedRows> Merge { get; init; } = Merge ?? [];
+    public IReadOnlyList<ChangedCells> Merge { get; init; } = Merge ?? [];
+
+    public IReadOnlyList<ChangedCells> Shorten { get; init; } = Shorten ?? [];
 
     public static BlankMap Parse(string json)
     {
@@ -68,7 +75,7 @@ public sealed record BlankMap(
         HashSet<string> sheets = new(Sheets.Select(sheet => sheet.Name), StringComparer.Ordinal);
         problems.AddRange(Anchors.Select(anchor => anchor.Sheet)
             .Concat(Open.Select(open => open.Sheet))
-            .Concat(Merge.Select(rows => rows.Sheet))
+            .Concat(Merge.Concat(Shorten).Select(cells => cells.Sheet))
             .Concat(Repeats.SelectMany(repeat => repeat.Places).Select(place => place.Sheet))
             .Where(name => !sheets.Contains(name))
             .Distinct()
@@ -80,6 +87,8 @@ public sealed record BlankMap(
         problems.AddRange(Merge.Where(rows => !CellRange.TryParse(rows.Range, out CellRange range) || range.From.Column == range.To.Column)
             .Select(rows => $"'{rows.Range}' has no cells to make one of."));
         problems.AddRange(Merge.Where(rows => rows.Reason.Length == 0).Select(rows => $"{rows.Sheet}!{rows.Range} is merged without a reason."));
+        problems.AddRange(Shorten.Where(cells => !CellRange.TryParse(cells.Range, out _)).Select(cells => $"'{cells.Range}' is not a cell range."));
+        problems.AddRange(Shorten.Where(cells => cells.Reason.Length == 0).Select(cells => $"{cells.Sheet}!{cells.Range} is shortened without a reason."));
         problems.AddRange(Reviewed.Where(reviewed => reviewed.Reason.Length == 0).Select(reviewed => $"{reviewed.Place} is reviewed without a reason."));
         if (Anchors.Count == 0)
         {
@@ -213,8 +222,9 @@ public sealed record BlankRepeat(string List, IReadOnlyList<BlankPlace> Places, 
 /// <param name="Item">Counted from 0.</param>
 public sealed record BlankPlace(int Item, string Sheet, int RowsDown = 0);
 
-/// <param name="Range">Each row of it becomes one cell.</param>
-public sealed record MergedRows(string Sheet, string Range, string Reason)
+/// <summary>Cells where a filled copy is not as the official form has it, and why, in words for the person who prints it.</summary>
+/// <param name="Range">Where cells are merged, each row of it becomes one cell.</param>
+public sealed record ChangedCells(string Sheet, string Range, string Reason)
 {
     public override string ToString() => $"{Sheet}!{Range}";
 }

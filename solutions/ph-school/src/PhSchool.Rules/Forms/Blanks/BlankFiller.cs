@@ -8,11 +8,14 @@ namespace PhSchool.Rules.Forms.Blanks;
 /// One filled workbook, or several when a list has more learners than the blank has rows.
 /// </param>
 /// <param name="Problems">What was missing, left out or does not fit. It names places and paths, never a value.</param>
-/// <param name="Changed">Where the form itself is not as the official one: cells that were made one to have room for a value.</param>
+/// <param name="Changed">
+/// Where the copy is not as the official form has it: cells that were made one to have room for a value, and
+/// values written shorter than the form asks for.
+/// </param>
 /// <param name="IsTheMappedBlank">
 /// False when the file is another version of the blank, accepted because its printed text is where the map expects it.
 /// </param>
-public sealed record FilledBlank(IReadOnlyList<byte[]> Copies, IReadOnlyList<DrawProblem> Problems, IReadOnlyList<MergedRows> Changed, bool IsTheMappedBlank);
+public sealed record FilledBlank(IReadOnlyList<byte[]> Copies, IReadOnlyList<DrawProblem> Problems, IReadOnlyList<ChangedCells> Changed, bool IsTheMappedBlank);
 
 public static class BlankFiller
 {
@@ -58,7 +61,11 @@ public static class BlankFiller
             merged = copy.Merged;
         }
 
-        MergedRows[] changed = [.. map.Merge.Where(rows => merged.Any(row => row.Sheet == rows.Sheet && row.Range.Intersects(CellRange.Parse(rows.Range))))];
+        ChangedCells[] changed =
+        [
+            .. map.Merge.Where(rows => merged.Any(row => row.Sheet == rows.Sheet && row.Range.Intersects(CellRange.Parse(rows.Range)))),
+            .. map.Shorten.Where(cells => values.Any(value => value.Sheet == cells.Sheet && CellRange.Parse(cells.Range).Contains(value.At))),
+        ];
         return new FilledBlank(copies, problems, changed, known);
     }
 

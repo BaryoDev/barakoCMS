@@ -10,9 +10,9 @@ using Xunit;
 namespace PhSchool.Rules.Tests.Forms;
 
 /// <summary>Fills the real blanks. Every test that needs one is skipped where the folder with the blanks is not there.</summary>
-public sealed class OfficialBlankTests
+public sealed class OfficialBlankTests(FullSamples samples) : IClassFixture<FullSamples>
 {
-    private static readonly Dictionary<string, FormObject> Samples = new()
+    internal static readonly Dictionary<string, FormObject> Samples = new()
     {
         ["sf1-shs"] = SampleShsData.Sf1(),
         ["sf2-shs"] = SampleBlankData.Sf2Shs(),
@@ -136,30 +136,29 @@ public sealed class OfficialBlankTests
     [MemberData(nameof(Names))]
     public void The_text_the_map_expects_is_printed_on_the_blank(string name)
     {
-        BlankMap map = BlankMapFiles.Map(name);
-        WorkbookContents blank = WorkbookContents.Read(BlankMapFiles.Blank(map));
+        FullSample sample = samples.Of(name);
 
-        map.Anchors.Should().NotBeEmpty();
-        map.Anchors.Should().OnlyContain(anchor => Spaced(blank.Sheet(anchor.Sheet)![anchor.At]!.Text!) == anchor.Text);
+        sample.Map.Anchors.Should().NotBeEmpty();
+        sample.Map.Anchors.Should().OnlyContain(anchor => Spaced(sample.Before.Sheet(anchor.Sheet)![anchor.At]!.Text!) == anchor.Text);
     }
 
     [Theory]
     [MemberData(nameof(Names))]
     public void A_full_sample_changes_every_mapped_and_cleared_cell_and_no_other(string name)
     {
-        BlankMap map = BlankMapFiles.Map(name);
-        byte[] blank = BlankMapFiles.Blank(map);
-
-        FilledBlank filled = BlankFiller.Fill(map, blank, Samples[name]);
+        FullSample sample = samples.Of(name);
+        BlankMap map = sample.Map;
+        FilledBlank filled = sample.Filled;
 
         filled.IsTheMappedBlank.Should().BeTrue();
         filled.Problems.Should().BeEmpty();
-        byte[] copy = filled.Copies.Should().ContainSingle().Subject;
+        filled.Copies.Should().ContainSingle();
         HashSet<(string, string)> expected = Mapped(map);
         expected.Should().NotBeEmpty();
-        expected.UnionWith(HeldInClearedCells(map, blank));
+        Func<string, string> label = Labels(sample.Blank);
+        expected.UnionWith(HeldInClearedCells(map, sample.Before, label));
         expected.UnionWith(MergedRows(map));
-        (string, string)[] changed = [.. WorkbookComparer.Compare(blank, copy).Select(difference => (Label(blank, difference.Sheet), difference.At ?? "the sheet"))];
+        (string, string)[] changed = [.. sample.Differences.Select(difference => (label(difference.Sheet), difference.At ?? "the sheet"))];
         changed.Where(cell => !expected.Contains(cell)).Should().BeEmpty();
         expected.Except(changed).Should().BeEmpty();
     }
@@ -168,11 +167,10 @@ public sealed class OfficialBlankTests
     [MemberData(nameof(Names))]
     public void Styles_print_setup_protection_and_every_other_part_stay_as_they_were(string name)
     {
-        BlankMap map = BlankMapFiles.Map(name);
-        byte[] blank = BlankMapFiles.Blank(map);
-        byte[] copy = BlankFiller.Fill(map, blank, Samples[name]).Copies[0];
-        Dictionary<string, byte[]> before = WorkbookFiles.Parts(blank);
-        Dictionary<string, byte[]> after = WorkbookFiles.Parts(copy);
+        FullSample sample = samples.Of(name);
+        BlankMap map = sample.Map;
+        Dictionary<string, byte[]> before = WorkbookFiles.Parts(sample.Blank);
+        Dictionary<string, byte[]> after = WorkbookFiles.Parts(sample.Copy);
 
         after.Keys.Should().BeEquivalentTo(before.Keys);
         string[] changed = [.. before.Keys.Where(part => !before[part].AsSpan().SequenceEqual(after[part]))];
@@ -227,15 +225,13 @@ public sealed class OfficialBlankTests
     [MemberData(nameof(Names))]
     public void Every_cell_takes_the_value_the_data_has_for_it(string name)
     {
-        BlankMap map = BlankMapFiles.Map(name);
-        byte[] copy = BlankFiller.Fill(map, BlankMapFiles.Blank(map), Samples[name]).Copies[0];
-        WorkbookContents contents = WorkbookContents.Read(copy);
+        FullSample sample = samples.Of(name);
 
         string[] expected = ExpectedCells[name];
         expected.Should().NotBeEmpty();
-        foreach ((string sheet, string at, string value) in expected.Select(cell => cell.Split('|')).Select(cell => (map.Sheets[int.Parse(cell[0], CultureInfo.InvariantCulture)].Name, cell[1], cell[2])))
+        foreach ((string sheet, string at, string value) in expected.Select(cell => cell.Split('|')).Select(cell => (sample.Map.Sheets[int.Parse(cell[0], CultureInfo.InvariantCulture)].Name, cell[1], cell[2])))
         {
-            string? found = contents.Sheet(sheet)![at]?.ToString();
+            string? found = sample.After.Sheet(sheet)![at]?.ToString();
             found.Should().Be(value, $"of {sheet}!{at}");
         }
     }
@@ -244,13 +240,12 @@ public sealed class OfficialBlankTests
     [MemberData(nameof(Names))]
     public void Every_learner_has_as_much_room_for_a_value_as_the_first(string name)
     {
-        BlankMap map = BlankMapFiles.Map(name);
-        WorkbookContents copy = WorkbookContents.Read(BlankFiller.Fill(map, BlankMapFiles.Blank(map), Samples[name]).Copies[0]);
+        FullSample sample = samples.Of(name);
 
         List<string> narrower = [];
-        foreach ((BlankSheet sheet, BlockLayout block) in map.Sheets.SelectMany(sheet => sheet.Blocks.Select(block => (sheet, block))))
+        foreach ((BlankSheet sheet, BlockLayout block) in sample.Map.Sheets.SelectMany(sheet => sheet.Blocks.Select(block => (sheet, block))))
         {
-            SheetContents contents = copy.Sheet(sheet.Name)!;
+            SheetContents contents = sample.After.Sheet(sheet.Name)!;
             block.ItemsPerPage.Should().BeGreaterThan(1);
             narrower.AddRange(block.Cells.SelectMany(cell => Enumerable.Range(1, block.ItemsPerPage - 1).Select(item => Down(cell.At, item * block.RowsPerItem))
                 .Where(at => RoomAt(contents, at) < RoomAt(contents, cell.At) - 0.5)
@@ -271,14 +266,11 @@ public sealed class OfficialBlankTests
     [MemberData(nameof(Names))]
     public void An_open_part_stays_exactly_as_printed(string name)
     {
-        BlankMap map = BlankMapFiles.Map(name);
-        byte[] blank = BlankMapFiles.Blank(map);
-        byte[] copy = BlankFiller.Fill(map, blank, Samples[name]).Copies[0];
+        FullSample sample = samples.Of(name);
 
-        map.Open.Should().NotBeEmpty();
-        IReadOnlyList<WorkbookDifference> changed = WorkbookComparer.Compare(blank, copy);
-        changed.Should().NotBeEmpty();
-        changed.Should().NotContain(difference => map.Open.Any(open =>
+        sample.Map.Open.Should().NotBeEmpty();
+        sample.Differences.Should().NotBeEmpty();
+        sample.Differences.Should().NotContain(difference => sample.Map.Open.Any(open =>
             open.Sheet == difference.Sheet && CellRange.Parse(open.Range).Intersects(CellRange.Parse(difference.At!))));
     }
 
@@ -292,6 +284,22 @@ public sealed class OfficialBlankTests
         BlankMap map = BlankMapFiles.Map(name);
 
         map.Open.Select(open => $"{open.Sheet}!{open.Range}").Should().Contain(quarters.Split(' '));
+    }
+
+    [Theory]
+    [MemberData(nameof(Names))]
+    public void Every_date_without_its_year_is_told_and_no_other_value(string name)
+    {
+        FullSample sample = samples.Of(name);
+        HashSet<(string, string)> withoutYear = [.. sample.Map.Sheets.SelectMany(sheet => sheet.Blocks.SelectMany(block => block.Cells
+            .Where(cell => cell.DateFormat == "M/d")
+            .SelectMany(cell => Enumerable.Range(0, block.ItemsPerPage).Select(item => (sheet.Name, Down(cell.At, item * block.RowsPerItem))))))];
+
+        withoutYear.Should().HaveCount(name == "sf3-shs" ? 1560 : 0);
+        ChangedCells[] shorter = [.. sample.Filled.Changed.Except(sample.Map.Merge)];
+        HashSet<(string, string)> told = [.. Mapped(sample.Map).Where(cell => shorter.Any(cells => cells.Sheet == cell.Item1 && CellRange.Parse(cells.Range).Contains(CellAddress.Parse(cell.Item2))))];
+        told.SetEquals(withoutYear).Should().BeTrue();
+        sample.Filled.Changed.Should().Equal(sample.Map.Merge.Concat(sample.Map.Shorten));
     }
 
     [Fact]
@@ -352,21 +360,20 @@ public sealed class OfficialBlankTests
     private static HashSet<string> Addresses(BlankMap map) =>
         [.. Mapped(map).Select(cell => cell.Item2), .. map.Clear.SelectMany(clear => CellRange.Parse(clear.Range).Cells()).Select(cell => cell.ToString())];
 
-    private static IEnumerable<(string, string)> HeldInClearedCells(BlankMap map, byte[] blank)
-    {
-        IReadOnlyList<SheetContents> sheets = WorkbookContents.Read(blank).Sheets;
-        return map.Clear.SelectMany(clear => CellRange.Parse(clear.Range).Cells()
-            .Where(cell => sheets.Single(sheet => Label(blank, sheet.Name) == clear.Sheet).Cells.ContainsKey(cell))
+    private static IEnumerable<(string, string)> HeldInClearedCells(BlankMap map, WorkbookContents blank, Func<string, string> label) =>
+        map.Clear.SelectMany(clear => CellRange.Parse(clear.Range).Cells()
+            .Where(blank.Sheets.Single(sheet => label(sheet.Name) == clear.Sheet).Cells.ContainsKey)
             .Select(cell => (clear.Sheet, cell.ToString())));
-    }
 
     /// <summary>A hidden sheet by its position, so that a failing test never prints its name.</summary>
-    private static string Label(byte[] file, string? sheet)
+    private static Func<string, string> Labels(byte[] file)
     {
         XDocument workbook = XDocument.Load(new MemoryStream(WorkbookFiles.Parts(file)["xl/workbook.xml"]));
         XElement[] sheets = [.. workbook.Descendants().Where(element => element.Name.LocalName == "sheet")];
-        int position = Array.FindIndex(sheets, entry => (string?)entry.Attribute("name") == sheet);
-        return position >= 0 && (string?)sheets[position].Attribute("state") is "hidden" or "veryHidden" ? $"#{position + 1}" : sheet ?? "";
+        Dictionary<string, string> hidden = sheets.Index()
+            .Where(sheet => (string?)sheet.Item.Attribute("state") is "hidden" or "veryHidden")
+            .ToDictionary(sheet => (string)sheet.Item.Attribute("name")!, sheet => $"#{sheet.Index + 1}");
+        return name => hidden.GetValueOrDefault(name, name);
     }
 
     private static string Down(string at, int rows) => CellAddress.Parse(at).Offset(0, rows).ToString();

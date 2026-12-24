@@ -215,6 +215,10 @@
     { "sheet": "SHSF-3", "range": "AB15:AD52", "reason": "The blank leaves out in these rows the merged cells it has in others, so a remark does not fit." },
     { "sheet": "SHSF-3", "range": "AB56:AD91", "reason": "The blank leaves out in these rows the merged cells it has in others, so a remark does not fit." }
   ],
+  "shorten": [
+    { "sheet": "SHSF-3", "range": "D13:AA52", "reason": "The form asks for month, day and year. The columns are too narrow for the year, so only the month and day are written." },
+    { "sheet": "SHSF-3", "range": "D54:AA91", "reason": "The form asks for month, day and year. The columns are too narrow for the year, so only the month and day are written." }
+  ],
   "reviewed": [
     { "sheet": "SHSF-1", "place": "A11:A50 A52:A91", "reason": "Printed row numbers." },
     { "sheet": "SHSF-1", "place": "R10 R95:R97 R99", "reason": "Printed headings that start in a narrow column." },

@@ -77,6 +77,9 @@ into one, and tells you each time. This happens in:
 - SF5B-SHS: the name, in eight rows.
 - SF7-SHS: the third row of the tables of positions.
 
+In SF3-SHS the dates have no year, because the columns are too narrow for it. The form asks for month, day and
+year. The system writes the month and day, such as 10/15, and tells you. The school year is at the top.
+
 Some printed text is also written over:
 
 - SF1-SHS prints the row numbers in the LRN column. The LRN takes the place of the number.
@@ -84,8 +87,6 @@ Some printed text is also written over:
 
 ## Look at these before you print
 
-- **SF3-SHS dates.** The form asks for month, day and year, but the columns are too narrow. The system writes
-  the month and day, such as 10/15. The school year is at the top.
 - **SF4-SHS numbers.** Most columns have room for two digits. Excel shows ### or a rounded number when a
   number does not fit. The system tells you where. Make the column wider in your copy, or write the number by hand.
 - **BEEF.** We could only look at it in LibreOffice, which draws even the empty form wrongly. Open the first

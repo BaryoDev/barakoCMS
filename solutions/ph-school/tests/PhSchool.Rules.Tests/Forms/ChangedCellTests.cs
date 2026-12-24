@@ -65,6 +65,29 @@ public sealed class ChangedCellTests
     }
 
     [Fact]
+    public void A_value_written_shorter_than_the_form_asks_for_is_told_only_where_there_is_one()
+    {
+        const string rows = """{ "sheet": "Form", "range": "B5:B5", "reason": "the first" }, { "sheet": "Form", "range": "B6:B6", "reason": "the second" }""";
+        byte[] blank = Sheet();
+
+        FilledBlank filled = BlankFiller.Fill(Map(blank, shorten: rows), blank, Learners(1));
+
+        filled.Changed.Should().Equal(new ChangedCells("Form", "B5:B5", "the first"));
+        BlankFiller.Fill(Map(blank, shorten: rows), blank, Learners(2)).Changed.Should().HaveCount(2);
+    }
+
+    [Theory]
+    [InlineData("""{ "sheet": "Form", "range": "B", "reason": "x" }""", "*'B' is not a cell range*")]
+    [InlineData("""{ "sheet": "Form", "range": "B5", "reason": "" }""", "*B5 is shortened without a reason*")]
+    [InlineData("""{ "sheet": "Back", "range": "B5", "reason": "x" }""", "*without listing it*")]
+    public void A_map_with_a_shorter_value_that_makes_no_sense_is_refused(string shorten, string message)
+    {
+        Action parse = () => Map(Sheet(), shorten: shorten);
+
+        parse.Should().Throw<FormLayoutException>().WithMessage(message);
+    }
+
+    [Fact]
     public void A_value_takes_the_place_of_the_printed_word_and_row_number_only_where_there_is_one()
     {
         byte[] blank = Sheet();
@@ -133,7 +156,7 @@ public sealed class ChangedCellTests
 
     private static string Xml(byte[] file) => Encoding.UTF8.GetString(WorkbookFiles.Parts(file)["xl/worksheets/sheet1.xml"]);
 
-    private static BlankMap Map(byte[] blank, string merge = "") => BlankMap.Parse($$"""
+    private static BlankMap Map(byte[] blank, string merge = "", string shorten = "") => BlankMap.Parse($$"""
         {
           "form": "X3", "title": "Invented form",
           "blank": { "name": "x3.xlsx", "sha256": "{{Convert.ToHexString(SHA256.HashData(blank))}}", "sourcePage": "none" },
@@ -144,7 +167,8 @@ public sealed class ChangedCellTests
             "cells": [ { "at": "D1", "bind": "teacher", "replaces": "NAME" } ],
             "blocks": [ { "name": "learners", "list": "learners", "firstRow": 5, "itemsPerPage": 2, "cells": [
               { "at": "A5", "bind": "lrn", "replaces": "#index" }, { "at": "B5", "bind": "name" }, { "at": "E5", "bind": "subjects.0" } ] } ] } ],
-          "merge": [ {{merge}} ]
+          "merge": [ {{merge}} ],
+          "shorten": [ {{shorten}} ]
         }
         """);
 
