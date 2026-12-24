@@ -241,8 +241,8 @@
   {
     "id": "CVE-2026-116591",
     "package": "github.com/klauspost/compress",
-    "reason": "klauspost/compress v1.20.1 in /usr/bin/caddy of the newest caddy:alpine image (2.11.9, digest 003a9780, scanned with trivy on 2026-12-12); fixed in 1.20.2. Upstream has not released it: caddy 2.11.9 is the newest release and its go.mod still names 1.20.1, and master names 1.20.3 but is untagged. Watch the next caddy release and move the pin when its image ships it.",
-    "expires": "2026-12-26",
+    "reason": "klauspost/compress v1.20.1 in /usr/bin/caddy of the newest caddy:alpine image (2.11.9, digest 003a9780, still the newest on 2026-12-24); fixed in 1.20.2. Upstream has not released it: caddy 2.11.9 is the newest release and its go.mod still names 1.20.1, and master names 1.20.3 but is untagged. Watch the next caddy release and move the pin when its image ships it.",
+    "expires": "2027-01-15",
     "images": [
       "caddy"
     ]
@@ -471,18 +471,6 @@
     "expires": "2027-01-15",
     "images": [
       "pgvector/pgvector"
-    ]
-  },
-  {
-    "id": "CVE-2026-136270",
-    "package": "libc6",
-    "reason": "glibc 2.39-0ubuntu8.12 in the newest mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled-extra image (digest ec3eec86 on 2026-12-09, scanned with trivy); Ubuntu ships the fix in 2.39-0ubuntu8.13 but the image is not rebuilt yet, and a chiseled image has no package manager to upgrade it in place. Move the runtime pin when a rebuilt image exists.",
-    "expires": "2026-12-23",
-    "images": [
-      "scan/barako-cms",
-      "scan/barako-cms-decaf",
-      "ghcr.io/baryodev/barako-cms",
-      "ghcr.io/baryodev/barako-cms-decaf"
     ]
   },
   {
