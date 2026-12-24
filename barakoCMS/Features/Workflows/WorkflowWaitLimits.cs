@@ -44,6 +44,12 @@ internal static class WorkflowWaitLimits
     public static readonly TimeSpan PollTimeLimit = TimeSpan.FromSeconds(10);
 
     /// <summary>
+    /// How long the one request of a poll waits for the answer to start. Under <see cref="PollTimeLimit"/>, so
+    /// the request ends as a timeout of its own, which the outbound breaker counts, before the poll is cut off.
+    /// </summary>
+    internal static readonly TimeSpan PollTryTimeLimit = PollTimeLimit - TimeSpan.FromSeconds(1);
+
+    /// <summary>
     /// The most parked runs one signal reads at a time, and for a trigger that reads the truth the most it
     /// resumes itself. The rest are marked due for the runner, so a signal from the projection daemon does
     /// a bounded amount of work however many runs wait on one key.

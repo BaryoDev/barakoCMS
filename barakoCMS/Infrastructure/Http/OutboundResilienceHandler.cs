@@ -46,6 +46,12 @@ internal sealed class OutboundResilienceHandler(OutboundResilience resilience, I
     /// </summary>
     public static readonly HttpRequestOptionsKey<bool> Replayable = new("barako.outbound.replayable");
 
+    /// <summary>
+    /// Set by a caller that sends again on its own schedule, as a poll does. The request gets one try and no
+    /// retry, and the try ends this soon at the latest, so one that runs out of time counts against the host.
+    /// </summary>
+    public static readonly HttpRequestOptionsKey<TimeSpan> OneTry = new("barako.outbound.one-try");
+
     public const string Scope = "http";
 
     /// <summary>The largest body of unknown kind buffered so it can be sent again.</summary>
@@ -59,7 +65,9 @@ internal sealed class OutboundResilienceHandler(OutboundResilience resilience, I
         }
 
         var options = resilience.Options;
-        var retries = await CanSendBodyAgainAsync(request.Content) ? options.Retries : 0;
+        var once = request.Options.TryGetValue(OneTry, out var within);
+        var retries = !once && await CanSendBodyAgainAsync(request.Content) ? options.Retries : 0;
+        var attemptTimeout = once && within < options.AttemptTimeout ? within : options.AttemptTimeout;
         var replayable = IsReplayable(request);
         HttpResponseMessage? held = null;
 
@@ -70,7 +78,7 @@ internal sealed class OutboundResilienceHandler(OutboundResilience resilience, I
                 TenantOf(request),
                 uri.IdnHost.ToLowerInvariant(),
                 retries,
-                options.AttemptTimeout,
+                attemptTimeout,
                 async (number, token) =>
                 {
                     held?.Dispose();

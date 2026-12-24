@@ -1814,6 +1814,7 @@ internal sealed partial class WorkflowRunner(
             attempt.Status = AttemptStatus.Pending;
             attempt.Retryable = null;
             attempt.NextAttemptAt = DateTimeOffset.UtcNow.Add(WorkflowRetryPolicy.Backoff(attempt.Attempts, Random.Shared));
+            attempt.Wait = outcome.Ended ?? attempt.Wait; // the retry keeps what the last poll left
             return;
         }
 
