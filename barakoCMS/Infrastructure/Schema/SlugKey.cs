@@ -60,14 +60,16 @@ internal static class SlugKey
         """;
 
     /// <summary>
-    /// Marten does not declare the column, so left alone it would drop it under CreateOrUpdate, refuse
-    /// to start under CreateOnly and report it to db-assert. Add only migrations leave it in place.
+    /// Marten does not declare this column or the list columns, so left alone it would drop them under
+    /// CreateOrUpdate, refuse to start under CreateOnly and report them to db-assert. Add only
+    /// migrations leave them in place.
     /// </summary>
     public static void KeepColumn(IDocumentStore store) => Contents(store).AddOnlyMigrations = true;
 
     /// <summary>
     /// Add only migrations leave every undeclared column and index in place and report none of them.
-    /// These are the ones that are not this class's own, which <c>db-assert</c> still has to fail on.
+    /// These are the ones core did not add itself (the slug key and <see cref="ListColumns"/>), which
+    /// <c>db-assert</c> still has to fail on.
     /// </summary>
     public static async Task<IReadOnlyList<string>> OtherExtrasAsync(IDocumentStore store, CancellationToken ct)
     {
@@ -75,7 +77,7 @@ internal static class SlugKey
         await connection.OpenAsync(ct);
         var delta = await Contents(store).FindDeltaAsync(connection, ct);
         return delta.WithheldDrops
-            .Except([$"column {Column}", $"index {Index}"], StringComparer.OrdinalIgnoreCase)
+            .Except([$"column {Column}", $"index {Index}", .. ListColumns.Extras()], StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
 

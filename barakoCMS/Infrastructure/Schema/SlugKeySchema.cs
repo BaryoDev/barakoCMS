@@ -8,26 +8,29 @@ using DbCommandBuilder = Weasel.Core.DbCommandBuilder;
 namespace barakoCMS.Infrastructure.Schema;
 
 /// <summary>
-/// Creates the slug key with a new content table. A content table that already exists is left as it
-/// is: adding the column rewrites the table, which is a migration an operator runs.
+/// Creates the slug key and the list columns with a new content table. A content table that already
+/// exists is left as it is: adding a column rewrites the table, which is a migration an operator runs.
 /// </summary>
 internal sealed class SlugKeySchema(StoreOptions options)
     : FeatureSchemaBase("barako_slug_key", options.Advanced.Migrator)
 {
     protected override IEnumerable<ISchemaObject> schemaObjects()
     {
-        yield return new SlugKeyObject(options.DatabaseSchemaName);
+        var schema = options.DatabaseSchemaName;
+        yield return new ContentColumns(schema, SlugKey.Index, SlugKey.CreateSql(schema), SlugKey.DropSql(schema));
+        yield return new ContentColumns(schema, ListColumns.Index, ListColumns.CreateSql(schema), ListColumns.DropSql(schema));
     }
 
-    private sealed class SlugKeyObject(string schema) : ISchemaObject
+    /// <summary>Generated columns on the content table, known by the index over them.</summary>
+    private sealed class ContentColumns(string schema, string index, string create, string drop) : ISchemaObject
     {
-        public DbObjectName Identifier { get; } = new PostgresqlObjectName(schema, SlugKey.Index, SchemaUtils.IdentifierUsage.General);
+        public DbObjectName Identifier { get; } = new PostgresqlObjectName(schema, index, SchemaUtils.IdentifierUsage.General);
 
         public void WriteCreateStatement(Migrator migrator, TextWriter writer) =>
-            writer.WriteLine(SlugKey.CreateSql(schema));
+            writer.WriteLine(create);
 
         public void WriteDropStatement(Migrator migrator, TextWriter writer) =>
-            writer.WriteLine(SlugKey.DropSql(schema));
+            writer.WriteLine(drop);
 
         public void ConfigureQueryCommand(DbCommandBuilder builder)
         {
