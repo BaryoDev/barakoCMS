@@ -3216,6 +3216,8 @@ public static class ServiceCollectionExtensions
             await barakoCMS.Infrastructure.Schema.SlugKey.CheckAsync(store, CancellationToken.None);
             await barakoCMS.Infrastructure.Schema.ListColumns.CheckAsync(store, CancellationToken.None);
             await barakoCMS.Infrastructure.Schema.ListTotals.CheckAsync(store, CancellationToken.None);
+            await barakoCMS.Infrastructure.Schema.SearchSignatures.CheckAsync(
+                store, host.Services.GetService<ILoggerFactory>()?.CreateLogger("Database"), CancellationToken.None);
 
             // After the table exists, so a fresh database has day partitions before the first write.
             if (barakoCMS.Infrastructure.Partitioning.WebhookDeliveryPartitioning.IsEnabled(applyLockConfiguration))

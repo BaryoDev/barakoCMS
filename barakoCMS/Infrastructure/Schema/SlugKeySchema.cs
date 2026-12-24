@@ -10,7 +10,8 @@ namespace barakoCMS.Infrastructure.Schema;
 /// <summary>
 /// Creates the slug key, the list columns and the stored list totals with a new content table. A content
 /// table that already exists is left as it is: each is a migration an operator runs. The tenant policy
-/// of the totals table is the exception, and follows the tenant wall like any other policy.
+/// of the totals table and of the search signature table is the exception, and follows the tenant wall
+/// like any other policy.
 /// </summary>
 internal sealed class SlugKeySchema(StoreOptions options)
     : FeatureSchemaBase("barako_slug_key", options.Advanced.Migrator)
@@ -24,7 +25,9 @@ internal sealed class SlugKeySchema(StoreOptions options)
         yield return new NewContentOnly(
             schema, ListTotals.Table,
             ListTotals.CreateSql(schema, options.RlsTenantSessionSetting), ListTotals.DropSql(schema));
-        yield return new TotalsPolicy(schema, options.RlsTenantSessionSetting);
+        yield return new TablePolicy(schema, ListTotals.Table, options.RlsTenantSessionSetting);
+        // The search-signatures command creates its table. Nothing here does.
+        yield return new TablePolicy(schema, SearchSignatures.Table, options.RlsTenantSessionSetting, optional: true);
     }
 
     /// <summary>What is made only when the content table is, known by the name of an index or table.</summary>
@@ -58,16 +61,30 @@ internal sealed class SlugKeySchema(StoreOptions options)
     }
 
     /// <summary>
-    /// The tenant policy of a totals table that is there, so turning the wall on or off reaches it at
-    /// the start that reaches the content table.
+    /// The tenant policy of a table beside the content table, when that table is there, so turning the
+    /// wall on or off reaches it at the start that reaches the content table.
     /// </summary>
-    private sealed class TotalsPolicy(string schema, string? tenantSetting) : ISchemaObject
+    private sealed class TablePolicy(string schema, string table, string? tenantSetting, bool optional = false)
+        : ISchemaObject
     {
         public DbObjectName Identifier { get; } = new PostgresqlObjectName(
-            schema, $"{ListTotals.Table}_policy", SchemaUtils.IdentifierUsage.General);
+            schema, $"{table}_policy", SchemaUtils.IdentifierUsage.General);
 
-        public void WriteCreateStatement(Migrator migrator, TextWriter writer) =>
-            writer.WriteLine(ListTotals.PolicySql(schema, tenantSetting));
+        public void WriteCreateStatement(Migrator migrator, TextWriter writer)
+        {
+            var sql = TenantPolicy.Sql($"{schema}.{table}", tenantSetting);
+            // A full schema script, such as db-dump writes, also runs where the table was never made.
+            writer.WriteLine(optional
+                ? $"""
+                    DO $optional$
+                    BEGIN
+                        IF to_regclass('{schema}.{table}') IS NOT NULL THEN
+                            {sql}
+                        END IF;
+                    END $optional$;
+                    """
+                : sql);
+        }
 
         public void WriteDropStatement(Migrator migrator, TextWriter writer)
         {
@@ -79,7 +96,7 @@ internal sealed class SlugKeySchema(StoreOptions options)
             builder.Append("select c.relrowsecurity, c.relforcerowsecurity, exists (select 1 from pg_policy p ");
             builder.Append("where p.polrelid = c.oid and p.polname = 'marten_tenant_isolation') ");
             builder.Append("from pg_class c where c.oid = to_regclass(");
-            builder.AppendParameter($"{schema}.{ListTotals.Table}");
+            builder.AppendParameter($"{schema}.{table}");
             builder.Append(");");
         }
 
