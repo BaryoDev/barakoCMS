@@ -15,7 +15,47 @@ public sealed class OfficialBlankTests
     private static readonly Dictionary<string, FormObject> Samples = new()
     {
         ["sf5"] = SampleBlankData.Sf5(),
+        ["sf5k"] = SampleBlankData.Sf5Kinder(),
+        ["sf6"] = SampleBlankData.Sf6(),
+        ["sf8"] = SampleBlankData.Sf8(),
+        ["sf10-es"] = SampleBlankData.Sf10Elementary(),
         ["sf10-jhs"] = SampleBlankData.Sf10Jhs(),
+    };
+
+    // The place of the sheet in the map, the cell and its text.
+    private static readonly Dictionary<string, string[]> ExpectedCells = new()
+    {
+        ["sf5"] =
+        [
+            "0|C7|Invented Academy of Halimbawa", "0|A13|999900000001", "0|B32|BATANG, SUBOK 20 KATHA", "0|A34|999900000501",
+            "0|B59|DALAGANG, SUBOK 526 KATHA", "0|A33|20", "0|A61|46", "0|M17|101", "0|O32|307",
+        ],
+        ["sf5k"] =
+        [
+            "0|D4|Invented Academy", "0|B15|999900000001", "0|C44|BATANG, SUBOK 19 KATHA", "0|C45|BATANG, SUBOK 20 KATHA", "0|A53|28", "0|J53|Grade One Ready",
+            "0|C59|DALAGANG, SUBOK 501 KATHA", "0|G78|96", "0|A88|23", "0|A91|51", "0|R14|1011", "0|T38|2016", "0|S41|1017",
+        ],
+        ["sf6"] =
+        [
+            "0|D7|Invented Academy of Halimbawa", "0|C11|100", "0|E11|2100", "0|F12|201", "0|M15|1403", "0|T24|2607", "0|U26|708", "0|W26|2708", "0|C29|PUNONG B. HALIMBAWA",
+        ],
+        ["sf8"] =
+        [
+            "0|E5|Invented Academy", "0|B12|999900000001", "0|C56|BATANG, SUBOK 45", "0|C65|DALAGANG, SUBOK 501", "0|C108|DALAGANG, SUBOK 544",
+            "0|G12|01/02/2014", "0|I13|42.5", "0|C114|0", "0|I115|25", "0|N116|50", "0|A119|08/09/2027",
+        ],
+        ["sf10-es"] =
+        [
+            "0|E9|HALIMBAWA", "0|J10|999900000002", "0|D23|Invented Academy 0", "0|X23|Invented Academy 1", "0|D52|Invented Academy 2", "0|X52|Invented Academy 3",
+            "0|P30|75", "0|AT44|90", "0|P60|77", "0|AT74|92", "0|P45|80", "0|AT75|83", "0|G47|Conducted from: 04/05/2028 to 05/06/2028", "0|AA77|Conducted from: 04/05/2031 to 05/06/2031",
+            "1|B3|School: Invented Academy 4", "1|S32|School: Invented Academy 7", "1|B4|District: Sample I Division: Halimbawa", "1|S34|Classified as Grade: 8 Section: Ilang",
+            "1|L10|79", "1|AG53|96", "1|AG54|87", "1|W56|Date Conducted: 04/05/2035 to 05/06/2035", "1|AH62|1", "1|AH76|3",
+        ],
+        ["sf10-jhs"] =
+        [
+            "0|G7|HALIMBAWA", "0|M8|999900000001", "0|E21|Invented Academy 0", "0|AJ26|76", "0|AJ68|81", "0|AJ63|86", "0|B36|Invented Language 1", "0|AJ40|80",
+            "1|E3|Invented Academy 2", "1|AJ8|78", "1|E59|Invented Academy 4", "1|AJ78|84", "0|BB79|8", "1|BB89|11",
+        ],
     };
 
     public static TheoryData<string> Names => [.. Samples.Keys];
@@ -48,7 +88,7 @@ public sealed class OfficialBlankTests
 
     [Theory]
     [MemberData(nameof(Names))]
-    public void A_full_sample_changes_every_mapped_cell_and_no_other(string name)
+    public void A_full_sample_changes_every_mapped_and_cleared_cell_and_no_other(string name)
     {
         BlankMap map = BlankMapFiles.Map(name);
         byte[] blank = BlankMapFiles.Blank(map);
@@ -58,10 +98,12 @@ public sealed class OfficialBlankTests
         filled.IsTheMappedBlank.Should().BeTrue();
         filled.Problems.Should().BeEmpty();
         byte[] copy = filled.Copies.Should().ContainSingle().Subject;
-        HashSet<(string, string)> mapped = Mapped(map);
-        IReadOnlyList<WorkbookDifference> changed = WorkbookComparer.Compare(blank, copy);
-        mapped.Should().NotBeEmpty();
-        changed.Select(difference => (difference.Sheet, difference.At ?? "the sheet")).Should().BeEquivalentTo(mapped);
+        HashSet<(string, string)> expected = Mapped(map);
+        expected.Should().NotBeEmpty();
+        expected.UnionWith(HeldInClearedCells(map, blank));
+        (string, string)[] changed = [.. WorkbookComparer.Compare(blank, copy).Select(difference => (Label(blank, difference.Sheet), difference.At ?? "the sheet"))];
+        changed.Where(cell => !expected.Contains(cell)).Should().BeEmpty();
+        expected.Except(changed).Should().BeEmpty();
     }
 
     [Theory]
@@ -71,19 +113,56 @@ public sealed class OfficialBlankTests
         BlankMap map = BlankMapFiles.Map(name);
         byte[] blank = BlankMapFiles.Blank(map);
         byte[] copy = BlankFiller.Fill(map, blank, Samples[name]).Copies[0];
-        HashSet<(string, string)> mapped = Mapped(map);
         Dictionary<string, byte[]> before = WorkbookFiles.Parts(blank);
         Dictionary<string, byte[]> after = WorkbookFiles.Parts(copy);
 
-        before.Should().NotBeEmpty();
         after.Keys.Should().BeEquivalentTo(before.Keys);
-        HashSet<string> addresses = [.. mapped.Select(cell => cell.Item2)];
         string[] changed = [.. before.Keys.Where(part => !before[part].AsSpan().SequenceEqual(after[part]))];
-        changed.Should().NotBeEmpty().And.OnlyContain(part => part.StartsWith("xl/worksheets/sheet", StringComparison.Ordinal));
+        changed.Should().NotBeEmpty();
         foreach (string part in changed)
         {
-            WithoutValues(after[part], addresses, before[part]).Should().Be(WithoutValues(before[part], addresses, before[part]), $"{part} may only differ in mapped values");
+            // Cleared cells are on one sheet and mapped cells on others, so an address of one is looser than needed on the other.
+            bool same = part.StartsWith("xl/worksheets/sheet", StringComparison.Ordinal)
+                ? WithoutValues(after[part], Addresses(map), before[part]) == WithoutValues(before[part], Addresses(map), before[part])
+                : ExpectedPart.IsAsExpected(part, before[part], after[part], clears: map.Clear.Count > 0);
+            same.Should().BeTrue($"{part} may only differ in mapped, cleared and personal values");
         }
+    }
+
+    [Theory]
+    [MemberData(nameof(Names))]
+    public void Nothing_is_left_in_a_copy_that_nobody_looked_at(string name)
+    {
+        BlankMap map = BlankMapFiles.Map(name);
+        byte[] blank = BlankMapFiles.Blank(map);
+
+        // A file with an unknown hash is only filled when the scan finds nothing beyond what the map lists.
+        FilledBlank filled = BlankFiller.Fill(map with { Blank = map.Blank with { Sha256 = "another" } }, blank, Samples[name]);
+
+        filled.IsTheMappedBlank.Should().BeFalse();
+        BlankScan.Read(filled.Copies[0]).Should().NotContain(finding =>
+            finding.Kind == FindingKind.PersonalProperty || finding.Kind == FindingKind.SavedPath || finding.Kind == FindingKind.SavedResultOnHiddenSheet);
+    }
+
+    [Theory]
+    [MemberData(nameof(Names))]
+    public void Every_cell_the_map_clears_or_calls_reviewed_holds_something(string name)
+    {
+        BlankMap map = BlankMapFiles.Map(name);
+        byte[] blank = BlankMapFiles.Blank(map);
+        HashSet<(string?, string)> found = [.. BlankScan.Read(blank).SelectMany(finding => finding.Sheet is null || !CellRange.TryParse(finding.Place, out CellRange cells)
+            ? [((string?)finding.Sheet, finding.Place)]
+            : cells.Cells().Select(cell => ((string?)finding.Sheet, cell.ToString())))];
+
+        found.Should().NotBeEmpty();
+        (string?, string)[] listed =
+        [
+            .. map.Clear.SelectMany(clear => CellRange.Parse(clear.Range).Cells().Select(cell => ((string?)clear.Sheet, cell.ToString()))),
+            .. map.Reviewed.SelectMany(reviewed => reviewed.Sheet is null || !CellRange.TryParse(reviewed.Place.Split(' ')[0], out _)
+                ? [(reviewed.Sheet, reviewed.Place)]
+                : reviewed.Place.Split(' ').SelectMany(place => CellRange.Parse(place).Cells()).Select(cell => ((string?)reviewed.Sheet, cell.ToString()))),
+        ];
+        listed.Except(found).Should().BeEmpty();
     }
 
     [Theory]
@@ -94,22 +173,9 @@ public sealed class OfficialBlankTests
         byte[] copy = BlankFiller.Fill(map, BlankMapFiles.Blank(map), Samples[name]).Copies[0];
         WorkbookContents contents = WorkbookContents.Read(copy);
 
-        (string Sheet, string At, string Value)[] expected = name == "sf5"
-            ?
-            [
-                (map.Sheets[0].Name, "C7", "Invented Academy of Halimbawa"), (map.Sheets[0].Name, "A13", "999900000001"),
-                (map.Sheets[0].Name, "B32", "BATANG, SUBOK 20 KATHA"), (map.Sheets[0].Name, "A34", "999900000501"),
-                (map.Sheets[0].Name, "B59", "DALAGANG, SUBOK 526 KATHA"), (map.Sheets[0].Name, "A33", "20"),
-                (map.Sheets[0].Name, "A61", "46"), (map.Sheets[0].Name, "M17", "101"), (map.Sheets[0].Name, "O32", "307"),
-            ]
-            :
-            [
-                ("Front", "G7", "HALIMBAWA"), ("Front", "M8", "999900000001"), ("Front", "E21", "Invented Academy 0"),
-                ("Front", "AJ26", "76"), ("Front", "AJ68", "81"), ("Front", "AJ63", "86"), ("Front", "B36", "Invented Language 1"), ("Front", "AJ40", "80"),
-                ("Back", "E3", "Invented Academy 2"), ("Back", "AJ8", "78"), ("Back", "E59", "Invented Academy 4"),
-                ("Back", "AJ78", "84"), ("Front", "BB79", "8"), ("Back", "BB89", "11"),
-            ];
-        foreach ((string sheet, string at, string value) in expected)
+        string[] expected = ExpectedCells[name];
+        expected.Should().NotBeEmpty();
+        foreach ((string sheet, string at, string value) in expected.Select(cell => cell.Split('|')).Select(cell => (map.Sheets[int.Parse(cell[0], CultureInfo.InvariantCulture)].Name, cell[1], cell[2])))
         {
             string? found = contents.Sheet(sheet)![at]?.ToString();
             found.Should().Be(value, $"of {sheet}!{at}");
@@ -178,11 +244,35 @@ public sealed class OfficialBlankTests
         return cells;
     }
 
+    /// <summary>The cells the map clears, by address on the whole workbook, with the mapped ones.</summary>
+    private static HashSet<string> Addresses(BlankMap map) =>
+        [.. Mapped(map).Select(cell => cell.Item2), .. map.Clear.SelectMany(clear => CellRange.Parse(clear.Range).Cells()).Select(cell => cell.ToString())];
+
+    private static IEnumerable<(string, string)> HeldInClearedCells(BlankMap map, byte[] blank)
+    {
+        IReadOnlyList<SheetContents> sheets = WorkbookContents.Read(blank).Sheets;
+        return map.Clear.SelectMany(clear => CellRange.Parse(clear.Range).Cells()
+            .Where(cell => sheets.Single(sheet => Label(blank, sheet.Name) == clear.Sheet).Cells.ContainsKey(cell))
+            .Select(cell => (clear.Sheet, cell.ToString())));
+    }
+
+    /// <summary>A hidden sheet by its position, so that a failing test never prints its name.</summary>
+    private static string Label(byte[] file, string? sheet)
+    {
+        XDocument workbook = XDocument.Load(new MemoryStream(WorkbookFiles.Parts(file)["xl/workbook.xml"]));
+        XElement[] sheets = [.. workbook.Descendants().Where(element => element.Name.LocalName == "sheet")];
+        int position = Array.FindIndex(sheets, entry => (string?)entry.Attribute("name") == sheet);
+        return position >= 0 && (string?)sheets[position].Attribute("state") is "hidden" or "veryHidden" ? $"#{position + 1}" : sheet ?? "";
+    }
+
     private static string Down(string at, int rows) => CellAddress.Parse(at).Offset(0, rows).ToString();
 
     private static string Spaced(string text) => Regex.Replace(text, @"\s+", " ", RegexOptions.CultureInvariant).Trim();
 
-    /// <summary>The sheet with every mapped cell emptied. A mapped cell the blank does not have at all is taken out.</summary>
+    /// <summary>
+    /// The sheet with every mapped or cleared cell emptied and without the stored results of formulas.
+    /// A mapped cell the blank does not have at all is taken out.
+    /// </summary>
     private static string WithoutValues(byte[] sheet, HashSet<string> mapped, byte[] blank)
     {
         static string At(XElement cell) => (string)cell.Attribute("r")!;
@@ -200,6 +290,12 @@ public sealed class OfficialBlankTests
             {
                 cell.Remove();
             }
+        }
+
+        foreach (XElement formula in document.Descendants().Where(element => element.Name.LocalName == "f").ToList())
+        {
+            formula.Parent!.Elements().Where(element => element.Name.LocalName == "v").Remove();
+            formula.Parent.Attribute("t")?.Remove();
         }
 
         return document.ToString(SaveOptions.DisableFormatting);

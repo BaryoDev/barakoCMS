@@ -20,6 +20,11 @@ public static class BlankFiller
     {
         WorkbookContents contents = WorkbookContents.Read(blank);
         bool known = string.Equals(Convert.ToHexString(SHA256.HashData(blank)), map.Blank.Sha256, StringComparison.OrdinalIgnoreCase);
+        FillOptions options = new()
+        {
+            Clear = [.. map.Clear.Select(cells => new CellsToClear(cells.Sheet, CellRange.Parse(cells.Range)))],
+            StripPersonalProperties = true,
+        };
         if (!known)
         {
             CheckAnchors(map, contents);
@@ -34,12 +39,19 @@ public static class BlankFiller
 
         // Nothing is written for a blank value, so whatever the blank prints there stays.
         List<BoundCell> values = [.. form.BoundCells.Where(cell => cell.Content is not EmptyContent)];
-        CheckEmpty(contents, values);
+        CheckEmpty(layout, contents, values);
+        if (!known)
+        {
+            CheckNothingElseIsLeft(map, TemplateFiller.Fill(blank, [], options).File);
+        }
+
         List<byte[]> copies = [];
         for (int page = 1; page <= form.BoundCells.Select(cell => cell.Page).DefaultIfEmpty(1).Max(); page++)
         {
             CellFill[] fills = [.. values.Where(cell => cell.Page == page).Select(cell => CellFill.At(cell.Sheet, cell.At, cell.Content))];
-            copies.Add(TemplateFiller.Fill(blank, fills).File);
+            byte[] copy = TemplateFiller.Fill(blank, fills, options).File;
+            CheckCleared(options.Clear, copy);
+            copies.Add(copy);
         }
 
         return new FilledBlank(copies, problems, known);
@@ -48,7 +60,7 @@ public static class BlankFiller
     private static void CheckAnchors(BlankMap map, WorkbookContents contents)
     {
         string[] missing = [.. map.Anchors
-            .Where(anchor => Words(contents.Sheet(anchor.Sheet)?[anchor.At]?.Text) != Words(anchor.Text))
+            .Where(anchor => BlankMap.Words(contents.Sheet(anchor.Sheet)?[anchor.At]?.Text) != BlankMap.Words(anchor.Text))
             .Select(anchor => $"{anchor.Sheet}!{anchor.At}")];
         if (missing.Length > 0)
         {
@@ -58,15 +70,47 @@ public static class BlankFiller
     }
 
     /// <summary>A mapped cell that already holds something is a form somebody filled, or a version laid out another way.</summary>
-    private static void CheckEmpty(WorkbookContents contents, List<BoundCell> values)
+    private static void CheckEmpty(FormLayout layout, WorkbookContents contents, List<BoundCell> values)
     {
+        Dictionary<(string Sheet, CellAddress At), string> printed = layout.Sheets
+            .SelectMany(sheet => sheet.Cells.Where(cell => cell.Printed is not null).Select(cell => (Key: (sheet.Name, CellAddress.Parse(cell.At)), cell.Printed)))
+            .ToDictionary(cell => cell.Key, cell => cell.Printed!);
         string[] taken = [.. values
-            .Where(cell => contents.Sheet(cell.Sheet)?.Cells.ContainsKey(cell.At) == true)
+            .Where(cell => BlankMap.Words(contents.Sheet(cell.Sheet)?.Cells.GetValueOrDefault(cell.At) is CellValue value ? value.ToString() + value.Formula : null)
+                != BlankMap.Words(printed.GetValueOrDefault((cell.Sheet, cell.At))))
             .Select(cell => $"{cell.Sheet}!{cell.At}")
             .Distinct()];
         if (taken.Length > 0)
         {
             throw new WorkbookException($"The blank is not blank. It already has something at {string.Join(", ", taken.Take(10))}.");
+        }
+    }
+
+    /// <summary>In another version of the blank, what somebody left may be in other cells than the map lists.</summary>
+    private static void CheckNothingElseIsLeft(BlankMap map, byte[] emptied)
+    {
+        IReadOnlyList<BlankFinding> left = map.NotReviewed(BlankScan.Read(emptied));
+        if (left.Count > 0)
+        {
+            throw new WorkbookException(
+                $"This version of the {map.Form} blank holds things nobody has looked at yet: {string.Join(", ", left.Take(10))}.");
+        }
+    }
+
+    private static void CheckCleared(IReadOnlyList<CellsToClear> cleared, byte[] copy)
+    {
+        if (cleared.Count == 0)
+        {
+            return;
+        }
+
+        WorkbookContents contents = WorkbookContents.Read(copy);
+        foreach (CellsToClear cells in cleared)
+        {
+            if (contents.Find(cells.Sheet).Cells.Keys.Any(cells.Range.Contains))
+            {
+                throw new WorkbookException($"{cells.Sheet}!{cells.Range} still holds something that was left in the blank, so no copy is made.");
+            }
         }
     }
 
@@ -119,7 +163,4 @@ public static class BlankFiller
             .Where(list => (data.Find(list.Key) as FormList)?.Items.Count > list.Value.Rows)
             .Select(list => new DrawProblem(DrawProblemKind.TooManyItems, list.Value.Sheet, list.Value.At, list.Key));
     }
-
-    private static string Words(string? text) =>
-        string.Join(' ', (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 }

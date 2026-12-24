@@ -101,6 +101,28 @@ internal sealed class TemplateSheet
         return hasFormula;
     }
 
+    /// <summary>Empties the cells that hold a value and no formula. Returns the shared texts they pointed to.</summary>
+    public IReadOnlyList<int> ClearValues(CellRange range)
+    {
+        List<int> texts = [];
+        foreach ((int row, SortedDictionary<int, XElement> cells) in _cells)
+        {
+            foreach ((int column, XElement cell) in cells)
+            {
+                if (range.Contains(new CellAddress(column, row)) && Formula(cell) is null)
+                {
+                    texts.AddRange(SharedText(cell));
+                    Write(cell, CellContent.Empty, _name);
+                }
+            }
+        }
+
+        return texts;
+    }
+
+    /// <summary>The shared texts the cells of this sheet point to.</summary>
+    public IEnumerable<int> SharedTexts() => _cells.Values.SelectMany(row => row.Values).SelectMany(SharedText);
+
     /// <summary>True when the sheet has a formula.</summary>
     public bool ClearFormulaResults()
     {
@@ -130,6 +152,12 @@ internal sealed class TemplateSheet
         (string?)formula?.Attribute("t") == "shared"
         && formula!.Value.Length > 0
         && _sharedBy.GetValueOrDefault((string?)formula.Attribute("si") ?? "") > 1;
+
+    private static IEnumerable<int> SharedText(XElement cell) =>
+        (string?)cell.Attribute("t") == "s"
+        && int.TryParse(WorkbookMap.Children(cell, "v").FirstOrDefault()?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out int index)
+            ? [index]
+            : [];
 
     private static XElement? Formula(XElement cell) => WorkbookMap.Children(cell, "f").FirstOrDefault();
 

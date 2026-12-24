@@ -1,0 +1,227 @@
+{
+  "form": "SF5-K",
+  "title": "School Form 5, Report on Promotion and Level of Proficiency for Kindergarten",
+  "blank": {
+    "name": "sf5k.xlsx",
+    "sha256": "9e96d787c772703f76a79654310b731fa7fd2c8d77453b469821b027b6c9e17b",
+    "sourcePage": "https://support.lis.deped.gov.ph/support/downloads/"
+  },
+  "source": {
+    "instrument": "None printed on the blank, which is marked SFRT 2017",
+    "paragraph": null,
+    "effectiveFrom": null,
+    "status": "Assumption"
+  },
+  "drawnFor": "The end of a kindergarten year, with the standard scores and interpretations printed on the blank. It has no grading periods. It has rows for 28 boys and 23 girls.",
+  "anchors": [
+    { "sheet": "SF5-K", "at": "A1", "text": "School Form 5 Report on Promotion & Level of Proficiency For Kinder (SF5-K)" },
+    { "sheet": "SF5-K", "at": "A2", "text": "End of School Year Kindergarten Appraisal Report" },
+    { "sheet": "SF5-K", "at": "A4", "text": "School Name" },
+    { "sheet": "SF5-K", "at": "G4", "text": "District" },
+    { "sheet": "SF5-K", "at": "J4", "text": "Division" },
+    { "sheet": "SF5-K", "at": "S4", "text": "Region" },
+    { "sheet": "SF5-K", "at": "A6", "text": "School ID" },
+    { "sheet": "SF5-K", "at": "F6", "text": "Section" },
+    { "sheet": "SF5-K", "at": "J6", "text": "School Year" },
+    { "sheet": "SF5-K", "at": "A9", "text": "No." },
+    { "sheet": "SF5-K", "at": "B9", "text": "LRN" },
+    { "sheet": "SF5-K", "at": "C9", "text": "NAME OF LEARNER (Last Name, First Name, Name Extension, Middle Name)" },
+    { "sheet": "SF5-K", "at": "G9", "text": "SUMMATIVE ASSESSMENT STANDARD SCORE" },
+    { "sheet": "SF5-K", "at": "H9", "text": "INTERPRETATION" },
+    { "sheet": "SF5-K", "at": "I9", "text": "APPRAISED (Grade One Ready or Needs Further Intervention)" },
+    { "sheet": "SF5-K", "at": "L9", "text": "SUMMARY TABLE" },
+    { "sheet": "SF5-K", "at": "L11", "text": "STATUS" },
+    { "sheet": "SF5-K", "at": "O11", "text": "MALE" },
+    { "sheet": "SF5-K", "at": "R11", "text": "FEMALE" },
+    { "sheet": "SF5-K", "at": "T11", "text": "TOTAL" },
+    { "sheet": "SF5-K", "at": "A13", "text": "MALE" },
+    { "sheet": "SF5-K", "at": "L12", "text": "GRADE ONE (1) READY" },
+    { "sheet": "SF5-K", "at": "L14", "text": "NEEDS FURTHER INTERVENTION" },
+    { "sheet": "SF5-K", "at": "L20", "text": "LEVEL OF PROGRESS AND ACHIEVEMENT" },
+    { "sheet": "SF5-K", "at": "L23", "text": "INTERPRETATION" },
+    { "sheet": "SF5-K", "at": "P23", "text": "MALE" },
+    { "sheet": "SF5-K", "at": "S23", "text": "FEMALE" },
+    { "sheet": "SF5-K", "at": "T23", "text": "TOTAL" },
+    { "sheet": "SF5-K", "at": "L25", "text": "Suggest Highly Advanced Development - S.H.A.D. (130 and above)" },
+    { "sheet": "SF5-K", "at": "L28", "text": "Suggest Slight Advanced Development - S.S.A.D. (120-129)" },
+    { "sheet": "SF5-K", "at": "L31", "text": "Average Development - A.D. (80-119)" },
+    { "sheet": "SF5-K", "at": "L35", "text": "Suggest Slight Delay in Overall Development - S.Sl.D.O.D (70-79)" },
+    { "sheet": "SF5-K", "at": "L38", "text": "Suggest Significant Delay in Overall Development - S.S.D.O.D (69 and below)" },
+    { "sheet": "SF5-K", "at": "L41", "text": "TOTAL BY GENDER" },
+    { "sheet": "SF5-K", "at": "B54", "text": "<=== TOTAL MALE" },
+    { "sheet": "SF5-K", "at": "A56", "text": "No." },
+    { "sheet": "SF5-K", "at": "C56", "text": "LEARNER'S NAME (Last Name, First Name, Name Extension, Middle Name)" },
+    { "sheet": "SF5-K", "at": "I56", "text": "ACTION TAKEN (Grade One Ready or Needs Further Intervention)" },
+    { "sheet": "SF5-K", "at": "A58", "text": "FEMALE" },
+    { "sheet": "SF5-K", "at": "B90", "text": "<=== TOTAL FEMALE" },
+    { "sheet": "SF5-K", "at": "B91", "text": "<=== COMBINED" },
+    { "sheet": "SF5-K", "at": "M59", "text": "Prepared By:" },
+    { "sheet": "SF5-K", "at": "N65", "text": "Signature of Class Adviser over Printed Name" },
+    { "sheet": "SF5-K", "at": "M68", "text": "Certified Correct & Submitted By:" },
+    { "sheet": "SF5-K", "at": "N70", "text": "Signature of School Head over Printed Name" },
+    { "sheet": "SF5-K", "at": "M72", "text": "Reviewed By:" },
+    { "sheet": "SF5-K", "at": "N74", "text": "Signature of Public Schools District Supervisor/Representative over Printed Name" },
+    { "sheet": "SF5-K", "at": "M76", "text": "Checked & Validated By:" },
+    { "sheet": "SF5-K", "at": "M78", "text": "Signature of Division Representative over Printed Name" },
+    { "sheet": "SF5-K", "at": "J92", "text": "SFRT 2017" }
+  ],
+  "sheets": [
+    {
+      "name": "SF5-K",
+      "cells": [
+        { "at": "D4", "bind": "school.name", "fits": 30 },
+        { "at": "H4", "bind": "school.district", "fits": 13 },
+        { "at": "K4", "bind": "school.division", "fits": 18 },
+        { "at": "T4", "bind": "school.region", "fits": 8 },
+        { "at": "D6", "bind": "school.id", "fits": 14 },
+        { "at": "G6", "bind": "section", "fits": 34 },
+        { "at": "L6", "bind": "schoolYear", "fits": 18 },
+        { "at": "A54", "bind": "learnerCount.boys" },
+        { "at": "A90", "bind": "learnerCount.girls" },
+        { "at": "A91", "bind": "learnerCount.all" },
+        { "at": "O12", "bind": "summary.ready.male" },
+        { "at": "R12", "bind": "summary.ready.female" },
+        { "at": "T12", "bind": "summary.ready.total" },
+        { "at": "O14", "bind": "summary.needsIntervention.male" },
+        { "at": "R14", "bind": "summary.needsIntervention.female" },
+        { "at": "T14", "bind": "summary.needsIntervention.total" },
+        { "at": "P25", "bind": "summary.highlyAdvanced.male" },
+        { "at": "S25", "bind": "summary.highlyAdvanced.female" },
+        { "at": "T25", "bind": "summary.highlyAdvanced.total" },
+        { "at": "P28", "bind": "summary.slightlyAdvanced.male" },
+        { "at": "S28", "bind": "summary.slightlyAdvanced.female" },
+        { "at": "T28", "bind": "summary.slightlyAdvanced.total" },
+        { "at": "P31", "bind": "summary.average.male" },
+        { "at": "S31", "bind": "summary.average.female" },
+        { "at": "T31", "bind": "summary.average.total" },
+        { "at": "P35", "bind": "summary.slightDelay.male" },
+        { "at": "S35", "bind": "summary.slightDelay.female" },
+        { "at": "T35", "bind": "summary.slightDelay.total" },
+        { "at": "P38", "bind": "summary.significantDelay.male" },
+        { "at": "S38", "bind": "summary.significantDelay.female" },
+        { "at": "T38", "bind": "summary.significantDelay.total" },
+        { "at": "P41", "bind": "summary.all.male" },
+        { "at": "S41", "bind": "summary.all.female" },
+        { "at": "N63", "bind": "adviser", "fits": 28 },
+        { "at": "N69", "bind": "schoolHead", "fits": 28 }
+      ]
+    }
+  ],
+  "repeats": [
+    {
+      "list": "boys",
+      "places": [
+        { "item": 0, "sheet": "SF5-K", "rowsDown": 0 },
+        { "item": 1, "sheet": "SF5-K", "rowsDown": 2 },
+        { "item": 2, "sheet": "SF5-K", "rowsDown": 3 },
+        { "item": 3, "sheet": "SF5-K", "rowsDown": 6 },
+        { "item": 4, "sheet": "SF5-K", "rowsDown": 7 },
+        { "item": 5, "sheet": "SF5-K", "rowsDown": 9 },
+        { "item": 6, "sheet": "SF5-K", "rowsDown": 11 },
+        { "item": 7, "sheet": "SF5-K", "rowsDown": 12 },
+        { "item": 8, "sheet": "SF5-K", "rowsDown": 14 },
+        { "item": 9, "sheet": "SF5-K", "rowsDown": 15 },
+        { "item": 10, "sheet": "SF5-K", "rowsDown": 17 },
+        { "item": 11, "sheet": "SF5-K", "rowsDown": 18 },
+        { "item": 12, "sheet": "SF5-K", "rowsDown": 19 },
+        { "item": 13, "sheet": "SF5-K", "rowsDown": 21 },
+        { "item": 14, "sheet": "SF5-K", "rowsDown": 22 },
+        { "item": 15, "sheet": "SF5-K", "rowsDown": 24 },
+        { "item": 16, "sheet": "SF5-K", "rowsDown": 25 }
+      ],
+      "cells": [
+        { "at": "A15", "bind": "number" },
+        { "at": "B15", "bind": "lrn", "fits": 12 },
+        { "at": "C15", "bind": "name", "fits": 36 },
+        { "at": "G15", "bind": "standardScore" },
+        { "at": "H15", "bind": "interpretation", "fits": 16 },
+        { "at": "I15", "bind": "appraisal", "fits": 24 }
+      ]
+    },
+    {
+      "list": "boys",
+      "places": [
+        { "item": 17, "sheet": "SF5-K", "rowsDown": 0 },
+        { "item": 18, "sheet": "SF5-K", "rowsDown": 2 }
+      ],
+      "cells": [
+        { "at": "A42", "bind": "number" },
+        { "at": "B42", "bind": "lrn", "fits": 12 },
+        { "at": "C42", "bind": "name", "fits": 26 },
+        { "at": "G42", "bind": "standardScore" },
+        { "at": "H42", "bind": "interpretation", "fits": 13 },
+        { "at": "I42", "bind": "appraisal", "fits": 17 }
+      ]
+    },
+    {
+      "list": "boys",
+      "places": [
+        { "item": 19, "sheet": "SF5-K", "rowsDown": 0 },
+        { "item": 20, "sheet": "SF5-K", "rowsDown": 1 },
+        { "item": 21, "sheet": "SF5-K", "rowsDown": 2 },
+        { "item": 22, "sheet": "SF5-K", "rowsDown": 3 },
+        { "item": 23, "sheet": "SF5-K", "rowsDown": 4 },
+        { "item": 24, "sheet": "SF5-K", "rowsDown": 5 },
+        { "item": 25, "sheet": "SF5-K", "rowsDown": 6 },
+        { "item": 26, "sheet": "SF5-K", "rowsDown": 7 },
+        { "item": 27, "sheet": "SF5-K", "rowsDown": 8 }
+      ],
+      "cells": [
+        { "at": "A45", "bind": "number" },
+        { "at": "B45", "bind": "lrn", "fits": 12 },
+        { "at": "C45", "bind": "name", "fits": 26 },
+        { "at": "G45", "bind": "standardScore" },
+        { "at": "H45", "bind": "interpretation", "fits": 13 },
+        { "at": "J45", "bind": "appraisal", "fits": 15 }
+      ]
+    },
+    {
+      "list": "girls",
+      "places": [
+        { "item": 0, "sheet": "SF5-K", "rowsDown": 0 },
+        { "item": 1, "sheet": "SF5-K", "rowsDown": 3 },
+        { "item": 2, "sheet": "SF5-K", "rowsDown": 4 },
+        { "item": 3, "sheet": "SF5-K", "rowsDown": 6 },
+        { "item": 4, "sheet": "SF5-K", "rowsDown": 8 },
+        { "item": 5, "sheet": "SF5-K", "rowsDown": 9 },
+        { "item": 6, "sheet": "SF5-K", "rowsDown": 10 },
+        { "item": 7, "sheet": "SF5-K", "rowsDown": 11 },
+        { "item": 8, "sheet": "SF5-K", "rowsDown": 12 },
+        { "item": 9, "sheet": "SF5-K", "rowsDown": 13 },
+        { "item": 10, "sheet": "SF5-K", "rowsDown": 14 },
+        { "item": 11, "sheet": "SF5-K", "rowsDown": 15 },
+        { "item": 12, "sheet": "SF5-K", "rowsDown": 16 },
+        { "item": 13, "sheet": "SF5-K", "rowsDown": 17 },
+        { "item": 14, "sheet": "SF5-K", "rowsDown": 18 },
+        { "item": 15, "sheet": "SF5-K", "rowsDown": 19 },
+        { "item": 16, "sheet": "SF5-K", "rowsDown": 23 },
+        { "item": 17, "sheet": "SF5-K", "rowsDown": 24 },
+        { "item": 18, "sheet": "SF5-K", "rowsDown": 25 },
+        { "item": 19, "sheet": "SF5-K", "rowsDown": 26 },
+        { "item": 20, "sheet": "SF5-K", "rowsDown": 27 },
+        { "item": 21, "sheet": "SF5-K", "rowsDown": 28 },
+        { "item": 22, "sheet": "SF5-K", "rowsDown": 29 }
+      ],
+      "cells": [
+        { "at": "A59", "bind": "number" },
+        { "at": "B59", "bind": "lrn", "fits": 12 },
+        { "at": "C59", "bind": "name", "fits": 36 },
+        { "at": "G59", "bind": "standardScore" },
+        { "at": "H59", "bind": "interpretation", "fits": 16 },
+        { "at": "I59", "bind": "appraisal", "fits": 24 }
+      ]
+    }
+  ],
+  "open": [
+    { "sheet": "SF5-K", "range": "A58:J58", "reason": "A heading row." },
+    { "sheet": "SF5-K", "range": "A89:J89", "reason": "The blank prints this row unlike the learner rows and does not say what it is for." },
+    { "sheet": "SF5-K", "range": "G54:J55", "reason": "The blank does not say what goes beside the total of the boys." },
+    { "sheet": "SF5-K", "range": "G90:J91", "reason": "The blank does not say what goes beside the last two totals." },
+    { "sheet": "SF5-K", "range": "T41:Y42", "reason": "The blank draws no cell for a total of both." },
+    { "sheet": "SF5-K", "range": "N73:W73", "reason": "The district supervisor signs here." },
+    { "sheet": "SF5-K", "range": "N77:W77", "reason": "The division representative signs here." }
+  ],
+  "reviewed": [
+    { "sheet": "SF5-K", "place": "L28 L31", "reason": "Printed text of the summary that starts in a low row." }
+  ]
+}
