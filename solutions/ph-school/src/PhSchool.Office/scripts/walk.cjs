@@ -77,7 +77,7 @@ async function office(browser, state, role, school = 'sample-one', who = { name:
   await page.keyboard.press('Enter');
   await page.waitForSelector(who.waitFor ?? '#tabs a');
   const it = {
-    page, log, width, role, refusals: 0,
+    page, log, width, role, shots, refusals: 0,
     tab: async name => { await page.click(`#tabs >> text="${name}"`); await quiet(page); },
     field: (name, value) => page.locator(`[data-field="${name}"]:visible`).last()[typeof value === 'object' ? 'selectOption' : 'fill'](value),
     shot: async name => {
@@ -141,7 +141,7 @@ const offered = async (page, field, text) => {
 };
 const saved = page => page.waitForSelector('.done:focus');
 
-const parts = Object.assign({}, ...['office', 'teacher', 'setup', 'records', 'safety', 'care', 'grades', 'cards', 'staff'].map(file => require(`./walk-${file}.cjs`)));
+const parts = Object.assign({}, ...['office', 'teacher', 'setup', 'records', 'safety', 'care', 'grades', 'cards', 'staff', 'paper'].map(file => require(`./walk-${file}.cjs`)));
 
 // What only one of the two widths may do at a time, since both work on the records of the same school.
 const SHARED = { cashier: 'money', leaving: 'money', vouchers: 'money', safety: 'money', grades: 'money', ratings: 'money', cards: 'money', anotherPerson: 'money' };
@@ -168,7 +168,7 @@ async function walkAt(width, index) {
   const name = [...run].map(d => 'abcdefghij'[d]).join('');
   const world = { browser, width, run: name, lrn: `9999${run}`, lastName: `Kunwari${name}`, URL: URL_, password };
   const state = { width, is, ok, last: null };
-  const tools = { office: (role, school, who) => office(browser, state, role, school, who), signInToApi, staffPassword: password, is, ok, peso, quiet, text, press, offered, saved, spoil, NASTY };
+  const tools = { width, office: (role, school, who) => office(browser, state, role, school, who), signInToApi, staffPassword: password, is, ok, peso, quiet, text, press, offered, saved, spoil, NASTY };
   const all = Object.entries(parts).filter(([part]) => !only || only.includes(part));
   // The second width begins in the middle, so the two seldom wait for each other.
   const from = Math.floor(all.length / 2) * (index % 2);

@@ -34,8 +34,9 @@ async function sectionPart(office, { section, term }) {
   };
   if (answer) draw();
   return [
-    h('div.space-below', null, h('label', { for: 'card-section' }, 'Section'),
+    h('div.top', null, h('div', null, h('label', { for: 'card-section' }, 'Section'),
       select(sections.map(s => [s.id, sectionName(s)]), open.id, { id: 'card-section', onchange: e => office.go('cards', { section: e.target.value }) })),
+      h('div.actions', null, button('Print', () => window.print()))),
     box,
   ];
 }
@@ -70,7 +71,7 @@ function sheet(office, section, answer, shown) {
         h('th.name', { scope: 'row' }, l.status === 'Moved' ? names.get(l.enrolmentId) : linkButton(names.get(l.enrolmentId), () => office.go('cards', { section, enrolment: l.enrolmentId, ...(!atEnd && { term: shown.Number }) }), { 'data-card': l.enrolmentId }),
           l.status !== 'Enrolled' && h('small', null, `${statusWords(l.status)}${l.leftOn ? `, ${shortDate(l.leftOn)}` : ''}`)),
         columns.map(c => cell(l, c)), atEnd && h('td', null, h('b', null, l.yearEnd ? l.yearEnd.generalAverage ?? 'None yet' : ''))))))),
-    h('p.hint.space-above', null, 'Open a learner to see the report card.'),
+    h('p.hint.space-above.on-screen', null, 'Open a learner to see the report card.'),
     later.length > 0 && h('div.note.space-above', { id: 'after-lock' }, h('p', null, h('b', null, 'Changed since the lock')), h('ul.plain', null, later.map(([l, c, said]) => h('li', null, `${names.get(l.enrolmentId)}, ${c.name}: ${said}`)))),
     why.length > 0 && h('details.space-above', { id: 'why-missing' }, h('summary', null, `Why ${count(why.length, 'learner')} ${why.length === 1 ? 'has' : 'have'} a grade missing`),
       why.map(([l, missing]) => [h('p.space-above', null, h('b', null, names.get(l.enrolmentId))), h('ul.plain', null, missing.map(([c, g]) => h('li', null, `${c.name}: ${g.reasons.join(' ')}`)))])),

@@ -207,7 +207,7 @@ function grid(page, items, edit) {
         edit && linkButton('Change', edit(i), { 'aria-label': `Change ${i.Title}` }))))),
       h('tbody', null, h('tr.top-score', null, h('th.name', { scope: 'row' }, 'Highest possible score'), items.map(i => h('td', null, String(i.HighestPossibleScore)))),
         page.learners.map(l => h('tr', null, h('th.name', { scope: 'row' }, l.displayName, l.status !== 'Enrolled' && h('small', null, statusWords(l.status)), cameWithGrade.has(l.enrolmentId) && h('small', null, 'Came with a grade')), items.map((i, c) => cell(i, l, c))))))),
-    edit && [h('p.hint.space-above', null, 'Enter and the arrow keys go up and down. Leave a box empty when there is no score yet. Empty a saved score to take it back.'), outcome, h('div.actions.bar-below', null, go)],
+    edit && [h('p.hint.space-above.on-screen', null, 'Enter and the arrow keys go up and down. Leave a box empty when there is no score yet. Empty a saved score to take it back.'), outcome, h('div.actions.bar-below', null, go)],
   ];
 }
 
