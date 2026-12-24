@@ -17,8 +17,7 @@ internal static class SectionRoll
     public static (IReadOnlyList<SectionMember> Boys, IReadOnlyList<SectionMember> Girls) BySex(IEnumerable<SectionMember> members)
     {
         var listed = members
-            .OrderBy(m => m.Learner.LastName, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(m => m.Learner.FirstName, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(m => PersonNames.Display(m.Learner), FilipinoNameOrder.Instance)
             .ThenBy(m => m.Learner.Id, StringComparer.Ordinal)
             .ToLookup(m => m.Learner.Sex);
         return ([.. listed[Sex.Male]], [.. listed[Sex.Female]]);
