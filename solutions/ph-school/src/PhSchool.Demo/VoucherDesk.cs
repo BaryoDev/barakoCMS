@@ -41,17 +41,25 @@ internal static class VoucherDesk
         {
             Attendance = Attendance(state),
             Charges = [.. live.GroupBy(e => e.LearnerId).Select(own => Charges(state, own.Key, [.. own]))],
-            SubsidyCredits =
-            [
-                .. live.Where(e => e.Kind == LedgerEntryKind.SubsidyCredit)
-                    .Select(e => new SubsidyCredit(e.Id.Replace("learner-", "", StringComparison.Ordinal), e.LearnerId, Programme, year, e.Amount)),
-            ],
+            SubsidyCredits = Credits(state.Ledger, year),
             Documents = [.. state.Files.SelectMany(f => Papers(f, year, book.Grants.Any(g => g.LearnerId == f.LearnerId)))],
             BillingSummary = book.Summary,
             Slots = [new SlotAllotment(Programme, year, state.Section.GradeLevel, book.Slots)],
             Receivables = [],
             AsOf = state.Today,
         };
+    }
+
+    /// <summary>A credit that was taken back goes in with its reversal, or the check would think it was never posted.</summary>
+    private static List<SubsidyCredit> Credits(IReadOnlyList<LedgerEntry> ledger, SchoolYear year)
+    {
+        HashSet<string> credits = [.. ledger.Where(e => e.Kind == LedgerEntryKind.SubsidyCredit && e.SchoolYear == year).Select(e => e.Id)];
+        return
+        [
+            .. ledger.Where(e => credits.Contains(e.Id) || (e.VoidsEntryId is string target && credits.Contains(target)))
+                .Select(e => new SubsidyCredit(
+                    e.Id.Replace("learner-", "", StringComparison.Ordinal), e.LearnerId, Programme, year, e.VoidsEntryId is null ? e.Amount : -e.Amount)),
+        ];
     }
 
     /// <summary>Adds a new grantee to the grants, the draft bill and its summary.</summary>

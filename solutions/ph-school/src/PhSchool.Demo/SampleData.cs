@@ -63,7 +63,7 @@ internal static class SampleData
         enrolments.Add(new Enrolment("enrolment-11", "learner-11", Year, Grade7, null, EnrolmentStatus.Applied, null, null));
 
         return new DemoState(
-            3,
+            4,
             PracticeToday,
             new School("school-1", "Kunwari Academy", null, null, null),
             section,
@@ -74,7 +74,7 @@ internal static class SampleData
             files,
             ledger,
             Days(),
-            Records(),
+            PracticeScores.Records([.. learners.Take(Roster.Length).Select(l => l.Id)]),
             vouchers);
     }
 
@@ -110,7 +110,8 @@ internal static class SampleData
                 new AgeCutOff(FirstDay, new RuleSource("First day of class of the made-up school", null, null, RuleStatus.Assumption)))
             {
                 Dates = new SchoolYearDates(new(2027, 5, 3), new(2028, 3, 31), new RuleSource("School year dates made up for this page", null, null, RuleStatus.Assumption)),
-            });
+            },
+            [new(2027, 9, 17), new(2027, 12, 17), new(2028, 3, 31)]);
     }
 
     private static IEnumerable<LedgerEntry> Payments(int number, string learnerId, DateOnly enrolledOn, long pesos)
@@ -148,30 +149,4 @@ internal static class SampleData
         Enumerable.Range(1, Roster.Length).ToDictionary(
             n => $"learner-{n}",
             n => ((date.DayNumber * 7) + (n * 11)) % 23 == 0 ? Mark.Absent : ((date.DayNumber * 5) + (n * 3)) % 29 == 0 ? Mark.Late : Mark.Present);
-
-    private static List<ClassRecord> Records()
-    {
-        ScoreItem[] items = [new("Quiz 1", 10), new("Quiz 2", 15), new("Seatwork", 20), new("Project", 50), new("Term test", 40)];
-        List<ClassRecord> records = [];
-        foreach (string subject in (string[])["Mathematics", "Science", "Filipino"])
-        {
-            for (int term = 1; term <= 3; term++)
-            {
-                int seed = subject.Length;
-                Dictionary<string, decimal?[]> scores = term > 1 ? [] : Enumerable.Range(1, Roster.Length).ToDictionary(
-                    n => $"learner-{n}",
-                    n => items.Select((item, i) => Score(item, i, n, seed)).ToArray());
-                records.Add(new ClassRecord($"{subject}-{term}", subject, term, items, scores));
-            }
-        }
-
-        return records;
-    }
-
-    private static decimal? Score(ScoreItem item, int column, int learner, int seed)
-    {
-        bool notGivenYet = column == 4 || (column == 3 && seed != 11);
-        bool missed = (learner + column + seed) % 13 == 0;
-        return notGivenYet || missed ? null : item.Highest - ((learner * 3) + (column * 5) + seed) % (int)(item.Highest * 0.45m);
-    }
 }

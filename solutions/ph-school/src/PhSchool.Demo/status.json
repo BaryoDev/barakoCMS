@@ -9,7 +9,7 @@
     {
       "title": "Send DepEd Orders 9, 11 and 15 of 2026",
       "why": "They hold the rules for the three terms, vouchers and grades. The DepEd site blocks automated visitors, so the files cannot be fetched from here.",
-      "send": "Open deped.gov.ph in your own browser, download the three PDF files with their annexes, and send them. If you can send only one, send Order 15. It is the most useful file."
+      "send": "Open deped.gov.ph in your own browser, download the three PDF files with their annexes, and send them. If you can send only one, send Order 15. It is the most useful file. If you can, put the files in one ZIP, so the separate checker can take out its examples before the builders read them."
     },
     {
       "title": "Send DepEd Order 17 of 2026, Annex E, units table",
@@ -47,18 +47,24 @@
     "Charge the fees, take off a sibling discount, and split the rest into instalments that add up to the centavo",
     "Post a payment, or void one with a reason. Extra money is kept as credit",
     "Keep what the family owes apart from what the voucher program owes",
-    "Take a voucher back. The family owes that amount again, and it is shown apart as “due date not decided” until the school sets a date",
+    "Take a voucher back. The family owes that amount again, and it is shown apart as “due date not decided” until the school sets a date. The voucher check says when its line is still on the bill",
     "Warn before a payment is posted with a reference number that was used before",
     "Take attendance and see the month sheet",
     "See a month of attendance as a drawn sheet, and save it as an Excel file where this page allows it",
-    "Fill in the official SF5 and the SF10 for junior high school. You pick the blank from your own computer, and only the boxes for this class are written",
-    "Type raw scores. A score above the highest possible is refused",
-    "Run the voucher check. The clean school shows no mistakes, and each of fifteen planted cases is found, with the evidence, what to do and the rule it rests on"
+    "Fill in the official SF5, SF6, SF8, and SF10 for junior high school. You pick the blank from your own computer, and only the boxes for this class are written. SF5 has the general average and the action taken. SF8 uses made-up heights and weights",
+    "Type raw scores and see the term grade with every step. A grade with a score missing waits, and says what it waits for",
+    "Draw a report card after any term, with MAPEH in its two parts, the general average and the promotion remark at the end of the year. What is not known stays blank, with the reason. Long notes go on to a second page. Save it as an Excel file for A4 paper, where this page allows it. It is a school layout, not the official SF9",
+    "See, apart from the card, what would change on it if a rule that is not confirmed turns out another way",
+    "List who gets the Academic Excellence Award, and who cannot be decided on yet, with the reason",
+    "Run the voucher check. The clean school shows no mistakes, and each of eighteen planted cases is found, with the evidence, what to do and the rule it rests on"
   ],
   "open": [
-    "Term grades and the report card. The rules go in last, so the tests stay fair",
-    "Grades in SF5 and SF10. Those boxes stay empty. Both blanks are from before the three terms, and no official blank for three terms has been seen",
-    "The other school forms: SF1, SF2, SF3, SF4, SF6, SF7, SF8 and SF9. The attendance sheet drawn today uses a made-up layout",
+    "Grades match the rules we could read. Nobody here has read the signed order. A separate checker compared the grades with 107 hidden cases: 102 matched, 1 did not, 3 could not run and 1 was withdrawn. Only 2 were full worked examples quoted from the order itself, so this is not proof yet.",
+    "One weight for a subject group differs between two sources. The signed order will settle it.",
+    "Grades in SF10, and the counts by descriptor in SF5 and SF6. These blanks are from before the three terms. SF10 has four quarter columns, and SF5 and SF6 print the old descriptors. No official blank for three terms has been seen",
+    "The other school forms: SF1, SF2, SF3, SF4, SF7 and SF9. The attendance sheet drawn today uses a made-up layout",
+    "Nutritional status in SF8. A health worker still reads it from the tables",
+    "Grades that a transferee brings from another school. The rules can use them, but this page has no box to type them in",
     "Voucher rules that nobody here has read: the amounts, the billing cut-off date, repeaters and transferees. The check only warns about these, or says it cannot check them yet",
     "Saving. This page forgets everything when you close it. The real system will not",
     "Sign-in, and who may see what"

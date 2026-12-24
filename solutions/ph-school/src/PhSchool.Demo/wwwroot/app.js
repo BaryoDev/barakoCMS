@@ -24,7 +24,7 @@
   let errors = {};
   let ui = {
     last: 'This page forgets everything when you close it.',
-    learner: 'learner-6', day: null, subject: 'Mathematics', term: 1, draft: { ...BLANK },
+    learner: 'learner-6', day: null, subject: 'Mathematics', term: 1, through: 1, noRecords: false, draft: { ...BLANK },
     pay: { ...NO_PAYMENT }, voiding: null, reason: '', lrns: {}, planted: '', checked: false, bad: {}, done: {},
   };
 
@@ -120,9 +120,9 @@
         ['learners', 'enrol', 'Enrol a learner', sheet.applicants.length ? `${sheet.applicants[0].name} is waiting.` : 'Nobody is waiting. You can add one.'],
         ['tuition', 'pay', 'Post a payment', `${count(sheet.learnersOverdue, 'learner')} behind on fees.`],
         ['attendance', 'attendance', 'Take today’s attendance', sheet.todayTaken ? 'Today is complete.' : 'Today is not finished.'],
-        ['class-record', 'score', 'Type a score', 'Raw scores work. Grades come later.'],
+        ['class-record', 'score', 'Type a score', 'The term grade is worked out as you type.'],
         ['vouchers', 'voucher', 'Run the voucher check', 'Plant a mistake first and see it found.'],
-        ['report-card', 'card', 'Look at a report card', 'The card is laid out. Its grade boxes are still empty.'],
+        ['report-card', 'card', 'Look at a report card', 'Drawn from the grades, after any term.'],
       ];
       const first = steps.find(s => !ui.done[s[1]]) ?? steps[0];
       return [
@@ -244,16 +244,18 @@
     'class-record'() {
       const sheet = askState('ClassSheet');
       const record = state.records.find(r => r.subject === ui.subject && r.term === ui.term);
-      const grade = ask('TermGrade');
+      const answer = askState('ClassRecord', record.id);
       const subjects = [...new Set(state.records.map(r => r.subject))];
       return [
         top('Class record', 'Type raw scores. Leave a box blank if there is no score yet. Zero counts as a score.',
           h('div.actions', null,
             h('div', null, h('label', { for: 'subject' }, 'Subject'), select('subject', subjects.map(s => [s, s]), ui.subject, v => { ui.subject = v; ui.bad = {}; draw(); })),
-            h('div', null, h('label', { for: 'term' }, 'Term'), select('term', [['1', 'Term 1'], ['2', 'Term 2'], ['3', 'Term 3']], String(ui.term), v => { ui.term = Number(v); ui.bad = {}; draw(); })))),
+            h('div', null, h('label', { for: 'term' }, 'Term'), select('term', TERMS, String(ui.term), v => { ui.term = Number(v); ui.bad = {}; draw(); })))),
+        answer.partOf && h('p', { id: 'part-of', style: 'margin-bottom:12px' }, `${ui.subject} is a part of ${answer.partOf}. The report card shows both.`),
         h('p.error', { id: 'score-error', role: 'alert' }, Object.values(ui.bad)[0]?.message),
-        scoreGrid(sheet, record, grade),
-        h('div.note.gap', null, h('p', null, h('b', null, 'Where are the grades? '), grade.reason)),
+        scoreGrid(sheet, record, answer),
+        h('div.actions', { style: 'margin-top:14px' }, fillButton('fill-term', record.id, 'Fill the empty boxes', answer.hasBlanks)),
+        workings(answer),
         next('report-card', 'See a report card'),
       ];
     },
@@ -261,24 +263,29 @@
     'report-card'() {
       const sheet = askState('ClassSheet');
       const row = chosen(sheet);
-      const grade = ask('TermGrade');
-      const subjects = [...new Set(state.records.map(r => r.subject))];
+      const card = ask('ReportCard', JSON.stringify(state), row.learnerId, ui.through);
+      const save = saver(card.fileName, () => rules.ReportCardWorkbook(JSON.stringify(state), row.learnerId, ui.through));
       ui.done.card = true;
       return [
-        top('Report card', 'A layout to try, not the official SF9.', h('div', { style: 'flex:0 1 320px' }, learnerPicker('card-learner', sheet))),
-        h('div.card', null,
-          h('div', null, h('h3', null, state.school.name), h('p', null, `School year ${state.section.schoolYear}-${state.section.schoolYear + 1}`),
-            h('dl', null,
-              h('dt', null, 'Name'), h('dd', null, row.name),
-              h('dt', null, 'LRN'), h('dd', null, row.lrn ?? 'None yet'),
-              h('dt', null, 'Grade and section'), h('dd', null, sectionName()),
-              h('dt', null, 'Adviser'), h('dd', null, state.section.adviserName),
-              h('dt', null, 'Attendance so far'), h('dd', null, `${count(row.absent, 'day')} absent, ${row.late} late`))),
-          h('div', null, h('table.fit', null, h('caption', null, 'Grades'),
-            h('thead', null, h('tr', null, ['Subject', 'Term 1', 'Term 2', 'Term 3'].map(t => h('th', { scope: 'col' }, t)))),
-            h('tbody', null, subjects.map(s => h('tr', null, h('th', { scope: 'row' }, s), [1, 2, 3].map(() => h('td.slot', { 'aria-label': grade.label })))))),
-            h('p', { style: 'margin-top:14px' }, `${grade.label}. ${grade.reason}`))),
-        h('p.hint', { id: 'never-held', style: 'margin-top:24px;max-width:none' }, UNPAID_VOUCHER),
+        top('Report card', 'School layout, not the official SF9.', h('div.actions', null,
+          learnerPicker('card-learner', sheet),
+          h('div', null, h('label', { for: 'through' }, 'Issued after'), select('through', TERMS, String(ui.through), v => { ui.through = Number(v); draw(); })))),
+        card.problems.map(p => h('p.error', null, p)),
+        h('div.actions', { style: 'margin-bottom:14px' },
+          card.sheets.length > 0 && downloads && h('button.main', { id: 'save-card', type: 'button', onclick: save }, 'Save to print'),
+          fillButton('fill-year', '', 'Fill the whole year', card.hasBlanks)),
+        card.sheets.length > 0 && h('p.hint', { style: 'margin:0 0 10px' }, downloads
+          ? `You get an Excel file that is set up for ${card.sheets.length > 1 ? `${card.sheets.length} A4 pages, because this card has long notes` : 'one A4 page'}. Print it from there, because this page cannot print. On a small screen, slide the card sideways.`
+          : 'This view cannot print or save files. You can still see the whole card here.'),
+        card.sheets.flatMap((s, i) => [i > 0 && h('h4', { style: 'margin-top:14px' }, `Page ${i + 1}`), paper(s, i > 0 ? `card-${i + 1}` : 'card', i > 0 ? `Report card, page ${i + 1}` : 'Report card')]),
+        card.sheets[0]?.problems.map(p => h('p.error', null, p)),
+        card.results.length > 0 && h('section.gap', { id: 'results' }, h('h3', null, 'At the end of the year'), card.results.map(t => h('p', null, t))),
+        card.staffNotes.length > 0 && h('section.gap', { id: 'staff-notes' }, h('h3', null, 'For the school, before it issues this card'),
+          h('p.hint', { style: 'margin:0 0 8px' }, 'These notes are never on the card.'), h('ul.plain', null, card.staffNotes.map(t => h('li', null, t)))),
+        openRules(card.open),
+        ui.through === 3 && awards(),
+        h('p.hint', { style: 'margin-top:20px;max-width:none' }, 'Term dates are made up for this page.'),
+        h('p.hint', { id: 'never-held', style: 'max-width:none' }, UNPAID_VOUCHER),
         next('forms', 'Open the school forms'),
       ];
     },
@@ -288,7 +295,7 @@
       const months = [...new Set(state.days.map(d => d.date.slice(0, 7)))].reverse();
       const month = months.includes(ui.month) ? ui.month : months[0];
       return [
-        top('School forms', 'Two official blanks can be filled in from this class. Grades are still missing from both.'),
+        top('School forms', 'Four official blanks can be filled in from this class.'),
         blankSection(askState('ClassSheet')),
         drawnSheet(month, months),
         h('table.stack.gap', { id: 'forms-table' }, h('caption', null, 'What each school form still needs'),
@@ -335,6 +342,60 @@
       ];
     },
   };
+
+  /* Nobody is left out of the list without a reason. */
+  function awards() {
+    const list = ask('Awards', JSON.stringify(state), ui.noRecords);
+    const reasons = [...new Set(list.notDecided.map(n => n.reason))];
+    return h('section.gap', { id: 'awards' }, h('h3', null, 'Academic Excellence Award, whole class'),
+      tick('no-records', 'The school says that nobody in this class has a derogatory record this year', ui.noRecords, v => { ui.noRecords = v; draw(); }),
+      h('p', { id: 'awardees' }, list.awardees.length ? `Qualified, in alphabetical order: ${list.awardees.join('; ')}` : list.notDecided.length ? 'Nobody can be named yet.' : 'Nobody qualifies.'),
+      reasons.map(reason => h('p.not-decided', null, h('b', null, 'Not decided yet. '), reason, h('br'), list.notDecided.filter(n => n.reason === reason).map(n => n.name).join('; '))),
+      list.couldDiffer.length > 0 && h('p', { id: 'could-differ' }, `Another answer to an open rule would change this for: ${list.couldDiffer.join('; ')}.`),
+      list.openQuestion && h('p.hint', { style: 'max-width:none' }, 'This rule is not confirmed yet. ' + list.openQuestion));
+  }
+
+  const TERMS = [['1', 'Term 1'], ['2', 'Term 2'], ['3', 'Term 3']];
+
+  const fillButton = (id, recordId, text, hasBlanks) => hasBlanks && [
+    h('button', { id, type: 'button', onclick: () => { ui.bad = {}; if (apply(askState('FillScores', recordId), 'score')) draw(); } }, text),
+    h('span.hint', { style: 'margin:0' }, 'With made-up scores, so you can see finished grades.'),
+  ];
+
+  /* Rules nobody has confirmed. Another grade is named only when the open question would change it. */
+  function openRules(open) {
+    if (!open.length) return null;
+    const changes = open.filter(r => r.others.length);
+    const line = r => h('li', null, h('b', null, 'This rule is not confirmed yet. '), r.question, r.others.map(o => h('span.other', null, o)));
+    const rest = open.filter(r => !r.others.length);
+    return h('section.quiet', { id: 'open-rules' },
+      changes.length > 0 && [h('p', null, 'Another answer would change a grade here:'), h('ul.plain', null, changes.map(line))],
+      rest.length > 0 && h('details', null, h('summary', null, `${count(rest.length, 'rule')} used here ${rest.length === 1 ? 'is' : 'are'} not confirmed yet`), h('ul.plain', null, rest.map(line))));
+  }
+
+  const gradeCell = g => h('button.grade.' + g.state, {
+    id: 'grade-' + g.learnerId, type: 'button', 'aria-pressed': String(g.learnerId === ui.learner),
+    'aria-label': `${g.name}, term grade ${g.grade ?? 'not given yet'}. Show how`,
+    onclick: () => { ui.learner = g.learnerId; draw(); $('workings-title').focus(); },
+  }, g.grade ?? (g.state === 'Held' ? 'Held' : 'None'), g.or.length > 0 && h('small', null, 'or ' + g.or.join(', ')));
+
+  function workings(answer) {
+    const g = answer.learners.find(l => l.learnerId === ui.learner) ?? answer.learners[0];
+    return h('section.gap', { id: 'workings' },
+      h('h3', { id: 'workings-title', tabindex: -1 }, g.name + ', ', h('span.whole', null, g.state === 'Given' ? `term grade ${g.grade}` : 'no term grade yet')),
+      g.descriptor && h('p', null, `Descriptor: ${g.descriptor}.`),
+      g.reasons.length > 0 && h('div.note', { id: 'held' }, h('p', null, h('b', null, g.state === 'Held' ? 'The grade waits, because:' : 'No grade can be given, because:')), h('ul.plain', null, g.reasons.map(t => h('li', null, t)))),
+      g.warnings.map(t => h('p.hint', null, t)),
+      g.steps.length > 0 && h('table.fit.steps-table', { id: 'steps' },
+        h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Part'), ['Score', 'Percent', 'Counts for'].map(t => h('th.num', { scope: 'col' }, t)))),
+        h('tbody', null, g.steps.map(s => h('tr', { class: s.isPart ? 'part' : null }, h('th', { scope: 'row' }, s.name, h('small', null, s.share)), h('td.num', null, s.raw), h('td.num', null, s.percentage), h('td.num', null, s.weighted)))),
+        g.initial && h('tfoot', null,
+          h('tr', null, h('th', { scope: 'row', colspan: 3 }, 'Added up'), h('td.num', null, g.initial)),
+          h('tr', null, h('th', { scope: 'row', colspan: 3 }, 'Term grade'), h('td.num', { id: 'term-grade' }, g.grade)))),
+      g.floor && h('p', { id: 'floor', style: 'margin-top:10px' }, g.floor),
+      g.steps.length > 0 && h('p.hint', null, 'Shown with two decimals. ', answer.weightSource && `Shares: ${answer.weightSource}`),
+      openRules(g.open));
+  }
 
   const sectionName = () => `Grade ${state.section.gradeLevel} ${state.section.name}`;
 
@@ -441,7 +502,7 @@
   function paper(sheet, id, label, kind) {
     const px = n => n ? Math.round(n * 7 + 5) : 0;
     const cell = c => h('td', {
-      colspan: c.colSpan > 1 ? c.colSpan : null, rowspan: c.rowSpan > 1 ? c.rowSpan : null, class: c.border ? 'line' : null,
+      colspan: c.colSpan > 1 ? c.colSpan : null, rowspan: c.rowSpan > 1 ? c.rowSpan : null, class: [c.border && (c.onlyUnderline ? 'under' : 'line'), c.top && 'at-top'].filter(Boolean).join(' ') || null,
       style: `text-align:${{ Left: 'left', Centre: 'center', Right: 'right' }[c.align]};font-weight:${c.bold ? 700 : 400};font-size:${Math.round((c.fontSize ?? 11) * 1.25)}px${/^#[0-9a-f]{6}$/i.test(c.fill ?? '') ? ';background:' + c.fill : ''}`,
     }, c.text);
     return h('div.scroll.paper' + (kind ?? ''), { id, tabindex: 0, role: 'region', 'aria-label': label }, h('table', { style: `width:${sheet.widths.reduce((sum, w) => sum + px(w), 0)}px` },
@@ -501,7 +562,7 @@
       h('p.hint', null, `From your file ${picked.name}.`),
       form.needsLearner && h('div', { style: 'max-width:320px;margin:10px 0' }, learnerPicker('blank-learner', sheet)),
       filled.copies.map((copy, i) => [
-        h('p', { class: 'filled-count' }, filled.copies.length > 1 && `Copy ${i + 1} of ${filled.copies.length}. `, `${count(copy.boxes, 'box', 'boxes')} filled in. They are yellow below, but not in the file. Nothing else in the file was changed.`),
+        h('p', { class: 'filled-count' }, filled.copies.length > 1 && `Copy ${i + 1} of ${filled.copies.length}. `, `${count(copy.boxes, 'box', 'boxes')} filled in. They are yellow below, but not in the file. Names that earlier editors left in the blank are taken out.${filled.hadLeftovers ? ' Things left over in DepEd’s file are cleared.' : ''} Nothing else was changed.`),
         h('div.actions', { style: 'margin:12px 0' }, downloads
           ? h('button.main', { id: 'save-form-' + i, type: 'button', onclick: saver(copy.fileName, () => copy.data) }, 'Save the filled form')
           : h('p.hint', { style: 'margin:0' }, 'This view cannot save files. You can still see here what goes into the form.')),
@@ -515,10 +576,11 @@
     const blanks = ask('OfficialBlanks');
     const shown = filled?.code ? blanks.forms.filter(f => f.code === filled.code) : blanks.forms;
     return h('section', { id: 'official' }, h('h3', null, 'Fill in an official blank'),
-      h('p', null, 'Pick a blank SF5 or SF10 for junior high school from your computer. You get the same file back with this made-up class in it.'),
+      h('p', null, 'Pick a blank SF5, SF6, SF8, or SF10 for junior high school from your computer. You get the same file back with this made-up class in it.'),
+      h('p.hint', { id: 'other-maps' }, 'The system can also place values on SF2 and SF10 for senior high, SF5 for kindergarten, and SF10 for elementary. They do not fit a Grade 7 class, so this page does not offer them.'),
       h('div.address', null, h('span.label', null, 'Where DepEd keeps the blanks'),
         h('div.actions', null, h('code', { id: 'address' }, blanks.address), h('button', { id: 'copy-address', type: 'button', onclick: copier(() => blanks.address) }, 'Copy the address')),
-        h('p.hint', null, 'Look there for ', blanks.forms.map((f, i) => [i > 0 && ' or ', `“${f.nameOnTheSite}”`]), '.')),
+        h('p.hint', null, 'Look there for ', blanks.forms.map((f, i) => [i > 0 && (i === blanks.forms.length - 1 ? ' or ' : ', '), `“${f.nameOnTheSite}”`]), '.')),
       h('div.pick', null, h('label', { for: 'blank' }, 'Your blank form'),
         h('input', { id: 'blank', type: 'file', accept: '.xlsx', 'aria-describedby': 'stays', onchange: pickBlank(blanks) }),
         h('p.hint', { id: 'stays' }, 'The file stays in your browser. It is not sent anywhere.')),
@@ -565,21 +627,29 @@
           h('td', null, some(of(r.learnerId)?.absent)), h('td', null, some(of(r.learnerId)?.late)), h('td', null, some(of(r.learnerId)?.present))))))));
   }
 
-  function scoreGrid(sheet, record, grade) {
+  /* Only the grades are drawn again, so the box being typed in keeps its place. */
+  function showGrades(record) {
+    const answer = askState('ClassRecord', record.id);
+    for (const g of answer.learners) $('grade-' + g.learnerId).replaceWith(gradeCell(g));
+    $('workings').replaceWith(workings(answer));
+  }
+
+  function scoreGrid(sheet, record, answer) {
     const change = (row, i, e) => {
       const key = `${record.id}-${row.learnerId}-${i}`;
       const box = e.target;
       const item = record.items[i];
-      const answer = ask('CheckScore', box.value, String(item.highest));
+      const check = ask('CheckScore', box.value, String(item.highest));
       const before = record.scores[row.learnerId]?.[i] ?? null;
-      box.setAttribute('aria-invalid', String(!answer.ok));
-      if (answer.ok) delete ui.bad[key]; else ui.bad[key] = { text: box.value, message: `${row.name}, ${item.name}: ${answer.message} The old score is kept.` };
+      box.setAttribute('aria-invalid', String(!check.ok));
+      if (check.ok) delete ui.bad[key]; else ui.bad[key] = { text: box.value, message: `${row.name}, ${item.name}: ${check.message} The old score is kept.` };
       $('score-error').textContent = Object.values(ui.bad)[0]?.message ?? '';
-      if (!answer.ok || answer.value === before) return;
-      remember(answer.value === null ? `${row.name}: ${item.name} cleared.` : `${row.name}: ${item.name} saved, ${answer.value} of ${item.highest}.`);
+      if (!check.ok || check.value === before) return;
+      remember(check.value === null ? `${row.name}: ${item.name} cleared.` : `${row.name}: ${item.name} saved, ${check.value} of ${item.highest}.`);
       record.scores[row.learnerId] ??= record.items.map(() => null);
-      record.scores[row.learnerId][i] = answer.value;
+      record.scores[row.learnerId][i] = check.value;
       ui.done.score = true;
+      showGrades(record);
       drawBar();
     };
     const keys = (n, i) => e => {
@@ -589,18 +659,20 @@
       $(`score-${n + down}-${i}`)?.focus();
     };
     return h('div.scroll', { id: 'grid' }, h('table.sheet', null,
-      h('thead', null, h('tr', null, h('th.name', { scope: 'col' }, 'Name'), record.items.map(i => h('th', { scope: 'col' }, i.name)), h('th', { scope: 'col' }, 'Term grade'))),
+      h('thead', null,
+        h('tr', null, h('th.name'), h('td'), answer.groups.map(g => h('th.kind', { scope: 'colgroup', colspan: g.columns }, g.name, g.share && h('small', null, `${g.share} of the grade`)))),
+        h('tr', null, h('th.name', { scope: 'col' }, 'Name'), h('th', { scope: 'col' }, 'Term grade'), record.items.map(i => h('th', { scope: 'col' }, i.name)))),
       h('tbody', null,
-        h('tr.top-score', null, h('th.name', { scope: 'row' }, 'Highest possible'), record.items.map(i => h('td', null, String(i.highest))), h('td')),
+        h('tr.top-score', null, h('th.name', { scope: 'row' }, 'Highest possible'), h('td'), record.items.map(i => h('td', null, String(i.highest)))),
         sheet.rows.map((r, n) => h('tr', null, h('th.name', { scope: 'row' }, r.name),
+          h('td.grade-cell', null, gradeCell(answer.learners.find(g => g.learnerId === r.learnerId))),
           record.items.map((item, i) => {
             const bad = ui.bad[`${record.id}-${r.learnerId}-${i}`];
             return h('td', null, h('input', {
               id: `score-${n}-${i}`, inputmode: 'decimal', autocomplete: 'off', 'aria-label': `${item.name}, ${r.name}`, 'aria-invalid': bad ? 'true' : null,
               value: bad?.text ?? record.scores[r.learnerId]?.[i] ?? '', onchange: e => change(r, i, e), onkeydown: keys(n, i), onfocus: e => e.target.select(),
             }));
-          }),
-          n === 0 && h('td.slot', { rowspan: sheet.rows.length }, h('span', null, grade.label)))))));
+          }))))));
   }
 
   const SEVERITY = {
@@ -684,7 +756,7 @@
   $('restart').addEventListener('click', () => {
     remember('Started over with the sample class. Press Undo to go back.');
     state = ask('SampleSchool');
-    ui = { ...ui, learner: 'learner-6', day: null, draft: { ...BLANK }, pay: { ...NO_PAYMENT }, voiding: null, lrns: {}, planted: '', checked: false, bad: {}, done: {} };
+    ui = { ...ui, learner: 'learner-6', day: null, draft: { ...BLANK }, pay: { ...NO_PAYMENT }, voiding: null, lrns: {}, planted: '', checked: false, through: 1, noRecords: false, bad: {}, done: {} };
     errors = {}; picked = null; filled = null;
     draw();
   });
@@ -713,7 +785,7 @@
   }
 
   // Resolves late or to null. The button shows up only when saving can work.
-  window.claude?.use?.('downloads').then(found => { downloads = found; if (found && current() === 'forms' && state) draw(); }, () => {});
+  window.claude?.use?.('downloads').then(found => { downloads = found; if (found && ['forms', 'report-card'].includes(current()) && state) draw(); }, () => {});
 
   const hot = window.claude?.hot;
   hot?.snapshot?.(() => state && { state, ui, past: past.slice(-5) });
