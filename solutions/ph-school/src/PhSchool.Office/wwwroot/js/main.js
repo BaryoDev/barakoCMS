@@ -14,9 +14,10 @@ import { forms } from './screens/forms.js';
 import { learners } from './screens/learners.js';
 import { payments } from './screens/payments.js';
 import { setup } from './screens/setup.js';
+import { account, staff } from './screens/staff.js';
 import { vouchers } from './screens/vouchers.js';
 
-const SCREENS = [learners, enrolment, payments, charges, forms, vouchers, classes, cards, attendance, setup];
+const SCREENS = [learners, enrolment, payments, charges, forms, vouchers, classes, cards, attendance, setup, staff, account];
 // What a person does all day comes first, and is what opens after signing in.
 
 function screensOf(me) {
@@ -24,7 +25,7 @@ function screensOf(me) {
   return [...new Set([...first, ...SCREENS])].filter(s => s.shows(me));
 }
 
-const office = { me: null, years: [], year: null, screens: [], school: null, go, say, redraw, chooseYears };
+const office = { me: null, years: [], year: null, screens: [], school: null, go, say, redraw, chooseYears, drawTools };
 let here = { screen: null, with: {} };
 let drawing = 0;
 
@@ -81,7 +82,7 @@ async function redraw(text, list) {
 }
 
 function drawTabs() {
-  fill($('tabs'), office.screens.map(s => h('a', {
+  fill($('tabs'), office.screens.filter(s => !s.hidden).map(s => h('a', {
     href: `#${s.id}`, 'aria-current': s.id === here.screen ? 'page' : null,
     onclick: e => { e.preventDefault(); if (s.id === here.screen) forgetEverything(); go(s.id); },
   }, s.label)));
@@ -103,6 +104,7 @@ function drawTools() {
         draw(false, `Now showing ${yearName(office.year.StartYear)}.`);
       },
     }),
+    button('My account', () => go('account'), { id: 'my-account' }),
     button('Sign out', () => { if (mayLeave()) { forgetAll(); leave(); } }, { id: 'sign-out' }));
 }
 
@@ -135,7 +137,7 @@ async function open() {
   office.screens = screensOf(office.me);
   $('folder').classList.remove('quiet-folder');
   await chooseYears();
-  if (!office.screens.length) {
+  if (office.screens.every(s => s.hidden)) {
     fill($('view'), message('Nothing to show', ['Your account has no role in this school yet. Ask whoever adds people to the system.']));
     return;
   }
