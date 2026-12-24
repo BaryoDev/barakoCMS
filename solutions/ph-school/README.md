@@ -52,7 +52,7 @@ Open http://localhost:8080 in a browser. Type `sample-one` as the short name of 
 the screens of their role: learners and enrolment, payments and fees, classes, scores and grades, report cards,
 attendance, vouchers, official forms and school set-up. `admin` also has Staff, and everybody has My account.
 
-The list of everything the server can do is at http://localhost:8080/swagger. If another program uses port
+The list of everything the server can do is at http://localhost:8080/swagger, on this computer only. If another program uses port
 8080, set `SCHOOL_PORT` to another number before you start it. It answers only on this computer. For the other
 computers of the office see "More than one computer" below.
 
@@ -308,9 +308,13 @@ passwords**, because without them nobody can sign in as `admin` on another compu
 stop working. The file is not encrypted. Whoever has it can read every child's record, so copy it to a USB drive or
 disk that is locked or encrypted, keep that away from this computer, and do not send it by email or chat.
 
+When the disk has no room for it, or somebody stops it, it says "So there is no new backup" and leaves nothing behind. What a power cut
+leaves is deleted by the next backup.
+
 **On a new computer:**
 
-1. Install Docker, and copy this whole project folder there, in the same version or a newer one.
+1. Install Docker, and copy this whole project folder there, in the same version or a newer one. An older one refuses the backup
+   and says so, because it could read the records wrongly.
 2. Put the backup file in `run/backups`.
 3. In the `run` folder, before starting anything else, put it back with the name of your file:
    `docker compose run --rm restore school-2027-06-14-170000.tar`
@@ -324,6 +328,12 @@ backup was made. If they are not, it stops and changes nothing. Then sign in as 
 know. With the made-up schools in it, `docker compose run --rm check` says the same as before. Do this once in a while
 with a real backup: one that nobody has tried is only a hope.
 
+**When it stops.** Read what it says before you delete anything. "Damaged" is said only when the file does not agree with its own
+checksums: try another copy. "Not enough room" means that the backup is good and the disk is full, and it says how much is needed.
+With Docker Desktop that is the disk of Docker, which has a limit of its own in its settings. After a power cut or a kill, start the
+school or type the same restore again. What was begun is then either finished, with the records and the passwords of the backup,
+or taken away, and it is never half of each.
+
 **On a computer that already has a school**, the restore refuses. To throw away what is there and put the backup in its
 place, make a backup of today first, and then:
 
@@ -335,7 +345,7 @@ docker compose up --detach --wait
 
 ### Updating
 
-Back up, get the new version of this folder, and start it with the first command again. As it starts it gives
+Back up, get the new version of this folder (the older one cannot take a backup made with the new one), and start it with the first command again. As it starts it gives
 every school the record types and fields the new version needs. It never changes or removes what is there, but for a
 field that has to become optional and rules, such as one attendance mark for a learner and day, that now hold in a quicker way
 (`rulesTakenOver`). The log says what each school got, and which school was not brought up to date.
