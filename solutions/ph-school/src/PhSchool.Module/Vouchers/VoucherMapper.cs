@@ -122,12 +122,20 @@ internal static class VoucherMapper
         bool IsTuition(LedgerEntry entry) => feeOf[entry.Id] is { } fee && tuition.Contains(fee);
     }
 
-    public static IReadOnlyList<SubsidyCredit> ToSubsidyCredits(IReadOnlyList<PostedEntry> ledger) =>
-    [
-        .. Statements.LiveEntries(ledger.Select(p => p.Entry))
-            .Where(e => e.Kind == LedgerEntryKind.SubsidyCredit)
-            .Select(e => new SubsidyCredit(e.Id, e.LearnerId, ProgrammeId(e.SubsidyCode!), e.SchoolYear, e.Amount)),
-    ];
+    /// <summary>Every credit, and each reversal of one as a negative amount, so the check can tell a credit taken back from one never posted.</summary>
+    public static IReadOnlyList<SubsidyCredit> ToSubsidyCredits(IReadOnlyList<PostedEntry> ledger)
+    {
+        var credits = ledger.Select(p => p.Entry).Where(e => e.Kind == LedgerEntryKind.SubsidyCredit).ToDictionary(e => e.Id);
+        var reversals = ledger.Select(p => p.Entry).Where(e => e.Kind == LedgerEntryKind.Void && credits.ContainsKey(e.VoidsEntryId!));
+        return
+        [
+            .. credits.Values.Select(e => Of(e.Id, e, e.Amount)),
+            .. reversals.Select(e => Of(e.Id, credits[e.VoidsEntryId!], -e.Amount)),
+        ];
+
+        static SubsidyCredit Of(string id, LedgerEntry credit, Centavos amount) =>
+            new(id, credit.LearnerId, ProgrammeId(credit.SubsidyCode!), credit.SchoolYear, amount);
+    }
 
     private static Centavos Sum(IEnumerable<LedgerEntry> entries, Func<LedgerEntry, bool> which) =>
         entries.Where(which).Aggregate(Centavos.Zero, (sum, e) => sum + e.Amount);

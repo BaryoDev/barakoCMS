@@ -65,15 +65,13 @@ public class VoucherCheckTests(SchoolHost host)
         await ReplaceLineAsync(voucher, 1, certificate: "SAMPLE-CERT-WRONG");
         await ChangeAsync(await OneAsync(SchoolTypes.LearnerDocument, "Learner", voucher.Holders[2].Learner), "Status", "waived");
         await ChangeAsync(await OneAsync(SchoolTypes.SubsidyGrant, "Enrolment", voucher.Holders[3].Enrolment), "Amount", 8000);
-        var credit = (await StatementOfAsync(school, voucher.Holders[4].Learner)).GetProperty("lines").EnumerateArray()
-            .Single(l => l.GetProperty("kind").GetString() == "SubsidyCredit").GetProperty("entryId").GetGuid();
-        await school.AddAsync(school.Cashier, SchoolTypes.LedgerEntry, Entry(voucher.Holders[4].Enrolment, "void", Grant, credit, "Sample reason"));
+        await TakeBackCreditAsync(voucher, 4);
 
         var found = Findings(await CheckAsync(school.Auditor)).Where(f => Severity(f) != "Info").ToList();
 
         found.Select(Code).Should().BeEquivalentTo(
-            "VCH-LRN-DIFFERS", "VCH-CERTIFICATE-DIFFERS", "VCH-DOCUMENTS-MISSING", "VCH-AMOUNT-DIFFERS", "VCH-NEVER-CREDITED");
-        foreach (var (code, holder) in new[] { ("VCH-LRN-DIFFERS", 0), ("VCH-CERTIFICATE-DIFFERS", 1), ("VCH-DOCUMENTS-MISSING", 2), ("VCH-AMOUNT-DIFFERS", 3), ("VCH-NEVER-CREDITED", 4) })
+            "VCH-LRN-DIFFERS", "VCH-CERTIFICATE-DIFFERS", "VCH-DOCUMENTS-MISSING", "VCH-AMOUNT-DIFFERS", "VCH-CREDIT-VOIDED");
+        foreach (var (code, holder) in new[] { ("VCH-LRN-DIFFERS", 0), ("VCH-CERTIFICATE-DIFFERS", 1), ("VCH-DOCUMENTS-MISSING", 2), ("VCH-AMOUNT-DIFFERS", 3), ("VCH-CREDIT-VOIDED", 4) })
         {
             Records(found.Single(f => Code(f) == code)).Should().Contain(("Learner", voucher.Holders[holder].Learner.ToString()), code);
         }
@@ -91,6 +89,31 @@ public class VoucherCheckTests(SchoolHost host)
         Code(error).Should().Be("VCH-SUMMARY-DIFFERS");
         Records(error).Should().Contain(("Billing", voucher.Bill.ToString()));
         error.GetProperty("evidence").GetString().Should().Contain("18,000.51").And.Contain("18,000.50");
+    }
+
+    [Theory]
+    [InlineData("sent")]
+    [InlineData("draft")]
+    public async Task A_credit_taken_back_and_still_billed_is_found_and_one_posted_again_is_not(string status)
+    {
+        var voucher = await VoucherSchool.OpenAsync(host, status: status);
+        var school = voucher.School;
+        var (credit, reversal) = await TakeBackCreditAsync(voucher, 0);
+        await TakeBackCreditAsync(voucher, 1);
+        await school.AddAsync(school.Cashier, SchoolTypes.LedgerEntry, Entry(voucher.Holders[1].Enrolment, "subsidy", Grant, program: VoucherSchool.Programme));
+
+        var report = await CheckAsync(school.Auditor);
+        var found = Mistakes(report).Should().ContainSingle().Subject;
+        await school.AddAsync(school.Cashier, SchoolTypes.LedgerEntry, Entry(voucher.Holders[0].Enrolment, "subsidy", Grant, program: VoucherSchool.Programme));
+        var clean = await CheckAsync(school.Auditor);
+
+        Code(found).Should().Be("VCH-CREDIT-VOIDED");
+        found.GetProperty("evidence").GetString().Should().Contain("PHP 9,000.25 was reversed");
+        Records(found).Should().Contain(("Learner", voucher.Holders[0].Learner.ToString())).And.Contain(("BillingLine", voucher.Holders[0].Line.ToString()))
+            .And.Contain(("SubsidyCredit", credit.ToString())).And.Contain(("SubsidyCredit", reversal.ToString()))
+            .And.NotContain(("Learner", voucher.Holders[1].Learner.ToString()));
+        Findings(report).Select(Code).Should().NotContain("VCH-INFO-CREDIT-NOT-POSTED", "it was posted and then taken back");
+        Mistakes(clean).Should().BeEmpty();
     }
 
     [Fact]
@@ -270,6 +293,14 @@ public class VoucherCheckTests(SchoolHost host)
         ReadAsync(school.Auditor, $"/api/schools/learners/{learner}/statement?schoolYear=2027&asOf=2027-12-31");
 
     private static IReadOnlyList<JsonElement> Findings(JsonElement report) => [.. report.GetProperty("findings").EnumerateArray()];
+
+    private static async Task<(Guid Credit, Guid Reversal)> TakeBackCreditAsync(VoucherSchool voucher, int holder)
+    {
+        var school = voucher.School;
+        var credit = (await StatementOfAsync(school, voucher.Holders[holder].Learner)).GetProperty("lines").EnumerateArray()
+            .Single(l => l.GetProperty("kind").GetString() == "SubsidyCredit").GetProperty("entryId").GetGuid();
+        return (credit, await school.AddAsync(school.Cashier, SchoolTypes.LedgerEntry, Entry(voucher.Holders[holder].Enrolment, "void", Grant, credit, "Sample reason")));
+    }
 
     private static IReadOnlyList<JsonElement> Mistakes(JsonElement report) => [.. Findings(report).Where(f => Severity(f) != "Info")];
 
