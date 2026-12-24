@@ -7,6 +7,7 @@ using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Forms;
 using PhSchool.Rules.Forms;
 using PhSchool.Rules.Forms.Workbooks;
+using PhSchool.Rules.Model;
 using Xunit;
 using static PhSchool.Module.Tests.TestSchool;
 
@@ -52,7 +53,7 @@ public class FormsFromRecordsTests(SchoolHost host)
             ["F3"] = "Sample School of Kathang-isip", ["AH5"] = "11", ["F7"] = "Sample Yakal", ["AV7"] = "July 2027", ["AU61"] = "4",
             ["J10"] = "1", ["K10"] = "2", ["L10"] = "3", ["M10"] = "5", ["O10"] = "6",
             ["C12"] = "Alpa, Subok", ["K12"] = "x", ["AR12"] = "1", ["AT12"] = "0", ["C30"] = "Beta, Subok", ["AT30"] = "1", ["C31"] = "Umalis, Subok", ["M31"] = "x",
-            ["AV31"] = "Transferred out, last day 2027-07-05",
+            ["AV31"] = "Transferred out, last day 5 Jul 2027",
             ["J29"] = "1", ["K29"] = "0", ["M29"] = "1", ["O29"] = "1", ["J57"] = "2", ["K57"] = "2", ["M57"] = "1", ["O57"] = "1", ["K58"] = "2", ["O31"] = "N",
             // Three days in four, and six in four, over the four school days of the month.
             ["AW64"] = "1", ["AX64"] = "1", ["AY64"] = "2", ["AW66"] = "0.75", ["AX66"] = "1.5", ["AY66"] = "2.25", ["AW67"] = "75", ["AY67"] = "112.5",
@@ -60,7 +61,7 @@ public class FormsFromRecordsTests(SchoolHost host)
         });
         at.Should().NotContainKeys("F10", "J12", "M12", "J30", "L29", "AW62", "AW68", "F5");
         Reasons(check).Should().Contain(r => r.StartsWith("boys.days: Blank is how")).And.Contain(r => r.StartsWith("semester:")).And.Contain(r => r.StartsWith("summary.enrolment:"));
-        Notes(check).Should().Contain(n => n.StartsWith("1 mark(s) are missing")).And.Contain(n => n.StartsWith("Tardy days")).And.Contain(n => n.StartsWith("For a learner who came from or went to another school"));
+        Notes(check).Should().Contain(n => n.StartsWith("1 mark missing")).And.Contain(n => n.StartsWith("Tardy days")).And.Contain(n => n.StartsWith("For a learner who came from or went to another school"));
         foreach (var month in new[] { "", "2027-13", "July" })
         {
             await ShouldBeAsync(await SendAsync(school.Registrar, $"sf2-shs/fill?sectionId={section}&month={month}", blank), HttpStatusCode.BadRequest, month);
@@ -91,7 +92,7 @@ public class FormsFromRecordsTests(SchoolHost host)
 
         var (at, check) = await FillAsync(school, "sf2-shs", $"sectionId={section}&month=2027-07", blank);
 
-        at.Should().Contain(new Dictionary<string, string> { ["C13"] = "Bago, Subok", ["AV13"] = "Transferred in, first day 2027-07-05", ["C14"] = "Kasunod, Subok", ["AV14"] = "First day 2027-07-06" });
+        at.Should().Contain(new Dictionary<string, string> { ["C13"] = "Bago, Subok", ["AV13"] = "Transferred in, first day 5 Jul 2027", ["C14"] = "Kasunod, Subok", ["AV14"] = "First day 6 Jul 2027" });
         at.Should().Contain(new Dictionary<string, string> { ["J13"] = "N", ["J14"] = "N" }).And.NotContainKeys("AV12", "AV15", "J12", "J15", "M14", "O13", "O14");
         Reasons(check).Should().Contain("boys.remarks: These learners neither came nor left within the month.");
         Notes(check).Should().Contain(n => n.Contains("the name of that school") && n.Contains("An enrolment holds neither"));
@@ -125,16 +126,16 @@ public class FormsFromRecordsTests(SchoolHost host)
         // The register counts the learner for 2 and 5 July here and for 6 and 7 July there, and at the end of the month only there.
         old.Should().Contain(new Dictionary<string, string>
         {
-            ["C13"] = "Beta, Subok", ["K13"] = "x", ["O13"] = "N", ["AR13"] = "1", ["AV13"] = "Moved to another section, last day 2027-07-05",
+            ["C13"] = "Beta, Subok", ["K13"] = "x", ["O13"] = "N", ["AR13"] = "1", ["AV13"] = "Moved to another section, last day 5 Jul 2027",
             ["K29"] = "1", ["M29"] = "2", ["O29"] = "1", ["AW64"] = "1", ["AW70"] = "0", ["AW71"] = "0",
         }).And.NotContainKey("M13");
         now.Should().Contain(new Dictionary<string, string>
         {
-            ["C12"] = "Beta, Subok", ["K12"] = "N", ["M12"] = "N", ["AR12"] = "1", ["AV12"] = "Moved from another section, first day 2027-07-06", ["C13"] = "Gamma, Subok",
+            ["C12"] = "Beta, Subok", ["K12"] = "N", ["M12"] = "N", ["AR12"] = "1", ["AV12"] = "Moved from another section, first day 6 Jul 2027", ["C13"] = "Gamma, Subok",
             ["K29"] = "1", ["M29"] = "1", ["O29"] = "2", ["AW64"] = "2",
         }).And.NotContainKey("O12");
-        Notes(oldCheck).Should().Contain(n => n.Contains("is listed in both")).And.Contain(n => n.StartsWith("1 mark(s) were made here"));
-        Notes(nowCheck).Should().Contain(n => n.Contains("is listed in both")).And.NotContain(n => n.Contains("were made here"));
+        Notes(oldCheck).Should().Contain(n => n.Contains("is listed in both")).And.Contain(n => n.StartsWith("1 mark made here"));
+        Notes(nowCheck).Should().Contain(n => n.Contains("is listed in both")).And.NotContain(n => n.Contains("made here"));
     }
 
     [Theory]
@@ -195,18 +196,98 @@ public class FormsFromRecordsTests(SchoolHost host)
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task SF6_has_the_school_and_the_year_and_counts_nobody_without_grades(bool official)
+    public async Task SF6_counts_how_the_year_ended_for_each_grade_level(bool official)
     {
         var blank = Blank("sf6", official);
-        var school = await SchoolAsync();
+        var year = await YearSchool.StartAsync(host, 7, "Mathematics", "Science");
+        var school = year.School;
+        await EndedAsync(year);
 
         var (at, check) = await FillAsync(school, "sf6", "schoolYear=2027", blank);
 
-        at.Should().Contain(new Dictionary<string, string> { ["E5"] = "SAMPLE-1", ["D7"] = "Sample School of Kathang-isip", ["V7"] = "2027-2028" });
-        at.Should().NotContainKeys("C11", "W26");
-        Reasons(check).Should().Contain(r => r.StartsWith("grades: It counts learners by the result")).And.Contain(r => r.StartsWith("school.totals:"));
+        // Grade 7 is the first column of the copy for Grades 7 to 12.
+        at.Should().Contain(new Dictionary<string, string>
+        {
+            ["D7"] = "Sample School of Kathang-isip", ["V7"] = "2027-2028", ["C11"] = "0", ["D11"] = "1", ["E11"] = "1", ["C12"] = "0", ["C13"] = "0", ["E13"] = "0",
+            ["T11"] = "0", ["V11"] = "1", ["W11"] = "1", ["W13"] = "0",
+        }).And.NotContainKeys("C15", "C26", "W26");
+        Reasons(check).Should().Contain(r => r.StartsWith("grades: The form counts by the descriptors")).And.Contain(r => r.StartsWith("school.totals:"));
+        Notes(check).Should().Contain(n => n.StartsWith("In no count, because the Summer Remedial Class comes first: 1 learner."))
+            .And.Contain(n => n.StartsWith("In no count, because it is not settled") && n.Contains("1 learner.")).And.Contain(n => n.StartsWith("This copy is for Grades 7 to 12"));
+        var (elementary, _) = await FillAsync(school, "sf6", "schoolYear=2027&gradeLevel=3", blank);
+        elementary.Should().Contain("C11", "0").And.Contain("W11", "0");
+        var clerk = await StaffRoles.SignInWithAsync(host, school, SchoolTypes.Guardian, [SchoolCapabilities.FillOfficialForms], SchoolTypes.SchoolYear);
+        var less = JsonDocument.Parse(await ShouldBeAsync(await SendAsync(clerk, "sf6/check?schoolYear=2027&gradeLevel=7", blank), HttpStatusCode.OK)).RootElement;
+        Reasons(less).Should().Contain($"grades: {YearGrades.NotRead}").And.NotContain(r => r.Contains("descriptors"));
         await ShouldBeAsync(await SendAsync(school.Registrar, "sf6/fill?schoolYear=2031", blank), HttpStatusCode.NotFound);
         await ShouldBeAsync(await SendAsync(school.Registrar, "sf6/fill", blank), HttpStatusCode.BadRequest);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SF5_and_SF10_have_the_grades_of_the_report_card(bool official)
+    {
+        var (sf5, sf10) = (Blank("sf5", official), Blank("sf10-jhs", official));
+        var year = await YearSchool.StartAsync(host, 7, "Mathematics", "Science", "Sample Weaving");
+        var (passed, failed, open) = await EndedAsync(year);
+        Guid LearnerOf(Guid enrolment) => Guid.Parse(year.School.StoredAsync(enrolment).Result!.Data["Learner"].ToString()!);
+
+        var (section, check) = await FillAsync(year.School, "sf5", $"sectionId={year.Section}", sf5);
+        var (one, _) = await FillAsync(year.School, "sf10-jhs", $"learnerId={LearnerOf(passed)}", sf10);
+        var (before, _) = await FillAsync(year.School, "sf10-jhs", $"learnerId={LearnerOf(failed)}", sf10);
+        await ShouldBeAsync(await year.RemedyAsync(failed, "Mathematics"), HttpStatusCode.OK);
+        var (after, _) = await FillAsync(year.School, "sf10-jhs", $"learnerId={LearnerOf(failed)}", sf10);
+        var (settled, _) = await FillAsync(year.School, "sf5", $"sectionId={year.Section}", sf5);
+
+        // By hand: (90 + 85 + 80) / 3 = 85. The second has 72, 85 and 80, and the third has a term without a grade.
+        section.Should().Contain(new Dictionary<string, string>
+        {
+            ["B34"] = "Abad, Subok", ["F34"] = "85", ["G34"] = "PROMOTED", ["B35"] = "Bagsak, Subok", ["I35"] = "Mathematics", ["B36"] = "Kulang, Subok",
+            ["M15"] = "0", ["N15"] = "1", ["O15"] = "1", ["M17"] = "0", ["O19"] = "0",
+        }).And.NotContainKeys("G35", "F36", "G36", "I34", "M24");
+        Notes(check).Should().Contain(n => n.Contains("Summer Remedial Class comes first: 1 learner."));
+        one.Should().Contain(new Dictionary<string, string>
+        {
+            ["Front!AJ28"] = "90", ["Front!AP28"] = "Passed", ["Front!AJ29"] = "85", ["Front!B36"] = "Sample Weaving", ["Front!AJ36"] = "80", ["Front!AJ40"] = "85", ["Front!AP40"] = "PROMOTED",
+        }).And.NotContainKeys("Front!AJ26", "Front!B46", "Front!B37");
+        before.Should().Contain("Front!AJ28", "72").And.NotContainKeys("Front!AP40", "Front!B46");
+        after.Should().Contain(new Dictionary<string, string>
+        {
+            // (72 + 80) / 2 = 76, which passes.
+            ["Front!B46"] = "Mathematics", ["Front!L46"] = "72", ["Front!U46"] = "80", ["Front!AH46"] = "76", ["Front!AP46"] = "Passed", ["Front!AP40"] = "PROMOTED",
+        });
+        settled.Should().Contain("G35", "PROMOTED").And.Contain("O15", "2");
+        open.Should().NotBeEmpty();
+    }
+
+    [Fact]
+    public void Whoever_may_not_read_every_grade_gets_the_form_without_them_and_is_told_why()
+    {
+        var section = new Section(Guid.NewGuid().ToString(), "Sample Narra", new GradeLevel(7), new SchoolYear(2027), null);
+
+        var form = SectionForm.Of(null, section, [], years: null);
+
+        form.Values.Find("summary").Should().BeOfType<FormBlank>();
+        form.WhyBlank.Where(w => w.Message == YearGrades.NotRead).Select(w => w.Part).Should().Contain(["boys.generalAverage", "girls.actionTaken", "boys.areasNotMet", "summary"]);
+    }
+
+    /// <summary>One learner who passed, one who failed Mathematics, and one without a grade in the last term of Science.</summary>
+    private static async Task<(Guid Passed, Guid Failed, Guid Open)> EndedAsync(YearSchool year)
+    {
+        var (passed, failed, open) = (await year.EnrolAsync("Abad"), await year.EnrolAsync("Bagsak"), await year.EnrolAsync("Kulang"));
+        foreach (var (who, first) in new[] { (passed, 90), (failed, 72), (open, 90) })
+        {
+            await year.GradeAsync(who, "Mathematics", first, first, first);
+            await year.GradeAsync(who, "Science", who == open ? [85, 85] : [85, 85, 85]);
+            if (year.Classes.ContainsKey("Sample Weaving"))
+            {
+                await year.GradeAsync(who, "Sample Weaving", 80, 80, 80);
+            }
+        }
+
+        await year.LockAsync();
+        return (passed, failed, open);
     }
 
     [Theory]
@@ -240,7 +321,7 @@ public class FormsFromRecordsTests(SchoolHost host)
         });
         at["Back!B5"].Should().StartWith("Classified as Grade: 5");
         at.Should().NotContainKeys("Front!P30", "Front!J18", "Back!H62");
-        Reasons(check).Should().Contain(r => r.StartsWith("records.areas: It needs grades")).And.Contain(r => r.StartsWith("records.section: The enrolment names no section"))
+        Reasons(check).Should().Contain(r => r.StartsWith("records.areas: A year has final grades once")).And.Contain(r => r.StartsWith("records.section: The enrolment names no section"))
             .And.Contain(r => r.StartsWith("certifications:"));
         Notes(check).Should().Contain(n => n.StartsWith("Only Grades 1 to 6") && n.Contains("2 other school year"));
     }
@@ -289,7 +370,7 @@ public class FormsFromRecordsTests(SchoolHost host)
 
         var check = JsonDocument.Parse(await ShouldBeAsync(await SendAsync(school.Registrar, $"{form}/check?{query}", blank), HttpStatusCode.OK)).RootElement;
         check.GetProperty("copies").GetInt32().Should().Be(1);
-        check.GetProperty("problems").EnumerateArray().Select(p => p.GetProperty("kind").GetString()).Should().NotContain(k => k != "DoesNotFit");
+        check.GetProperty("problems").EnumerateArray().Where(p => p.GetProperty("kind").GetString() != "DoesNotFit").Select(p => p.GetRawText()).Should().BeEmpty(form);
         var reasons = Reasons(check);
         reasons.Should().NotBeEmpty().And.NotContain(r => r.EndsWith(BlankParts.NoReason), "every blank part says why");
         response.Headers.GetValues("X-Form-Left-Blank").Should().Equal(reasons.Count.ToString());
@@ -347,7 +428,7 @@ public class FormsFromRecordsTests(SchoolHost host)
 
     private static byte[] Blank(string form, bool official)
     {
-        var map = OfficialForms.Find(form)!.Map;
+        var file = OfficialForms.Find(form)!.Blank!;
         if (!official)
         {
             return MadeUpBlank.Of(form);
@@ -356,8 +437,8 @@ public class FormsFromRecordsTests(SchoolHost host)
         const string variable = "PHSCHOOL_BLANKS";
         var folder = Environment.GetEnvironmentVariable(variable);
         Assert.SkipWhen(string.IsNullOrEmpty(folder), $"{variable} does not name a folder with the official blanks.");
-        var file = Path.Combine(folder!, map.Blank.Name);
-        Assert.SkipUnless(File.Exists(file), $"{map.Blank.Name} is not in the folder with the official blanks.");
-        return File.ReadAllBytes(file);
+        var path = Path.Combine(folder!, file.Name);
+        Assert.SkipUnless(File.Exists(path), $"{file.Name} is not in the folder with the official blanks.");
+        return File.ReadAllBytes(path);
     }
 }

@@ -87,8 +87,8 @@ public class PostingRuleTests(SchoolHost host)
             },
         }, Ct);
 
-        (await ShouldBeAsync(one, HttpStatusCode.BadRequest)).Should().Contain("AcceptUsedReceipt");
-        (await ShouldBeAsync(batch, HttpStatusCode.BadRequest)).Should().Contain("AcceptUsedReceipt");
+        (await ShouldBeAsync(one, HttpStatusCode.BadRequest)).Should().Contain("say so on the payment");
+        (await ShouldBeAsync(batch, HttpStatusCode.BadRequest)).Should().Contain("say so on the payment");
         again["AcceptUsedReceipt"] = true;
         await ShouldBeAsync(await CreateAsync(school.Cashier, SchoolTypes.LedgerEntry, again), HttpStatusCode.OK);
     }
@@ -116,7 +116,7 @@ public class PostingRuleTests(SchoolHost host)
 
         foreach (var on in new[] { "2072-07-01", "2030-06-01", "2026-05-31" })
         {
-            (await ShouldBeAsync(await PayAsync(school.Cashier, enrolment, 1m, on: on), HttpStatusCode.BadRequest, on)).Should().Contain("2026-06-01").And.Contain("2030-05-31");
+            (await ShouldBeAsync(await PayAsync(school.Cashier, enrolment, 1m, on: on), HttpStatusCode.BadRequest, on)).Should().Contain("1 Jun 2026").And.Contain("31 May 2030");
         }
 
         foreach (var on in new[] { "2030-05-31", "2026-06-01" })

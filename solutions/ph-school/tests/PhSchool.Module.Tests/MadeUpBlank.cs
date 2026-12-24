@@ -24,15 +24,15 @@ internal static class MadeUpBlank
     private const string Hidden = "Nakatago";
 
     // A workbook is another file each time it is made, so each form has one that is kept.
-    private static readonly Lazy<IReadOnlyDictionary<string, byte[]>> Kept = new(() => OfficialForms.All.ToDictionary(f => f.Id, f => Build(Sheets(f.Map, []))));
+    private static readonly Lazy<IReadOnlyDictionary<string, byte[]>> Kept = new(() => OfficialForms.All.Where(f => f.Map is not null).ToDictionary(f => f.Id, f => Build(Sheets(f.Map!, []))));
 
     /// <summary>The forms as a test host has them.</summary>
-    public static readonly Lazy<FormCatalog> Forms = new(() => new FormCatalog([.. OfficialForms.All.Select(f => f with { Map = Taking(f.Map, Kept.Value[f.Id]) })]));
+    public static readonly Lazy<FormCatalog> Forms = new(() => new FormCatalog([.. OfficialForms.All.Select(f => f.Map is null ? f : f with { Map = Taking(f.Map, Kept.Value[f.Id]) })]));
 
     public static byte[] Of(string form) => [.. Kept.Value[form]];
 
     /// <summary>One somebody typed in. No form takes it.</summary>
-    public static byte[] With(string form, params (string Sheet, string At, string Text)[] typed) => Build(Sheets(OfficialForms.Find(form)!.Map, typed));
+    public static byte[] With(string form, params (string Sheet, string At, string Text)[] typed) => Build(Sheets(OfficialForms.Find(form)!.Map!, typed));
 
     private static BlankMap Taking(BlankMap map, byte[] file) =>
         map with { Blank = map.Blank with { AlsoIssuedAs = [new ReissuedBlank(Convert.ToHexString(SHA256.HashData(file)), "Made up by the tests")] } };
@@ -42,7 +42,9 @@ internal static class MadeUpBlank
         var words = map.Sheets.SelectMany(s => s.Cells.Select(c => (Sheet: s.Name, c.At, c.Printed)))
             .Concat(map.Repeats.SelectMany(r => r.Places.SelectMany(p => r.Cells.Select(c => (p.Sheet, At: CellAddress.Parse(c.At).Offset(0, p.RowsDown).ToString(), c.Printed)))))
             .Where(c => c.Printed is not null)
-            .Select(c => (c.Sheet, c.At, Text: c.Printed!));
+            .Select(c => (c.Sheet, c.At, Text: c.Printed!))
+            .Concat(map.Sheets.SelectMany(s => s.Blocks.SelectMany(b => b.Cells.Where(c => c.Replaces == "#index").SelectMany(c => Enumerable.Range(0, b.ItemsPerPage)
+                .Select(i => (Sheet: s.Name, At: CellAddress.Parse(c.At).Offset(0, i * b.RowsPerItem).ToString(), Text: $"{i + 1}"))))));
         var printed = map.Anchors.Select(a => (a.Sheet, a.At, a.Text)).Concat(words).DistinctBy(p => (p.Sheet, p.At)).Concat(also).ToLookup(p => p.Sheet);
         var sheets = map.Sheets.Select(s => Sheet(s.Name, printed[s.Name])).ToList();
         foreach (var hidden in map.Clear.Where(c => c.Sheet[0] == '#').GroupBy(c => int.Parse(c.Sheet[1..])).OrderBy(g => g.Key))

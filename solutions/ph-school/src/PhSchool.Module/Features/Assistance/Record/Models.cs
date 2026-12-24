@@ -26,8 +26,8 @@ internal sealed record Response(string SchoolYear, DateOnly AsOf, IReadOnlyList<
 
 internal sealed record Program(string Code, string? Name, Amounts Total, IReadOnlyList<LearnerAssistance> Learners);
 
-/// <summary>What one learner's account holds for the program, with every entry behind it.</summary>
-internal sealed record LearnerAssistance(Guid LearnerId, Amounts Total, IReadOnlyList<Line> Lines);
+/// <summary>What one learner's account holds for the program, with every entry behind it. The name is null when the caller may not read the learner.</summary>
+internal sealed record LearnerAssistance(Guid LearnerId, string? DisplayName, Amounts Total, IReadOnlyList<Line> Lines);
 
 /// <param name="Credited">Taken off what the families owe.</param>
 /// <param name="Received">Paid by the program.</param>

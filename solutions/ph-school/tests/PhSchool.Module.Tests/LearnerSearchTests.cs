@@ -101,6 +101,26 @@ public class LearnerSearchTests(SchoolHost host)
     }
 
     [Fact]
+    public async Task Two_children_of_one_name_are_told_apart_by_what_the_caller_may_see()
+    {
+        var school = await OpenAsync(host);
+        var (one, two) = (await school.AddLearnerAsync("Kambal"), await school.AddLearnerAsync("Kambal"));
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, two, ("BirthDate", "2015-02-03")), HttpStatusCode.OK);
+        await school.EnrolAsync(one);
+        async Task<IReadOnlyDictionary<Guid, JsonElement>> SeenByAsync(HttpClient by) => (await FoundAsync(by, "kambal")).ToDictionary(r => r.GetProperty("learnerId").GetGuid());
+
+        var registrar = await SeenByAsync(school.Registrar);
+        var cashier = await SeenByAsync(school.Cashier);
+
+        registrar[two].GetProperty("tellApart").GetString().Should().Be("Born 3 Feb 2015");
+        registrar[two].GetProperty("birthDate").GetString().Should().Be("2015-02-03");
+        registrar[one].GetProperty("tellApart").GetString().Should().StartWith("Born ").And.NotBe("Born 3 Feb 2015");
+        cashier[one].GetProperty("tellApart").GetString().Should().Be("Grade 7, Sample Narra");
+        cashier[one].GetProperty("birthDate").ValueKind.Should().Be(JsonValueKind.Null);
+        cashier[two].GetProperty("tellApart").ValueKind.Should().Be(JsonValueKind.Null, "there is nothing they may be told");
+    }
+
+    [Fact]
     public async Task Another_school_and_somebody_with_no_part_in_this_one_find_nothing()
     {
         var (school, other) = (await OpenAsync(host), await OpenAsync(host));

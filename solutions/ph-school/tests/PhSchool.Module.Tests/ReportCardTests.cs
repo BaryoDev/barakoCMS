@@ -368,7 +368,24 @@ public class ReportCardTests(SchoolHost host)
         var draft = await year.DraftAsync(learner, 1);
 
         draft.GetProperty("card").GetProperty("attendance")[0].GetProperty("present").ValueKind.Should().Be(JsonValueKind.Null);
-        Texts(draft, "forStaff").Should().Contain(n => n.StartsWith("Term 1: 1 days are marked and it has 2 class days"));
+        Texts(draft, "forStaff").Should().Contain(n => n.StartsWith("Term 1: 1 day is marked and it has 2 class days"))
+            .And.NotContain(n => n.StartsWith("Term 2") || n.StartsWith("Term 3"), "those terms are not on this card");
+        Texts(await year.DraftAsync(learner, 2), "forStaff").Should().Contain(n => n.StartsWith("Term 2: no day is marked")).And.NotContain(n => n.StartsWith("Term 3"));
+    }
+
+    [Fact]
+    public async Task What_staff_read_about_an_open_rule_says_the_other_answer_and_not_the_name_of_the_rule()
+    {
+        var year = await StartAsync(host, 7, Reading, Numbers);
+        var learner = await year.EnrolAsync();
+        await year.GradeAsync(learner, Reading, 85, 85, 85);
+        await year.GradeAsync(learner, Numbers, 84, 84, 84);
+        await year.LockAsync();
+
+        // The average is 84.5, and whether a half goes up is open.
+        var said = Texts(await year.DraftAsync(learner, 3), "forStaff");
+
+        said.Should().ContainSingle(n => n.StartsWith("The general average 85 would be 84 with this answer: ")).Which.Should().EndWith(".").And.NotContain("(");
     }
 
     [Fact]

@@ -94,7 +94,7 @@ internal sealed class SchoolTermHook(IDocumentSession session) : SchoolHook
 
     protected override async Task<IReadOnlyList<string>> CheckAsync(IContentHookContext context, EntryReader entry, CancellationToken ct)
     {
-        var errors = entry.RequiredDate("EndsOn") < entry.RequiredDate("StartsOn") ? ["Field 'EndsOn' comes before 'StartsOn'."] : new List<string>();
+        var errors = entry.RequiredDate("EndsOn") < entry.RequiredDate("StartsOn") ? ["Field 'EndsOn' is before the first day of the term."] : new List<string>();
         if (Moved(context, entry, "SchoolYear", "Number").Any() && await IsUsedAsync(entry.EntryId, ct))
         {
             errors.Add("Grades were recorded in this term, so its school year and number cannot change.");

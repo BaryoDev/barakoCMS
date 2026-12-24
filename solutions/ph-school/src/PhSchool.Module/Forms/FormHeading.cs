@@ -1,5 +1,4 @@
 using PhSchool.Rules.Forms;
-using PhSchool.Rules.Forms.Blanks;
 
 namespace PhSchool.Module.Forms;
 
@@ -9,14 +8,14 @@ namespace PhSchool.Module.Forms;
 /// </summary>
 internal static class FormHeading
 {
-    public static FormData AskedBy(BlankMap map, FormData values)
+    public static FormData AskedBy(FormShape shape, FormData values)
     {
         if (values is not FormObject given)
         {
             return values;
         }
 
-        var asked = Paths(map).SelectMany(Steps).ToHashSet(StringComparer.Ordinal);
+        var asked = shape.Whole().SelectMany(Steps).ToHashSet(StringComparer.Ordinal);
         return new FormObject(given.Fields
             .Where(f => f.Key != "gradeLevel" || asked.Contains(f.Key))
             .ToDictionary(f => f.Key, f => f.Value switch
@@ -35,15 +34,5 @@ internal static class FormHeading
     {
         var steps = path.Split('.').Where(step => !step.All(char.IsAsciiDigit)).ToArray();
         return steps.Select((_, last) => string.Join('.', steps[..(last + 1)]));
-    }
-
-    private static IEnumerable<string> Paths(BlankMap map)
-    {
-        static IEnumerable<string> Under(string list, IEnumerable<CellLayout> cells) =>
-            cells.SelectMany(BlankParts.PathsOf).Select(p => p[0] == '/' ? p[1..] : $"{list}.{p}");
-
-        return map.Sheets.SelectMany(s => s.Cells).SelectMany(BlankParts.PathsOf)
-            .Concat(map.Sheets.SelectMany(s => s.Blocks).SelectMany(b => Under(b.List, b.Cells)))
-            .Concat(map.Repeats.SelectMany(r => Under(r.List, r.Cells)));
     }
 }

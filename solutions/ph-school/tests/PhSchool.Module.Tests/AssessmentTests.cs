@@ -28,7 +28,7 @@ public class AssessmentTests(SchoolHost host)
         var answer = await AnswerAsync(await voucher.AssessAsync());
 
         answer.GetProperty("stored").GetBoolean().Should().BeTrue();
-        answer.GetProperty("assessed").GetArrayLength().Should().Be(3);
+        answer.GetProperty("assessed").EnumerateArray().Select(a => a.GetProperty("displayName").GetString()).Should().Equal("HalimbawaA, Subok", "HalimbawaB, Subok", "HalimbawaC, Subok");
         await DuesShouldBeAsync(school, plain.Learner, ("2027-06-20", 200_000), ("2027-07-15", 650_005), ("2027-08-15", 650_005), ("2027-09-15", 650_005));
         // This family owes less than the down payment, so the down payment is all of it.
         await DuesShouldBeAsync(school, holder.Learner, ("2027-06-20", 50_015));
@@ -65,8 +65,9 @@ public class AssessmentTests(SchoolHost host)
 
         var refused = await ShouldBeAsync(await voucher.AssessAsync(), HttpStatusCode.Conflict);
 
-        refused.Should().Contain(without.Enrolment.ToString()).And.Contain("Sample form");
-        made.Where(m => m != without).Should().OnlyContain(m => !refused.Contains(m.Enrolment.ToString()));
+        const string word = "Halimbawa";
+        refused.Should().Contain("Halimbawa" + (char)('A' + made.IndexOf(without)) + ", Subok: ").And.Contain("Sample form").And.NotContain(without.Enrolment.ToString());
+        refused.Split(word).Should().HaveCount(refused.Split("Sample form").Length, "it is about nobody else");
         (await ListIdsAsync(school.Cashier, SchoolTypes.LedgerEntry)).Should().BeEmpty();
         (await ListIdsAsync(school.Cashier, SchoolTypes.Instalment)).Should().BeEmpty();
         foreach (var learner in made)

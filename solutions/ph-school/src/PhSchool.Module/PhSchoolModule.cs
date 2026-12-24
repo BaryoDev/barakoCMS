@@ -11,6 +11,8 @@ using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Features;
 using PhSchool.Module.Features.Assessment.GradeLevel;
 using PhSchool.Module.Features.Classes;
+using PhSchool.Module.Features.Enrolments.List;
+using PhSchool.Module.Features.Learners;
 using PhSchool.Module.Features.Learners.ReleaseCheck;
 using PhSchool.Module.Features.Ledger;
 using PhSchool.Module.Forms;
@@ -92,12 +94,17 @@ public sealed class PhSchoolModule : IBarakoModule
         services.AddScoped<SchoolWriter>();
         services.AddScoped<GradeAccess>();
         services.AddScoped<SectionRoster>();
+        services.AddScoped<EnrolmentList>();
+        services.AddScoped<LearnerNames>();
         services.AddScoped<RecordLabels>();
         services.AddScoped<GradeSheets>();
         services.AddScoped<TermSteps>();
         services.AddScoped<CardMaker>();
         services.AddScoped<CardIssuing>();
         services.AddScoped<LisList>();
+        services.AddScoped<LearnerSight>();
+        services.AddScoped<FormStays>();
+        services.AddScoped<WholeSchoolForms>();
         services.AddSingleton(new FormCatalog(OfficialForms.All));
         services.TryAddSingleton(TimeProvider.System);
 

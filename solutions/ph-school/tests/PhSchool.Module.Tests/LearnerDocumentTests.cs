@@ -27,7 +27,7 @@ public class LearnerDocumentTests(SchoolHost host)
 
         var data = (await school.StoredAsync(paper))!.Data;
         data["ReceivedOn"].Should().Be("2027-06-20");
-        data["Earlier"].ToString()!.Split("; ").Select(p => p[..^"2027-01-01".Length]).Should().Equal("received on 2027-06-01 until ", "pending until ", "received until ");
+        data["Earlier"].ToString()!.Split("; ").Select(p => p[..p.IndexOf("until ")]).Should().Equal("received on 1 Jun 2027 ", "pending ", "received ");
     }
 
     [Fact]
@@ -46,6 +46,6 @@ public class LearnerDocumentTests(SchoolHost host)
 
         var earlier = (await school.StoredAsync(paper))!.Data["Earlier"].ToString()!;
         earlier.Length.Should().BeInRange(1500, 2000);
-        earlier.Should().StartWith("received on 2027-06-01").And.Contain("received on 2027-08-29");
+        earlier.Should().StartWith("received on 1 Jun 2027").And.Contain("received on 29 Aug 2027");
     }
 }

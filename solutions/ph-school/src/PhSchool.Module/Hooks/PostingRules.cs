@@ -1,4 +1,5 @@
 using System.Globalization;
+using PhSchool.Module.Features;
 using PhSchool.Rules;
 using PhSchool.Rules.Ledger;
 using PhSchool.Rules.Model;
@@ -43,7 +44,7 @@ internal static class PostingRules
         {
             yield return new LedgerProblem(
                 DateOutside, true,
-                $"The date is not one for school year {entry.SchoolYear}. Entries of that year are dated from {window.From:yyyy-MM-dd} to {window.Until:yyyy-MM-dd}.");
+                $"The date is not one for school year {entry.SchoolYear}. Entries of that year are dated from {window.From.InWords()} to {window.Until.InWords()}.");
         }
         else if (entry.Date > today)
         {

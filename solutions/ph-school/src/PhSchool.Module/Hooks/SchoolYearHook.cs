@@ -1,5 +1,6 @@
 using barakoCMS.Core.Interfaces;
 using PhSchool.Module.ContentTypes;
+using PhSchool.Module.Features;
 using PhSchool.Module.Mapping;
 
 namespace PhSchool.Module.Hooks;
@@ -15,13 +16,13 @@ internal sealed class SchoolYearHook : SchoolHook
         SchoolMapper.ToRestoredSubsidy(entry);
         if (SchoolMapper.ToDates(entry) is { } dates && dates.LastDay < dates.EnrolmentOpens)
         {
-            errors.Add("Field 'EndsOn' comes before 'EnrolmentOpensOn'.");
+            errors.Add("Field 'EndsOn' is before the first day of enrolment.");
         }
 
         var window = SchoolMapper.ToPostingWindow(entry);
         if (window.Until < window.From)
         {
-            errors.Add($"Field 'PostUntil' comes before 'PostFrom'. With what is set, entries would be dated from {window.From:yyyy-MM-dd} to {window.Until:yyyy-MM-dd}.");
+            errors.Add($"Field 'PostUntil' is before the first day on which entries may be dated. With what is set, entries would be dated from {window.From.InWords()} to {window.Until.InWords()}.");
         }
 
         return Task.FromResult<IReadOnlyList<string>>(errors);

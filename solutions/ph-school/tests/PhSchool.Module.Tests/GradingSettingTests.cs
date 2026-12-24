@@ -63,7 +63,7 @@ public class GradingSettingTests(SchoolHost host)
 
         var before = await record.GradeOfAsync(learner);
         before.GetProperty("state").GetString().Should().Be("Refused");
-        before.GetProperty("reasons")[0].GetString().Should().Contain("WeightGroup");
+        before.GetProperty("reasons")[0].GetString().Should().Contain("Choose the weights on the class");
 
         await ShouldBeAsync(await school.UpdateAsync(school.Registrar, school.Class, ("WeightGroup", "academic")), HttpStatusCode.OK);
         (await record.GradeOfAsync(learner)).GetProperty("grade").GetInt32().Should().Be(Grade);

@@ -12,7 +12,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="..\..\forms\maps\*.json" LogicalName="forms/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\..\forms\maps\*.json" LogicalName="forms/maps/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\..\forms\documents\*.json" LogicalName="forms/documents/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\..\forms\layouts\*.json" LogicalName="forms/layouts/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
