@@ -126,7 +126,7 @@ Everybody compares the class list with the paper list: the number of learners, a
 The cashier, for each payment:
 
 1. Open **Payments** and find the learner.
-2. Press **Post a payment**. Type the amount, the day and the number on your receipt.
+2. Press **Post a payment**. Type the amount, the day and the number on your receipt. A number that begins with PAY- is refused, since the system uses those itself.
 3. Press **Post the payment**. Look at what the family owes now.
 
 ## Each week
@@ -164,6 +164,7 @@ You need this only when you go on for the whole year.
 2. The registrar opens **Report cards** and presses **End of the year**. It shows the final grades and the general average.
 3. The principal opens a learner, through the last term. Under **Decisions of the school head** they record what the rules leave to them.
 4. The registrar types a mark of the remedial class there with **Add a remedial mark**.
+   The day of a decision or of a remedial mark is from the first day of the school year to 31 August after it, and never later than today.
 5. The principal opens **Awards**, answers whether each learner has a derogatory record, and presses **Save**.
 6. The registrar gives out the last card.
 7. On the page of each learner, press **Finish the year**, type the last day and press **Mark the year as completed**.
@@ -184,6 +185,7 @@ Nothing is erased. What was wrong stays on record, and the right entry stands ne
 | A learner in the wrong section | The registrar opens the learner and presses **Move to another section**. The first day in the new section decides whose attendance it is. |
 | A learner added twice | The registrar opens the second one and presses **Cancel this** with the reason. When the fees are charged already, the cashier voids them. The name stays in the list, so choose the one that is enrolled. |
 | The year was finished for the wrong learner | The registrar opens the learner and presses **It was completed by mistake**. |
+| What the voucher programme paid was typed wrong | The cashier opens the bill under **Vouchers**, **Billings**, and presses **Change** at the learner. Type the right amount and the **Reason for the correction**. What stood there before stays under it. |
 | A report card was given out with a mistake | Correct the records first. Then give out a new card. It gets the next version number, and the old one stays in the list with what is different. |
 | Somebody forgot their password | `admin` opens **Staff** and presses **New password**. |
 | Somebody leaves the school | `admin` opens **Staff**, presses **Change**, and chooses No at **Can sign in**, on that same day. |
