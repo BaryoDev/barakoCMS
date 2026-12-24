@@ -335,12 +335,13 @@ the startup pass that encrypts stored workflow credentials and the startup notic
 validation rules visit registered tenants only, active or not, and not the `default` partition.
 The workflow runner, the outbox sender and the build hook sweep ask once which tenants have work due
 and visit only those, unless database enforcement is on. The other passes send one query per
-registered tenant per pass (`docs/tenancy-at-the-database.md`). The scheduled content sweep and the collection sync sweep
-visit active tenants and skip the `default` partition. Not changed by the mode: the job queue,
-which still runs a job already stored in the `default` partition (and, with database enforcement
-off, in any partition), and the startup pass that redacts stored workflow logs, which still visits
-the `default` partition. No pass logs what it skipped. The API logs one line at each start saying
-the mode is `Multi` and which passes leave those partitions alone.
+registered tenant per pass (`docs/tenancy-at-the-database.md`).
+The scheduled content sweep and the collection sync sweep visit active tenants and skip the
+`default` partition. Not changed by the mode: the job queue, which still runs a job already stored
+in the `default` partition (and, with database enforcement off, in any partition), and the startup
+pass that redacts stored workflow logs, which still visits the `default` partition. No pass logs
+what it skipped. The API logs one line at each start saying the mode is `Multi` and which passes
+leave those partitions alone.
 
 **The list of active tenants is cached** with the domain map, for `Multitenancy:CacheDuration`
 (five minutes by default). Creating or updating a tenant through the API clears it on the instance

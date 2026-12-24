@@ -127,8 +127,9 @@ and the startup pass that encrypts stored workflow credentials work across every
 enforcement off each of them starts from one query that reads across tenants: the job queue reads
 every tenant's rows in it, and the others use it to list the partitions that hold rows, then work
 through those one at a time. The workflow runner and its backlog count, the outbox sender and the
-build hook sweep also ask once which tenants have work due, and visit only those. With it on they cannot, because that query runs outside any tenant and
-the policy holds it to one, so they list tenants from the registry instead: every `Tenant`, active
+build hook sweep ask once which tenants have work due, and visit only those. With enforcement on
+none of them can ask across tenants, because such a query runs outside any tenant and the policy
+holds it to one, so they list tenants from the registry instead: every `Tenant`, active
 or not, plus the default partition. Two consequences:
 
 - Each pass costs one query per registered tenant. The workflow runner polls every five seconds
