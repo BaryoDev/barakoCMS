@@ -65,9 +65,10 @@ scores and 30,000 charges.
 | Attendance screen, one day | 1.88 s | 0.92 s |
 | Scores screen, one page | 1.27 s | 0.64 s |
 
-The time no longer grows with the records. What is left is many small questions for each entry, most of them core's own, so
-it depends on how busy the computer is. With one school in the database and other programs taking all four processors five times over, the
-same 40 marks took 3.3 to 4.1 s, of which the database worked well under one second, and the list of what 500 families owe took 0.43 s.
+The time no longer grows with the records. What is left is about 45 small questions for each entry, most of them core's own
+(it looks the school up 15 times for one entry), so it depends on how busy the computer is. The numbers above are the best run. In another
+run with the same records, while other programs wanted the four processors four to five times over, 40 marks took 3.18 s, 40 scores 5.29 s,
+the attendance screen 2.95 s and the list of what 500 families owe 1.04 s. So two seconds is not promised on a busy or slow computer.
 
 The last two rows ask core's own list with a filter, `GET /api/contents?filter[Section][eq]=`. It still reads every entry of the type in
 the school, and only core can change that: the filter looks a field up with `jsonb_each` and `lower`, which no index can
