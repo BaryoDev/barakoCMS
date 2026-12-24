@@ -6,13 +6,13 @@ namespace PhSchool.Rules.Tests.Forms;
 /// <summary>Invented people, schools and numbers for the school's own layouts, Kindergarten to Grade 10.</summary>
 internal static class SampleSchoolData
 {
-    public static FormObject Sf1(int boys = 11, int girls = 11) => WithHeading(
+    public static FormObject Sf1(int boys = 8, int girls = 8) => WithHeading(
         ("gradeLevel", Text("Grade 7")), ("section", Text("Ilang-Ilang")), ("adviser", Text("GURO A. HALIMBAWA")),
         ("boys", People("BATANG", 0, boys, Enrolled)), ("girls", People("DALAGANG", 500, girls, Enrolled)), ("learnerCount", BySex(40)),
         ("registered", Object(("schoolYearBegins", BySex(41)), ("schoolYearEnds", BySex(42)))),
         ("schoolYearBegins", Date(new DateOnly(2027, 6, 7))), ("schoolYearEnds", Date(new DateOnly(2028, 3, 31))));
 
-    public static FormObject Sf2(int boys = 30, int girls = 30) => WithHeading(
+    public static FormObject Sf2(int boys = 17, int girls = 17) => WithHeading(
         ("gradeLevel", Text("Grade 7")), ("section", Text("Ilang-Ilang")), ("month", Text("September 2027")), ("schoolDays", Number(21)),
         ("adviser", Text("GURO A. HALIMBAWA")), ("schoolHead", Text("PUNONG B. HALIMBAWA")),
         ("dates", List(Enumerable.Range(1, 25).Select(day => Number(day)))),
@@ -21,7 +21,7 @@ internal static class SampleSchoolData
         ("totals", Object(("absent", BySex(101)), ("tardy", BySex(102)))),
         ("summary", Object([.. MonthRows.Select((row, i) => (row, (FormData)BySex(10 + i)))])));
 
-    public static FormObject Sf3(int boys = 17, int girls = 17) => WithHeading(
+    public static FormObject Sf3(int boys = 11, int girls = 11) => WithHeading(
         ("gradeLevel", Text("Grade 7")), ("section", Text("Ilang-Ilang")), ("adviser", Text("GURO A. HALIMBAWA")),
         ("boys", People("BATANG", 0, boys, Reader, withNumber: false)), ("girls", People("DALAGANG", 500, girls, Reader, withNumber: false)),
         ("books", List(Enumerable.Range(1, 10).Select(i => (FormData)Object(("title", Text($"Invented Book of Sample {i}")), ("issued", BySex(i)), ("returned", BySex(i + 20)))))));
@@ -54,7 +54,7 @@ internal static class SampleSchoolData
         ["enrolment", "lateEnrolment", "registered", "percentOfEnrolment", "averageDailyAttendance", "percentOfAttendance", "absentFiveDays", "noLongerInSchool", "transferredOut", "transferredIn"];
 
     private static FormObject Present(int number) => Object(
-        ("days", List(Enumerable.Range(0, 25).Select(day => (day + number) % 6 == 0 ? Text("x") : Blank))), ("absent", Number(number % 9)), ("tardy", Number(number % 7)), ("remarks", Text($"T/I Invented School {number}")));
+        ("days", List(Enumerable.Range(0, 25).Select(day => (day + number) % 6 == 0 ? Text("x") : (day + number) % 11 == 0 ? Text("N") : Blank))), ("absent", Number(number % 9)), ("tardy", Number(number % 7)), ("remarks", Text($"T/I Invented School {number}")));
 
     private static FormObject Reader(int number) => Object(
         ("books", List(Enumerable.Range(0, 10).Select(i => (FormData)Object(("issued", Date(new DateOnly(2027, 6, 7 + i))), ("returned", i == 9 ? Text("FM") : Date(new DateOnly(2028, 3, 7 + i))))))), ("remarks", Text("LLTR")));

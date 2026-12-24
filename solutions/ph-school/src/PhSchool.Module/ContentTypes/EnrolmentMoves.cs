@@ -25,6 +25,23 @@ public static class EnrolmentMoves
 {
     public static readonly IReadOnlyList<EnrolmentMove> All = [.. EnrolmentTransitions.All.Select(ToMove)];
 
+    /// <summary>
+    /// Takes back a completion made by mistake. It is no step of the rules, so it has its own endpoint and is not
+    /// among <see cref="All"/>.
+    /// </summary>
+    public const string UndoCompletion = "UndoCompletion";
+
+    /// <summary>Why a completion was taken back.</summary>
+    public const string UndoReason = "UndoReason";
+
+    internal static StateTransition ToUndoCompletion() => new()
+    {
+        Name = UndoCompletion,
+        From = nameof(EnrolmentStatus.Completed),
+        To = nameof(EnrolmentStatus.Enrolled),
+        RequiredFields = [UndoReason],
+    };
+
     public static EnrolmentMove? Find(EnrolmentStatus from, EnrolmentStatus to) => All.FirstOrDefault(m => m.From == from && m.To == to);
 
     private static EnrolmentMove ToMove(EnrolmentTransition step)

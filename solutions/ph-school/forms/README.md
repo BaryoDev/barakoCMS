@@ -19,10 +19,15 @@ download that form yourself and run:
 
     bash fetch-blanks.sh <folder for the blanks> <folder with your downloads>
 
-If DepEd puts out a new version, the script says MISMATCH and does not keep the file. Tell us, because the
-places on the form have to be checked again. Do not use an old filled form as a blank. The system refuses it,
-also when only one name is left in a row at the end. It also refuses a file with a macro, a link to another file
-or a formula the official blank does not have.
+The system fills only the exact file DepEd put on that page. It compares the whole file before it opens it. If you
+open the blank in Excel or Word and save it, it becomes another file, also when you changed nothing. Then the system
+says: "This is not the original file from DepEd, or it was opened and saved again. Download it again from the page
+below and choose that file without opening it."
+
+A form with one old name or a macro in it can look like a blank. That is why no other file is taken.
+
+If DepEd puts out a new version, the script says MISMATCH and does not keep the file. Tell us. Somebody has to look
+at the new file and check the places on the form first.
 
 ## Forms that are ready
 
@@ -48,7 +53,8 @@ It asks for what the official senior high school form of the same number asks fo
 course. Ask your division office whether it takes these sheets before you hand them in.
 
 - SF1 also has mother tongue, ethnic group and learning modality.
-- SF2 has five weeks from Monday to Friday and no Saturday.
+- SF2 has five weeks from Monday to Friday and no Saturday. N marks a class day on which the learner was not
+  enrolled. That mark is ours: the official form names none.
 - SF3 has room for ten books.
 - SF4 has one line for each section, and a second sheet with one line for each grade level.
 - SF7 has room for six subjects for each teacher.
@@ -61,24 +67,31 @@ only one sheet filled. Print only the sheet you need.
 
 ## Learners in the LIS
 
-DepEd's guides show one way to enrol a learner in the LIS: a person types it on the screen. The class comes first,
-then a search by name, then the learner's record. Several learners can be enrolled at once only by ticking last
-year's learners. We found no guide for sending a file of learners. The files that schools upload, such as the
-school profile, are for BEIS, which is another system. The news on the same site still speaks of encoding: for
-school year 2026-2027 the LIS opened for Kindergarten to Grade 10 on 13 July 2026.
+For school year 2015-2016, DepEd let private schools upload this list. The newer guides show typing on screen.
+Nobody has confirmed if upload still works. Ask your division office.
+
+"This list" is the file "LIS for Private Schools and SUCs.xlsx". The picture "Updating on LIS and EBEIS for BOSY (SY
+2015-2016)" says: download the form, fill it, and "Upload the completed masterlist in the LIS". It also says that later
+updates are done online from 1 September 2015.
+
+On screen, the class comes first, then a search by name, then the learner's record. Several learners can be enrolled at
+once by ticking last year's learners. The news on the same site still speaks of encoding: for school year 2026-2027 the
+LIS opened for Kindergarten to Grade 10 on 13 July 2026.
 
 Sources, on https://support.lis.deped.gov.ph/support/: LIS Users Manual, chapter 4, Enrolment of Learners; FAQs;
-Data Issues Management Facility; the news on the first page. The manual is of 2014, so the screens may look different now.
+Data Issues Management Facility; Updating on LIS and EBEIS for BOSY (SY 2015-2016); the news on the first page. The
+manual is of 2014, so the screens may look different now.
 
 This system never signs in to the LIS. It helps the person who does:
 
 - **A check before you start.** It reads your list and says which learner has something missing or wrong, at which
   place in the list, and what to do. An error is something a DepEd guide says. A warning is something to look at. LIS
   can still refuse a learner the check did not mention. LIS also marks learners whose age it finds too low or too high,
-  but no guide says which ages, so the check leaves that out.
+  but no guide says which ages. The check only warns of an age under 3 or over 80. Those limits are ours.
+- **One learner under two numbers.** The check also warns when two entries have the same birth date and nearly the same
+  name, such as PEÑA and PENA, REYES-CRUZ and REYES CRUZ, or MA. and MARIA.
 - **A file.** "LIS for Private Schools and SUCs.xlsx" is a list with 40 learners in each copy. It has school year 2015-2016
-  printed on it. Nobody has confirmed that LIS or a division office still takes it, so ask before you send it. You can
-  use it as the list to type from.
+  printed on it. Ask your division office before you upload or send it. You can also use it as the list to type from.
 
 About that file:
 

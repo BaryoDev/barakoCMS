@@ -40,6 +40,7 @@ public sealed class PhSchoolModule : IBarakoModule
         services.AddScoped<IContentLifecycleHook, SchoolEntryHook>();
         services.AddScoped<IContentLifecycleHook, LearnerNumberHook>();
         services.AddScoped<IContentLifecycleHook, EnrolmentHook>();
+        services.AddScoped<IContentLifecycleHook, LearnerDocumentHook>();
         services.AddScoped<IContentLifecycleHook, ClassRecordItemHook>();
         services.AddScoped<IContentLifecycleHook, ScoreHook>();
         services.AddScoped<IContentLifecycleHook, AttendanceHook>();
@@ -89,6 +90,8 @@ public sealed class PhSchoolModule : IBarakoModule
         services.AddScoped<RecordLabels>();
         services.AddScoped<GradeSheets>();
         services.AddScoped<TermSteps>();
+        services.AddScoped<LisList>();
+        services.AddSingleton(new FormCatalog(OfficialForms.All));
         services.TryAddSingleton(TimeProvider.System);
 
         services.ConfigureMarten(options => options.Listeners.Add(new SchoolRecordGuard()));

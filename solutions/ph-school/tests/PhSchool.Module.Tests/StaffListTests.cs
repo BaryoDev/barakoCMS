@@ -58,6 +58,33 @@ public class StaffListTests(SchoolHost host)
     }
 
     [Fact]
+    public async Task People_are_named_by_their_ids_also_who_has_left_and_nobody_of_another_school()
+    {
+        var (school, other) = (await OpenAsync(host), await OpenAsync(host));
+        var gone = await school.SignInAsync(SchoolRoles.Teacher);
+        await NameAsync(gone, "Dating Tagapayo", null);
+        await using (var session = host.OpenSession())
+        {
+            var id = UserIdOf(gone);
+            var membership = await session.Query<Membership>().SingleAsync(m => m.UserId == id, Ct);
+            membership.Status = MembershipStatus.Removed;
+            session.Store(membership);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var asked = $"/api/schools/staff?ids={UserIdOf(gone)}&ids={UserIdOf(school.Teacher)}&ids={UserIdOf(other.Teacher)}&ids={Guid.NewGuid()}";
+        var page = await ReadAsync(school.Registrar, asked);
+
+        page.GetProperty("totalItems").GetInt32().Should().Be(2);
+        var people = page.GetProperty("items").EnumerateArray().ToDictionary(s => s.GetProperty("userId").GetGuid(), s => (s.GetProperty("displayName").GetString(), s.GetProperty("worksHere").GetBoolean()));
+        people.Should().HaveCount(2);
+        people[UserIdOf(gone)].Should().Be(("Dating Tagapayo", false));
+        people[UserIdOf(school.Teacher)].Item2.Should().BeTrue();
+        var many = string.Join("&ids=", Enumerable.Range(0, 101).Select(_ => Guid.NewGuid()));
+        await ShouldBeAsync(await school.Registrar.GetAsync($"/api/schools/staff?ids={many}", Ct), HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task Only_the_registrar_and_the_principal_read_the_staff_and_a_page_is_bounded()
     {
         var school = await OpenAsync(host);

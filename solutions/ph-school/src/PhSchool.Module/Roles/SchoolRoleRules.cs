@@ -9,6 +9,9 @@ namespace PhSchool.Module.Roles;
 /// </summary>
 internal sealed record TypeAccess(string ContentType, bool Read, bool Create, bool Update, string? OwnerPath = null)
 {
+    /// <summary>Status steps the role may take without being able to change the entry otherwise.</summary>
+    public IReadOnlyList<string> Steps { get; init; } = [];
+
     public static TypeAccess Reads(string type, string? ownerPath = null) => new(type, true, false, false, ownerPath);
 
     public static TypeAccess Writes(string type, string? ownerPath = null) => new(type, true, true, true, ownerPath);
@@ -24,7 +27,10 @@ internal sealed record TypeAccess(string ContentType, bool Read, bool Create, bo
 
 internal sealed record RoleDefaults(SeededRole Role, string Description, IReadOnlyList<string> Capabilities, IReadOnlyList<TypeAccess> Access);
 
-/// <summary>Who may do what. No role may delete, and nobody but the registrar writes an enrolment.</summary>
+/// <summary>
+/// Who may do what. No role may delete, and nobody but the registrar writes an enrolment. A teacher reads the
+/// learners of their own classes and section through the module's lists and the search, which know whose they are.
+/// </summary>
 internal static class SchoolRoleRules
 {
     private static readonly TypeAccess[] SetupReads =
@@ -59,13 +65,19 @@ internal static class SchoolRoleRules
         TypeAccess.Reads(SchoolTypes.YearEndRating),
     ];
 
+    /// <summary>What a role could read all of in an earlier version and cannot in this one.</summary>
+    public static readonly IReadOnlySet<(Guid Role, string ContentType)> OpenReadWithdrawn = new HashSet<(Guid, string)>
+    {
+        (SchoolRoles.Teacher.Id, SchoolTypes.Learner), (SchoolRoles.Teacher.Id, SchoolTypes.Enrolment),
+    };
+
     public static readonly IReadOnlyList<RoleDefaults> All =
     [
         new(SchoolRoles.Registrar, "Keeps learners, guardians, sections and enrolment.",
             [SchoolCapabilities.TakeEnrolmentStep, SchoolCapabilities.ReadLearnerRecord, SchoolCapabilities.ReadClassList, SchoolCapabilities.CheckVouchers,
                 SchoolCapabilities.FillOfficialForms, SchoolCapabilities.ReadHealthRecords, SchoolCapabilities.ReadGrades, SchoolCapabilities.ReadAllGrades,
                 SchoolCapabilities.LockTerm, SchoolCapabilities.LockAnyTerm, SchoolCapabilities.ReadStaffList, SchoolCapabilities.SearchLearners,
-                SchoolCapabilities.FindAnyLearner, SchoolCapabilities.ReadAnySectionList],
+                SchoolCapabilities.FindAnyLearner, SchoolCapabilities.ReadAnySectionList, SchoolCapabilities.UndoCompletion],
             [
                 TypeAccess.Reads(SchoolTypes.Profile), .. SetupWrites, TypeAccess.WritesUnseen(SchoolTypes.HealthRecord),
                 TypeAccess.Writes(SchoolTypes.Learner), TypeAccess.Writes(SchoolTypes.Guardian),
@@ -93,7 +105,6 @@ internal static class SchoolRoleRules
             [
                 .. SetupReads, .. PolicyReads,
                 TypeAccess.Reads(SchoolTypes.Class, "Teacher"),
-                TypeAccess.Reads(SchoolTypes.Learner), TypeAccess.Reads(SchoolTypes.Enrolment),
                 TypeAccess.Writes(SchoolTypes.ClassRecordItem, "Class.Teacher"), TypeAccess.Writes(SchoolTypes.Score, "Class.Teacher"),
                 TypeAccess.Writes(SchoolTypes.LearningRating, "Class.Teacher"), TypeAccess.Writes(SchoolTypes.YearEndRating, "Class.Teacher"),
                 TypeAccess.Reads(SchoolTypes.ScoreExcuse, "Class.Teacher"), TypeAccess.Reads(SchoolTypes.OutsideGrade, "Class.Teacher"),
@@ -106,14 +117,14 @@ internal static class SchoolRoleRules
                 SchoolCapabilities.ReadStatement, SchoolCapabilities.ReadLearnerRecord, SchoolCapabilities.ReadClassList,
                 SchoolCapabilities.CheckVouchers, SchoolCapabilities.ReadAssistance, SchoolCapabilities.ReadGrades, SchoolCapabilities.ReadAllGrades,
                 SchoolCapabilities.LockTerm, SchoolCapabilities.LockAnyTerm, SchoolCapabilities.ReopenTerm, SchoolCapabilities.ReadStaffList,
-                SchoolCapabilities.SearchLearners, SchoolCapabilities.FindAnyLearner, SchoolCapabilities.ReadAnySectionList,
+                SchoolCapabilities.SearchLearners, SchoolCapabilities.FindAnyLearner, SchoolCapabilities.ReadAnySectionList, SchoolCapabilities.UndoCompletion,
             ],
             [
                 TypeAccess.Writes(SchoolTypes.Profile), .. SetupWrites, TypeAccess.Writes(SchoolTypes.FeeScheduleLine),
                 TypeAccess.Writes(SchoolTypes.PaymentPlan), TypeAccess.Writes(SchoolTypes.PaymentPlanDate), TypeAccess.Reads(SchoolTypes.Instalment),
                 TypeAccess.Writes(SchoolTypes.TuitionIncrease), TypeAccess.Writes(SchoolTypes.TuitionIncreaseUse), .. BillingDetailReads,
                 TypeAccess.Reads(SchoolTypes.Learner), TypeAccess.Reads(SchoolTypes.Guardian),
-                TypeAccess.Reads(SchoolTypes.LearnerDocument), TypeAccess.Reads(SchoolTypes.Enrolment),
+                TypeAccess.Reads(SchoolTypes.LearnerDocument), TypeAccess.Reads(SchoolTypes.Enrolment) with { Steps = [EnrolmentMoves.UndoCompletion] },
                 TypeAccess.Writes(SchoolTypes.GradingPolicy), TypeAccess.Writes(SchoolTypes.ApprovedWeights), .. ClassRecordReads,
                 // Whoever records an excuse is the one who approved it, so a teacher does not.
                 TypeAccess.Writes(SchoolTypes.ScoreExcuse), TypeAccess.Reads(SchoolTypes.OutsideGrade),

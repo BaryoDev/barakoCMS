@@ -18,7 +18,7 @@ internal sealed record FormAsk(Guid? Section, Guid? Learner, int? SchoolYear, st
 internal sealed record LoadedForm(FormContent? Content, int Status = StatusCodes.Status200OK, string? Refusal = null);
 
 /// <summary>Reads what a form is about, as far as the caller may see it.</summary>
-internal sealed class FormLoader(SchoolCaller caller, SchoolEntries entries, ISensitivityService sensitivity, ICallerCapabilities capabilities)
+internal sealed class FormLoader(SchoolCaller caller, SchoolEntries entries, SectionRoster roster, ISensitivityService sensitivity, ICallerCapabilities capabilities)
 {
     private static readonly string[] HiddenFromSome = ["Lrn", "BirthDate"];
 
@@ -59,7 +59,10 @@ internal sealed class FormLoader(SchoolCaller caller, SchoolEntries entries, ISe
             return Unasked("This form is about one month. Send it as 'month', written yyyy-MM.");
         }
 
-        var enrolments = await entries.PointingAtAsync(SchoolTypes.Enrolment, "Section", id, SchoolEntries.MostInASection, ct);
+        // Somebody who moved is on the attendance of both sections, and on every other form where they are now.
+        var enrolments = source.Kind == FormKind.Month
+            ? await EverHereAsync(id, ct)
+            : await entries.PointingAtAsync(SchoolTypes.Enrolment, "Section", id, SchoolEntries.MostInASection, ct);
         var learners = await entries.TargetsAsync(enrolments, "Learner", ct);
         if (!await SeesAllAsync(learners.Values, http, ct))
         {
@@ -72,7 +75,7 @@ internal sealed class FormLoader(SchoolCaller caller, SchoolEntries entries, ISe
         return source.Kind switch
         {
             FormKind.Health => await OfHealthAsync(profile, section, members, ask.AsOf, http, ct),
-            FormKind.Month => await OfMonthAsync(profile, section, month, members, TransferredIn(enrolments), http, ct),
+            FormKind.Month => await OfMonthAsync(profile, section, month, Stays(id, enrolments, members), http, ct),
             _ => new LoadedForm(SectionForm.Of(profile, section, members)),
         };
     }
@@ -90,21 +93,29 @@ internal sealed class FormLoader(SchoolCaller caller, SchoolEntries entries, ISe
         return new LoadedForm(HealthForm.Of(profile, section, members, measured, asOf));
     }
 
-    private static HashSet<string> TransferredIn(IReadOnlyList<Content> enrolments) =>
+    private async Task<IReadOnlyList<Content>> EverHereAsync(Guid section, CancellationToken ct)
+    {
+        var listed = await roster.EnrolmentsAsync(section, ct);
+        return [.. listed.Here, .. listed.Moved];
+    }
+
+    private static IReadOnlyList<MonthStay> Stays(Guid section, IReadOnlyList<Content> enrolments, IReadOnlyList<SectionMember> members) =>
     [
-        .. enrolments.Where(e => new EntryReader(e, SchoolTypes.Enrolment).RequiredChoice("Origin", Choices.Origins) == LearnerOrigin.TransferredIn)
-            .Select(e => e.Id.ToString()),
+        .. from pair in enrolments.Select(e => new EntryReader(e, SchoolTypes.Enrolment)).Zip(members)
+           let transferred = pair.First.RequiredChoice("Origin", Choices.Origins) == LearnerOrigin.TransferredIn
+           from stay in SectionMoves.StaysIn(pair.First, section, pair.Second.Enrolment.LeftOn)
+           select new MonthStay(pair.Second, stay.First, stay.Last, transferred && !stay.FromAnother, stay.FromAnother, stay.ToAnother),
     ];
 
     private async Task<LoadedForm> OfMonthAsync(
-        Content? profile, Section section, DateOnly month, IReadOnlyList<SectionMember> members, IReadOnlySet<string> transferredIn, HttpContext http, CancellationToken ct)
+        Content? profile, Section section, DateOnly month, IReadOnlyList<MonthStay> stays, HttpContext http, CancellationToken ct)
     {
         var attendance = await entries.AttendanceOfMonthAsync(Guid.Parse(section.Id), month, ct);
 
         // One stands for all: a rule on attendance goes by the section, and they are of one section.
         return attendance is [var one, ..] && !await caller.MayAsync(http.User, "read", one, ct)
             ? NotAllowed
-            : new LoadedForm(MonthForm.Of(profile, section, month, members, transferredIn, attendance));
+            : new LoadedForm(MonthForm.Of(profile, section, month, stays, attendance));
     }
 
     private async Task<LoadedForm> OfLearnerAsync(OfficialForm form, FormAsk ask, HttpContext http, CancellationToken ct)
@@ -145,7 +156,7 @@ internal sealed class FormLoader(SchoolCaller caller, SchoolEntries entries, ISe
     private static LoadedForm Unasked(string why) => new(null, StatusCodes.Status400BadRequest, why);
 
     /// <summary>A form shows the LRN and birth date, so a role that may not see them may not have the form.</summary>
-    private async Task<bool> SeesAllAsync(IEnumerable<Content> learners, HttpContext http, CancellationToken ct)
+    public async Task<bool> SeesAllAsync(IEnumerable<Content> learners, HttpContext http, CancellationToken ct)
     {
         foreach (var learner in learners)
         {

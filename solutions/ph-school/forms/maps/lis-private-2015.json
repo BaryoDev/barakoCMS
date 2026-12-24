@@ -82,8 +82,7 @@
     {
       "sheet": "Private Schools",
       "range": "B3:P3",
-      "reason": "The blank prints school year 2015-2016 here. Nobody has confirmed that DepEd still takes this file.",
-      "printed": { "B3": "BEGINNING -OF-SCHOOL YEAR 2015-2016 (as of First Friday of the Opening Week of the School Year)" }
+      "reason": "The blank prints school year 2015-2016 here. Nobody has confirmed that DepEd still takes this file."
     }
   ],
   "reviewed": [

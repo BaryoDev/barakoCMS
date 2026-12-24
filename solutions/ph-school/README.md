@@ -84,12 +84,22 @@ curl -H "X-Tenant: sample-one" -H "Authorization: Bearer $TOKEN" --data-binary @
 | `sf10-es`, `sf10-jhs` | `learnerId` |
 
 Send the same to `check` instead of `fill` first. It says what stays empty and why, and what does not fit.
-Grades stay empty in this version. The blank is not kept, and a file larger than 2 MB is refused. A blank in
-which somebody already typed is refused, and the answer names the cells and never repeats what they say.
+Grades stay empty in this version. The blank is not kept, and a file larger than 2 MB is refused. Only the exact
+file DepEd issued is taken. If you open it and save it, it is another file, and the answer says where to download it again.
+
+On SF2 an empty box means present. `N` marks a class day on which the learner was not in the section. That mark is
+ours, because the form names none. A learner who moved to another section is on the SF2 of both, with the days in each.
 
 SF8 needs the weight and height of each learner, in a `health-record`. That is sensitive personal data about a
 child. Only the registrar and the `School Health Officer` role can enter it, no list or search shows it, and
 `GET /api/schools/learners/{id}/health` is the one place to read it.
+
+### Before you type learners in the LIS
+
+`GET /api/schools/lis/check?sectionId=SECTION-ID`, or `?schoolYear=2027` for the whole school, says which learner has
+something missing or wrong for the LIS, and what to do. It asks for the mother's maiden name on the learner, the
+guardian with the relationship, and `FirstAttendance` on the enrolment, the first day the learner was present. It
+signs in to nothing and sends nothing. The LIS can still refuse a learner it did not mention.
 
 To run the tests with the real blanks too, put them in a folder and set `PHSCHOOL_BLANKS` to it. Without that
 those tests are skipped.

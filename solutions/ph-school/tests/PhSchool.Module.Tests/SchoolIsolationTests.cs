@@ -173,7 +173,7 @@ public class SchoolIsolationTests(SchoolHost host)
 
     private static ByteArrayContent Blank(string form)
     {
-        var content = new ByteArrayContent(MadeUpBlank.Of(OfficialForms.Find(form)!.Map));
+        var content = new ByteArrayContent(MadeUpBlank.Of(form));
         content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         return content;
     }

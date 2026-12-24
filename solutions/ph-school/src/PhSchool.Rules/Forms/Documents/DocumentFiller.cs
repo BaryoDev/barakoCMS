@@ -1,7 +1,6 @@
 #pragma warning disable CS1573 // Only a parameter that needs explaining has a param tag.
 
 using System.Globalization;
-using System.Security.Cryptography;
 using System.Xml;
 using System.Xml.Linq;
 using PhSchool.Rules.Forms.Workbooks;
@@ -10,7 +9,7 @@ namespace PhSchool.Rules.Forms.Documents;
 
 /// <param name="Problems">What was missing or does not fit. It names places and paths, never a value.</param>
 /// <param name="PrintNote">What the person who prints it has to know, in words for that person.</param>
-public sealed record FilledDocument(byte[] File, IReadOnlyList<DrawProblem> Problems, bool IsTheMappedBlank, string? PrintNote = null);
+public sealed record FilledDocument(byte[] File, IReadOnlyList<DrawProblem> Problems, string? PrintNote = null);
 
 /// <summary>Writes values on a copy of an official blank that is a Word file, and changes nothing else in it.</summary>
 public static class DocumentFiller
@@ -26,21 +25,14 @@ public static class DocumentFiller
     private const string BoxFont = "Arial";
     private const int BoxSize = 16;
 
-    private static readonly string[] PartsOfPeople = ["comments", "footnotes", "endnotes", "customXml", "people", "glossary"];
-
-    /// <exception cref="WorkbookException">The file is not the blank the map was made for, or it is not blank.</exception>
+    /// <exception cref="WorkbookException">The file is not the blank the map is for.</exception>
     public static FilledDocument Fill(DocumentMap map, byte[] blank, FormData data)
     {
+        map.Blank.Require(blank);
         WorkbookPackage package = WorkbookPackage.Open(blank, WorkbookLimits.Default);
         XDocument document = package.ReadXml(DocumentText.Part);
         DocumentText text = new(document);
-        bool known = string.Equals(Convert.ToHexString(SHA256.HashData(blank)), map.Blank.Sha256, StringComparison.OrdinalIgnoreCase);
         CheckLabels(map, text);
-        if (!known)
-        {
-            CheckPrintsTheSame(map, package, text);
-            ForeignParts.Refuse(package, ForeignParts.OfDocuments, []);
-        }
 
         List<DrawProblem> problems = [];
         foreach (DocumentField field in map.Fields.Where(field => field.Kind != DocumentFieldKind.Tick))
@@ -60,7 +52,7 @@ public static class DocumentFiller
         problems.AddRange(ValuesWithoutABox.Find(map.Fields.SelectMany(field => new[] { field.Bind, field.Bind + ".*" }), data));
         package.ReplaceXml(DocumentText.Part, document);
         TemplateCleaner.EmptyProperties(package);
-        return new FilledDocument(package.ToBytes(), problems, known, map.PrintNote);
+        return new FilledDocument(package.ToBytes(), problems, map.PrintNote);
     }
 
     private static void CheckLabels(DocumentMap map, DocumentText text)
@@ -72,7 +64,7 @@ public static class DocumentFiller
             .Distinct()];
         if (missing.Length > 0)
         {
-            throw new WorkbookException($"This is not the {map.Form} blank the map was made for, and its printed text differs at {string.Join(", ", missing.Take(10))}.");
+            throw new WorkbookException($"The {map.Form} blank prints something else than the map says at {string.Join(", ", missing.Take(10))}.");
         }
 
         // A box may print a stroke of a date.
@@ -82,19 +74,6 @@ public static class DocumentFiller
         if (taken.Length > 0)
         {
             throw new WorkbookException($"The blank is not blank. It already has something at {string.Join(", ", taken.Take(10))}.");
-        }
-    }
-
-    private static void CheckPrintsTheSame(DocumentMap map, WorkbookPackage package, DocumentText text)
-    {
-        if (!string.Equals(text.PrintedSha256(), map.PrintedSha256, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new WorkbookException($"This is not the {map.Form} blank the map was made for. It prints something else, or it is not blank.");
-        }
-
-        if (text.HoldsMoreThanItPrints() || package.Names.Any(name => PartsOfPeople.Any(part => name.Contains(part, StringComparison.OrdinalIgnoreCase))))
-        {
-            throw new WorkbookException($"This version of the {map.Form} blank holds changes, comments or hidden text nobody has looked at yet.");
         }
     }
 

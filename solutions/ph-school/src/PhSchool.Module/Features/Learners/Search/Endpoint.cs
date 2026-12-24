@@ -28,13 +28,17 @@ internal sealed class Endpoint(IQuerySession session, SchoolCaller caller, Schoo
         {
             var year = await entries.YearAsync(req.SchoolYear, ct);
             var seesLrn = await SeesLrnAsync(ct);
-            var page = await (await MatchingAsync(req.Text.Trim(), year, seesLrn, ct)).ToPagedResponseAsync(req, ct);
+            User.TryGetUserId(out var userId);
+            var findsAny = await caller.HoldsAsync(userId, SchoolCapabilities.FindAnyLearner, ct);
+            var theirs = findsAny || year is null ? [] : await roster.LearnersOfAsync(userId, year.Id, ct);
+            var page = await Matching(req.Text.Trim(), findsAny ? null : theirs, seesLrn).ToPagedResponseAsync(req, ct);
             var enrolments = year is null ? null : await EnrolmentsAsync([.. page.Items.Select(l => l.Id)], year.Id, ct);
             var found = new List<FoundLearner>();
             foreach (var entry in page.Items)
             {
-                // A school may have narrowed what a role reads. Such an entry is left out.
-                if (await caller.MayAsync(User, "read", entry, ct))
+                // A school may have narrowed what a role reads. Such an entry is left out. A teacher reads
+                // no learner by role, and gets those they teach or advise.
+                if (!findsAny || await caller.MayAsync(User, "read", entry, ct))
                 {
                     found.Add(ToFound(entry, enrolments?.GetValueOrDefault(entry.Id), seesLrn));
                 }
@@ -48,14 +52,12 @@ internal sealed class Endpoint(IQuerySession session, SchoolCaller caller, Schoo
         }
     }
 
-    private async Task<IQueryable<Content>> MatchingAsync(string text, Content? year, bool seesLrn, CancellationToken ct)
+    private IQueryable<Content> Matching(string text, Guid[]? among, bool seesLrn)
     {
         var learners = session.Query<Content>().Where(c => c.ContentType == SchoolTypes.Learner);
-        User.TryGetUserId(out var userId);
-        if (!await caller.HoldsAsync(userId, SchoolCapabilities.FindAnyLearner, ct))
+        if (among is not null)
         {
-            var theirs = year is null ? [] : await roster.LearnersOfAsync(userId, year.Id, ct);
-            learners = learners.Where(c => c.Id.IsOneOf(theirs));
+            learners = learners.Where(c => c.Id.IsOneOf(among));
         }
 
         // For whoever may not see LRNs this is a name nobody has, so the answer says nothing about the number.

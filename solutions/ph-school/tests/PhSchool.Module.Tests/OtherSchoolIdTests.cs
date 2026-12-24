@@ -45,7 +45,7 @@ public class OtherSchoolIdTests(SchoolHost host)
             var never = Guid.NewGuid();
             var about = await use.Ask(one.Registrar, theirs[use.Type].Id);
             var nothing = await use.Ask(one.Registrar, never);
-            about.StatusCode.Should().Be(nothing.StatusCode).And.BeOneOf(HttpStatusCode.NotFound, HttpStatusCode.Forbidden, HttpStatusCode.BadRequest, HttpStatusCode.Conflict);
+            about.StatusCode.Should().Be(nothing.StatusCode).And.BeOneOf(HttpStatusCode.NotFound, HttpStatusCode.Forbidden, HttpStatusCode.BadRequest, HttpStatusCode.Conflict, use.Answer);
             Plain(await about.Content.ReadAsStringAsync(Ct), theirs[use.Type].Id).Should().Be(Plain(await nothing.Content.ReadAsStringAsync(Ct), never), use.Route);
         }
     }
@@ -171,6 +171,9 @@ public class OtherSchoolIdTests(SchoolHost host)
             new("POST /api/schools/assessments", school.Cashier, "enrolment", (by, id) => Assess(by, null, id), HttpStatusCode.OK),
         };
         uses.AddRange(GradeUses(school));
+        uses.Add(new("POST /api/schools/enrolments/{id}/undo-completion", school.Principal, "enrolment", (by, id) => by.PostAsJsonAsync($"/api/schools/enrolments/{id}/undo-completion", new { reason = "Sample" }, Ct)));
+        uses.Add(new("GET /api/schools/staff", school.Principal, "class", Get("/api/schools/staff?ids={0}"), HttpStatusCode.OK));
+        uses.Add(new("GET /api/schools/lis/check", school.Registrar, "section", Get("/api/schools/lis/check?sectionId={0}")));
         uses.Add(new("GET /api/schools/sections/{id}/learners", school.Principal, "section", Get("/api/schools/sections/{0}/learners")));
         uses.Add(new("GET /api/schools/learners/{id}/health", school.HealthOfficer, "learner", Get("/api/schools/learners/{0}/health")));
         foreach (var form in OfficialForms.All.Where(f => f.FilledFrom is FormSubject.Section or FormSubject.Learner))
@@ -184,7 +187,7 @@ public class OtherSchoolIdTests(SchoolHost host)
 
     private static ByteArrayContent Blank(string form)
     {
-        var content = new ByteArrayContent(MadeUpBlank.Of(OfficialForms.Find(form)!.Map));
+        var content = new ByteArrayContent(MadeUpBlank.Of(form));
         content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         return content;
     }

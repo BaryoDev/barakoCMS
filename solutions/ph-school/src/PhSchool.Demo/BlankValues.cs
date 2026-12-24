@@ -194,21 +194,21 @@ internal static class BlankValues
         }
     }
 
-    private static IEnumerable<string> NoLrn(IEnumerable<Learner> learners) =>
+    internal static IEnumerable<string> NoLrn(IEnumerable<Learner> learners) =>
         learners.Where(l => l.Lrn is null).Select(l => $"{PersonNames.Display(l)} has no LRN yet, so that box is empty.");
 
     private static Learner[] Listed(DemoState state) => [.. ClassSheets.ClassList(state).Select(x => x.Learner)];
 
     /// <summary>The forms ask for the whole middle name, not an initial.</summary>
-    private static string FullName(Learner learner) =>
+    internal static string FullName(Learner learner) =>
         $"{learner.LastName}, {string.Join(' ', new[] { learner.FirstName, learner.NameExtension, learner.MiddleName }.Where(part => part is not null))}";
 
-    private static FormObject School(DemoState state) => FormData.Object(
+    internal static FormObject School(DemoState state) => FormData.Object(
         ("name", FormData.Text(state.School.Name)),
         ("id", FormData.Blank),
         ("region", FormData.Text(state.School.Region)),
         ("division", FormData.Text(state.School.Division)),
         ("district", FormData.Text(state.School.District)));
 
-    private static string Year(DemoState state) => $"{state.Section.SchoolYear.StartYear}-{state.Section.SchoolYear.StartYear + 1}";
+    internal static string Year(DemoState state) => $"{state.Section.SchoolYear.StartYear}-{state.Section.SchoolYear.StartYear + 1}";
 }

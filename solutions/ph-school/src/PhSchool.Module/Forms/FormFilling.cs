@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using PhSchool.Rules.Forms.Blanks;
@@ -18,7 +17,7 @@ internal sealed record FormOutcome(int Status, string? Refusal, FilledForm? Fill
 /// Fills the blank a school sends with what the school has stored. The blank lives in memory for the length
 /// of the request and is written nowhere. It was made by somebody else, so nothing it holds is ever repeated.
 /// </summary>
-internal sealed class FormFilling(FormLoader loader, ILogger<FormFilling> logger)
+internal sealed class FormFilling(FormCatalog forms, FormLoader loader, ILogger<FormFilling> logger)
 {
     /// <summary>Many times the size of any official blank, and small enough to unpack for every caller at once.</summary>
     public const int MostBytes = 2 * 1024 * 1024;
@@ -27,7 +26,7 @@ internal sealed class FormFilling(FormLoader loader, ILogger<FormFilling> logger
 
     public async Task<FormOutcome> FillAsync(string id, FormAsk ask, HttpContext http, CancellationToken ct)
     {
-        if (OfficialForms.Find(id) is not { } form)
+        if (forms.Find(id) is not { } form)
         {
             return FormOutcome.Refuse(StatusCodes.Status404NotFound);
         }
@@ -60,7 +59,7 @@ internal sealed class FormFilling(FormLoader loader, ILogger<FormFilling> logger
         }
         catch (WorkbookException e)
         {
-            return FormOutcome.Refuse(StatusCodes.Status422UnprocessableEntity, WhyNot(e.Message, form.Map));
+            return FormOutcome.Refuse(StatusCodes.Status422UnprocessableEntity, WhyNot(e.Message));
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -70,35 +69,8 @@ internal sealed class FormFilling(FormLoader loader, ILogger<FormFilling> logger
         }
     }
 
-    /// <summary>
-    /// The filler's own words where they are made from the map alone. Its other messages can hold the name of a
-    /// sheet or part of the file, which may be a child's, so of those only places on the map's sheets are told.
-    /// </summary>
-    private static string WhyNot(string message, BlankMap map)
-    {
-        if (message.StartsWith($"This is not the {map.Form} blank", StringComparison.Ordinal) || message.StartsWith("The blank is not blank.", StringComparison.Ordinal)
-            || message.StartsWith($"This version of the {map.Form} blank has a formula", StringComparison.Ordinal))
-        {
-            return message;
-        }
-
-        if (map.Clear.Any(c => message == $"The workbook has no sheet '{c.Sheet}'."))
-        {
-            return $"The file is another version of the {map.Form} blank. A hidden sheet of the official file is missing. Download the blank again.";
-        }
-
-        if (!message.StartsWith($"This version of the {map.Form} blank holds things", StringComparison.Ordinal))
-        {
-            return NotReadable;
-        }
-
-        var places = map.Sheets
-            .SelectMany(s => Regex.Matches(message, $" {Regex.Escape(s.Name)}!([A-Z]{{1,3}}[0-9]{{1,7}}(:[A-Z]{{1,3}}[0-9]{{1,7}})?)(?=[,.])").Select(m => $"{s.Name}!{m.Groups[1].Value}"))
-            .Distinct()
-            .ToList();
-        return $"The file is another version of the {map.Form} blank and holds things nobody has looked at, such as numbers, notes, links or hidden sheets."
-            + (places.Count > 0 ? $" Look at {string.Join(", ", places)}." : " None of them is in a cell of the form itself.");
-    }
+    /// <summary>Only the filler's own words about another file. Its other messages can hold the name of a sheet or part of the file.</summary>
+    private static string WhyNot(string message) => message.StartsWith(BlankFile.NotTheOriginal, StringComparison.Ordinal) ? message : NotReadable;
 
     /// <summary>Null when the body is larger than <see cref="MostBytes"/>, whatever length it claims.</summary>
     private static async Task<byte[]?> ReadBlankAsync(HttpRequest request, CancellationToken ct)

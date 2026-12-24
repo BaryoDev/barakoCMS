@@ -216,8 +216,7 @@
     {
       "sheet": "SF5-K",
       "range": "A58:J58",
-      "reason": "A heading row.",
-      "printed": { "A58": "FEMALE" }
+      "reason": "A heading row."
     },
     { "sheet": "SF5-K", "range": "A89:J89", "reason": "The blank prints this row unlike the learner rows and does not say what it is for." },
     { "sheet": "SF5-K", "range": "G54:J55", "reason": "The blank does not say what goes beside the total of the boys." },

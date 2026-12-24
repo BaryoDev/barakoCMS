@@ -1,5 +1,11 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
+using barakoCMS.Modules;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using PhSchool.Module.Forms;
 using PhSchool.Rules.Forms;
 using PhSchool.Rules.Forms.Blanks;
 using PhSchool.Rules.Forms.Workbooks;
@@ -7,8 +13,8 @@ using PhSchool.Rules.Forms.Workbooks;
 namespace PhSchool.Module.Tests;
 
 /// <summary>
-/// A workbook with the printed text a map looks for and nothing else. It is not a DepEd file, and it passes
-/// for another version of the blank, which is what a school's own copy often is.
+/// A workbook with the printed text a map looks for and nothing else. It is not a DepEd file, so only the forms of
+/// this class take it: they are the real maps with the sum of the made-up file beside the official one.
 /// </summary>
 internal static class MadeUpBlank
 {
@@ -17,14 +23,19 @@ internal static class MadeUpBlank
 
     private const string Hidden = "Nakatago";
 
-    public static byte[] Of(BlankMap map, params (string Sheet, string At, string Text)[] also) => Build(Sheets(map, also));
+    // A workbook is another file each time it is made, so each form has one that is kept.
+    private static readonly Lazy<IReadOnlyDictionary<string, byte[]>> Kept = new(() => OfficialForms.All.ToDictionary(f => f.Id, f => Build(Sheets(f.Map, []))));
 
-    /// <summary>The same with one more sheet, the way a person keeps notes beside a form.</summary>
-    public static byte[] WithSheet(BlankMap map, string name, params (string At, string Text)[] cells) =>
-        Build([.. Sheets(map, []), Sheet(name, cells.Select(c => (name, c.At, c.Text)))]);
+    /// <summary>The forms as a test host has them.</summary>
+    public static readonly Lazy<FormCatalog> Forms = new(() => new FormCatalog([.. OfficialForms.All.Select(f => f with { Map = Taking(f.Map, Kept.Value[f.Id]) })]));
 
-    /// <summary>The same without the hidden sheets, as a school that tidied its copy has it.</summary>
-    public static byte[] WithoutHiddenSheets(BlankMap map) => Build([.. Sheets(map, []).Where(s => !s.Name.StartsWith(Hidden, StringComparison.Ordinal))]);
+    public static byte[] Of(string form) => [.. Kept.Value[form]];
+
+    /// <summary>One somebody typed in. No form takes it.</summary>
+    public static byte[] With(string form, params (string Sheet, string At, string Text)[] typed) => Build(Sheets(OfficialForms.Find(form)!.Map, typed));
+
+    private static BlankMap Taking(BlankMap map, byte[] file) =>
+        map with { Blank = map.Blank with { AlsoIssuedAs = [new ReissuedBlank(Convert.ToHexString(SHA256.HashData(file)), "Made up by the tests")] } };
 
     private static List<SheetModel> Sheets(BlankMap map, IEnumerable<(string Sheet, string At, string Text)> also)
     {
@@ -73,4 +84,17 @@ internal static class MadeUpBlank
         ],
         [],
         []);
+}
+
+/// <summary>Gives a test host the forms that take a made-up blank. Nothing outside the tests can do this.</summary>
+internal sealed class MadeUpBlanksModule : IBarakoModule
+{
+    public string Name => "PhSchool.MadeUpBlanks";
+
+    public int ContractVersion => ModuleContract.Version;
+
+    public string? Description => "The official forms, which also take the blanks the tests made up.";
+
+    public void ConfigureServices(IServiceCollection services, IConfiguration configuration) =>
+        services.Replace(ServiceDescriptor.Singleton(MadeUpBlank.Forms.Value));
 }

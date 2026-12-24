@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Xml.Linq;
 
 namespace PhSchool.Rules.Forms.Documents;
@@ -12,15 +10,8 @@ internal sealed class DocumentText
     /// <summary>The empty box the forms print to tick.</summary>
     public const char EmptyBox = '\u25A1';
 
-    private static readonly string[] Unfinished = ["ins", "del", "moveFrom", "moveTo", "vanish", "sdt", "commentReference", "fldSimple", "instrText"];
-
-    private readonly XDocument _document;
-
-    public DocumentText(XDocument document)
-    {
-        _document = document;
+    public DocumentText(XDocument document) =>
         Paragraphs = [.. document.Descendants().Where(element => element.Name.LocalName == "p" && element.Name.NamespaceName.Contains("wordprocessingml", StringComparison.Ordinal))];
-    }
 
     public IReadOnlyList<XElement> Paragraphs { get; }
 
@@ -38,10 +29,4 @@ internal sealed class DocumentText
             .Select(element => element.Name == word + "t" ? element.Value : " ");
         return string.Join(' ', string.Concat(parts).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
     }
-
-    public string PrintedSha256() =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', Paragraphs.Select(Printed)))));
-
-    /// <summary>Changes nobody accepted, hidden text, comments and fields that fill themselves in.</summary>
-    public bool HoldsMoreThanItPrints() => _document.Descendants().Any(element => Unfinished.Contains(element.Name.LocalName));
 }

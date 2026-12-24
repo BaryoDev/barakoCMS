@@ -52,7 +52,8 @@
         "Drop": true,
         "CancelApplication": true,
         "CancelAssessment": true,
-        "CancelEnrolment": true
+        "CancelEnrolment": true,
+        "UndoCompletion": true
       }
     }
   },

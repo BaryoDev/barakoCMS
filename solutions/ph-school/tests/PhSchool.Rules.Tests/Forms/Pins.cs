@@ -17,7 +17,7 @@ internal static partial class Pins
     public static IReadOnlyList<(string Place, string Binding)> Of(BlankMap map, FormObject sample)
     {
         byte[] standIn = StandIn(map);
-        BlankMap bare = map with { Blank = map.Blank with { Sha256 = Convert.ToHexString(SHA256.HashData(standIn)) }, Clear = [], Merge = [], Reviewed = [], Formulas = [] };
+        BlankMap bare = map with { Blank = map.Blank with { Sha256 = Convert.ToHexString(SHA256.HashData(standIn)) }, Clear = [], Merge = [], Reviewed = [] };
         (FormObject marked, List<string> paths) = Mark(sample);
         FilledBlank filled = BlankFiller.Fill(bare, standIn, marked);
         return Lines(WorkbookContents.Read(filled.Copies.Single()).Sheets.SelectMany(sheet => sheet.Cells.Select(cell => (sheet.Name, cell.Key, cell.Value.ToString()))), paths);

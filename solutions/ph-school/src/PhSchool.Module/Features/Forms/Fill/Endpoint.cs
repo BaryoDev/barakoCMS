@@ -9,9 +9,8 @@ namespace PhSchool.Module.Features.Forms.Fill;
 /// in it. A section with more learners than the blank has rows gets a zip file with one copy after another.
 /// </summary>
 /// <remarks>
-/// <c>X-Form-Problems</c> is how many values are missing or do not fit, and <c>X-Form-Blank</c> is "another-version"
-/// when the file is not the very blank the map was made from. <c>X-Form-Left-Blank</c>
-/// is how many parts came out blank. The check endpoint says what the problems and the blank parts are.
+/// <c>X-Form-Problems</c> is how many values are missing or do not fit, and <c>X-Form-Left-Blank</c> is how many
+/// parts came out blank. The check endpoint says what the problems and the blank parts are.
 /// </remarks>
 internal sealed class Endpoint(FormFilling filling) : FormEndpoint<object>(filling)
 {
@@ -26,7 +25,6 @@ internal sealed class Endpoint(FormFilling filling) : FormEndpoint<object>(filli
 
         HttpContext.Response.Headers["X-Form-Problems"] = done.Filled.Problems.Count.ToString(CultureInfo.InvariantCulture);
         HttpContext.Response.Headers["X-Form-Left-Blank"] = done.LeftBlank.Count.ToString(CultureInfo.InvariantCulture);
-        HttpContext.Response.Headers["X-Form-Blank"] = done.Filled.IsTheMappedBlank ? "mapped" : "another-version";
         if (done.Filled.Copies is [var only])
         {
             await Send.BytesAsync(only, $"{done.Form.Id}.xlsx", Workbook, cancellation: ct);

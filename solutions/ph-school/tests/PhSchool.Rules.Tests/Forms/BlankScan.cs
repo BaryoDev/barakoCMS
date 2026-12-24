@@ -3,9 +3,11 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using PhSchool.Rules.Forms;
+using PhSchool.Rules.Forms.Blanks;
 using PhSchool.Rules.Forms.Workbooks;
 
-namespace PhSchool.Rules.Forms.Blanks;
+namespace PhSchool.Rules.Tests.Forms;
 
 public enum FindingKind
 {
@@ -51,7 +53,7 @@ public sealed record BlankFinding(FindingKind Kind, string? Sheet, string Place)
 
 /// <summary>
 /// Looks through a blank for what somebody may have left in it. It says where and what kind, never the value,
-/// so its result can be shown and logged.
+/// so its result can be shown. It is what to run on a file before its sum is added to a map.
 /// </summary>
 public static partial class BlankScan
 {
@@ -84,6 +86,24 @@ public static partial class BlankScan
             .Select(text => new BlankFinding(FindingKind.UnusedText, null, $"shared text {text.index}")));
         ReadProperties(package, map, found);
         return found;
+    }
+
+    /// <summary>What it finds in a file that the map does not list as reviewed. The cells the map clears have to be empty already.</summary>
+    public static IReadOnlyList<BlankFinding> NotReviewed(BlankMap map, byte[] cleared) => [.. Read(cleared).Where(finding => !IsReviewed(map, finding))];
+
+    private static bool IsReviewed(BlankMap map, BlankFinding finding)
+    {
+        if (finding.Sheet is null || !CellRange.TryParse(finding.Place, out CellRange cells))
+        {
+            return map.Reviewed.Any(reviewed => reviewed.Sheet == finding.Sheet && reviewed.Place == finding.Place);
+        }
+
+        List<CellRange> known = [.. map.Reviewed
+            .Where(reviewed => reviewed.Sheet == finding.Sheet)
+            .SelectMany(reviewed => reviewed.Place.Split(' '))
+            .Where(place => CellRange.TryParse(place, out _))
+            .Select(CellRange.Parse)];
+        return cells.Cells().All(cell => known.Any(range => range.Contains(cell)));
     }
 
     private static void MarkUsed(XDocument sheet, bool[] used)

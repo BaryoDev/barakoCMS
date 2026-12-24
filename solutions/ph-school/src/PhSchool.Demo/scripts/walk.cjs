@@ -83,7 +83,7 @@ function assertOnlyLeftovers(emptied, code) {
   for (const place of emptied) assert.ok(inside(place.split(' ')[1]), place + ' was emptied');
 }
 
-async function officialBlanks(page, on, frame, shot, tab, averages) {
+async function officialBlanks(page, on, frame, shot, tab, averages, own) {
   const asked = [];
   page.on('request', r => asked.push(r.url()));
   const pick = (name, buffer) => on('#blank').setInputFiles({ name, mimeType: 'application/octet-stream', buffer });
@@ -91,6 +91,7 @@ async function officialBlanks(page, on, frame, shot, tab, averages) {
     await pick(name, buffer);
     await on('#blank-problem', { hasText: words }).waitFor();
     assert.equal(await on('#filled').count(), 0);
+    assert.match(await on('#blank-problem').textContent(), /https:\/\/support\.lis\.deped\.gov\.ph\/support\/$/);
   };
   const fill = async (name, expected, lostNames, note) => {
     const blank = fs.readFileSync(path.join(blanks, name));
@@ -100,7 +101,7 @@ async function officialBlanks(page, on, frame, shot, tab, averages) {
     await on('#save-form-0').click();
     await on('#save-form-0', { hasText: 'Saved' }).waitFor();
     const copy = Buffer.from(await frame.evaluate(() => window.savedFile), 'base64');
-    fs.writeFileSync(path.join(shots, 'filled-' + name), copy);
+    fs.writeFileSync(own('filled-' + name), copy);
     const result = compare(blank, copy);
     assert.ok(result.compared > 500, `only ${result.compared} cells compared`);
     assert.deepEqual(result.changed, expected);
@@ -109,12 +110,14 @@ async function officialBlanks(page, on, frame, shot, tab, averages) {
     assert.equal(result.recalculated > 0, name === 'sf8.xlsx');
     assert.equal(/left over in DepEd/.test(await on('.filled-count').textContent()), result.emptied.length > 0);
     assert.deepEqual(result.lostNames, lostNames);
-    const seen = await on('.paper.tall td.line').allTextContents();
+    const seen = await on('#official .paper.tall td.line').allTextContents();
     assert.deepEqual([...seen].sort(), Object.values(expected).sort());
     assert.match(await on('.filled-count').textContent(), new RegExp(`^${seen.length} boxes filled in`));
     // A filled box ends where its text ends, so the empty boxes beside it do not look filled.
-    if (name === 'sf6.xlsx' && expected.E11) assert.equal(await on('.paper.tall td.line', { hasText: /^9$/ }).first().getAttribute('colspan'), null);
+    if (name === 'sf6.xlsx' && expected.E11) assert.equal(await on('#official .paper.tall td.line', { hasText: /^9$/ }).first().getAttribute('colspan'), null);
     if (note) assert.match(await on('#filled-notes').textContent(), note);
+    // The page says either what else was changed or that nothing was.
+    assert.equal(/Nothing else was changed/.test(await on('.filled-count').textContent()), await on('.filled-changed').count() === 0);
     await on('#filled').scrollIntoViewIfNeeded();
     await shot('blank-' + name.replace('.xlsx', ''));
     return copy;
@@ -124,9 +127,9 @@ async function officialBlanks(page, on, frame, shot, tab, averages) {
   assert.match(await on('#stays').textContent(), /stays in your browser/);
   assert.match(await on('#stays-empty').textContent(), /grading order of 2015.*four quarters.*have not seen an official blank for three terms/);
   assert.match(await on('#other-maps').textContent(), /do not fit a Grade 7 class/);
-  await refused('notes.xlsx', Buffer.from('not a workbook'), 'could not be read');
+  await refused('notes.xlsx', Buffer.from('not a workbook'), 'not the original file from DepEd');
   await refused('big.xlsx', Buffer.alloc(10 * 1024 * 1024 + 1), 'larger than 10 MB');
-  await refused('other.xlsx', fs.readFileSync(path.join(shots, 'saved.xlsx')), 'not one of the four blanks');
+  await refused('other.xlsx', fs.readFileSync(own('school-SF1.xlsx')), 'not the original file from DepEd');
   await shot('blank-refused');
   if (blanks) {
     const narrow = /"Sampaguita" is there in full, but the box is narrow/;
@@ -134,11 +137,11 @@ async function officialBlanks(page, on, frame, shot, tab, averages) {
     const sf5 = await fill('sf5.xlsx', SF5, names.sf5, narrow);
     assert.match(await on('#filled-notes').textContent(), /Suklay, Perlita S\. has no LRN yet/);
     assert.match(await on('#filled-notes').textContent(), /11 of 11 learners have no final grades yet/);
-    await refused('sf5-again.xlsx', sf5, 'already has something typed');
-    if (fs.existsSync(path.join(blanks, 'sf10-es.xlsx'))) await refused('sf10-es.xlsx', fs.readFileSync(path.join(blanks, 'sf10-es.xlsx')), 'not one of the four blanks');
+    await refused('sf5-again.xlsx', sf5, 'not the original file from DepEd');
+    if (fs.existsSync(path.join(blanks, 'sf10-es.xlsx'))) await refused('sf10-es.xlsx', fs.readFileSync(path.join(blanks, 'sf10-es.xlsx')), 'This page knows four files');
     await fill('sf6.xlsx', { D7: 'Kunwari Academy', V7: '2027-2028' }, names.sf6, /11 of 11 learners have no final grades yet/);
     const sf8 = await fill('sf8.xlsx', SF8, names.sf8, /made up.*Duyan, Ligaya K\. has no height and weight yet/);
-    await refused('sf8-again.xlsx', sf8, 'already has something typed');
+    await refused('sf8-again.xlsx', sf8, 'not the original file from DepEd');
     await fill('sf10-jhs.xlsx', SF10, names.sf10, narrow);
 
     // With the year graded, SF5 takes the averages the report cards show, and SF6 counts them.
@@ -198,7 +201,7 @@ async function grades(on, frame, shot) {
   await on('#subject').selectOption('Mathematics');
 }
 
-async function reportCard(on, frame, shot) {
+async function reportCard(on, frame, shot, own) {
   const line = async area => (await on('#card tr', { hasText: area }).first().locator('td').allTextContents()).map(t => t.trim());
   assert.match(await on('#card').textContent(), /school layout, not the official SF9/);
   assert.match(await on('.top').textContent(), /School layout, not the official SF9/);
@@ -227,7 +230,7 @@ async function reportCard(on, frame, shot) {
   await on('#save-card', { hasText: 'Saved' }).waitFor();
   const file = Buffer.from(await frame.evaluate(() => window.savedFile), 'base64');
   assert.equal(file.subarray(0, 2).toString(), 'PK');
-  fs.writeFileSync(path.join(shots, 'report-card.xlsx'), file);
+  fs.writeFileSync(own('report-card.xlsx'), file);
   // What another answer would change is for the school. It is not on the card and not in the file.
   assert.equal(await on('#card-2').count(), 0);
   assert.match(await on('#staff-notes').textContent(), /never on the card.*The general average 87 would be 86 with this answer: an exact half goes down\./);
@@ -251,6 +254,52 @@ async function reportCard(on, frame, shot) {
   return averages;
 }
 
+// What the class needs to have in each form, and a word of what stays empty.
+const SCHOOL_FORMS = {
+  SF1: { sheets: 1, has: /Bakya, Andoy Tabo.*Tsinelas, Rosing Medyas/s, empty: /Address, parents, guardian and contact number/ },
+  SF2: { sheets: 1, has: /Month: July 2027.*School days: 11.*I certify that this report is true and correct/s, empty: /Half boxes for late learners/ },
+  SF3: { sheets: 1, has: /Mathematics 7 \(made up\)/, empty: /No book is back yet/ },
+  SF4: { sheets: 2, has: /Month: July 2027.*Sampaguita/s, empty: /The other sections and grade levels/ },
+  SF7: { sheets: 2, has: /School personnel/, empty: /Fund source, appointment, degree, major and minor/ },
+};
+async function schoolForms(on, frame, shot, own) {
+  assert.match(await on('#own-layout').textContent(), /school’s own layout\. It is not the official form/);
+  assert.deepEqual(await on('#school-form option').evaluateAll(all => all.map(o => o.value)), Object.keys(SCHOOL_FORMS));
+  for (const [code, { sheets, has, empty }] of Object.entries(SCHOOL_FORMS)) {
+    await on('#school-form').selectOption(code);
+    assert.equal(await on('#school-layouts .paper').count(), sheets, code);
+    assert.equal(await on('#school-layouts .error').count(), 0, code);
+    assert.equal(await on('#sheet-month').count(), ['SF2', 'SF4'].includes(code) ? 1 : 0);
+    const drawn = (await on('#school-layouts .paper').allTextContents()).join(' ');
+    assert.match(drawn, has);
+    assert.equal(drawn.split('own layout, not the official DepEd form').length - 1, sheets, code);
+    assert.match(await on('#layout-notes').textContent(), empty);
+    await on('#save-xlsx').click();
+    await on('#save-xlsx', { hasText: 'Saved' }).waitFor();
+    const file = Buffer.from(await frame.evaluate(() => window.savedFile), 'base64');
+    assert.equal(file.subarray(0, 2).toString(), 'PK');
+    fs.writeFileSync(own(`school-${code}.xlsx`), file);
+    assert.match(words(file), /own layout, not the official DepEd form/);
+    await on('#school-layouts').scrollIntoViewIfNeeded();
+    await shot('school-' + code.toLowerCase());
+  }
+  await on('#school-form').selectOption('SF2');
+  assert.equal(await notEnrolled(on), 10);
+}
+// The learner who enrolled on 16 July has a mark of her own on each class day before it.
+const notEnrolled = on => on('#paper td', { hasText: /^N$/ }).count();
+
+async function lisCheck(on, shot) {
+  assert.match(await on('#lis-upload').textContent(), /^For school year 2015-2016, DepEd let private schools upload this list\..*typing on screen\.Nobody has confirmed if upload still works\.Ask your division office\.$/);
+  assert.equal(await on('#lis-count').textContent(), '11 learners: 33 errors and 1 warning, in 4 groups.');
+  assert.deepEqual(await on('#lis .finding').evaluateAll(all => all.map(f => f.dataset.code)),
+    ['LIS-MOTHERS-MAIDEN-NAME-MISSING', 'LIS-GUARDIAN-MISSING', 'LIS-GUARDIAN-RELATIONSHIP-MISSING', 'LIS-LRN-MISSING']);
+  assert.match(await on('#lis .finding').first().textContent(), /All 11 learners\..*LIS Users Manual/);
+  assert.match(await on('#lis .finding.Warning').textContent(), /10\. Suklay, Perlita S\./);
+  await on('#lis').scrollIntoViewIfNeeded();
+  await shot('lis');
+}
+
 // Ñ is its own letter after N, and a space comes before a letter.
 async function sortedNames(on, tab) {
   const added = ['Nuzog', 'Nuñal', 'Dela Plorera', 'De la Plorera'];
@@ -266,6 +315,12 @@ async function sortedNames(on, tab) {
   await tab('class-record');
   const names = (await on('#grid tbody th.name').allTextContents()).map(name => name.split(',')[0]).filter(name => added.includes(name));
   assert.deepEqual(names, ['De la Plorera', 'Dela Plorera', 'Nuñal', 'Nuzog']);
+  // The same birth date under two spellings is one learner twice, or two people. A person has to look.
+  await tab('forms');
+  const twice = on('#lis .finding[data-code="LIS-MAYBE-SAME-PERSON"]');
+  assert.equal(await twice.getAttribute('class'), 'finding Warning');
+  assert.equal(await twice.locator('dd').first().locator('div').count(), 2);
+  assert.match(await twice.textContent(), /De la Plorera, Kunwari.*Dela Plorera, Kunwari/);
 }
 
 async function story(browser, base, width, theme) {
@@ -277,12 +332,13 @@ async function story(browser, base, width, theme) {
     window.claude = { use: async name => name === 'downloads' ? { save } : null };
   });
   const problems = [];
-  page.setDefaultTimeout(8000);
+  page.setDefaultTimeout(20000);
   page.on('console', m => { if (['error', 'warning'].includes(m.type())) { problems.push(`${m.type()}: ${m.text()}`); console.error(m.text()); } });
   page.on('pageerror', e => { problems.push('pageerror: ' + e.message); console.error(e.stack); });
   await page.goto(base + '/frame');
   const frame = page.frames().find(f => f.url().includes('/site/')) ?? await (await page.waitForSelector('iframe')).contentFrame();
   const on = (selector, options) => frame.locator(selector, options);
+  const own = name => path.join(shots, `${width}-${theme}-${name}`);
   const shot = async name => {
     const sideways = await frame.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     assert.ok(sideways <= 0, `${name} at ${width} scrolls sideways by ${sideways}`);
@@ -403,20 +459,14 @@ async function story(browser, base, width, theme) {
   await grades(on, frame, shot);
 
   await tab('report-card');
-  const averages = await reportCard(on, frame, shot);
+  const averages = await reportCard(on, frame, shot, own);
   await on('#undo').click();
   await tab('forms');
-  assert.match(await on('#paper').textContent(), /July 2027, 11 school days counted/);
-  assert.equal(await on('#paper tr').count(), 21);
-  assert.equal(await on('#paper + .error').count(), 0);
-  await on('#save-xlsx').click();
-  await on('#save-xlsx', { hasText: 'Saved' }).waitFor();
-  const file = Buffer.from(await frame.evaluate(() => window.savedFile), 'base64');
-  assert.equal(file.subarray(0, 2).toString(), 'PK');
-  fs.writeFileSync(path.join(shots, 'saved.xlsx'), file);
+  await schoolForms(on, frame, shot, own);
+  await lisCheck(on, shot);
   assert.equal(await on('#forms-table tbody tr').count(), 10);
   await shot('forms');
-  await officialBlanks(page, on, frame, shot, tab, averages);
+  await officialBlanks(page, on, frame, shot, tab, averages, own);
 
   await tab('vouchers');
   assert.equal(await on('#bill tbody tr').count(), 7);
@@ -505,9 +555,10 @@ async function story(browser, base, width, theme) {
   assert.match(await on('#last').textContent(), /20 September 2027/);
   await shot('home-done');
   await tab('forms');
-  assert.match(await on('#paper').textContent(), /September 2027, 0 school days counted/);
+  assert.match(await on('#paper').textContent(), /Month: September 2027.*School days: 0/s);
   await on('#sheet-month').selectOption('2027-06');
-  assert.match(await on('#paper').textContent(), /June 2027, 18 school days counted/);
+  assert.match(await on('#paper').textContent(), /Month: June 2027.*School days: 18/s);
+  assert.equal(await notEnrolled(on), 18);
   await sortedNames(on, tab);
   assert.deepEqual(problems, []);
   await context.close();
@@ -520,7 +571,12 @@ async function story(browser, base, width, theme) {
   const base = `http://127.0.0.1:${server.address().port}`;
   const browser = await chromium.launch();
   try {
-    for (const width of [360, 390, 720, 1280]) for (const theme of ['light', 'dark']) await story(browser, base, width, theme);
+    const waiting = [360, 390, 720, 1280].flatMap(width => ['light', 'dark'].map(theme => [width, theme]));
+    const walker = async () => { while (waiting.length > 0) await story(browser, base, ...waiting.shift()); };
+    // Two at a time. After a failure the other one still ends its story, and no new one starts.
+    const ends = await Promise.allSettled([1, 2].map(() => walker().catch(error => { waiting.length = 0; throw error; })));
+    const failed = ends.find(end => end.status === 'rejected');
+    if (failed) throw failed.reason;
     if (!blanks) console.log('The official blanks were not tried. Give their folder with --blanks.');
   } finally {
     await browser.close();

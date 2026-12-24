@@ -116,6 +116,61 @@ public class EnrolmentStepTests(SchoolHost host)
     }
 
     [Fact]
+    public async Task A_completion_made_by_mistake_is_taken_back_with_a_reason_by_the_registrar_or_the_principal()
+    {
+        var school = await OpenAsync(host);
+        var enrolment = await school.EnrolAsync(await school.AddLearnerAsync());
+        await ShouldBeAsync(await UndoAsync(school.Registrar, enrolment, "Sample"), HttpStatusCode.Conflict);
+
+        foreach (var by in new[] { school.Registrar, school.Principal })
+        {
+            await ShouldBeAsync(await StepAsync(school.Registrar, enrolment, "Completed", "2028-03-31"), HttpStatusCode.OK);
+            await ShouldBeAsync(await UndoAsync(by, enrolment, " "), HttpStatusCode.BadRequest);
+            foreach (var other in new[] { school.Teacher, school.Cashier, school.Auditor })
+            {
+                await ShouldBeAsync(await UndoAsync(other, enrolment, "Sample"), HttpStatusCode.Forbidden);
+                await ShouldBeAsync(await MoveAsync(other, enrolment, "UndoCompletion", new { UndoReason = "Sample" }), HttpStatusCode.Forbidden);
+            }
+
+            var reason = $"Wrong learner, {UserIdOf(by)}";
+            (await ShouldBeAsync(await UndoAsync(by, enrolment, reason), HttpStatusCode.OK)).Should().Contain("Enrolled");
+            var stored = (await school.StoredAsync(enrolment))!;
+            stored.LifecycleState.Should().Be("Enrolled");
+            stored.Data["UndoReason"].Should().Be(reason);
+            stored.Data.Should().NotContainKey("CompletedOn").And.ContainKey("EnrolledOn");
+        }
+
+        // The principal takes no other step.
+        await ShouldBeAsync(await MoveAsync(school.Principal, enrolment, "Complete", new { CompletedOn = "2028-03-31" }), HttpStatusCode.Forbidden);
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, enrolment, ("UndoReason", "Another reason"), ("CompletedOn", "2028-03-31")), HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task A_completion_stays_when_the_next_year_was_built_on_it_or_the_seat_is_taken()
+    {
+        var school = await OpenAsync(host);
+        var learner = await school.AddLearnerAsync();
+        var enrolment = await school.EnrolAsync(learner, await school.AddSectionAsync("Sample Yakal", school.Teacher, capacity: 1));
+        await ShouldBeAsync(await StepAsync(school.Registrar, enrolment, "Completed", "2028-03-31"), HttpStatusCode.OK);
+        var next = await school.AddAsync(school.Registrar, SchoolTypes.SchoolYear, new { StartYear = 2028, AgeCutOff = "2028-10-31" });
+        var later = await school.AddAsync(school.Registrar, SchoolTypes.Enrolment, new { Learner = learner, SchoolYear = next, GradeLevel = 8, Origin = "continuing" });
+
+        (await ShouldBeAsync(await UndoAsync(school.Principal, enrolment, "Sample"), HttpStatusCode.BadRequest)).Should().Contain("already has an enrolment for");
+        (await ShouldBeAsync(await MoveAsync(school.Registrar, enrolment, "UndoCompletion", new { UndoReason = "Sample" }), HttpStatusCode.BadRequest)).Should().Contain("already has an enrolment for");
+        (await school.StoredAsync(enrolment))!.LifecycleState.Should().Be("Completed");
+
+        await ShouldBeAsync(await StepAsync(school.Registrar, later, "Cancelled", null, "Sample"), HttpStatusCode.OK);
+        var section = Guid.Parse((await school.StoredAsync(enrolment))!.Data["Section"].ToString()!);
+        var other = await school.EnrolAsync(await school.AddLearnerAsync("Pumalit"), section);
+        (await ShouldBeAsync(await UndoAsync(school.Principal, enrolment, "Sample"), HttpStatusCode.BadRequest)).Should().Contain("The section is full");
+        await ShouldBeAsync(await StepAsync(school.Registrar, other, "Dropped", "2028-03-31", "Sample"), HttpStatusCode.OK);
+        await ShouldBeAsync(await UndoAsync(school.Principal, enrolment, "Sample"), HttpStatusCode.OK);
+    }
+
+    private static Task<HttpResponseMessage> UndoAsync(HttpClient by, Guid enrolment, string reason) =>
+        by.PostAsJsonAsync($"/api/schools/enrolments/{enrolment}/undo-completion", new { reason }, Ct);
+
+    [Fact]
     public async Task The_date_and_reason_of_a_step_are_not_set_by_an_edit()
     {
         var school = await OpenAsync(host);

@@ -45,6 +45,20 @@ internal sealed class EnrolmentChecks(IDocumentSession session)
         return [.. seating.Problems.Where(p => codes.Contains(p.Code)).Select(p => p.Message)];
     }
 
+    /// <summary>Whether a completed enrolment may be open again. A next year that has begun was built on it being finished.</summary>
+    public async Task<IReadOnlyList<string>> UndoAsync(Enrolment completed, EntryReader entry, CancellationToken ct)
+    {
+        var later = (await _entries.EnrolmentsOfAsync(entry.RequiredReference("Learner"), ct))
+            .Where(e => e.SchoolYear.StartYear > completed.SchoolYear.StartYear && e.Status != EnrolmentStatus.Cancelled)
+            .MinBy(e => e.SchoolYear.StartYear);
+        return
+        [
+            .. string.IsNullOrWhiteSpace(entry.Text(EnrolmentMoves.UndoReason)) ? ["This step needs a reason."] : Array.Empty<string>(),
+            .. later is null ? [] : new[] { $"The learner already has an enrolment for {later.SchoolYear}, so this year stays completed. Cancel that enrolment first if it is wrong." },
+            .. await SeatAsync(completed with { Status = EnrolmentStatus.Enrolled }, entry, ct),
+        ];
+    }
+
     private IReadOnlyList<string> Judge(EnrolmentDecision decision)
     {
         Flags = [.. decision.Problems.Where(p => !p.Blocks)];

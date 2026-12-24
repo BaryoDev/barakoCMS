@@ -5,6 +5,10 @@ namespace PhSchool.Module.Mapping;
 /// <summary>A section a learner was in before, and the first day they were in the next one.</summary>
 internal sealed record SectionMove(Guid From, DateOnly On);
 
+/// <param name="FromAnother">The learner came from another section of the school.</param>
+/// <param name="ToAnother">The learner went on to another section of the school.</param>
+internal sealed record SectionStay(DateOnly First, DateOnly? Last, bool FromAnother, bool ToAnother);
+
 /// <summary>
 /// The sections an enrolment was in before the one it names now. They are kept on the enrolment, so its old
 /// sections can still list the learner and say since when they are gone.
@@ -29,6 +33,34 @@ internal static class SectionMoves
 
     /// <summary>Since when the learner is gone from a section they are not in now, or null when they were never in it as far as anybody recorded.</summary>
     public static DateOnly? LeftOn(EntryReader enrolment, Guid section) => Of(enrolment).LastOrDefault(m => m.From == section)?.On;
+
+    /// <summary>When the learner was in a section. The last day is null while they are there. None when nobody recorded it.</summary>
+    /// <param name="enrolment">The enrolment.</param>
+    /// <param name="section">The section asked about.</param>
+    /// <param name="leftOn">The last day in the school, or null.</param>
+    public static IReadOnlyList<SectionStay> StaysIn(EntryReader enrolment, Guid section, DateOnly? leftOn)
+    {
+        var moves = Of(enrolment);
+        if (enrolment.Date("EnrolledOn") is not { } from)
+        {
+            return [];
+        }
+
+        var stays = new List<SectionStay>();
+        for (var i = 0; i <= moves.Count; i++)
+        {
+            var isLast = i == moves.Count;
+            var first = i == 0 ? from : moves[i - 1].On;
+            // The day of a move is the first one in the next section.
+            var last = isLast ? leftOn : moves[i].On.AddDays(-1);
+            if ((isLast ? enrolment.Reference("Section") : moves[i].From) == section && (last is null || last >= first))
+            {
+                stays.Add(new SectionStay(first, last, i > 0, !isLast));
+            }
+        }
+
+        return stays;
+    }
 
     public static string Write(IEnumerable<SectionMove> moves) =>
         string.Join(';', moves.Select(m => $"{m.From}|{m.On.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}"));

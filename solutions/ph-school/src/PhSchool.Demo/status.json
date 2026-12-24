@@ -23,7 +23,7 @@
     },
     {
       "title": "Send six blank forms: SF1, SF2, SF3, SF4, SF7 and SF9",
-      "why": "The forms must match cell by cell. SF5, SF6, SF8 and SF10 are already here, downloaded from DepEd's own LIS support page. The other six were not found there for kinder to Grade 10.",
+      "why": "The forms must match cell by cell. SF5, SF6, SF8 and SF10 are already here, downloaded from DepEd's own LIS support page. The other six were not found there for kinder to Grade 10. Until then they have a school layout, and we do not know if a division office takes it.",
       "send": "Empty files only. If a file has learners' names in it, please do not send it."
     },
     {
@@ -50,7 +50,8 @@
     "Take a voucher back. The family owes that amount again, and it is shown apart as “due date not decided” until the school sets a date. The voucher check says when its line is still on the bill",
     "Warn before a payment is posted with a reference number that was used before",
     "Take attendance and see the month sheet",
-    "See a month of attendance as a drawn sheet, and save it as an Excel file where this page allows it",
+    "See SF1, SF2, SF3, SF4 and SF7 for the class in a school layout, and save each as an Excel file where this page allows it. They are not the official forms. Each says what stays empty and why. The books and the teachers are made up",
+    "Check if the class is ready to be typed into LIS, DepEd's list of learners. The findings are grouped, with who, what to do and the guide each rests on",
     "Fill in the official SF5, SF6, SF8, and SF10 for junior high school. You pick the blank from your own computer, and only the boxes for this class are written. SF5 has the general average and the action taken. SF8 uses made-up heights and weights",
     "Type raw scores and see the term grade with every step. A grade with a score missing waits, and says what it waits for",
     "Draw a report card after any term, with MAPEH in its two parts, the general average and the promotion remark at the end of the year. What is not known stays blank, with the reason. Long notes go on to a second page. Save it as an Excel file for A4 paper, where this page allows it. It is a school layout, not the official SF9",
@@ -62,7 +63,8 @@
     "Grades match the rules we could read. Nobody here has read the signed order. A separate checker compared the grades with 107 hidden cases: 102 matched, 1 did not, 3 could not run and 1 was withdrawn. Only 2 were full worked examples quoted from the order itself, so this is not proof yet.",
     "One weight for a subject group differs between two sources. The signed order will settle it.",
     "Grades in SF10, and the counts by descriptor in SF5 and SF6. These blanks are from before the three terms. SF10 has four quarter columns, and SF5 and SF6 print the old descriptors. No official blank for three terms has been seen",
-    "The other school forms: SF1, SF2, SF3, SF4, SF7 and SF9. The attendance sheet drawn today uses a made-up layout",
+    "The official SF1, SF2, SF3, SF4, SF7 and SF9 for kinder to Grade 10. They are drawn in a school layout until an official blank is here",
+    "How a private school gives its list to LIS. For school year 2015-2016, DepEd let private schools upload it. The newer guides show typing on screen. Nobody has confirmed if upload still works. Ask your division office",
     "Nutritional status in SF8. A health worker still reads it from the tables",
     "Grades that a transferee brings from another school. The rules can use them, but this page has no box to type them in",
     "Voucher rules that nobody here has read: the amounts, the billing cut-off date, repeaters and transferees. The check only warns about these, or says it cannot check them yet",

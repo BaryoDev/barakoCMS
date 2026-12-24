@@ -18,7 +18,6 @@ internal sealed class Endpoint(FormFilling filling) : FormEndpoint<Response>(fil
             await Send.OkAsync(
                 new Response(
                     done.Form.Id,
-                    done.Filled.IsTheMappedBlank,
                     done.Filled.Copies.Count,
                     [.. done.Filled.Problems.Select(Problem.From)],
                     done.Notes,

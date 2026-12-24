@@ -46,11 +46,18 @@ public static partial class Interop
     internal static string Month(string state, string month) => Write(AttendanceMonths.View(State(state), month), Wire.Default.MonthView);
 
     [JSExport]
-    internal static string Sheet(string state, string month) => Write(AttendanceMonths.Sheet(State(state), month), Wire.Default.SheetView);
+    internal static string SchoolForms() => Write(Demo.SchoolForms.Choices(), Wire.Default.SchoolFormChoiceArray);
 
-    /// <summary>The same sheet as an .xlsx file, in base64.</summary>
     [JSExport]
-    internal static string Workbook(string state, string month) => AttendanceMonths.Workbook(State(state), month);
+    internal static string SchoolForm(string state, string code, string month) =>
+        Write(Demo.SchoolForms.View(State(state), code, month), Wire.Default.SchoolFormView);
+
+    /// <summary>The same form as an .xlsx file, in base64.</summary>
+    [JSExport]
+    internal static string SchoolFormWorkbook(string state, string code, string month) => Demo.SchoolForms.Workbook(State(state), code, month);
+
+    [JSExport]
+    internal static string CheckLis(string state) => Write(LisDesk.Check(State(state)), Wire.Default.LisReport);
 
     [JSExport]
     internal static string ClassRecord(string state, string recordId) =>

@@ -48,12 +48,16 @@ public static class LisCodes
     public const string NameTooShort = "LIS-NAME-TOO-SHORT";
     public const string NameHasDigit = "LIS-NAME-HAS-DIGIT";
     public const string NameHasMark = "LIS-NAME-HAS-MARK";
+    public const string NameIsPlaceholder = "LIS-NAME-IS-PLACEHOLDER";
+    public const string NameHasExtension = "LIS-NAME-HAS-EXTENSION";
     public const string SexMissing = "LIS-SEX-MISSING";
     public const string BirthDateMissing = "LIS-BIRTH-DATE-MISSING";
     public const string BirthDateTooLate = "LIS-BIRTH-DATE-TOO-LATE";
+    public const string BirthDateUnlikely = "LIS-BIRTH-DATE-UNLIKELY";
     public const string GradeLevelMissing = "LIS-GRADE-LEVEL-MISSING";
     public const string SectionMissing = "LIS-SECTION-MISSING";
     public const string FirstAttendanceMissing = "LIS-FIRST-ATTENDANCE-MISSING";
+    public const string FirstAttendanceUnlikely = "LIS-FIRST-ATTENDANCE-UNLIKELY";
     public const string MothersMaidenNameMissing = "LIS-MOTHERS-MAIDEN-NAME-MISSING";
     public const string GuardianMissing = "LIS-GUARDIAN-MISSING";
     public const string GuardianRelationshipMissing = "LIS-GUARDIAN-RELATIONSHIP-MISSING";

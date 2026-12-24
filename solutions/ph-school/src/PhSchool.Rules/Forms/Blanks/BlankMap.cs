@@ -1,7 +1,6 @@
 #pragma warning disable CS1573 // Only a parameter that needs explaining has a param tag.
 
 using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace PhSchool.Rules.Forms.Blanks;
 
@@ -11,7 +10,7 @@ namespace PhSchool.Rules.Forms.Blanks;
 /// </summary>
 /// <param name="Source">The order the blank was drawn for, as the blank itself states it.</param>
 /// <param name="DrawnFor">In plain words, the rules and the grading periods the blank assumes.</param>
-/// <param name="Anchors">Printed text that has to be where the map expects it before another version of the blank is filled.</param>
+/// <param name="Anchors">Printed text by which a person, and the tests, see that a file is this form.</param>
 /// <param name="Clear">Cells somebody left something in. The filler always empties them. Addresses and reasons only, never what is there.</param>
 /// <param name="Merge">
 /// Cells the blank splits too narrow to write in. The filler makes one cell of them and says so, because the
@@ -21,8 +20,7 @@ namespace PhSchool.Rules.Forms.Blanks;
 /// Cells too narrow for a value as the form asks for it, such as a date without its year. The filler says so
 /// wherever it writes one.
 /// </param>
-/// <param name="Formulas">Every cell of the blank with a formula. Another version may have them there and nowhere else.</param>
-/// <param name="Reviewed">What <see cref="BlankScan"/> points at in this blank, after somebody looked and found it to be part of the form.</param>
+/// <param name="Reviewed">What a search for leftovers points at in this blank, after somebody looked and found it to be part of the form.</param>
 /// <param name="Open">Parts nobody has decided how to fill. They stay blank.</param>
 public sealed record BlankMap(
     string Form,
@@ -37,8 +35,7 @@ public sealed record BlankMap(
     IReadOnlyList<LeftoverCells>? Clear = null,
     IReadOnlyList<ReviewedFinding>? Reviewed = null,
     IReadOnlyList<ChangedCells>? Merge = null,
-    IReadOnlyList<ChangedCells>? Shorten = null,
-    IReadOnlyList<CellsWithFormulas>? Formulas = null)
+    IReadOnlyList<ChangedCells>? Shorten = null)
 {
     // A map only places values, so the page a layout needs is never used.
     private static readonly PageSetup NoPage = new(PaperSize.A4, PageOrientation.Portrait);
@@ -54,8 +51,6 @@ public sealed record BlankMap(
     public IReadOnlyList<ChangedCells> Merge { get; init; } = Merge ?? [];
 
     public IReadOnlyList<ChangedCells> Shorten { get; init; } = Shorten ?? [];
-
-    public IReadOnlyList<CellsWithFormulas> Formulas { get; init; } = Formulas ?? [];
 
     public static BlankMap Parse(string json)
     {
@@ -76,7 +71,7 @@ public sealed record BlankMap(
 
     public IReadOnlyList<string> Check()
     {
-        List<string> problems = [];
+        List<string> problems = [.. Blank.Check()];
         HashSet<string> sheets = new(Sheets.Select(sheet => sheet.Name), StringComparer.Ordinal);
         problems.AddRange(Anchors.Select(anchor => anchor.Sheet)
             .Concat(Open.Select(open => open.Sheet))
@@ -87,10 +82,6 @@ public sealed record BlankMap(
             .Select(name => $"The map uses sheet '{name}' without listing it."));
         problems.AddRange(Anchors.Where(anchor => !CellAddress.TryParse(anchor.At, out _)).Select(anchor => $"'{anchor.At}' is not a cell address."));
         problems.AddRange(Open.Where(open => !CellRange.TryParse(open.Range, out _)).Select(open => $"'{open.Range}' is not a cell range."));
-        problems.AddRange(Open.Where(open => CellRange.TryParse(open.Range, out CellRange range)
-                && open.Printed.Keys.Any(at => !CellAddress.TryParse(at, out CellAddress cell) || !range.Contains(cell)))
-            .Select(open => $"{open.Sheet}!{open.Range} says what is printed in another cell."));
-        problems.AddRange(Formulas.SelectMany(cells => cells.Each).Where(range => !CellRange.TryParse(range, out _)).Select(range => $"'{range}' is not a cell range."));
         problems.AddRange(Clear.Select(cells => cells.Range).Where(range => !CellRange.TryParse(range, out _)).Select(range => $"'{range}' is not a cell range."));
         problems.AddRange(Clear.Where(cells => cells.Reason.Length == 0).Select(cells => $"{cells.Sheet}!{cells.Range} is cleared without a reason."));
         problems.AddRange(Merge.Where(rows => !CellRange.TryParse(rows.Range, out CellRange range) || range.From.Column == range.To.Column)
@@ -159,27 +150,6 @@ public sealed record BlankMap(
         };
     }
 
-    internal bool HasFormulaAt(string sheet, CellAddress at) =>
-        Formulas.Any(cells => cells.Sheet == sheet && cells.Each.Any(range => CellRange.Parse(range).Contains(at)));
-
-    /// <summary>What the scan finds in a file that neither the map nor the filler deals with.</summary>
-    internal IReadOnlyList<BlankFinding> NotReviewed(IEnumerable<BlankFinding> findings) => [.. findings.Where(finding => !IsReviewed(finding))];
-
-    private bool IsReviewed(BlankFinding finding)
-    {
-        if (finding.Sheet is null || !CellRange.TryParse(finding.Place, out CellRange cells))
-        {
-            return Reviewed.Any(reviewed => reviewed.Sheet == finding.Sheet && reviewed.Place == finding.Place);
-        }
-
-        List<CellRange> known = [.. Reviewed
-            .Where(reviewed => reviewed.Sheet == finding.Sheet)
-            .SelectMany(reviewed => reviewed.Place.Split(' '))
-            .Where(place => CellRange.TryParse(place, out _))
-            .Select(CellRange.Parse)];
-        return cells.Cells().All(cell => known.Any(range => range.Contains(cell)));
-    }
-
     private static IEnumerable<(string Sheet, CellLayout Cell)> AllCells(SheetLayout sheet) =>
         sheet.Cells.Concat(sheet.Blocks.SelectMany(block => block.Cells)).Select(cell => (sheet.Name, cell));
 
@@ -204,13 +174,9 @@ public sealed record BlankMap(
             && string.Concat(parts.Select(part => part.IsPath ? " " : part.Value)) is string said
             && Words(said) == Words(cell.Printed));
 
-    internal static string Words(string? text) =>
+    private static string Words(string? text) =>
         string.Join(' ', (text ?? "").Replace('_', ' ').Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 }
-
-/// <param name="Name">What the file is called in <c>forms/blanks.tsv</c>, not what the site calls it.</param>
-/// <param name="Sha256">Lower case hex of the file the map was made from.</param>
-public sealed record BlankFile(string Name, string Sha256, string SourcePage);
 
 public sealed record BlankAnchor(string Sheet, string At, string Text);
 
@@ -241,23 +207,11 @@ public sealed record ChangedCells(string Sheet, string Range, string Reason)
     public override string ToString() => $"{Sheet}!{Range}";
 }
 
-/// <param name="Printed">What the blank prints in some of the cells, by address. Anything else there was written by somebody.</param>
-public sealed record OpenCells(string Sheet, string Range, string Reason, IReadOnlyDictionary<string, string>? Printed = null)
-{
-    public IReadOnlyDictionary<string, string> Printed { get; init; } = Printed ?? new Dictionary<string, string>();
-}
-
-/// <param name="Sheet">A sheet name, or <c>#2</c> for the second sheet when it is hidden.</param>
-/// <param name="Ranges">With a space between them.</param>
-public sealed record CellsWithFormulas(string Sheet, string Ranges)
-{
-    [JsonIgnore]
-    public IReadOnlyList<string> Each { get; } = Ranges.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-}
+public sealed record OpenCells(string Sheet, string Range, string Reason);
 
 /// <param name="Sheet">A sheet name, or <c>#2</c> for the second sheet when it is hidden, since such a name may be a person's.</param>
 public sealed record LeftoverCells(string Sheet, string Range, string Reason);
 
-/// <param name="Sheet">As the scan gives it. Null for something about the file itself.</param>
-/// <param name="Place">Ranges with a space between them, or the name of the part as the scan gives it.</param>
+/// <param name="Sheet">A sheet name, or <c>#2</c> for the second sheet when it is hidden. Null for something about the file itself.</param>
+/// <param name="Place">Ranges with a space between them, or the name of the part.</param>
 public sealed record ReviewedFinding(string? Sheet, string Place, string Reason);
