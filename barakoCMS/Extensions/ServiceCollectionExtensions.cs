@@ -2884,8 +2884,7 @@ public static class ServiceCollectionExtensions
             return next(context);
         });
 
-        // Lets IdempotencyFilter hash a keyed write's body after FastEndpoints has bound it, and lets the
-        // write finish when its caller hangs up.
+        // Buffers a keyed write's body for IdempotencyFilter, and lets it finish when its caller hangs up.
         app.UseMiddleware<barakoCMS.Infrastructure.Filters.IdempotencyRequestBuffering>();
 
         // Inside the output cache, so a cached delivery read is stored with its ETag, and next to the
