@@ -10,6 +10,8 @@ public sealed record CellsToClear(string Sheet, CellRange Range);
 /// <summary>Takes out of a workbook what somebody left in it.</summary>
 internal static class TemplateCleaner
 {
+    private const int MostAuthors = 50;
+
     /// <summary>
     /// Empties the values and links in the ranges, and the text they pointed to: an emptied cell alone would leave its
     /// text in the shared table of the file. Formulas stay, for the caller to refuse.
@@ -46,7 +48,7 @@ internal static class TemplateCleaner
         package.ReplaceXml(part, strings);
     }
 
-    private static void RemoveTargets(WorkbookPackage package, string part, IReadOnlyList<string> ids)
+    private static void RemoveTargets(WorkbookPackage package, string part, IReadOnlySet<string> ids)
     {
         if (ids.Count == 0 || !package.Has(part))
         {
@@ -54,7 +56,8 @@ internal static class TemplateCleaner
         }
 
         XDocument links = package.ReadXml(part);
-        WorkbookMap.Relationships(links).Where(link => ids.Contains((string?)link.Attribute("Id"))).ToList().ForEach(link => link.Remove());
+        XElement[] kept = [.. WorkbookMap.Relationships(links).Where(link => !ids.Contains((string?)link.Attribute("Id") ?? ""))];
+        links.Root!.ReplaceNodes(kept);
         package.ReplaceXml(part, links);
     }
 
@@ -62,11 +65,11 @@ internal static class TemplateCleaner
     public static void StripPersonalProperties(WorkbookPackage package, WorkbookMap map)
     {
         EmptyProperties(package);
-        foreach (XElement path in map.Workbook.Descendants().Where(element => element.Name.LocalName == "absPath").ToList())
+        // The path sits in a pair of wrappers that mean nothing without it.
+        XElement[] around = [.. map.Workbook.Root!.Elements().Where(outer => outer.DescendantsAndSelf().Any(element => element.Name.LocalName == "absPath"))];
+        if (around.Length > 0)
         {
-            // The path sits in a pair of wrappers that mean nothing without it.
-            XElement outer = path.AncestorsAndSelf().TakeWhile(element => element != map.Workbook.Root).Last();
-            outer.Remove();
+            map.Workbook.Root.ReplaceNodes(map.Workbook.Root.Nodes().Except(around).ToArray());
             package.ReplaceXml(map.WorkbookPart, map.Workbook);
         }
 
@@ -137,6 +140,11 @@ internal static class TemplateCleaner
     {
         XDocument comments = package.ReadXml(part);
         XElement[] authors = [.. comments.Descendants().Where(element => element.Name.LocalName == "author" && element.Value.Trim().Length > 0)];
+        if (authors.Length > MostAuthors)
+        {
+            throw new WorkbookException("The file has comments by more people than the limit.");
+        }
+
         foreach (XElement author in authors)
         {
             string name = author.Value.Trim();

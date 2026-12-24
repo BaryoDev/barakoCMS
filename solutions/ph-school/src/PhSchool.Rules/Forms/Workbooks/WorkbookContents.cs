@@ -67,6 +67,9 @@ internal static class SheetReader
 {
     private const double StandardWidth = 8.43;
 
+    // The format allows four: a formula, a value, a text and extensions.
+    private const int MostPartsOfACell = 8;
+
     public static SheetContents Read(string name, XDocument document, IReadOnlyList<string> strings)
     {
         XElement? root = document.Root;
@@ -121,6 +124,11 @@ internal static class SheetReader
                 if (written is null ? row is < 1 or > CellAddress.MaxRow || column >= CellAddress.MaxColumn : !CellAddress.TryParse(written, out _))
                 {
                     throw new WorkbookException("A sheet has a cell with an address that does not exist.");
+                }
+
+                if (cell.Elements().Skip(MostPartsOfACell).Any())
+                {
+                    throw new WorkbookException("A sheet has a cell with more in it than a cell has.");
                 }
 
                 CellAddress at = written is null ? new CellAddress(column + 1, row) : CellAddress.Parse(written);

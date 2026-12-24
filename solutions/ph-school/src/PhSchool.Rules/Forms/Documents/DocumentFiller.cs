@@ -154,6 +154,8 @@ public static class DocumentFiller
             {
                 return piece;
             }
+
+            soFar = soFar.Length > field.After.Length ? soFar[^field.After.Length..] : soFar;
         }
 
         throw new WorkbookException($"The {map.Form} blank does not have the words the value at {field} follows.");

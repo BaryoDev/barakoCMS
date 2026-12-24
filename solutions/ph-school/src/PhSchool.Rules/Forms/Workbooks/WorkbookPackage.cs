@@ -16,7 +16,7 @@ internal sealed class WorkbookPackage
     private static readonly uint[] ChecksumTable = BuildChecksumTable();
     private static readonly DateTimeOffset FixedTime = new(1980, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
-    private readonly int _maxXmlNodes;
+    private readonly WorkbookLimits _limits;
     private readonly List<string> _order = [];
     private readonly Dictionary<string, (byte[] Content, DateTimeOffset Modified)> _parts = new(StringComparer.OrdinalIgnoreCase);
 
@@ -27,7 +27,7 @@ internal sealed class WorkbookPackage
     {
     }
 
-    private WorkbookPackage(WorkbookLimits limits) => _maxXmlNodes = limits.MaxXmlNodes;
+    private WorkbookPackage(WorkbookLimits limits) => _limits = limits;
 
     public static WorkbookPackage Open(byte[] file, WorkbookLimits limits)
     {
@@ -135,14 +135,45 @@ internal sealed class WorkbookPackage
     /// <summary>Runs before anything is built in memory, and counts over every part read so far.</summary>
     private void CountNodes(XmlReader reader)
     {
+        int merges = 0;
+        int namespaces = 0;
         while (reader.Read())
         {
-            _xmlNodes += reader.NodeType == XmlNodeType.EndElement ? 0 : 1 + reader.AttributeCount;
-            if (_xmlNodes > _maxXmlNodes)
+            if (reader.NodeType == XmlNodeType.EndElement)
+            {
+                continue;
+            }
+
+            _xmlNodes += 1 + reader.AttributeCount;
+            if (_xmlNodes > _limits.MaxXmlNodes)
             {
                 throw new WorkbookException("The workbook has more cells and other elements than the limit.");
             }
+
+            if (reader.Depth >= _limits.MaxDepth)
+            {
+                throw new WorkbookException("The file has a part with elements nested deeper than the limit.");
+            }
+
+            merges += reader.LocalName == "mergeCell" ? 1 : 0;
+            namespaces += Declarations(reader);
+            if (reader.AttributeCount > _limits.MaxAttributes || namespaces > _limits.MaxNamespaces || merges > _limits.MaxMerges)
+            {
+                throw new WorkbookException("The file has more attributes, namespaces or merged ranges than the limit.");
+            }
         }
+    }
+
+    private static int Declarations(XmlReader reader)
+    {
+        int found = 0;
+        while (reader.MoveToNextAttribute())
+        {
+            found += reader.Prefix == "xmlns" || reader.Name == "xmlns" ? 1 : 0;
+        }
+
+        reader.MoveToElement();
+        return found;
     }
 
     public void ReplaceXml(string name, XDocument document)

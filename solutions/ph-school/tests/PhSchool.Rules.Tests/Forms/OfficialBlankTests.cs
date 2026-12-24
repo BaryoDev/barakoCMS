@@ -134,6 +134,16 @@ public sealed class OfficialBlankTests(FullSamples samples) : IClassFixture<Full
 
     [Theory]
     [MemberData(nameof(Names))]
+    public void The_limits_leave_room_for_a_blank_twice_as_involved(string name)
+    {
+        WorkbookLimits all = WorkbookLimits.Default;
+        WorkbookLimits half = all with { MaxDepth = all.MaxDepth / 2, MaxAttributes = all.MaxAttributes / 2, MaxNamespaces = all.MaxNamespaces / 2, MaxMerges = all.MaxMerges / 2 };
+
+        BlankScan.Read(samples.Of(name).Blank, half).Should().NotBeEmpty();
+    }
+
+    [Theory]
+    [MemberData(nameof(Names))]
     public void The_text_the_map_expects_is_printed_on_the_blank(string name)
     {
         FullSample sample = samples.Of(name);

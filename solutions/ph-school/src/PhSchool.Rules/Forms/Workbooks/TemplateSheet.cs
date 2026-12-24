@@ -125,18 +125,17 @@ internal sealed class TemplateSheet
     }
 
     /// <summary>Takes out the links on the cells. Returns the ids of the ones that lead out of the file.</summary>
-    public IReadOnlyList<string> RemoveLinks(CellRange range)
+    public IReadOnlySet<string> RemoveLinks(CellRange range)
     {
-        List<string> ids = [];
+        HashSet<string> ids = [];
         foreach (XElement links in WorkbookMap.Children(_root, "hyperlinks").ToList())
         {
-            foreach (XElement link in WorkbookMap.Children(links, "hyperlink").ToList())
+            ILookup<bool, XElement> inside = links.Elements().ToLookup(link =>
+                CellRange.TryParse((string?)link.Attribute("ref"), out CellRange cells) && cells.Intersects(range));
+            ids.UnionWith(inside[true].Attributes().Where(attribute => attribute.Name.LocalName == "id").Select(id => id.Value));
+            if (inside[true].Any())
             {
-                if (CellRange.TryParse((string?)link.Attribute("ref"), out CellRange cells) && cells.Intersects(range))
-                {
-                    ids.AddRange(link.Attributes().Where(attribute => attribute.Name.LocalName == "id").Select(id => id.Value));
-                    link.Remove();
-                }
+                links.ReplaceNodes(inside[false].ToArray());
             }
 
             if (!links.HasElements)
