@@ -1,6 +1,7 @@
 using JasperFx;
 using barakoCMS.Models;
 using Marten;
+using Marten.Linq.MatchesSql;
 using Microsoft.Extensions.Configuration;
 
 namespace barakoCMS.Infrastructure.Multitenancy;
@@ -49,6 +50,22 @@ internal static class TenantPartitions
     /// <summary>Whether a background pass leaves the tenant alone: an erase has started on it, or finished.</summary>
     public static bool IsLeftAlone(Tenant tenant) => tenant.Erasure is not null || tenant.Status == TenantStatus.Erased;
 
+    // IsLeftAlone as SQL, so the database hands back slugs and no document. 3 is Erased, and a document
+    // with no Status has not been erased: without the coalesce, negating this would drop it.
+    private const string LeftAloneSql = "(d.data ->> 'Erasure' is not null or coalesce(d.data ->> 'Status', '0') = '3')";
+
+    // The documents the model reads as Active: Status 0 or none, and no stored IsActive of false, which the
+    // model takes as Suspended.
+    private const string ActiveSql =
+        "(coalesce(d.data ->> 'Status', '0') = '0' and (d.data -> 'IsActive') is distinct from 'false'::jsonb)";
+
+    /// <summary>The slugs of the Active tenants, asked for without loading a tenant document.</summary>
+    public static async Task<IReadOnlyList<string>> ActiveSlugsAsync(IDocumentStore store, CancellationToken ct)
+    {
+        await using var session = store.QuerySession();
+        return await session.Query<Tenant>().Where(t => t.MatchesSql(ActiveSql)).Select(t => t.Slug).ToListAsync(ct);
+    }
+
     public static async Task<IReadOnlyList<string>> ListAsync(
         IDocumentStore store, IConfiguration configuration, string distinctTenantIdsSql, CancellationToken ct)
     {
@@ -91,10 +108,25 @@ internal static class TenantPartitions
         }
     }
 
+    /// <summary>
+    /// <see cref="NarrowToDueAsync"/> for a job that lists its partitions its own way.
+    /// <paramref name="tenantId"/> is the tenant id the job's session for an entry reads.
+    /// </summary>
+    public static async Task<IReadOnlyList<T>> NarrowAsync<T>(
+        IDocumentStore store, IConfiguration configuration, IReadOnlyList<T> partitions, Func<T, string> tenantId,
+        string dueTenantIdsSql, NarrowingFailures failures, CancellationToken ct)
+    {
+        var listed = partitions.Select(tenantId).ToList();
+        var due = (await NarrowToDueAsync(store, configuration, listed, dueTenantIdsSql, DateTimeOffset.UtcNow, failures, ct))
+            .ToHashSet(StringComparer.Ordinal);
+        return partitions.Where(p => due.Contains(tenantId(p))).ToList();
+    }
+
     private static async Task<HashSet<string>> LeftAloneAsync(IDocumentStore store, CancellationToken ct)
     {
         await using var session = store.QuerySession();
-        return (await session.Query<Tenant>().ToListAsync(ct)).Where(IsLeftAlone).Select(t => t.Slug).ToHashSet(StringComparer.Ordinal);
+        var slugs = await session.Query<Tenant>().Where(t => t.MatchesSql(LeftAloneSql)).Select(t => t.Slug).ToListAsync(ct);
+        return slugs.ToHashSet(StringComparer.Ordinal);
     }
 
     private static async Task<IReadOnlyList<string>> ListAllAsync(
@@ -119,7 +151,10 @@ internal static class TenantPartitions
     public static async Task<IReadOnlyList<string>> FromRegistryAsync(IDocumentStore store, CancellationToken ct)
     {
         await using var session = store.QuerySession();
-        var slugs = (await session.Query<Tenant>().ToListAsync(ct)).Where(t => !IsLeftAlone(t)).Select(t => t.Slug);
+        var slugs = await session.Query<Tenant>()
+            .Where(t => t.MatchesSql("not " + LeftAloneSql))
+            .Select(t => t.Slug)
+            .ToListAsync(ct);
 
         return slugs
             .Prepend(StorageConstants.DefaultTenantId)
