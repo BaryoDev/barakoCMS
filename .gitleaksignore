@@ -1,0 +1,4 @@
+# A made-up password in a browser test that asks for an account and expects to be refused. It never
+# opened anything, and the scan reads history, so the two lines stay listed after the text is gone.
+83a71dbc5e0f7fbdbcf2e7b5804c84260c734bc3:examples/small-business-suite/tests/browser/hotel-server-day.spec.mjs:generic-api-key:118
+83a71dbc5e0f7fbdbcf2e7b5804c84260c734bc3:examples/small-business-suite/tests/browser/hotel-server-day.spec.mjs:generic-api-key:119

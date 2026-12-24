@@ -137,9 +137,10 @@ async function ownerAsks({ problems, page, go, sees }) {
   const answers = await page.evaluate(async () => {
     const { token, user } = JSON.parse(localStorage.getItem('suite:server-session'));
     const ask = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(body) }).then((r) => r.status);
+    const unused = crypto.randomUUID();
     return [
-      await ask('/api/tenants/members', { email: 'new.person@staff.invalid', username: 'new.person', password: 'Quiet-River-20261', roleIds: [] }),
-      await ask(`/api/users/${user.id}/password`, { newPassword: 'Quiet-River-20261' }),
+      await ask('/api/tenants/members', { email: 'new.person@staff.invalid', username: 'new.person', password: unused, roleIds: [] }),
+      await ask(`/api/users/${user.id}/password`, { newPassword: unused }),
     ];
   });
   assert.deepEqual(answers, [NO_ACCOUNTS, NO_ACCOUNTS]);
