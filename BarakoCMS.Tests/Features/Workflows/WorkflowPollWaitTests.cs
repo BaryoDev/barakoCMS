@@ -346,7 +346,14 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
         _hosts.AddRange([provider.AuthHost, provider.ApiHost]);
         await ClientCredentialsAsync(job.Subject, provider);
         provider.ApiAnswer = _ => OAuthProviderStub.Json(HttpStatusCode.OK, Working);
-        var runner = Runner();
+        // Only the token cache is on this clock. Its host is started here, so its own runner is paused below.
+        var clock = new TestClock();
+        using var host = fixture.WithWebHostBuilder(b => b.ConfigureServices(services =>
+        {
+            services.AddHttpClient("ExternalApi").ConfigurePrimaryHttpMessageHandler(() => new OAuthProviderStub());
+            services.AddSingleton(new ConnectorTokenCache(clock));
+        }));
+        var runner = RunnerOn(host.Services);
         WorkflowRun run = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
@@ -354,7 +361,8 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
             run = await SeedAsync(job, Step(job.Request.Slug));
             await DrainAsync(runner, run.Id);
             await TickAsync(runner, run.Id);
-            // The cached token is refused, and the new one gets the answer under test.
+            // The cached token is refused, and the new one gets the answer under test. A token just granted is kept.
+            clock.Now = clock.Now.AddMinutes(2);
             provider.Revoke(1);
             provider.ApiAnswer = _ => OAuthProviderStub.Json(resend, "{}");
             await TickAsync(runner, run.Id);
