@@ -578,10 +578,12 @@ How each poll goes:
 - A `Done` value ends the step. The outputs the request declares are read from that answer only, so declare what the finished answer holds. The step also gets `status`, spelled as the workflow spells it, and `result` set to `ConditionMet`. A request may not declare an output with either name. As with any step, only what `capture` lists is kept.
 - A `Failed` value fails the step, and the message names the value as the workflow spells it. There is no separate branch for a failed job; `onFailure` decides what follows.
 - An answer that is not 2xx, is not JSON, has no value at `Status`, is too large or does not come within 10 seconds is a bad poll. Three in a row fail the step, and a 401 or 403 fails it at once.
+- A poll is one request. It gets none of the [retries inside one attempt](#retries-inside-one-attempt), and the next poll is its retry. The one exception is a connector with a cached token that is answered 401: the sender gets a new token and sends once more.
+- The answer has to start within 9 seconds, or less if `AttemptTimeoutSeconds` is lower, so a service that hangs counts against the breaker for its host.
 - `Timeout` and `OnTimeout` work as for any wait, with one last poll at the deadline.
 - Nothing in an answer is followed. The step holds no URL, header or secret of its own: the address, the credential and the allowed hosts are the request's and the connector's.
 
-A request that stops being a GET, is deleted, or has its connector disabled fails the step at the next poll. A poll that goes through leaves no row in the [delivery log](connectors.md#the-delivery-log). One that does not leaves a row with no response body.
+A request that stops being a GET, is deleted, or has its connector disabled fails the step at the next poll. A poll answered with a success and readable outputs leaves no row in the [delivery log](connectors.md#the-delivery-log), and that includes a 200 whose state is a `Failed` value, or one that is in neither list when `Pending` is set. A poll cut off at the 10 second limit leaves none either. Any other poll that does not go through leaves a row with no response body.
 
 To see what a poll would send, dry run the request with `POST /api/requests/{slug}/dry-run/{entryId}?poll=true`. It builds the call as a poll does, with `sample-job` for `{{poll.job}}`, and refuses a method other than GET.
 
@@ -624,8 +626,8 @@ How it runs:
 - A poll that comes due is the same claim as a deadline: one write of the run, so two hosts never make the same poll, and the state is on the run, so a restart loses nothing. The step is called again with `Resumed` set to `Poll`, with its parameters resolved again, and asks `PollAsync`.
 - `Done` ends the step as `ConditionMet`, with the outputs the trigger gave plus `result`. `Failed` fails the step for good with the reason the trigger gave, and the step's `onFailure` policy decides what follows. `Waiting` parks the step again.
 - `Bad` is a poll that could not tell: a service that did not answer, an answer that could not be read. It parks the step again and counts in `Failures`. The last one is kept as `lastOutcome` and `lastHttpStatus` and in the step's `error`, and none is added to the history. Three bad polls in a row fail the step, with the number and the last HTTP status in the message and nothing a service said. A good poll sets the count to zero. A refusal (the outcome `Refused`, or a status of 401 or 403) fails the step at the first.
-- A poll is not an attempt. It adds none to the step's `attempts` and none to its history, and `barakocms_workflow_attempts_total` does not count a poll that parks the step again, so a wait that polls for days does not use up the tries a real failure needs. A node that stops in the middle of a poll costs that poll and not the wait, and the lost try is counted: a poll only reads, so it is made again. A deadline that comes with a poll due is one claim, for the deadline.
-- At the deadline the trigger is asked once more before the step takes its timeout, so a job that finished after the last poll is not reported as timed out. `Done` and `Failed` win, anything else takes `OnTimeout`.
+- A poll is not an attempt. It adds none to the step's `attempts` and none to its history, and `barakocms_workflow_attempts_total` does not count a poll that parks the step again, so a wait that polls for days does not use up the tries a real failure needs. A node that stops in the middle of a poll costs that poll and not the wait, and the lost try is counted: a poll only reads, so it is made again. The poll at the deadline is the exception: a node that stops in it ends the step as `Unknown`. A deadline that comes with a poll due is one claim, for the deadline.
+- At the deadline the trigger is asked once more before the step takes its timeout, so a job that finished after the last poll is not reported as timed out. `Done` and `Failed` win, anything else takes `OnTimeout`. That last poll is made once, so a retry of a failed `OnTimeout` branch does not ask again.
 - A tick cannot move the deadline, the key or the interval. The runner keeps the time of the next poll, the count and the time of the last, and the trigger only says how the poll went.
 
 Bounds, enforced for every trigger, a module's included, and refused with a sentence that names the bound:
@@ -636,6 +638,8 @@ Bounds, enforced for every trigger, a module's included, and refused with a sent
 | At most 500 polls in a wait, the one at the deadline included | When the step opens | The step fails for good, with the count `Timeout` over the interval allows. |
 | 10 seconds a poll | In the step | A poll that runs longer is a bad poll, and the runner stops waiting for it. A poll that ignores its token goes on in the background, so write it to honour the token. |
 | Most polling runs per tenant, `Workflows:MaxPollingRuns` | When the step parks | See above. Twenty polling runs at one poll a minute make at most 20 polls a minute for a tenant. |
+
+`Workflows:MaxPollingRuns` limits how many runs of one tenant can be polling. [`Workflows:RunnerConcurrency`](#how-many-actions-run-at-once) limits how many actions one node works on at once, polls included.
 
 A module's poller is not asked in a configuration test: the wait stays parked, since a test must not reach a real service. A host older than this has no `PollAsync` and never polls, and a wait stored by it has no poll state. A trigger that polls has to be on every node before a workflow uses it.
 

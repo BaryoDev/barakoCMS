@@ -342,8 +342,15 @@ Hidden is never sent through a grant.
 Every send a workflow's `Request` action makes through a connector leaves one row, the way a
 webhook delivery does. `GET /api/connector-deliveries` lists them newest first, paginated, behind
 `view_workflow_runs`, the capability the webhook delivery list uses. A
-[`Wait` that polls](workflow-runs.md#polling-a-stored-request) leaves a row only for a poll that did
-not go through, with no response body. Filters:
+[`Wait` that polls](workflow-runs.md#polling-a-stored-request) leaves a row, with no response body,
+only for a poll that did not go through. A 200 that reports a failed job, or a state that is in
+neither list when `Pending` is set, went through, so it leaves none. A poll cut off at its 10 second
+limit leaves none either.
+
+A host that logs `System.Net.Http` at Information also writes each request's path to its own log, a
+poll's job included when the path holds it. The shipped settings log `System` at Warning.
+
+The list takes these filters:
 
 - `connector`: a connector's slug.
 - `requestSlug`: a request definition's slug.
