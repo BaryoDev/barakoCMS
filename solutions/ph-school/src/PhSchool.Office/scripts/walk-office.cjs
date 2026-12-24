@@ -185,4 +185,4 @@ async function enrolNow(world, t) {
   await o.end();
 }
 
-module.exports = { registrar, cashier, learnerRow };
+module.exports = { registrar, cashier };

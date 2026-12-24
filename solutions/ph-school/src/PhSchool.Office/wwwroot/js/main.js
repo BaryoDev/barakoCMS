@@ -1,5 +1,5 @@
 import { Refused, claimTab, get, onSignInNeeded, signedInSchool } from './api.js';
-import { $, button, fill, h, message, select } from './dom.js';
+import { $, button, done, fill, h, message, select } from './dom.js';
 import { whoAmI } from './me.js';
 import { forgetEverything, kept } from './records.js';
 import { leave, signInOver, signInPage, watchIdle } from './signin.js';
@@ -12,13 +12,18 @@ import { enrolment } from './screens/enrolment.js';
 import { forms } from './screens/forms.js';
 import { learners } from './screens/learners.js';
 import { payments } from './screens/payments.js';
-import { programmes } from './screens/programmes.js';
 import { setup } from './screens/setup.js';
 import { vouchers } from './screens/vouchers.js';
 
-const SCREENS = [payments, charges, classes, attendance, learners, enrolment, forms, vouchers, programmes, setup];
+const SCREENS = [learners, enrolment, payments, charges, forms, vouchers, classes, attendance, setup];
+// What a person does all day comes first, and is what opens after signing in.
 
-const office = { me: null, years: [], year: null, screens: [], school: null, go, say, reload: () => draw(), chooseYears };
+function screensOf(me) {
+  const first = me.isTeacher ? [classes, attendance] : me.can('take_enrolment_step') ? [] : me.can('post_to_school_ledger') ? [payments, charges] : [];
+  return [...new Set([...first, ...SCREENS])].filter(s => s.shows(me));
+}
+
+const office = { me: null, years: [], year: null, screens: [], school: null, go, say, redraw, chooseYears };
 let here = { screen: null, with: {} };
 let drawing = 0;
 
@@ -56,6 +61,14 @@ async function draw(moved, text) {
   fill(place, content);
   document.title = `${screen.label}, ${office.school}`;
   if (moved) { place.focus({ preventScroll: true }); scrollTo(0, 0); }
+}
+
+// Draws the screen again and says what was saved at the list it was saved in.
+async function redraw(text, list) {
+  await draw();
+  const note = done(text);
+  $(list)?.firstChild.after(h('div.space-below', null, note));
+  note.focus();
 }
 
 function drawTabs() {
@@ -107,7 +120,7 @@ async function open() {
   onSignInNeeded(() => again('You were signed out.'));
   watchIdle(again);
   office.school = (await get(`/api/tenants/${encodeURIComponent(office.me.tenant)}/public`))?.name ?? office.me.tenant;
-  office.screens = SCREENS.filter(s => s.shows(office.me));
+  office.screens = screensOf(office.me);
   $('folder').classList.remove('quiet-folder');
   await chooseYears();
   if (!office.screens.length) {

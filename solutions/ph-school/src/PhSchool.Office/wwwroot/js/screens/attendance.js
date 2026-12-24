@@ -1,1 +1,107 @@
-export const attendance = { id: 'attendance', label: 'attendance', shows: () => false, draw: async () => [] };
+import { saveCells } from '../cells.js';
+import { button, done, figure, fill, h, mainButton, message, select, top } from '../dom.js';
+import { sectionName } from '../editor.js';
+import { all, kept, learners, nameOf, sortByLearner } from '../records.js';
+import { count, dayAfter, longDate, statusWords, today, yearName } from '../words.js';
+import { changed, mayLeave, settled } from '../work.js';
+
+const UNSAVED = 'attendance';
+const MARKS = [['present', 'Present'], ['late', 'Late'], ['absent', 'Absent']];
+
+const mySections = async office => (await kept('section', { SchoolYear: office.year.id }))
+  .filter(s => !office.me.isTeacher || s.Adviser === office.me.userId)
+  .sort((a, b) => a.GradeLevel - b.GradeLevel || (a.Name < b.Name ? -1 : 1));
+
+async function draw(office) {
+  if (!office.year) return [top('Attendance', 'There is no school year yet.')];
+  const sections = await mySections(office);
+  if (!sections.length) return [top('Attendance'), h('p.note', null, office.me.isTeacher
+    ? 'You are not the adviser of a section in this school year. Only the adviser takes attendance. The registrar can set you as the adviser.' : 'There is no section yet. Add one under School set-up.')];
+  const page = { office, sections, section: sections[0], day: today(), box: h('div', { id: 'day-list' }) };
+  const move = change => { if (!mayLeave()) { chooser.value = page.section.id; day.value = page.day; return; } settled(UNSAVED); Object.assign(page, change); day.value = page.day; drawDay(page); };
+  const chooser = select(sections.map(s => [s.id, sectionName(s)]), page.section.id, { id: 'section', onchange: e => move({ section: sections.find(s => s.id === e.target.value) }) });
+  const day = h('input', { id: 'day', type: 'date', value: page.day, onchange: e => { if (e.target.value) move({ day: e.target.value }); } });
+  await drawDay(page);
+  return [
+    top('Attendance', 'One day of one section. Nothing is saved until you press Save.'),
+    h('div.entry.space-below', null, h('div', null, h('label', { for: 'section' }, 'Section'), chooser), h('div', null, h('label', { for: 'day' }, 'Day'), day),
+      h('div.actions', null, button('Day before', () => move({ day: dayAfter(page.day, -1) })), button('Day after', () => move({ day: dayAfter(page.day, 1) })))),
+    page.box,
+  ];
+}
+
+const valueOf = row => `${row.Mark}|${row.Remarks ?? ''}`;
+
+async function drawDay(page) {
+  const { office, section, day, box } = page;
+  const load = () => all('attendance-day', { Section: section.id, Day: day });
+  const [{ byId }, enrolments, marks] = await Promise.all([learners(), kept('enrolment', { SchoolYear: office.year.id }), load()]);
+  if (page.section !== section || page.day !== day) return;
+  const were = new Map(marks.map(m => [m.Enrolment, m]));
+  const there = e => e.Section === section.id && e.EnrolledOn && e.EnrolledOn <= day && !(e.LeftOn && e.LeftOn < day);
+  const rows = sortByLearner(enrolments.filter(e => there(e) || were.has(e.id)), e => byId.get(e.Learner))
+    .map(e => ({ id: e.id, name: nameOf(byId.get(e.Learner)), state: e.state, mark: were.get(e.id)?.Mark ?? '', remarks: were.get(e.id)?.Remarks ?? '' }));
+  const mayMark = office.me.creates('attendance-day') && section.Adviser === office.me.userId;
+  const saved = new Map(rows.map(r => [r.id, r.mark && `${r.mark}|${r.remarks}`]));
+  const now = r => r.mark && `${r.mark}|${r.remarks.trim()}`;
+  const figures = h('dl.figures', { id: 'counts' });
+  const outcome = h('div', { id: 'outcome' });
+  const go = mainButton('', save, { id: 'save-day' });
+
+  const showCounts = () => {
+    fill(figures, [...MARKS, ['', 'Not marked']].map(([mark, text]) => figure(text, String(rows.filter(r => r.mark === mark).length), { 'data-count': mark || 'none' })));
+    const n = rows.filter(r => now(r) !== saved.get(r.id)).length;
+    go.textContent = n ? `Save ${count(n, 'mark')}` : 'Every mark is saved';
+    go.disabled = n === 0;
+    if (n) changed(UNSAVED); else settled(UNSAVED);
+  };
+
+  const paint = r => {
+    for (const b of r.node.querySelectorAll('.mark button')) b.setAttribute('aria-pressed', String(b.dataset.mark === r.mark));
+    r.note.hidden = !r.mark || (r.mark === 'present' && !r.remarks);
+  };
+  const line = r => {
+    r.note = h('input', { value: r.remarks, maxlength: 300, placeholder: 'Remark, if any', 'aria-label': `Remark for ${r.name}`, oninput: e => { r.remarks = e.target.value; showCounts(); } });
+    r.node = h('li', { 'data-enrolment': r.id }, h('span.name', null, r.name, r.state !== 'Enrolled' && h('small', null, statusWords(r.state))),
+      mayMark ? h('div.with-note', null, r.note, h('div.mark', { role: 'group', 'aria-label': r.name }, MARKS.map(([mark, text]) => h('button', {
+        type: 'button', class: mark === 'absent' ? 'a' : null, 'data-mark': mark, onclick: () => { r.mark = mark; paint(r); showCounts(); },
+      }, text)))) : h('span', null, MARKS.find(m => m[0] === r.mark)?.[1] ?? 'Not marked', r.remarks && h('small', null, r.remarks)));
+    if (mayMark) paint(r);
+    return r.node;
+  };
+
+  async function save() {
+    const changes = new Map(rows.filter(r => now(r) !== saved.get(r.id)).map(r => [r.id, {
+      was: saved.get(r.id), now: now(r), data: { Enrolment: r.id, Section: section.id, Day: day, Mark: r.mark, Remarks: r.remarks.trim() || undefined },
+    }]));
+    go.disabled = true;
+    let news;
+    try {
+      const answer = await saveCells({ type: 'attendance-day', load, nameOf: m => m.Enrolment, valueOf, changes });
+      for (const [id, value] of answer.saved) saved.set(id, value);
+      for (const [id, { was }] of answer.problems) if (was !== undefined) saved.set(id, was);
+      const wrong = [...answer.problems].map(([id, p]) => `${rows.find(r => r.id === id).name}: ${p.text}`);
+      news = wrong.length ? message(`${count(answer.saved.size, 'mark')} saved, ${wrong.length} not saved`, wrong) : done(`${count(answer.saved.size, 'mark')} saved for ${longDate(day)}.`);
+    } catch (problem) {
+      if (!problem.reasons) throw problem;
+      news = message('No mark was saved', problem.reasons.map(r => r.text));
+    }
+    fill(outcome, news);
+    news.focus();
+    showCounts();
+  }
+
+  const { StartsOn, EndsOn } = office.year;
+  const outside = (StartsOn && day < StartsOn) || (EndsOn && day > EndsOn);
+  fill(box, h('h3', null, longDate(day)),
+    outside && h('p.note', null, `This day is outside ${yearName(office.year.StartYear)}.`),
+    rows.length === 0 ? h('p.hint', { id: 'nobody' }, 'Nobody was enrolled in this section on this day.') : [
+      figures,
+      mayMark && h('p.actions.space-below', null, button('Mark the others present', () => { for (const r of rows.filter(x => !x.mark)) { r.mark = 'present'; paint(r); } showCounts(); }, { id: 'rest-present' })),
+      h('ul.roll', { id: 'roll' }, rows.map(line)),
+      outcome, mayMark ? h('div.actions.bar-below', null, go) : h('p.hint', null, 'Only the adviser of this section can mark attendance.'),
+    ]);
+  showCounts();
+}
+
+export const attendance = { id: 'attendance', label: 'Attendance', shows: me => me.reads('attendance-day') && me.reads('learner'), draw };

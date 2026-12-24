@@ -1,4 +1,4 @@
-import { call, get, newId, put } from './api.js';
+import { Refused, call, get, newId, put } from './api.js';
 import { byName } from './words.js';
 
 const PAGE = 100;
@@ -41,6 +41,12 @@ function keepFor(name, ask) {
 export const kept = (type, where = {}) => keepFor(`${type}?${JSON.stringify(where)}`, () => all(type, where));
 
 export const shape = type => keepFor(`shape:${type}`, () => get(`/api/contents/types/${type}`));
+
+// Who works at the school, or null while the server does not have that list.
+export const staff = () => keepFor('staff', () => get('/api/schools/staff').then(answer => answer.items, problem => {
+  if (problem instanceof Refused && problem.status === 404) return null;
+  throw problem;
+}));
 
 const middleInitial = name => { const letter = /\p{L}/u.exec(name ?? '')?.[0]; return letter && `${letter.toUpperCase()}.`; };
 export const nameOf = l => l ? `${l.LastName}, ${[l.FirstName, l.NameExtension, middleInitial(l.MiddleName)].filter(Boolean).join(' ')}` : 'A learner who is not on the list';

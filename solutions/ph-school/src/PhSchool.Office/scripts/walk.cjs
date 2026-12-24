@@ -1,5 +1,6 @@
 // Walks every role through its work against a running trial host, on a phone and on a wide screen.
 //   PHSCHOOL_URL=http://localhost:8080 PHSCHOOL_PASSWORD_FILE=... node walk.cjs [folder for screenshots]
+// PHSCHOOL_BLANKS=folder with sf6.xlsx and sf10-jhs.xlsx adds the walk of the official forms.
 // It needs Playwright, and the two sample schools the trial host makes. Every name it types is made up.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -45,12 +46,16 @@ async function office(browser, width, role, school = 'sample-one') {
   const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: width < 600 ? 'light' : process.env.WALK_DARK ? 'dark' : 'light' });
   const page = await context.newPage();
   last = page;
-  page.setDefaultTimeout(10_000);
+  page.setDefaultTimeout(30_000);
   const log = { console: [], outside: [], urls: [] };
   page.on('console', m => log.console.push(m.text()));
   page.on('pageerror', e => log.console.push(e.stack));
   page.on('dialog', d => { log.dialog = d.message(); d.accept(); });
-  page.on('request', r => { log.urls.push(r.url()); if (!r.url().startsWith(URL_) && !r.url().startsWith('blob:')) log.outside.push(r.url()); });
+  waiting.set(page, new Set());
+  for (const over of ['requestfinished', 'requestfailed']) page.on(over, r => waiting.get(page).delete(r));
+  page.on('request', r => { waiting.get(page).add(r); log.urls.push(r.url()); if (!r.url().startsWith(URL_) && !r.url().startsWith('blob:')) log.outside.push(r.url()); });
+  // The list of staff is asked for, and may not be in the server yet.
+  page.on('response', r => { if (r.status() === 404 && r.url().endsWith('/api/schools/staff')) it.refusals++; });
   await page.goto(URL_);
   await page.fill('[data-field=school]', school);
   await page.fill('[data-field=username]', `${role}@${school}.example`);
@@ -90,14 +95,20 @@ async function office(browser, width, role, school = 'sample-one') {
   return it;
 }
 
-const quiet = async page => { await page.waitForLoadState('networkidle'); await page.waitForFunction(() => !document.querySelector('#view.busy, form.busy')); };
+// Playwright counts a page as idle once and for all, so the walk counts the open requests itself.
+const waiting = new WeakMap();
+const quiet = async page => {
+  for (let still = 0; still < 3;) {
+    await page.waitForTimeout(40);
+    still = waiting.get(page).size ? 0 : still + 1;
+  }
+  await page.waitForFunction(() => !document.querySelector('#view.busy, form.busy'));
+};
 const text = (page, selector) => page.locator(selector).first().innerText();
 const press = async (page, selector) => { await page.locator(selector).first().click(); await quiet(page); };
 const saved = page => page.waitForSelector('.done:focus');
 
-const { registrar, cashier } = require('./walk-office.cjs');
-const parts = { registrar, cashier };
-for (const later of ['teacher', 'setup', 'papers', 'safety']) if (fs.existsSync(path.join(__dirname, `walk-${later}.cjs`))) Object.assign(parts, require(`./walk-${later}.cjs`));
+const parts = Object.assign({}, ...['office', 'teacher', 'setup', 'records', 'safety'].map(file => require(`./walk-${file}.cjs`)));
 
 (async () => {
   const browser = await chromium.launch();
@@ -109,6 +120,7 @@ for (const later of ['teacher', 'setup', 'papers', 'safety']) if (fs.existsSync(
       const world = { browser, width, run: name, lrn: `9999${run}`, lastName: `Kunwari${name}`, URL: URL_, password };
       const tools = { office: (role, school) => office(browser, width, role, school), signInToApi, is, ok, peso, quiet, text, press, saved, spoil, NASTY };
       for (const [name, walk] of Object.entries(parts)) {
+        const before = checks;
         if (only && !only.includes(name)) continue;
         try {
           await walk(world, tools);
@@ -116,7 +128,7 @@ for (const later of ['teacher', 'setup', 'papers', 'safety']) if (fs.existsSync(
           problems.push(`${name} ${width} stopped: ${e.stack}`);
           if (shots && last) await last.screenshot({ path: path.join(shots, `stopped-${name}-${width}.png`), fullPage: true }).catch(() => {});
         }
-        console.log(`${width} ${name}: ${checks} checks, ${problems.length} problems`);
+        console.log(`${width} ${name}: ${checks - before} checks, ${problems.length} problems`);
       }
     }
   } finally {

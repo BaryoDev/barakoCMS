@@ -29,7 +29,7 @@ async function draw(office) {
   });
 
   function show(ask, preview) {
-    if (!preview.assessed.length) return h('div.note', { tabindex: '-1' }, `Nothing to charge in ${grade(ask.gradeLevel)}. ${count(preview.alreadyDone.length, 'learner')} already charged.`);
+    if (!preview.assessed.length) return h('div.note.space-above', { tabindex: '-1', id: 'nothing' }, `Nothing to charge in ${grade(ask.gradeLevel)}. ${count(preview.alreadyDone.length, 'learner')} already charged.`);
     const out = new Set();
     const key = newId();
     const trouble = h('div');

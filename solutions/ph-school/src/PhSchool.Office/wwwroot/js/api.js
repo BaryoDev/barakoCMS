@@ -102,8 +102,8 @@ export async function signIn(school, username, password) {
   return finishSignIn(school, await json(response));
 }
 
-export async function answerCode(school, mfaChallengeToken, code) {
-  const response = await send('POST', '/api/auth/mfa/verify', { school, type: 'application/json', body: JSON.stringify({ mfaChallengeToken, code }) });
+export async function answerCode(school, challengeToken, code) {
+  const response = await send('POST', '/api/auth/mfa/verify', { school, type: 'application/json', body: JSON.stringify({ challengeToken, code }) });
   if (!response.ok) throw await refusal(response);
   return finishSignIn(school, await json(response));
 }
@@ -164,6 +164,7 @@ export function lock() {
 
 export async function signOut() {
   try {
+    if (kept && !access) await refresh();
     if (kept) await send('POST', '/api/auth/logout', { school: kept.school, token: access?.token });
   } catch { /* The tokens are dropped here in any case. */ }
   access = null;

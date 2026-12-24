@@ -1,7 +1,6 @@
-import { Refused, get } from './api.js';
 import { h } from './dom.js';
 import { form } from './form.js';
-import { change, create, kept, learners, nameOf, open, shape } from './records.js';
+import { change, create, kept, learners, nameOf, open, shape, staff } from './records.js';
 import { byName, grade, spaced, yearName } from './words.js';
 
 const LABELS = {
@@ -44,15 +43,6 @@ export const sectionName = s => s ? `${grade(s.GradeLevel)} ${s.Name}` : 'No sec
 // Two learners can have the same name, so the last digits of the LRN tell them apart where it may be seen.
 const pickName = l => l ? `${nameOf(l)}${l.Lrn ? ` (LRN ends in ${l.Lrn.slice(-4)})` : ''}` : 'Unknown learner';
 
-async function staff() {
-  try {
-    return (await get('/api/schools/staff')).items.map(p => [p.userId, `${p.displayName}, ${p.roles.join(', ')}`]);
-  } catch (problem) {
-    if (problem instanceof Refused && problem.status === 404) return null;
-    throw problem;
-  }
-}
-
 async function toField(field, { year, labels = {}, hints = {} }, value) {
   const base = { name: field.name, label: labels[field.name] ?? LABELS[field.name] ?? spaced(field.name), hint: hints[field.name] ?? HINTS[field.name], required: field.isRequired, value, max: field.validationRules.maxLength };
   if (GRADE_FIELDS.includes(field.name)) return { ...base, type: 'grade' };
@@ -69,7 +59,7 @@ async function toField(field, { year, labels = {}, hints = {} }, value) {
     }
     case 'uuid': {
       const people = await staff();
-      return people ? { ...base, type: 'choice', options: people }
+      return people ? { ...base, type: 'choice', options: people.map(p => [p.userId, `${p.displayName}, ${p.roles.join(', ')}`]) }
         : { ...base, type: 'choice', options: [], hint: 'The list of staff is not in this version yet, so nobody can be chosen here.' };
     }
     default: return { ...base, type: field.type };

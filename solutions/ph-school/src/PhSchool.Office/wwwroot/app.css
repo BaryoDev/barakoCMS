@@ -32,7 +32,7 @@ nav{display:flex;gap:4px;overflow-x:auto;scrollbar-width:thin;margin-top:16px;pa
 nav a{flex:none;display:flex;align-items:center;min-height:44px;padding:6px 15px 5px;border:2px solid var(--folder-edge);border-radius:10px 10px 0 0;background:color-mix(in srgb,var(--folder) 82%,var(--folder-edge));color:var(--folder-ink);text-decoration:none}
 nav a[aria-current]{background:var(--paper);color:var(--ink);border-bottom-color:var(--paper);font-weight:700}
 
-main{padding-block:14px 56px}
+main{padding-block:26px 56px}
 #view:focus{outline:none}
 
 .top{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between;margin-bottom:18px}
@@ -165,6 +165,7 @@ textarea[aria-invalid=true],select[aria-invalid=true]{border-color:var(--red);ba
 #tools select{width:auto;min-width:150px}
 #tools button{background:var(--paper)}
 #last{color:var(--soft);font-size:15px;min-height:24px;margin-bottom:14px;max-width:none}
+#last:empty{min-height:0;margin:0}
 #last.bad{color:var(--red);font-weight:700}
 #folder.quiet-folder nav,#folder.quiet-folder #tools{display:none}
 #folder.quiet-folder{padding-bottom:18px}
@@ -203,3 +204,9 @@ textarea[aria-invalid=true],select[aria-invalid=true]{border-color:var(--red);ba
 @media print{#folder,#last,.actions,.sub,button{display:none!important}}
 td>.link{white-space:nowrap}
 .optional{font-weight:400;color:var(--soft)}
+@media(min-width:900px){#roll li{grid-template-columns:minmax(0,1fr) auto}#roll{max-width:900px}}
+.with-note{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.with-note input{width:220px}
+@media(max-width:600px){.with-note,.with-note input,.with-note .mark{width:100%}}
+.wider>*+*{margin-top:36px}
+.message li,.note li{overflow-wrap:anywhere}
