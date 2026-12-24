@@ -22,6 +22,12 @@ internal sealed record ConnectorDeliveryContext(
     public IReadOnlyCollection<string>? Secrets { get; init; }
 
     /// <summary>
+    /// A polling wait's call, made again and again. No body is kept, and a row is written only when the
+    /// call did not go through, so a job watched for a day does not leave hundreds of rows.
+    /// </summary>
+    public bool Polled { get; init; }
+
+    /// <summary>
     /// Read from the parameters the runner puts on every action, the same ones
     /// <c>WebhookAction</c> reads. An action invoked some other way leaves them out, and the row is
     /// still written with what is known.
@@ -105,6 +111,9 @@ internal sealed class ConnectorDeliveryDraft
 
     public string? ResponseBody { get; private set; }
 
+    /// <summary>False when the row is to hold no body at all.</summary>
+    public bool KeepsBody { get; init; } = true;
+
     public IReadOnlyCollection<string> Secrets => _secrets;
 
     /// <summary>
@@ -128,6 +137,11 @@ internal sealed class ConnectorDeliveryDraft
 
     private async Task HoldAsync(Func<Task<string?>> read, CancellationToken ct)
     {
+        if (!KeepsBody)
+        {
+            return;
+        }
+
         try
         {
             ResponseBody = await read();

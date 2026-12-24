@@ -67,6 +67,36 @@ internal interface ICallbackRequestComposer
         CallbackHandoff callback, CancellationToken ct);
 }
 
+/// <summary>
+/// The composer for the GET a polling <c>Wait</c> step sends. A <c>{{poll.job}}</c> hole in the path, a
+/// header or the body is filled with the step's <c>Job</c>, escaped for where it lands.
+/// </summary>
+/// <remarks>
+/// No idempotency key is taken. Every poll asks afresh, and a provider handed one key for all of them may
+/// answer each with what it said the first time.
+/// </remarks>
+internal interface IPollRequestComposer
+{
+    /// <summary>
+    /// Renders the step's Job for this entry under the rule of the request's own templates, or null when that
+    /// rule refuses it. <paramref name="template"/> is the Job as the workflow writes it, with its step outputs
+    /// taken out.
+    /// </summary>
+    Task<PollJobValue?> ReadJobAsync(Connector connector, Content content, string template, CancellationToken ct);
+
+    Task<ComposedRequest> ComposePollAsync(
+        RequestDefinition definition, Connector connector, Content content, PollJobValue job, CancellationToken ct);
+}
+
+/// <summary>
+/// A poll's job as it is sent, empty when the step gives none. <c>Granted</c> says it holds a field the
+/// connector was granted, so no delivery row keeps it.
+/// </summary>
+internal sealed record PollJobValue(string Value, bool Granted)
+{
+    public static readonly PollJobValue None = new(string.Empty, false);
+}
+
 /// <summary>Whether a caller may read a field of an entry. The dry run asks it per granted field.</summary>
 internal delegate ValueTask<bool> FieldReadCheck(string contentType, FieldDefinition field, Content? entry);
 
@@ -80,15 +110,25 @@ internal interface IPreviewRequestComposer
     /// Fill <c>{{callback.url}}</c> and <c>{{callback.id}}</c> with stand-ins, for a request a step that
     /// resumes on a callback would send. Nothing is minted or stored.
     /// </param>
+    /// <param name="standInJob">Fill <c>{{poll.job}}</c> with a stand-in, for the GET a polling step would send.</param>
     Task<ComposedRequest> PreviewAsync(
-        RequestDefinition definition, Connector connector, Content content, FieldReadCheck mayRead, bool standInCallback, CancellationToken ct);
+        RequestDefinition definition, Connector connector, Content content, FieldReadCheck mayRead, bool standInCallback,
+        bool standInJob, CancellationToken ct);
 }
 
 internal sealed class RequestComposer(
     IQuerySession session,
     IConfiguration config,
-    IQueryRunner queryRunner) : IRequestComposer, IPreviewRequestComposer, ICallbackRequestComposer
+    IQueryRunner queryRunner) : IRequestComposer, IPreviewRequestComposer, ICallbackRequestComposer, IPollRequestComposer
 {
+    /// <summary>What a preview shows for a poll's job: the shape of it, never a value.</summary>
+    internal const string JobStandIn = "sample-job";
+
+    private const string PollJobHole = "poll.job";
+
+    /// <summary>The one poll refusal that quotes nothing of the request, so a run may hold it.</summary>
+    internal const string NoJobRefusal = "The request reads {{poll.job}} and the step gives no Job.";
+
     /// <summary>What replaces a granted value the previewing caller may not read.</summary>
     private const string MaskText = "***";
 
@@ -105,6 +145,9 @@ internal sealed class RequestComposer(
 
         /// <summary>The address minted for this send, for a run that waits for a callback. Null otherwise.</summary>
         public CallbackHandoff? Callback { get; init; }
+
+        /// <summary>The job a poll asks about. Null when this is not a poll, which leaves the hole as written.</summary>
+        public string? PollJob { get; init; }
     }
 
     /// <summary>Sent when a connector names no header of its own. See <see cref="IdempotencyHeaderName"/>.</summary>
@@ -112,12 +155,65 @@ internal sealed class RequestComposer(
 
     public Task<ComposedRequest> ComposeAsync(
         RequestDefinition definition, Connector connector, Content content, string? idempotencyKey, CancellationToken ct) =>
-        ComposeGuardedAsync(definition, connector, content, idempotencyKey, null, null, ct);
+        ComposeGuardedAsync(definition, connector, content, idempotencyKey, null, null, null, ct);
 
     public Task<ComposedRequest> ComposeAsync(
         RequestDefinition definition, Connector connector, Content content, string? idempotencyKey,
         CallbackHandoff callback, CancellationToken ct) =>
-        ComposeGuardedAsync(definition, connector, content, idempotencyKey, null, callback, ct);
+        ComposeGuardedAsync(definition, connector, content, idempotencyKey, null, callback, null, ct);
+
+    public async Task<PollJobValue?> ReadJobAsync(
+        Connector connector, Content content, string template, CancellationToken ct)
+    {
+        var schema = await AccountContentTypes.ResolveAsync(session, content.ContentType, ct);
+        if (schema is null)
+        {
+            return null;
+        }
+
+        var grants = ConnectorGrants.SetOf(connector.AllowedFields);
+        try
+        {
+            if ((JobRefusal(template, schema, grants) ?? Refuse([template], schema, grants, content)) is not null)
+            {
+                return null;
+            }
+
+            return new PollJobValue(
+                Substitute(template, content, [], Escaping.None, Mask.None),
+                ConnectorGrants.GrantedReads(template, schema, grants).Count > 0);
+        }
+        catch (TemplateScanException)
+        {
+            return null;
+        }
+    }
+
+    public async Task<ComposedRequest> ComposePollAsync(
+        RequestDefinition definition, Connector connector, Content content, PollJobValue job, CancellationToken ct)
+    {
+        var composed = await ComposeGuardedAsync(definition, connector, content, null, null, null, job.Value, ct);
+        if (!composed.Ok || !job.Granted)
+        {
+            return composed;
+        }
+
+        // A header that reads a granted field is kept out of a delivery row, and so is one Job put it in.
+        var held = definition.HeaderTemplates.Where(h => HoldsPollHole(h.Value)).Select(h => h.Key);
+        return composed with { RedactedHeaders = [.. composed.RedactedHeaders, .. held] };
+    }
+
+    /// <summary>
+    /// Why a poll's Job may not be rendered for an entry of this type, or null. The save asks it, and so do the
+    /// step and every poll.
+    /// </summary>
+    internal static string? JobRefusal(string template, ContentTypeDefinition schema, ISet<string> grants)
+    {
+        // Job is not a template of the request, so no query is run for it.
+        return TemplateHoles.Scan(template).Any(h => h.Reads.Any(r => r.StartsWith("query.", StringComparison.OrdinalIgnoreCase)))
+            ? "Job does not read the request's query."
+            : GrantRefusal([template], schema, grants);
+    }
 
     /// <summary>What a preview shows for the callback address: the shape of it, never an id that was minted.</summary>
     private static readonly CallbackHandoff CallbackStandIn = new(
@@ -127,16 +223,18 @@ internal sealed class RequestComposer(
         $"https://{{App:BaseUrl}}{barakoCMS.Features.Workflows.Callbacks.CallbackIds.RoutePrefix}/{{tenant}}/{{callback-id}}");
 
     public Task<ComposedRequest> PreviewAsync(
-        RequestDefinition definition, Connector connector, Content content, FieldReadCheck mayRead, bool standInCallback, CancellationToken ct) =>
-        ComposeGuardedAsync(definition, connector, content, null, mayRead, standInCallback ? CallbackStandIn : null, ct);
+        RequestDefinition definition, Connector connector, Content content, FieldReadCheck mayRead, bool standInCallback,
+        bool standInJob, CancellationToken ct) =>
+        ComposeGuardedAsync(
+            definition, connector, content, null, mayRead, standInCallback ? CallbackStandIn : null, standInJob ? JobStandIn : null, ct);
 
     private async Task<ComposedRequest> ComposeGuardedAsync(
         RequestDefinition definition, Connector connector, Content content, string? idempotencyKey,
-        FieldReadCheck? mayRead, CallbackHandoff? callback, CancellationToken ct)
+        FieldReadCheck? mayRead, CallbackHandoff? callback, string? pollJob, CancellationToken ct)
     {
         try
         {
-            return await ComposeCoreAsync(definition, connector, content, idempotencyKey, mayRead, callback, ct);
+            return await ComposeCoreAsync(definition, connector, content, idempotencyKey, mayRead, callback, pollJob, ct);
         }
         catch (TemplateScanException ex)
         {
@@ -147,7 +245,7 @@ internal sealed class RequestComposer(
 
     private async Task<ComposedRequest> ComposeCoreAsync(
         RequestDefinition definition, Connector connector, Content content, string? idempotencyKey,
-        FieldReadCheck? mayRead, CallbackHandoff? callback, CancellationToken ct)
+        FieldReadCheck? mayRead, CallbackHandoff? callback, string? pollJob, CancellationToken ct)
     {
         // The account's definition wins over a tenant's own of the same name, the same lookup the
         // sensitivity service makes, so the level judged here is the level a read would judge.
@@ -174,19 +272,18 @@ internal sealed class RequestComposer(
         // could still be the reason nothing should be sent.
         var grants = ConnectorGrants.SetOf(connector.AllowedFields);
         var query = await ResolveQueryAsync(definition, templates, grants, mayRead, ct);
-        if (query.Refusal is not null) return ComposedRequest.Refused(query.Refusal);
+        if (query.Refusal is not null)
+        {
+            return ComposedRequest.Refused(query.Refusal);
+        }
 
         var refusal = Refuse(templates, schema, grants, content);
         if (refusal is not null) return ComposedRequest.Refused(refusal);
 
-        // The address is in the body or a header. In the path it would travel in the URL, which outbound
-        // calls are logged and traced by.
-        if (callback is not null && HoldsCallbackHole(definition.PathTemplate))
-        {
-            return ComposedRequest.Refused("A callback address goes in the body or a header, not in the path, where it would be logged with the URL.");
-        }
+        var placed = RefuseHoles(definition, templates, callback, pollJob);
+        if (placed is not null) return ComposedRequest.Refused(placed);
 
-        var mask = (await MaskAsync(templates, schema, grants, content, mayRead)) with { Callback = callback };
+        var mask = (await MaskAsync(templates, schema, grants, content, mayRead)) with { Callback = callback, PollJob = pollJob };
 
         // Path and headers are not JSON, whatever the body is. Escaping a path segment as if it were
         // a JSON string would put backslashes in a URL.
@@ -211,8 +308,26 @@ internal sealed class RequestComposer(
             : composed;
     }
 
+    /// <summary>Why the callback or job hole of these templates cannot be filled as asked, or null.</summary>
+    private static string? RefuseHoles(
+        RequestDefinition definition, List<string> templates, CallbackHandoff? callback, string? pollJob)
+    {
+        // The address is in the body or a header. In the path it would travel in the URL, which outbound
+        // calls are logged and traced by.
+        if (callback is not null && HoldsCallbackHole(definition.PathTemplate))
+        {
+            return "A callback address goes in the body or a header, not in the path, where it would be logged with the URL.";
+        }
+
+        // Sent with the hole still in it, the service would be asked about a job of that name.
+        return pollJob is { Length: 0 } && templates.Any(HoldsPollHole) ? NoJobRefusal : null;
+    }
+
     private static bool HoldsCallbackHole(string template) =>
         TemplateHoles.Scan(template).Any(h => h.Reads.Any(r => CallbackHole(r) is not null));
+
+    private static bool HoldsPollHole(string template) =>
+        TemplateHoles.Scan(template).Any(h => h.Reads.Any(r => r.Equals(PollJobHole, StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>The part after <c>callback.</c> when a hole reads the callback address, else null.</summary>
     private static string? CallbackHole(string name) =>
@@ -393,6 +508,26 @@ internal sealed class RequestComposer(
     private static string? Refuse(
         IEnumerable<string> templates, ContentTypeDefinition schema, ISet<string> grants, Content content)
     {
+        if (GrantRefusal(templates, schema, grants) is { } refused)
+        {
+            return refused;
+        }
+
+        // A granted field never leaves from an entry whose own level is Hidden, the rule a webhook
+        // keeps for the same reason.
+        if (content.Sensitivity == SensitivityLevel.Hidden
+            && templates.Any(t => ConnectorGrants.GrantedReads(t, schema, grants).Count > 0))
+        {
+            return "This entry is Hidden, so a granted field is not sent from it.";
+        }
+
+        return null;
+    }
+
+    /// <summary>What refuses these templates whatever entry they are rendered for, or null.</summary>
+    private static string? GrantRefusal(
+        IEnumerable<string> templates, ContentTypeDefinition schema, ISet<string> grants)
+    {
         var found = ConnectorGrants.FirstRefused(templates, schema, grants);
         if (found is not null)
         {
@@ -413,14 +548,6 @@ internal sealed class RequestComposer(
         if (beyond is not null)
         {
             return $"'{beyond}' is an expression, a loop or a dataset row, which a request does not render, so it would be sent as written. Use plain holes.";
-        }
-
-        // A granted field never leaves from an entry whose own level is Hidden, the rule a webhook
-        // keeps for the same reason.
-        if (content.Sensitivity == SensitivityLevel.Hidden
-            && templates.Any(t => ConnectorGrants.GrantedReads(t, schema, grants).Count > 0))
-        {
-            return "This entry is Hidden, so a granted field is not sent from it.";
         }
 
         return null;
@@ -680,6 +807,11 @@ internal sealed class RequestComposer(
             if (mask.Callback is { } callback && format is null && CallbackValue(callback, name) is { } address)
             {
                 return Escape(address, escaping);
+            }
+
+            if (mask.PollJob is { } job && format is null && name.Equals(PollJobHole, StringComparison.OrdinalIgnoreCase))
+            {
+                return Escape(job, escaping);
             }
 
             if (name.StartsWith("query.", StringComparison.OrdinalIgnoreCase))

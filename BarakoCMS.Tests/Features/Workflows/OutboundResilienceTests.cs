@@ -193,6 +193,29 @@ public class OutboundResilienceTests
     }
 
     [Fact]
+    public async Task A_one_try_request_is_sent_once_and_its_own_timeout_counts_against_the_host()
+    {
+        var url = Url();
+        var stub = new ScriptedHandler(Hang);
+        using var client = Client(stub, Fast(breakerFailures: 1));
+        HttpRequestMessage OneTry()
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Options.Set(OutboundResilienceHandler.OneTry, TimeSpan.FromMilliseconds(200));
+            return request;
+        }
+
+        var send = async () => await client.SendAsync(OneTry(), Ct);
+
+        var clock = Stopwatch.StartNew();
+        await send.Should().ThrowAsync<TimeoutException>();
+        clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(3), "the try ends when the caller said, not at the attempt timeout");
+        stub.Calls.Should().Be(1, "a GET is retried unless the caller asked for one try");
+        await send.Should().ThrowAsync<OutboundCircuitOpenException>();
+        stub.Calls.Should().Be(1);
+    }
+
+    [Fact]
     public async Task An_open_breaker_fails_the_webhook_as_retryable_and_names_only_the_host()
     {
         var host = $"{Guid.NewGuid():N}.example";
