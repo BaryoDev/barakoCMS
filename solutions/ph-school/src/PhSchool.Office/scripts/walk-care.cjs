@@ -186,10 +186,12 @@ async function usedReceipt(world, t) {
 }
 
 async function steppedOnce(world, t) {
-  const { learner, enrolment } = (await twinsOf(world, t))[1];
+  const { made, year } = await start(world, t);
+  const learner = await made('learner', { LastName: `Hakbang${world.run}`, FirstName: 'Subok', Sex: 'female', BirthDate: '2015-01-05' });
+  const enrolment = await made('enrolment', { Learner: learner, SchoolYear: year, GradeLevel: 9, Origin: 'new' });
   const o = await t.office('registrar');
   const { page } = o;
-  await page.fill('#search', `Kambal${world.run}`);
+  await page.fill('#search', `Hakbang${world.run}`);
   await t.press(page, `[data-learner="${learner}"]`);
   await t.press(page, '[data-step=Cancelled]');
   let lost = 0;
@@ -294,7 +296,8 @@ async function busyOffice(world, t) {
 
 // A whole office is one address to the server, so what one person asks for has to stay small.
 async function fewRequests(world, t) {
-  const cost = async (o, run) => { const before = o.log.urls.length; await run(); await t.quiet(o.page); return o.log.urls.length - before; };
+  let asked = [];
+  const cost = async (o, run) => { const before = o.log.urls.length; await run(); await t.quiet(o.page); asked = o.log.urls.slice(before).map(u => new URL(u)).map(u => `${u.pathname} ${u.searchParams.get('contentType') ?? ''}`.trim()); return asked.length; };
   const within = (what, n, most) => t.ok(`${what} takes ${n} requests, at most ${most}`, n > 0 && n <= most);
   for (const [role, most] of [['registrar', 13], ['cashier', 6]]) {
     const o = await t.office(role);
@@ -302,9 +305,10 @@ async function fewRequests(world, t) {
     await o.end();
   }
   const o = await t.office('teacher');
-  within('opening a class', await cost(o, () => t.press(o.page, '#classes button')), 8);
+  within('opening a class', await cost(o, () => t.press(o.page, '#classes tr:has-text("Sample Narra") button')), 8);
   within('another term', await cost(o, () => t.press(o.page, '[data-term="2"]')), 1);
-  t.is('back to the first term', await cost(o, () => t.press(o.page, '[data-term="1"]')), 0);
+  await cost(o, () => t.press(o.page, '[data-term="1"]'));
+  t.is('back to the first term asks nothing', asked, []);
   await o.end();
 }
 
