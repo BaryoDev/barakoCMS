@@ -6,6 +6,7 @@ import { Sale } from './screens/sale.mjs';
 import { Account, Accounts } from './screens/accounts.mjs';
 import { Shift } from './screens/shift.mjs';
 import { TillDay, TillSales } from './screens/reports.mjs';
+import { TillShifts } from './screens/shift-list.mjs';
 
 registerPart({
   id: 'pos', title: 'Till', icon: 'till',
@@ -23,6 +24,7 @@ registerPart({
   id: 'reports', for: 'pos',
   screens: [
     { id: 'till-day', title: 'Till day', roles: [...MANAGERS, 'Cashier'], component: TillDay, order: 30 },
+    { id: 'till-shifts', title: 'Shifts', roles: MANAGERS, component: TillShifts, order: 31 },
     { id: 'till-sales', title: 'Till sales', roles: MANAGERS, component: TillSales, order: 32 },
   ],
 });

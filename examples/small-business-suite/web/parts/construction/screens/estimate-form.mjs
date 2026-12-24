@@ -44,8 +44,8 @@ export function RatesDialog({ run, estimate, onClose, onSaved }) {
   const form = useForm({
     initial: { validUntil: data.ValidUntil ?? '', terms: data.Terms ?? '', ...percents(data) }, check: checkRates,
     submit: async ({ validUntil, terms, ...rates }) => {
-      const { result } = await run(changeRates, { estimate: estimate.id, validUntil: validUntil || undefined, terms: terms.trim() || undefined, ...shares(rates) }, { saved: { title: 'Every work item is priced again', detail: 'It is now the next version.' } });
-      onSaved(result.id);
+      const { result } = await run(changeRates, { estimate: estimate.id, validUntil: validUntil || undefined, terms: terms.trim() || undefined, ...shares(rates) }, { saved: ({ result: made }) => (made.left > 0 ? { title: 'The next version is started', detail: 'The work items are being priced again and put into it.' } : { title: 'Every work item is priced again', detail: 'It is now the next version.' }) });
+      onSaved(result);
     },
   });
   return html`<${Dialog} open title="Percentages and terms" onClose=${onClose}><${Form} form=${form} submitLabel="Price the work again" onCancel=${onClose}>

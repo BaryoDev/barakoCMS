@@ -1,4 +1,4 @@
-import { html, Screen, Panel, Stack, Columns, Button, Loading, Notice, Select, TextInput, Form, useForm, useLoad, useState, dec, money, showDate, showTime } from '../../../shell/kit.mjs';
+import { html, Screen, Panel, Stack, Columns, Button, Loading, Notice, Select, TextInput, Form, useForm, useEffect, useLoad, useState, dec, money, showDate, showTime } from '../../../shell/kit.mjs';
 import { openShift } from '../commands.mjs';
 import { dayReport, inHouse, shiftReport } from '../reports.mjs';
 import { ListTable } from './list-table.mjs';
@@ -13,8 +13,11 @@ export function Shift({ store, ctx, run, navigate, params }) {
   const { shift, loading } = useShift(store, ctx);
   const past = useRows(store, 'shift', { state: 'Closed', limit: 400 });
   const shown = params.id ?? shift?.id;
-  if (loading && !shift) return html`<${Screen} title="Shift"><p class="waiting" role="status">Getting the shift...</p><//>`;
-  if (!shown) return html`<${OpenShift} key=${past.loading ? 'wait' : 'ready'} ...${{ store, ctx, run, past: past.rows, navigate }} />`;
+  // The form must not change under somebody who is already counting, so it waits for the earlier shifts once and never again.
+  const [ready, setReady] = useState(false);
+  useEffect(() => { if (!loading && !past.loading) setReady(true); }, [loading, past.loading]);
+  if (!shown && !ready) return html`<${Screen} title="Shift"><p class="waiting" role="status">Getting the shift...</p><//>`;
+  if (!shown) return html`<${OpenShift} ...${{ store, ctx, run, past: past.rows, navigate }} />`;
   return html`<${OneShift} key=${shown} ...${{ store, ctx, run, navigate, id: shown, past: past.rows, current: shift }} />`;
 }
 

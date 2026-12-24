@@ -62,10 +62,13 @@ export function Lines({ ticket, sums, onHand, factors, line: here, onOpen }) {
     })}</ul></div>`;
 }
 
-export function totalRows(lines) {
+/** A return keeps the prices as they were paid, discount already off, so its discount is not a step of the sum. */
+export function totalRows(lines, { isReturn = false } = {}) {
   const v = vatSummary(lines);
+  const vat = [['VAT sales', v.vatable, 'note'], ['VAT', v.vat, 'note'], ['VAT-exempt sales', dec(v.exempt).add(dec(v.zeroRated)), 'note']];
+  if (isReturn) return [['Value of the goods', v.total, 'total'], ...vat];
   const cut = [[`Discount by law`, v.statutoryDiscount], ['Other discount', v.otherDiscount], ['VAT taken off', v.lessVat]].filter(([, amount]) => !dec(amount).isZero()).map(([label, amount]) => [label, dec(amount).neg()]);
-  return [['Before discount', sum(lines.map((l) => l.Gross))], ...cut, ['To pay', v.total, 'total'], ['VAT sales', v.vatable, 'note'], ['VAT', v.vat, 'note'], ['VAT-exempt sales', dec(v.exempt).add(dec(v.zeroRated)), 'note']];
+  return [['Before discount', sum(lines.map((l) => l.Gross))], ...cut, ['To pay', v.total, 'total'], ...vat];
 }
 
 const discountText = (d) => (d.id ? `${DISCOUNT_KINDS[d.kind]}, ID ${d.id}` : `${DISCOUNT_KINDS[d.kind] ?? d.kind}, ${d.percentOff ? `${qty(d.percentOff)}%` : money(d.amountOff)} off`);

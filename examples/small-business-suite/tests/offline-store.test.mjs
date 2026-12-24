@@ -437,3 +437,43 @@ test('A command runs as one batch under its key, and one with nothing new to kee
   assert.equal((await run(store, async () => ({ steps: [], result: 'posted' }), {}, ctx)).nothing, true);
   await assert.rejects(run(store, async () => ({}), {}, ctx), refusedWith(400, /nothing to save/));
 });
+
+test('A browser that refuses its timer to anybody but the page itself still gets it for the next try', async () => {
+  const server = new FakeServer(packageDocument, { users: [owner], selfTransitions });
+  const api = new ApiStore({ baseUrl: 'http://server.test', packageDocument, fetch: server.fetch });
+  await api.login(owner.name, 'secret');
+  const real = globalThis.setTimeout;
+  let asked = 0;
+  globalThis.setTimeout = function setTimeout() {
+    if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation');
+    asked++;
+    return 0;
+  };
+  try {
+    const store = new OfflineStore(api, { packageDocument, selfTransitions });
+    server.down = true;
+    const answer = await store.batch([account('1000')]);
+    assert.equal(answer.queued, true);
+    assert.equal(asked, 1);
+    store.close();
+  } finally {
+    globalThis.setTimeout = real;
+  }
+});
+
+test('Sending a long queue tells the screens to read again when it is done, not after every entry', async () => {
+  const { server, store, shift } = await sellingOffline();
+  const sales = Array.from({ length: 12 }, () => charge(shift));
+  for (const sale of sales) await store.batch([sale]);
+  await store.sync();
+  const told = [];
+  const waiting = [];
+  store.on('change', (what) => told.push(what));
+  store.on('queue', (status) => waiting.push(status.waiting));
+  server.down = false;
+  await store.sync();
+  assert.equal(store.queue().length, 0);
+  assert.ok(told.length >= 1 && told.length <= 2, `the screens were told ${told.length} times`);
+  assert.deepEqual(new Set(told.flatMap((what) => what.ids)), new Set(sales.map((sale) => sale.id)));
+  assert.deepEqual(waiting.filter((count, index) => count !== waiting[index - 1]), [12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]);
+});

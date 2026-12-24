@@ -11,10 +11,10 @@ const FILTERS = [['cashier', 'Cashier'], ['customer', 'Customer'], ['methods', '
 /** A sale that does not count keeps its amount beside its status, so that no column of figures can add it up. */
 const counted = (value) => (row) => (isCounted(row) ? value(row) : '');
 const COLUMNS = [
-  { key: 'Number', title: 'Sale', value: (r) => r.Number ?? 'Not sent yet' }, { key: 'at', title: 'Time', type: 'datetime' }, { key: 'cashier', title: 'Cashier' }, { key: 'customer', title: 'Customer', value: (r) => r.customer || 'Walk-in' },
-  { key: 'methods', title: 'Paid by' }, { key: 'items', title: 'Items', type: 'qty', value: counted((r) => r.items) }, { key: 'discount', title: 'Discount', type: 'money', total: true, value: counted((r) => r.discount) },
-  { key: 'vat', title: 'VAT', type: 'money', total: true, value: counted((r) => r.vat) }, { key: 'total', title: 'Total', type: 'money', total: true, value: counted((r) => r.total) },
+  { key: 'Number', title: 'Sale', value: (r) => r.Number ?? 'Not sent yet' }, { key: 'at', title: 'Time', type: 'datetime' }, { key: 'total', title: 'Total', type: 'money', total: true, value: counted((r) => r.total) },
   { key: 'status', title: 'Status', value: (r) => (isCounted(r) ? r.status : `${r.status}, ${money(r.total)}`), render: (r) => html`<${SaleTag} sale=${r} />${!isCounted(r) && html` <s>${money(r.total)}</s>`}` },
+  { key: 'customer', title: 'Customer', value: (r) => r.customer || 'Walk-in' }, { key: 'methods', title: 'Paid by' }, { key: 'items', title: 'Items', type: 'qty', value: counted((r) => r.items) }, { key: 'cashier', title: 'Cashier' },
+  { key: 'discount', title: 'Discount', type: 'money', total: true, value: counted((r) => r.discount) }, { key: 'vat', title: 'VAT', type: 'money', total: true, value: counted((r) => r.vat) },
 ];
 
 const partsOf = (row, key) => (key === 'methods' ? row.methods.split(', ') : [key === 'customer' ? row.customer || 'Walk-in' : row[key]]);

@@ -182,7 +182,8 @@ function whyDiscounts(input) {
   const extraFigure = (isAbove(percent) && !kind.startsWith('percent')) || (isAbove(amount) && !['amount', 'percent_then_amount'].includes(kind));
   const general = isAbove(percent) || isAbove(amount);
   const isGiven = ids > 0 && ids <= Math.max(1, guests);
-  const discount = general && isGiven ? 'better' : extraFigure ? 'discountKind' : 'perCharge';
+  const hasDeduction = Object.values(input.charges).flat().some((price) => isAbove(dec(price).neg()));
+  const discount = general && isGiven ? 'better' : extraFigure ? 'discountKind' : hasDeduction && isAbove(percent) ? 'notOnDeduction' : 'perCharge';
   const senior = !isGiven && ids > 0 ? 'tooManySeniors' : guests < 1 ? 'noGuests' : general ? 'better' : NOT_BY_LAW.some((name) => input.charges[name]?.length > 0) ? 'lawCovers' : 'perCharge';
   return { discount, senior, general, balance: ids > 0 ? (isGiven ? 'vatOut' : 'tooManySeniors') : discount };
 }
@@ -255,7 +256,7 @@ async function paymentSpread(input) {
   const earlier = before.paymentSpread(input);
   const answer = { accepted: yes(paid), amount_needed: money(balance) };
   return compared(earlier, earlier.accepted === 'no' ? { ...answer, deposit_available: money(depositHeld) } : { ...answer, change: paid ? money(paid.change ?? 0) : null }, {
-    accepted: 'onlyWhatIsOwed', payment_per_line: 'perBill', paid_so_far_per_line: 'perBill', change: paid ? 'changeOfTotal' : 'onlyWhatIsOwed', deposit_available: 'depositOnce',
+    accepted: 'onlyWhatIsOwed', payment_per_line: 'perBill', paid_so_far_per_line: 'perBill', change: paid ? 'changeOfTotal' : 'onlyWhatIsOwed', deposit_available: 'depositEnough',
   });
 }
 
@@ -435,13 +436,15 @@ async function salesByTransaction(input) {
 
   const report = await salesByBooking(desk.store, { from: input.from_date, to: input.to_date });
   const { totals } = report;
+  const earlier = before.salesByTransactionReport(input);
+  const isSameList = earlier.rows.length === report.rows.length;
   const named = new Map(stays.map(({ booking }, i) => [booking, input.bookings[i].booking]));
-  return compared(before.salesByTransactionReport(input), {
+  return compared(earlier, {
     rows: report.rows.map((row) => ({
       booking: named.get(row.id), day_count: count(row.nights), paid: money(row.paid), vat: money(row.vat), senior_pwd_discount: money(row.statutoryDiscount), discount: money(row.otherDiscount),
     })),
     total_paid: money(totals.paid), total_vat: money(totals.vat), total_senior_pwd_discount: money(totals.statutoryDiscount), total_discount: money(totals.otherDiscount),
-  }, { all: 'salesOnce' });
+  }, { all: 'salesOnce', total_vat: isSameList ? 'vatOfSale' : 'salesOnce', total_senior_pwd_discount: 'lawNeedsCharge' });
 }
 
 /** A stay booked ahead, with what is done when the guest comes and leaves. */

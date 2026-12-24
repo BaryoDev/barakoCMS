@@ -1,12 +1,14 @@
 // Estimates, their versions as quotations, and variation orders: the same bill of quantities under one of two kinds.
 import { isDay } from '../../../shell/dates.mjs';
 import { entriesOf, positionOf } from '../position.mjs';
+import { AT_ONCE, copyId, copyNote, copyNoteOf, needWhole } from './estimate-copies.mjs';
 import {
   ZERO, amount, command, create, dated, fail, find, findProject, moneyFrom, needText, numberFrom, openDate, rateFrom, stateText, textOf, transition, vatRateOn,
 } from './common.mjs';
 
 const RATES = [['overheadRate', 'OverheadRate', 'Indirect cost'], ['contingencyRate', 'ContingencyRate', 'Contingency'], ['profitRate', 'ProfitRate', 'Profit'], ['vatRate', 'VatRate', 'VAT']];
 const TOO_MANY = 'One step takes about ninety work items. Save the first ones, then add the rest.';
+const MOST_ITEMS = 90;
 
 const ratesOf = (data) => ({ ...Object.fromEntries(RATES.map(([, name]) => [name, data[name]])), Stacked: Boolean(data.Stacked) });
 
@@ -33,7 +35,7 @@ export async function createEstimate(store, input, ctx) {
   const id = ctx.id();
   const header = create('estimate', id, {
     Key: id, Project: project.id, Kind: kind, Version: version, Title: textOf(input.title) || (kind === 'Contract' ? `Quotation, version ${version}` : `Variation order ${version}`),
-    EstimateDate: date, ValidUntil: input.validUntil, Terms: input.terms, ContractOf: kind === 'Contract' ? project.id : undefined, ...rates,
+    EstimateDate: date, ValidUntil: input.validUntil, Terms: input.terms, ContractOf: kind === 'Contract' ? project.id : undefined, EndReason: input.copyNote, ...rates,
   });
   const items = await itemSteps(store, { estimate: id, project: project.id, kind, rates, from: 0 }, input.items ?? [], ctx);
   return command(ctx, input, [header, ...items], { id, version, total: totalOf(store, items.map((step) => step.data)), items: items.map((step) => step.id) }, TOO_MANY);
@@ -49,6 +51,7 @@ const totalOf = (store, items) => items.reduce((sum, data) => sum.add(amount(sto
 
 async function itemSteps(store, { estimate, project, kind, rates, from }, items, ctx) {
   const steps = [];
+  const buildUps = new Map();
   for (const [index, item] of items.entries()) {
     const description = needText(item.description, 'Describe every work item.', 'items');
     const qty = numberFrom(item.qty, 'items', `The quantity of ${description}`) ?? ZERO;
@@ -57,16 +60,17 @@ async function itemSteps(store, { estimate, project, kind, rates, from }, items,
     steps.push(create('estimateItem', ctx.id(), {
       Estimate: estimate, Project: project, ItemNo: textOf(item.itemNo) || String(from + index + 1), Sort: from + index + 1,
       Division: needText(item.division, `Choose the division of ${description}.`, 'items'), Description: description, Unit: needText(item.unit, `Write the unit of ${description}.`, 'items'),
-      Qty: qty.toNumber(), OfItem: item.ofItem, ...(await unitCosts(store, item, description)), ...rates,
+      Qty: qty.toNumber(), OfItem: item.ofItem, ...(await unitCosts(store, item, description, buildUps)), ...rates,
     }));
   }
   return steps;
 }
 
-async function unitCosts(store, item, description) {
+async function unitCosts(store, item, description, buildUps) {
   const UnitSubcontract = moneyFrom(item.subcontract, 'items', `The subcontract cost of ${description}`).toNumber();
   if (item.unitCost) {
-    const { id, data } = await find(store, 'unitCost', item.unitCost, `Choose the build-up of ${description}.`, 'items');
+    if (!buildUps.has(item.unitCost)) buildUps.set(item.unitCost, await find(store, 'unitCost', item.unitCost, `Choose the build-up of ${description}.`, 'items'));
+    const { id, data } = buildUps.get(item.unitCost);
     return { UnitCost: id, UnitMaterial: data.MaterialCost, UnitLabour: data.LabourCost, UnitEquipment: data.EquipmentCost, UnitSubcontract };
   }
   const [material, labour, equipment] = ['material', 'labour', 'equipment'].map((name) => moneyFrom(item[name], 'items', `The ${name} cost of ${description}`).toNumber());
@@ -80,11 +84,18 @@ async function draftOf(store, id) {
   return estimate;
 }
 
+/** A draft that holds everything it was copied from. Until then nothing in it changes. */
+async function wholeDraftOf(store, id) {
+  const estimate = await draftOf(store, id);
+  await needWhole(store, estimate);
+  return estimate;
+}
+
 const listedItems = async (store, estimate) => (await store.list('estimateItem', { where: { Estimate: estimate }, state: 'Listed' })).sort((a, b) => (a.data.Sort ?? 0) - (b.data.Sort ?? 0));
 
 /** { estimate, items } */
 export async function addItems(store, input, ctx) {
-  const { id, data } = await draftOf(store, input.estimate);
+  const { id, data } = await wholeDraftOf(store, input.estimate);
   const held = await store.list('estimateItem', { where: { Estimate: id } });
   const from = Math.max(0, ...held.map((item) => item.data.Sort ?? 0));
   const steps = await itemSteps(store, { estimate: id, project: data.Project, kind: data.Kind, rates: ratesOf(data), from }, input.items ?? [], ctx);
@@ -95,31 +106,58 @@ export async function addItems(store, input, ctx) {
 /** { item } */
 export async function removeItem(store, input, ctx) {
   const item = await find(store, 'estimateItem', input.item, 'Choose a work item.', 'item');
-  await draftOf(store, item.data.Estimate);
+  await wholeDraftOf(store, item.data.Estimate);
   return command(ctx, input, [transition(item.id, 'Remove')], { id: item.id });
 }
 
-/** { estimate, refreshCosts, and anything createEstimate takes }: a new version with the same items unless others are given. */
+/**
+ * { estimate, refreshCosts, and anything createEstimate takes }: a new version with the same items unless others are given.
+ * More items than one step takes come in with copyItems, and until the last one is in the draft cannot be given to the client: `left` says how many.
+ */
 export async function reviseEstimate(store, input, ctx) {
   const old = await find(store, 'estimate', input.estimate, 'Choose the estimate to revise.', 'estimate');
-  const current = input.refreshCosts ? new Map((await store.list('unitCost', { state: 'Current' })).map((entry) => [entry.data.Code, entry.id])) : new Map();
-  const items = input.items ?? await Promise.all((await listedItems(store, old.id)).map(({ data }) => copied(store, data, current)));
   const { data } = old;
   const kept = Object.fromEntries(RATES.map(([key, name]) => [key, data[name]]));
-  return createEstimate(store, { title: undefined, terms: data.Terms, validUntil: data.ValidUntil, stacked: data.Stacked, ...kept, ...input, project: data.Project, kind: data.Kind, items }, ctx);
+  const given = { title: undefined, terms: data.Terms, validUntil: data.ValidUntil, stacked: data.Stacked, ...kept, ...input, project: data.Project, kind: data.Kind };
+  if (input.items) return createEstimate(store, given, ctx);
+  await needWhole(store, old);
+  const all = await listedItems(store, old.id);
+  const refresh = Boolean(input.refreshCosts);
+  const first = all.length > MOST_ITEMS ? all.slice(0, AT_ONCE) : all;
+  const left = all.length - first.length;
+  const made = await createEstimate(store, { ...given, items: await copied(store, first, refresh), ...(left > 0 && { copyNote: copyNote({ source: old.id, count: all.length, refresh }) }) }, ctx);
+  return { ...made, result: { ...made.result, left } };
 }
 
-async function copied(store, data, current) {
-  const code = data.UnitCost && current.size > 0 ? (await store.get(data.UnitCost)).data.Code : null;
-  return {
+/** { estimate }: the next work items of a draft that is still being copied. Done again after a lost answer, or by two people at once, no item comes in twice. */
+export async function copyItems(store, input, ctx) {
+  const { id, data } = await draftOf(store, input.estimate);
+  const note = copyNoteOf(data);
+  const held = new Set((await store.list('estimateItem', { where: { Estimate: id } })).map((item) => item.data.Sort));
+  const source = note ? await listedItems(store, note.source) : [];
+  if (note && source.length !== note.count) fail('The quotation this one is copied from was changed. Set this draft aside and make a new version.', 'estimate');
+  const missing = source.map((item, index) => ({ item, sort: index + 1 })).filter(({ sort }) => !held.has(sort));
+  const next = missing.slice(0, AT_ONCE);
+  const items = await copied(store, next.map(({ item }) => item), note?.refresh);
+  const made = await itemSteps(store, { estimate: id, project: data.Project, kind: data.Kind, rates: ratesOf(data), from: 0 }, items, ctx);
+  const steps = made.map((step, index) => ({ ...step, id: copyId(id, next[index].sort), data: { ...step.data, Sort: next[index].sort } }));
+  return { steps, key: steps[0]?.id ?? ctx.id(), result: { id, count: source.length, left: missing.length - next.length } };
+}
+
+/** What to write again for items already listed, at the unit costs of today when `refresh` is on. */
+async function copied(store, items, refresh) {
+  const buildUps = refresh ? await store.list('unitCost') : [];
+  const codes = new Map(buildUps.map(({ id, data }) => [id, data.Code]));
+  const current = new Map(buildUps.filter(({ state }) => state === 'Current').map(({ id, data }) => [data.Code, id]));
+  return items.map(({ data }) => ({
     itemNo: data.ItemNo, division: data.Division, description: data.Description, unit: data.Unit, qty: data.Qty, ofItem: data.OfItem, subcontract: data.UnitSubcontract,
-    ...(data.UnitCost ? { unitCost: current.get(code) ?? data.UnitCost } : { material: data.UnitMaterial, labour: data.UnitLabour, equipment: data.UnitEquipment }),
-  };
+    ...(data.UnitCost ? { unitCost: current.get(codes.get(data.UnitCost)) ?? data.UnitCost } : { material: data.UnitMaterial, labour: data.UnitLabour, equipment: data.UnitEquipment }),
+  }));
 }
 
 /** { estimate }: the items are fixed from here on. An older version of the quotation still out is set aside. */
 export async function sendEstimate(store, input, ctx) {
-  const { id, data } = await draftOf(store, input.estimate);
+  const { id, data } = await wholeDraftOf(store, input.estimate);
   const items = await listedItems(store, id);
   if (items.length === 0) fail('Add at least one work item first.', 'estimate');
   const total = items.reduce((sum, item) => sum.add(amount(item.data.Amount)), ZERO).toNumber();

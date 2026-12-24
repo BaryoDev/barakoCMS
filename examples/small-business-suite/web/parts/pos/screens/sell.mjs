@@ -71,6 +71,32 @@ function useAlwaysReady(box) {
   }, []);
 }
 
+/**
+ * A whole code is taken the moment Enter comes, before the list has answered. Otherwise a fast scanner's next digits would land behind
+ * the ones still in the box, and two items would become one unknown code.
+ */
+function useFastScan(box, options, onPick) {
+  const now = useRef(null);
+  now.current = { options, onPick };
+  useEffect(() => {
+    const take = (event) => {
+      const input = box.current;
+      if (event.key !== 'Enter' || event.target !== input || input.value.trim() === '') return;
+      const typed = input.value;
+      const [hit, ...others] = findItems(now.current.options, typed);
+      if (!hit || others.length > 0 || hit.disabled || hit.code !== typed) return;
+      event.preventDefault();
+      event.stopPropagation();
+      input.value = '';
+      // The box forgets its text and shuts its list when it is left.
+      input.dispatchEvent(new FocusEvent('blur'));
+      now.current.onPick(hit);
+    };
+    document.addEventListener('keydown', take, true);
+    return () => document.removeEventListener('keydown', take, true);
+  }, []);
+}
+
 function WaitingNotice({ store }) {
   const { online, items } = useWaiting(store);
   const sales = items.filter((item) => item.status !== 'conflict' && item.steps.some((step) => step.transition === 'Complete')).length;
@@ -121,13 +147,15 @@ function Till({ store, ctx, run, navigate, till, goods }) {
     return change((now) => addLine(now, option, ctx.id()));
   };
 
+  useFastScan(box, options, pick);
+
   const finish = async (payments, more = {}) => {
     if (!sums.ready || !sums.value) throw new CommandError('The total is still being worked out. Try once more.');
     const sold = latest.current;
     const total = money(sums.value.totals.total, { currency: true });
     const me = till.me?.id;
     const done = await run(sellNoted, {
-      ...toInput(sold, me), ticket: sold.ticket || undefined, payments, by: me, dueDate: more.dueDate, approvedBy: more.approvedBy ?? (sold.approvedBy || undefined), log: [...logOf(sold, total), ...(more.log ?? [])],
+      ...toInput(sold, me), ticket: sold.ticket || undefined, withoutCustomer: Boolean(sold.ticket && sold.heldFor && !sold.customer), payments, by: me, dueDate: more.dueDate, approvedBy: more.approvedBy ?? (sold.approvedBy || undefined), log: [...logOf(sold, total), ...(more.log ?? [])],
     });
     const entry = await store.get(done.result.id).catch(() => null);
     setLast({ ...done.result, number: entry?.data.Number, queued: done.queued, customer: account.name });

@@ -210,8 +210,8 @@ const firstNight = (booking) => booking.nights.map((night) => night.night).sort(
 class Stop extends Error {}
 
 export class Simulation {
-  constructor({ seed = 1, start = '2026-01-01', skip = [], ledgerEvery = 1, changeAfter = 160 } = {}) {
-    Object.assign(this, { seed, start, skip: new Set(skip), ledgerEvery, changeAfter, chance: new Chance(seed * 7919), offset: 0, times: new Map(), findings: new Map(), record: new Record(), ids: {} });
+  constructor({ seed = 1, start = '2026-01-01', skip = [], ledgerEvery = 1, lookBack = 3, changeAfter = 160, pace = 1 } = {}) {
+    Object.assign(this, { seed, start, skip: new Set(skip), ledgerEvery, lookBack, changeAfter, pace, chance: new Chance(seed * 7919), offset: 0, times: new Map(), findings: new Map(), record: new Record(), ids: {} });
     this.ctx = { now: new Date(`${start}T07:00:00+08:00`), businessDate: start, user: null, shift: null, settings: {}, id: () => this.chance.id() };
     this.changes = 0;
     this.commandsRun = 0;
@@ -736,7 +736,7 @@ export class Simulation {
     const plan = { nights: [], lines: [] };
     for (const night of nights) {
       for (const old of from) {
-        const held = { room: old.room, night, breakfast: old.breakfast, booking: booking.id };
+        const held = { room: old.room, night, breakfast: old.breakfast, booking: booking.id, priceOf: old.priceOf };
         plan.nights.push(held);
         // What that night cost, even when its charge now stands on another bill.
         const charges = ['Room', 'ExtraBed', 'ExtraBreakfast'].map((kind) => this.costOf(old, kind)).filter(Boolean);
@@ -784,7 +784,7 @@ export class Simulation {
     const prices = this.prices[record.rooms.get(to).type];
     const plan = { nights: [], lines: [], release: moving, undo: this.goingWith(moving, booking) };
     for (const old of moving) {
-      const held = { room: to, night: old.night, breakfast: old.breakfast, booking: booking.id };
+      const held = { room: to, night: old.night, breakfast: old.breakfast, booking: booking.id, priceOf: keepPrice ? this.typeOfPrice(old) : undefined };
       plan.nights.push(held);
       for (const line of this.goingWith([old], booking)) {
         const next = this.renewed(line, { date: later(line.date, this.today), room: to, night_: held });
@@ -800,12 +800,17 @@ export class Simulation {
     if (started) record.rooms.get(room).state = 'Dirty';
   }
 
+  /** The kind of room whose price a night has: another kind after a move at the old price. */
+  typeOfPrice(night) {
+    return night.priceOf ?? this.record.rooms.get(night.room).type;
+  }
+
   /** Another price, breakfast or number of beds for the nights still to come in one room. */
   async change(booking) {
     const { chance, record } = this;
     const room = chance.one([...new Set(booking.nights.map((night) => night.room))]);
     const nights = booking.nights.filter((night) => night.room === room && night.night >= this.today && this.goingWith([night], booking).some((line) => line.kind === 'Room'));
-    if (nights.length === 0) return;
+    if (nights.length === 0 || (nights.some((night) => this.typeOfPrice(night) !== record.rooms.get(room).type) && !this.wants('change-after-kept-price'))) return;
     const what = chance.one(['changeRate', 'setBreakfast', 'setExtras']);
     const prices = this.prices[record.rooms.get(room).type];
     const plan = { nights: [], lines: [], release: [], undo: [] };
@@ -909,7 +914,7 @@ export class Simulation {
     }
     const unit = chance.from(5000, 150000);
     if (what === 'deduction') return this.charge(booking, { kind: 'Deduction', description: 'Broken aircon', unitPrice: pesos(unit % 20000 + 1) }, this.line(booking, 'Deduction', { unit: -(unit % 20000) - 1 }));
-    const kind = { meal: 'Restaurant', breakfast: 'ExtraBreakfast', other: 'Other' }[what];
+    const kind = { meal: 'Restaurant', breakfast: this.wants('breakfast-by-hand') ? 'ExtraBreakfast' : 'Restaurant', other: 'Other' }[what];
     return this.charge(booking, { kind, description: 'Order', unitPrice: pesos(unit) }, this.line(booking, kind, { unit }));
   }
 
@@ -1010,6 +1015,8 @@ export class Simulation {
     const booking = chance.one(inHouse);
     const { balance, deposit } = record.owed(booking);
     const [room] = booking.nights.map((night) => night.room);
+    // Leaving gives up the nights to come, and with them what is owed for them
+    const nothingUnused = booking.nights.every((night) => night.night < this.today || night.night === firstNight(booking));
     const stay = (more) => ({ customer: { LastName: 'Mistake' }, rooms: [{ room }], arrival: this.today, departure: plus(this.today, 1), adults: 1, ...more });
     const taken = [...record.held.get(room).keys()].filter((night) => night >= this.today).sort()[0];
     const reserved = this.inState('Reserved')[0];
@@ -1025,7 +1032,7 @@ export class Simulation {
       ['more than is owed', 'takePayment', { ...cash, amount: pesos(balance + 1) }], ['less cash than the amount', 'takePayment', { ...cash, amount: pesos(balance), tendered: pesos(balance - 1) }], ['an amount below zero', 'takePayment', { ...cash, amount: -5 }],
       ['an amount of nothing', 'takePayment', { ...cash, amount: 0 }], ['words for an amount', 'takePayment', { ...cash, amount: 'ten' }], ['part of a centavo', 'takePayment', { ...cash, amount: 0.005 }],
       ['a card without a reference', 'takePayment', { booking: booking.id, method: ids.Card, amount: 0.01 }], ['a deposit on credit', 'takeDeposit', { booking: booking.id, method: ids.OnCredit, amount: 100 }],
-      ['more deposit than is held', 'returnDeposit', { booking: booking.id, amount: pesos(deposit + 1) }], ['leaving with a balance', 'checkOut', { booking: booking.id }], ['a clerk who lets a balance go', 'checkOut', { booking: booking.id, balanceNote: 'Later' }],
+      ['more deposit than is held', 'returnDeposit', { booking: booking.id, amount: pesos(deposit + 1) }], nothingUnused && ['leaving with a balance', 'checkOut', { booking: booking.id }], nothingUnused && ['a clerk who lets a balance go', 'checkOut', { booking: booking.id, balanceNote: 'Later' }],
       ['cancelling a guest who is here', 'cancelBooking', { booking: booking.id, reason: 'No' }], ['checking in twice', 'checkIn', { booking: booking.id }], ['no quantity', 'addCharge', { booking: booking.id, kind: 'Item', item: ids.WATER, qty: 0 }],
       ['a price below zero', 'addCharge', { booking: booking.id, kind: 'Restaurant', unitPrice: -10 }], ['a second shift on the drawer', 'openShift', { drawer: 'Front', openingCash: 0 }],
       ['a room that is not there', 'setRoomState', { room: ids.tax, state: 'Clean' }], ['a room taken for repairs', 'blockRoom', { room, from: this.today, to: plus(this.today, 60) }],
@@ -1103,12 +1110,12 @@ export class Simulation {
   }
 
   async afternoon() {
-    const { chance, record } = this;
+    const { chance, pace, record } = this;
     for (const booking of this.inState('Reserved').filter((b) => b.arrival === this.today)) if (!chance.is(0.06)) await this.checkIn(booking);
     this.at('15:20');
     const wish = () => chance.weighted([[1, 38], [2, 30], [3, 15], [4, 7], [5, 5], [7, 3], [12, 1.5], [24, 0.5]]);
-    for (let n = chance.from(2, 7); n > 0; n--) await this.book({ arrival: this.today, count: wish(), now: true, source: 'WalkIn' });
-    for (let n = chance.from(4, 9); n > 0; n--) await this.book({ arrival: plus(this.today, chance.from(0, 25)), count: wish(), now: false, source: chance.weighted([['Phone', 5], ['Online', 5], ['Agent', 2]]) });
+    for (let n = chance.from(2, 7) * pace; n > 0; n--) await this.book({ arrival: this.today, count: wish(), now: true, source: 'WalkIn' });
+    for (let n = chance.from(4, 9) * pace; n > 0; n--) await this.book({ arrival: plus(this.today, chance.from(0, 25)), count: wish(), now: false, source: chance.weighted([['Phone', 5], ['Online', 5], ['Agent', 2]]) });
     for (const booking of this.inState('Reserved')) {
       if (chance.is(0.008)) await this.end(booking, 'cancelBooking', 'Plans changed');
       else if (chance.is(0.004)) await this.move(booking);
@@ -1300,7 +1307,7 @@ export class Simulation {
 
   async checkOldDays() {
     const days = [...this.record.days.keys()];
-    const looked = new Set([days.at(-2), this.chance.one(days.slice(-10)), this.chance.one(days)].filter((day) => day && day !== this.today));
+    const looked = new Set([days.at(-2), this.chance.one(days.slice(-10)), this.chance.one(days)].filter((day) => day && day !== this.today).slice(0, this.lookBack));
     for (const day of looked) await this.checkOldDay(day);
   }
 
@@ -1341,9 +1348,9 @@ export class Simulation {
   // Going on later
 
   async save(path) {
-    const { seed, start, ledgerEvery, changeAfter, offset, ids, prices, customers, commandsRun, findings, seenMoney, times } = this;
+    const { seed, start, ledgerEvery, lookBack, changeAfter, pace, offset, ids, prices, customers, commandsRun, findings, seenMoney, times } = this;
     const { bookings, lines, payments, shifts, held, rooms, linesOn, taxes, journal, days, counts } = this.record;
-    const state = { options: { seed, start, ledgerEvery, changeAfter, skip: [...this.skip] }, chance: this.chance.state, offset, ids, prices, customers, commandsRun, findings, seenMoney, times,
+    const state = { options: { seed, start, ledgerEvery, lookBack, changeAfter, pace, skip: [...this.skip] }, chance: this.chance.state, offset, ids, prices, customers, commandsRun, findings, seenMoney, times,
       record: { bookings, lines, payments, shifts, held, rooms, linesOn, taxes, journal, days, counts }, store: await this.store.exportAll() };
     writeFileSync(path, serialize(state));
   }
@@ -1432,7 +1439,7 @@ async function main(args) {
   }
   const simulation = await simulate({
     seed: Number(option('--seed', 1)), days: Number(option('--days', 365)), seconds: Number(option('--seconds', Infinity)), state: option('--state', null), start: option('--start', '2026-01-01'),
-    skip: option('--skip', '').split(',').filter(Boolean), ledgerEvery: Number(option('--ledger-every', 1)), changeAfter: Number(option('--change-after', 160)),
+    skip: option('--skip', '').split(',').filter(Boolean), ledgerEvery: Number(option('--ledger-every', 1)), lookBack: Number(option('--look-back', 3)), changeAfter: Number(option('--change-after', 160)), pace: Number(option('--pace', 1)),
   });
   print(simulation, { profile: args.includes('--profile'), full: args.includes('--full') });
   process.exitCode = simulation.findings.size > 0 ? 1 : 0;

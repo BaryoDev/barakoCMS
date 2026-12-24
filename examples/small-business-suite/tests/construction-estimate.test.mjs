@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as commands from '../web/parts/construction/commands.mjs';
 import * as reports from '../web/parts/construction/reports.mjs';
+import { changeRates } from '../web/parts/construction/screens/estimate-steps.mjs';
 import { newBusiness, refusedByStore } from './books-helper.mjs';
 import { signedProject } from './construction-helper.mjs';
 
@@ -154,4 +155,68 @@ test('The store keeps an estimate whole when the commands are skipped', async ()
   const { Number: _, Total, ...fields } = copy;
   await refusedByStore(store, [{ op: 'create', contentType: 'estimate', id: crypto.randomUUID(), data: { ...fields, Key: crypto.randomUUID(), Version: 9, ContractOf: undefined } }], 422, /names its project/);
   await refusedByStore(store, [{ op: 'create', contentType: 'unitCost', id: crypto.randomUUID(), data: { Code: 'X', Revision: 1, Name: 'X', Unit: 'lot', Output: 0, MaterialCost: 0, LabourCost: 0, EquipmentCost: 0 } }], 422, /above zero/);
+});
+
+/** A quotation of many work items, put in as a person can: ninety at a time. */
+async function longQuotation(count) {
+  const business = await newBusiness();
+  const { id: unitCost } = await business.do(commands.saveUnitCost, CONCRETE);
+  const { id: project } = await business.do(commands.createProject, { name: 'Sample building' });
+  const item = (n) => ({ division: `Floor ${n % 5}`, description: `Work ${n}`, unit: 'cu m', qty: n, ...(n % 2 ? { material: 100 } : { unitCost }) });
+  const items = Array.from({ length: count }, (_, index) => item(index + 1));
+  const { id } = await business.do(commands.createEstimate, { project, vatRate: 0.12, items: items.slice(0, 90) });
+  for (let at = 90; at < count; at += 90) await business.do(commands.addItems, { estimate: id, items: items.slice(at, at + 90) });
+  return { business, project, id };
+}
+
+const listed = async ({ store }, estimate) => (await store.list('estimateItem', { where: { Estimate: estimate }, state: 'Listed' })).map((entry) => entry.data).sort((a, b) => a.Sort - b.Sort);
+
+test('A new version of 400 work items comes in over several steps and cannot be used until the last one is in', async () => {
+  const { business, id } = await longQuotation(400);
+  const { total } = await business.do(commands.sendEstimate, { estimate: id });
+  await business.do(commands.saveUnitCost, { ...CONCRETE, labour: [{ name: 'Mason', unit: 'day', qty: 1, rate: 1200 }] });
+  const made = await business.do(commands.reviseEstimate, { estimate: id, refreshCosts: true });
+  assert.equal(made.left, 320);
+  const part = await business.do(commands.copyItems, { estimate: made.id });
+  assert.deepEqual([part.count, part.left], [400, 240]);
+  const [one] = await business.store.list('estimateItem', { where: { Estimate: made.id } });
+  for (const [command, input] of [[commands.sendEstimate, { estimate: made.id }], [commands.addItems, { estimate: made.id, items: [{ division: 'A', description: 'B', unit: 'lot', qty: 1, material: 1 }] }], [commands.removeItem, { item: one.id }], [commands.reviseEstimate, { estimate: made.id }]]) {
+    await assert.rejects(() => business.do(command, input), /Only 160 of the 400 work items are in this quotation/);
+  }
+  for (let left = 240; left > 0;) ({ left } = await business.do(commands.copyItems, { estimate: made.id }));
+  const [before, after] = [await listed(business, id), await listed(business, made.id)];
+  assert.equal(after.length, 400);
+  const plain = (row) => [row.Sort, row.ItemNo, row.Division, row.Description, row.Qty, row.UnitMaterial];
+  assert.deepEqual(after.map(plain), before.map(plain));
+  assert.deepEqual([before[1].UnitLabour, after[1].UnitLabour, after[399].UnitLabour], [800, 300, 300], 'the build-ups of today: 1,200 a day for 4 cu m');
+  assert.deepEqual(await business.do(commands.copyItems, { estimate: made.id }), { id: made.id, count: 400, left: 0 });
+  await business.do(commands.removeItem, { item: (await business.store.list('estimateItem', { where: { Estimate: made.id } }))[0].id });
+  const sent = await business.do(commands.sendEstimate, { estimate: made.id });
+  assert.ok(sent.total < total);
+});
+
+test('The percentages of 400 work items change in several steps, from the draft that was set aside', async () => {
+  const { business, id } = await longQuotation(400);
+  const made = await business.do(changeRates, { estimate: id, profitRate: 0.25 });
+  assert.equal(made.left, 320);
+  assert.equal((await business.store.get(id)).state, 'Superseded');
+  for (let { left } = made; left > 0;) ({ left } = await business.do(commands.copyItems, { estimate: made.id }));
+  const rows = await listed(business, made.id);
+  assert.equal(rows.length, 400);
+  assert.ok(rows.every((row) => row.ProfitRate === 0.25));
+  // Work 1: 1 x (100.00 + 25.00) x 1.12
+  assert.equal(rows[0].Amount, 140);
+  assert.equal((await business.store.get(made.id)).data.VatRate, 0.12);
+});
+
+test('Two people who copy the same draft at once put no work item in twice', async () => {
+  const { business, id } = await longQuotation(200);
+  await business.do(commands.sendEstimate, { estimate: id });
+  const made = await business.do(commands.reviseEstimate, { estimate: id });
+  const { steps } = await commands.copyItems(business.store, { estimate: made.id }, business.ctx);
+  assert.equal(steps.length, 80);
+  await business.do(commands.copyItems, { estimate: made.id });
+  await refusedByStore(business.store, steps, 409, /already in use/);
+  await business.do(commands.copyItems, { estimate: made.id });
+  assert.deepEqual((await listed(business, made.id)).map((row) => row.Sort), Array.from({ length: 200 }, (_, index) => index + 1));
 });

@@ -58,8 +58,8 @@ const TABS = [
   { id: 'cashier', title: 'By cashier', rows: (v) => v.cashiers, sort: '-net', columns: (v) => [{ key: 'name', title: 'Cashier' }, ...COUNTS(v.all), { key: 'items', title: 'Items', type: 'qty', total: true }, ...MONEY] },
   { id: 'method', title: 'By payment method', rows: (v) => v.methods, columns: (v) => [{ key: 'method', title: 'Paid by', sort: false }, { key: 'cashier', title: 'Cashier', sort: false }, { key: 'count', title: 'Payments', type: 'number', sort: false, total: v.methods.filter((r) => r.isSubtotal).reduce((n, r) => n + r.count, 0) }, { key: 'amount', title: 'Amount', type: 'money', sort: false, total: v.all.total }] },
   { id: 'item', title: 'By item', rows: (v) => v.items, sort: '-total', columns: () => [
-    { key: 'code', title: 'Code' }, { key: 'name', title: 'Item' }, { key: 'category', title: 'Category' }, { key: 'unit', title: 'Unit' }, { key: 'qty', title: 'Quantity', type: 'qty' }, sumOf('total', 'Sales'), sumOf('vat', 'VAT'), sumOf('net', 'Net'),
-    { ...sumOf('cost', 'Cost'), render: (r) => (r.noCost ? html`<${StatusTag} tone="wait">No cost set<//>` : money(r.cost)) }, sumOf('profit', 'Profit'), ofNet, { key: 'onHand', title: 'On hand now', type: 'qty' }] },
+    { key: 'code', title: 'Code' }, { key: 'name', title: 'Item' }, { key: 'qty', title: 'Quantity', type: 'qty' }, { key: 'unit', title: 'Unit' }, sumOf('total', 'Sales'), sumOf('net', 'Net'),
+    { ...sumOf('cost', 'Cost'), render: (r) => (r.noCost ? html`<${StatusTag} tone="wait">No cost set<//>` : money(r.cost)) }, sumOf('profit', 'Profit'), ofNet, { key: 'onHand', title: 'On hand now', type: 'qty' }, sumOf('vat', 'VAT'), { key: 'category', title: 'Category' }] },
   { id: 'day', title: 'By day', rows: (v) => v.days, sort: 'date', columns: () => [{ key: 'date', title: 'Day', type: 'date' }, { key: 'sales', title: 'Sales', type: 'number', total: true }, ...MONEY] },
 ];
 

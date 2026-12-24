@@ -108,21 +108,30 @@ export function useLoad(load, deps = []) {
   const [state, setState] = useState({ value: null, loading: true, error: null });
   const [turn, setTurn] = useState(0);
   const newest = useRef(0);
+  const busy = useRef(false);
+  const missed = useRef(false);
+  const reload = useCallback(() => setTurn((n) => n + 1), []);
   useEffect(() => {
     const mine = ++newest.current;
+    busy.current = true;
+    missed.current = false;
     setState((old) => ({ ...old, loading: true }));
-    Promise.resolve().then(load).then(
-      (value) => { if (mine === newest.current) setState({ value, loading: false, error: null }); },
-      (error) => { if (mine === newest.current) setState((old) => ({ value: old.value, loading: false, error })); },
-    );
+    const ended = (next) => {
+      if (mine !== newest.current) return;
+      busy.current = false;
+      setState(next);
+      if (missed.current) reload();
+    };
+    Promise.resolve().then(load).then((value) => ended({ value, loading: false, error: null }), (error) => ended((old) => ({ value: old.value, loading: false, error })));
   }, [...deps, turn]);
   useEffect(() => () => { newest.current = -1; }, []);
   const store = deps.find((d) => typeof d?.on === 'function');
-  const reload = useCallback(() => setTurn((n) => n + 1), []);
   useEffect(() => {
     if (!store) return undefined;
-    const off = store.on('change', reload);
-    return () => (typeof off === 'function' ? off() : store.off?.('change', reload));
+    // A change during a read is answered by one more read after it, however many changes there were.
+    const changed = () => { if (busy.current) missed.current = true; else reload(); };
+    const off = store.on('change', changed);
+    return () => (typeof off === 'function' ? off() : store.off?.('change', changed));
   }, [store]);
   return { ...state, reload };
 }

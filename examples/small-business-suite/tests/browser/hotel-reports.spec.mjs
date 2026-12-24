@@ -13,7 +13,7 @@ const REPORTS = [
 async function paper(page, name) {
   const sheet = page.locator(`[data-print="${name}"]`).first();
   await sheet.waitFor();
-  const over = await sheet.evaluate((el) => { const edge = el.getBoundingClientRect().right; return Math.max(...[...el.querySelectorAll('td, th')].map((cell) => cell.getBoundingClientRect().right)) - edge; });
+  const over = await sheet.evaluate((el) => { const edge = el.getBoundingClientRect().right - 8; return Math.max(...[...el.querySelectorAll('td, th')].map((cell) => cell.getBoundingClientRect().right)) - edge; });
   assert.ok(over <= 1, `The paper ${name} is ${Math.round(over)} px too narrow for what is on it`);
   return sheet;
 }

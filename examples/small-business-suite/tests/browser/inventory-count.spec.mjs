@@ -42,10 +42,9 @@ await check('count', 'a count with a difference is explained, then posted', asyn
   assert.equal(await figure(shop, BLEACH), '17');
 
   await go('#inventory-adjustments');
-  await sees('Two bottles leaked').catch(() => {});
   await main.getByText(/^SC-2026-00002/).first().click();
   await sees('Two bottles leaked', dialog);
-  assert.match(await text(dialog), shop.phone ? /Before 19 After 17/ : /19 17 -2/);
+  assert.match(await text(dialog), /19 17 -2/);
   await keep('count-in-the-list');
 });
 
@@ -66,7 +65,6 @@ await check('move', 'goods move to the stock room and back', async (shop) => {
   await keep('move-saved');
   assert.equal(await figure(shop, BLEACH), '19');
   assert.match(await text(), shop.phone ? /Stock room 5, Store 14/ : /bottle 5 14/);
-  await go('#inventory-transfer');
   await button('Move it back').click();
   await sees(/Moved back to Store/, page.locator('body'));
   await figure(shop, BLEACH);

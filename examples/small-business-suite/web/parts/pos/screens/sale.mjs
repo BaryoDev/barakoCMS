@@ -18,6 +18,9 @@ async function readSale(store, id) {
   return { ...loaded, by: entry.createdBy, pending: entry.pending === true, shiftOpen: shift?.state === 'Open', shiftNumber: shift?.data.Number, customer: customer?.data ?? null, original, owed: positionOf(loaded).owed };
 }
 
+/** Columns that are empty on every row only take up room, most of all on a phone. */
+const filled = (columns, rows, always) => columns.filter((c) => always.includes(c.key) || rows.some((row) => { const x = c.value ? c.value(row) : row[c.key]; return x && !(c.type === 'money' && dec(x).isZero()); }));
+
 const lineColumns = [
   { key: 'Description', title: 'Item', wrap: true }, { key: 'Qty', title: 'Quantity', type: 'qty' }, { key: 'Unit', title: 'Unit' }, { key: 'UnitPrice', title: 'Price', type: 'money' },
   { key: 'less', title: 'Less', type: 'money', value: (l) => dec(l.LessVat || 0).add(discountOf(l)), render: (l) => { const less = dec(l.LessVat || 0).add(discountOf(l)); return less.isZero() ? '' : `${money(less)} ${DISCOUNT_KINDS[l.DiscountKind] ?? ''}`; } },
@@ -70,11 +73,11 @@ export function Sale({ store, ctx, run, navigate, params }) {
       ${finished && html`<${ShiftNotice} ...${{ till, ctx, navigate }} what="Goods can be taken back, and money collected, only while a shift is open." />`}
       <${SaleStory} data=${data} nameOf=${nameOf} navigate=${navigate} />
       ${noVoid && html`<p class="hint">${noVoid}</p>`}
+      <${Panel} title=${sale.Kind === 'Return' ? 'What came back' : 'What was sold'}><${DataTable} caption="Items" columns=${filled(lineColumns, data.lines, ['Description', 'Qty', 'Unit', 'UnitPrice', 'LineTotal'])} rows=${data.lines} empty=${{ title: 'No items', body: 'This entry was dropped before anything was sold.' }} /><//>
       <${Columns} min=${340}>
-        <${Panel} title="What was sold"><${DataTable} caption="Items" columns=${lineColumns.filter((c) => c.key !== 'PriceReason' || data.lines.some((l) => l.PriceReason))} rows=${data.lines} empty=${{ title: 'No items', body: 'This entry was dropped before anything was sold.' }} /><//>
-        ${data.lines.length > 0 && html`<${Panel} title="The sum"><${Sums} label="The sum" rows=${totalRows(data.lines)} /><//>`}
+        ${data.lines.length > 0 && html`<${Panel} title="The sum"><${Sums} label="The sum" rows=${totalRows(data.lines, { isReturn: sale.Kind === 'Return' })} /><//>`}
       <//>
-      <${Panel} title="Payments"><${DataTable} caption="Payments" columns=${paymentColumns(given.methods)} rows=${data.payments} rowTone=${(p) => (p.state === 'Voided' ? 'bad' : '')} empty=${{ title: 'No payments' }} /><//>
+      <${Panel} title="Payments"><${DataTable} caption="Payments" columns=${filled(paymentColumns(given.methods), data.payments, ['Number', 'PaidAt', 'Method', 'Amount'])} rows=${data.payments} rowTone=${(p) => (p.state === 'Voided' ? 'bad' : '')} empty=${{ title: 'No payments' }} /><//>
       ${data.returns.length > 0 && html`<${Panel} title="Goods that came back">${data.returns.map((r) => html`<${Row} key=${r.sale.id}><${Button} onClick=${() => navigate('pos-sale', { id: r.sale.id })}>${r.sale.Number ?? 'Return'}<//>
         <span>${showDate(r.sale.BusinessDate, 'short')}: ${r.lines.map((l) => `${qty(dec(l.Qty).neg())} ${l.Description}`).join(', ')}, ${money(sum(r.lines.map((l) => l.LineTotal)).neg())}. ${r.sale.Reason}</span><//>`)}<//>`}
     <//>`}<//>
@@ -82,7 +85,7 @@ export function Sale({ store, ctx, run, navigate, params }) {
     ${open === 'void-slip' && html`<${VoidPrint} store=${store} sale=${sale} staff=${till.staff} onClose=${close} />`}
     ${open === 'collect' && html`<${CollectDialog} ...${given} sale=${sale.id} name=${customerName(data.customer)} owed=${data.owed} />`}
     ${open === 'return' && html`<${ReturnDialog} ...${given} data=${data} onDone=${(id) => navigate('pos-sale', { id })} />`}
-    ${open === 'void' && html`<${ApproveDialog} ...${given} title=${`Void sale ${sale.Number}?`} submitLabel="Void the sale" second=${ownEntry} onYes=${voidIt}>
+    ${open === 'void' && html`<${ApproveDialog} ...${given} title=${`Void sale ${sale.Number}?`} submitLabel="Void the sale" second=${ownEntry} onYes=${voidIt} onClose=${() => setOpen((now) => (now === 'void' ? '' : now))}>
       <p>${money(sale.Total, { currency: true })} from ${showTime(sale.CompletedAt)}. The goods go back to stock and the money goes back to the customer. The sale stays in the list, marked as voided.</p>
       ${ownEntry && html`<${Notice} tone="info" title="You made this sale yourself">Another supervisor has to void it. If nobody else is there, take the goods back instead.<//>`}<//>`}
   <//>`;

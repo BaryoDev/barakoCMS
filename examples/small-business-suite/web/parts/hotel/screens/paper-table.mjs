@@ -1,7 +1,7 @@
 import { html, SheetTable, showDate } from '../../../shell/kit.mjs';
 import { cellValue } from '../../../shell/csv.mjs';
 
-const SIZES = [[7, 1], [9, 0.8], [11, 0.68], [Infinity, 0.58]];
+const SIZES = [[7, 1], [9, 0.8], [11, 0.68], [12, 0.58], [Infinity, 0.52]];
 const folded = { whiteSpace: 'normal' };
 const narrow = (c) => ({ ...shortDay(c), title: html`<span style=${folded}>${c.title}</span>` });
 const shortDay = (c) => (c.type === 'date' ? { ...c, type: 'text', value: (row) => showDate(cellValue(c, row), 'short') } : c);

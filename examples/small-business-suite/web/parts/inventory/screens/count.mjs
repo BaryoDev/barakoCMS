@@ -80,6 +80,7 @@ function CountForm({ store, ctx, run, navigate, stock }) {
     <${Narrow}><${PlaceSelect} label="Where" places=${lists.places} ...${form.field('place')} /><//>
     ${narrow ? html`<details><summary>Choose items, print a sheet or load a file</summary>${choices}</details>` : choices}
     <${Narrow}><${ItemPicker} label="Go to an item" items=${stock.rows.map((r) => r.item)} units=${lists.units} onPick=${go} /><//>
+    ${narrow && count > 0 && html`<${Row}><${Button} icon="check" busy=${form.busy} onClick=${() => form.submit()}>Save now, ${count} counted<//><//>`}
     <${LineList} title="Items to count" rows=${rows} columns=${columns} name=${(r) => r.name} sub=${(r) => [r.code, r.category].filter(Boolean).join(', ')} empty=${{ title: 'No items to show', body: 'Choose All, or another category.' }} />
     ${wanted.length > limit && html`<${Button} onClick=${() => setLimit(limit + STEP)}>Show more, ${wanted.length - limit} left<//>`}
     ${form.errors.lines && html`<${Notice} tone="bad" live title=${form.errors.lines} />`}

@@ -1,5 +1,5 @@
 // Two changes of a quotation still being made, each one step for the user. The records are only added, so a change is a removal and an addition.
-import { addItems, dropEstimate, removeItem, reviseEstimate } from '../commands.mjs';
+import { addItems, copyItems, dropEstimate, removeItem, reviseEstimate } from '../commands.mjs';
 
 /** { item, change }: puts the changed work item in the place of the old one. */
 export async function changeItem(store, { item, change }, ctx) {
@@ -17,6 +17,12 @@ export async function changeRates(store, input, ctx) {
   const dropped = await dropEstimate(store, { estimate: input.estimate }, ctx);
   const revised = await reviseEstimate(store, { title, date: data.EstimateDate, ...input }, ctx);
   return { ...revised, steps: [...dropped.steps, ...revised.steps] };
+}
+
+/** Puts in the work items a draft is still missing, one part after another. Each part is saved, so a stop in between loses nothing. */
+export async function copyRest(run, estimate) {
+  const saved = ({ result }) => result.left === 0 && { title: `All ${result.count} work items are in`, detail: 'Look at the price, then change what is needed.' };
+  while ((await run(copyItems, { estimate }, { saved })).result.left > 0);
 }
 
 /** The steps from what the work costs the contractor to what the client pays, in words. `parts` holds the amount of each. */

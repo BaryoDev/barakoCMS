@@ -60,11 +60,7 @@ export async function connectServer(baseUrl, config, { packageDocument, selfTran
     if (offline && madeFor !== tenant) throw new StoreError(400, 'This page was open for another business. Reload it, then sign in again.');
     if (!offline) {
       const persistence = lasting ? new IndexedDbPersistence(`suite-${new URL(baseUrl).host}-${tenant}`) : new MemoryPersistence();
-      offline = new OfflineStore(api, {
-        packageDocument, persistence, selfTransitions, timeZone: TIME_ZONE,
-        // A browser refuses its own setTimeout when it is called as the method of another object.
-        schedule: (fn, ms) => setTimeout(fn, ms),
-      });
+      offline = new OfflineStore(api, { packageDocument, persistence, selfTransitions, timeZone: TIME_ZONE });
       madeFor = tenant;
       Object.assign(connection, watchQueue(offline, { lasting }));
       window.addEventListener('online', () => offline.sync().catch((error) => console.warn(error.message)));

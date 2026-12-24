@@ -1,4 +1,4 @@
-import { html, Button, Columns, DataTable, Form, KeyFigure, KeyFigures, Loading, MoneyInput, Notice, Panel, Screen, Select, SheetRows, Stack, TextInput, dec, money, qty, showDate, showTime, useForm, useList, useLoad, useState } from '../../../shell/kit.mjs';
+import { html, Button, Columns, DataTable, Dialog, Form, KeyFigure, KeyFigures, Loading, MoneyInput, Notice, Panel, Screen, Select, SheetRows, Stack, TextInput, dec, money, qty, showDate, showTime, useForm, useList, useLoad, useState } from '../../../shell/kit.mjs';
 import { openShift } from '../commands.mjs';
 import { CashCount, countGiven, countTotal } from '../../hotel/screens/cash-count.mjs';
 import { ListTable } from '../../hotel/screens/list-table.mjs';
@@ -22,7 +22,7 @@ export function Shift({ store, ctx, run, navigate, params }) {
 }
 
 function PastShifts({ rows, staff, navigate }) {
-  return html`<${Panel} title="Earlier shifts"><${ListTable} caption="Earlier shifts" file="shifts" rows=${rows} sort="-ClosedAt" pageSize=${20} onOpen=${(s) => navigate('pos-shift', { id: s.id })} empty=${{ title: 'No closed shifts yet' }} columns=${[
+  return html`<${Panel} title="Earlier shifts"><${ListTable} caption="Earlier shifts" file="shifts" rows=${rows} sort="-ClosedAt" pageSize=${10} onOpen=${(s) => navigate('pos-shift', { id: s.id })} empty=${{ title: 'No closed shifts yet' }} columns=${[
     { key: 'Number', title: 'Shift' }, { key: 'cashier', title: 'Cashier', value: (s) => staff.find((p) => p.id === s.Cashier)?.Name ?? '' }, { key: 'Drawer', title: 'Drawer' }, { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'ClosedAt', title: 'Closed', type: 'datetime' },
     { key: 'CountedCash', title: 'Cash counted', type: 'money' }, { key: 'OverShort', title: 'Over or short', type: 'money', total: true }]} /><//>`;
 }
@@ -62,12 +62,13 @@ function OneShift({ store, ctx, run, navigate, till, past, id }) {
   const read = useLoad(() => readShift(store, id), [store, id]);
   const [closing, setClosing] = useState(false);
   const [printing, setPrinting] = useState(false);
+  const [earlier, setEarlier] = useState(false);
   const r = read.value;
   const s = r?.shift;
   const open = s?.state === 'Open';
   if (closing && open) return html`<${CloseShift} ...${{ store, ctx, run, till, report: r, onBack: () => setClosing(false), onClosed: () => { setClosing(false); ctx.update({ shift: null, businessDate: null }); navigate('pos-shift', { id }); } }} />`;
   return html`<${Screen} title=${s ? `Shift ${s.Number ?? ''}` : 'Shift'} sub=${s && `${r.cashier}, ${s.Drawer}. Opened ${showTime(s.OpenedAt)}. ${open ? 'Open now' : `Closed ${showTime(s.ClosedAt)}`}`}
-    more=${s && html`<${Button} icon="print" onClick=${() => setPrinting(true)}>Print the shift report<//>`}
+    more=${s && html`<${Button} icon="print" onClick=${() => setPrinting(true)}>Print the shift report<//><${Button} onClick=${() => setEarlier(true)}>Earlier shifts<//>`}
     main=${s && (open ? html`<${Button} main icon="lock" onClick=${() => setClosing(true)}>Count and close the shift<//>` : !till.shift && html`<${Button} main onClick=${() => navigate('pos-shift')}>Open a new shift<//>`)}>
     <${Loading} of=${read}>${() => html`<${Stack}>
       ${!open && html`<${Notice} tone=${overShortWords(r.overShort) === 'Exact' ? 'good' : 'wait'} title=${overShortWords(r.overShort) === 'Exact' ? 'The cash was exact' : `${overShortWords(r.overShort)} by ${money(dec(r.overShort).abs(), { currency: true })}`}>${s.CloseNote || 'This shift is closed and can no longer change.'}<//>`}
@@ -79,9 +80,9 @@ function OneShift({ store, ctx, run, navigate, till, past, id }) {
         <${Panel} title="Sales of this shift"><${Sums} label="Sales of this shift" rows=${salesRows(r)} /><//>
       <//>
       ${r.takenOut.length > 0 && html`<${Panel} title="Taken out of the drawer"><${DataTable} caption="Taken out" rows=${r.takenOut} columns=${[{ key: 'number', title: 'Number' }, { key: 'what', title: 'What' }, { key: 'note', title: 'For' }, { key: 'amount', title: 'Amount', type: 'money', total: true }]} /><//>`}
-      <${Panel} title="Payments in this shift"><${ListTable} caption="Payments" file=${`shift-${s.Number}-payments`} columns=${paymentColumns} rows=${r.payments} sort="-PaidAt" pageSize=${20} onOpen=${(p) => p.Sale && navigate('pos-sale', { id: p.Sale })} openLabel="Open the sale of payment" empty=${{ title: 'No payments yet' }} /><//>
+      <${Panel} title="Payments in this shift"><${ListTable} caption="Payments" file=${`shift-${s.Number}-payments`} columns=${paymentColumns} rows=${r.payments} sort="-PaidAt" pageSize=${10} onOpen=${(p) => p.Sale && navigate('pos-sale', { id: p.Sale })} openLabel="Open the sale of payment" empty=${{ title: 'No payments yet' }} /><//>
     <//>`}<//>
-    <${PastShifts} rows=${past.filter((x) => x.id !== id)} staff=${till.staff} navigate=${navigate} />
+    ${earlier && html`<${Dialog} open title="Earlier shifts" size="large" onClose=${() => setEarlier(false)}><${PastShifts} rows=${past.filter((x) => x.id !== id)} staff=${till.staff} navigate=${navigate} /><//>`}
     ${printing && html`<${ReportPrint} store=${store} ctx=${ctx} name="shift-report" title="Shift report" number=${s.Number} sizes onClose=${() => setPrinting(false)}>${(size) => html`<${ShiftSheet} r=${r} small=${size === '80mm'} />`}<//>`}
   <//>`;
 }

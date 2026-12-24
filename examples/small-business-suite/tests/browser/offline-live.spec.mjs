@@ -126,16 +126,12 @@ async function signOut(page) {
   await page.getByLabel('User name').waitFor();
 }
 
-/** A guest in a room that is free tonight. */
+/** A booking to charge things to, on a day of its own so that the checks can be run again on the same server. */
 async function guest(page) {
   const [rooms, nights] = [await boss.list('room'), await boss.list('roomNight')];
-  const types = new Map((await boss.list('roomType')).map((type) => [type.id, type.data]));
-  const taken = new Set(nights.filter((night) => night.state !== 'Released').map((night) => night.data.Room));
-  const room = rooms.find((candidate) => !taken.has(candidate.id) && types.get(candidate.data.RoomType).Use === 'Guest');
-  assert.ok(room, 'No room is free. Use a fresh server.');
-  const { id } = await does(page, 'hotel', 'book', { customer: { FirstName: 'Ana', LastName: `Reyes ${randomUUID().slice(0, 4)}` }, rooms: [{ room: room.id }], arrival: today(), departure: addDays(today(), 1), adults: 1, source: 'WalkIn' });
-  await does(page, 'hotel', 'checkIn', { booking: id });
-  return id;
+  const taken = new Set(nights.map((night) => `${night.data.Room}|${night.data.Night}`));
+  const day = (function free(ahead) { return taken.has(`${rooms[0].id}|${addDays(today(), ahead)}`) ? free(ahead + 1) : addDays(today(), ahead); })(30);
+  return (await does(page, 'hotel', 'book', { customer: { FirstName: 'Ana', LastName: 'Reyes' }, rooms: [{ room: rooms[0].id }], arrival: day, departure: addDays(day, 1), adults: 1, source: 'Phone' })).id;
 }
 
 // The checks

@@ -13,7 +13,7 @@ const sample = readFileSync(new URL('./hotel-sample.mjs', import.meta.url));
 const PEOPLE = ['Owner', 'Supervisor', 'Front desk', 'Cashier', 'Housekeeping', 'Bookkeeper'];
 const personId = (role) => `00000000-0000-4000-8000-${String(PEOPLE.indexOf(role) + 1).padStart(12, '0')}`;
 
-async function openHotel(browser, site, name, width, role) {
+async function openHotel(browser, site, name, width, role, signIn) {
   const context = await browser.newContext({ viewport: { width, height: width < 700 ? 844 : 900 }, timezoneId: 'Asia/Manila', hasTouch: width < 700 });
   await context.addInitScript((id) => localStorage.setItem('suite:demo-user', JSON.stringify(id)), personId(role));
   const page = await context.newPage();
@@ -27,6 +27,7 @@ async function openHotel(browser, site, name, width, role) {
   let step = 0;
   const picture = (label) => process.env.SHOTS && dialog.count().then((open) => page.screenshot({ path: `${process.env.SHOTS}/${name}-${width}-${label}.png`, fullPage: !open }));
   await page.goto(`${site.url}/index.html#hotel-desk`);
+  if (signIn) await signIn(page);
   return {
     page, main, dialog, problems, picture,
     keep: async (label) => {
@@ -44,12 +45,12 @@ async function openHotel(browser, site, name, width, role) {
   };
 }
 
-/** Runs the steps on the sample above, or with demo on the demo hotel itself: once on a desk screen and once on a phone, signed in with one role. The page must report no fault of its own. */
-export async function check(name, title, steps, { role = 'Front desk', demo = false } = {}) {
-  const site = await serve({ roots: [process.env.OVERLAY, WEB].filter(Boolean), extra: demo ? {} : { '/demo/index.mjs': sample } });
+/** Runs the steps on the sample above, or with demo on the demo hotel itself: once on a desk screen and once on a phone, signed in with one role. site and signIn are for a running server. The page must report no fault of its own. */
+export async function check(name, title, steps, { role = 'Front desk', demo = false, site: own, signIn } = {}) {
+  const site = own ?? await serve({ roots: [process.env.OVERLAY, WEB].filter(Boolean), extra: demo ? {} : { '/demo/index.mjs': sample } });
   const browser = await chromium.launch();
   for (const width of [1280, 390]) {
-    const hotel = await openHotel(browser, site, name, width, role);
+    const hotel = await openHotel(browser, site, name, width, role, signIn);
     try {
       await steps(hotel);
       assert.deepEqual(hotel.problems, []);
@@ -62,7 +63,7 @@ export async function check(name, title, steps, { role = 'Front desk', demo = fa
     await hotel.page.context().close();
   }
   await browser.close();
-  await site.close();
+  if (!own) await site.close();
 }
 
 /** Opens a shift with 2,500.00 in the drawer. */

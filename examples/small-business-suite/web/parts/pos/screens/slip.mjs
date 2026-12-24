@@ -13,11 +13,15 @@ function lineRows(slip, sign = 1) {
   });
 }
 
-function totalRows({ totals, lines }) {
+function totalRows({ totals, lines, returnOf }) {
   const shown = lines.reduce((all, l) => all.add(dec(l.gross)), dec(0));
-  return [
+  // The lines of a return hold what was paid, discount already off.
+  const cut = returnOf !== null ? [] : [
     ['Before discount', money(shown)], some(totals.statutoryDiscount) && ['Discount by law', money(dec(totals.statutoryDiscount).neg())], some(totals.otherDiscount) && ['Discount', money(dec(totals.otherDiscount).neg())],
-    some(totals.lessVat) && ['VAT taken off', money(dec(totals.lessVat).neg())], ['TOTAL', money(totals.total, { currency: true }), 'strong'],
+    some(totals.lessVat) && ['VAT taken off', money(dec(totals.lessVat).neg())],
+  ];
+  return [
+    ...cut, ['TOTAL', money(totals.total, { currency: true }), 'strong'],
     ['VAT sales', money(totals.vatable), 'note'], ['VAT', money(totals.vat), 'note'], ['VAT-exempt sales', money(dec(totals.exempt).add(dec(totals.zeroRated))), 'note'],
   ];
 }

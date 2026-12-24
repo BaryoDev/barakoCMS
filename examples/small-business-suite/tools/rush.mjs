@@ -27,7 +27,7 @@ const cents = (amount) => Math.round(amount * 100);
 const sum = (rows, amount) => rows.reduce((total, row) => total + amount(row), 0);
 const PRICE = 112000;
 const REFUSALS = new Set([400, 409, 422]);
-const TECHNICAL = /answered \d|exception|concurren|undefined|\bnull\b|unexpected|constraint|stream|steps\[|[0-9a-f]{8}-[0-9a-f]{4}/i;
+const TECHNICAL = /^The rule '|moves \w+ to \w+|answered \d|exception|concurren|undefined|\bnull\b|unexpected|constraint|stream|steps\[|[0-9a-f]{8}-[0-9a-f]{4}/i;
 
 function chance(seed) {
   let state = seed;
@@ -40,6 +40,7 @@ function chance(seed) {
 export class Rush {
   findings = [];
   reports = [];
+  requests = 0;
 
   constructor({ baseUrl, password, username = 'admin', as = 'clerk', seed = 1, clerks = 200, crowd = 50 }) {
     Object.assign(this, { baseUrl, password, username, as, clerks, crowd, pick: chance(seed), today: dateOf(Date.now()), mark: randomUUID().slice(0, 6), ids: {} });
@@ -84,7 +85,11 @@ export class Rush {
 
   /** Each clerk works on a device of their own: another store object on the same sign-in. */
   device(store = this.crew) {
-    const own = new ApiStore({ baseUrl: this.baseUrl, packageDocument, timeoutMs: 120_000 });
+    const counting = (...args) => {
+      this.requests += 1;
+      return fetch(...args);
+    };
+    const own = new ApiStore({ baseUrl: this.baseUrl, packageDocument, fetch: counting, timeoutMs: 120_000 });
     own.resume(store.session);
     return own;
   }
@@ -109,16 +114,27 @@ export class Rush {
   // What many do at once
 
   differs(scene, what, detail) {
-    this.findings.push({ scene, what, detail });
+    const known = this.findings.find((finding) => finding.scene === scene && finding.what === what);
+    if (known) known.times += 1;
+    else this.findings.push({ scene, what, detail, times: 1 });
   }
 
   same(scene, what, expected, found) {
     if (JSON.stringify(expected) !== JSON.stringify(found)) this.differs(scene, what, `expected ${JSON.stringify(expected)}, found ${JSON.stringify(found)}`);
   }
 
+  /** One alone, to compare the times with. */
+  async alone() {
+    const at = Date.now();
+    this.requests = 0;
+    await this.do('book', this.guest([this.rooms[9]], 1, { input: { arrival: plus(this.today, 60), departure: plus(this.today, 61), checkInNow: false } }), { store: this.device() });
+    this.reports.push({ scene: 'one booking with nobody else', count: 1, passed: 1, seconds: (Date.now() - at) / 1000, slowest: (Date.now() - at) / 1000, messages: {}, note: `${this.requests} requests` });
+  }
+
   /** Everybody at once. Whoever is refused must get an answer in words, and never a server error. */
   async together(scene, count, act) {
     const started = Date.now();
+    this.requests = 0;
     const answers = await Promise.all(Array.from({ length: count }, async (_, index) => {
       const at = Date.now();
       try {
@@ -137,7 +153,7 @@ export class Rush {
       else if (TECHNICAL.test(error.message) || error.message.trim() === '') this.differs(scene, 'a message a clerk cannot act on', error.message);
     }
     const slowest = Math.max(...answers.map((answer) => answer.ms));
-    this.reports.push({ scene, count, passed: count - refused.length, seconds: (Date.now() - started) / 1000, slowest: slowest / 1000, messages });
+    this.reports.push({ scene, count, passed: count - refused.length, seconds: (Date.now() - started) / 1000, slowest: slowest / 1000, messages, note: `${Math.round(this.requests / count)} requests each` });
     return answers;
   }
 
@@ -150,6 +166,7 @@ export class Rush {
 
   async scenes(only, tell = () => {}) {
     const all = {
+      alone: () => this.alone(),
       book: () => this.bookTheSameRooms(), pay: () => this.payOnce(), split: () => this.payInParts(), deposit: () => this.returnOnce(), refund: () => this.refundOnce(),
       leave: () => this.leaveOnce(), move: () => this.moveToOneRoom(), shift: () => this.oneDrawer(), charge: () => this.chargeWhileLeaving(),
       close: () => this.payWhileClosing(), end: () => this.arriveOrCancel(), post: () => this.postOnce(), numbers: () => this.numbers(),
@@ -197,11 +214,10 @@ export class Rush {
     this.same(scene, 'bookings kept', wins.length, bookings.length);
     const isFree = (want) => want.rooms.every((room) => Array.from({ length: want.nights }, (_, n) => `${room} ${plus(want.arrival, n)}`).every((place) => !places.includes(place)));
     const lost = answers.filter((answer) => answer.error && isFree(wanted[answer.index]));
-    this.reports.at(-1).note = `${lost.length} of the refused stays were still free at the end`;
-    for (const { index } of lost.slice(0, 5)) {
+    this.reports.at(-1).note += `; ${lost.length} of the refused stays were still free at the end`;
+    for (const { index } of lost.slice(0, 1)) {
       const { name, rooms: chosen, arrival, nights } = wanted[index];
       await this.do('book', this.guest(chosen, nights, { name: `Again-${name}`, input: { arrival, departure: plus(arrival, nights), checkInNow: false, source: 'Phone' } })).catch((error) => this.differs(scene, 'a free room cannot be booked afterwards', error.message));
-      break;
     }
   }
 
@@ -329,11 +345,13 @@ export class Rush {
 
   /** Numbers run without a gap, whatever was refused in between. */
   async numbers() {
+    const kept = {};
     for (const type of ['booking', 'payment', 'shift', 'journal']) {
       const numbers = (await this.owner.list(type)).map((entry) => Number(entry.data.Number.split('-').at(-1))).sort((a, b) => a - b);
       this.same('numbers', `${type} numbers without a gap or a double`, numbers.length, new Set(numbers).size === numbers.length ? numbers.at(-1) ?? 0 : -1);
-      this.reports.push({ scene: `numbers of ${type}`, count: numbers.length, passed: numbers.length, seconds: 0, slowest: 0, messages: {} });
+      kept[type] = numbers.length;
     }
+    console.log(`numbers looked at: ${JSON.stringify(kept)}`);
   }
 }
 
@@ -351,7 +369,7 @@ async function main() {
       for (const [text, times] of Object.entries(messages).sort(([, a], [, b]) => b - a)) console.log(`    ${String(times).padStart(4)} x ${text}`);
     }
   });
-  for (const { scene, what, detail } of rush.findings) console.log(`DIFFERENCE (as ${values.as}, seed ${values.seed}) ${scene}: ${what}\n    ${detail}`);
+  for (const { scene, what, detail, times } of rush.findings) console.log(`DIFFERENCE (as ${values.as}, seed ${values.seed}, ${times} times) ${scene}: ${what}\n    ${detail}`);
   if (rush.findings.length === 0) console.log(`No difference found, working as ${values.as}.`);
   process.exitCode = rush.findings.length > 0 ? 1 : 0;
 }

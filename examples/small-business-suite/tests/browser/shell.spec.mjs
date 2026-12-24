@@ -88,6 +88,28 @@ for (const width of [360, 768, 1280]) {
   }
 }
 
+check('Changes that come in a burst make a list read again once more, not once for each', async () => {
+  const page = await open();
+  const seen = await page.evaluate(async () => {
+    const { html, render, useLoad } = await import('./shell/kit.mjs');
+    let tell;
+    let stored = 0;
+    let reads = 0;
+    const store = { on: (event, fn) => { tell = fn; return () => {}; } };
+    const read = async () => { reads++; const value = stored; await new Promise((done) => setTimeout(done, 60)); return value; };
+    const List = () => html`<p id="burst">${useLoad(read, [store]).value}</p>`;
+    const place = document.body.appendChild(document.createElement('div'));
+    render(html`<${List} />`, place);
+    await new Promise((done) => setTimeout(done, 150));
+    for (let i = 0; i < 20; i++) { stored++; tell({}); await new Promise((done) => setTimeout(done, 5)); }
+    await new Promise((done) => setTimeout(done, 300));
+    return { reads, shown: place.textContent };
+  });
+  assert.equal(seen.shown, '20');
+  assert.ok(seen.reads <= 5, `the list was read ${seen.reads} times`);
+  await done(page);
+});
+
 check('Every installed part opens', async () => {
   const page = await open('#setup-device');
   const failed = await page.evaluate(async () => (await import('./shell/device-screen.mjs')).failedParts);

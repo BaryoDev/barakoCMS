@@ -10,10 +10,10 @@ import { CollectDialog } from './collect.mjs';
 import { NewCustomer } from './sell-customer.mjs';
 import { isManager } from './approve.mjs';
 
-const AGES = [['notDue', 'Not due yet'], ['days30', '1 to 30 days late'], ['days60', '31 to 60'], ['days90', '61 to 90'], ['over90', 'Over 90']];
+const AGES = [['notDue', 'Not due yet'], ['days30', '1 to 30 late'], ['days60', '31 to 60'], ['days90', '61 to 90'], ['over90', 'Over 90']];
 const NAMED = [{ key: 'name', title: 'Customer' }, { key: 'phone', title: 'Phone' }];
-const AMOUNTS = [...AGES.map(([key, title]) => ({ key, title, type: 'money', total: true })), { key: 'total', title: 'Owed', type: 'money', total: true }];
-const LISTED = [...NAMED, { key: 'creditLimit', title: 'Credit limit', type: 'money' }, ...AMOUNTS];
+const AMOUNTS = [{ key: 'total', title: 'Owed', type: 'money', total: true }, ...AGES.map(([key, title]) => ({ key, title, type: 'money', total: true }))];
+const LISTED = [NAMED[0], ...AMOUNTS, { key: 'creditLimit', title: 'Credit limit', type: 'money' }, NAMED[1]];
 
 async function readAccounts(store, date, ctx) {
   const [owed, customers] = await Promise.all([receivables(store, { date }, ctx), listAll(store, 'customer')]);
@@ -47,7 +47,7 @@ export function Accounts({ store, ctx, run, navigate }) {
 const WHAT = { Sale: 'Bought on account', Payment: 'Payment, thank you', Return: 'Goods returned' };
 const statementColumns = [
   { key: 'date', title: 'Date', type: 'date' }, { key: 'number', title: 'Number' }, { key: 'what', title: 'What', value: (r) => [WHAT[r.what] ?? r.what, r.reference].filter(Boolean).join(', ') },
-  { key: 'charge', title: 'Charge', type: 'money', total: true, value: (r) => (above(r.amount) ? r.amount : '') }, { key: 'payment', title: 'Payment', type: 'money', total: true, value: (r) => (above(r.amount) ? '' : dec(r.amount).neg()) }, { key: 'balance', title: 'Balance', type: 'money' },
+  { key: 'charge', title: 'Charge', type: 'money', total: true, value: (r) => (above(r.amount) ? r.amount : '') }, { key: 'payment', title: 'Payment', type: 'money', total: true, value: (r) => (dec(r.amount).cmp(0) < 0 ? dec(r.amount).neg() : '') }, { key: 'balance', title: 'Balance', type: 'money' },
 ];
 
 export function Account({ store, ctx, run, navigate, params }) {

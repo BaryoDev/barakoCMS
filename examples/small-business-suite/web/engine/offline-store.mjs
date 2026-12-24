@@ -53,13 +53,14 @@ export class OfflineStore {
   #seq = 0;
   #moment = 0;
   #failures = 0;
+  #changed = new Map();
   #timer = null;
   #closed = false;
   #sending = null;
   #following = null;
   #turn;
 
-  constructor(api, { packageDocument, persistence = new MemoryPersistence(), clock = () => new Date(), selfTransitions = {}, timeZone = 'UTC', schedule = setTimeout } = {}) {
+  constructor(api, { packageDocument, persistence = new MemoryPersistence(), clock = () => new Date(), selfTransitions = {}, timeZone = 'UTC', schedule = (fn, ms) => setTimeout(fn, ms) } = {}) {
     this.#api = api;
     this.#packages = packageDocument instanceof PackageView ? packageDocument : new PackageView(packageDocument);
     this.#persistence = persistence;
@@ -224,6 +225,7 @@ export class OfflineStore {
 
   #startSending() {
     this.#sending = this.#sendAll().catch((error) => {
+      this.#tellSent();
       // What was being sent is still queued on the device, so it is tried again.
       this.#later();
       throw error;
@@ -257,6 +259,7 @@ export class OfflineStore {
       if (!item && !this.#online) await this.#reach(() => this.#api.probe()).catch(() => {});
       again = item !== undefined && await this.#sendOne(item);
     }
+    this.#tellSent();
     if (this.#online && !this.#needsSignIn) await this.#refreshStale().catch((error) => {
       // Everything was sent. Only reading it back failed, and that is tried again.
       if (!(error instanceof StoreError)) throw error;
@@ -303,7 +306,7 @@ export class OfflineStore {
       this.#queue.splice(this.#queue.indexOf(item), 1);
     });
     this.#settle(item, (waiter) => waiter.resolve(answer ?? { steps: stepsOf(item), replayed: true }));
-    this.#tell(item);
+    this.#moved(item);
   }
 
   async #refuse(item, error) {
@@ -321,13 +324,13 @@ export class OfflineStore {
       await this.#rebuild();
     });
     this.#settle(item, (waiting) => waiting.reject(error));
-    this.#tell(item);
+    this.#moved(item);
   }
 
   async #postpone(item, error) {
     this.#needsSignIn = error.status === 401;
     await this.#stopWaiting();
-    this.#tell(item);
+    this.#moved(item);
     if (!this.#needsSignIn) this.#later();
   }
 
@@ -578,6 +581,19 @@ export class OfflineStore {
     }
     this.#seq = Math.max(0, ...records.filter(([key]) => /^(queue|log):/.test(key)).map(([key]) => Number(key.split(':')[1])));
     await this.#rebuild();
+  }
+
+  /** Every screen reads its lists again on a change, so while a queue is sent they are told once, at the end. */
+  #moved(item) {
+    this.#emit('queue', this.status);
+    for (const id of item.writes) this.#changed.set(id, { id, type: this.#typeOf(item, id) });
+  }
+
+  #tellSent() {
+    if (this.#changed.size === 0) return;
+    const changed = [...this.#changed.values()];
+    this.#changed.clear();
+    this.#tellChange(changed);
   }
 
   #tell(item) {

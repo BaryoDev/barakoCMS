@@ -49,7 +49,7 @@ async function openShop(browser, site, { name, width, role, first }) {
     pick: async (label, find) => {
       const search = page.getByRole('combobox', { name: label }).first();
       await search.fill(find);
-      await page.getByRole('option').first().click();
+      await page.locator('[role="option"]').first().click();
     },
     /** The figure next to a label in the line of one item, on a desk or on a phone. */
     line: (item) => page.locator('[data-line]').filter({ hasText: item }).first(),

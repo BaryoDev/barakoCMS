@@ -1,6 +1,6 @@
 // The till commands with a line in the activity log, saved together with the change. input.log is { action, subject, id, detail, reason, approver }
 // or a list of them; without an id the note is about what the command made.
-import { STEP_LIMIT, command, create, fail, isBlank } from '../../inventory/commands/common.mjs';
+import { STEP_LIMIT, command, create, fail, isBlank, transition } from '../../inventory/commands/common.mjs';
 import { note } from '../../hotel/commands/approvals.mjs';
 import { closeShift, collect, dropTicket, parkTicket, returnGoods, sell, voidSale } from '../commands.mjs';
 import { quick } from './catalog.mjs';
@@ -16,7 +16,12 @@ const noted = (make) => async (store, { log, by, ...input }, ctx) => {
   return { ...made, steps: [...made.steps, ...notes] };
 };
 
-export const sellNoted = noted((store, input, ctx) => sell(quick(store), input, ctx));
+/** A held entry keeps the customer it was held for, so a sale that no longer has one is saved as a new sale and the held entry is dropped with it. */
+export const sellNoted = noted(async (store, { withoutCustomer, ticket, ...input }, ctx) => {
+  if (!withoutCustomer) return sell(quick(store), { ...input, ticket }, ctx);
+  const made = await sell(quick(store), input, ctx);
+  return { ...made, steps: [transition(ticket, 'Cancel', { EndReason: 'Finished as a sale without a customer.' }), ...made.steps] };
+});
 export const parkNoted = noted((store, input, ctx) => parkTicket(quick(store), input, ctx));
 export const dropNoted = noted(dropTicket);
 export const voidNoted = noted(voidSale);

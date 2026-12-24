@@ -16,6 +16,7 @@ export const HOTEL_REASONS = {
   perCharge: suite('Each charge is discounted and rounded to the centavo by itself, so the charges shown always add up to the total.'),
   discountOnce: suite('A discount is taken off once, also on a booking just made.'),
   discountKind: suite('A discount takes off what its kind says, a percent or an amount or both, and leaves out a figure that belongs to another kind.'),
+  notOnDeduction: suite('A percent off is taken from what is charged. A deduction already lowers the bill, so it is not made smaller by the percent.'),
   floor: suite('A discount can bring a charge down to zero and no lower.'),
   lastDiscount: suite('A new discount takes the place of the one before it. Discounts are not taken one on top of the other.'),
   amountPerCharge: ask('An amount off is taken once from the whole charge, not from each piece.'),
@@ -26,13 +27,14 @@ export const HOTEL_REASONS = {
   qtyAboveZero: suite('A charge has a quantity above zero, so a line of nothing is refused and has no total.'),
   // Balance and leaving
   afterDiscounts: suite('The bill has one balance on every screen, after all discounts.'),
-  wholeBill: suite('Everything on the bill counts in its balance, restaurant charges included.'),
+  wholeBill: suite('The bill has one balance on every screen: every charge counts, the restaurant included, and every discount is taken off.'),
   settleRule: suite('A guest can leave when the bill comes to nothing after every discount. Money paid too much or a deposit still held is given back first.'),
   // Payments
   perBill: ask('A payment goes against the whole bill and is not divided over rooms, items, halls and packages, so there is no such figure.'),
   onlyWhatIsOwed: suite('No more than what is owed is taken. Cash above it is given back as change, and any other extra can be taken as a deposit.'),
   changeOfTotal: suite('Change is the cash given less what is owed on all the charges together, deductions included.'),
   depositOnce: suite('What was already given back counts, so a deposit cannot be returned twice.'),
+  depositEnough: suite('No more of a deposit can be used than what is left of it, so what remains does not go below zero.'),
   refundIsNotDeposit: suite('Giving back a payment does not touch the deposit: the two are kept apart.'),
   onlyWhatIsOnAccount: suite('No more is taken on account than the guest owes there, so the balance does not go past zero.'),
   creditSales: suite('The statement lists what was charged to the account, each charge by itself and whatever the state of the booking. A payment from a deposit is not credit.'),
@@ -59,5 +61,7 @@ export const HOTEL_REASONS = {
   entryBalances: suite('Every charge, payment and deposit is entered with both its sides, so debits always equal credits.'),
   // Periods
   revenueByNight: suite('A room earns on the night it is used, settled or not, and the last day of a month is a day like any other.'),
+  vatOfSale: suite('The VAT of a booking is worked out from each of its charges after the discount, not copied from a figure saved with the bill.'),
+  lawNeedsCharge: suite('A discount by law is kept with the charge and the ID it was given for. An amount without them is entered as a deduction.'),
   salesOnce: suite('Every booking whose guest left is listed once, paid or not, with the nights it really had and the discounts of its charges.'),
 };
