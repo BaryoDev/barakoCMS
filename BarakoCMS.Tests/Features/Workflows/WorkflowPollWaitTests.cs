@@ -8,6 +8,7 @@ using System.Text.Json;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Features.Workflows;
 using barakoCMS.Infrastructure.Connectors;
+using barakoCMS.Infrastructure.Http;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
 using BarakoCMS.Tests.Features.Config;
@@ -667,6 +668,42 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
         parked.Actions[0].Wait!.Poll!.LastOutcome.Should().Be(WorkflowPollOutcome.TimedOut);
         (await DeliveriesAsync(job.Subject)).Should().HaveCount(
             2, "the request gives up before the poll is cut off, so the hung call is recorded too");
+    }
+
+    [Fact]
+    public async Task A_poll_keeps_an_outbound_time_limit_that_is_shorter_than_its_own()
+    {
+        var job = await RequestAsync();
+        var held = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        OAuthProviderStub.Route(job.Host, async (_, ct) =>
+        {
+            var clock = Stopwatch.StartNew();
+            try
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            finally
+            {
+                held.TrySetResult(clock.Elapsed);
+            }
+
+            return OAuthProviderStub.Json(HttpStatusCode.OK, Done);
+        });
+        using var host = fixture.WithWebHostBuilder(b =>
+        {
+            // The limit every connector call has on this host. A connector holds none of its own.
+            b.UseSetting(OutboundResilienceOptions.AttemptTimeoutSecondsKey, "1");
+            b.ConfigureServices(services =>
+                services.AddHttpClient("ExternalApi").ConfigurePrimaryHttpMessageHandler(() => new OAuthProviderStub()));
+        });
+        host.Services.GetRequiredService<OutboundResilience>().Options.AttemptTimeout.Should().Be(TimeSpan.FromSeconds(1));
+
+        var parked = await OneTickAsync(job, Step(job.Request.Slug), RunnerOn(host.Services));
+
+        parked.Actions[0].Wait!.Poll!.LastOutcome.Should().Be(WorkflowPollOutcome.TimedOut);
+        OAuthProviderStub.CallsTo(job.Host).Should().HaveCount(1);
+        (await held.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct)).Should().BeLessThan(
+            TimeSpan.FromSeconds(5), "the host allows 1 second, and a poll's own limit is 9");
     }
 
     // ---- the bounds --------------------------------------------------------------------------------
