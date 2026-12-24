@@ -151,6 +151,49 @@ public class AssessmentTests(SchoolHost host)
         (await ListIdsAsync(school.Cashier, SchoolTypes.LedgerEntry)).Should().BeEmpty();
     }
 
+    /// <summary>What the first stay still costs is the school's to decide, so the others go on and this one waits for a person.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_learner_who_left_and_came_back_is_passed_over_with_the_reason_and_the_others_are_charged(bool firstStayWasVoided)
+    {
+        var (school, voucher) = await WithFeesAsync();
+        var back = await ApplicantAsync(school, "A");
+        await AnswerAsync(await voucher.AssessAsync());
+        if (firstStayWasVoided)
+        {
+            foreach (var line in (await StatementAsync(school, back.Learner)).GetProperty("lines").EnumerateArray())
+            {
+                await ShouldBeAsync(await school.Cashier.PostAsJsonAsync($"/api/schools/ledger/{line.GetProperty("entryId").GetGuid()}/void", new { voidedOn = "2027-06-12", reason = "Sample reason" }, Ct), HttpStatusCode.OK);
+            }
+        }
+
+        await ShouldBeAsync(await StepAsync(school.Registrar, back.Enrolment, "Cancelled", "2027-06-12", "Sample reason"), HttpStatusCode.OK);
+        var again = await school.ApplyAsync(back.Learner);
+        await school.AddAsync(school.Registrar, SchoolTypes.SubsidyGrant, new { Enrolment = again, Program = "sample-voucher", Amount = 1000, Status = "active" });
+        var other = await ApplicantAsync(school, "B");
+        var before = Centavos((await StatementAsync(school, back.Learner)).GetProperty("familyOwes"));
+
+        var tried = await AnswerAsync(await voucher.AssessAsync(dryRun: true));
+        var answer = await AnswerAsync(await voucher.AssessAsync());
+
+        answer.GetProperty("assessed").EnumerateArray().Should().ContainSingle().Which.GetProperty("enrolmentId").GetGuid().Should().Be(other.Enrolment);
+        var waiting = answer.GetProperty("notDone").EnumerateArray().Should().ContainSingle().Subject;
+        waiting.GetProperty("enrolmentId").GetGuid().Should().Be(again);
+        waiting.GetProperty("reason").GetString().Should().Contain("came back").And.Contain("nothing was charged");
+        tried.GetProperty("notDone").GetRawText().Should().Be(answer.GetProperty("notDone").GetRawText());
+        Centavos((await StatementAsync(school, back.Learner)).GetProperty("familyOwes")).Should().Be(before, "nothing is charged twice by itself");
+        (await school.StoredAsync(again))!.LifecycleState.Should().NotBe("Assessed");
+
+        // A person decided and charged by hand, so the learner goes on, and no fee of the first stay comes back.
+        await school.AddAsync(school.Cashier, SchoolTypes.LedgerEntry, Entry(again, "charge", 1500.25m, on: "2027-06-14"));
+        var after = await AnswerAsync(await voucher.AssessAsync());
+        after.GetProperty("notDone").GetArrayLength().Should().Be(0);
+        after.GetProperty("assessed").EnumerateArray().Should().ContainSingle().Which.GetProperty("charged").GetDecimal().Should().Be(0);
+        (await school.StoredAsync(again))!.LifecycleState.Should().Be("Assessed");
+        Centavos((await StatementAsync(school, back.Learner)).GetProperty("familyOwes")).Should().Be(before + 150_025 - 100_000);
+    }
+
     private async Task<(TestSchool School, VoucherSchool Fees)> WithFeesAsync()
     {
         var school = await OpenAsync(host);

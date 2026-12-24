@@ -36,8 +36,12 @@ internal sealed class RequestValidator : Validator<Request>
 /// <remarks>
 /// <para><c>Stored</c>: False for a dry run.</para>
 /// <para><c>AlreadyDone</c>: Enrolments that had nothing left to do.</para>
+/// <para><c>NotDone</c>: Enrolments nothing was done for because a person has to decide first. The others were still done.</para>
 /// </remarks>
-internal sealed record Response(bool Stored, IReadOnlyList<AssessedEnrolment> Assessed, IReadOnlyList<Guid> AlreadyDone, IReadOnlyList<Guid> LeftOut);
+internal sealed record Response(
+    bool Stored, IReadOnlyList<AssessedEnrolment> Assessed, IReadOnlyList<Guid> AlreadyDone, IReadOnlyList<Guid> LeftOut, IReadOnlyList<EnrolmentNotDone> NotDone);
+
+internal sealed record EnrolmentNotDone(Guid EnrolmentId, Guid LearnerId, string Reason);
 
 /// <remarks>
 /// <para><c>Charged</c>: Pesos charged now.</para>

@@ -24,13 +24,15 @@ async function draw(office) {
     async save(values) {
       const ask = { schoolYear: office.year.StartYear, ...values };
       const preview = await askServer('/api/schools/assessments', { ...ask, dryRun: true });
-      const { byId } = preview.assessed.length ? await learners() : {};
+      const { byId } = preview.assessed.length || preview.notDone.length ? await learners() : {};
       return () => { fill(result, show(ask, preview, byId)); result.querySelector('[tabindex]')?.focus(); };
     },
   });
 
+  const waitingFor = (list, byId) => list.length ? h('div.note.space-above', { id: 'not-done' }, list.map(n => h('p', null, h('b', null, nameOf(byId.get(n.learnerId))), `: ${n.reason}`))) : null;
+
   function show(ask, preview, byId) {
-    if (!preview.assessed.length) return h('div.note.space-above', { tabindex: '-1', id: 'nothing' }, `Nothing to charge in ${grade(ask.gradeLevel)}. ${count(preview.alreadyDone.length, 'learner')} already charged.`);
+    if (!preview.assessed.length) return h('div', { tabindex: '-1' }, h('div.note.space-above', { id: 'nothing' }, `Nothing to charge in ${grade(ask.gradeLevel)}. ${count(preview.alreadyDone.length, 'learner')} already charged.`), waitingFor(preview.notDone, byId));
     const out = new Set();
     const send = once((leaveOut, key) => post('/api/schools/assessments', { ...ask, leaveOut }, key));
     const trouble = h('div');
@@ -57,7 +59,7 @@ async function draw(office) {
       table({ id: 'preview', caption: `${grade(ask.gradeLevel)}, ${yearName(office.year.StartYear)}` }, [
         { label: 'Learner', cell: a => h('label.tick', null, h('input', { type: 'checkbox', checked: true, onchange: e => { if (e.target.checked) out.delete(a.enrolmentId); else out.add(a.enrolmentId); label(); } }), nameOf(byId.get(a.learnerId))) },
         { label: 'Fees', num: true, cell: a => peso(a.charged) }, { label: 'Voucher', num: true, cell: a => peso(a.subsidised) }, { label: 'Due dates', num: true, cell: a => String(a.instalments) },
-      ], preview.assessed), trouble, h('div.actions.bar-below', null, go, button('Do not charge', () => fill(result))));
+      ], preview.assessed), waitingFor(preview.notDone, byId), trouble, h('div.actions.bar-below', null, go, button('Do not charge', () => fill(result))));
   }
 
   return [
