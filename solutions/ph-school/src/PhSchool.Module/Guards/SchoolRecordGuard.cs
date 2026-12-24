@@ -3,6 +3,7 @@ using barakoCMS.Models;
 using Marten;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Hooks;
+using PhSchool.Module.Loading;
 
 namespace PhSchool.Module.Guards;
 
@@ -32,22 +33,44 @@ internal sealed class SchoolRecordGuard : DocumentSessionListenerBase
             throw Refused($"'{policy.Name}' holds school records, so it cannot be event sourced.");
         }
 
-        await RefuseLedgerDeletesAsync(session, [.. pending.DeletionsFor<Content>().Select(d => d.Id).OfType<Guid>()], token);
+        await RefuseDeletesAsync(session, [.. pending.DeletionsFor<Content>().Select(d => d.Id).OfType<Guid>()], token);
 
         var entries = pending.AllChangedFor<Content>().Where(c => IsSchoolType(c.ContentType)).ToList();
         foreach (var entry in entries)
         {
             RefuseMisspelled(entry);
+
+            // A task a workflow makes runs no hook and always carries where it came from.
+            if (entry.SourceRunId is not null || entry.Data.ContainsKey("SourceContentId"))
+            {
+                throw Refused("A workflow cannot make a school record, because none of its checks would run.");
+            }
         }
 
         await RefuseLedgerChangesAsync(session, entries.Where(IsLedger).ToList(), token);
     }
 
-    private static async Task RefuseLedgerDeletesAsync(IDocumentSession session, Guid[] ids, CancellationToken ct)
+    /// <summary>A ledger entry stays, and so does the enrolment that says whose it is.</summary>
+    private static async Task RefuseDeletesAsync(IDocumentSession session, Guid[] ids, CancellationToken ct)
     {
-        if (ids.Length > 0 && (await CommittedAsync(session, ids, ct)).Values.Any(IsLedger))
+        if (ids.Length == 0)
+        {
+            return;
+        }
+
+        var going = await CommittedAsync(session, ids, ct);
+        if (going.Values.Any(IsLedger))
         {
             throw Refused(LedgerEntryHook.Posted);
+        }
+
+        await using var committed = session.DocumentStore.QuerySession(session.TenantId);
+        foreach (var enrolment in going.Values.Where(e => e.ContentType == SchoolTypes.Enrolment))
+        {
+            if ((await new SchoolEntries(committed).PointingAtAsync(SchoolTypes.LedgerEntry, "Enrolment", enrolment.Id, int.MaxValue - 1, ct)).Count > 0)
+            {
+                throw Refused("This enrolment has ledger entries, so it cannot be removed.");
+            }
         }
     }
 

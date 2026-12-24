@@ -107,6 +107,36 @@ public class LedgerTests(SchoolHost host)
     }
 
     [Fact]
+    public async Task An_enrolment_with_ledger_entries_cannot_be_erased_from_under_them()
+    {
+        var school = await OpenAsync(host);
+        var super = await SuperAdminAsync(school);
+        var enrolment = (await school.StoredAsync(await PostedChargeAsync(school)))!.Data["Enrolment"];
+        var unused = await school.ApplyAsync(await school.AddLearnerAsync("Walang singil"));
+
+        await ShouldBeAsync(await super.DeleteAsync($"/api/contents/{enrolment}/erase", Ct), HttpStatusCode.BadRequest);
+
+        (await super.DeleteAsync($"/api/contents/{unused}/erase", Ct)).IsSuccessStatusCode.Should().BeTrue();
+        (await school.StoredAsync(unused)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_workflow_cannot_make_a_score_around_the_class_record_rules()
+    {
+        var school = await OpenAsync(host);
+        var enrolment = await school.EnrolAsync(await school.AddLearnerAsync());
+        var item = await school.AddItemAsync(highest: 20);
+
+        await RunAsync(school, "CreateTask", enrolment, new()
+        {
+            ["ContentType"] = "score", ["Data.Item"] = item.ToString(), ["Data.Class"] = school.Class.ToString(),
+            ["Data.Enrolment"] = enrolment.ToString(), ["Data.Points"] = "999",
+        });
+
+        (await ListIdsAsync(school.Teacher, SchoolTypes.Score)).Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Payment_numbers_have_no_gap_after_refused_and_dry_run_payments()
     {
         var school = await OpenAsync(host);
