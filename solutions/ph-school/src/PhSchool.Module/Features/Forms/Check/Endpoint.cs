@@ -4,7 +4,7 @@ using PhSchool.Module.Forms;
 namespace PhSchool.Module.Features.Forms.Check;
 
 /// <summary>
-/// POST /api/schools/forms/{form}/checkwith the same query as fill. Says what filling this blank would leave
+/// POST /api/schools/forms/{form}/check with the same query as fill. Says what filling this blank would leave
 /// out or cut, without returning the form.
 /// </summary>
 internal sealed class Endpoint(FormFilling filling) : FormEndpoint<Response>(filling)
