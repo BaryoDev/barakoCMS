@@ -51,6 +51,14 @@ public sealed record DrawProblem(DrawProblemKind Kind, string Sheet, string At, 
 
 public static class FormDrawer
 {
+    /// <summary>As <see cref="Draw"/>, and also reports each list that is longer than the form and each value the form has no box for.</summary>
+    /// <exception cref="FormLayoutException">The layout itself has mistakes.</exception>
+    public static DrawnForm DrawAndReportTheRest(FormLayout layout, FormData data)
+    {
+        DrawnForm form = Draw(layout, data);
+        return form with { Problems = [.. form.Problems, .. ListsWithoutARow.Find(layout, data), .. ValuesWithoutABox.Find(ValuesWithoutABox.PathsOf(layout), data)] };
+    }
+
     /// <exception cref="FormLayoutException">The layout itself has mistakes.</exception>
     public static DrawnForm Draw(FormLayout layout, FormData data)
     {

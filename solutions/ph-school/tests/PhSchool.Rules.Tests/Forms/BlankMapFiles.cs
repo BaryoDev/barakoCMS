@@ -11,6 +11,8 @@ internal static class BlankMapFiles
 
     public static string MapFolder { get; } = Path.GetFullPath(Path.Combine(Here(), "../../../forms/maps"));
 
+    public static string LayoutFolder { get; } = Path.Combine(MapFolder, "../layouts");
+
     public static string PinFolder { get; } = Path.Combine(Here(), "Pinned");
 
     public static BlankMap Map(string name) => BlankMap.Parse(File.ReadAllText(Path.Combine(MapFolder, name + ".json")));

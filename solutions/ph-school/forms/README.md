@@ -39,7 +39,21 @@ or a formula the official blank does not have.
 | SF1-SHS to SF4-SHS, SF5A-SHS, SF5B-SHS, SF6-SHS, SF7-SHS | Senior high school |
 | BEEF | Enrollment form, a Word file |
 
-Not ready: SF1, SF2, SF3, SF4 and SF7 for Kindergarten to Grade 10, and the report card, SF9.
+## Forms in our own layout
+
+We have not found the official blanks of SF1, SF2, SF3, SF4, SF7 and SF9 for Kindergarten to Grade 10. For these
+the system draws a sheet of its own. Each page says that it is the school's own layout and not the official form.
+It asks for what the official senior high school form of the same number asks for, without semester, track and
+course. Ask your division office whether it takes these sheets before you hand them in.
+
+- SF1 also has mother tongue, ethnic group and learning modality.
+- SF2 has five weeks from Monday to Friday and no Saturday.
+- SF3 has room for ten books.
+- SF4 has one line for each section, and a second sheet with one line for each grade level.
+- SF7 has room for six subjects for each teacher.
+- SF9 is the report card of this system.
+
+If you have an official blank of one of these forms, send it to us empty. Then the system can fill that one.
 
 The senior high school forms SF1 to SF7 are sheets of one Excel file. A filled copy is that whole file with
 only one sheet filled. Print only the sheet you need.

@@ -1,0 +1,200 @@
+SF4 by section!A3	School name: {school.name}	left:  | above: The school's own layout, not the official DepEd  / Monthly movement and attendance of learners (the | here:  | below: 
+SF4 by section!A4	District: {school.district}	left:  | above: The school's own layout, not the official DepEd  / Monthly movement and attendance of learners (the | here:  | below: 
+SF4 by section!A5	Month: {month}	left:  | above: The school's own layout, not the official DepEd  / Monthly movement and attendance of learners (the | here:  | below: Grade level
+SF4 by section!A10:A35	{sections.0.gradeLevel} to {sections.25.gradeLevel}	left:  | above: Grade level / The school's own layout, not the official DepEd  / Monthly movement and attendance of learners (the | here:  | below: 
+SF4 by section!M3	School ID: {school.id}	left:  | above: The school's own layout, not the official DepEd  / Monthly movement and attendance of learners (the | here:  | below: 
+SF4 by section!M4	Division: {school.division}	left:  | above: The school's own layout, not the official DepEd  / Monthly movement and attendance of learners (the | here:  | below: 
+SF4 by section!M10:M35	{sections.0.droppedOut.before.male} to {sections.25.droppedOut.before.male}	left:  | above: M / Before this month / No longer in school | here:  | below: 
+SF4 by section!M36	{totals.all.droppedOut.before.male}	left: Total for the school | above: M / Before this month / No longer in school | here:  | below: 
+SF4 by section!AE3	School year: {schoolYear}	left:  | above: The school's own layout, not the official DepEd  / Monthly movement and attendance of learners (the | here:  | below: 
+SF4 by section!AE4	Region: {school.region}	left:  | above: The school's own layout, not the official DepEd  / Monthly movement and attendance of learners (the | here:  | below: 
+SF4 by section!AE10:AE35	{sections.0.transferredIn.before.male} to {sections.25.transferredIn.before.male}	left:  | above: M / Before this month / Transferred in | here:  | below: 
+SF4 by section!AE36	{totals.all.transferredIn.before.male}	left: Total for the school | above: M / Before this month / Transferred in | here:  | below: 
+SF4 by section!D10:D35	{sections.0.registered.male} to {sections.25.registered.male}	left:  | above: M / Registered learners as of the end of the month / The school's own layout, not the official DepEd  | here:  | below: 
+SF4 by section!D36	{totals.all.registered.male}	left: Total for the school | above: M / Registered learners as of the end of the month / The school's own layout, not the official DepEd  | here:  | below: 
+SF4 by section!E10:E35	{sections.0.registered.female} to {sections.25.registered.female}	left:  | above: F / Registered learners as of the end of the month / The school's own layout, not the official DepEd  | here:  | below: 
+SF4 by section!E36	{totals.all.registered.female}	left: Total for the school | above: F / Registered learners as of the end of the month / The school's own layout, not the official DepEd  | here:  | below: 
+SF4 by section!F10:F35	{sections.0.registered.total} to {sections.25.registered.total}	left:  | above: T / Registered learners as of the end of the month / The school's own layout, not the official DepEd  | here:  | below: 
+SF4 by section!F36	{totals.all.registered.total}	left: Total for the school | above: T / Registered learners as of the end of the month / The school's own layout, not the official DepEd  | here:  | below: 
+SF4 by section!G10:G35	{sections.0.attendance.dailyAverage.male} to {sections.25.attendance.dailyAverage.male}	left:  | above: M / Daily average / Attendance | here:  | below: 
+SF4 by section!G36	{totals.all.attendance.dailyAverage.male}	left: Total for the school | above: M / Daily average / Attendance | here:  | below: 
+SF4 by section!H10:H35	{sections.0.attendance.dailyAverage.female} to {sections.25.attendance.dailyAverage.female}	left:  | above: F / Daily average / Attendance | here:  | below: 
+SF4 by section!H36	{totals.all.attendance.dailyAverage.female}	left: Total for the school | above: F / Daily average / Attendance | here:  | below: 
+SF4 by section!I10:I35	{sections.0.attendance.dailyAverage.total} to {sections.25.attendance.dailyAverage.total}	left:  | above: T / Daily average / Attendance | here:  | below: 
+SF4 by section!I36	{totals.all.attendance.dailyAverage.total}	left: Total for the school | above: T / Daily average / Attendance | here:  | below: 
+SF4 by section!J10:J35	{sections.0.attendance.percent.male} to {sections.25.attendance.percent.male}	left:  | above: M / Percentage for the month / Attendance | here:  | below: 
+SF4 by section!J36	{totals.all.attendance.percent.male}	left: Total for the school | above: M / Percentage for the month / Attendance | here:  | below: 
+SF4 by section!K10:K35	{sections.0.attendance.percent.female} to {sections.25.attendance.percent.female}	left:  | above: F / Percentage for the month / Attendance | here:  | below: 
+SF4 by section!K36	{totals.all.attendance.percent.female}	left: Total for the school | above: F / Percentage for the month / Attendance | here:  | below: 
+SF4 by section!L10:L35	{sections.0.attendance.percent.total} to {sections.25.attendance.percent.total}	left:  | above: T / Percentage for the month / Attendance | here:  | below: 
+SF4 by section!L36	{totals.all.attendance.percent.total}	left: Total for the school | above: T / Percentage for the month / Attendance | here:  | below: 
+SF4 by section!N10:N35	{sections.0.droppedOut.before.female} to {sections.25.droppedOut.before.female}	left:  | above: F / Before this month / No longer in school | here:  | below: 
+SF4 by section!N36	{totals.all.droppedOut.before.female}	left: Total for the school | above: F / Before this month / No longer in school | here:  | below: 
+SF4 by section!O10:O35	{sections.0.droppedOut.before.total} to {sections.25.droppedOut.before.total}	left:  | above: T / Before this month / No longer in school | here:  | below: 
+SF4 by section!O36	{totals.all.droppedOut.before.total}	left: Total for the school | above: T / Before this month / No longer in school | here:  | below: 
+SF4 by section!P10:P35	{sections.0.droppedOut.month.male} to {sections.25.droppedOut.month.male}	left:  | above: M / This month / No longer in school | here:  | below: 
+SF4 by section!P36	{totals.all.droppedOut.month.male}	left: Total for the school | above: M / This month / No longer in school | here:  | below: 
+SF4 by section!Q10:Q35	{sections.0.droppedOut.month.female} to {sections.25.droppedOut.month.female}	left:  | above: F / This month / No longer in school | here:  | below: 
+SF4 by section!Q36	{totals.all.droppedOut.month.female}	left: Total for the school | above: F / This month / No longer in school | here:  | below: 
+SF4 by section!R10:R35	{sections.0.droppedOut.month.total} to {sections.25.droppedOut.month.total}	left:  | above: T / This month / No longer in school | here:  | below: 
+SF4 by section!R36	{totals.all.droppedOut.month.total}	left: Total for the school | above: T / This month / No longer in school | here:  | below: 
+SF4 by section!S10:S35	{sections.0.droppedOut.toDate.male} to {sections.25.droppedOut.toDate.male}	left:  | above: M / To the end of the month / No longer in school | here:  | below: 
+SF4 by section!S36	{totals.all.droppedOut.toDate.male}	left: Total for the school | above: M / To the end of the month / No longer in school | here:  | below: 
+SF4 by section!T10:T35	{sections.0.droppedOut.toDate.female} to {sections.25.droppedOut.toDate.female}	left:  | above: F / To the end of the month / No longer in school | here:  | below: 
+SF4 by section!T36	{totals.all.droppedOut.toDate.female}	left: Total for the school | above: F / To the end of the month / No longer in school | here:  | below: 
+SF4 by section!U10:U35	{sections.0.droppedOut.toDate.total} to {sections.25.droppedOut.toDate.total}	left:  | above: T / To the end of the month / No longer in school | here:  | below: 
+SF4 by section!U36	{totals.all.droppedOut.toDate.total}	left: Total for the school | above: T / To the end of the month / No longer in school | here:  | below: 
+SF4 by section!V10:V35	{sections.0.transferredOut.before.male} to {sections.25.transferredOut.before.male}	left:  | above: M / Before this month / Transferred out | here:  | below: 
+SF4 by section!V36	{totals.all.transferredOut.before.male}	left: Total for the school | above: M / Before this month / Transferred out | here:  | below: 
+SF4 by section!W10:W35	{sections.0.transferredOut.before.female} to {sections.25.transferredOut.before.female}	left:  | above: F / Before this month / Transferred out | here:  | below: 
+SF4 by section!W36	{totals.all.transferredOut.before.female}	left: Total for the school | above: F / Before this month / Transferred out | here:  | below: 
+SF4 by section!W38	{schoolHead}	left:  | above: F / Before this month / Transferred out | here:  | below: Signature of the school head over printed name
+SF4 by section!X10:X35	{sections.0.transferredOut.before.total} to {sections.25.transferredOut.before.total}	left:  | above: T / Before this month / Transferred out | here:  | below: 
+SF4 by section!X36	{totals.all.transferredOut.before.total}	left: Total for the school | above: T / Before this month / Transferred out | here:  | below: 
+SF4 by section!Y10:Y35	{sections.0.transferredOut.month.male} to {sections.25.transferredOut.month.male}	left:  | above: M / This month / Transferred out | here:  | below: 
+SF4 by section!Y36	{totals.all.transferredOut.month.male}	left: Total for the school | above: M / This month / Transferred out | here:  | below: 
+SF4 by section!Z10:Z35	{sections.0.transferredOut.month.female} to {sections.25.transferredOut.month.female}	left:  | above: F / This month / Transferred out | here:  | below: 
+SF4 by section!Z36	{totals.all.transferredOut.month.female}	left: Total for the school | above: F / This month / Transferred out | here:  | below: 
+SF4 by section!AA10:AA35	{sections.0.transferredOut.month.total} to {sections.25.transferredOut.month.total}	left:  | above: T / This month / Transferred out | here:  | below: 
+SF4 by section!AA36	{totals.all.transferredOut.month.total}	left: Total for the school | above: T / This month / Transferred out | here:  | below: 
+SF4 by section!AB10:AB35	{sections.0.transferredOut.toDate.male} to {sections.25.transferredOut.toDate.male}	left:  | above: M / To the end of the month / Transferred out | here:  | below: 
+SF4 by section!AB36	{totals.all.transferredOut.toDate.male}	left: Total for the school | above: M / To the end of the month / Transferred out | here:  | below: 
+SF4 by section!AC10:AC35	{sections.0.transferredOut.toDate.female} to {sections.25.transferredOut.toDate.female}	left:  | above: F / To the end of the month / Transferred out | here:  | below: 
+SF4 by section!AC36	{totals.all.transferredOut.toDate.female}	left: Total for the school | above: F / To the end of the month / Transferred out | here:  | below: 
+SF4 by section!AD10:AD35	{sections.0.transferredOut.toDate.total} to {sections.25.transferredOut.toDate.total}	left:  | above: T / To the end of the month / Transferred out | here:  | below: 
+SF4 by section!AD36	{totals.all.transferredOut.toDate.total}	left: Total for the school | above: T / To the end of the month / Transferred out | here:  | below: 
+SF4 by section!AF10:AF35	{sections.0.transferredIn.before.female} to {sections.25.transferredIn.before.female}	left:  | above: F / Before this month / Transferred in | here:  | below: 
+SF4 by section!AF36	{totals.all.transferredIn.before.female}	left: Total for the school | above: F / Before this month / Transferred in | here:  | below: 
+SF4 by section!AG10:AG35	{sections.0.transferredIn.before.total} to {sections.25.transferredIn.before.total}	left:  | above: T / Before this month / Transferred in | here:  | below: 
+SF4 by section!AG36	{totals.all.transferredIn.before.total}	left: Total for the school | above: T / Before this month / Transferred in | here:  | below: 
+SF4 by section!AH10:AH35	{sections.0.transferredIn.month.male} to {sections.25.transferredIn.month.male}	left:  | above: M / This month / Transferred in | here:  | below: 
+SF4 by section!AH36	{totals.all.transferredIn.month.male}	left: Total for the school | above: M / This month / Transferred in | here:  | below: 
+SF4 by section!AI10:AI35	{sections.0.transferredIn.month.female} to {sections.25.transferredIn.month.female}	left:  | above: F / This month / Transferred in | here:  | below: 
+SF4 by section!AI36	{totals.all.transferredIn.month.female}	left: Total for the school | above: F / This month / Transferred in | here:  | below: 
+SF4 by section!AJ10:AJ35	{sections.0.transferredIn.month.total} to {sections.25.transferredIn.month.total}	left:  | above: T / This month / Transferred in | here:  | below: 
+SF4 by section!AJ36	{totals.all.transferredIn.month.total}	left: Total for the school | above: T / This month / Transferred in | here:  | below: 
+SF4 by section!AK10:AK35	{sections.0.transferredIn.toDate.male} to {sections.25.transferredIn.toDate.male}	left:  | above: M / To the end of the month / Transferred in | here:  | below: 
+SF4 by section!AK36	{totals.all.transferredIn.toDate.male}	left: Total for the school | above: M / To the end of the month / Transferred in | here:  | below: 
+SF4 by section!AL10:AL35	{sections.0.transferredIn.toDate.female} to {sections.25.transferredIn.toDate.female}	left:  | above: F / To the end of the month / Transferred in | here:  | below: 
+SF4 by section!AL36	{totals.all.transferredIn.toDate.female}	left: Total for the school | above: F / To the end of the month / Transferred in | here:  | below: 
+SF4 by section!AM10:AM35	{sections.0.transferredIn.toDate.total} to {sections.25.transferredIn.toDate.total}	left:  | above: T / To the end of the month / Transferred in | here:  | below: 
+SF4 by section!AM36	{totals.all.transferredIn.toDate.total}	left: Total for the school | above: T / To the end of the month / Transferred in | here:  | below: 
+SF4 by section!AN10:AN35	{sections.0.mortality.before.male} to {sections.25.mortality.before.male}	left:  | above: M / Before this month / Death | here:  | below: 
+SF4 by section!AN36	{totals.all.mortality.before.male}	left: Total for the school | above: M / Before this month / Death | here:  | below: 
+SF4 by section!AO10:AO35	{sections.0.mortality.before.female} to {sections.25.mortality.before.female}	left:  | above: F / Before this month / Death | here:  | below: 
+SF4 by section!AO36	{totals.all.mortality.before.female}	left: Total for the school | above: F / Before this month / Death | here:  | below: 
+SF4 by section!AP10:AP35	{sections.0.mortality.before.total} to {sections.25.mortality.before.total}	left:  | above: T / Before this month / Death | here:  | below: 
+SF4 by section!AP36	{totals.all.mortality.before.total}	left: Total for the school | above: T / Before this month / Death | here:  | below: 
+SF4 by section!AQ10:AQ35	{sections.0.mortality.month.male} to {sections.25.mortality.month.male}	left:  | above: M / This month / Death | here:  | below: 
+SF4 by section!AQ36	{totals.all.mortality.month.male}	left: Total for the school | above: M / This month / Death | here:  | below: 
+SF4 by section!AR10:AR35	{sections.0.mortality.month.female} to {sections.25.mortality.month.female}	left:  | above: F / This month / Death | here:  | below: 
+SF4 by section!AR36	{totals.all.mortality.month.female}	left: Total for the school | above: F / This month / Death | here:  | below: 
+SF4 by section!AS10:AS35	{sections.0.mortality.month.total} to {sections.25.mortality.month.total}	left:  | above: T / This month / Death | here:  | below: 
+SF4 by section!AS36	{totals.all.mortality.month.total}	left: Total for the school | above: T / This month / Death | here:  | below: 
+SF4 by section!AT10:AT35	{sections.0.mortality.toDate.male} to {sections.25.mortality.toDate.male}	left:  | above: M / To the end of the month / Death | here:  | below: 
+SF4 by section!AT36	{totals.all.mortality.toDate.male}	left: Total for the school | above: M / To the end of the month / Death | here:  | below: 
+SF4 by section!AU10:AU35	{sections.0.mortality.toDate.female} to {sections.25.mortality.toDate.female}	left:  | above: F / To the end of the month / Death | here:  | below: 
+SF4 by section!AU36	{totals.all.mortality.toDate.female}	left: Total for the school | above: F / To the end of the month / Death | here:  | below: 
+SF4 by section!AV10:AV35	{sections.0.mortality.toDate.total} to {sections.25.mortality.toDate.total}	left:  | above: T / To the end of the month / Death | here:  | below: 
+SF4 by section!AV36	{totals.all.mortality.toDate.total}	left: Total for the school | above: T / To the end of the month / Death | here:  | below: 
+SF4 by section!B10:B35	{sections.0.section} to {sections.25.section}	left:  | above: Section / The school's own layout, not the official DepEd  / Monthly movement and attendance of learners (the | here:  | below: 
+SF4 by section!C10:C35	{sections.0.adviser} to {sections.25.adviser}	left:  | above: Adviser / The school's own layout, not the official DepEd  / Monthly movement and attendance of learners (the | here:  | below: 
+SF4 by grade level!A3	School name: {school.name}	left:  | above: The school's own layout, not the official DepEd  / Monthly movement and attendance of learners (the | here:  | below: 
+SF4 by grade level!A4	District: {school.district}	left:  | above: The school's own layout, not the official DepEd  / Monthly movement and attendance of learners (the | here:  | below: 
+SF4 by grade level!A5	Month: {month}	left:  | above: The school's own layout, not the official DepEd  / Monthly movement and attendance of learners (the | here:  | below: Grade level
+SF4 by grade level!A10:A20	{gradeLevels.0.gradeLevel} to {gradeLevels.10.gradeLevel}	left:  | above: Grade level / The school's own layout, not the official DepEd  / Monthly movement and attendance of learners (the | here:  | below: 
+SF4 by grade level!K3	School ID: {school.id}	left:  | above: The school's own layout, not the official DepEd  / Monthly movement and attendance of learners (the | here:  | below: 
+SF4 by grade level!K4	Division: {school.division}	left:  | above: The school's own layout, not the official DepEd  / Monthly movement and attendance of learners (the | here:  | below: 
+SF4 by grade level!K10:K20	{gradeLevels.0.droppedOut.before.male} to {gradeLevels.10.droppedOut.before.male}	left:  | above: M / Before this month / No longer in school | here:  | below: 
+SF4 by grade level!K21	{totals.all.droppedOut.before.male}	left: Total for the school | above: M / Before this month / No longer in school | here:  | below: 
+SF4 by grade level!AC3	School year: {schoolYear}	left:  | above: The school's own layout, not the official DepEd  / Monthly movement and attendance of learners (the | here:  | below: 
+SF4 by grade level!AC4	Region: {school.region}	left:  | above: The school's own layout, not the official DepEd  / Monthly movement and attendance of learners (the | here:  | below: 
+SF4 by grade level!AC10:AC20	{gradeLevels.0.transferredIn.before.male} to {gradeLevels.10.transferredIn.before.male}	left:  | above: M / Before this month / Transferred in | here:  | below: 
+SF4 by grade level!AC21	{totals.all.transferredIn.before.male}	left: Total for the school | above: M / Before this month / Transferred in | here:  | below: 
+SF4 by grade level!B10:B20	{gradeLevels.0.registered.male} to {gradeLevels.10.registered.male}	left:  | above: M / Registered learners as of the end of the month / The school's own layout, not the official DepEd  | here:  | below: 
+SF4 by grade level!B21	{totals.all.registered.male}	left: Total for the school | above: M / Registered learners as of the end of the month / The school's own layout, not the official DepEd  | here:  | below: 
+SF4 by grade level!C10:C20	{gradeLevels.0.registered.female} to {gradeLevels.10.registered.female}	left:  | above: F / Registered learners as of the end of the month / The school's own layout, not the official DepEd  | here:  | below: 
+SF4 by grade level!C21	{totals.all.registered.female}	left: Total for the school | above: F / Registered learners as of the end of the month / The school's own layout, not the official DepEd  | here:  | below: 
+SF4 by grade level!D10:D20	{gradeLevels.0.registered.total} to {gradeLevels.10.registered.total}	left:  | above: T / Registered learners as of the end of the month / The school's own layout, not the official DepEd  | here:  | below: 
+SF4 by grade level!D21	{totals.all.registered.total}	left: Total for the school | above: T / Registered learners as of the end of the month / The school's own layout, not the official DepEd  | here:  | below: 
+SF4 by grade level!E10:E20	{gradeLevels.0.attendance.dailyAverage.male} to {gradeLevels.10.attendance.dailyAverage.male}	left:  | above: M / Daily average / Attendance | here:  | below: 
+SF4 by grade level!E21	{totals.all.attendance.dailyAverage.male}	left: Total for the school | above: M / Daily average / Attendance | here:  | below: 
+SF4 by grade level!F10:F20	{gradeLevels.0.attendance.dailyAverage.female} to {gradeLevels.10.attendance.dailyAverage.female}	left:  | above: F / Daily average / Attendance | here:  | below: 
+SF4 by grade level!F21	{totals.all.attendance.dailyAverage.female}	left: Total for the school | above: F / Daily average / Attendance | here:  | below: 
+SF4 by grade level!G10:G20	{gradeLevels.0.attendance.dailyAverage.total} to {gradeLevels.10.attendance.dailyAverage.total}	left:  | above: T / Daily average / Attendance | here:  | below: 
+SF4 by grade level!G21	{totals.all.attendance.dailyAverage.total}	left: Total for the school | above: T / Daily average / Attendance | here:  | below: 
+SF4 by grade level!H10:H20	{gradeLevels.0.attendance.percent.male} to {gradeLevels.10.attendance.percent.male}	left:  | above: M / Percentage for the month / Attendance | here:  | below: 
+SF4 by grade level!H21	{totals.all.attendance.percent.male}	left: Total for the school | above: M / Percentage for the month / Attendance | here:  | below: 
+SF4 by grade level!I10:I20	{gradeLevels.0.attendance.percent.female} to {gradeLevels.10.attendance.percent.female}	left:  | above: F / Percentage for the month / Attendance | here:  | below: 
+SF4 by grade level!I21	{totals.all.attendance.percent.female}	left: Total for the school | above: F / Percentage for the month / Attendance | here:  | below: 
+SF4 by grade level!J10:J20	{gradeLevels.0.attendance.percent.total} to {gradeLevels.10.attendance.percent.total}	left:  | above: T / Percentage for the month / Attendance | here:  | below: 
+SF4 by grade level!J21	{totals.all.attendance.percent.total}	left: Total for the school | above: T / Percentage for the month / Attendance | here:  | below: 
+SF4 by grade level!L10:L20	{gradeLevels.0.droppedOut.before.female} to {gradeLevels.10.droppedOut.before.female}	left:  | above: F / Before this month / No longer in school | here:  | below: 
+SF4 by grade level!L21	{totals.all.droppedOut.before.female}	left: Total for the school | above: F / Before this month / No longer in school | here:  | below: 
+SF4 by grade level!M10:M20	{gradeLevels.0.droppedOut.before.total} to {gradeLevels.10.droppedOut.before.total}	left:  | above: T / Before this month / No longer in school | here:  | below: 
+SF4 by grade level!M21	{totals.all.droppedOut.before.total}	left: Total for the school | above: T / Before this month / No longer in school | here:  | below: 
+SF4 by grade level!N10:N20	{gradeLevels.0.droppedOut.month.male} to {gradeLevels.10.droppedOut.month.male}	left:  | above: M / This month / No longer in school | here:  | below: 
+SF4 by grade level!N21	{totals.all.droppedOut.month.male}	left: Total for the school | above: M / This month / No longer in school | here:  | below: 
+SF4 by grade level!O10:O20	{gradeLevels.0.droppedOut.month.female} to {gradeLevels.10.droppedOut.month.female}	left:  | above: F / This month / No longer in school | here:  | below: 
+SF4 by grade level!O21	{totals.all.droppedOut.month.female}	left: Total for the school | above: F / This month / No longer in school | here:  | below: 
+SF4 by grade level!P10:P20	{gradeLevels.0.droppedOut.month.total} to {gradeLevels.10.droppedOut.month.total}	left:  | above: T / This month / No longer in school | here:  | below: 
+SF4 by grade level!P21	{totals.all.droppedOut.month.total}	left: Total for the school | above: T / This month / No longer in school | here:  | below: 
+SF4 by grade level!Q10:Q20	{gradeLevels.0.droppedOut.toDate.male} to {gradeLevels.10.droppedOut.toDate.male}	left:  | above: M / To the end of the month / No longer in school | here:  | below: 
+SF4 by grade level!Q21	{totals.all.droppedOut.toDate.male}	left: Total for the school | above: M / To the end of the month / No longer in school | here:  | below: 
+SF4 by grade level!R10:R20	{gradeLevels.0.droppedOut.toDate.female} to {gradeLevels.10.droppedOut.toDate.female}	left:  | above: F / To the end of the month / No longer in school | here:  | below: 
+SF4 by grade level!R21	{totals.all.droppedOut.toDate.female}	left: Total for the school | above: F / To the end of the month / No longer in school | here:  | below: 
+SF4 by grade level!S10:S20	{gradeLevels.0.droppedOut.toDate.total} to {gradeLevels.10.droppedOut.toDate.total}	left:  | above: T / To the end of the month / No longer in school | here:  | below: 
+SF4 by grade level!S21	{totals.all.droppedOut.toDate.total}	left: Total for the school | above: T / To the end of the month / No longer in school | here:  | below: 
+SF4 by grade level!T10:T20	{gradeLevels.0.transferredOut.before.male} to {gradeLevels.10.transferredOut.before.male}	left:  | above: M / Before this month / Transferred out | here:  | below: 
+SF4 by grade level!T21	{totals.all.transferredOut.before.male}	left: Total for the school | above: M / Before this month / Transferred out | here:  | below: 
+SF4 by grade level!U10:U20	{gradeLevels.0.transferredOut.before.female} to {gradeLevels.10.transferredOut.before.female}	left:  | above: F / Before this month / Transferred out | here:  | below: 
+SF4 by grade level!U21	{totals.all.transferredOut.before.female}	left: Total for the school | above: F / Before this month / Transferred out | here:  | below: 
+SF4 by grade level!U23	{schoolHead}	left:  | above: F / Before this month / Transferred out | here:  | below: Signature of the school head over printed name
+SF4 by grade level!V10:V20	{gradeLevels.0.transferredOut.before.total} to {gradeLevels.10.transferredOut.before.total}	left:  | above: T / Before this month / Transferred out | here:  | below: 
+SF4 by grade level!V21	{totals.all.transferredOut.before.total}	left: Total for the school | above: T / Before this month / Transferred out | here:  | below: 
+SF4 by grade level!W10:W20	{gradeLevels.0.transferredOut.month.male} to {gradeLevels.10.transferredOut.month.male}	left:  | above: M / This month / Transferred out | here:  | below: 
+SF4 by grade level!W21	{totals.all.transferredOut.month.male}	left: Total for the school | above: M / This month / Transferred out | here:  | below: 
+SF4 by grade level!X10:X20	{gradeLevels.0.transferredOut.month.female} to {gradeLevels.10.transferredOut.month.female}	left:  | above: F / This month / Transferred out | here:  | below: 
+SF4 by grade level!X21	{totals.all.transferredOut.month.female}	left: Total for the school | above: F / This month / Transferred out | here:  | below: 
+SF4 by grade level!Y10:Y20	{gradeLevels.0.transferredOut.month.total} to {gradeLevels.10.transferredOut.month.total}	left:  | above: T / This month / Transferred out | here:  | below: 
+SF4 by grade level!Y21	{totals.all.transferredOut.month.total}	left: Total for the school | above: T / This month / Transferred out | here:  | below: 
+SF4 by grade level!Z10:Z20	{gradeLevels.0.transferredOut.toDate.male} to {gradeLevels.10.transferredOut.toDate.male}	left:  | above: M / To the end of the month / Transferred out | here:  | below: 
+SF4 by grade level!Z21	{totals.all.transferredOut.toDate.male}	left: Total for the school | above: M / To the end of the month / Transferred out | here:  | below: 
+SF4 by grade level!AA10:AA20	{gradeLevels.0.transferredOut.toDate.female} to {gradeLevels.10.transferredOut.toDate.female}	left:  | above: F / To the end of the month / Transferred out | here:  | below: 
+SF4 by grade level!AA21	{totals.all.transferredOut.toDate.female}	left: Total for the school | above: F / To the end of the month / Transferred out | here:  | below: 
+SF4 by grade level!AB10:AB20	{gradeLevels.0.transferredOut.toDate.total} to {gradeLevels.10.transferredOut.toDate.total}	left:  | above: T / To the end of the month / Transferred out | here:  | below: 
+SF4 by grade level!AB21	{totals.all.transferredOut.toDate.total}	left: Total for the school | above: T / To the end of the month / Transferred out | here:  | below: 
+SF4 by grade level!AD10:AD20	{gradeLevels.0.transferredIn.before.female} to {gradeLevels.10.transferredIn.before.female}	left:  | above: F / Before this month / Transferred in | here:  | below: 
+SF4 by grade level!AD21	{totals.all.transferredIn.before.female}	left: Total for the school | above: F / Before this month / Transferred in | here:  | below: 
+SF4 by grade level!AE10:AE20	{gradeLevels.0.transferredIn.before.total} to {gradeLevels.10.transferredIn.before.total}	left:  | above: T / Before this month / Transferred in | here:  | below: 
+SF4 by grade level!AE21	{totals.all.transferredIn.before.total}	left: Total for the school | above: T / Before this month / Transferred in | here:  | below: 
+SF4 by grade level!AF10:AF20	{gradeLevels.0.transferredIn.month.male} to {gradeLevels.10.transferredIn.month.male}	left:  | above: M / This month / Transferred in | here:  | below: 
+SF4 by grade level!AF21	{totals.all.transferredIn.month.male}	left: Total for the school | above: M / This month / Transferred in | here:  | below: 
+SF4 by grade level!AG10:AG20	{gradeLevels.0.transferredIn.month.female} to {gradeLevels.10.transferredIn.month.female}	left:  | above: F / This month / Transferred in | here:  | below: 
+SF4 by grade level!AG21	{totals.all.transferredIn.month.female}	left: Total for the school | above: F / This month / Transferred in | here:  | below: 
+SF4 by grade level!AH10:AH20	{gradeLevels.0.transferredIn.month.total} to {gradeLevels.10.transferredIn.month.total}	left:  | above: T / This month / Transferred in | here:  | below: 
+SF4 by grade level!AH21	{totals.all.transferredIn.month.total}	left: Total for the school | above: T / This month / Transferred in | here:  | below: 
+SF4 by grade level!AI10:AI20	{gradeLevels.0.transferredIn.toDate.male} to {gradeLevels.10.transferredIn.toDate.male}	left:  | above: M / To the end of the month / Transferred in | here:  | below: 
+SF4 by grade level!AI21	{totals.all.transferredIn.toDate.male}	left: Total for the school | above: M / To the end of the month / Transferred in | here:  | below: 
+SF4 by grade level!AJ10:AJ20	{gradeLevels.0.transferredIn.toDate.female} to {gradeLevels.10.transferredIn.toDate.female}	left:  | above: F / To the end of the month / Transferred in | here:  | below: 
+SF4 by grade level!AJ21	{totals.all.transferredIn.toDate.female}	left: Total for the school | above: F / To the end of the month / Transferred in | here:  | below: 
+SF4 by grade level!AK10:AK20	{gradeLevels.0.transferredIn.toDate.total} to {gradeLevels.10.transferredIn.toDate.total}	left:  | above: T / To the end of the month / Transferred in | here:  | below: 
+SF4 by grade level!AK21	{totals.all.transferredIn.toDate.total}	left: Total for the school | above: T / To the end of the month / Transferred in | here:  | below: 
+SF4 by grade level!AL10:AL20	{gradeLevels.0.mortality.before.male} to {gradeLevels.10.mortality.before.male}	left:  | above: M / Before this month / Death | here:  | below: 
+SF4 by grade level!AL21	{totals.all.mortality.before.male}	left: Total for the school | above: M / Before this month / Death | here:  | below: 
+SF4 by grade level!AM10:AM20	{gradeLevels.0.mortality.before.female} to {gradeLevels.10.mortality.before.female}	left:  | above: F / Before this month / Death | here:  | below: 
+SF4 by grade level!AM21	{totals.all.mortality.before.female}	left: Total for the school | above: F / Before this month / Death | here:  | below: 
+SF4 by grade level!AN10:AN20	{gradeLevels.0.mortality.before.total} to {gradeLevels.10.mortality.before.total}	left:  | above: T / Before this month / Death | here:  | below: 
+SF4 by grade level!AN21	{totals.all.mortality.before.total}	left: Total for the school | above: T / Before this month / Death | here:  | below: 
+SF4 by grade level!AO10:AO20	{gradeLevels.0.mortality.month.male} to {gradeLevels.10.mortality.month.male}	left:  | above: M / This month / Death | here:  | below: 
+SF4 by grade level!AO21	{totals.all.mortality.month.male}	left: Total for the school | above: M / This month / Death | here:  | below: 
+SF4 by grade level!AP10:AP20	{gradeLevels.0.mortality.month.female} to {gradeLevels.10.mortality.month.female}	left:  | above: F / This month / Death | here:  | below: 
+SF4 by grade level!AP21	{totals.all.mortality.month.female}	left: Total for the school | above: F / This month / Death | here:  | below: 
+SF4 by grade level!AQ10:AQ20	{gradeLevels.0.mortality.month.total} to {gradeLevels.10.mortality.month.total}	left:  | above: T / This month / Death | here:  | below: 
+SF4 by grade level!AQ21	{totals.all.mortality.month.total}	left: Total for the school | above: T / This month / Death | here:  | below: 
+SF4 by grade level!AR10:AR20	{gradeLevels.0.mortality.toDate.male} to {gradeLevels.10.mortality.toDate.male}	left:  | above: M / To the end of the month / Death | here:  | below: 
+SF4 by grade level!AR21	{totals.all.mortality.toDate.male}	left: Total for the school | above: M / To the end of the month / Death | here:  | below: 
+SF4 by grade level!AS10:AS20	{gradeLevels.0.mortality.toDate.female} to {gradeLevels.10.mortality.toDate.female}	left:  | above: F / To the end of the month / Death | here:  | below: 
+SF4 by grade level!AS21	{totals.all.mortality.toDate.female}	left: Total for the school | above: F / To the end of the month / Death | here:  | below: 
+SF4 by grade level!AT10:AT20	{gradeLevels.0.mortality.toDate.total} to {gradeLevels.10.mortality.toDate.total}	left:  | above: T / To the end of the month / Death | here:  | below: 
+SF4 by grade level!AT21	{totals.all.mortality.toDate.total}	left: Total for the school | above: T / To the end of the month / Death | here:  | below: 

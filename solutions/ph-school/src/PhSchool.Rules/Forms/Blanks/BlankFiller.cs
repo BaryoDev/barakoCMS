@@ -43,7 +43,7 @@ public static class BlankFiller
         FormLayout layout = map.ToLayout(item => item.Item < counts[item.List]);
         DrawnForm form = FormDrawer.Draw(layout, data);
         problems.AddRange(form.Problems);
-        problems.AddRange(ItemsWithoutARow(layout, data));
+        problems.AddRange(ListsWithoutARow.Find(layout, data));
         problems.AddRange(ValuesWithoutABox.Find(ValuesWithoutABox.PathsOf(map.ToLayout(_ => true)), data));
 
         // Nothing is written for a blank value, so whatever the blank prints there stays.
@@ -128,47 +128,5 @@ public static class BlankFiller
         }
 
         return counts;
-    }
-
-    /// <summary>Lists longer than the rows the blank prints for them, such as a sixth school year where five fit.</summary>
-    private static IEnumerable<DrawProblem> ItemsWithoutARow(FormLayout layout, FormData data)
-    {
-        HashSet<DrawProblem> problems = [.. ItemsWithoutARow(layout.Sheets.SelectMany(sheet => sheet.Cells.Select(cell => (sheet.Name, cell))), data, "")];
-        foreach (SheetLayout sheet in layout.Sheets)
-        {
-            foreach (BlockLayout block in sheet.Blocks)
-            {
-                IReadOnlyList<FormData> items = (data.Find(block.List) as FormList)?.Items ?? [];
-                problems.UnionWith(items.SelectMany((item, i) => ItemsWithoutARow(block.Cells.Select(cell => (sheet.Name, cell)), item, block.List + ".*.")
-                    .Select(problem => problem with
-                    {
-                        At = CellAddress.Parse(problem.At).Offset(0, i % block.ItemsPerPage * block.RowsPerItem).ToString(),
-                        Copy = items.Count > block.ItemsPerPage ? (i / block.ItemsPerPage) + 1 : null,
-                    })));
-            }
-        }
-
-        return problems;
-    }
-
-    private static IEnumerable<DrawProblem> ItemsWithoutARow(IEnumerable<(string Sheet, CellLayout Cell)> cells, FormData data, string under)
-    {
-        Dictionary<string, (int Rows, string Sheet, string At)> lists = new(StringComparer.Ordinal);
-        foreach ((string sheet, CellLayout cell) in cells.Where(cell => cell.Cell.Bind is not null))
-        {
-            string[] steps = cell.Bind!.Split('.');
-            for (int i = 1; i < steps.Length; i++)
-            {
-                if (int.TryParse(steps[i], NumberStyles.None, CultureInfo.InvariantCulture, out int item))
-                {
-                    string list = string.Join('.', steps[..i]);
-                    lists[list] = (Math.Max(lists.GetValueOrDefault(list).Rows, item + 1), sheet, cell.At);
-                }
-            }
-        }
-
-        return lists
-            .Where(list => (data.Find(list.Key) as FormList)?.Items.Count > list.Value.Rows)
-            .Select(list => new DrawProblem(DrawProblemKind.TooManyItems, list.Value.Sheet, list.Value.At, under + list.Key));
     }
 }
