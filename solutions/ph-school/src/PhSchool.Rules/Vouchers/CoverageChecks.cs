@@ -213,15 +213,16 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, Continu
             {
                 CompareSummary(billing, programme, lines, rows);
             }
-            else if (lines.Any(l => l.Status != BillingLineStatus.Draft))
+            else
             {
+                bool isDraft = lines.All(l => l.Status == BillingLineStatus.Draft);
                 log.Add(
                     VoucherCodes.NoSummary,
                     FindingSeverity.Info,
                     [Ref.Billing(billing)],
                     $"Billing {billing} has no summary by grade for {programme}.",
                     "The lines cannot be compared with what was reported.",
-                    "Enter the summary that went with the billing.");
+                    isDraft ? "Make the summary from the lines before the bill goes out." : "Enter the summary that went with the billing.");
             }
         }
     }
