@@ -119,7 +119,7 @@ public class SlugLookupIndexTests
         await SaveAsync(Store, tenant, Entry(Name("other-type-"), Slug("alpha")));
         var elsewhere = Entry(type, Slug("alpha"));
         await SaveAsync(Store, Name("t-"), elsewhere);
-        await RemoveDataAsync(noData.Id);
+        await RewriteDataAsync(noData.Id, "data - 'Data'");
 
         await using var session = Store.QuerySession(tenant);
         var holding = 0;
@@ -144,14 +144,39 @@ public class SlugLookupIndexTests
             .Should().HaveCount(2, "the published entry and the draft both hold it");
     }
 
-    private async Task RemoveDataAsync(Guid id)
+    private async Task RewriteDataAsync(Guid id, string expression)
     {
         await using var connection = new NpgsqlConnection(_factory.ConnectionString);
         await connection.OpenAsync(Ct);
         await using var command = new NpgsqlCommand(
-            "update public.mt_doc_contents set data = data - 'Data' where id = @id", connection);
+            $"update public.mt_doc_contents set data = {expression} where id = @id", connection);
         command.Parameters.AddWithValue("id", id);
         (await command.ExecuteNonQueryAsync(Ct)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task An_entry_whose_data_is_not_an_object_can_still_be_written()
+    {
+        var entry = Entry(Name("nodata-"), Slug("x"));
+        await SaveAsync(Store, Name("t-"), entry);
+
+        await RewriteDataAsync(entry.Id, "jsonb_set(data, '{Data}', 'null')");
+        await RewriteDataAsync(entry.Id, "jsonb_set(data, '{Data}', '[1]')");
+    }
+
+    [Fact]
+    public async Task An_entry_with_a_very_long_slug_is_saved_and_found()
+    {
+        var type = Name("long-");
+        var tenant = Name("t-");
+        var slug = string.Concat(Enumerable.Range(0, 250).Select(_ => Guid.NewGuid().ToString("n")));
+        var entry = Entry(type, Slug(slug));
+
+        await SaveAsync(Store, tenant, entry);
+
+        await using var session = Store.QuerySession(tenant);
+        (await FindAsync(session, type, DeliveryQuery.EntryBySlugSql(session, type, "Slug", slug)))
+            .Should().Equal(entry.Id);
     }
 
     [Fact]
@@ -261,7 +286,7 @@ public class SlugLookupIndexTests
     {
         var plan = await PublishedLookupPlanAsync(Store, Name("t-"));
 
-        plan.Should().Contain(Index);
+        AssertReadsTheKey(plan);
     }
 
     [Fact]
@@ -272,8 +297,19 @@ public class SlugLookupIndexTests
 
         var plan = await PublishedLookupPlanAsync(app.Services.GetRequiredService<IDocumentStore>(), Name("t-"));
 
-        plan.Should().Contain(Index);
+        AssertReadsTheKey(plan);
         plan.Should().Contain("app.tenant_id", "the plan has to be one the policy applies to");
+    }
+
+    /// <summary>The index alone is not enough: its condition has to hold the tenant and the key.</summary>
+    private static void AssertReadsTheKey(string plan)
+    {
+        plan.Should().Contain(Index);
+        plan.Split('\n').Should().Contain(
+            line => line.Contains("Index Cond:", StringComparison.Ordinal)
+                    && line.Contains("tenant_id", StringComparison.Ordinal)
+                    && line.Contains("slug_key", StringComparison.Ordinal),
+            "plan was:\n{0}", plan);
     }
 
     /// <summary>The plan of the statement the slug route sends, over enough entries for the planner to choose.</summary>
