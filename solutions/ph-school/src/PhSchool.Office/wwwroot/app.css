@@ -196,6 +196,17 @@ textarea[aria-invalid=true],select[aria-invalid=true]{border-color:var(--red);ba
 .done:focus{outline:none}
 .done p+p{margin-top:4px}
 .sheet input[data-changed]{border-color:var(--pen);border-width:2.5px}
+.choices{display:flex;flex-wrap:wrap;gap:0 40px}
+.lock{display:flex;flex-wrap:wrap;gap:10px 24px;align-items:center;justify-content:space-between;border:1.5px solid var(--rule);border-radius:8px;padding:12px 16px}
+.lock[data-locked=true]{background:var(--card);border-color:var(--folder-edge)}
+.grade{font-size:21px;line-height:1.2}
+.grade.Held,.grade.Refused{font-size:15px;font-weight:400;color:var(--soft)}
+#term-grades td,#term-grades tbody th{vertical-align:top}
+#term-grades p+p,#term-grades ul+p{margin-top:4px}
+.steps{width:auto;min-width:min(100%,420px);margin-bottom:10px}
+.steps th,.steps td{padding:6px 10px 6px 0;font-size:15px}
+.steps .part th{padding-inline-start:18px;color:var(--soft)}
+.steps .part td{color:var(--soft)}
 .sheet th.item{min-width:92px;color:var(--ink)}
 .bar-below{position:sticky;bottom:0;background:var(--paper);border-top:2px solid var(--rule);padding-block:12px;margin-top:10px;z-index:2}
 .preline{white-space:pre-line}
@@ -215,3 +226,13 @@ td>.link{white-space:nowrap}
 .level{align-self:end}
 #busy{position:fixed;inset-inline:0;bottom:0;z-index:20;padding:12px 16px;text-align:center;background:var(--folder);color:var(--folder-ink);border-top:2px solid var(--folder-edge)}
 .unseen{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(max-width:600px){
+  #term-grades td[data-l="About it"]{grid-template-columns:minmax(0,1fr)}
+  #term-grades td[data-l="About it"]::before{display:none}
+  .stack .steps thead{display:table-header-group}
+  .stack .steps tr{display:table-row}
+  .stack .steps th,.stack .steps td{padding:6px 8px 6px 0;border-bottom:1px solid var(--rule)}
+  .stack .steps td:empty{display:table-cell}
+  .stack .steps .num{text-align:end;white-space:nowrap;overflow-wrap:normal}
+  .stack .steps th[scope=row]{font-weight:400}
+}

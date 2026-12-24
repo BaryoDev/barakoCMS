@@ -1,15 +1,16 @@
-import { Refused, post } from './api.js';
+import { Refused, newId, post } from './api.js';
 import { change, createStep, forget, open } from './records.js';
 
 const PER_BATCH = 100;
 
 /*
- * Saves many small entries of one type, such as a sheet of scores. `changes` is a Map from a cell's name
+ * Saves many small entries of one type, such as the marks of a day. `changes` is a Map from a cell's name
  * to { was, now, data }. The sheet is read again first, so pressing Save after a lost answer adds nothing
  * twice, and a cell somebody else changed is reported and not written over.
  */
 export async function saveCells({ type, load, nameOf, valueOf, changes }) {
   const there = new Map((await load()).map(row => [nameOf(row), row]));
+  const uncleared = ({ Cleared, ClearReason, ClearedBy, ClearedAt, ...rest }) => rest;
   const saved = new Map();
   const problems = new Map();
   const added = [];
@@ -27,12 +28,12 @@ export async function saveCells({ type, load, nameOf, valueOf, changes }) {
     problems.set(name, { text: problem.reasons.map(r => r.text).join(' ') });
   };
   const addOne = async ([name, cell]) => {
-    try { await post('/api/contents', { contentType: type, data: cell.data }); saved.set(name, cell.now); } catch (problem) { fail(name, problem); }
+    try { await post('/api/contents', { contentType: type, data: cell.data }, newId()); saved.set(name, cell.now); } catch (problem) { fail(name, problem); }
   };
   for (let i = 0; i < added.length; i += PER_BATCH) {
     const part = added.slice(i, i + PER_BATCH);
     try {
-      await post('/api/contents/batch', { steps: part.map(([, cell]) => createStep(type, cell.data)) });
+      await post('/api/contents/batch', { steps: part.map(([, cell]) => createStep(type, cell.data)) }, newId());
       for (const [name, cell] of part) saved.set(name, cell.now);
     } catch (problem) {
       if (!(problem instanceof Refused)) throw problem;
@@ -44,7 +45,7 @@ export async function saveCells({ type, load, nameOf, valueOf, changes }) {
   for (const [name, cell, row] of edited) {
     try {
       const now = await open(row.id);
-      await change(type, row.id, { ...now.data, ...cell.data }, now.tag);
+      await change(type, row.id, { ...uncleared(now.data), ...cell.data }, now.tag, newId());
       saved.set(name, cell.now);
     } catch (problem) { fail(name, problem); }
   }
