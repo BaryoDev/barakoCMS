@@ -29,9 +29,9 @@ const mostInAMinute = () => { let [most, from] = [0, 0]; sent.sort((a, b) => a -
 const peso = n => `${n < 0 ? '-' : ''}₱${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 // Asks the API the same question the screen asked, as the same person, so the two can be compared.
-async function signInToApi(school, role) {
+async function signInToApi(school, role, who = { name: `${role}@${school}.example`, password }) {
   const headers = { 'X-Tenant': school, 'Content-Type': 'application/json' };
-  const answer = await (await fetch(`${URL_}/api/auth/login`, { method: 'POST', headers, body: JSON.stringify({ username: `${role}@${school}.example`, password }) })).json();
+  const answer = await (await fetch(`${URL_}/api/auth/login`, { method: 'POST', headers, body: JSON.stringify({ username: who.name, password: who.password }) })).json();
   const ask = async (method, where, body) => {
     sent.push(Date.now());
     const response = await fetch(URL_ + where, { method, headers: { ...headers, Authorization: `Bearer ${answer.token}` }, body: body && JSON.stringify(body) });
@@ -168,7 +168,7 @@ async function walkAt(width, index) {
   const name = [...run].map(d => 'abcdefghij'[d]).join('');
   const world = { browser, width, run: name, lrn: `9999${run}`, lastName: `Kunwari${name}`, URL: URL_, password };
   const state = { width, is, ok, last: null };
-  const tools = { office: (role, school, who) => office(browser, state, role, school, who), signInToApi, is, ok, peso, quiet, text, press, offered, saved, spoil, NASTY };
+  const tools = { office: (role, school, who) => office(browser, state, role, school, who), signInToApi, staffPassword: password, is, ok, peso, quiet, text, press, offered, saved, spoil, NASTY };
   const all = Object.entries(parts).filter(([part]) => !only || only.includes(part));
   // The second width begins in the middle, so the two seldom wait for each other.
   const from = Math.floor(all.length / 2) * (index % 2);

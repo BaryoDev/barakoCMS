@@ -1,13 +1,14 @@
 // A section of its own whose adviser is the teacher: one learner with all grades, one with the same, one who fails and one without grades.
-const { hands } = require('./hands.cjs');
+const { hands, schoolOfToday } = require('./hands.cjs');
 
 const KINDS = [['written-work', 20], ['performance-task', 50], ['summative-test-1', 30], ['summative-test-2', 30], ['term-examination', 50]];
-const DAYS = ['2027-07-05', '2027-11-15', '2028-02-07'];
+const DAYS = ['2026-07-06', '2026-11-16', '2027-02-08'];
 const SHARES = [0.95, 0.95, 0.3];
 
 async function gradedSection(world, t) {
-  const { api, teacher, made, year, terms, Teacher, enrol } = await hands(t);
-  const principal = await t.signInToApi('sample-one', 'principal');
+  const at = await schoolOfToday(world, t);
+  const { api, teacher, made, year, terms, Teacher, enrol } = await hands(t, at, 2026);
+  const principal = await t.signInToApi(at, 'principal');
   await made(principal, 'fee-schedule-line', { SchoolYear: year, GradeLevel: 8, Code: `K${world.run}`, Name: 'Sample fee', Amount: 100, Category: 'other' });
   const section = await made(api, 'section', { Name: `Walo ${world.run}`, GradeLevel: 8, SchoolYear: year, Adviser: Teacher, AdviserName: 'Kunwari Guro' });
   const area = `Zampol ${world.run}`;
@@ -24,7 +25,7 @@ async function gradedSection(world, t) {
   }
   const next = await made(api, 'section', { Name: `Walo B ${world.run}`, GradeLevel: 8, SchoolYear: year });
   const nextClass = await made(api, 'class', { Subject: subject, Section: next, Teacher, TeacherName: 'Kunwari Guro', WeightGroup: 'academic' });
-  return { api, principal, teacher, terms, next, nextClass, section, area, cls, learners, exam: exams[0], name: `Walo ${world.run}` };
+  return { at, api, principal, teacher, terms, next, nextClass, section, area, cls, learners, exam: exams[0], name: `Walo ${world.run}` };
 }
 
 async function cards(world, t) {
@@ -61,7 +62,7 @@ const step = async (as, { cls, terms }, i, what, body) => {
 const lockTerms = async school => { for (const i of [0, 1, 2]) await step(school.teacher, school, i, 'lock'); };
 
 async function stillOpen(t, school) {
-  const o = await t.office('teacher');
+  const o = await t.office('teacher', school.at);
   await openCard(o, t, school, 0, 1);
   const draft = await draftOf(school.teacher, school.learners[0], 1);
   t.is('a term that is not locked is not on the card', draft.card.rows[0].terms[0], '');
@@ -70,8 +71,9 @@ async function stillOpen(t, school) {
   await o.end();
 }
 
-async function adviser(t, { teacher, section, area, learners }) {
-  const o = await t.office('teacher');
+async function adviser(t, school) {
+  const { teacher, section, area, learners } = school;
+  const o = await t.office('teacher', school.at);
   const { page } = o;
   await openSection(o, t, section);
   t.is('an adviser finds the grades and no awards', [await page.locator('[data-part=awards]').count(), await page.locator('#section-sheet').count()], [0, 1]);
@@ -105,11 +107,12 @@ async function adviser(t, { teacher, section, area, learners }) {
   await o.end();
 }
 
-async function clearing(t, { principal, name, learners }) {
-  const awards = () => principal.get('/api/schools/awards?schoolYear=2027&gradeLevel=8');
+async function clearing(t, school) {
+  const { principal, name, learners } = school;
+  const awards = () => principal.get('/api/schools/awards?schoolYear=2026&gradeLevel=8');
   const mine = list => list.filter(x => learners.includes((x.learner ?? x).enrolmentId));
   t.is('no award is decided before the clearance', mine((await awards()).awardees).length, 0);
-  const o = await t.office('principal');
+  const o = await t.office('principal', school.at);
   const { page } = o;
   await o.tab('Report cards');
   await t.press(page, '[data-part=awards]');
@@ -136,7 +139,7 @@ async function clearing(t, { principal, name, learners }) {
 
 async function issuing(t, school) {
   const { api, teacher, principal, exam, cls, section, learners } = school;
-  const o = await t.office('registrar');
+  const o = await t.office('registrar', school.at);
   const { page } = o;
   await openCard(o, t, { section, learners }, 0);
   t.ok('nothing is given out yet', (await t.text(page, '#given-out')).includes('None yet'));
@@ -170,12 +173,14 @@ async function issuing(t, school) {
   await t.saved(page);
   t.is('the new one is version 2 and the old one stays', await page.locator('[data-issue]').evaluateAll(all => all.map(x => /version \d/.exec(x.innerText)[0])), ['version 2', 'version 1']);
   t.is('the server has two', (await issued()).map(i => i.version), [2, 1]);
+  t.ok('and says which it replaces', /Replaces version 1 of \d+ \w+ 20\d\d/.test(await page.locator('[data-issue]').first().innerText()));
   await o.shot('given-out');
   await o.end();
 }
 
-async function deciding(t, { principal, section, learners }) {
-  const o = await t.office('principal');
+async function deciding(t, school) {
+  const { principal, section, learners } = school;
+  const o = await t.office('principal', school.at);
   const { page } = o;
   await openCard(o, t, { section, learners }, 2);
   t.is('no decision before the last term', await page.locator('#decisions').count(), 0);
@@ -212,8 +217,9 @@ async function deciding(t, { principal, section, learners }) {
   await o.end();
 }
 
-async function remedial(t, { api, principal, section, area, learners }) {
-  const o = await t.office('registrar');
+async function remedial(t, school) {
+  const { api, principal, section, area, learners } = school;
+  const o = await t.office('registrar', school.at);
   const { page } = o;
   await openCard(o, t, { section, learners }, 3, 3);
   await t.press(page, '#issue');
@@ -252,10 +258,10 @@ async function remedial(t, { api, principal, section, area, learners }) {
 async function afterTheLock(t, school) {
   const { api, principal, teacher, learners, next, nextClass, terms } = school;
   const { data } = await api.get(`/api/contents/${learners[1]}`);
-  t.is('moved', (await api.ask('PUT', `/api/contents/${learners[1]}`, { data: { ...data, Section: next, MovedOn: '2027-09-20' } })).status, 200);
+  t.is('moved', (await api.ask('PUT', `/api/contents/${learners[1]}`, { data: { ...data, Section: next, MovedOn: '2026-09-21' } })).status, 200);
   await step(teacher, { cls: nextClass, terms }, 0, 'lock');
   await step(principal, school, 0, 'reopening', { reason: 'Sample reason' });
-  const o = await t.office('principal');
+  const o = await t.office('principal', school.at);
   const { page } = o;
   await openSection(o, t, next);
   const grade = (await principal.get(`/api/schools/sections/${next}/grades`)).learners[0].grades.find(g => g.term === 1);
@@ -274,14 +280,15 @@ async function afterTheLock(t, school) {
   await o.end();
 }
 
-async function others(t, { section, learners }) {
-  const o = await t.office('auditor');
+async function others(t, school) {
+  const { section, learners } = school;
+  const o = await t.office('auditor', school.at);
   const { page } = o;
   await openCard(o, t, { section, learners }, 0, 3);
   t.is('an auditor reads the cards given out, and changes nothing', [await page.locator('[data-issue]').count(), await page.locator('#issue, [data-add], [data-decision]').count()], [2, 0]);
   await o.shot('card');
   await o.end();
-  const p = await t.office('cashier');
+  const p = await t.office('cashier', school.at);
   t.is('a cashier has no report cards', await p.page.locator('#tabs >> text="Report cards"').count(), 0);
   await p.end();
 }

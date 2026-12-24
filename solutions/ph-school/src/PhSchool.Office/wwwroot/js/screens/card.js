@@ -76,7 +76,7 @@ const shownDays = n => n == null ? '' : String(n);
 function printed(card) {
   const terms = card.rows[0]?.terms.length ?? 0;
   return h('div.card-shown', { id: 'card' },
-    h('p', null, h('b', null, card.title)), h('p.hint.space-below', null, `${card.displayName}, ${card.section}, ${card.schoolYear}, through term ${card.throughTerm}`),
+    h('p', null, h('b', null, [card.title, card.edition].filter(Boolean).join(', '))), card.replaces && h('p.hint', null, card.replaces), h('p.hint.space-below', null, `${card.displayName}, ${card.section}, ${card.schoolYear}, through term ${card.throughTerm}`),
     h('div.scroll', null, h('table.sheet', { id: 'card-rows' },
       h('thead', null, h('tr', null, h('th.name', { scope: 'col' }, 'Learning area'), Array.from({ length: terms }, (_, i) => h('th', { scope: 'col' }, `Term ${i + 1}`)), h('th', { scope: 'col' }, 'Final'))),
       h('tbody', null, card.rows.map(r => h('tr', null, h('th', { scope: 'row', class: /^\s/.test(r.area) ? 'name part' : 'name' }, r.area.trim(), r.descriptor && h('small', null, r.descriptor)), r.terms.map(t => h('td', null, t)), h('td', null, h('b', null, r.final), r.remark && h('small', null, r.remark))))))),
@@ -131,7 +131,7 @@ async function givenOut({ me, box }, cards) {
         table({ 'data-differences': c.id }, [{ label: 'What', cell: d => d.where }, { label: 'On this card', cell: d => d.was || 'Empty' }, { label: 'In the records now', cell: d => d.now || 'Empty' }], c.differences)];
   return h('section', { id: 'given-out' }, h('h3', null, 'Cards given out'), told,
     cards.length === 0 ? h('p.hint', null, 'None yet in this school year.') : cards.map(c => h('div.note.space-above', { 'data-issue': c.id },
-      h('p', null, h('b', null, `Through term ${c.throughTerm}, version ${c.version}`), `, given out on ${shortDate(dayOf(c.at))}${people.get(c.by) ? ` by ${people.get(c.by)}` : ''}`),
+      h('p', null, h('b', null, `Through term ${c.throughTerm}, version ${c.version}`), `, given out on ${shortDate(dayOf(c.at))}${people.get(c.by) ? ` by ${people.get(c.by)}` : ''}${c.card.replaces ? `. ${c.card.replaces}` : ''}`),
       same(c), h('p.actions.space-above', null, button('Save the Excel file', () => save(c), { 'data-file': c.id })),
       h('details.space-above', null, h('summary', null, 'See this card'), printed(c.card)))));
 }
