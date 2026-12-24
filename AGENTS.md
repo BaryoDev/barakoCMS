@@ -3,8 +3,8 @@
 Working agreement for AI coding agents on BarakoCMS.
 
 **The rules live in [CLAUDE.md](CLAUDE.md). Read it before changing anything.** This file exists
-because different tools look for different filenames. It repeats only a short version of some of
-them; where the two differ, CLAUDE.md is right.
+because different tools look for different filenames. Most of what follows is a short version
+of rules there; where the two differ, CLAUDE.md is right.
 
 | Tool | Reads |
 |---|---|
@@ -35,8 +35,8 @@ time rather than in the order they seem important:
    assembly, `BarakoCMS.Abstractions`, not a paragraph: a test fails if it ever references the core.
    See D35 in `DECISIONS.md`.
 8. **Run `scripts/preflight.sh`, not the one gate you have in mind.** Name each test class the change
-   touches with `-class <Namespace.ClassName>` (or pass `--no-tests`), and pass `--body <pr-body.md>`
-   when production code changed. The script has the list of gates. A check that demands a change and a
+   touches with `-class <Namespace.ClassName>` (`--no-tests` only when no class applies), and pass
+   `--body <pr-body.md>`, a file outside the repository, when production code changed. The script has the list of gates. A check that demands a change and a
    check that consumes it are different checks, and the second is the one nobody thinks of. That
    distinction broke the default branch once: bumping a module version to satisfy one gate left
    three pinned versions disagreeing, which only the other gate reads, and which CI does not run at
@@ -47,8 +47,9 @@ time rather than in the order they seem important:
 
 ## Enforcement
 
-Rules 2 and 3 are checked automatically by `.claude/hooks/check-project-file.sh`, and rule 4, for commit messages only, by
-`.claude/hooks/check-commit-message.sh`, both wired up in `.claude/settings.json`. Inline package
+Rules 2 and 3 are checked automatically by `.claude/hooks/check-project-file.sh`, and rule 4 only in
+part: in Claude Code, `.claude/hooks/check-commit-message.sh` blocks a Claude attribution line typed on
+the `git commit` command line. Both are wired up in `.claude/settings.json`. Inline package
 versions and floating versions are blocked outright; a project-level override of a shared property
 is allowed but flagged, since a project occasionally has a real reason.
 

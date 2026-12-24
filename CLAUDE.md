@@ -166,13 +166,15 @@ Test classes are `{Subject}Tests`. Test methods read as sentences describing the
 - **Read the exit code, not the last line.** Piping through `tail` or `grep` returns *that*
   command's exit code, so a failed build can look like it succeeded.
 - **Confirm which branch you are on** before drawing a conclusion from a search.
-- **`scripts/preflight.sh`** is the whole local gate. Run it as
-  `bash scripts/preflight.sh -class <Namespace.ClassName> [-class ...]`, with `--body <pr-body.md>`
-  when the diff touches production code (the holdout check reads it), or with `--no-tests` when no
-  class applies. It restores in locked mode before any build (a build's own implicit restore rewrites
-  `packages.lock.json` and would hide a stale one), fails if a named class matches zero tests, and
-  its scans cover the working tree and untracked files, not only what is committed. Read the script
-  for the full list of gates. One bears on how you write: a method over 70 lines may not appear or
+- **`scripts/preflight.sh`** is the local gate to run before a pull request; CI runs more, such as
+  the OpenAPI contract check. Run it as
+  `bash scripts/preflight.sh -class <Namespace.ClassName> [-class ...]`, or with `--no-tests` when no
+  class applies. Either way, add `--body <pr-body.md>`, a file outside the repository, when the diff
+  touches production code (the holdout check reads it). Commit first: the dash, banned-word, workflow
+  and top-level markdown scans read the working tree and untracked files, but other gates read only
+  tracked files or commits. It restores in locked mode before any build (a build's own implicit restore rewrites
+  `packages.lock.json` and would hide a stale one) and fails if a named class matches zero tests.
+  Read the script for the full list of gates. One bears on how you write: a method over 70 lines may not appear or
   grow (`scripts/method-length-baseline.txt` holds today's, and its numbers only go down).
   **`scripts/sync-master.sh`**
   merges `origin/master`, regenerates lock files when a `.csproj` or `Directory.Packages.props`
@@ -204,9 +206,10 @@ The rule below applies to two surfaces, and each is a public contract for a diff
 
 - In `BarakoCMS.Abstractions/`, the assembly a module compiles against (D35 in `DECISIONS.md`):
   `Modules/*` and `Core/Interfaces/*` (the module contract), `Models/*` and `Events/*` (the
-  documents and events a consumer stores and reads), and `Features/Workflows/IWorkflowAction`
-  and `WorkflowActionResult`, since custom actions are a documented extension point and the
-  result is what one returns
+  documents and events a consumer stores and reads), and the workflow extension points in
+  `Features/Workflows/`: `IWorkflowAction`, `WorkflowContext` and `WorkflowActionResult` for
+  custom actions, and `IWorkflowWaitTrigger`, `WorkflowWaitTarget` and `WorkflowPollResult` for
+  wait triggers
 - `AddBarakoCMS` and `UseBarakoCMS` (`barakoCMS/Extensions/`), the entry points
 - `DataSeeder` (`barakoCMS/Data/`), which a host assembling its own startup calls
 
