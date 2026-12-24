@@ -177,6 +177,78 @@ public class SchoolSetupTests(SchoolHost host)
     }
 
     [Fact]
+    public async Task A_role_of_an_earlier_version_reads_the_new_fields_and_still_not_those_the_school_took_away()
+    {
+        const string bill = SchoolTypes.BillingLine;
+        string[] added = ["CorrectionReason", "ReceivedBefore"];
+        var earlier = (await EarlierTypesAsync()).ToDictionary(t => t.Name, t => t.Fields.Select(f => f.Name).ToHashSet());
+        await using var before = host.OpenSession();
+        Guid[] ids = [.. SchoolRoleRules.All.Select(r => r.Role.Id)];
+        var kept = await before.LoadManyAsync<Role>(Ct, ids);
+        try
+        {
+            // As the version before left it, when nothing was written down about the lists yet. The cashier was not to see remarks.
+            await ChangeRolesAsync(held => held.Read.ReadableFields?.RemoveAll(f => earlier.TryGetValue(held.ContentTypeSlug, out var fields) ? !fields.Contains(f) : f == "CancelReason"), "Remarks");
+            var school = await OpenAsync(host, StoreEarlierTypesAsync);
+            var statement = await school.AddAsync(school.Registrar, SchoolTypes.BillingStatement, new { SchoolYear = school.Year, Program = "sample-voucher", Number = "SAMPLE-1", BilledOn = "2027-09-30" });
+            var line = await school.AddAsync(school.Registrar, bill, new { Statement = statement, Learner = await school.AddLearnerAsync(), GradeLevel = 7, Amount = 9000, Status = "sent" });
+            await ShouldBeAsync(await school.UpdateAsync(school.Registrar, line, ("Status", "paid"), ("ReceivedAmount", 9000m), ("ReceivedOn", "2027-10-10")), HttpStatusCode.OK);
+
+            await host.Services.RunBarakoModuleSeedersAsync(Ct);
+
+            (await CashiersFieldsAsync()).Should().Contain(added).And.NotContain("Remarks").And.OnlyHaveUniqueItems();
+            await ShouldBeAsync(await school.UpdateAsync(school.Cashier, line, ("ReceivedAmount", 8999.99m), ("CorrectionReason", "Sample typing mistake")), HttpStatusCode.OK);
+            (await ReadAsync(school.Cashier, $"/api/contents/{line}")).GetProperty("data").GetProperty("ReceivedBefore").GetString().Should().Contain("9,000.00");
+
+            await using (var now = host.OpenSession())
+            {
+                var lists = Lists(await now.LoadManyAsync<Role>(Ct, ids));
+                lists.Should().HaveCountGreaterThan(10);
+                lists.Should().BeEquivalentTo(Lists(kept).Where(f => f != (SchoolRoles.Cashier.Name, bill, "Remarks")), "every other role has its new fields too");
+            }
+
+            // Taken away by hand after this version gave it, it stays away.
+            await ChangeRolesAsync(_ => { }, "CorrectionReason");
+            await host.Services.RunBarakoModuleSeedersAsync(Ct);
+            (await CashiersFieldsAsync()).Should().Contain("ReceivedBefore").And.NotContain("CorrectionReason");
+        }
+        finally
+        {
+            // The roles are every school's in this host.
+            await using var after = host.OpenSession();
+            after.Store(kept.ToArray());
+            await after.SaveChangesAsync(Ct);
+        }
+
+        async Task ChangeRolesAsync(Action<ContentTypePermission> change, string takenFromTheCashier)
+        {
+            await using var session = host.OpenSession();
+            foreach (var role in await session.LoadManyAsync<Role>(Ct, ids))
+            {
+                role.Permissions.ForEach(change);
+                role.Permissions.Find(p => role.Id == SchoolRoles.Cashier.Id && p.ContentTypeSlug == bill)?.Read.ReadableFields!.Remove(takenFromTheCashier);
+                session.Store(role);
+            }
+
+            if (takenFromTheCashier == "Remarks")
+            {
+                session.Delete<OfferedFields>(OfferedFields.TheOne);
+            }
+
+            await session.SaveChangesAsync(Ct);
+        }
+
+        static List<(string Role, string Type, string Field)> Lists(IEnumerable<Role> roles) =>
+            [.. roles.SelectMany(r => r.Permissions.SelectMany(p => (p.Read.ReadableFields ?? []).Select(f => (r.Name, p.ContentTypeSlug, f))))];
+
+        async Task<List<string>> CashiersFieldsAsync()
+        {
+            await using var session = host.OpenSession();
+            return (await session.LoadAsync<Role>(SchoolRoles.Cashier.Id, Ct))!.Permissions.Single(p => p.ContentTypeSlug == bill).Read.ReadableFields!;
+        }
+    }
+
+    [Fact]
     public async Task Setup_stores_nothing_when_a_field_holds_another_kind_of_value()
     {
         var tenant = await host.CreateTenantAsync(ct: Ct);
@@ -297,8 +369,7 @@ public class SchoolSetupTests(SchoolHost host)
     /// </summary>
     private async Task StoreEarlierTypesAsync(string tenant)
     {
-        var types = JsonSerializer.Deserialize<List<ContentTypeDefinition>>(
-            await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "earlier-school-types.json"), Ct))!;
+        var types = await EarlierTypesAsync();
         types.Should().HaveCount(25);
         await using var session = host.OpenSession(tenant);
         foreach (var type in types)
@@ -310,6 +381,9 @@ public class SchoolSetupTests(SchoolHost host)
 
         await session.SaveChangesAsync(Ct);
     }
+
+    private static async Task<List<ContentTypeDefinition>> EarlierTypesAsync() => JsonSerializer.Deserialize<List<ContentTypeDefinition>>(
+        await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "earlier-school-types.json"), Ct))!;
 
     /// <summary>What a school set up before some types and fields existed holds, with two changes of its own.</summary>
     private async Task<IReadOnlyDictionary<string, ContentTypeDefinition>> StoreEarlierVersionAsync(string tenant)

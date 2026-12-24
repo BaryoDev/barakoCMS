@@ -201,7 +201,9 @@ docker compose up --detach --wait
 Back up, get the new version of this folder, and start it with the first command again. As it starts it gives
 every school the record types and fields the new version needs. It never changes or removes what is there, but for a
 field that has to become optional. The log says what each school got, and which school was not brought up to date.
-To see why, sign in there as `admin` and send `POST /api/schools/setup`, which does the same and answers in full.
+A school role gets each new field to read once. A field you took away from a role stays away.
+To see why a school was not brought up to date, sign in there as `admin` and send `POST /api/schools/setup`, which
+does the same and answers in full.
 
 ### Erasing a record
 

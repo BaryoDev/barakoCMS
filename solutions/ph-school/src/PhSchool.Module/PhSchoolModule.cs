@@ -108,6 +108,8 @@ public sealed class PhSchoolModule : IBarakoModule
     {
         schema.For<LockedTerm>().MultiTenanted().DocumentAlias("phschool_locked_terms");
         schema.TenantExport<LockedTerm>(TenantExportMode.Include);
+        schema.For<OfferedFields>().SingleTenanted().DocumentAlias("phschool_offered_fields");
+        schema.NotTenantOwned<OfferedFields>("The school roles are one set for the whole installation, and so is what they were given to read.");
     }
 
     public void ConfigureApp(IApplicationBuilder app)

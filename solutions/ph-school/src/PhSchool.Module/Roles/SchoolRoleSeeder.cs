@@ -6,7 +6,7 @@ namespace PhSchool.Module.Roles;
 
 /// <summary>
 /// Stores the school roles with their permission rules. A rule an operator changed since is kept:
-/// a content type the role has no rule for is added, a new status step too, and a rule of an earlier version
+/// a content type the role has no rule for is added, a new status step and a new field too, and a rule of an earlier version
 /// that nobody changed is taken away when this one withdrew it.
 /// </summary>
 /// <remarks>
@@ -18,6 +18,7 @@ internal static class SchoolRoleSeeder
     public static async Task SeedAsync(IDocumentSession session, CancellationToken ct)
     {
         var types = SchoolTypeDefinitions.All().ToDictionary(t => t.Name);
+        var offered = await session.LoadAsync<OfferedFields>(OfferedFields.TheOne, ct) ?? new OfferedFields();
         foreach (var defaults in SchoolRoleRules.All)
         {
             var stored = await session.LoadAsync<Role>(defaults.Role.Id, ct);
@@ -30,7 +31,9 @@ internal static class SchoolRoleSeeder
 
             foreach (var access in defaults.Access)
             {
-                AddSteps(role.Permissions.Find(p => p.ContentTypeSlug == access.ContentType), access, types[access.ContentType]);
+                var held = role.Permissions.Find(p => p.ContentTypeSlug == access.ContentType);
+                AddSteps(held, access, types[access.ContentType]);
+                Offer(held, types[access.ContentType], defaults.Role, offered);
             }
 
             foreach (var access in defaults.Access.Where(a => role.Permissions.All(p => p.ContentTypeSlug != a.ContentType)))
@@ -40,6 +43,25 @@ internal static class SchoolRoleSeeder
 
             session.Store(role);
         }
+
+        session.Store(offered);
+    }
+
+    /// <summary>
+    /// Gives a role that reads a list of fields the ones that are new since it was given that list. What it was offered
+    /// before and does not have was taken away by the school, and stays away.
+    /// </summary>
+    private static void Offer(ContentTypePermission? held, ContentTypeDefinition type, SeededRole role, OfferedFields offered)
+    {
+        var shown = ShownTo(type, role) ?? [.. type.Fields.Select(f => f.Name)];
+        var key = OfferedFields.KeyOf(role.Id, type.Name);
+        if (held?.Read.ReadableFields is { } readable)
+        {
+            var before = offered.Fields.GetValueOrDefault(key);
+            readable.AddRange(shown.Where(f => before is null ? OfferedFields.NewWhenFirstKept.Contains((type.Name, f)) : !before.Contains(f)).Except(readable).ToList());
+        }
+
+        offered.Fields[key] = shown;
     }
 
     private static Role NewRole(RoleDefaults defaults) => new()
