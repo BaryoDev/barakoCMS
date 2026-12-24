@@ -21,9 +21,9 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
             }
 
             learner.AmountReported = true;
-            if (lines.Count == 1)
+            foreach (VoucherBillingLine line in lines)
             {
-                index.Corrected.Pay(lines[0], grant.Amount);
+                index.Corrected.Pay(line, line.Amount + grant.Amount - billed);
             }
 
             bool over = billed > grant.Amount;
@@ -169,8 +169,10 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
     private void CheckCreditHasAReason(IGrouping<(string Learner, string Programme), SubsidyCredit> own)
     {
         Centavos credited = Total(own.Select(c => c.Amount));
-        bool billed = index.LiveLines.Any(l => l.LearnerId == own.Key.Learner && l.ProgrammeId == own.Key.Programme);
-        if (credited == Centavos.Zero || billed || index.ActiveGrantsOf(own.Key.Learner, own.Key.Programme).Count > 0)
+        List<VoucherBillingLine> bill = [.. index.LiveLines.Where(l => l.ProgrammeId == own.Key.Programme)];
+        bool isExpected = bill.Any(l => l.LearnerId == own.Key.Learner)
+            || index.GrantsOf(own.Key.Learner, own.Key.Programme).Any(g => g.Status == GrantStatus.Active || (g.Status == GrantStatus.Ended && bill.Count == 0));
+        if (credited == Centavos.Zero || isExpected)
         {
             return;
         }
