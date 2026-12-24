@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/run/">
+    <Project Path="run/PhSchool.Run/PhSchool.Run.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/PhSchool.Demo/PhSchool.Demo.csproj" />
     <Project Path="src/PhSchool.Module/PhSchool.Module.csproj" />

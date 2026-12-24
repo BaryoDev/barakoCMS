@@ -18,4 +18,8 @@
     <ProjectReference Include="..\..\..\..\BarakoCMS.Testing\BarakoCMS.Testing.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="..\..\run\PhSchool.Run\school.json" Link="school.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

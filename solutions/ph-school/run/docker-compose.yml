@@ -1,0 +1,129 @@
+# The school system on one computer. From this folder:  docker compose up --build --detach --wait
+# See "Run it on one computer" in ../README.md.
+name: ph-school
+
+services:
+  # Makes this computer's own passwords on the first start and keeps them, so none is in a file here.
+  passwords-made:
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    restart: "no"
+    network_mode: none
+    environment:
+      PGDATA: /tmp/unused
+    entrypoint: ["/bin/sh", "-euc"]
+    command:
+      - |
+        umask 077
+        word() { head -c "$$1" /dev/urandom | base64 | tr -d '/+=\n'; }
+        make() { [ -s "$$1" ] || { printf %s "$$2" > "$$1.new"; mv "$$1.new" "$$1"; }; }
+        make /db/owner "$$(word 32)"
+        make /db/app "$$(word 32)"
+        make /app/JWT__Key "$$(word 48)"
+        make /app/InitialAdmin__Password "Aa1-$$(word 18)"
+        make /app/Sample__Password "Aa1-$$(word 18)"
+        make /app/ConnectionStrings__DefaultConnection "Host=postgres;Database=school;Username=school_app;Password=$$(cat /db/app)"
+        chown -R 1654:1654 /app
+        chown -R 70:70 /db
+    volumes:
+      - db-passwords:/db
+      - app-passwords:/app
+
+  # Shows the passwords:  docker compose run --rm passwords
+  passwords:
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    profiles: [tools]
+    network_mode: none
+    entrypoint: ["/bin/sh", "-euc"]
+    command:
+      - |
+        printf 'admin             %s\n' "$$(cat /app/InitialAdmin__Password)"
+        printf 'sample staff      %s\n' "$$(cat /app/Sample__Password)"
+    volumes:
+      - app-passwords:/app:ro
+
+  # Signs in to both sample schools as their auditor and shows what the voucher check says:
+  #   docker compose run --rm check
+  check:
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    profiles: [tools]
+    entrypoint: ["/bin/sh", "/check.sh"]
+    volumes:
+      - ./check.sh:/check.sh:ro
+      - app-passwords:/app:ro
+
+  postgres:
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    restart: unless-stopped
+    depends_on:
+      passwords-made:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_DB: school
+      POSTGRES_PASSWORD_FILE: /db/owner
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    volumes:
+      - school-data:/var/lib/postgresql/data
+      - db-passwords:/db:ro
+
+  # The program signs in to the database as a role that cannot read past one school's rows.
+  database-role:
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGDATABASE: school
+      PGUSER: postgres
+      DB_APP_USER: school_app
+    user: "70:70"
+    entrypoint: ["/bin/sh", "-euc"]
+    command:
+      - |
+        PGPASSWORD="$$(cat /db/owner)" DB_APP_PASSWORD="$$(cat /db/app)" exec psql -X -q -v ON_ERROR_STOP=1 -f /db-app-role.sql
+    volumes:
+      - ../../../scripts/db-app-role.sql:/db-app-role.sql:ro
+      - db-passwords:/db:ro
+
+  school:
+    build:
+      context: ../../..
+      dockerfile: solutions/ph-school/run/Dockerfile
+    image: ph-school:local
+    restart: unless-stopped
+    depends_on:
+      database-role:
+        condition: service_completed_successfully
+    ports:
+      # This computer only. Other computers need a web server with HTTPS in front of it first.
+      - "127.0.0.1:${SCHOOL_PORT:-8080}:8080"
+    environment:
+      BARAKO_SECRETS_DIR: /passwords
+      App__BaseUrl: http://localhost:${SCHOOL_PORT:-8080}
+      Sample__Schools: ${SAMPLE_SCHOOLS:-true}
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+      - /home/app:uid=1654,gid=1654,mode=0700,size=16m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "dotnet", "barakoCMS.dll", "--health-probe"]
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 60s
+    volumes:
+      - app-passwords:/passwords:ro
+
+volumes:
+  school-data:
+  db-passwords:
+  app-passwords:

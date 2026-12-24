@@ -84,7 +84,7 @@ public class SchoolSetupTests(SchoolHost host)
         var report = JsonDocument.Parse(await ShouldBeAsync(await admin.PostAsync("/api/schools/setup", null, Ct), HttpStatusCode.OK)).RootElement;
 
         Texts(report, "created").Should().Equal("payment-plan", "programme-term");
-        Texts(report, "fieldsAdded").Should().Equal("section.Capacity", "fee-schedule-line.Category (optional, because there are entries without it)");
+        Texts(report, "fieldsAdded").Should().Equal("section.Capacity", "learner.HealthNotes", "fee-schedule-line.Category (optional, because there are entries without it)");
         Texts(report, "alreadyThere").Should().HaveCount(23);
         Texts(report, "leftAsIs").Should().Equal("learner.FirstName is optional here and required in this version.");
 
@@ -124,6 +124,17 @@ public class SchoolSetupTests(SchoolHost host)
 
         body.Should().Contain("'section.Capacity' holds string here");
         (await DefinitionsAsync(tenant)).Should().ContainSingle().Which.Value.Fields.Should().NotContain(f => f.Name == "Adviser");
+    }
+
+    [Fact]
+    public void The_run_host_lets_one_registrar_take_every_step_of_an_enrolment()
+    {
+        var settings = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "school.json"))).RootElement;
+
+        var allowed = settings.GetProperty("Lifecycle").GetProperty("AllowSelfTransition").GetProperty(SchoolTypes.Enrolment).EnumerateObject().ToList();
+
+        allowed.Should().OnlyContain(m => m.Value.GetBoolean());
+        allowed.Select(m => m.Name).Should().BeEquivalentTo(EnrolmentMoves.All.Select(m => m.Name).Distinct());
     }
 
     [Fact]
@@ -216,7 +227,7 @@ public class SchoolSetupTests(SchoolHost host)
         await using var session = host.OpenSession(tenant);
         foreach (var type in SchoolTypeDefinitions.All().Where(t => t.Name is not ("payment-plan" or "programme-term")))
         {
-            type.Fields.RemoveAll(f => (type.Name, f.Name) is ("section", "Capacity") or ("fee-schedule-line", "Category"));
+            type.Fields.RemoveAll(f => (type.Name, f.Name) is ("learner", "HealthNotes") or ("section", "Capacity") or ("fee-schedule-line", "Category"));
             if (type.Name == "learner")
             {
                 type.DisplayName = "Our pupil";
