@@ -15,8 +15,8 @@
 --
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f migrations/6.0.0/content-list-counts.sql
 --
--- Run it as the role that owns mt_doc_contents, or as a superuser. Another role stops with an error
--- and nothing changes. Safe to run twice. rollback-content-list-counts.sql removes it all.
+-- Run it as the role that owns mt_doc_contents. Safe to run twice. rollback-content-list-counts.sql
+-- removes it all.
 -- barako:rerunnable
 
 -- First, so no entry is written between the count and the triggers. LOCK also fails outside a
@@ -162,14 +162,26 @@ BEGIN
     END IF;
 END $$;
 
--- The role that writes entries writes these rows too, and it owns the content table.
+-- The role that writes entries writes these rows too, and it owns the content table. The functions
+-- go with the table, so that role can run this file again.
 DO $owner$
 DECLARE
     content_owner name := (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.mt_doc_contents'::regclass);
+    f regprocedure;
 BEGIN
     IF content_owner <> (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.barako_list_counts'::regclass) THEN
         EXECUTE format('ALTER TABLE public.barako_list_counts OWNER TO %I', content_owner);
     END IF;
+    FOR f IN
+        SELECT p.oid FROM pg_proc p
+        WHERE p.pronamespace = 'public'::regnamespace
+          AND p.proname IN ('barako_list_counts_guard', 'barako_list_counts_slot', 'barako_list_counts_insert',
+              'barako_list_counts_update', 'barako_list_counts_delete', 'barako_list_counts_truncate',
+              'barako_list_counts_rebuild')
+          AND pg_get_userbyid(p.proowner) <> content_owner
+    LOOP
+        EXECUTE format('ALTER FUNCTION %s OWNER TO %I', f, content_owner);
+    END LOOP;
 END
 $owner$;
 
