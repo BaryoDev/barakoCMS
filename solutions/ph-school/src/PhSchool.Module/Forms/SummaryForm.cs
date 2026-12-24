@@ -50,7 +50,7 @@ internal static class SummaryForm
 
         if (members.Any(m => m.GradeLevel > 0 && !listed.Contains(m)))
         {
-            yield return new("grades", $"The school has the other grade levels too. Ask for them with gradeLevel={(first == 1 ? Columns + 1 : 1)}.");
+            yield return new("grades", $"The school has the other grade levels too. Fill a copy for Grades {(first == 1 ? "7 to 12" : "1 to 6")} as well.");
         }
 
         foreach (var open in YearGrades.Undecided("grades", listed.Select(m => m.Year)))
