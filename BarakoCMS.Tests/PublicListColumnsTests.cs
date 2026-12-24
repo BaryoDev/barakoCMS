@@ -1,0 +1,493 @@
+using System.Text.Json;
+using barakoCMS.Extensions;
+using barakoCMS.Features.Public;
+using barakoCMS.Infrastructure.Auth;
+using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Schema;
+using barakoCMS.Infrastructure.Viewers;
+using barakoCMS.Models;
+using FluentAssertions;
+using JasperFx;
+using Marten;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using Xunit;
+
+namespace BarakoCMS.Tests;
+
+/// <summary>
+/// A plain public list read from the list columns answers what the plain query answers, and every
+/// other list, and a database without the columns, keeps the plain query.
+/// </summary>
+[Collection("Integration2")]
+public class PublicListColumnsTests
+{
+    private const string Index = "mt_doc_contents_idx_list";
+    private const string Type = "post";
+    private const string Other = "acme";
+
+    /// <summary>The tenant id a request with no tenant header reads.</summary>
+    private const string Home = StorageConstants.DefaultTenantId;
+
+    /// <summary>Only the statement over the list columns names this.</summary>
+    private const string Marker = "list_created";
+
+    private const string Shape =
+        "select (select count(*) from pg_attribute where attrelid = 'public.mt_doc_contents'::regclass "
+        + "and attname like 'list\\_%' and attgenerated = 's' and not attisdropped) = 4 "
+        + "and coalesce((select indisvalid from pg_index "
+        + "where indexrelid = to_regclass('public.mt_doc_contents_idx_list')), false)";
+
+    private readonly IntegrationTestFixture _factory;
+
+    public PublicListColumnsTests(IntegrationTestFixture factory) => _factory = factory;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static DateTime Day => new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_whole_answer_is_the_same_with_and_without_the_columns(bool walled)
+    {
+        await using var host = await HostAsync(walled);
+        await SeedMixedAsync(host.Store, Home);
+        await SeedMixedAsync(host.Store, Other);
+        var asks = Asks(host.App);
+
+        var indexed = await AnswersAsync(host, asks);
+        var sentWithColumns = host.Log.Commands.Count(c => c.Sql.Contains(Marker, StringComparison.Ordinal));
+        await ColumnsOffAsync(host.Store);
+        var plain = await AnswersAsync(host, asks);
+
+        sentWithColumns.Should().BeGreaterThan(20, "the first pass has to have read the columns");
+        host.Log.Commands.Count(c => c.Sql.Contains(Marker, StringComparison.Ordinal)).Should().Be(sentWithColumns);
+        for (var i = 0; i < asks.Count; i++)
+        {
+            var what = $"{asks[i].Url} tenant {asks[i].Tenant} member {asks[i].Viewer is not null}";
+            indexed[i].Head.Should().Be(plain[i].Head, what);
+            indexed[i].Body.Should().Equal(plain[i].Body, what);
+        }
+
+        // Thirteen published public entries, and one more for a viewer. Guards against two empty answers.
+        Total(indexed[0]).Should().Be(13);
+        Total(indexed[asks.FindIndex(a => a.Viewer is not null)]).Should().Be(14);
+    }
+
+    /// <summary>
+    /// Kept apart from the byte comparison: a document with no creation time gets the time it was read.
+    /// </summary>
+    [Fact]
+    public async Task An_entry_with_no_creation_time_keeps_its_place()
+    {
+        await using var host = await HostAsync(walled: false);
+        await SeedTypeAsync(host.Store, Home);
+        var entries = Enumerable.Range(0, 5).Select(i => Entry(Type, Day.AddMinutes(i))).ToArray();
+        await SaveAsync(host.Store, Home, entries);
+        await RawAsync(host.Store, Home,
+            $"update public.mt_doc_contents set data = data - 'CreatedAt' where id = '{entries[2].Id}'");
+        var asks = Enumerable.Range(1, 3).Select(page => new Ask($"/api/public/{Type}?pageSize=2&page={page}")).ToList();
+
+        var indexed = await AnswersAsync(host, asks);
+        await ColumnsOffAsync(host.Store);
+        var plain = await AnswersAsync(host, asks);
+
+        indexed.SelectMany(Ids).Should().Equal(plain.SelectMany(Ids)).And.HaveCount(5);
+        indexed.Select(Total).Should().Equal(plain.Select(Total));
+        Ids(indexed[0]).First().Should().Be(entries[2].Id, "a missing time sorts first, as it did");
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("?page=2&pageSize=1", true)]
+    [InlineData("?page=9", true)]
+    [InlineData("?filter[Title][eq]=hello", false)]
+    [InlineData("?sort=Title", false)]
+    [InlineData("?filter[Location][near]=6.5,124.8,50", false)]
+    [InlineData("?changedSince=2020-01-01T00:00:00Z", false)]
+    public async Task Only_a_plain_list_reads_the_columns(string query, bool indexed)
+    {
+        await using var host = await HostAsync(walled: false);
+        await SeedTypeAsync(host.Store, Home);
+        await SaveAsync(host.Store, Home, Entry(Type, Day), Entry(Type, Day.AddMinutes(1)));
+
+        var sent = await SentByAsync(host, $"/api/public/{Type}{query}");
+
+        sent.Should().NotBeEmpty();
+        sent.Any(sql => sql.Contains(Marker, StringComparison.Ordinal)).Should().Be(indexed);
+    }
+
+    [Fact]
+    public async Task A_page_past_the_end_is_one_statement_with_the_columns()
+    {
+        await using var host = await HostAsync(walled: false);
+        await SeedTypeAsync(host.Store, Home);
+        await SaveAsync(host.Store, Home, Entry(Type, Day));
+
+        (await SentByAsync(host, $"/api/public/{Type}?page=50")).Should().ContainSingle();
+        await ColumnsOffAsync(host.Store);
+        (await SentByAsync(host, $"/api/public/{Type}?page=50")).Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task A_change_to_an_entry_shows_on_the_next_read()
+    {
+        await using var host = await HostAsync(walled: false);
+        var first = Entry(Type, Day);
+        var second = Entry(Type, Day.AddMinutes(1), ContentStatus.Draft);
+        await SaveAsync(host.Store, Home, first, second);
+        await AssertListAsync(host.Store, first.Id);
+
+        await EditAsync(host.Store, second.Id, c => c.Status = ContentStatus.Published);
+        await AssertListAsync(host.Store, second.Id, first.Id);
+
+        await EditAsync(host.Store, first.Id, c => c.CreatedAt = Day.AddMinutes(2));
+        await AssertListAsync(host.Store, first.Id, second.Id);
+
+        await EditAsync(host.Store, first.Id, c => c.Status = ContentStatus.Draft);
+        await AssertListAsync(host.Store, second.Id);
+
+        await EditAsync(host.Store, second.Id, c => c.Sensitivity = SensitivityLevel.Sensitive);
+        await AssertListAsync(host.Store);
+
+        await EditAsync(host.Store, second.Id, c => c.Sensitivity = SensitivityLevel.Public);
+        await AssertListAsync(host.Store, second.Id);
+        await using (var session = host.Store.LightweightSession())
+        {
+            session.Delete<Content>(second.Id);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        await AssertListAsync(host.Store);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_list_is_read_through_the_index(bool walled)
+    {
+        await using var host = await HostAsync(walled);
+        await SeedTypeAsync(host.Store, Home);
+        var filler = Enumerable.Range(0, 3000).Select(i => Entry($"filler{i % 30}", Day.AddSeconds(i)));
+        var listed = Enumerable.Range(0, 50).Select(i => Entry(Type, Day.AddSeconds(i)));
+        await SaveAsync(host.Store, Home, [.. filler, .. listed]);
+        await SentByAsync(host, $"/api/public/{Type}?pageSize=5");
+        var sent = host.Log.RawCommands.Last(c => c.Sql.Contains(Marker, StringComparison.Ordinal));
+
+        var (plan, bound) = await PlanAsync(host.Store, sent);
+
+        bound.Should().Be(walled);
+        plan.Should().Contain(Index);
+        plan.Split('\n').Should().Contain(
+            line => line.Contains("Index Cond:", StringComparison.Ordinal)
+                    && line.Contains("tenant_id", StringComparison.Ordinal)
+                    && line.Contains("list_type", StringComparison.Ordinal)
+                    && line.Contains("list_status", StringComparison.Ordinal),
+            "plan was:\n{0}", plan);
+        plan.Contains("app.tenant_id", StringComparison.Ordinal).Should().Be(walled, "plan was:\n{0}", plan);
+    }
+
+    /// <summary>
+    /// Each change leaves a database an upgrade can meet: one that ran the slug key file only, a 5.x
+    /// one, and two where part of the list shape is missing.
+    /// </summary>
+    [Theory]
+    [InlineData("rollback-content-list-columns.sql")]
+    [InlineData("rollback-content-list-columns.sql rollback-content-slug-key.sql")]
+    [InlineData("drop index public.mt_doc_contents_idx_list")]
+    [InlineData("alter table public.mt_doc_contents drop column list_created")]
+    public async Task A_database_short_of_the_columns_keeps_the_plain_query_until_db_migrate(string change)
+    {
+        await using var database = await MigrationScratchDatabase.CreateAsync(_factory, started: false);
+        await using (var first = await SlugLookupIndexTests.StartAsync(database.ConnectionString))
+        {
+            (await database.IsTrueAsync(Shape)).Should().BeTrue("a new database has the columns and the index");
+            await SaveAsync(first.Services.GetRequiredService<IDocumentStore>(), Home, Entry(Type, Day));
+        }
+
+        await ChangeAsync(database, change);
+        // The first start recorded every file as done. A database that has not met a file has no row for it.
+        var unmet = "'6.0.0/content-list-columns', '6.0.0/content-list-vacuum'"
+            + (change.Contains("slug-key", StringComparison.Ordinal) ? ", '6.0.0/content-slug-key'" : "");
+        await database.ExecuteAsync($"delete from public.barako_migrations where owner = 'core' and id in ({unmet})");
+        await using (var before = await SlugLookupIndexTests.StartAsync(database.ConnectionString))
+        {
+            var store = before.Services.GetRequiredService<IDocumentStore>();
+            ListColumns.IsReady(store).Should().BeFalse();
+            (await database.IsTrueAsync(Shape)).Should().BeFalse("a start never adds a column to a table it did not create");
+            (await before.RunBarakoCommandsAsync(["db-migrate"])).Should().Be(0);
+        }
+
+        (await database.IsTrueAsync(Shape)).Should().BeTrue();
+        (await database.LedgerAsync()).Should().Contain("core/6.0.0/content-list-columns applied")
+            .And.Contain("core/6.0.0/content-list-vacuum applied")
+            .And.Contain("core/6.0.0/content-slug-key baselined", "one file rewrote the table and added both");
+        await using var after = await SlugLookupIndexTests.StartAsync(database.ConnectionString);
+        ListColumns.IsReady(after.Services.GetRequiredService<IDocumentStore>()).Should().BeTrue();
+    }
+
+    /// <summary>Loads and saves, so the write carries the version the store checks.</summary>
+    private static async Task EditAsync(IDocumentStore store, Guid id, Action<Content> edit)
+    {
+        await using var session = store.LightweightSession();
+        var entry = await session.LoadAsync<Content>(id, Ct);
+        edit(entry!);
+        session.Store(entry!);
+        await session.SaveChangesAsync(Ct);
+    }
+
+    private static async Task ChangeAsync(MigrationScratchDatabase database, string change)
+    {
+        if (!change.StartsWith("rollback-", StringComparison.Ordinal))
+        {
+            await database.ExecuteAsync(change);
+            return;
+        }
+
+        foreach (var file in change.Split(' '))
+        {
+            await database.ExecuteAsync(
+                await File.ReadAllTextAsync(Path.Combine(RepoPaths.Root, "migrations", "6.0.0", file), Ct));
+        }
+    }
+
+    private sealed record Ask(string Url, string? Tenant = null, string? Viewer = null);
+
+    private sealed record Answer(string Head, byte[] Body);
+
+    private sealed record Host(WebApplication App, HttpClient Client, CapturingMartenLogger Log) : IAsyncDisposable
+    {
+        public IDocumentStore Store => App.Services.GetRequiredService<IDocumentStore>();
+
+        public async ValueTask DisposeAsync()
+        {
+            Client.Dispose();
+            await App.DisposeAsync();
+        }
+    }
+
+    /// <summary>A started host on its own database, owned by a role the tenant wall binds when it is on.</summary>
+    private async Task<Host> HostAsync(bool walled)
+    {
+        var log = new CapturingMartenLogger();
+        var app = await EnforcedDatabaseHost.BuildAsync(
+            _factory.ConnectionString, Ct, modules => modules.Discover = false,
+            services => services.ConfigureMarten(options => options.Logger(log)),
+            new Dictionary<string, string?>
+            {
+                [DatabaseTenancy.EnabledKey] = walled ? "true" : "false",
+                ["RateLimiting:Global:PermitLimit"] = "100000",
+            });
+        app.UseBarakoCMS();
+        await app.StartAsync(Ct);
+        ListColumns.IsReady(app.Services.GetRequiredService<IDocumentStore>()).Should().BeTrue();
+        return new Host(app, app.GetTestClient(), log);
+    }
+
+    private static List<Ask> Asks(WebApplication app)
+    {
+        string Viewer(string tenant) => ViewerToken.Create(
+            app.Services.GetRequiredService<IJwtMinter>(), app.Services.GetRequiredService<IConfiguration>(),
+            tenant, "member-1").Token;
+
+        var asks = new List<Ask>();
+        foreach (var (tenant, viewer) in new (string?, string?)[]
+        {
+            (null, null), (null, Viewer(Tenant.DefaultSlug)), (Other, null), (Other, Viewer(Other)),
+        })
+        {
+            // The default page, then three at a time to the partial last page and past the end.
+            asks.Add(new Ask($"/api/public/{Type}", tenant, viewer));
+            asks.AddRange(Enumerable.Range(1, 6)
+                .Select(page => new Ask($"/api/public/{Type}?pageSize=3&page={page}", tenant, viewer)));
+            asks.Add(new Ask($"/api/public/{Type}?pageSize=3&page=21474837", tenant, viewer));
+            asks.Add(new Ask("/api/public/empty", tenant, viewer));
+            asks.Add(new Ask("/api/public/empty?page=2", tenant, viewer));
+            asks.Add(new Ask("/api/public/nothing", tenant, viewer));
+            asks.Add(new Ask("/api/public/Post", tenant, viewer));
+        }
+
+        return asks;
+    }
+
+    private static async Task<List<Answer>> AnswersAsync(Host host, IReadOnlyList<Ask> asks)
+    {
+        var answers = new List<Answer>();
+        foreach (var ask in asks)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, ask.Url);
+            request.Headers.Add("X-Correlation-ID", "list-columns");
+            if (ask.Tenant is not null) request.Headers.Add(TenantResolutionMiddleware.TenantHeader, ask.Tenant);
+            if (ask.Viewer is not null) request.Headers.Add(ViewerToken.Header, ask.Viewer);
+            using var response = await host.Client.SendAsync(request, Ct);
+            var body = await response.Content.ReadAsByteArrayAsync(Ct);
+            var headers = response.Headers.Concat(response.Content.Headers)
+                .Where(h => h.Key != "Date")
+                .OrderBy(h => h.Key, StringComparer.Ordinal)
+                .Select(h => $"{h.Key}: {string.Join(", ", h.Value)}");
+            answers.Add(new Answer($"{(int)response.StatusCode}\n{string.Join('\n', headers)}", body));
+        }
+
+        return answers;
+    }
+
+    private static int Total(Answer answer) =>
+        JsonDocument.Parse(answer.Body).RootElement.GetProperty("totalItems").GetInt32();
+
+    private static List<Guid> Ids(Answer answer) =>
+        JsonDocument.Parse(answer.Body).RootElement.GetProperty("items").EnumerateArray()
+            .Select(item => item.GetProperty("id").GetGuid())
+            .ToList();
+
+    /// <summary>The statements one request sent for this type's entries.</summary>
+    private static async Task<List<string>> SentByAsync(Host host, string url)
+    {
+        var before = host.Log.Commands.Count;
+        using var response = await host.Client.GetAsync(url, Ct);
+        response.IsSuccessStatusCode.Should().BeTrue(await response.Content.ReadAsStringAsync(Ct));
+        return host.Log.Commands.Skip(before)
+            .Where(c => c.Sql.Contains("mt_doc_contents ", StringComparison.Ordinal) && c.Parameters.Contains(Type))
+            .Select(c => c.Sql)
+            .ToList();
+    }
+
+    private static Content Entry(
+        string type, DateTime createdAt, ContentStatus status = ContentStatus.Published,
+        SensitivityLevel sensitivity = SensitivityLevel.Public) => new()
+    {
+        Id = Guid.NewGuid(),
+        ContentType = type,
+        Status = status,
+        Sensitivity = sensitivity,
+        CreatedAt = createdAt,
+        UpdatedAt = createdAt,
+        Data = new() { ["Title"] = "hello", ["Slug"] = $"s-{Guid.NewGuid():n}" },
+    };
+
+    private static async Task SaveAsync(IDocumentStore store, string tenant, params Content[] entries)
+    {
+        await using var session = store.LightweightSession(tenant);
+        session.Store(entries);
+        await session.SaveChangesAsync(Ct);
+    }
+
+    /// <summary>The types a list is asked for, and the tenant itself when it is not the default.</summary>
+    private static async Task SeedTypeAsync(IDocumentStore store, string tenant)
+    {
+        if (tenant != Home)
+        {
+            await using var registry = store.LightweightSession();
+            registry.Store(new Tenant { Id = Guid.NewGuid(), Slug = tenant, Name = tenant, Status = TenantStatus.Active });
+            await registry.SaveChangesAsync(Ct);
+        }
+
+        await using var session = store.LightweightSession(tenant);
+        foreach (var name in new[] { Type, "empty" })
+        {
+            session.Store(new ContentTypeDefinition
+            {
+                Id = Guid.NewGuid(), Name = name, DisplayName = name, IsPubliclyDeliverable = true,
+                Fields =
+                [
+                    new FieldDefinition { Name = "Title", DisplayName = "Title", Type = "string" },
+                    new FieldDefinition { Name = "Slug", DisplayName = "Slug", Type = "slug" },
+                    new FieldDefinition { Name = "Location", DisplayName = "Location", Type = "geopoint" },
+                ],
+            });
+        }
+
+        await session.SaveChangesAsync(Ct);
+    }
+
+    /// <summary>
+    /// Every status at every sensitivity, six entries on one creation time, six apart only in the
+    /// seventh digit, three whose stored status or sensitivity is missing or null, and near-miss types.
+    /// </summary>
+    private static async Task SeedMixedAsync(IDocumentStore store, string tenant)
+    {
+        await SeedTypeAsync(store, tenant);
+        var entries = Enum.GetValues<ContentStatus>()
+            .SelectMany(status => Enum.GetValues<SensitivityLevel>().Select(level => (status, level)))
+            .Select((pair, i) => Entry(Type, Day.AddMinutes(i), pair.status, pair.level))
+            .ToList();
+        entries.AddRange(Enumerable.Range(0, 6).Select(_ => Entry(Type, Day.AddHours(1))));
+        entries.AddRange(Enumerable.Range(0, 6).Select(i => Entry(Type, Day.AddHours(2).AddTicks(i))));
+        entries.Add(Entry("Post", Day.AddHours(3)));
+        entries.Add(Entry("other", Day.AddHours(3)));
+        var odd = Enumerable.Range(0, 3).Select(i => Entry(Type, Day.AddMinutes(30 + i))).ToArray();
+        await SaveAsync(store, tenant, [.. entries, .. odd]);
+
+        await RawAsync(store, tenant,
+            $"update public.mt_doc_contents set data = data - 'Status' where id = '{odd[0].Id}';"
+            + $"update public.mt_doc_contents set data = data - 'Sensitivity' where id = '{odd[1].Id}';"
+            + "update public.mt_doc_contents set data = jsonb_set(data, '{Sensitivity}', 'null') "
+            + $"where id = '{odd[2].Id}'");
+    }
+
+    private static async Task RawAsync(IDocumentStore store, string tenant, string sql)
+    {
+        await using var connection = store.Storage.Database.CreateConnection();
+        await connection.OpenAsync(Ct);
+        await using (var scope = new NpgsqlCommand("select set_config('app.tenant_id', @tenant, false)", connection))
+        {
+            scope.Parameters.AddWithValue("tenant", tenant);
+            await scope.ExecuteNonQueryAsync(Ct);
+        }
+
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync(Ct);
+    }
+
+    /// <summary>Renames the index, so the check at start answers no and the plain query is sent.</summary>
+    private static async Task ColumnsOffAsync(IDocumentStore store)
+    {
+        await RawAsync(store, Home, $"alter index public.{Index} rename to {Index}_off");
+        await ListColumns.CheckAsync(store, Ct);
+        ListColumns.IsReady(store).Should().BeFalse();
+    }
+
+    private static async Task AssertListAsync(IDocumentStore store, params Guid[] expected)
+    {
+        await using var session = store.QuerySession();
+        var (page, total) = await PublicListSql.ReadAsync(session, Type, false, 0, 20, Ct);
+
+        page.Select(c => c.Id).Should().Equal(expected);
+        total.Should().Be(expected.Length);
+    }
+
+    private static async Task<(string Plan, bool Walled)> PlanAsync(
+        IDocumentStore store, (string Sql, NpgsqlParameter[] Parameters) sent)
+    {
+        await using var connection = store.Storage.Database.CreateConnection();
+        await connection.OpenAsync(Ct);
+        await using (var vacuum = new NpgsqlCommand("vacuum (analyze) public.mt_doc_contents", connection))
+        {
+            await vacuum.ExecuteNonQueryAsync(Ct);
+        }
+
+        await using (var scope = new NpgsqlCommand("select set_config('app.tenant_id', @tenant, false)", connection))
+        {
+            scope.Parameters.AddWithValue("tenant", Home);
+            await scope.ExecuteNonQueryAsync(Ct);
+        }
+
+        await using var bound = new NpgsqlCommand("select row_security_active('public.mt_doc_contents')", connection);
+        var walled = (bool)(await bound.ExecuteScalarAsync(Ct))!;
+
+        // VERBOSE, because the policy's setting is read once in an InitPlan that a plain plan does not show.
+        await using var explain = new NpgsqlCommand("EXPLAIN (VERBOSE) " + sent.Sql, connection);
+        explain.Parameters.AddRange(sent.Parameters);
+        var plan = new List<string>();
+        await using var reader = await explain.ExecuteReaderAsync(Ct);
+        while (await reader.ReadAsync(Ct))
+        {
+            plan.Add(reader.GetString(0));
+        }
+
+        return (string.Join('\n', plan), walled);
+    }
+}
