@@ -51,12 +51,12 @@ public class IdlePassQueryCountTests
     }
 
     [Fact]
-    public async Task An_idle_build_hook_sweep_sends_more_commands_with_more_tenants()
+    public async Task An_idle_build_hook_sweep_sends_the_same_commands_at_2_and_40_tenants()
     {
         var (few, many) = await CountAsync(jobs => DatabaseCommandCounter.RecordAsync(
             async () => (await jobs.BuildHooks().SweepAllTenantsAsync(Ct)).Should().Be(0)));
 
-        many.Should().BeGreaterThan(few);
+        many.Should().Be(few);
     }
 
     private async Task<(int Few, int Many)> CountAsync(Func<TenantJobs, Task<IReadOnlyList<string>>> pass)
