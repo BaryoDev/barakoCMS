@@ -495,7 +495,12 @@ public class WorkflowPollPlumbingTests(IntegrationTestFixture fixture) : IAsyncD
 
         var entry = new Content { Id = Guid.NewGuid(), ContentType = "article" };
         var context = new WorkflowContext { Parameters = [], Content = entry, TriggerEvent = WorkflowEvents.Published };
-        foreach (var core in triggers.Where(t => !t.Kind.Contains('.')))
+        var poll = triggers.Single(t => t.Kind == PollWaitTrigger.KindName);
+        var refused = await poll.PollAsync(context, new WorkflowWait { Kind = poll.Kind }, Ct);
+        refused.IsFailed.Should().BeTrue("core's Poll trigger polls, and a step that names no request cannot");
+        refused.Reason.Should().Contain("Request is required");
+
+        foreach (var core in triggers.Where(t => !t.Kind.Contains('.') && t != poll))
         {
             (await core.PollAsync(context, new WorkflowWait { Kind = core.Kind }, Ct)).IsWaiting.Should().BeTrue(
                 $"{core.Kind} does not poll, and the default answer asks for nothing");

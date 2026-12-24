@@ -196,6 +196,104 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
     }
 
     [Fact]
+    public async Task One_poll_is_one_call_even_when_the_answer_would_be_tried_again()
+    {
+        var job = await RequestAsync();
+        Answers(job.Host, (HttpStatusCode.ServiceUnavailable, "{}"));
+
+        var parked = await OneTickAsync(job, Step(job.Request.Slug));
+
+        OAuthProviderStub.CallsTo(job.Host).Should().HaveCount(1, "the next tick is the retry");
+        parked.Actions[0].Wait!.Poll!.Failures.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_wait_that_ends_done_after_a_bad_poll_does_not_keep_the_bad_outcome()
+    {
+        var job = await RequestAsync();
+        Answers(job.Host, (HttpStatusCode.ServiceUnavailable, "{}"), (HttpStatusCode.OK, Done));
+        var runner = Runner();
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedAsync(job, Step(job.Request.Slug));
+            await DrainAsync(runner, run.Id);
+            await TickAsync(runner, run.Id);
+            await TickAsync(runner, run.Id);
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, done.Actions[0].Error);
+        done.Actions[0].Wait!.Poll!.LastOutcome.Should().Be(WorkflowPollOutcome.Waiting);
+        done.Actions[0].Wait!.Poll!.LastHttpStatus.Should().Be(200);
+    }
+
+    [Fact]
+    public async Task A_retried_timeout_branch_does_not_poll_again_or_end_as_met()
+    {
+        var job = await RequestAsync();
+        var notify = RequestKit.Definition(job.Subject, body: null, "/notify");
+        await StoreAsync(fixture, notify);
+        var told = 0;
+        // The job finishes only after the branch has failed once.
+        OAuthProviderStub.Route(job.Host, (call, _) => Task.FromResult(call.Path == "/notify"
+            ? OAuthProviderStub.Json(Interlocked.Increment(ref told) == 1 ? HttpStatusCode.InternalServerError : HttpStatusCode.OK, "{}")
+            : OAuthProviderStub.Json(HttpStatusCode.OK, told == 0 ? Working : Done)));
+        var branch = JsonSerializer.Serialize(new[]
+        {
+            new { Type = "Request", Parameters = new Dictionary<string, string> { ["Request"] = notify.Slug } },
+        });
+        var runner = Runner();
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedAsync(job, Step(job.Request.Slug, ("OnTimeout", branch)));
+            await DrainAsync(runner, run.Id);
+            await ExpireAsync(run.Id);
+            await DrainAsync(runner, run.Id);
+            (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Pending, "the branch is tried again");
+            await _harness.MakeDueAsync(run.Id);
+            await DrainAsync(runner, run.Id);
+        });
+
+        var done = await _harness.LoadRunAsync(run.Id);
+        done.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, done.Actions[0].Error);
+        done.Actions[0].Outputs.Should().Contain("result", "TimedOut");
+        var calls = OAuthProviderStub.CallsTo(job.Host);
+        calls.Count(c => c.Path == "/notify").Should().Be(2);
+        calls.Count(c => c.Path == "/jobs/job-7").Should().Be(1, "the poll at the deadline is made once");
+    }
+
+    [Fact]
+    public async Task An_answer_over_the_size_cap_is_a_bad_poll_and_not_the_end_of_the_step()
+    {
+        var job = await RequestAsync();
+        Answers(job.Host, (HttpStatusCode.OK, $"{{\"state\":\"done\",\"pad\":\"{new string('x', 300_000)}\"}}"));
+
+        var parked = await OneTickAsync(job, Step(job.Request.Slug));
+
+        parked.Actions[0].Status.Should().Be(AttemptStatus.Parked, parked.Actions[0].Error);
+        parked.Actions[0].Wait!.Poll!.LastOutcome.Should().Be(WorkflowPollOutcome.TooLarge);
+        parked.Actions[0].Wait!.Poll!.Failures.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_credential_that_cannot_be_attached_is_not_reported_as_a_timeout()
+    {
+        var job = await RequestAsync();
+        // A bearer connector with no token stored.
+        await ConnectorAsync(job.Subject, c => c.Auth = ConnectorAuth.BearerToken);
+
+        var parked = await OneTickAsync(job, Step(job.Request.Slug));
+
+        parked.Actions[0].Wait!.Poll!.LastOutcome.Should().Be(WorkflowPollOutcome.Unknown);
+        parked.Actions[0].Wait!.Poll!.Failures.Should().Be(1);
+        OAuthProviderStub.CallsTo(job.Host).Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task A_401_fails_the_step_at_once()
     {
         var job = await RequestAsync();
@@ -231,7 +329,10 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
             await TickAsync(runner, run.Id);
         });
 
-        (await _harness.LoadRunAsync(run.Id)).Status.Should().Be(pending is null ? RunStatus.Parked : RunStatus.Failed);
+        var end = await _harness.LoadRunAsync(run.Id);
+        end.Actions[0].Status.Should().Be(pending is null ? AttemptStatus.Parked : AttemptStatus.Failed);
+        // A failed step does not stop the run by default, so the step after it runs.
+        end.Status.Should().Be(pending is null ? RunStatus.Parked : RunStatus.PartiallyFailed);
     }
 
     // ---- the save --------------------------------------------------------------------------------
@@ -250,7 +351,7 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
             ("Request", post.Request.Slug, "is not a GET request"),
             ("Request", taken.Request.Slug, "which a polling step sets itself"),
             ("Job", "{{query.marker}}", "Job does not read the request's query."),
-            ("Status", "marker-state", "Status must be a path"),
+            ("Status", "$.marker[*]", "Status must be a path"),
             ("Done", "[\"error\"]", "both Done and Failed"),
             ("Interval", "7h", "Interval must not be longer than Timeout."),
             ("Interval", "30s", "Interval is required"),
@@ -493,10 +594,16 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
     public async Task A_hung_provider_holds_the_runner_no_longer_than_ten_seconds_a_tick()
     {
         var job = await RequestAsync();
+        var calls = 0;
+        // One quick bad poll first, so the timed one is not also the first row this process writes.
         OAuthProviderStub.Route(job.Host, async (_, ct) =>
         {
-            await Task.Delay(Timeout.Infinite, ct);
-            return new HttpResponseMessage(HttpStatusCode.OK);
+            if (Interlocked.Increment(ref calls) > 1)
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+
+            return OAuthProviderStub.Json(HttpStatusCode.InternalServerError, "{}");
         });
         var clock = new Stopwatch();
         var runner = Runner();
@@ -506,6 +613,7 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
         {
             run = await SeedAsync(job, Step(job.Request.Slug));
             await DrainAsync(runner, run.Id);
+            await TickAsync(runner, run.Id);
             clock.Start();
             await TickAsync(runner, run.Id);
             clock.Stop();
@@ -514,6 +622,8 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
         clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(20));
         var parked = await _harness.LoadRunAsync(run.Id);
         parked.Actions[0].Wait!.Poll!.LastOutcome.Should().Be(WorkflowPollOutcome.TimedOut);
+        (await DeliveriesAsync(job.Subject)).Should().HaveCount(
+            2, "the request gives up before the poll is cut off, so the hung call is recorded too");
     }
 
     // ---- the bounds --------------------------------------------------------------------------------
@@ -553,7 +663,11 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
     public async Task A_polling_run_counts_in_both_tenant_bounds()
     {
         var job = await RequestAsync();
-        var onePoll = Runner(new() { [WorkflowWaitLimits.MaxPollingRunsKey] = (await PollingCountAsync() + 1).ToString() });
+        // An EntryState wait needs a type with a lifecycle.
+        await AddLifecycleAsync(job.Subject.Type);
+        var pollingBound = await PollingCountAsync() + 1;
+        var waitingBound = 0;
+        var onePoll = Runner(new() { [WorkflowWaitLimits.MaxPollingRunsKey] = pollingBound.ToString() });
         WorkflowRun first = null!, second = null!, other = null!, third = null!, last = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
@@ -566,7 +680,8 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
             await DrainAsync(onePoll, other.Id);
 
             // Room for one more waiting run, which the next polling run takes.
-            var oneMore = Runner(new() { [WorkflowWaitLimits.MaxWaitingRunsKey] = (await ParkedCountAsync() + 1).ToString() });
+            waitingBound = await ParkedCountAsync() + 1;
+            var oneMore = Runner(new() { [WorkflowWaitLimits.MaxWaitingRunsKey] = waitingBound.ToString() });
             third = await SeedAsync(job, Step(job.Request.Slug));
             await DrainAsync(oneMore, third.Id);
             last = await SeedAsync(job, StateStep());
@@ -574,11 +689,14 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
         });
 
         (await _harness.LoadRunAsync(first.Id)).Status.Should().Be(RunStatus.Parked);
-        (await _harness.LoadRunAsync(second.Id)).Actions[0].Status.Should().NotBe(AttemptStatus.Parked, "the polling bound is full");
+        var full = (await _harness.LoadRunAsync(second.Id)).Actions[0];
+        full.Status.Should().NotBe(AttemptStatus.Parked, "the polling bound is full");
+        full.Error.Should().Be(WorkflowWaitLimits.AtThePollingBound(pollingBound));
         (await _harness.LoadRunAsync(other.Id)).Status.Should().Be(RunStatus.Parked, "a wait that does not poll is not in it");
         (await _harness.LoadRunAsync(third.Id)).Status.Should().Be(RunStatus.Parked);
-        (await _harness.LoadRunAsync(last.Id)).Actions[0].Status.Should().NotBe(
-            AttemptStatus.Parked, "the polling run is one of the waiting runs too");
+        var over = (await _harness.LoadRunAsync(last.Id)).Actions[0];
+        over.Status.Should().NotBe(AttemptStatus.Parked, "the polling run is one of the waiting runs too");
+        over.Error.Should().Be(WorkflowWaitLimits.AtTheBound(waitingBound));
     }
 
     [Fact]
@@ -804,6 +922,15 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
     }
 
     // ---- helpers -----------------------------------------------------------------------------------
+
+    private async Task AddLifecycleAsync(string type)
+    {
+        await using var session = _harness.Store.LightweightSession();
+        var definition = await session.Query<ContentTypeDefinition>().SingleAsync(t => t.Name == type, Ct);
+        definition.Lifecycle = new LifecycleDefinition { States = ["Waiting", "Approved"], InitialState = "Waiting" };
+        session.Update(definition);
+        await session.SaveChangesAsync(Ct);
+    }
 
     private sealed record Polled(RequestKit.Subject Subject, RequestDefinition Request, string Host);
 
