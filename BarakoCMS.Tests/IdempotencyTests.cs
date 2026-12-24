@@ -6,8 +6,10 @@ using barakoCMS.Infrastructure.Filters;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Xunit;
 
 namespace BarakoCMS.Tests;
@@ -671,6 +673,115 @@ public class IdempotencyTests
         var records = await RecordsAsync(key);
         records.Should().HaveCount(1);
         records[0].Method.Should().Be("NEW");
+    }
+
+    /// <summary>
+    /// The caller hangs up while its write runs, before or just after the entry is stored. Either way
+    /// the write finishes and its key is settled, so the resend is answered at once and adds nothing.
+    /// </summary>
+    /// <remarks>Database locks only hold the server at a known point, and Kestrel is what notices the hang-up.</remarks>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task a_caller_that_hangs_up_gets_the_first_response_on_its_resend(bool afterTheEntryIsStored)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = KestrelTestClient.StartOnFreePort(_factory);
+        using var client = KestrelTestClient.ExpectContinue(host);
+        var (token, _) = await TestHelpers.CreateAdminUserAsync(_factory);
+        var key = $"hangup-{Guid.NewGuid():N}";
+        var contentType = $"idem_{Guid.NewGuid():N}";
+        var body = Body(contentType, "sent once");
+
+        await using var write = await HeldLock.TakeAsync(_factory.ConnectionString, "LOCK TABLE mt_doc_contents IN SHARE ROW EXCLUSIVE MODE", ct);
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var first = client.SendAsync(Post(token, key, body), caller.Token);
+        await UntilAsync("the key is claimed", async () => (await RecordsAsync(key)).Count == 1);
+
+        if (afterTheEntryIsStored)
+        {
+            await using var claim = await HeldLock.TakeAsync(
+                _factory.ConnectionString, $"SELECT id FROM mt_doc_idempotency_records WHERE id LIKE '%{key}' FOR UPDATE", ct);
+            await write.ReleaseAsync();
+            await UntilAsync("the entry is stored", async () => (await EntriesAsync(contentType)).Count == 1);
+            await HangUpAsync(caller, first);
+            await claim.ReleaseAsync();
+        }
+        else
+        {
+            await HangUpAsync(caller, first);
+            await write.ReleaseAsync();
+        }
+
+        await UntilAsync("the key is settled", async () => (await RecordsAsync(key)).SingleOrDefault()?.Completed == true);
+        var resend = await client.SendAsync(Post(token, key, body), ct);
+
+        resend.StatusCode.Should().Be(HttpStatusCode.OK, await resend.Content.ReadAsStringAsync(ct));
+        WasReplayed(resend).Should().BeTrue();
+        var entries = await EntriesAsync(contentType);
+        entries.Should().HaveCount(1);
+        entries[0].Id.Should().Be(await IdOfAsync(resend));
+    }
+
+    [Theory]
+    [InlineData("POST", "k-1", false)]
+    [InlineData("POST", null, true)]
+    [InlineData("DELETE", "k-1", true)]
+    public async Task only_a_keyed_write_outlives_its_connection(string method, string? key, bool endsWithIt)
+    {
+        using var connection = new CancellationTokenSource();
+        var context = new DefaultHttpContext { RequestAborted = connection.Token };
+        context.Request.Method = method;
+        if (key is not null) context.Request.Headers["Idempotency-Key"] = key;
+        bool? cancelled = null;
+
+        await new IdempotencyRequestBuffering(async inner =>
+        {
+            await connection.CancelAsync();
+            cancelled = inner.RequestAborted.IsCancellationRequested;
+        }).InvokeAsync(context);
+
+        cancelled.Should().Be(endsWithIt);
+        context.RequestAborted.IsCancellationRequested.Should().BeTrue("whatever runs after the endpoint sees the connection again");
+    }
+
+    private static async Task HangUpAsync(CancellationTokenSource caller, Task<HttpResponseMessage> request)
+    {
+        await caller.CancelAsync();
+        await FluentActions.Awaiting(() => request).Should().ThrowAsync<OperationCanceledException>("the server was still held by the lock");
+        // The server hears of a closed connection a moment later than the client closes it.
+        await Task.Delay(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
+    }
+
+    private static async Task UntilAsync(string what, Func<Task<bool>> reached)
+    {
+        var giveUp = DateTime.UtcNow.AddSeconds(20);
+        while (!await reached())
+        {
+            (DateTime.UtcNow < giveUp).Should().BeTrue($"{what} within 20 seconds");
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+    }
+
+    private sealed class HeldLock(NpgsqlConnection connection, NpgsqlTransaction transaction) : IAsyncDisposable
+    {
+        public static async Task<HeldLock> TakeAsync(string connectionString, string sql, CancellationToken ct)
+        {
+            var connection = new NpgsqlConnection(connectionString);
+            await connection.OpenAsync(ct);
+            var transaction = await connection.BeginTransactionAsync(ct);
+            await using var command = new NpgsqlCommand(sql, connection, transaction);
+            await command.ExecuteNonQueryAsync(ct);
+            return new HeldLock(connection, transaction);
+        }
+
+        public Task ReleaseAsync() => transaction.RollbackAsync();
+
+        public async ValueTask DisposeAsync()
+        {
+            await transaction.DisposeAsync();
+            await connection.DisposeAsync();
+        }
     }
 
     /// <summary>A request without the header is unaffected.</summary>
