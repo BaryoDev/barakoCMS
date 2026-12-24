@@ -3,7 +3,7 @@ using PhSchool.Rules.Model;
 namespace PhSchool.Rules.Vouchers;
 
 /// <summary>Whether the billed learner was really in the school, and on the day that counts.</summary>
-internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFinder finder, AttendanceView attendance)
+internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFinder finder, AttendanceView attendance, Receipts receipts)
 {
     private const string CutOffLabel = "billing cut-off";
 
@@ -25,8 +25,8 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
                 [.. Ref.Case(learner), .. Ref.Enrolments(applications)],
                 $"Learner {learner.LearnerId} is billed but was not enrolled.",
                 $"{found} The billing line(s) are {Text.Lines(learner.Lines)}.{OtherYear(learner)}{Twins(learner)}{finder.Hint(learner)}",
-                "Take the line off the billing, or finish the enrolment if the learner is really here. "
-                + "If it was already paid, the money goes back. Attendance and amounts are checked after that.",
+                $"Take the line off the billing{receipts.GoesBack(learner, learner.Lines)}. If the learner is really here, finish the enrolment instead. "
+                + "Attendance and amounts are checked after that.",
                 Ra12327.FalseClaims);
         }
     }
@@ -50,7 +50,7 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
                 $"Learner {learner.LearnerId} is billed but has not attended one day.",
                 $"No day present is recorded in {days} school days while enrolled. "
                 + $"The billing line(s) are {Text.Lines(learner.Lines)}.{Twins(learner)}",
-                "Ask the adviser whether this learner ever came. If not, take the line off the billing.",
+                $"Ask the adviser whether this learner ever came. If not, take the line off the billing{receipts.GoesBack(learner, learner.Lines)}.",
                 Ra12327.FalseClaims);
         }
     }
@@ -81,13 +81,16 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
     private void ReportMissingLeftDate(LearnerCase learner, List<Enrolment> undated)
     {
         learner.StandingReported = true;
+        bool isCancelled = undated.All(e => e.Status == EnrolmentStatus.Cancelled);
         log.Add(
             VoucherCodes.LeftDateMissing,
             FindingSeverity.Warning,
             [.. Ref.Case(learner), .. Ref.Enrolments(undated)],
-            $"Learner {learner.LearnerId} left the school, and the date is not recorded.",
-            $"Enrolment(s) {Text.Ids(undated.Select(e => e.Id))} say the learner left. Nobody can tell whether that was before the billing cut-off.",
-            "Enter the date the learner left, then check again.");
+            isCancelled
+                ? $"The enrolment of learner {learner.LearnerId} was cancelled, and the date is not recorded."
+                : $"Learner {learner.LearnerId} left the school, and the date is not recorded.",
+            $"Enrolment(s) {Text.Ids(undated.Select(e => e.Id))} {(isCancelled ? "were cancelled" : "say the learner left")}. Nobody can tell whether that was before the billing cut-off.",
+            $"Enter the date {(isCancelled ? "it was cancelled" : "the learner left")}, then check again.");
     }
 
     private void ReportOffTheCutOff(LearnerCase learner, List<VoucherBillingLine> lines, bool isLate)
@@ -99,19 +102,32 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
 
         learner.StandingReported = true;
         DateOnly cutOff = index.CutOffFor(lines[0])!.Value;
-        string dates = isLate
-            ? $"The enrolment date is {Text.Day(learner.Enrolments.Min(e => e.EnrolledOn)!.Value)}"
-            : $"The learner left on {Text.Day(learner.Enrolments.Where(e => e.LeftOn is not null).Max(e => e.LeftOn)!.Value)}";
+        (string code, string problem, string dates) = isLate ? CameLate(learner) : WentEarly(learner, cutOff);
         log.AddByRule(
-            isLate ? VoucherCodes.EnrolledLate : VoucherCodes.LeftEarly,
+            code,
             index.Programmes[lines[0].ProgrammeId].CutOffs,
             CutOffLabel,
             [.. Ref.Lines(lines), Ref.Learner(learner.LearnerId), .. Ref.Enrolments(learner.Enrolments)],
-            isLate
-                ? $"Learner {learner.LearnerId} enrolled after the billing cut-off."
-                : $"Learner {learner.LearnerId} had left before the billing cut-off.",
+            problem,
             $"{dates} and the cut-off is {Text.Day(cutOff)}. The billing line(s) are {Text.Lines(lines)}.",
-            "Check the date. If it is right, take the line off the billing.");
+            $"Check the date. If it is right, take the line off the billing{receipts.GoesBack(learner, lines)}.");
+    }
+
+    private static (string Code, string Problem, string Dates) CameLate(LearnerCase learner) =>
+    (
+        VoucherCodes.EnrolledLate,
+        $"Learner {learner.LearnerId} enrolled after the billing cut-off.",
+        $"The enrolment date is {Text.Day(learner.Enrolments.Min(e => e.EnrolledOn)!.Value)}");
+
+    private static (string Code, string Problem, string Dates) WentEarly(LearnerCase learner, DateOnly cutOff)
+    {
+        Enrolment last = learner.Enrolments.Where(e => e.LeftOn < cutOff).MaxBy(e => e.LeftOn)!;
+        string on = Text.Day(last.LeftOn!.Value);
+        return last.Status == EnrolmentStatus.Cancelled
+            ? (VoucherCodes.EnrolmentCancelled,
+                $"The enrolment of learner {learner.LearnerId} was cancelled before the billing cut-off.",
+                $"It was cancelled on {on}")
+            : (VoucherCodes.LeftEarly, $"Learner {learner.LearnerId} had left before the billing cut-off.", $"The learner left on {on}");
     }
 
     public void AttendingUpToTheCutOff()
@@ -208,7 +224,7 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
     {
         foreach (LearnerCase learner in index.OpenCases)
         {
-            List<Enrolment> known = [.. learner.Enrolments.Where(e => !VoucherIndex.HasNoKnownEnd(e))];
+            List<Enrolment> known = [.. learner.Enrolments.Where(e => !VoucherIndex.HasNoKnownEnd(e) && e.Status != EnrolmentStatus.Cancelled)];
             List<Enrolment> overlapping = [.. known.Where(e => known.Any(other => other != e && Overlap(e, other)))];
             if (overlapping.Count == 0)
             {

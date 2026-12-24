@@ -10,6 +10,7 @@ internal sealed class VoucherIndex
     private readonly ILookup<(string Learner, string Programme), VoucherBillingLine> _linesOf;
     private readonly ILookup<string, string> _programmesBilled;
     private readonly Dictionary<string, LearnerCase> _caseOf;
+    private readonly HashSet<DateOnly> _cutOffs;
     private readonly ILookup<string, LearnerCase> _casesByPerson;
 
     public VoucherIndex(VoucherRecords records)
@@ -24,6 +25,7 @@ internal sealed class VoucherIndex
         Programmes = records.Programmes
             .Where(p => p.SchoolYear == records.SchoolYear)
             .ToDictionary(p => p.Id, StringComparer.Ordinal);
+        _cutOffs = [.. Programmes.Values.Where(p => p.CutOffs.IsKnown).SelectMany(p => p.CutOffs.Value).Select(c => c.On).Distinct()];
         Learners = records.Learners.ToDictionary(l => l.Id, StringComparer.Ordinal);
         People = records.Learners.ToDictionary(l => l.Id, PersonKey.Of, StringComparer.Ordinal);
         _enrolments = records.Enrolments
@@ -117,11 +119,21 @@ internal sealed class VoucherIndex
 
     public IReadOnlyList<Enrolment> EnrolmentsOf(string learnerId) => EnrolmentsOf(learnerId, Year);
 
-    public IReadOnlyList<Enrolment> EnrolmentsOf(string learnerId, SchoolYear year) =>
-        [.. _enrolments[learnerId].Where(e => e.SchoolYear == year && TookEffect(e.Status))];
+    /// <summary>
+    /// The enrolments that took effect. A cancelled one is among them while nothing replaced it, because the
+    /// learner was here until it was cancelled.
+    /// </summary>
+    public IReadOnlyList<Enrolment> EnrolmentsOf(string learnerId, SchoolYear year)
+    {
+        List<Enrolment> all = [.. _enrolments[learnerId].Where(e => e.SchoolYear == year && TookEffect(e))];
+        List<Enrolment> standing = [.. all.Where(e => e.Status != EnrolmentStatus.Cancelled)];
+        return standing.Count == 0 || standing.Count == all.Count
+            ? all
+            : [.. all.Where(e => standing.Contains(e) || (year == Year && _cutOffs.Any(d => Covers(e, d) && !standing.Any(s => Covers(s, d)))))];
+    }
 
     public IReadOnlyList<Enrolment> ApplicationsOf(string learnerId) =>
-        [.. _enrolments[learnerId].Where(e => e.SchoolYear == Year && !TookEffect(e.Status))];
+        [.. _enrolments[learnerId].Where(e => e.SchoolYear == Year && !TookEffect(e))];
 
     public IReadOnlyList<VoucherGrant> GrantsOf(string learnerId, string programmeId) => [.. _grants[(learnerId, programmeId)]];
 
@@ -164,7 +176,7 @@ internal sealed class VoucherIndex
         StartOf(line.ProgrammeId) is { } start && line.SchoolYear.StartYear < start.Value.StartYear;
 
     public static bool HasLeft(Enrolment enrolment) =>
-        enrolment.LeftOn is not null || enrolment.Status is EnrolmentStatus.TransferredOut or EnrolmentStatus.Dropped;
+        enrolment.LeftOn is not null || enrolment.Status is EnrolmentStatus.TransferredOut or EnrolmentStatus.Dropped or EnrolmentStatus.Cancelled;
 
     /// <summary>The learner left and nobody wrote down when, so this enrolment has no known end.</summary>
     public static bool HasNoKnownEnd(Enrolment enrolment) => HasLeft(enrolment) && enrolment.LeftOn is null;
@@ -172,8 +184,13 @@ internal sealed class VoucherIndex
     public static bool Covers(Enrolment enrolment, DateOnly date) =>
         (enrolment.EnrolledOn is null || enrolment.EnrolledOn <= date) && (enrolment.LeftOn is null || enrolment.LeftOn >= date);
 
-    public static bool TookEffect(EnrolmentStatus status) =>
-        status is EnrolmentStatus.Enrolled or EnrolmentStatus.TransferredOut or EnrolmentStatus.Dropped or EnrolmentStatus.Completed;
+    /// <summary>A cancelled enrolment with an enrolment date was one until that day. Without the date only an application was cancelled.</summary>
+    public static bool TookEffect(Enrolment enrolment) => enrolment.Status switch
+    {
+        EnrolmentStatus.Enrolled or EnrolmentStatus.TransferredOut or EnrolmentStatus.Dropped or EnrolmentStatus.Completed => true,
+        EnrolmentStatus.Cancelled => enrolment.EnrolledOn is not null,
+        _ => false,
+    };
 
     private static void RefuseSharedIds(IEnumerable<string> ids, string kind)
     {

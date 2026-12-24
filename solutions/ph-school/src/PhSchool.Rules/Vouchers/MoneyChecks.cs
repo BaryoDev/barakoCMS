@@ -1,7 +1,7 @@
 namespace PhSchool.Rules.Vouchers;
 
 /// <summary>Whether the bill, the grant and the learner's account say the same amount.</summary>
-internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantChecks grants)
+internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantChecks grants, Receipts receipts)
 {
     private const int EnoughToBlameThePosting = 5;
 
@@ -11,6 +11,7 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
         .ToLookup(c => (c.LearnerId, c.ProgrammeId));
 
     private readonly HashSet<(string Learner, string Programme)> _withoutReason = [];
+    private readonly List<(LearnerCase Learner, string Evidence)> _notLinked = [];
 
     private IEnumerable<(LearnerCase Learner, string Programme)> Claims() => grants.Claims().Where(c => !c.Learner.BilledTwice);
 
@@ -126,8 +127,14 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
             claim.Records,
             $"Learner {claim.Learner.LearnerId} is billed {(isOver ? "more" : "less")} than the grant.",
             $"Line(s) {Text.Lines(claim.Lines)} come to PHP {claim.Billed} and grant {claim.Grant.Id} is PHP {claim.Grant.Amount}, a difference of PHP {(isOver ? -difference : difference)}.",
-            isOver ? "Check the award notice and correct the bill or the grant." : "Check the award notice. If the grant is right, the school is asking for too little.");
+            isOver ? $"Check the award notice and correct the bill or the grant.{PaidOver(claim)}" : "Check the award notice. If the grant is right, the school is asking for too little.");
         return true;
+    }
+
+    private string PaidOver(Claim claim)
+    {
+        Centavos over = receipts.Kept(claim.Learner.LearnerId, claim.Programme, claim.Lines) - claim.Grant.Amount;
+        return over > Centavos.Zero ? $" If the grant is right, the money above it goes back: PHP {over}." : string.Empty;
     }
 
     private bool IsWholeYear(Claim claim) =>
@@ -323,7 +330,7 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
         Centavos credited = Total(own.Select(c => c.Amount));
         bool isExpected = index.IsBilled(own.Key.Learner, own.Key.Programme)
             || index.GrantsOf(own.Key.Learner, own.Key.Programme).Any(g => g.Status == GrantStatus.Active || (g.Status == GrantStatus.Ended && !isBilling));
-        if (credited == Centavos.Zero || isExpected)
+        if (credited == Centavos.Zero || isExpected || receipts.IsReported(own.Key.Learner, own.Key.Programme))
         {
             return;
         }
@@ -380,6 +387,7 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
             CompareCharges(learner, account);
         }
 
+        ReportNotLinked();
         foreach (IGrouping<string, SubsidyCredit> own in credits.Where(c => index.CaseOf(c.Key) is null))
         {
             Account account = new([.. byLearner[own.Key]], [.. own]);
@@ -410,7 +418,11 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
             return;
         }
 
-        if (billed > account.Tuition && ReportAboveTuition(learner, evidence))
+        if (billed > account.Tuition && account.NotLinked > Centavos.Zero && billed <= account.Tuition + account.NotLinked && LimitedToTuition(learner) is not null)
+        {
+            _notLinked.Add((learner, evidence));
+        }
+        else if (billed > account.Tuition && ReportAboveTuition(learner, evidence))
         {
             return;
         }
@@ -434,6 +446,34 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
         }
     }
 
+    /// <summary>A school that types charges without a fee does so for everybody, and that is one thing to put right.</summary>
+    private void ReportNotLinked()
+    {
+        const string action = "Link each charge to its fee in the fee schedule. The subsidy is compared with the tuition after that.";
+        if (_notLinked.Count >= EnoughToBlameThePosting)
+        {
+            log.Add(
+                VoucherCodes.ChargesNotLinked,
+                FindingSeverity.Warning,
+                Ref.Cases(_notLinked.Select(n => n.Learner)),
+                $"The charges of {_notLinked.Count} billed learners are not linked to a fee, so their tuition is not known.",
+                $"Learner(s) {Text.Ids(_notLinked.Select(n => n.Learner.LearnerId))}. Whether the subsidy is more than the tuition cannot be told.",
+                action);
+            return;
+        }
+
+        foreach ((LearnerCase learner, string evidence) in _notLinked)
+        {
+            log.Add(
+                VoucherCodes.ChargesNotLinked,
+                FindingSeverity.Warning,
+                Ref.Case(learner),
+                $"The charges of learner {learner.LearnerId} are not linked to a fee, so the tuition is not known.",
+                evidence,
+                action);
+        }
+    }
+
     private void ReportFundersAbove(IEnumerable<RecordRef> records, string learnerId, List<SubsidyCredit> credits, string evidence, Centavos excess) =>
         log.Add(
             VoucherCodes.AboveCharges,
@@ -448,21 +488,33 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
     {
         public Centavos Tuition => Total(Rows.Select(c => c.Tuition - c.Discounts));
 
-        public Centavos All => Tuition + Total(Rows.Select(c => c.OtherFees));
+        /// <summary>Charges that may or may not be tuition, because they point at no fee.</summary>
+        public Centavos NotLinked => Total(Rows.Select(c => c.NotLinkedToAFee));
+
+        public Centavos All => Tuition + Total(Rows.Select(c => c.OtherFees)) + NotLinked;
 
         public Centavos Paid => Total(Rows.Select(c => c.FamilyPaid));
 
         public bool CannotBe =>
-            new Func<LearnerCharges, Centavos>[] { c => c.Tuition, c => c.OtherFees, c => c.Discounts, c => c.FamilyPaid }
+            new Func<LearnerCharges, Centavos>[] { c => c.Tuition, c => c.OtherFees, c => c.Discounts, c => c.NotLinkedToAFee, c => c.FamilyPaid }
                 .Any(part => Total(Rows.Select(part)).IsNegative);
 
-        public string Describe() => $"Tuition less discounts is PHP {Tuition}, and with other fees PHP {All}. The family paid PHP {Paid}.";
+        public string Describe() =>
+            (NotLinked == Centavos.Zero
+                ? $"Tuition less discounts is PHP {Tuition}, and with other fees PHP {All}."
+                : $"PHP {NotLinked} of the charges is not linked to a fee, so tuition is not known. All charges less discounts are PHP {All}.")
+            + $" The family paid PHP {Paid}.";
     }
+
+    private IEnumerable<VoucherProgramme> ProgrammesOf(LearnerCase learner) =>
+        learner.ProgrammeIds.Select(p => index.Programmes.GetValueOrDefault(p)).OfType<VoucherProgramme>();
+
+    private VoucherProgramme? LimitedToTuition(LearnerCase learner) =>
+        ProgrammesOf(learner).FirstOrDefault(p => p.Ceiling is { IsKnown: true, Value: SubsidyCeiling.TuitionOnly });
 
     private bool ReportAboveTuition(LearnerCase learner, string account)
     {
-        List<VoucherProgramme> programmes = [.. learner.ProgrammeIds.Select(p => index.Programmes.GetValueOrDefault(p)).OfType<VoucherProgramme>()];
-        if (programmes.FirstOrDefault(p => p.Ceiling is { IsKnown: true, Value: SubsidyCeiling.TuitionOnly }) is { } limited)
+        if (LimitedToTuition(learner) is { } limited)
         {
             log.AddByRule(
                 VoucherCodes.AboveCharges,
@@ -475,7 +527,7 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
             return true;
         }
 
-        foreach (VoucherProgramme programme in programmes.Where(p => !p.Ceiling.IsKnown))
+        foreach (VoucherProgramme programme in ProgrammesOf(learner).Where(p => !p.Ceiling.IsKnown))
         {
             log.Undecided(programme.Id, programme.Ceiling, "rule on what the subsidy may cover", Ref.Case(learner));
         }

@@ -17,6 +17,9 @@ internal sealed class TestSchool
     public static readonly SchoolYear LastYear = new(2026);
     public static readonly DateOnly CutOff = new(2027, 9, 30);
     public static readonly DateOnly FirstDay = new(2027, 6, 14);
+    public static readonly DateOnly BilledOn = new(2027, 10, 1);
+    public static readonly DateOnly PapersCompleteOn = new(2027, 10, 4);
+    public static readonly DateOnly PaidOn = new(2027, 10, 29);
 
     private static readonly (DateOnly Month, int SchoolDays)[] Months =
     [
@@ -41,6 +44,12 @@ internal sealed class TestSchool
 
     public List<SubsidyCredit> Credits { get; } = [];
 
+    public List<SubsidyPayment> Payments { get; } = [];
+
+    public List<BillingReceivable> Bills { get; } = [];
+
+    public DateOnly AsOf { get; set; } = new(2027, 11, 5);
+
     public List<DocumentOnFile> Documents { get; } = [];
 
     public List<BillingSummaryLine> Summary { get; } = [];
@@ -58,8 +67,9 @@ internal sealed class TestSchool
         BillingSummary = Summary,
         Slots = Slots,
         TransferRecords = Transfers,
-        Receivables = [],
-        AsOf = new DateOnly(2027, 11, 5),
+        Receivables = Bills,
+        SubsidyPayments = Payments,
+        AsOf = AsOf,
     };
 
     /// <summary>Everything a person is asked to act on, so without the Info items.</summary>
@@ -73,6 +83,13 @@ internal sealed class TestSchool
             school.AddLearner(i);
         }
 
+        school.Bills.AddRange(
+        [
+            new BillingReceivable("bill-esc", Esc, PapersCompleteOn, null, BilledOn),
+            new BillingReceivable("bill-elementary-voucher", Elementary, PapersCompleteOn, null, BilledOn),
+            new BillingReceivable("bill-shs-voucher-1", Senior, PapersCompleteOn, PaidOn, BilledOn),
+            new BillingReceivable("bill-shs-voucher-2", Senior, null, null),
+        ]);
         school.AddOrdinaryOddities();
         school.Summarise();
         school.AllotSlotsExactly();
@@ -169,6 +186,18 @@ internal sealed class TestSchool
     public void ReverseCredit(string learnerId) =>
         Credits.AddRange([.. Credits.Where(c => c.LearnerId == learnerId).Select(c => c with { Id = c.Id + "-void", Amount = -c.Amount })]);
 
+    /// <summary>The programme paid every line of the learner, on the lines and on the account.</summary>
+    public void Pay(string learnerId)
+    {
+        Payments.RemoveAll(p => p.LearnerId == learnerId);
+        EditLines(learnerId, l => l with { Status = BillingLineStatus.Paid, ReceivedAmount = l.Amount, ReceivedOn = PaidOn });
+        Payments.AddRange([.. Lines
+            .Where(l => l.LearnerId == learnerId && l.Status == BillingLineStatus.Paid)
+            .Select(l => new SubsidyPayment("payment-" + l.Id, learnerId, l.ProgrammeId, Year, l.Amount, PaidOn))]);
+    }
+
+    public void EditPayments(string learnerId, Func<SubsidyPayment, SubsidyPayment> change) => Edit(Payments, p => p.LearnerId == learnerId, change);
+
     public void EditProgramme(string id, Func<VoucherProgramme, VoucherProgramme> change) => Edit(Programmes, p => p.Id == id, change);
 
     public static Centavos AmountFor(string programme, GradeLevel grade) => programme switch
@@ -259,7 +288,7 @@ internal sealed class TestSchool
         if (programme == Senior)
         {
             Centavos half = new(amount.Value / 2);
-            Lines.Add(line with { Id = line.Id + "-1", BillingId = line.BillingId + "-1", Amount = half, Instalment = 1, Status = BillingLineStatus.Paid });
+            Lines.Add(line with { Id = line.Id + "-1", BillingId = line.BillingId + "-1", Amount = half, Instalment = 1, Status = BillingLineStatus.Paid, ReceivedAmount = half, ReceivedOn = PaidOn });
             Lines.Add(line with { Id = line.Id + "-2", BillingId = line.BillingId + "-2", Amount = amount - half, Instalment = 2, Status = BillingLineStatus.Draft });
         }
         else
@@ -270,16 +299,21 @@ internal sealed class TestSchool
         if (withLedgerAndPapers)
         {
             Credits.Add(new SubsidyCredit($"credit-{programme}-{id}", id, programme, Year, amount));
+            if (programme == Senior)
+            {
+                Payments.Add(new SubsidyPayment($"payment-{programme}-{id}", id, programme, Year, new Centavos(amount.Value / 2), PaidOn));
+            }
+
             FilePapers(id);
         }
     }
 
     public void FilePapers(string id)
     {
-        Documents.Add(new DocumentOnFile(id, "proof-of-citizenship", null));
+        Documents.Add(new DocumentOnFile(id, "proof-of-citizenship", null, new DateOnly(2026, 6, 1)));
         Documents.Add(new DocumentOnFile(id, "Proof-of-Income-Class", LastYear));
-        Documents.Add(new DocumentOnFile(id, "previous-report-card", Year));
-        Documents.Add(new DocumentOnFile(id, "signed-grant-form", Year));
+        Documents.Add(new DocumentOnFile(id, "previous-report-card", Year, FirstDay));
+        Documents.Add(new DocumentOnFile(id, "signed-grant-form", Year, PapersCompleteOn));
     }
 
     private void AddOrdinaryOddities()
@@ -357,7 +391,7 @@ internal sealed class TestSchool
         return taken;
     }
 
-    private void AllotSlotsExactly() =>
+    public void AllotSlotsExactly() =>
         Slots.AddRange(Lines
             .Where(l => l.ProgrammeId == Esc && l.Status != BillingLineStatus.Cancelled)
             .GroupBy(l => l.GradeLevel)

@@ -220,7 +220,7 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, Continu
                     VoucherCodes.NoSummary,
                     FindingSeverity.Info,
                     [Ref.Billing(billing)],
-                    $"Billing {billing} has no summary by grade for {programme}.",
+                    $"Bill {billing} has no summary by grade for {programme}.",
                     "The lines cannot be compared with what was reported.",
                     isDraft ? "Make the summary from the lines before the bill goes out." : "Enter the summary that went with the billing.");
             }
@@ -248,7 +248,7 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, Continu
                 VoucherCodes.SummaryDiffers,
                 FindingSeverity.Error,
                 [Ref.Billing(billing), Ref.Programme(programme)],
-                $"The summary of billing {billing} does not add up to its lines.",
+                $"The summary of bill {billing} does not add up to its lines.",
                 string.Join(". ", different) + ".",
                 "Make the summary again from the lines, and find the line that was added or removed after it was made.");
         }
