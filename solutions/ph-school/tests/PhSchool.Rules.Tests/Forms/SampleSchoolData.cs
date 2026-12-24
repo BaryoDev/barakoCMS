@@ -42,6 +42,14 @@ internal static class SampleSchoolData
             ("title", Text($"Invented Aide {i}")), ("appointment", Text("Sample contract")), ("fundSource", Text("Sample fund")), ("teaching", Number(i)), ("nonTeaching", Number(20 + i)))))),
         ("personnel", List(Enumerable.Range(1, people).Select(i => (FormData)Staff(i)))));
 
+    public static FormObject LisRegistry(int learners = 40) => Object(
+        ("school", Object(("name", Text("Invented Academy")), ("id", Text("999999")), ("division", Text("Halimbawa City")), ("region", Text("Region X")))),
+        ("learners", List(Enumerable.Range(1, learners).Select(i => (FormData)Object(
+            ("lrn", Text($"9999{i:00000000}")), ("lastName", Text($"HALIMBAWA {i}")), ("firstName", Text("ANA SUBOK")), ("middleName", Text("KATHANG")), ("nameExtension", Text("JR")),
+            ("sex", Text(i % 2 == 0 ? "M" : "F")), ("birthDate", Date(new DateOnly(2014, 1, 1).AddDays(i))), ("gradeLevel", Text("Grade 7")), ("section", Text("Ilang-Ilang")), ("firstAttendance", Date(new DateOnly(2027, 6, 7))),
+            ("address", Object(("province", Text("Lalawigan")), ("municipality", Text("Sample Town")), ("barangay", Text("Halimbawa")))),
+            ("guardian", Object(("name", Text("LOLA B. SUBOK")), ("relationship", Text("RELATIVE")))), ("gastpe", Text("N")))))));
+
     private static readonly string[] MonthRows =
         ["enrolment", "lateEnrolment", "registered", "percentOfEnrolment", "averageDailyAttendance", "percentOfAttendance", "absentFiveDays", "noLongerInSchool", "transferredOut", "transferredIn"];
 

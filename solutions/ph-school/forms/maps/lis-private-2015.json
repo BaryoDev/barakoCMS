@@ -1,0 +1,93 @@
+{
+  "form": "LIS registry of private school learners",
+  "title": "Private School Registry of Learners, for the Learner Information System",
+  "blank": {
+    "name": "lis-private-2015.xlsx",
+    "sha256": "bcaaa4209059fb15778f0738d00a08e572178ef8865917fff0ec54ddd4a274f9",
+    "sourcePage": "https://support.lis.deped.gov.ph/support/"
+  },
+  "source": {
+    "instrument": "None printed on the file",
+    "paragraph": null,
+    "effectiveFrom": null,
+    "status": "Assumption"
+  },
+  "drawnFor": "The start of school year 2015-2016, which is printed on it. Nobody has confirmed that the LIS or a division office still takes this file.",
+  "anchors": [
+    { "sheet": "Private Schools", "at": "B1", "text": "DEPARTMENT OF EDUCATION" },
+    { "sheet": "Private Schools", "at": "B2", "text": "PRIVATE SCHOOL REGISTRY OF LEARNERS" },
+    { "sheet": "Private Schools", "at": "A5", "text": "REGION :" },
+    { "sheet": "Private Schools", "at": "A6", "text": "SCHOOL DIVISION :" },
+    { "sheet": "Private Schools", "at": "A7", "text": "SCHOOL ID :" },
+    { "sheet": "Private Schools", "at": "A8", "text": "NAME OF INSTITUTION :" },
+    { "sheet": "Private Schools", "at": "A10", "text": "Learner Reference Number (LRN) (Transferees from Public Schools)" },
+    { "sheet": "Private Schools", "at": "B10", "text": "Learner (Last Name)" },
+    { "sheet": "Private Schools", "at": "C10", "text": "Learner (First Name)" },
+    { "sheet": "Private Schools", "at": "D10", "text": "Learner (Middle Name)" },
+    { "sheet": "Private Schools", "at": "E10", "text": "Extension Name" },
+    { "sheet": "Private Schools", "at": "F10", "text": "Gender" },
+    { "sheet": "Private Schools", "at": "G10", "text": "Birthdate (Year-Month-Day)" },
+    { "sheet": "Private Schools", "at": "H10", "text": "Grade/Year Level" },
+    { "sheet": "Private Schools", "at": "I10", "text": "Section" },
+    { "sheet": "Private Schools", "at": "J10", "text": "Date of First Attendance (Year-Month-Day)" },
+    { "sheet": "Private Schools", "at": "K10", "text": "Province Residence" },
+    { "sheet": "Private Schools", "at": "L10", "text": "Municipality/City Residence" },
+    { "sheet": "Private Schools", "at": "M10", "text": "Barangay Residence" },
+    { "sheet": "Private Schools", "at": "N10", "text": "Guardian (First Name, Middle Initial , Last Name)" },
+    { "sheet": "Private Schools", "at": "O10", "text": "Relationship to Guardian (Parent/Relative/Non-Relative)" },
+    { "sheet": "Private Schools", "at": "P10", "text": "GASTPE Recipient (Y/N)" },
+    { "sheet": "Private Schools", "at": "S1", "text": "Gender" },
+    { "sheet": "Private Schools", "at": "T1", "text": "Relationship to Guardian" },
+    { "sheet": "Private Schools", "at": "U1", "text": "Grade/Year Level" },
+    { "sheet": "Private Schools", "at": "V1", "text": "GASTPE" }
+  ],
+  "sheets": [
+    {
+      "name": "Private Schools",
+      "cells": [
+        { "at": "B5", "bind": "school.region", "fits": 24 },
+        { "at": "B6", "bind": "school.division", "fits": 24 },
+        { "at": "B7", "bind": "school.id" },
+        { "at": "B8", "bind": "school.name", "fits": 24 }
+      ],
+      "blocks": [
+        {
+          "name": "learners",
+          "list": "learners",
+          "firstRow": 11,
+          "itemsPerPage": 40,
+          "cells": [
+            { "at": "A11", "bind": "lrn", "fits": 24 },
+            { "at": "B11", "bind": "lastName", "fits": 24 },
+            { "at": "C11", "bind": "firstName", "fits": 24 },
+            { "at": "D11", "bind": "middleName", "fits": 24 },
+            { "at": "E11", "bind": "nameExtension", "fits": 14 },
+            { "at": "F11", "bind": "sex" },
+            { "at": "G11", "bind": "birthDate", "dateFormat": "yyyy-MM-dd" },
+            { "at": "H11", "bind": "gradeLevel", "fits": 14 },
+            { "at": "I11", "bind": "section", "fits": 15 },
+            { "at": "J11", "bind": "firstAttendance", "dateFormat": "yyyy-MM-dd" },
+            { "at": "K11", "bind": "address.province", "fits": 24 },
+            { "at": "L11", "bind": "address.municipality", "fits": 24 },
+            { "at": "M11", "bind": "address.barangay", "fits": 24 },
+            { "at": "N11", "bind": "guardian.name", "fits": 26 },
+            { "at": "O11", "bind": "guardian.relationship", "fits": 18 },
+            { "at": "P11", "bind": "gastpe" }
+          ]
+        }
+      ]
+    }
+  ],
+  "open": [
+    {
+      "sheet": "Private Schools",
+      "range": "B3:P3",
+      "reason": "The blank prints school year 2015-2016 here. Nobody has confirmed that DepEd still takes this file.",
+      "printed": { "B3": "BEGINNING -OF-SCHOOL YEAR 2015-2016 (as of First Friday of the Opening Week of the School Year)" }
+    }
+  ],
+  "reviewed": [
+    { "sheet": "#3", "place": "A1 B1:B88 D1 E1:F1649 G1", "reason": "The provinces and towns to choose from." },
+    { "sheet": "#3", "place": "A2:A88 D2:D1649 G2:G1649", "reason": "The codes of the provinces and towns to choose from." }
+  ]
+}
