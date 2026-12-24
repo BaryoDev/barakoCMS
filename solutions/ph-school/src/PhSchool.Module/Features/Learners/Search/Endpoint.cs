@@ -27,7 +27,7 @@ internal sealed class Endpoint(IQuerySession session, SchoolCaller caller, Schoo
         try
         {
             var year = await entries.YearAsync(req.SchoolYear, ct);
-            var seesLrn = await SeesLrnAsync(ct);
+            var (seesLrn, seesBirth) = await SeesAsync(ct);
             User.TryGetUserId(out var userId);
             var findsAny = await caller.HoldsAsync(userId, SchoolCapabilities.FindAnyLearner, ct);
             var theirs = findsAny || year is null ? [] : await roster.LearnersOfAsync(userId, year.Id, ct);
@@ -40,7 +40,7 @@ internal sealed class Endpoint(IQuerySession session, SchoolCaller caller, Schoo
                 // no learner by role, and gets those they teach or advise.
                 if (!findsAny || await caller.MayAsync(User, "read", entry, ct))
                 {
-                    found.Add(ToFound(entry, enrolments?.GetValueOrDefault(entry.Id), seesLrn));
+                    found.Add(ToFound(entry, enrolments?.GetValueOrDefault(entry.Id), seesLrn, seesBirth));
                 }
             }
 
@@ -76,10 +76,12 @@ internal sealed class Endpoint(IQuerySession session, SchoolCaller caller, Schoo
         return learners.OrderBySql(NameSql.Sorted + ", d.id");
     }
 
-    private async Task<bool> SeesLrnAsync(CancellationToken ct)
+    private async Task<(bool Lrn, bool Birth)> SeesAsync(CancellationToken ct)
     {
         var type = await session.Query<ContentTypeDefinition>().Where(t => t.Name == SchoolTypes.Learner).SingleOrDefaultAsync(ct);
-        return type?.Fields.Find(f => f.Name == "Lrn") is { } field && await sensitivity.MayReadFieldAsync(SchoolTypes.Learner, field, null, User, ct);
+        async Task<bool> SeesFieldAsync(string name) =>
+            type?.Fields.Find(f => f.Name == name) is { } field && await sensitivity.MayReadFieldAsync(SchoolTypes.Learner, field, null, User, ct);
+        return (await SeesFieldAsync("Lrn"), await SeesFieldAsync("BirthDate"));
     }
 
     /// <summary>One enrolment for each learner: the one that counts now, and of others the latest.</summary>
@@ -98,13 +100,17 @@ internal sealed class Endpoint(IQuerySession session, SchoolCaller caller, Schoo
                 .First());
     }
 
-    private static FoundLearner ToFound(Content entry, FoundEnrolment? enrolled, bool seesLrn)
+    private static FoundLearner ToFound(Content entry, FoundEnrolment? enrolled, bool seesLrn, bool seesBirth)
     {
         var learner = SchoolMapper.ToLearner(entry);
         return new FoundLearner(
             entry.Id, PersonNames.Display(learner), seesLrn ? learner.Lrn : null,
-            enrolled is null ? null : Guid.Parse(enrolled.Enrolment.Id), enrolled?.Enrolment.GradeLevel.Value, enrolled?.Section, enrolled?.Enrolment.Status.ToString());
+            enrolled is null ? null : Guid.Parse(enrolled.Enrolment.Id), enrolled?.Enrolment.GradeLevel.Value, enrolled?.Section, enrolled?.Enrolment.Status.ToString(),
+            seesBirth ? learner.BirthDate : null, seesBirth ? $"Born {learner.BirthDate.InWords()}" : enrolled is null ? null : PlaceOf(enrolled));
     }
+
+    private static string PlaceOf(FoundEnrolment enrolled) =>
+        enrolled.Section is { } section ? $"{enrolled.Enrolment.GradeLevel}, {section}" : enrolled.Enrolment.GradeLevel.ToString();
 
     private sealed record FoundEnrolment(Enrolment Enrolment, string? Section);
 }

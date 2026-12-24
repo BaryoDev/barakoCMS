@@ -231,7 +231,7 @@ internal sealed partial class GradeSheet
         {
             return None(
                 term.Number, AnswerState.Refused,
-                [$"Which weights {taught.Area} uses is not known from its name. Set 'WeightGroup' on the class."]);
+                [$"Which weights {taught.Area} uses is not known from its name. Choose the weights on the class."]);
         }
 
         var asked = parts.SelectMany(p => ItemsOf(p, term).Select(i => (Item: i, p.Enrolment))).ToList();

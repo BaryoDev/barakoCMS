@@ -41,7 +41,8 @@ public class AssistanceTests(SchoolHost host)
         var programs = record.GetProperty("programs").EnumerateArray().ToList();
         programs.Select(p => p.GetProperty("code").GetString()).Should().Equal("other-sample", "sample-voucher");
         programs[1].GetProperty("name").GetString().Should().Be("Sample voucher");
-        programs[1].GetProperty("learners").GetArrayLength().Should().Be(4);
+        programs[1].GetProperty("learners").EnumerateArray().Select(l => l.GetProperty("displayName").GetString())
+            .Should().Equal("HalimbawaA, Subok", "HalimbawaB, Subok", "HalimbawaC, Subok", "HalimbawaD, Subok");
         record.GetProperty("rule").GetProperty("paragraph").GetString().Should().Be("Sec. 4");
 
         var totals = record.GetProperty("total");

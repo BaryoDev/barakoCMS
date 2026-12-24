@@ -24,7 +24,7 @@ internal sealed record LoadedList(IReadOnlyList<LisEntry> Learners, SchoolYear? 
 }
 
 /// <summary>The learners of one section or of a whole school year who are in school, by grade level, section and name.</summary>
-internal sealed class LisList(SchoolCaller caller, SchoolEntries entries, FormLoader forms)
+internal sealed class LisList(SchoolCaller caller, SchoolEntries entries, LearnerSight sight)
 {
     public async Task<LoadedList> LoadAsync(Guid? sectionId, int? startYear, HttpContext http, CancellationToken ct)
     {
@@ -48,7 +48,7 @@ internal sealed class LisList(SchoolCaller caller, SchoolEntries entries, FormLo
             .Where(e => e.LifecycleState is nameof(EnrolmentStatus.Enrolled) or nameof(EnrolmentStatus.Completed))
             .ToList();
         var learners = await entries.TargetsAsync(enrolments, "Learner", ct);
-        return await forms.SeesAllAsync(learners.Values, http, ct)
+        return await sight.SeesAllAsync(learners.Values, http, ct)
             ? new LoadedList(await ReadAsync(enrolments, learners, ct), SchoolMapper.ToSchoolYear(year))
             : LoadedList.Refuse(StatusCodes.Status403Forbidden);
     }

@@ -165,8 +165,11 @@ public class ClassRecordTests(SchoolHost host)
         await ShouldBeAsync(
             await CreateAsync(school.Teacher, SchoolTypes.ScoreExcuse, new { Item = record.Items[0], Class = record.Id, Enrolment = learner, Reason = "Sample" }), HttpStatusCode.Forbidden);
 
-        await ShouldBeAsync(await school.UpdateAsync(school.Principal, excuse, ("Cancelled", true)), HttpStatusCode.OK);
+        await ShouldBeAsync(await school.UpdateAsync(school.Principal, excuse, ("CancelReason", "Sample reason too early")), HttpStatusCode.OK);
+        (await school.StoredAsync(excuse))!.Data.Should().NotContainKey("CancelReason", "it still stands");
+        await ShouldBeAsync(await school.UpdateAsync(school.Principal, excuse, ("Cancelled", true), ("CancelReason", "Sample wrong learner")), HttpStatusCode.OK);
         (await record.GradeOfAsync(learner)).GetProperty("grade").ValueKind.Should().Be(JsonValueKind.Null);
+        (await ReadAsync(school.Teacher, $"/api/contents/{excuse}")).GetProperty("data").GetProperty("CancelReason").GetString().Should().Be("Sample wrong learner");
     }
 
     [Fact]

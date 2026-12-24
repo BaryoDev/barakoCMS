@@ -10,7 +10,8 @@ namespace PhSchool.Module.Features.Forms.Fill;
 /// </summary>
 /// <remarks>
 /// <c>X-Form-Problems</c> is how many values are missing or do not fit, and <c>X-Form-Left-Blank</c> is how many
-/// parts came out blank. The check endpoint says what the problems and the blank parts are.
+/// parts came out blank. <c>X-Form-Changed</c> is in how many places the copy is not as the official form has it.
+/// The check endpoint says what they are, and what to know before printing.
 /// </remarks>
 internal sealed class Endpoint(FormFilling filling) : FormEndpoint<object>(filling)
 {
@@ -25,9 +26,11 @@ internal sealed class Endpoint(FormFilling filling) : FormEndpoint<object>(filli
 
         HttpContext.Response.Headers["X-Form-Problems"] = done.Filled.Problems.Count.ToString(CultureInfo.InvariantCulture);
         HttpContext.Response.Headers["X-Form-Left-Blank"] = done.LeftBlank.Count.ToString(CultureInfo.InvariantCulture);
+        HttpContext.Response.Headers["X-Form-Changed"] = done.Filled.Changed.Count.ToString(CultureInfo.InvariantCulture);
         if (done.Filled.Copies is [var only])
         {
-            await Send.BytesAsync(only, $"{done.Form.Id}.xlsx", Workbook, cancellation: ct);
+            var (extension, type) = done.Form.Medium == FormMedium.OfficialDocument ? ("docx", Document) : ("xlsx", Workbook);
+            await Send.BytesAsync(only, $"{done.Form.Id}.{extension}", type, cancellation: ct);
         }
         else
         {

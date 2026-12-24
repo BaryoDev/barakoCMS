@@ -1,4 +1,5 @@
 using PhSchool.Module.ContentTypes;
+using PhSchool.Module.Features;
 using PhSchool.Module.Loading;
 using PhSchool.Module.Mapping;
 using PhSchool.Rules.Grading.ReportCard;
@@ -13,11 +14,14 @@ namespace PhSchool.Module.Grading;
 /// <param name="Absent">Every day marked absent, also of a term whose line is blank.</param>
 /// <param name="ClassDays">The class days of the whole year, or null while one term has none entered.</param>
 internal sealed record CardRecord(
-    Decisions Decisions, IReadOnlyDictionary<string, RemedialEntry> Remedials, IReadOnlyList<TermAttendance> Attendance, IReadOnlyList<string> AttendanceNotes,
+    Decisions Decisions, IReadOnlyDictionary<string, RemedialEntry> Remedials, IReadOnlyList<TermAttendance> Attendance, IReadOnlyList<AttendanceNote> AttendanceNotes,
     int Absent, int? ClassDays)
 {
     public static readonly CardRecord Nothing = new(Decisions.None, new Dictionary<string, RemedialEntry>(), [], [], 0, null);
 }
+
+/// <summary>Why the attendance of one term is blank.</summary>
+internal sealed record AttendanceNote(int Term, string Message);
 
 /// <summary>A mark of the Summer Remedial Class.</summary>
 internal sealed record RemedialEntry(string Area, int Mark, DateOnly CompletedOn);
@@ -49,7 +53,7 @@ internal sealed class CardRecords(SchoolEntries entries)
             var lines = marked.Select(m => Line(m.Term, m.Days)).ToList();
             return new CardRecord(
                 new Decisions([.. decisions[e]]), remedials[e].GroupBy(r => r.Area, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Last(), StringComparer.OrdinalIgnoreCase),
-                [.. lines.Select(l => l.Line)], [.. lines.Select(l => l.Note).OfType<string>()],
+                [.. lines.Select(l => l.Line)], [.. lines.Where(l => l.Note is not null).Select(l => new AttendanceNote(l.Line.Term, l.Note!))],
                 marked.Sum(m => m.Days.Absent), wholeYear);
         });
     }
@@ -59,8 +63,10 @@ internal sealed class CardRecords(SchoolEntries entries)
         term.ClassDays == marked.Days
             ? (new TermAttendance(term.Number, term.ClassDays, marked.Days - marked.Absent, marked.Absent, marked.Late), null)
             : (new TermAttendance(term.Number, term.ClassDays, null, null, null), term.ClassDays is { } days
-                ? $"Term {term.Number}: {marked.Days} days are marked and it has {days} class days, so the attendance is blank."
+                ? $"Term {term.Number}: {Marked(marked.Days)} and it has {days.Counted("class day")}, so the attendance is blank."
                 : $"Term {term.Number}: its number of class days is not entered, so the attendance is blank.");
+
+    private static string Marked(int days) => days switch { 0 => "no day is marked", 1 => "1 day is marked", _ => $"{days} days are marked" };
 
     private async Task<IReadOnlyList<EntryReader>> ReadAsync(string type, Guid[] enrolments, CancellationToken ct) =>
         [.. (await entries.PointingAtAnyAsync(type, "Enrolment", enrolments, SchoolEntries.MostInASchool, ct)).Select(e => new EntryReader(e, type))];

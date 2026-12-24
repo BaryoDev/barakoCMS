@@ -32,14 +32,20 @@ public class OfficialFormTests(SchoolHost host)
 
         forms.Select(f => f.GetProperty("id").GetString()).Should().HaveCountGreaterThan(5)
             .And.BeEquivalentTo(OfficialForms.All.Select(f => f.Id)).And.Contain(["sf10-jhs", "sf5", "sf5k", "sf8"]);
-        forms.Should().OnlyContain(f => f.GetProperty("blankSha256").GetString()!.Length == 64);
+        forms.Where(f => f.GetProperty("medium").GetString() == "SchoolLayout").Select(f => f.GetProperty("id").GetString()).Should()
+            .Equal("sf1-school", "sf2-school", "sf3-school", "sf4-school", "sf7-school");
+        forms.Should().OnlyContain(f => (f.GetProperty("medium").GetString() == "SchoolLayout") == (f.GetProperty("blankSha256").ValueKind == JsonValueKind.Null));
+        forms.Where(f => f.GetProperty("medium").GetString() == "SchoolLayout").Should().OnlyContain(f => f.GetProperty("leftOpen").GetArrayLength() > 0, "each says that the official form has not been seen");
         forms.Where(f => f.GetProperty("filledFrom").ValueKind == JsonValueKind.String)
             .Select(f => $"{f.GetProperty("id").GetString()} {f.GetProperty("filledFrom").GetString()} {string.Join('+', f.GetProperty("needs").EnumerateArray())}")
             .Should().Equal(
-                "sf10-es Learner learnerId", "sf10-jhs Learner learnerId", "sf2-shs Section sectionId+month", "sf5 Section sectionId", "sf5k Section sectionId",
-                "sf6 SchoolYear schoolYear", "sf8 Section sectionId");
+                "beef Learner learnerId", "lis-private-2015 SectionOrSchoolYear sectionId+schoolYear",
+                "sf1-school Section sectionId", "sf1-shs Section sectionId", "sf10-es Learner learnerId", "sf10-jhs Learner learnerId",
+                "sf2-school Section sectionId+month", "sf2-shs Section sectionId+month", "sf3-school Section sectionId", "sf3-shs Section sectionId",
+                "sf4-school SchoolYear schoolYear+month", "sf4-shs SchoolYear schoolYear+month", "sf5 Section sectionId", "sf5k Section sectionId",
+                "sf6 SchoolYear schoolYear", "sf7-school SchoolYear schoolYear", "sf7-shs SchoolYear schoolYear", "sf8 Section sectionId");
         (await ShouldBeAsync(await SendAsync(school.Registrar, $"sf10-sshs-2026/fill?learnerId={school.Section}", []), HttpStatusCode.UnprocessableEntity)).Should().Contain("cannot fill it");
-        foreach (var (path, why) in new[] { ($"sf5k/fill?sectionId={school.Section}", "Kindergarten"), ($"sf2-shs/fill?sectionId={school.Section}&month=2027-07", "Grades 11 to 12") })
+        foreach (var (path, why) in new[] { ($"sf5k/fill?sectionId={school.Section}", "Kindergarten"), ($"sf2-shs/fill?sectionId={school.Section}&month=2027-07", "Grade 11 to Grade 12") })
         {
             (await ShouldBeAsync(await SendAsync(school.Registrar, path, []), HttpStatusCode.UnprocessableEntity)).Should().Contain(why).And.Contain("Grade 7");
         }
@@ -85,7 +91,8 @@ public class OfficialFormTests(SchoolHost host)
         report.GetProperty("problems").GetArrayLength().Should().Be(int.Parse(response.Headers.GetValues("X-Form-Problems").Single()));
         report.GetProperty("problems").EnumerateArray().Select(p => p.GetProperty("kind").GetString()).Should().OnlyContain(k => k == "DoesNotFit");
         var notes = report.GetProperty("notes").EnumerateArray().Select(n => n.GetString()!).ToList();
-        notes.Should().Contain(n => n.StartsWith("1 learner(s) who left")).And.Contain(n => n.Contains("keeps no grades")).And.Contain(n => n.Contains("curriculum"));
+        report.GetProperty("leftBlank").EnumerateArray().Select(b => b.GetProperty("part").GetString()).Should().Contain(["summary", "summary.promoted", "summary.retained"]);
+        notes.Should().Contain(n => n.StartsWith("1 learner who left is not listed")).And.Contain(n => n.StartsWith("In no count") && n.Contains("3 learners")).And.Contain(n => n.Contains("curriculum"));
         report.GetRawText().Should().NotContain("Alpa").And.NotContain("999900000002");
     }
 
@@ -162,7 +169,7 @@ public class OfficialFormTests(SchoolHost host)
     {
         const string secret = "LIHIM";
         var school = await OpenAsync(host);
-        var map = OfficialForms.Find("sf5")!.Map;
+        var map = OfficialForms.Find("sf5")!.Map!;
         var good = MadeUpBlank.Of("sf5");
         var files = new Dictionary<string, byte[]>
         {
@@ -193,9 +200,9 @@ public class OfficialFormTests(SchoolHost host)
     [Fact]
     public void Only_a_heading_the_form_does_not_print_is_not_sent_and_anything_else_without_a_box_is_told()
     {
-        var map = MadeUpBlank.Forms.Value.Find("sf5")!.Map;
+        var map = MadeUpBlank.Forms.Value.Find("sf5")!.Map!;
         var row = FormData.Object(("number", FormData.Number(1)), ("name", FormData.Text("Halimbawa, Subok")), ("remarks", FormData.Text("Sample")));
-        var sent = FormHeading.AskedBy(map, FormData.Object(
+        var sent = FormHeading.AskedBy(FormShape.Of(map), FormData.Object(
             ("school", FormData.Object(("name", FormData.Text("Sample School")), ("district", FormData.Text("Sample District")), ("telephone", FormData.Text("0")))),
             ("gradeLevel", FormData.Text("Grade 7")), ("track", FormData.Text("Sample track")), ("boys", FormData.List([row]))));
 
@@ -213,8 +220,8 @@ public class OfficialFormTests(SchoolHost host)
 
         services.Where(s => s.ServiceType == typeof(FormCatalog)).Should().ContainSingle();
         using var provider = services.BuildServiceProvider();
-        var forms = OfficialForms.All.Select(f => provider.GetRequiredService<FormCatalog>().Find(f.Id)!).ToList();
-        forms.Should().HaveCountGreaterThan(5).And.OnlyContain(f => !f.Map.Blank.Is(MadeUpBlank.Of(f.Id)));
+        var forms = OfficialForms.All.Where(f => f.Map is not null).Select(f => provider.GetRequiredService<FormCatalog>().Find(f.Id)!).ToList();
+        forms.Should().HaveCountGreaterThan(5).And.OnlyContain(f => !f.Map!.Blank.Is(MadeUpBlank.Of(f.Id)));
     }
 
     [Fact]

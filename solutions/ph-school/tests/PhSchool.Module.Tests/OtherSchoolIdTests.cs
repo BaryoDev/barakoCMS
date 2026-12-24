@@ -180,6 +180,7 @@ public class OtherSchoolIdTests(SchoolHost host)
         uses.AddRange(GradeUses(school));
         uses.Add(new("POST /api/schools/enrolments/{id}/undo-completion", school.Principal, "enrolment", (by, id) => by.PostAsJsonAsync($"/api/schools/enrolments/{id}/undo-completion", new { reason = "Sample" }, Ct)));
         uses.Add(new("GET /api/schools/staff", school.Principal, "class", Get("/api/schools/staff?ids={0}"), HttpStatusCode.OK));
+        uses.Add(new("GET /api/schools/learners/names", school.Principal, "learner", Get("/api/schools/learners/names?ids={0}"), HttpStatusCode.OK));
         uses.Add(new("GET /api/schools/lis/check", school.Registrar, "section", Get("/api/schools/lis/check?sectionId={0}")));
         uses.Add(new("GET /api/schools/sections/{id}/learners", school.Principal, "section", Get("/api/schools/sections/{0}/learners")));
         uses.Add(new("GET /api/schools/learners/{id}/health", school.HealthOfficer, "learner", Get("/api/schools/learners/{0}/health")));
@@ -194,7 +195,7 @@ public class OtherSchoolIdTests(SchoolHost host)
 
     private static ByteArrayContent Blank(string form)
     {
-        var content = new ByteArrayContent(MadeUpBlank.Of(form));
+        var content = new ByteArrayContent(OfficialForms.Find(form)!.Map is null ? [] : MadeUpBlank.Of(form));
         content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         return content;
     }

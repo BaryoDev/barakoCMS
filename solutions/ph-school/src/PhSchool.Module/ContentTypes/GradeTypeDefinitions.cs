@@ -1,5 +1,6 @@
 using barakoCMS.Models;
 using PhSchool.Module.Grading;
+using PhSchool.Module.Hooks;
 using PhSchool.Module.Roles;
 using static PhSchool.Module.ContentTypes.FieldShapes;
 using static PhSchool.Module.ContentTypes.SchoolTypeDefinitions;
@@ -49,7 +50,7 @@ internal static class GradeTypeDefinitions
         SchoolTypes.ScoreExcuse, "Excused score", "One learner excused from one class record item. Whoever records it is the one who approved it.",
         [OneEach("OneExcusePerItem", "Item", "Enrolment")],
         Reference("Item", SchoolTypes.ClassRecordItem).Required(), Reference("Class", SchoolTypes.Class).Required(),
-        Reference("Enrolment", SchoolTypes.Enrolment).Required(), Text("Reason", 500).Required(), UserId("ApprovedBy"), YesNo("Cancelled"));
+        Reference("Enrolment", SchoolTypes.Enrolment).Required(), Text("Reason", 500).Required(), UserId("ApprovedBy"), YesNo(Cancelling.Flag), Text(Cancelling.Reason, 500));
 
     private static ContentTypeDefinition LearningRating() => Type(
         SchoolTypes.LearningRating, "Learning rating", "The descriptive rating of one learner in one learning area for one term.",
@@ -67,7 +68,7 @@ internal static class GradeTypeDefinitions
         [OneEach("OneGradePerTerm", "Class", "Term", "Enrolment")],
         Reference("Class", SchoolTypes.Class).Required(), Reference("Term", SchoolTypes.Term).Required(),
         Reference("Enrolment", SchoolTypes.Enrolment).Required(), Text("School").Required(), Whole("Grade", 0, 100), Text("Code", 10),
-        Text("Evidence", 500).Required(), YesNo("Cancelled"));
+        Text("Evidence", 500).Required(), YesNo(Cancelling.Flag), Text(Cancelling.Reason, 500));
 
     private static ContentTypeDefinition MovedTermDecision() => Type(
         SchoolTypes.MovedTermDecision, "Term of a learner who moved",
@@ -97,14 +98,15 @@ internal static class GradeTypeDefinitions
         YesNo("Exempted"), YesNo("Retain"), Choice("Outcome", Choices.Outcomes.Keys), Date("DecidedOn").Required(), Date("ParentsConsultedOn"),
         Text("Reason", 1000).Required().OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal),
         Text("Document", 500).OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal),
-        Text("Interventions", 1000).OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal), YesNo("Cancelled"));
+        Text("Interventions", 1000).OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal), YesNo(Cancelling.Flag),
+        Text(Cancelling.Reason, 500).OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal));
 
     private static ContentTypeDefinition RemedialMark() => Type(
         SchoolTypes.RemedialMark, "Summer Remedial Class mark",
         "What a learner got in the Summer Remedial Class for one learning area. Subject is the whole area, such as MAPEH, and not a part of it.",
         [OneEach("OneMarkPerArea", "Enrolment", "Subject")],
         Reference("Enrolment", SchoolTypes.Enrolment).Required(), Reference("Subject", SchoolTypes.Subject).Required(),
-        Whole("Mark", 0, 100).Required(), Date("CompletedOn").Required(), YesNo("Cancelled"));
+        Whole("Mark", 0, 100).Required(), Date("CompletedOn").Required(), YesNo(Cancelling.Flag), Text(Cancelling.Reason, 500));
 
     private static ContentTypeDefinition AwardClearance() => Type(
         SchoolTypes.AwardClearance, "Award clearance", "Whether a learner has a derogatory record this school year. Without this entry no award is decided for them.",

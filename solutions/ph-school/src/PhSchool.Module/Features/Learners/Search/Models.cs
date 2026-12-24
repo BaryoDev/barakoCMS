@@ -23,7 +23,9 @@ internal sealed class RequestValidator : Validator<Request>
     }
 }
 
-/// <summary>A learner with the enrolment of the year asked for. Without one, the last four are null.</summary>
-/// <remarks><c>Lrn</c>: Null when there is none and also when the caller may not see it.</remarks>
+/// <summary>A learner with the enrolment of the year asked for. Without one, the four about it are null.</summary>
+/// <remarks><c>Lrn</c>: Null when there is none and also when the caller may not see it. <c>BirthDate</c> is null for the same reason.
+/// <c>TellApart</c>: What tells two children of one name apart: the birth date for who may see it, else the grade level and section.</remarks>
 internal sealed record FoundLearner(
-    Guid LearnerId, string DisplayName, string? Lrn, Guid? EnrolmentId, int? GradeLevel, string? Section, string? Status);
+    Guid LearnerId, string DisplayName, string? Lrn, Guid? EnrolmentId, int? GradeLevel, string? Section, string? Status,
+    DateOnly? BirthDate, string? TellApart);

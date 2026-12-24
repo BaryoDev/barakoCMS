@@ -77,7 +77,7 @@ internal sealed class BillingLineHook(TimeProvider clock) : SchoolHook
         {
             if (string.IsNullOrWhiteSpace(reason))
             {
-                return [$"What was received for a paid line is changed only with a reason. Say it in '{Why}'."];
+                return ["What was received for a paid line is changed only with a reason. Give the reason for the correction."];
             }
 
             var said = $"{before.Pesos("ReceivedAmount")?.ToString() ?? "no amount"} on {before.Date("ReceivedOn")?.InWords() ?? "no day"} until {clock.Today().InWords()}, changed by {context.UserId}: {reason.Trim()}";

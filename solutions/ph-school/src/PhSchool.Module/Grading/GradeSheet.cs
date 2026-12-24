@@ -85,7 +85,7 @@ internal sealed record YearEndFinal(string Area, Answer<FinalGradeResult> Final,
 internal sealed partial class GradeSheet
 {
     public const string NoAdoption =
-        "Nobody recorded whether the school adopted DepEd Order 015, s. 2026, so it is used as it is written. Enter a grading-policy for the school year.";
+        "Nobody recorded whether the school adopted DepEd Order 015, s. 2026, so it is used as it is written. Record it in School set-up, under Years and terms.";
 
     public required Guid SectionId { get; init; }
 

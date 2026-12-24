@@ -13,13 +13,20 @@ dotnet test --project tests/PhSchool.Module.Tests/PhSchool.Module.Tests.csproj
 
 The second needs Docker running.
 
+This one takes two made-up schools through the whole of 2027-28: enrolment, fees, a voucher, scores, locked terms,
+report cards, a learner who moves, one who leaves and one who comes late, a Summer Remedial Class, awards and the forms.
+Every grade in it was worked out by hand, and every balance is compared with a sum that uses nothing of this system.
+
+```bash
+dotnet run --project tests/PhSchool.Module.Tests/PhSchool.Module.Tests.csproj -- -class PhSchool.Module.Tests.MadeUpYearTests
+```
+
 ## Run it on one computer
 
 This starts the whole system on one computer with two made-up schools in it, so you can try it. It is
-not ready for real learners. Classes, scores, term grades, report cards and awards work, but SF5 and SF10 have no
-grades yet, some grading rules are our reading of the DepEd order and are marked as such in every answer, and
-DepEd has not seen it. Please do not type in a real child's details. What a school settles first, and how it tries
-one class for one term, is in [docs/first-term.md](docs/first-term.md).
+not ready for real learners. Some grading rules are our reading of the DepEd order and are marked as such in every
+answer, and DepEd has not seen it. Please do not type in a real child's details. What a school settles first, and how
+it tries one class for one term, is in [docs/first-term.md](docs/first-term.md).
 
 You need Docker Desktop (Windows or Mac) or Docker with the compose plugin (Linux), about 5 GB of
 free disk space, and the internet for the first start. In a terminal, go to this folder's `run` folder.
@@ -83,15 +90,30 @@ curl -H "X-Tenant: sample-one" -H "Authorization: Bearer $TOKEN" --data-binary @
 
 | Form | Say after `?` |
 | --- | --- |
-| `sf5`, `sf5k` | `sectionId` |
-| `sf2-shs` | `sectionId` and `month`, such as `2027-07` |
+| `sf5`, `sf5k`, `sf1-shs`, `sf3-shs`, `sf1-school`, `sf3-school` | `sectionId` |
+| `sf2-shs`, `sf2-school` | `sectionId` and `month`, such as `2027-07` |
 | `sf8` | `sectionId`. With `asOf`, only measurings up to that day are used |
-| `sf6` | `schoolYear`, such as `2027` |
-| `sf10-es`, `sf10-jhs` | `learnerId` |
+| `sf6` | `schoolYear`, such as `2027`. It has six grade levels: add `gradeLevel=1` for Grades 1 to 6 or `gradeLevel=7` for Grades 7 to 12 |
+| `sf4-shs`, `sf4-school` | `schoolYear` and `month` |
+| `sf7-shs`, `sf7-school` | `schoolYear` |
+| `sf10-es`, `sf10-jhs`, `beef` | `learnerId` |
+| `lis-private-2015` | `sectionId`, or `schoolYear` for the whole school |
 
-Send the same to `check` instead of `fill` first. It says what stays empty and why, and what does not fit.
-Grades stay empty on SF5 and SF10 in this version. The blank is not kept, and a file larger than 2 MB is refused. Only the exact
-file DepEd issued is taken. If you open it and save it, it is another file, and the answer says where to download it again.
+Send the same to `check` instead of `fill` first. It says what stays empty and why, what does not fit, where the
+copy was changed because a cell of the official file is too narrow, and what to know before you print. The blank is
+not kept, and a file larger than 2 MB is refused. Only the exact file DepEd issued is taken. If you open it and save
+it, it is another file, and the answer says where to download it again.
+
+The forms that end in `-school` are sheets of our own for Kindergarten to Grade 10. Nobody has found the official
+blanks of these, and each page says so. Send no file for them. Ask your division office whether it takes them.
+
+SF5, SF6 and SF10 show the numbers of the report card and nothing else, so only locked terms count and there is no
+general average before the last one is locked. A learner who has the Summer Remedial Class to take, or whose year is
+not settled, is in no count, and the answer says how many there are. The tables that sort learners by their average
+stay empty, because these forms print the levels of an older DepEd order.
+
+Books, staff records, the hours of a class, religion, ethnic group and learning modality are not kept in this version.
+SF1, SF3 and SF7 leave those cells empty for you to write in.
 
 On SF2 an empty box means present. `N` marks a class day on which the learner was not in the section. That mark is
 ours, because the form names none. A learner who moved to another section is on the SF2 of both, with the days in each.
@@ -99,6 +121,17 @@ ours, because the form names none. A learner who moved to another section is on 
 SF8 needs the weight and height of each learner, in a `health-record`. That is sensitive personal data about a
 child. Only the registrar and the `School Health Officer` role can enter it, no list or search shows it, and
 `GET /api/schools/learners/{id}/health` is the one place to read it.
+
+### Finding learners and names
+
+| To do this | Request |
+| --- | --- |
+| List the enrolments of a year, a page at a time, with how many there are of each status and in each section | `GET /api/schools/enrolments?schoolYear=2027&status=Enrolled&page=1` |
+| Find a learner by name or LRN | `POST /api/schools/learners/search` |
+| Put names to the ids in grants and billing lines | `GET /api/schools/learners/names?ids=`, with up to 100 ids of learners or enrolments |
+
+A teacher finds only the learners they teach or advise, and has no list of everybody.
+When two learners have one name, `tellApart` says the birth date to whoever may see it, and the section to others.
 
 ### Before you type learners in the LIS
 
@@ -174,6 +207,9 @@ of the enrolment back does not undo a move.
 
 What a programme paid for a billing line that is already `paid` changes only with a `CorrectionReason` in the same
 save. `ReceivedBefore` then says what it was, who changed it and why.
+
+An excuse, a grade from another school, a decision of the school head and a remedial mark are cancelled with `Cancelled`
+and, if you want to say why, `CancelReason`. The entry stays, and counts for nothing.
 
 A completed enrolment that was a mistake is taken back with
 `POST /api/schools/enrolments/{id}/undo-completion` and a reason.
@@ -300,8 +336,9 @@ Back up, get the new version of this folder, and start it with the first command
 every school the record types and fields the new version needs. It never changes or removes what is there, but for a
 field that has to become optional and rules, such as one attendance mark for a learner and day, that now hold in a quicker way
 (`rulesTakenOver`). The log says what each school got, and which school was not brought up to date.
-To see why, sign in there as `admin` and press Staff, "Add what this version needs", which does the same and says in
-full what it added and what it left. Without the screens it is `POST /api/schools/setup`.
+A school role gets each new field to read once. A field you took away from a role stays away.
+To see why a school was not brought up to date, sign in there as `admin` and press Staff, "Add what this version needs",
+which does the same and says in full what it added and what it left. Without the screens it is `POST /api/schools/setup`.
 
 The first start after an update may also make database indexes, which takes longer when there are many records. The log says so.
 

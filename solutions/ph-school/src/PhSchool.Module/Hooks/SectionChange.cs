@@ -15,7 +15,7 @@ internal static class SectionChange
     /// An older version put back, or a save that leaves the day out, would end the stay on a day nobody chose, and
     /// the attendance and scores of the section would be of a learner who was never there.
     /// </summary>
-    public const string SayTheDay = "This learner moved between sections before, and that is not undone. Make a new move: name the section and, in 'MovedOn', the first day the learner is in it.";
+    public const string SayTheDay = "This learner moved between sections before, and that is not undone. Make a new move: give the section and the first day the learner is in it.";
 
     /// <summary>What a new enrolment or a step may not carry: a move is a change of section and nothing else.</summary>
     public static void Keep(IContentHookContext context, EntryReader? before)

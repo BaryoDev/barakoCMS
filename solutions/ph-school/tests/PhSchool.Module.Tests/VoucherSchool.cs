@@ -106,7 +106,7 @@ internal sealed class VoucherSchool(TestSchool school)
         Holders.Add((learner, enrolment, await AddLineAsync(learner, lrn, certificate, status: status), lrn, lastName));
     }
 
-    private async Task EnterProgrammeAsync(int slots)
+    public async Task EnterProgrammeAsync(int slots)
     {
         var programme = await School.AddAsync(School.Principal, SchoolTypes.VoucherProgramme, new { SchoolYear = School.Year, Code = Programme, Name = "Sample voucher" });
         foreach (var term in new object[]

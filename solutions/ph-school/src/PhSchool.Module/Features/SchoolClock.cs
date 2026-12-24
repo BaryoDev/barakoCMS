@@ -15,5 +15,8 @@ internal static class SchoolClock
     /// <summary>A day as people read it, such as 14 Jun 2027.</summary>
     public static string InWords(this DateOnly day) => day.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
 
+    /// <summary>How many, such as "1 mark" or "3 marks".</summary>
+    public static string Counted(this int number, string one) => FormattableString.Invariant($"{number} {one}{(number == 1 ? "" : "s")}");
+
     public static DateOnly Today(this TimeProvider clock) => DateOnly.FromDateTime(clock.GetUtcNow().ToOffset(PhilippineTime).DateTime);
 }

@@ -1,4 +1,3 @@
-using System.Globalization;
 using barakoCMS.Core.Interfaces;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Features;
@@ -31,7 +30,7 @@ internal sealed class LearnerDocumentHook(TimeProvider clock) : SchoolHook
         var history = before.Text(Earlier)?.Split("; ").ToList() ?? [];
         if (Changed(before, entry, "Status", "ReceivedOn").Any())
         {
-            history.Add($"{Say(before.Text("Status"), before.Date("ReceivedOn"))} until {Written(clock.Today())}");
+            history.Add($"{Say(before.Text("Status"), before.Date("ReceivedOn"))} until {clock.Today().InWords()}");
         }
 
         // The first one is the one that must stay.
@@ -48,7 +47,5 @@ internal sealed class LearnerDocumentHook(TimeProvider clock) : SchoolHook
         return Task.FromResult<IReadOnlyList<string>>([]);
     }
 
-    private static string Say(string? status, DateOnly? on) => on is { } day ? $"{status} on {Written(day)}" : $"{status}";
-
-    private static string Written(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    private static string Say(string? status, DateOnly? on) => on is { } day ? $"{status} on {day.InWords()}" : $"{status}";
 }

@@ -17,7 +17,7 @@ public class BillCorrectionTests(SchoolHost host)
         await ShouldBeAsync(await school.UpdateAsync(school.Registrar, line, ("Status", "paid"), ("ReceivedAmount", 9000.25m), ("ReceivedOn", "2027-10-10")), HttpStatusCode.OK);
         (await school.StoredAsync(line))!.Data.Should().NotContainKey("ReceivedBefore");
 
-        (await ShouldBeAsync(await school.UpdateAsync(school.Registrar, line, ("ReceivedAmount", 900m)), HttpStatusCode.BadRequest)).Should().Contain("CorrectionReason");
+        (await ShouldBeAsync(await school.UpdateAsync(school.Registrar, line, ("ReceivedAmount", 900m)), HttpStatusCode.BadRequest)).Should().Contain("Give the reason for the correction.");
         await ShouldBeAsync(await school.UpdateAsync(school.Registrar, line, ("ReceivedOn", "2027-10-11")), HttpStatusCode.BadRequest);
         await ShouldBeAsync(
             await school.UpdateAsync(school.Registrar, line, ("ReceivedAmount", 9000m), ("CorrectionReason", "Sample typing mistake"), ("ReceivedBefore", "Sample forged history")), HttpStatusCode.OK);
