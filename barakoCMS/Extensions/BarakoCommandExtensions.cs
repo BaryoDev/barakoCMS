@@ -1,6 +1,7 @@
 using barakoCMS.Infrastructure.Migrations;
 using barakoCMS.Infrastructure.Partitioning;
 using barakoCMS.Infrastructure.Schema;
+using barakoCMS.Infrastructure.Search;
 using barakoCMS.Modules;
 using Marten;
 using Microsoft.Extensions.DependencyInjection;
@@ -38,6 +39,14 @@ public static class BarakoCommandExtensions
             var partitionConfiguration = host.Services.GetRequiredService<IConfiguration>();
             return await RunInterruptibleAsync(token => PartitionCommand.RunAsync(
                 partitionStore, partitionConfiguration, args[1..], Console.Out, token));
+        }
+
+        if (SearchSignaturesCommand.IsNamed(args))
+        {
+            var searchStore = host.Services.GetRequiredService<IDocumentStore>();
+            var searchConfiguration = host.Services.GetRequiredService<IConfiguration>();
+            return await RunInterruptibleAsync(token => SearchSignaturesCommand.RunAsync(
+                searchStore, searchConfiguration, args[1..], Console.Out, token));
         }
 
         if (!MigrationCommand.IsNamed(args))
