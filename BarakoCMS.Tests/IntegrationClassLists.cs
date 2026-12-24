@@ -375,6 +375,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.Features.Public.FieldRolesPublicTests"] = "Features/Public/FieldRolesPublicTests.cs",
         ["BarakoCMS.Tests.Features.Public.FileFieldDeliveryTests"] = "Features/Public/FileFieldDeliveryTests.cs",
         ["BarakoCMS.Tests.Features.Public.InlineImageDeliveryTests"] = "Features/Public/InlineImageDeliveryTests.cs",
+        ["BarakoCMS.Tests.Features.Public.OutputCacheUnkeyedRequestTests"] = "Features/Public/OutputCacheUnkeyedRequestTests.cs",
         ["BarakoCMS.Tests.Features.Public.PublicDeliveryOptInTests"] = "Features/Public/PublicDeliveryOptInTests.cs",
         ["BarakoCMS.Tests.Features.Public.PublicDeliveryVaryTests"] = "Features/Public/PublicDeliveryVaryTests.cs",
         ["BarakoCMS.Tests.Features.Public.PublicListRoundTripTests"] = "Features/Public/PublicListRoundTripTests.cs",
