@@ -41,6 +41,7 @@ internal static class TenantEraseSeed
         session.Store(new ScreenDefinition { Id = Guid.NewGuid(), Slug = $"erase-{Guid.NewGuid():N}" });
         session.Store(new UserGroup { Id = Guid.NewGuid() });
         session.Store(new LocaleSettings());
+        session.Store(new BarakoCMS.Pages.PagesSettings());
         session.Store(new BlockSchema());
         session.Store(new BlockPreset { Id = Guid.NewGuid(), Props = JsonSerializer.SerializeToElement(new { }) });
         session.Store(new BlockBinding { Id = Guid.NewGuid() });

@@ -37,14 +37,6 @@ public class TenantEraseEveryTableTests : IAsyncLifetime
     private readonly List<Guid> _flags = [];
     private readonly string _mark = $"mk{Guid.NewGuid():N}"[..12];
 
-    /// <summary>Tenant data this host cannot be given a row of, by the name the erase counts it under, and why.</summary>
-    private static readonly Dictionary<string, string> NotSeeded = new()
-    {
-        [typeof(BarakoCMS.Pages.PagesSettings).FullName!] =
-            "the fixture does not register the Pages schema, so a stored row would map it with no export policy "
-            + "and every later export on this store would be refused",
-    };
-
     public TenantEraseEveryTableTests(IntegrationTestFixture fixture) => _fixture = fixture;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -155,8 +147,8 @@ public class TenantEraseEveryTableTests : IAsyncLifetime
             .Where(s => s.DocumentType?.Assembly != GetType().Assembly)
             .ToList();
         sources.Should().NotBeEmpty();
-        var unseen = sources.Where(s => !NotSeeded.ContainsKey(s.Name) && !tables.Any(t => IsTableOf(s, t))).Select(s => s.Name);
-        unseen.Should().BeEmpty("each needs a row before the erase: seed it in TenantEraseSeed, or add it to NotSeeded with why");
+        var unseen = sources.Where(s => !tables.Any(t => IsTableOf(s, t))).Select(s => s.Name);
+        unseen.Should().BeEmpty("each needs a row before the erase: seed it in TenantEraseSeed");
     }
 
     private bool IsTableOf(TenantRowSource source, string table) => source switch
