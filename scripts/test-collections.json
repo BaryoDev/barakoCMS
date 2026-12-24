@@ -57,6 +57,7 @@
     "Features/Tenants/TenantImportMemberTests.cs": "queues tenant import job commands through the process-wide JobQueues static, which every host start overwrites, and starts import jobs that hold the deployment's one import slot for every host in the run",
     "Features/Tenants/TenantImportRoutesTests.cs": "forces the advisory lease pooler check, which is process-wide, and starts import jobs that hold the deployment's one import slot for every host in the run",
     "Features/Tenants/TenantImportRunnerTests.cs": "queues tenant import job commands through the process-wide JobQueues static, which every host start overwrites, forces the advisory lease pooler check and sets a static hook on the tenant PUT",
+    "Features/Tenants/TenantImportSecondInstanceTests.cs": "queues tenant import job commands through the process-wide JobQueues static, which every host start overwrites, and starts a host on a database of its own, which leaves that static pointing away from every other class",
     "Features/Tenants/TenantImportWriteTests.cs": "queues tenant import job commands through the process-wide JobQueues static, which every host start overwrites, and runs the process-wide background passes against a suspended handle",
     "Features/Tenants/TlsAskTests.cs": "replaces FastEndpoints' static service resolver with a host of its own",
     "Features/Workflows/WorkflowFieldWaitDispatchTests.cs": "queues field change and rollup jobs through the process-wide JobQueues static, which every host start overwrites",
