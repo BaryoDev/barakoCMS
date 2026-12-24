@@ -331,8 +331,42 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
 
         var end = await _harness.LoadRunAsync(run.Id);
         end.Actions[0].Status.Should().Be(pending is null ? AttemptStatus.Parked : AttemptStatus.Failed);
-        // A failed step does not stop the run by default, so the step after it runs.
-        end.Status.Should().Be(pending is null ? RunStatus.Parked : RunStatus.PartiallyFailed);
+        end.Status.Should().Be(pending is null ? RunStatus.Parked : RunStatus.Failed);
+        end.Actions[1].Status.Should().Be(pending is null ? AttemptStatus.Pending : AttemptStatus.Skipped);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, AttemptStatus.Failed)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, AttemptStatus.Parked)]
+    public async Task A_401_to_a_cached_token_gets_one_new_token_and_one_resend_in_the_same_poll(
+        HttpStatusCode resend, AttemptStatus status)
+    {
+        var job = await RequestAsync();
+        var provider = new FakeProvider(OAuthConnectors.NewSlug());
+        _hosts.AddRange([provider.AuthHost, provider.ApiHost]);
+        await ClientCredentialsAsync(job.Subject, provider);
+        provider.ApiAnswer = _ => OAuthProviderStub.Json(HttpStatusCode.OK, Working);
+        var runner = Runner();
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedAsync(job, Step(job.Request.Slug));
+            await DrainAsync(runner, run.Id);
+            await TickAsync(runner, run.Id);
+            // The cached token is refused, and the new one gets the answer under test.
+            provider.Revoke(1);
+            provider.ApiAnswer = _ => OAuthProviderStub.Json(resend, "{}");
+            await TickAsync(runner, run.Id);
+        });
+
+        var step = (await _harness.LoadRunAsync(run.Id)).Actions[0];
+        step.Status.Should().Be(status, step.Error);
+        step.Wait!.Poll!.Count.Should().Be(2, "the 401 and the resend are one poll");
+        step.Wait!.Poll!.Failures.Should().Be(1);
+        step.Wait!.Poll!.LastHttpStatus.Should().Be((int)resend);
+        provider.TokenCalls.Should().HaveCount(2, "the first token and one more");
+        provider.ApiCalls.Should().HaveCount(3, "the first poll, the 401 and one resend that is not tried again");
     }
 
     // ---- the save --------------------------------------------------------------------------------
@@ -979,6 +1013,8 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
     private static WorkflowActionAttempt Step(string slug, params (string Key, string? Value)[] changes)
     {
         var step = WorkflowStopHarness.Waiting("Wait", due: true);
+        // What queuing a run gives a Wait that does not say.
+        step.OnFailure = WorkflowFailurePolicy.Halt;
         step.Parameters = new()
         {
             ["Until"] = "Poll", ["Request"] = slug, ["Job"] = "job-7", ["Interval"] = "5m", ["Status"] = "$.state",
@@ -1137,6 +1173,31 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
             ConnectorId = id,
             Key = ConnectorSecretKeys.Token,
             ProtectedValue = fixture.Services.GetRequiredService<IConnectorSecretProtector>().Protect(token),
+        });
+    }
+
+    private async Task ClientCredentialsAsync(RequestKit.Subject subject, FakeProvider provider)
+    {
+        var id = Guid.Empty;
+        await ConnectorAsync(subject, c =>
+        {
+            id = c.Id;
+            c.BaseUrl = provider.BaseUrl;
+            c.Auth = ConnectorAuth.OAuth2ClientCredentials;
+            c.Settings = new()
+            {
+                [ConnectorSettingKeys.TokenUrl] = provider.TokenUrl,
+                [ConnectorSettingKeys.ClientId] = OAuthConnectors.ClientIdOf(provider),
+            };
+            c.SecretKeys = [ConnectorSecretKeys.ClientSecret];
+        });
+
+        await StoreAsync(fixture, new ConnectorSecret
+        {
+            Id = Guid.NewGuid(),
+            ConnectorId = id,
+            Key = ConnectorSecretKeys.ClientSecret,
+            ProtectedValue = fixture.Services.GetRequiredService<IConnectorSecretProtector>().Protect("client-secret"),
         });
     }
 
