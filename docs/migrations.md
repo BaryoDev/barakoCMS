@@ -291,6 +291,14 @@ above.
 rollback only drops it. Without the file an upgraded database still answers, and each read scans the tenant's marks. It is
 built with `CONCURRENTLY`, so run it with the API stopped like every upgrade file.
 
+`migrations/6.0.0/content-slug-key.sql` adds the `slug_key` column to the content table, and the index that a read by slug
+and the slug check on create use. Adding the column rewrites the table and holds an exclusive lock until it is done, so stop
+the API first, leave free disk for a second copy of the table, and expect the time to grow with the number of entries.
+Without the file an upgraded database still answers, and each of those reads scans the type. The API decides at start which
+query to send, so restart it after applying the file. Its rollback drops the index, the column and the two functions. Run it
+before starting an older image, which refuses to start while the column is there, then remove the row with
+`db-migrate --forget core/6.0.0/content-slug-key`.
+
 Upgrade every node before a workflow with a `Wait` step is saved. A node from a release without the
 step cannot run one: the step fails with "No handler is registered for action type 'Wait'", and a
 run parked by a newer node is not resumed by it.

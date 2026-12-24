@@ -130,6 +130,11 @@ public class MigrationSkipQueryTests
             + ImmutableTimestamp,
             ValidIndex("mt_doc_contents_idx_content_type_created_at_tenant")),
 
+        // The content table with no slug key column, as 5.9 left it. The file adds the column and its index.
+        ["core/6.0.0/content-slug-key"] = (
+            "create table public.mt_doc_contents (tenant_id varchar not null default '*DEFAULT*', id uuid not null, data jsonb not null);",
+            ValidIndex("mt_doc_contents_idx_slug_key")),
+
         // The link mark table with no index on the entry a link moved, as 5.9 left it. The file adds it.
         ["core/6.0.0/action-link-use-content-id-index"] = (
             "create table public.mt_doc_action_link_uses (tenant_id varchar not null default '*DEFAULT*', id uuid not null, data jsonb not null);",

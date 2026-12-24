@@ -890,7 +890,7 @@ internal class GetBySlugEndpoint(
             /* The slug match runs in Postgres. This used to pull every published entry of the type
              * back and match in memory, so a blog with 20k posts deserialized 20k documents to
              * answer one request, and a 404 probe cost exactly the same. */
-            var (sql, parameters) = DeliveryQuery.FieldEqualsIgnoreCaseSql(slugField, slug);
+            var (sql, parameters) = DeliveryQuery.EntryBySlugSql(session, type, slugField, slug);
 
             /* Oldest first, with the id as the tiebreak, because a slug is only unique going
              * forward (#717). Authoring refuses a new duplicate, but a deployment that already had
