@@ -310,10 +310,11 @@ upgraded database still answers, and each of those reads scans the type. The API
 `ApplyMartenSchemaAsync` runs, so restart it after applying them. A host of your own whose `Program.cs` does not call
 `ApplyMartenSchemaAsync` keeps the old queries, with or without the files.
 
-`rollback-content-list-columns.sql` drops the list index, the four columns and their function, and
-`rollback-content-slug-key.sql` drops the slug index, its column and two functions. Run both before starting an older
-image, which refuses to start while the columns are there, then remove the rows with `db-migrate --forget` for
-`core/6.0.0/content-list-columns`, `core/6.0.0/content-list-vacuum` and `core/6.0.0/content-slug-key`.
+`rollback-content-slug-key.sql` drops the slug index, its column and two functions, and
+`rollback-content-list-columns.sql` drops the list index, the four columns and their function. Run both, in that
+order, before starting an older image, which refuses to start while any of the columns is there. Then remove the
+rows from the 6.0 image with `db-migrate --forget` for `core/6.0.0/content-list-columns`,
+`core/6.0.0/content-list-vacuum` and `core/6.0.0/content-slug-key`.
 
 Upgrade every node before a workflow with a `Wait` step is saved. A node from a release without the
 step cannot run one: the step fails with "No handler is registered for action type 'Wait'", and a

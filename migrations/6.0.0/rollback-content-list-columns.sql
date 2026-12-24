@@ -1,9 +1,10 @@
 -- Undoes migrations/6.0.0/content-list-columns.sql, for a rollback to a release before it.
 --
 -- WHAT IS LOST: nothing. The columns are computed from each entry, and content-list-columns.sql builds
--- them again. An older build does not know the columns and refuses to start while they are there, so
--- run this and rollback-content-slug-key.sql, which removes the slug key, before starting the older
--- image.
+-- them again. An older build does not know the columns and refuses to start while they are there. Run
+-- rollback-content-slug-key.sql, which removes the slug key, and then this file, both before starting
+-- the older image. Then remove the ledger rows from the 6.0 image with db-migrate --forget for
+-- core/6.0.0/content-list-columns, core/6.0.0/content-list-vacuum and core/6.0.0/content-slug-key.
 --
 -- LOCK: dropping the columns takes an exclusive lock for a moment. It does not rewrite the table. Stop
 -- the API first.
