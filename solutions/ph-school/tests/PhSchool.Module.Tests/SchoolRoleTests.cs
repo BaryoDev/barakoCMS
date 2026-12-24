@@ -42,6 +42,10 @@ public class SchoolRoleTests(SchoolHost host)
         ("payment-plan-date", "-", "R", "-", "W", "R"),
         ("instalment",        "-", "W", "-", "R", "R"),
         ("ledger-entry",      "-", "P", "-", "R", "R"),
+        ("billing-summary-line", "W", "-", "-", "R", "R"),
+        ("transfer-record",   "W", "-", "-", "R", "R"),
+        ("tuition-increase",  "-", "R", "-", "W", "R"),
+        ("tuition-increase-use", "-", "R", "-", "W", "R"),
     ];
 
     [Fact]
@@ -49,7 +53,7 @@ public class SchoolRoleTests(SchoolHost host)
     {
         var school = await OpenAsync(host);
         var entries = await OneOfEachAsync(school);
-        entries.Keys.Should().BeEquivalentTo(Matrix.Select(m => m.Type)).And.HaveCount(25);
+        entries.Keys.Should().BeEquivalentTo(Matrix.Select(m => m.Type)).And.HaveCount(29);
 
         var wrong = new List<string>();
         foreach (var row in Matrix)
@@ -266,6 +270,10 @@ public class SchoolRoleTests(SchoolHost host)
         await Add(school.Registrar, "subsidy-grant", new { Enrolment = enrolment, Program = "sample-voucher", Amount = 500, Status = "active" });
         var bill = await Add(school.Registrar, "billing-statement", new { SchoolYear = school.Year, Program = "sample-voucher", Number = "SAMPLE-BATCH-1" });
         await Add(school.Registrar, "billing-line", new { Statement = bill, Learner = learner, GradeLevel = 7, Amount = 500, Status = "draft" });
+        await Add(school.Registrar, "billing-summary-line", new { Statement = bill, GradeLevel = 7, Learners = 1, Total = 500 });
+        await Add(school.Registrar, "transfer-record", new { Learner = learner, OtherSchoolId = "SAMPLE-9", LastSchoolYear = 2026, GradeLevel = 6 });
+        var increase = await Add(school.Principal, "tuition-increase", new { SchoolYear = school.Year });
+        await Add(school.Principal, "tuition-increase-use", new { Increase = increase, Use = "other", Amount = 10, Description = "Sample use" });
         var plan = await Add(school.Principal, "payment-plan", new { SchoolYear = school.Year, Code = "SAMPLE", Name = "Sample plan", Remainder = "last-instalment" });
         await Add(school.Principal, "payment-plan-date", new { Plan = plan, Number = 1, DueOn = "2027-08-15" });
         await Add(school.Cashier, "instalment", new { Enrolment = enrolment, Number = 1, DueOn = "2027-08-15", Amount = 20 });

@@ -3,6 +3,7 @@ using Marten;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Loading;
 using PhSchool.Module.Mapping;
+using PhSchool.Rules.Enrolments;
 using PhSchool.Rules.Model;
 using PhSchool.Rules.Vouchers;
 
@@ -48,6 +49,8 @@ internal sealed class VoucherLoader(IQuerySession session, SchoolEntries entries
             SubsidyCredits = ledger.Count == 0 ? null : VoucherMapper.ToSubsidyCredits(ledger),
             Documents = await DocumentsAsync(learnerIds, ct),
             Slots = await SlotsAsync(schoolYear, programmes, ct),
+            BillingSummary = await SummaryAsync([.. statements.Where(s => PointsAt(s, year))], ct),
+            TransferRecords = await TransfersAsync(learnerIds, [.. enrolmentEntries.Where(e => new EntryReader(e, SchoolTypes.Enrolment).RequiredReference("SchoolYear") == year.Id)], ct),
             Receivables = [.. statements.Where(s => IsSent(s, lines) && PointsAt(s, year)).Select(VoucherMapper.ToReceivable)],
             AsOf = asOf,
         };
@@ -82,6 +85,29 @@ internal sealed class VoucherLoader(IQuerySession session, SchoolEntries entries
             ? null
             : [.. slots.Select(s => new EntryReader(s, SchoolTypes.SlotAllotment)).Select(s => new SlotAllotment(
                 codes[s.RequiredReference("Programme")], year, s.Int("GradeLevel") is null ? null : s.RequiredGradeLevel("GradeLevel"), s.RequiredInt("Slots")))];
+    }
+
+    /// <summary>Null, which is "not supplied", when there is a bill and no summary. A school without a bill has none to give.</summary>
+    private async Task<IReadOnlyList<BillingSummaryLine>?> SummaryAsync(IReadOnlyList<Content> statements, CancellationToken ct)
+    {
+        var byId = statements.ToDictionary(s => s.Id);
+        var rows = await entries.PointingAtAnyAsync(SchoolTypes.BillingSummaryLine, "Statement", [.. byId.Keys], SchoolEntries.MostInASchool, ct);
+        return rows.Count == 0 && statements.Count > 0
+            ? null
+            : [.. rows.Select(r => VoucherMapper.ToSummaryLine(r, byId[new EntryReader(r, SchoolTypes.BillingSummaryLine).RequiredReference("Statement")]))];
+    }
+
+    /// <summary>
+    /// Null, which is "not supplied", when there is no record and some learner of the year may have come from
+    /// another school. With no such learner there is no record to ask for.
+    /// </summary>
+    private async Task<IReadOnlyList<TransferRecord>?> TransfersAsync(Guid[] learners, IEnumerable<Content> enrolments, CancellationToken ct)
+    {
+        var records = await entries.PointingAtAnyAsync(SchoolTypes.TransferRecord, "Learner", learners, SchoolEntries.MostInASchool, ct);
+        var expected = enrolments
+            .Select(e => new EntryReader(e, SchoolTypes.Enrolment).RequiredChoice("Origin", Choices.Origins))
+            .Any(o => o is LearnerOrigin.TransferredIn or LearnerOrigin.Returning);
+        return records.Count == 0 && expected ? null : [.. records.Select(VoucherMapper.ToTransferRecord)];
     }
 
     private static bool PointsAt(Content statement, Content year) =>

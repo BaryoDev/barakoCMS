@@ -38,11 +38,19 @@ internal sealed class TestSchool
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>A school with its types, staff, one year, one term, and one class taught by <see cref="Teacher"/>.</summary>
-    public static async Task<TestSchool> OpenAsync(SchoolHost host)
+    /// <remarks><c>setUp</c>: Done instead of the setup of this version, to make an older school.</remarks>
+    public static async Task<TestSchool> OpenAsync(SchoolHost host, Func<string, Task>? setUp = null)
     {
         var school = new TestSchool(host, await host.CreateTenantAsync(ct: Ct));
         school.Admin = await host.CreateAdminClientAsync(school.Slug, Ct);
-        await ShouldBeAsync(await school.Admin.PostAsync("/api/schools/setup", null, Ct), HttpStatusCode.OK);
+        if (setUp is null)
+        {
+            await ShouldBeAsync(await school.Admin.PostAsync("/api/schools/setup", null, Ct), HttpStatusCode.OK);
+        }
+        else
+        {
+            await setUp(school.Slug);
+        }
 
         school.Registrar = await school.SignInAsync(SchoolRoles.Registrar);
         school.Cashier = await school.SignInAsync(SchoolRoles.Cashier);
@@ -130,12 +138,18 @@ internal sealed class TestSchool
         Class = inClass, Term, Component = "sample-component", Title = "Sample quiz", HighestPossibleScore = highest, GivenOn = "2027-07-01",
     };
 
-    public static object Entry(Guid enrolment, string kind, decimal amount, Guid? voids = null, string? reason = null)
+    public static object Entry(
+        Guid enrolment, string kind, decimal amount, Guid? voids = null, string? reason = null, string on = "2027-06-15", string? program = null)
     {
         var data = new Dictionary<string, object>
         {
-            ["Enrolment"] = enrolment, ["Kind"] = kind, ["Amount"] = amount, ["EntryDate"] = "2027-06-15",
+            ["Enrolment"] = enrolment, ["Kind"] = kind, ["Amount"] = amount, ["EntryDate"] = on,
         };
+        if (program is not null)
+        {
+            data["Program"] = program;
+        }
+
         if (kind != "payment")
         {
             data["ReferenceNumber"] = $"SAMPLE-{Interlocked.Increment(ref _references)}";
@@ -152,6 +166,13 @@ internal sealed class TestSchool
         }
 
         return data;
+    }
+
+    /// <summary>A subsidy credited to the learner in June and taken back on 5 August.</summary>
+    public async Task WithdrawSubsidyAsync(Guid enrolment, decimal amount)
+    {
+        var credit = await AddAsync(Cashier, SchoolTypes.LedgerEntry, Entry(enrolment, "subsidy", amount, program: "sample-voucher"));
+        await AddAsync(Cashier, SchoolTypes.LedgerEntry, Entry(enrolment, "void", amount, credit, "Sample withdrawal", "2027-08-05"));
     }
 
     public static Task<HttpResponseMessage> CreateAsync(HttpClient caller, string type, object data) =>

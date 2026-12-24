@@ -63,6 +63,25 @@ internal static class VoucherMapper
         return new BillingReceivable(statement.Id.ToString(), ProgrammeId(read.RequiredText("Program")), read.Date("DocumentsCompleteOn"), read.Date("PaidOn"));
     }
 
+    /// <param name="entry">The summary line.</param>
+    /// <param name="statement">The billing statement it points at, which says for which programme.</param>
+    public static BillingSummaryLine ToSummaryLine(Content entry, Content statement)
+    {
+        var read = new EntryReader(entry, SchoolTypes.BillingSummaryLine);
+        var programme = new EntryReader(statement, SchoolTypes.BillingStatement).RequiredText("Program");
+        return new BillingSummaryLine(
+            statement.Id.ToString(), ProgrammeId(programme), read.RequiredGradeLevel("GradeLevel"), read.RequiredInt("Learners"), read.RequiredPesos("Total"));
+    }
+
+    public static TransferRecord ToTransferRecord(Content entry)
+    {
+        var read = new EntryReader(entry, SchoolTypes.TransferRecord);
+        return new TransferRecord(
+            entry.Id.ToString(), read.RequiredReference("Learner").ToString(), read.RequiredText("OtherSchoolId"),
+            new SchoolYear(read.RequiredInt("LastSchoolYear")), read.RequiredGradeLevel("GradeLevel"),
+            read.Text("Program") is { } programme ? ProgrammeId(programme) : null, read.YesNo("BilledThere"));
+    }
+
     /// <summary>The papers held. A waived paper is not held, whatever the enrolment rules make of the waiver.</summary>
     public static IReadOnlyList<DocumentOnFile> ToDocumentsOnFile(IEnumerable<Content> documents, IReadOnlyDictionary<Guid, Content> years) =>
     [

@@ -115,6 +115,10 @@ internal sealed class SchoolEntries(IQuerySession session)
             .Where(c => c.ContentType == SchoolTypes.SchoolYear && c.MatchesSql("d.data -> 'Data' ->> 'StartYear' = ?", startYear.ToString(CultureInfo.InvariantCulture)))
             .SingleOrDefaultAsync(ct);
 
+    /// <summary>What the school says about itself, or null when nobody has entered it.</summary>
+    public async Task<Content?> ProfileAsync(CancellationToken ct) =>
+        await session.Query<Content>().Where(c => c.ContentType == SchoolTypes.Profile).SingleOrDefaultAsync(ct);
+
     public async Task<IReadOnlyList<Enrolment>> EnrolmentsOfYearAsync(Guid year, CancellationToken ct) =>
         await EnrolmentsAsync(await PointingAtAsync(SchoolTypes.Enrolment, "SchoolYear", year, MostInASchool, ct), ct);
 

@@ -26,8 +26,19 @@ public static class SchoolTypeDefinitions
         ClassRecordItem(), Score(), AttendanceDay(),
         FeeScheduleLine(), PaymentPlan(), PaymentPlanDate(), Instalment(),
         VoucherProgramme(), ProgrammeTerm(), SlotAllotment(), SubsidyGrant(), BillingStatement(), BillingLine(),
-        LedgerEntry(),
+        BillingSummaryLine(), TransferRecord(),
+        LedgerEntry(), TuitionIncrease(), TuitionIncreaseUse(),
     ];
+
+    /// <summary>The fields that hold a person's name, by type. They are cleaned before they are stored.</summary>
+    internal static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> NamesOfPeople = new Dictionary<string, IReadOnlyList<string>>
+    {
+        [SchoolTypes.Profile] = ["SchoolHead"],
+        [SchoolTypes.Section] = ["AdviserName"],
+        [SchoolTypes.Class] = ["TeacherName"],
+        [SchoolTypes.Learner] = ["LastName", "FirstName", "MiddleName", "NameExtension"],
+        [SchoolTypes.Guardian] = ["Name"],
+    };
 
     /// <summary>The fields this module declares on a type, or null for a type that is not one of these.</summary>
     internal static IReadOnlyList<string>? FieldNames(string contentType) => FieldNamesByType.Value.GetValueOrDefault(contentType);
@@ -39,7 +50,7 @@ public static class SchoolTypeDefinitions
     private static ContentTypeDefinition Profile()
     {
         var type = Type(SchoolTypes.Profile, "School profile", "The school this installation keeps records for.",
-            Text("Name").Required(), Text("SchoolId", 20), Text("Region"), Text("Division"), Text("District"), Text("Address", 500));
+            Text("Name").Required(), Text("SchoolId", 20), Text("Region"), Text("Division"), Text("District"), Text("Address", 500), Text("SchoolHead"));
         type.IsSingleton = true;
         return type;
     }
@@ -47,7 +58,11 @@ public static class SchoolTypeDefinitions
     private static ContentTypeDefinition SchoolYear() => Type(
         SchoolTypes.SchoolYear, "School year", "Named by the calendar year it starts in.",
         [OneEach("OneEntryPerYear", "StartYear")],
-        Whole("StartYear", 1900, 2200).Required(), Date("StartsOn"), Date("EndsOn"), Date("AgeCutOff").Required());
+        Whole("StartYear", 1900, 2200).Required(), Date("StartsOn"), Date("EndsOn"), Date("AgeCutOff").Required(),
+        Date("EnrolmentOpensOn"),
+        // When a family pays what a withdrawn subsidy puts back on it. The school decides, one way or the
+        // other, for each year, so a new answer never moves the due dates of an old statement.
+        Whole("WithdrawnSubsidyDueDays", 0, 366), Date("WithdrawnSubsidyDueOn"));
 
     private static ContentTypeDefinition Term() => Type(
         SchoolTypes.Term, "Term", "One term of a school year. How many there are is the number of entries.",
@@ -214,6 +229,33 @@ public static class SchoolTypeDefinitions
         Text("CertificateNumber", 60), Whole("GradeLevel", 0, 12).Required(), Pesos("Amount", 0m).Required(),
         Choice("Status", Choices.BillingStatuses.Keys).Required(),
         Pesos("ReceivedAmount", 0m), Date("ReceivedOn"), Text("Remarks", 500));
+
+    private static ContentTypeDefinition BillingSummaryLine() => Type(
+        SchoolTypes.BillingSummaryLine, "Billing summary line", "What the summary sent with a bill says for one grade level.",
+        [OneEach("OneLinePerGrade", "Statement", "GradeLevel")],
+        Reference("Statement", SchoolTypes.BillingStatement).Required(), Whole("GradeLevel", 0, 12).Required(),
+        Whole("Learners", 0, 100000).Required(), Pesos("Total", 0m).Required());
+
+    private static ContentTypeDefinition TransferRecord() => Type(
+        SchoolTypes.TransferRecord, "Transfer record", "What another school says about a learner who came from there.",
+        Reference("Learner", SchoolTypes.Learner).Required(),
+        // It appears in findings, so it is the school's id and never a name or a remark.
+        Text("OtherSchoolId", 20, "^[0-9A-Za-z-]+$").Required(),
+        Whole("LastSchoolYear", 1900, 2200).Required(), Whole("GradeLevel", 0, 12).Required(), Text("Program", 60),
+        // Left out when the record does not say. The check then asks for the answer.
+        YesNo("BilledThere"), Date("ReceivedOn"), Text("Remarks", 500));
+
+    // Only the year is required. What is missing is reported, and nothing waits for it.
+    private static ContentTypeDefinition TuitionIncrease() => Type(
+        SchoolTypes.TuitionIncrease, "Tuition increase", "The consultation held for a tuition increase, and how much the increase brought in.",
+        [OneEach("OneIncreasePerYear", "SchoolYear")],
+        Reference("SchoolYear", SchoolTypes.SchoolYear).Required(), Date("ConsultedOn"), Text("WhoWasTold", 1000), Text("Evidence", 1000),
+        Pesos("AmountBroughtIn", 0m), Text("Remarks", 1000));
+
+    private static ContentTypeDefinition TuitionIncreaseUse() => Type(
+        SchoolTypes.TuitionIncreaseUse, "Use of a tuition increase", "One thing the money of a tuition increase was spent on.",
+        Reference("Increase", SchoolTypes.TuitionIncrease).Required(), Choice("Use", Choices.IncreaseUses.Keys).Required(),
+        Pesos("Amount", 0.01m).Required(), Date("SpentOn"), Text("Description", 500).Required(), Text("Evidence", 1000));
 
     private static ContentTypeDefinition LedgerEntry()
     {

@@ -26,6 +26,9 @@ public static class SchoolCapabilities
     /// <summary>Run the check for mistakes in voucher records.</summary>
     public const string CheckVouchers = "check_voucher_records";
 
-    /// <summary>Read the record of government assistance of a school year.</summary>
+    /// <summary>Fill the school's own copy of an official form.</summary>
+    public const string FillOfficialForms = "fill_official_forms";
+
+    /// <summary>Read the record of government assistance and of a tuition increase, which one section of the law asks for.</summary>
     public const string ReadAssistance = "read_assistance_record";
 }

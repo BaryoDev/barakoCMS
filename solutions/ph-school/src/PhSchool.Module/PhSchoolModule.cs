@@ -11,6 +11,7 @@ using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Features;
 using PhSchool.Module.Features.Assessment.GradeLevel;
 using PhSchool.Module.Features.Ledger;
+using PhSchool.Module.Forms;
 using PhSchool.Module.Guards;
 using PhSchool.Module.Hooks;
 using PhSchool.Module.Install;
@@ -41,18 +42,23 @@ public sealed class PhSchoolModule : IBarakoModule
         services.AddScoped<IContentLifecycleHook, AttendanceHook>();
         services.AddScoped<IContentLifecycleHook, LedgerEntryHook>();
 
-        services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.SchoolYear, "StartYear"));
+        services.AddScoped<IContentLifecycleHook, SchoolYearHook>();
         services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.Section, "SchoolYear", "GradeLevel"));
         services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.Class, "Section", "Subject"));
 
         services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.SubsidyGrant, "Enrolment", "Program"));
         services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.BillingStatement, "SchoolYear", "Program"));
         services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.Instalment, "Enrolment", "Number"));
+        services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.BillingSummaryLine, "Statement"));
+        services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.TransferRecord, "Learner"));
+        services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.TuitionIncrease, "SchoolYear"));
+        services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.TuitionIncreaseUse, "Increase"));
         services.AddScoped<IContentLifecycleHook, ProgrammeTermHook>();
         services.AddScoped<IContentLifecycleHook, BillingLineHook>();
 
         services.AddScoped<SchoolInstaller>();
         services.AddScoped<VoucherLoader>();
+        services.AddScoped<FormFilling>();
         services.AddScoped<GradeLevelAssessment>();
         services.AddScoped<EnrolmentChecks>();
         services.AddScoped<LedgerPosting>();

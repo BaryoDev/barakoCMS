@@ -22,7 +22,7 @@ public class SchoolSetupTests(SchoolHost host)
         var tenant = await host.CreateTenantAsync(ct: Ct);
         var admin = await host.CreateAdminClientAsync(tenant, Ct);
         var types = SchoolTypeDefinitions.All();
-        types.Should().HaveCount(25);
+        types.Should().HaveCount(29);
 
         foreach (var type in types)
         {
@@ -44,12 +44,12 @@ public class SchoolSetupTests(SchoolHost host)
         var first = JsonDocument.Parse(await ShouldBeAsync(await admin.PostAsync("/api/schools/setup", null, Ct), HttpStatusCode.OK));
         var second = JsonDocument.Parse(await ShouldBeAsync(await admin.PostAsync("/api/schools/setup", null, Ct), HttpStatusCode.OK));
 
-        first.RootElement.GetProperty("created").GetArrayLength().Should().Be(25);
+        first.RootElement.GetProperty("created").GetArrayLength().Should().Be(29);
         second.RootElement.GetProperty("created").GetArrayLength().Should().Be(0);
-        second.RootElement.GetProperty("alreadyThere").GetArrayLength().Should().Be(25);
+        second.RootElement.GetProperty("alreadyThere").GetArrayLength().Should().Be(29);
 
         await using var session = host.OpenSession(tenant);
-        (await session.Query<ContentTypeDefinition>().CountAsync(Ct)).Should().Be(25);
+        (await session.Query<ContentTypeDefinition>().CountAsync(Ct)).Should().Be(29);
     }
 
     [Fact]
@@ -85,11 +85,11 @@ public class SchoolSetupTests(SchoolHost host)
 
         Texts(report, "created").Should().Equal("payment-plan", "programme-term");
         Texts(report, "fieldsAdded").Should().Equal("section.Capacity", "learner.HealthNotes", "fee-schedule-line.Category (optional, because there are entries without it)");
-        Texts(report, "alreadyThere").Should().HaveCount(23);
+        Texts(report, "alreadyThere").Should().HaveCount(27);
         Texts(report, "leftAsIs").Should().Equal("learner.FirstName is optional here and required in this version.");
 
         var after = await DefinitionsAsync(tenant);
-        after.Should().HaveCount(25);
+        after.Should().HaveCount(29);
         foreach (var (name, was) in before)
         {
             after[name].DisplayName.Should().Be(was.DisplayName);
@@ -104,6 +104,42 @@ public class SchoolSetupTests(SchoolHost host)
         Texts(again, "created").Should().BeEmpty();
         Texts(again, "fieldsAdded").Should().BeEmpty();
         Texts(again, "leftAsIs").Should().Contain("fee-schedule-line.Category is optional here and required in this version.").And.HaveCount(2);
+    }
+
+    [Fact]
+    public async Task A_school_with_entries_gets_the_new_types_and_settings_and_its_old_entries_still_work()
+    {
+        var school = await OpenAsync(host, StoreEarlierTypesAsync);
+        var learner = await school.AddLearnerAsync();
+        var enrolment = await school.EnrolAsync(learner);
+        await school.WithdrawSubsidyAsync(enrolment, 400.25m);
+        await using (var session = host.OpenSession(school.Slug))
+        {
+            var old = (await session.LoadAsync<Content>(learner, Ct))!;
+            old.Data["LastName"] = "  Nin\u0303ohan ";
+            session.Store(old);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var report = JsonDocument.Parse(await ShouldBeAsync(await school.Admin.PostAsync("/api/schools/setup", null, Ct), HttpStatusCode.OK)).RootElement;
+
+        Texts(report, "created").Should().Equal("billing-summary-line", "transfer-record", "tuition-increase", "tuition-increase-use");
+        Texts(report, "fieldsAdded").Should().Equal(
+            "school-profile.SchoolHead", "school-year.EnrolmentOpensOn", "school-year.WithdrawnSubsidyDueDays", "school-year.WithdrawnSubsidyDueOn");
+        Texts(report, "leftAsIs").Should().BeEmpty();
+        Texts(report, "alreadyThere").Should().HaveCount(25);
+
+        // Nothing is decided for the school: the amount has no date until somebody sets one.
+        var path = $"/api/schools/learners/{learner}/statement?schoolYear=2027&asOf=2027-10-01";
+        var before = await ReadAsync(school.Cashier, path);
+        before.GetProperty("dueDateNotDecided").GetProperty("remaining").GetDecimal().Should().Be(400.25m);
+        await ShouldBeAsync(await school.UpdateAsync(school.Principal, school.Year, ("WithdrawnSubsidyDueDays", 30)), HttpStatusCode.OK);
+        (await ReadAsync(school.Cashier, path)).GetProperty("dueDateNotDecided").ValueKind.Should().Be(JsonValueKind.Null);
+
+        (await ReadAsync(school.Registrar, $"/api/schools/learners/{learner}/record")).GetProperty("displayName").GetString().Should().Be("Ni\u00f1ohan, Subok");
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, learner, ("MiddleName", "Katha")), HttpStatusCode.OK);
+        (await school.StoredAsync(learner))!.Data["LastName"].Should().Be("Ni\u00f1ohan", "saving it again cleans it");
+        await school.AddAsync(school.Registrar, SchoolTypes.TransferRecord, new { Learner = learner, OtherSchoolId = "SAMPLE-9", LastSchoolYear = 2026, GradeLevel = 6 });
     }
 
     [Fact]
@@ -147,7 +183,7 @@ public class SchoolSetupTests(SchoolHost host)
 
         sent.Should().OnlyContain(r => r.StatusCode == HttpStatusCode.OK);
         await using var session = host.OpenSession(tenant);
-        (await session.Query<ContentTypeDefinition>().CountAsync(Ct)).Should().Be(25);
+        (await session.Query<ContentTypeDefinition>().CountAsync(Ct)).Should().Be(29);
     }
 
     [Fact]
@@ -172,7 +208,7 @@ public class SchoolSetupTests(SchoolHost host)
             await using var session = host.OpenSession(tenant);
             var types = await session.Query<ContentTypeDefinition>().ToListAsync(Ct);
             var ours = types.Where(t => SchoolTypeDefinitions.FieldNames(t.Name) is not null).ToList();
-            ours.Should().HaveCount(25);
+            ours.Should().HaveCount(29);
             ours.Should().OnlyContain(t => !t.IsPubliclyDeliverable && t.Lookup == null);
 
             var sourced = await session.Query<ContentTypeSourcingPolicy>().Where(p => p.EventSourced).ToListAsync(Ct);
@@ -219,6 +255,26 @@ public class SchoolSetupTests(SchoolHost host)
         await ShouldBeAsync(response, HttpStatusCode.BadRequest);
         await using var after = host.OpenSession(tenant);
         (await after.Query<ContentTypeDefinition>().CountAsync(Ct)).Should().Be(0);
+    }
+
+    /// <summary>
+    /// The types as a school set up on 24 December 2026 holds them, before the tuition increase, the billing
+    /// summary, the transfer record and the school year settings. Read from a file, so no later change here can alter it.
+    /// </summary>
+    private async Task StoreEarlierTypesAsync(string tenant)
+    {
+        var types = JsonSerializer.Deserialize<List<ContentTypeDefinition>>(
+            await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "earlier-school-types.json"), Ct))!;
+        types.Should().HaveCount(25);
+        await using var session = host.OpenSession(tenant);
+        foreach (var type in types)
+        {
+            type.Id = Guid.NewGuid();
+            session.Store(type);
+            session.Store(new ContentTypeSourcingPolicy { Name = type.Name, EventSourced = false });
+        }
+
+        await session.SaveChangesAsync(Ct);
     }
 
     /// <summary>What a school set up before some types and fields existed holds, with two changes of its own.</summary>

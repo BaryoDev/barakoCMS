@@ -25,6 +25,7 @@ internal sealed class VoucherSchool(TestSchool school)
     public TestSchool School { get; } = school;
     public Guid Bill { get; private set; }
     public Guid Plan { get; private set; }
+    public Guid Summary { get; private set; }
     public List<(Guid Learner, Guid Enrolment, Guid Line, string Lrn, string LastName)> Holders { get; } = [];
 
     public static async Task<VoucherSchool> OpenAsync(SchoolHost host, int holders = 2)
@@ -37,6 +38,10 @@ internal sealed class VoucherSchool(TestSchool school)
             await made.AddHolderAsync();
         }
 
+        made.Summary = await made.School.AddAsync(made.School.Registrar, SchoolTypes.BillingSummaryLine, new
+        {
+            Statement = made.Bill, GradeLevel = 7, Learners = holders, Total = Grant * holders,
+        });
         await ShouldBeAsync(await made.AssessAsync(), HttpStatusCode.OK);
         foreach (var holder in made.Holders)
         {

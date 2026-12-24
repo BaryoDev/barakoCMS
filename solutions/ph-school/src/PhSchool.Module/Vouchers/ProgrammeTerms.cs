@@ -23,7 +23,8 @@ internal static class ProgrammeTerms
         ["instalments-per-year"] = (p, rows) => p with { InstalmentsPerYear = One(rows, r => r.RequiredInt("Count")) },
         ["required-document"] = (p, rows) => p with
         {
-            RequiredDocuments = Many(rows, r => new RequiredDocument(r.RequiredText("Text"), r.RequiredYesNo("Yes"), Source(r))),
+            RequiredDocuments = Many(rows, r => new RequiredDocument(
+                r.RequiredText("Text"), r.RequiredYesNo("Yes"), Source(r), r.Int("FromGrade") is null ? null : r.RequiredGradeLevel("FromGrade"))),
         },
         ["may-not-combine-with"] = (p, rows) => p with { MayNotCombineWith = Many(rows, r => VoucherMapper.ProgrammeId(r.RequiredText("Text"))) },
         ["repeater-may-continue"] = (p, rows) => p with { RepeaterMayContinue = One(rows, YesNo) },
