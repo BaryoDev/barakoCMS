@@ -220,7 +220,7 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, GrantCh
         int limit = index.Records.Settings.AbsentDaysThatCount.Value;
         return attendance.DaysWithoutEverAttending(learnerId) >= limit
             || attendance.DaysSinceLastPresent(learnerId, DateOnly.MaxValue) >= limit
-            || (attendance.HasAnyRow && !attendance.HasRows(learnerId) && attendance.SectionHasRows(learnerId));
+            || (attendance.HasAnyRow && !attendance.HasRows(learnerId) && attendance.SectionHasRowsWhileHere(learnerId));
     }
 
     private static bool Covers(VoucherProgramme programme, IReadOnlyList<Enrolment> enrolments) =>

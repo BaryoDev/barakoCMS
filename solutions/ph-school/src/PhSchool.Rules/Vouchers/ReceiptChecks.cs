@@ -64,7 +64,7 @@ internal sealed class ReceiptChecks
             c.Learner is { BilledTwice: false, AmountReported: false, TwoProgrammesReported: false } && !_receipts.IsReported(c.Learner.LearnerId, c.Programme)))
         {
             Claim claim = new(learner, programme, _receipts);
-            bool isReported = ReportCancelled(claim) || ReportTooMuch(claim) || ReportNotMarked(claim) || ReportPaidLines(claim);
+            bool isReported = ReportCancelled(claim) || ReportCancelledWithoutAmount(claim) || ReportDivided(claim) || ReportTooMuch(claim) || ReportNotMarked(claim) || ReportPaidLines(claim);
             if (!isReported)
             {
                 CheckDates(claim);
@@ -106,10 +106,74 @@ internal sealed class ReceiptChecks
         return true;
     }
 
+    /// <summary>
+    /// Money on the account that no live line accounts for, while a cancelled line asked for exactly that. The line that
+    /// is left bills another part of the year, and marking it paid would claim money that never came for it.
+    /// </summary>
+    private bool ReportCancelledWithoutAmount(Claim claim)
+    {
+        List<VoucherBillingLine> cancelled = [.. _receipts.OnCancelledLinesWithoutAmount(claim.Learner.LearnerId, claim.Programme)];
+        List<VoucherBillingLine> asked = cancelled.FirstOrDefault(l => l.Amount == claim.Beyond) is { } one ? [one] : cancelled;
+        if (claim.Beyond <= Centavos.Zero || asked.Count == 0 || Total(asked.Select(l => l.Amount)) != claim.Beyond)
+        {
+            return false;
+        }
+
+        _receipts.Report([(claim.Learner.LearnerId, claim.Programme)]);
+        _index.Corrected.AlsoOnBill(asked);
+        List<VoucherBillingLine> open = [.. claim.Sent.Except(claim.PartPaid)];
+        _log.Add(
+            VoucherCodes.PaidLineCancelled,
+            FindingSeverity.Warning,
+            [.. Ref.Lines(asked), .. Ref.Case(claim.Learner), .. Ref.Payments(claim.Account)],
+            $"Money came in for learner {claim.Learner.LearnerId}, and the line that asked for that amount is cancelled.",
+            $"PHP {claim.Beyond} was received that no line accounts for. {Text.LinesFirst(asked)} asked for it and {Text.Verb(asked.Count, "was", "were")} cancelled, with no amount received written there."
+            + (open.Count == 0 ? string.Empty : $" {Text.LinesFirst(open)} {Text.Verb(open.Count, "bills", "bill")} another part of the year."),
+            $"Look at the bank record and at the programme's payment advice for which bill the money was. If it was for {Text.Lines(asked)}, find out why {Text.Verb(asked.Count, "it was", "they were")} cancelled. If the learner had a right to it, bill it again and mark that new line paid. If not, the money goes back: PHP {claim.Beyond}. Post the return with its day."
+            + (open.Count == 0 ? string.Empty : $" Only if the payment advice names the bill of {Text.Lines(open)}, enter it there."));
+        return true;
+    }
+
+    /// <summary>One line says more than it bills and another less. No more came in than was billed, so only the entries are wrong.</summary>
+    private bool ReportDivided(Claim claim)
+    {
+        List<VoucherBillingLine> withMoney = [.. claim.Lines.Where(l => l.ReceivedAmount > Centavos.Zero)];
+        List<VoucherBillingLine> above = [.. withMoney.Where(l => l.ReceivedAmount > l.Amount)];
+        List<VoucherBillingLine> below = [.. withMoney.Where(l => l.ReceivedAmount < l.Amount)];
+        Centavos received = Total(withMoney.Select(l => l.ReceivedAmount!.Value));
+        Centavos billed = Total(withMoney.Select(l => l.Amount));
+        bool isShortToo = received < billed && withMoney.TrueForAll(l => l.Status == BillingLineStatus.Paid);
+        if (above.Count == 0 || received > billed || isShortToo || (claim.Account.Count > 0 && claim.OnAccount != received))
+        {
+            return false;
+        }
+
+        Centavos moved = Total(above.Select(l => l.ReceivedAmount!.Value - l.Amount));
+        _found.Add(new Receipt(
+            VoucherCodes.PaymentDivided,
+            FindingSeverity.Warning,
+            claim.Learner,
+            [.. above, .. below],
+            claim.Account,
+            Centavos.Zero,
+            $"What the programme paid for learner {claim.Learner.LearnerId} is divided wrongly over the lines.",
+            $"{Text.LinesFirst(above)} {Text.Verb(above.Count, "says", "say")} PHP {moved} more than billed, and {Text.Lines(below)} {Text.Verb(below.Count, "says", "say")} less. "
+            + (received == billed ? $"The total is right: PHP {received}." : $"The total is PHP {received}, no more than the PHP {billed} that was billed."),
+            _ => "Look at the payment advice and correct the received amount on each line. No money moves."));
+        return true;
+    }
+
+    /// <summary>How much more the lines with money say was received than they bill, all of them together.</summary>
+    private static Centavos AboveOnLines(IEnumerable<VoucherBillingLine> lines)
+    {
+        List<VoucherBillingLine> withMoney = [.. lines.Where(l => l.ReceivedAmount is not null)];
+        return withMoney.Exists(l => l.ReceivedAmount > l.Amount) ? Total(withMoney.Select(l => l.ReceivedAmount!.Value - l.Amount)) : Centavos.Zero;
+    }
+
     private bool ReportTooMuch(Claim claim)
     {
         List<VoucherBillingLine> billed = [.. claim.Paid, .. claim.Sent];
-        Centavos onLines = Total(billed.Where(l => l.ReceivedAmount > l.Amount).Select(l => l.ReceivedAmount!.Value - l.Amount));
+        Centavos onLines = AboveOnLines(billed);
         Centavos onAccount = billed.Count == 0 ? Centavos.Zero : claim.OnAccount - Total(billed.Select(l => l.Amount));
         Centavos extra = onLines > onAccount ? onLines : onAccount;
         if (extra <= Centavos.Zero)

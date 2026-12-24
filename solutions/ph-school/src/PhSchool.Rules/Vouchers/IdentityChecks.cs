@@ -170,12 +170,43 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
                 $"Bill {repeat.LaterBill} asks again for what bill {repeat.EarlierBill} asks for.",
                 $"Both bill {part} for {Text.Count(repeat.Learners, "learner")}. "
                 + (repeat.FitsTheGrants
-                    ? "The two together are no more than the grants, so one of the bills probably has the wrong instalment number."
+                    ? repeat.TooEarly is { } cutOff
+                        ? $"The cut-off of the other instalment is {Text.Day(cutOff)}, and bill {repeat.LaterBill} came before it, so this may be one bill that was made twice.{receipts.OnTwoBills(repeat.EarlierBill, repeat.LaterBill, repeat.Lines)}"
+                        : "The two together are no more than the grants, so one of the bills probably has the wrong instalment number."
                     : "The two together are more than the grants, so this may be one bill that was made twice."),
-                repeat.FitsTheGrants
-                    ? $"Look at the instalment number of both bills and correct the wrong one. No money is given back for a wrong number. The other checks read bill {repeat.LaterBill} as the instalment that is missing."
+                repeat.TooEarly is not null
+                    ? "Look at the two bills and at the programme's list of who and what each one pays for, before you change a number. A changed number would hide a bill that was made twice. If it was, cancel the lines of the second one, and ask the programme office before any money is sent back. "
+                      + "Correct the number only if the programme says that the second bill is for another instalment."
+                    : repeat.FitsTheGrants
+                    ? $"Look at the instalment number of both bills and at the programme's list, and correct the wrong one. No money is given back for a wrong number. The other checks read bill {repeat.LaterBill} as the instalment that is missing."
                     : "Look at both bills and at what was sent to the programme. If one bill was made twice, cancel the lines of the second one."
                       + (received > Centavos.Zero ? $" Its lines say PHP {received} was received, so look at the bank record too, and ask the programme office before any money is sent back." : string.Empty));
+        }
+    }
+
+    /// <summary>The rest of a grant on a new bill, or what a raise added. It is right as often as not, so it is one note.</summary>
+    public void BilledInParts()
+    {
+        foreach (string programme in index.OpenCases.Where(c => !c.BilledTwice).SelectMany(c => c.ProgrammeIds).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        {
+            List<(LearnerCase Learner, List<VoucherBillingLine> Lines)> parts =
+            [
+                .. index.OpenCases.Where(c => !c.BilledTwice)
+                    .Select(c => (c, c.LinesOf(programme).Where(l => c.LinesOf(programme).Any(other => other != l && index.Repeated.AreParts(l, other))).ToList()))
+                    .Where(x => x.Item2.Count > 0),
+            ];
+            if (parts.Count == 0)
+            {
+                continue;
+            }
+
+            log.Add(
+                VoucherCodes.BilledInParts,
+                FindingSeverity.Info,
+                [Ref.Programme(programme), .. parts.SelectMany(p => Ref.Lines(p.Lines).Append(Ref.Learner(p.Learner.LearnerId)))],
+                $"{Text.Count(parts.Count, "learner")} {Text.Verb(parts.Count, "has", "have")} two different amounts billed for the same part of the year under {programme}.",
+                $"{Text.Named("Learner", parts.Select(p => p.Learner.LearnerId))}. Together the amounts are no more than the grant.",
+                "This is fine if the second amount is the rest of the grant, or what a raise added. If it is the same claim again with a wrong amount, cancel it.");
         }
     }
 
@@ -189,7 +220,7 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
                 List<VoucherBillingLine> kept = [];
                 foreach (VoucherBillingLine line in learner.LinesOf(programme))
                 {
-                    List<VoucherBillingLine> same = [.. kept.Where(k => RepeatedBills.BillTheSamePart(k, line))];
+                    List<VoucherBillingLine> same = [.. kept.Where(k => index.Repeated.AskForTheSame(k, line))];
                     if (same.Count == 0)
                     {
                         kept.Add(line);
@@ -207,6 +238,8 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
             }
 
             learner.BilledTwice = true;
+            List<DateOnly?> cutOffs = [.. repeated.Distinct().Select(index.Repeated.TooEarlyForAnother)];
+            DateOnly? tooEarly = cutOffs.Contains(null) ? null : cutOffs.Max();
             Centavos paidAgain = repeated.Distinct().GroupBy(l => l.ProgrammeId).Aggregate(Centavos.Zero, (sum, g) => sum + receipts.PaidAgain(learner, g.Key, [.. g]));
             log.Add(
                 VoucherCodes.SameLearnerTwice,
@@ -214,7 +247,9 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
                 Ref.Lines(repeated).Append(Ref.Learner(learner.LearnerId)),
                 $"Learner {learner.LearnerId} is billed more than once for the same part of the year.",
                 $"{Text.LinesFirst(repeated)} are for the same programme and the same instalment.",
-                "Look at the instalment number of each line first, and correct it if one is for another instalment. If the lines really bill the same part, cancel the extra one"
+                (tooEarly is { } cutOff
+                    ? $"Look at the bills the lines are on and at the programme's list first. The cut-off of the other instalment is {Text.Day(cutOff)}, so a wrong number is not likely, and changing it would hide a double claim. If the lines really bill the same part, cancel the extra one"
+                    : "Look at the instalment number of each line first, and correct it if one is for another instalment. If the lines really bill the same part, cancel the extra one")
                 + (paidAgain > Centavos.Zero ? $", and once the bank record shows it was paid twice, the money for it goes back: PHP {paidAgain}." : ".")
                 + " The amounts for this learner are checked after that.");
         }

@@ -174,7 +174,7 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
         }
 
         List<LearnerCase> without = [.. index.OpenCases.Where(c => !c.StandingReported && !attendance.HasRows(c.LearnerId))];
-        foreach (LearnerCase learner in without.Where(c => attendance.SectionHasRows(c.LearnerId)))
+        foreach (LearnerCase learner in without.Where(c => attendance.SectionHasRowsWhileHere(c.LearnerId)))
         {
             learner.StandingReported = true;
             log.Add(

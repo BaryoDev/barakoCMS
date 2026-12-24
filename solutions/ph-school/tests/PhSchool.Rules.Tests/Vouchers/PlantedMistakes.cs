@@ -16,7 +16,7 @@ internal static partial class PlantedMistakes
 
     public static IReadOnlyList<PlantedMistake> All { get; } =
     [
-        .. Standing(), .. Identity(), .. Grants(), .. Money(), .. MoneyReceived(), .. Records(), .. Coverage(), .. SecondReview(),
+        .. Standing(), .. Identity(), .. Grants(), .. Money(), .. MoneyReceived(), .. Records(), .. Coverage(), .. SecondReview(), .. FourthReview(),
     ];
 
     private static PlantedMistake[] Standing() =>
