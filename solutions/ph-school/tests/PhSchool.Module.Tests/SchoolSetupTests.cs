@@ -22,7 +22,7 @@ public class SchoolSetupTests(SchoolHost host)
         var tenant = await host.CreateTenantAsync(ct: Ct);
         var admin = await host.CreateAdminClientAsync(tenant, Ct);
         var types = SchoolTypeDefinitions.All();
-        types.Should().HaveCount(29);
+        types.Should().HaveCount(TypeCount);
 
         foreach (var type in types)
         {
@@ -44,12 +44,12 @@ public class SchoolSetupTests(SchoolHost host)
         var first = JsonDocument.Parse(await ShouldBeAsync(await admin.PostAsync("/api/schools/setup", null, Ct), HttpStatusCode.OK));
         var second = JsonDocument.Parse(await ShouldBeAsync(await admin.PostAsync("/api/schools/setup", null, Ct), HttpStatusCode.OK));
 
-        first.RootElement.GetProperty("created").GetArrayLength().Should().Be(29);
+        first.RootElement.GetProperty("created").GetArrayLength().Should().Be(TypeCount);
         second.RootElement.GetProperty("created").GetArrayLength().Should().Be(0);
-        second.RootElement.GetProperty("alreadyThere").GetArrayLength().Should().Be(29);
+        second.RootElement.GetProperty("alreadyThere").GetArrayLength().Should().Be(TypeCount);
 
         await using var session = host.OpenSession(tenant);
-        (await session.Query<ContentTypeDefinition>().CountAsync(Ct)).Should().Be(29);
+        (await session.Query<ContentTypeDefinition>().CountAsync(Ct)).Should().Be(TypeCount);
     }
 
     [Fact]
@@ -85,11 +85,11 @@ public class SchoolSetupTests(SchoolHost host)
 
         Texts(report, "created").Should().Equal("payment-plan", "programme-term");
         Texts(report, "fieldsAdded").Should().Equal("section.Capacity", "learner.HealthNotes", "fee-schedule-line.Category (optional, because there are entries without it)");
-        Texts(report, "alreadyThere").Should().HaveCount(27);
+        Texts(report, "alreadyThere").Should().HaveCount(TypeCount - 2);
         Texts(report, "leftAsIs").Should().Equal("learner.FirstName is optional here and required in this version.");
 
         var after = await DefinitionsAsync(tenant);
-        after.Should().HaveCount(29);
+        after.Should().HaveCount(TypeCount);
         foreach (var (name, was) in before)
         {
             after[name].DisplayName.Should().Be(was.DisplayName);
@@ -123,7 +123,7 @@ public class SchoolSetupTests(SchoolHost host)
 
         var report = JsonDocument.Parse(await ShouldBeAsync(await school.Admin.PostAsync("/api/schools/setup", null, Ct), HttpStatusCode.OK)).RootElement;
 
-        Texts(report, "created").Should().Equal("billing-summary-line", "transfer-record", "tuition-increase", "tuition-increase-use");
+        Texts(report, "created").Should().Equal("health-record", "billing-summary-line", "transfer-record", "tuition-increase", "tuition-increase-use");
         Texts(report, "fieldsAdded").Should().Equal(
             "school-profile.SchoolHead", "school-year.EnrolmentOpensOn", "school-year.WithdrawnSubsidyDueDays", "school-year.WithdrawnSubsidyDueOn");
         Texts(report, "leftAsIs").Should().BeEmpty();
@@ -183,7 +183,7 @@ public class SchoolSetupTests(SchoolHost host)
 
         sent.Should().OnlyContain(r => r.StatusCode == HttpStatusCode.OK);
         await using var session = host.OpenSession(tenant);
-        (await session.Query<ContentTypeDefinition>().CountAsync(Ct)).Should().Be(29);
+        (await session.Query<ContentTypeDefinition>().CountAsync(Ct)).Should().Be(TypeCount);
     }
 
     [Fact]
@@ -208,7 +208,7 @@ public class SchoolSetupTests(SchoolHost host)
             await using var session = host.OpenSession(tenant);
             var types = await session.Query<ContentTypeDefinition>().ToListAsync(Ct);
             var ours = types.Where(t => SchoolTypeDefinitions.FieldNames(t.Name) is not null).ToList();
-            ours.Should().HaveCount(29);
+            ours.Should().HaveCount(TypeCount);
             ours.Should().OnlyContain(t => !t.IsPubliclyDeliverable && t.Lookup == null);
 
             var sourced = await session.Query<ContentTypeSourcingPolicy>().Where(p => p.EventSourced).ToListAsync(Ct);

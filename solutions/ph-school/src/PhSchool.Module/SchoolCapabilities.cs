@@ -29,6 +29,9 @@ public static class SchoolCapabilities
     /// <summary>Fill the school's own copy of an official form.</summary>
     public const string FillOfficialForms = "fill_official_forms";
 
+    /// <summary>Read weights, heights and remarks on a child's health, which is sensitive personal data.</summary>
+    public const string ReadHealthRecords = "read_health_records";
+
     /// <summary>Read the record of government assistance and of a tuition increase, which one section of the law asks for.</summary>
     public const string ReadAssistance = "read_assistance_record";
 }

@@ -34,6 +34,13 @@ internal static class FieldShapes
         return field;
     }
 
+    public static FieldDefinition Number(string name, decimal min, decimal max)
+    {
+        var field = Number(name, min);
+        field.ValidationRules["max"] = max;
+        return field;
+    }
+
     public static FieldDefinition Pesos(string name, decimal min)
     {
         var field = Of(name, "money");

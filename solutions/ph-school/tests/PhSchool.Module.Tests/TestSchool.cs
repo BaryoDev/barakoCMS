@@ -12,6 +12,9 @@ namespace PhSchool.Module.Tests;
 /// <summary>One invented school with its staff signed in, set up through the API the way a real one is.</summary>
 internal sealed class TestSchool
 {
+    /// <summary>How many content types the module has, by hand, so a change is noticed.</summary>
+    public const int TypeCount = 30;
+
     private static int _references;
 
     private readonly SchoolHost _host;
@@ -29,6 +32,7 @@ internal sealed class TestSchool
     public HttpClient Teacher { get; private set; } = null!;
     public HttpClient Principal { get; private set; } = null!;
     public HttpClient Auditor { get; private set; } = null!;
+    public HttpClient HealthOfficer { get; private set; } = null!;
 
     public Guid Year { get; private set; }
     public Guid Term { get; private set; }
@@ -57,6 +61,7 @@ internal sealed class TestSchool
         school.Teacher = await school.SignInAsync(SchoolRoles.Teacher);
         school.Principal = await school.SignInAsync(SchoolRoles.Principal);
         school.Auditor = await school.SignInAsync(SchoolRoles.Auditor);
+        school.HealthOfficer = await school.SignInAsync(SchoolRoles.HealthOfficer);
 
         school.Year = await school.AddAsync(school.Registrar, SchoolTypes.SchoolYear, new { StartYear = 2027, AgeCutOff = "2027-10-31" });
         school.Term = await school.AddAsync(school.Registrar, SchoolTypes.Term, new
@@ -70,9 +75,9 @@ internal sealed class TestSchool
 
     public Task<HttpClient> SignInAsync(SeededRole role) => _host.CreateClientAsync([role.Name], Slug, Ct);
 
-    public Task<Guid> AddSectionAsync(string name, HttpClient adviser, int capacity = 40) => AddAsync(Registrar, SchoolTypes.Section, new
+    public Task<Guid> AddSectionAsync(string name, HttpClient adviser, int capacity = 40, int grade = 7) => AddAsync(Registrar, SchoolTypes.Section, new
     {
-        Name = name, GradeLevel = 7, SchoolYear = Year, Adviser = UserIdOf(adviser), Capacity = capacity,
+        Name = name, GradeLevel = grade, SchoolYear = Year, Adviser = UserIdOf(adviser), Capacity = capacity,
     });
 
     public async Task<Guid> AddClassAsync(Guid section, HttpClient teacher, string subjectCode)
@@ -103,26 +108,26 @@ internal sealed class TestSchool
         return data;
     }
 
-    public Task<Guid> ApplyAsync(Guid learner, Guid? section = null) =>
-        AddAsync(Registrar, SchoolTypes.Enrolment, ApplicationData(learner, section));
+    public Task<Guid> ApplyAsync(Guid learner, Guid? section = null, int grade = 7) =>
+        AddAsync(Registrar, SchoolTypes.Enrolment, ApplicationData(learner, section, grade));
 
-    public Dictionary<string, object> ApplicationData(Guid learner, Guid? section = null) => new()
+    public Dictionary<string, object> ApplicationData(Guid learner, Guid? section = null, int grade = 7) => new()
     {
-        ["Learner"] = learner, ["SchoolYear"] = Year, ["GradeLevel"] = 7, ["Section"] = section ?? Section, ["Origin"] = "new",
+        ["Learner"] = learner, ["SchoolYear"] = Year, ["GradeLevel"] = grade, ["Section"] = section ?? Section, ["Origin"] = "new",
     };
 
     /// <summary>An enrolment with its fees charged and its assessment done, one step from being enrolled.</summary>
-    public async Task<Guid> AssessedAsync(Guid learner, Guid? section = null)
+    public async Task<Guid> AssessedAsync(Guid learner, Guid? section = null, int grade = 7)
     {
-        var enrolment = await ApplyAsync(learner, section);
+        var enrolment = await ApplyAsync(learner, section, grade);
         await AddAsync(Cashier, SchoolTypes.LedgerEntry, Entry(enrolment, "charge", 1000.50m));
         await ShouldBeAsync(await StepAsync(Registrar, enrolment, "Assessed", "2027-06-10"), HttpStatusCode.OK);
         return enrolment;
     }
 
-    public async Task<Guid> EnrolAsync(Guid learner, Guid? section = null)
+    public async Task<Guid> EnrolAsync(Guid learner, Guid? section = null, int grade = 7)
     {
-        var enrolment = await AssessedAsync(learner, section);
+        var enrolment = await AssessedAsync(learner, section, grade);
         await ShouldBeAsync(await StepAsync(Registrar, enrolment, "Enrolled", "2027-06-14"), HttpStatusCode.OK);
         return enrolment;
     }
@@ -209,10 +214,10 @@ internal sealed class TestSchool
         return await session.LoadAsync<Content>(id, Ct);
     }
 
-    public static async Task<string> ShouldBeAsync(HttpResponseMessage response, HttpStatusCode expected)
+    public static async Task<string> ShouldBeAsync(HttpResponseMessage response, HttpStatusCode expected, string about = "")
     {
         var body = await response.Content.ReadAsStringAsync(Ct);
-        response.StatusCode.Should().Be(expected, body);
+        response.StatusCode.Should().Be(expected, "{0} answered {1}", about, body);
         return body;
     }
 

@@ -23,6 +23,7 @@ public static class SchoolTypes
     public const string FeeScheduleLine = "fee-schedule-line";
     public const string LedgerEntry = "ledger-entry";
     public const string AttendanceDay = "attendance-day";
+    public const string HealthRecord = "health-record";
     public const string SubsidyGrant = "subsidy-grant";
     public const string BillingLine = "billing-line";
     public const string LearnerDocument = "learner-document";
