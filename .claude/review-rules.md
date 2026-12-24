@@ -4,7 +4,7 @@ Read by the adversarial-review skill (arnelirobles/lean-agent) before any code. 
 
 ## Contract
 
-- **Two contracts, versioned separately.** The HTTP surface moves `ApiContract.Version` in `barakoCMS/Features/Monitoring/Meta/ApiContract.cs`. The module contract (what a module compiles against) is described in MODULES.md.
+- **Each HTTP surface has its own number** (CLAUDE.md section 6). Core routes move `ApiContract.Version` (admin) or `ApiContract.DeliveryVersion` (delivery), both in `barakoCMS/Features/Monitoring/Meta/ApiContract.cs`, and both when something every route shares changes. A module's routes move its `IBarakoModule.HttpContractVersion`. The module contract (what a module compiles against) is versioned apart from these and described in MODULES.md.
 - **What counts as breaking on the HTTP surface** (CLAUDE.md section 6): removing or renaming a response field, changing a field's type, changing a status code, or tightening request validation so a request that used to be accepted is refused. Adding an optional field is not breaking.
 - **Consumers and the range each accepts:**
   - barakoBrew, `src/lib/api-contract.ts`, `SUPPORTED_CONTRACT`. An API whose version is outside the range stops the console.

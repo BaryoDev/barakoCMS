@@ -1,3 +1,5 @@
+using barakoCMS.Features.Tenants.TenantDocuments;
+
 namespace barakoCMS.Features.Tenants.Imports;
 
 internal sealed partial class TenantImportRunner
@@ -32,6 +34,17 @@ internal sealed partial class TenantImportRunner
             foreach (var empty in j.Sources.Where(s => s.PartsTotal == 0))
             {
                 empty.Finished = true;
+                if (run.Resolved[empty.Name].Source.Name == CoreTenantImportPolicies.StoredFileSource)
+                {
+                    TenantImportFiles.CountUnreferenced(j.Warnings, run.FileEntries.Count, 0);
+                }
+            }
+
+            // Entries of an archive whose manifest lists no StoredFile source are named by no row either. A job that was planned to skip
+            // the files (the manifest lists them) does not read the entries and counts nothing.
+            if (run.FilesImportable && run.Manifest!.Sources.All(s => s.Name != CoreTenantImportPolicies.StoredFileSource))
+            {
+                TenantImportFiles.CountUnreferenced(j.Warnings, run.FileEntries.Count, 0);
             }
 
             return Task.CompletedTask;

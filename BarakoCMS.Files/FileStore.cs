@@ -431,7 +431,8 @@ internal sealed partial class FileStore(
     /// on its own: the session held nothing when the save started.
     /// </remarks>
     private async Task RecordRefusalAsync(
-        string fileName, string contentType, long size, Guid owner, Guid? suppliedBy, ScanResult scan, CancellationToken ct)
+        string fileName, string contentType, long size, Guid owner, Guid? suppliedBy, ScanResult scan, CancellationToken ct,
+        Guid? onceId = null)
     {
         var metadata = new Dictionary<string, object>
         {
@@ -446,16 +447,18 @@ internal sealed partial class FileStore(
             metadata["owner"] = owner.ToString();
         }
 
-        await barakoCMS.Infrastructure.Audit.AuditLog.RecordAsync(
-            session,
-            tenant.Slug,
-            scan.Verdict == ScanVerdict.Infected ? "file.refused.infected" : "file.refused.unscanned",
-            suppliedBy,
-            actorUsername: null,
-            targetType: "file",
-            targetId: fileName,
-            metadata: metadata,
-            ct: ct);
+        var action = scan.Verdict == ScanVerdict.Infected ? "file.refused.infected" : "file.refused.unscanned";
+        if (onceId is { } id)
+        {
+            // A job that judges the same file again writes the one row.
+            await barakoCMS.Infrastructure.Audit.AuditLog.RecordOnceAsync(
+                session, id, tenant.Slug, action, suppliedBy, actorUsername: null, targetType: "file", targetId: fileName, metadata: metadata, ct: ct);
+        }
+        else
+        {
+            await barakoCMS.Infrastructure.Audit.AuditLog.RecordAsync(
+                session, tenant.Slug, action, suppliedBy, actorUsername: null, targetType: "file", targetId: fileName, metadata: metadata, ct: ct);
+        }
 
         await session.SaveChangesAsync(ct);
     }

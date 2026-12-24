@@ -113,6 +113,25 @@ public class TenantImportPolicyTests
     }
 
     [Fact]
+    public void Files_are_skipped_with_a_reason_unless_the_host_says_its_file_store_imports_and_the_flag_reaches_nothing_else()
+    {
+        var inventory = TenantDocumentInventoryTests.ScannedInventory();
+        var files = inventory.Sources.Single(s => s.Name == CoreTenantImportPolicies.StoredFileSource);
+        var export = inventory.ExportPolicyOf(files);
+
+        CoreTenantImportPolicies.Decide(files, export).Kind.Should().Be(TenantImportKind.Skip);
+        CoreTenantImportPolicies.Decide(files, export, importFiles: false).Note.Should().Be(CoreTenantImportPolicies.FilesCannotImport);
+        CoreTenantImportPolicies.Decide(files, export, importMembers: true).Kind.Should().Be(TenantImportKind.Skip, "the members option does not reach the files");
+        CoreTenantImportPolicies.Decide(files, export, importFiles: true).Kind.Should().Be(TenantImportKind.Import);
+
+        // The flag reaches the files and nothing else: a skipped source stays skipped, and so does one the export leaves out.
+        var keys = inventory.Sources.Single(s => s.DocumentType == typeof(ApiKey));
+        CoreTenantImportPolicies.Decide(keys, inventory.ExportPolicyOf(keys), importFiles: true).Kind.Should().Be(TenantImportKind.Skip);
+        CoreTenantImportPolicies.Decide(files, null, importFiles: true).Kind.Should().Be(TenantImportKind.Skip, "a source the export leaves out is skipped whatever the host says");
+        CoreTenantImportPolicies.Decisions[CoreTenantImportPolicies.StoredFileSource].Note.Should().Be(CoreTenantImportPolicies.FilesCannotImport);
+    }
+
+    [Fact]
     public void The_record_of_an_import_is_never_imported_and_the_export_leaves_it_out()
     {
         var inventory = TenantDocumentInventoryTests.ScannedInventory();

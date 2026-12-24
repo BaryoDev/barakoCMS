@@ -24,7 +24,8 @@ internal static class TenantImportTestArchive
 {
     public static string Write(
         TenantDocumentInventory inventory, string directory, string handle, IEnumerable<ArchiveSource> sources, string file,
-        string? tenantName = null, Func<string, byte[], byte[]>? tamper = null, Func<string, int, int>? declaredRows = null)
+        string? tenantName = null, Func<string, byte[], byte[]>? tamper = null, Func<string, int, int>? declaredRows = null,
+        IEnumerable<(Guid Id, byte[] Data)>? files = null)
     {
         var entries = new List<(string Path, byte[] Data, byte[] Original)>();
         var listed = new JsonArray();
@@ -58,6 +59,14 @@ internal static class TenantImportTestArchive
             });
         }
 
+        // The bytes of files, as the export writes them: one entry for each id, named by it.
+        var fileList = (files ?? []).ToList();
+        foreach (var (id, data) in fileList)
+        {
+            var path = $"files/{id:D}";
+            entries.Add((path, tamper?.Invoke(path, data) ?? data, data));
+        }
+
         var manifest = new JsonObject
         {
             ["format"] = TenantExportArchive.Format,
@@ -68,7 +77,7 @@ internal static class TenantImportTestArchive
             ["includesAudit"] = false,
             ["sources"] = listed,
             ["notExported"] = new JsonArray(),
-            ["files"] = new JsonObject { ["count"] = 0, ["bytes"] = 0, ["missingCount"] = 0 },
+            ["files"] = new JsonObject { ["count"] = fileList.Count, ["bytes"] = fileList.Sum(f => (long)f.Data.Length), ["missingCount"] = 0 },
             ["entries"] = new JsonArray([.. entries.Select(e => (JsonNode)new JsonObject
             {
                 ["path"] = e.Path, ["bytes"] = e.Original.Length, ["sha256"] = Sha(e.Original),

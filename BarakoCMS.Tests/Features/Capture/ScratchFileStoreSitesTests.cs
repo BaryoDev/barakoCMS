@@ -111,6 +111,19 @@ public class ScratchFileStoreSitesTests
     }
 
     [Fact]
+    public async Task The_scratch_store_cannot_import_a_file_so_an_import_into_a_scratch_scope_skips_files()
+    {
+        IFileStore store = Scratch();
+
+        store.CanImport.Should().BeFalse();
+        var import = () => store.ImportAsync(new FileToImport
+        {
+            Id = Guid.NewGuid(), Content = new MemoryStream([1, 2, 3]), FileName = "a.txt", ExpectedBytes = 3, ExpectedSha256 = new string('0', 64),
+        }, Ct);
+        await import.Should().ThrowAsync<NotSupportedException>();
+    }
+
+    [Fact]
     public async Task Every_read_of_the_scratch_store_finds_nothing_and_every_write_is_refused()
     {
         var store = Scratch();

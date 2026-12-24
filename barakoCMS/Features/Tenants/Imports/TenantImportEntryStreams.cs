@@ -25,6 +25,9 @@ internal sealed class TenantImportChunk
 
     /// <summary>What the member lines of the chunk share.</summary>
     public TenantImportMemberChunk Members { get; } = new();
+
+    /// <summary>What the file lines of the chunk share. Null for a chunk of any other source.</summary>
+    public TenantImportFileChunk? Files { get; set; }
 }
 
 /// <summary>

@@ -44,7 +44,8 @@ internal sealed class TenantImportStarter(
     TenantDocumentWalker walker,
     TenantEraser eraser,
     TenantImportService service,
-    ITenantImportWriter writer)
+    ITenantImportWriter writer,
+    TenantImportFileHost fileHost)
 {
     /// <summary>The advisory lock a start holds from before it counts the running imports until its claim has committed.</summary>
     internal static readonly long StartLockKey =
@@ -111,7 +112,7 @@ internal sealed class TenantImportStarter(
 
         await using var registry = store.QuerySession();
         var state = await TenantImportAccess.StateOfAsync(registry, access.Handle, ct);
-        var planned = await TenantImportPlans.PlanAsync(path, access.Handle, state, TenantExportOptions.From(configuration), walker, ct, importMembers);
+        var planned = await TenantImportPlans.PlanAsync(path, access.Handle, state, TenantExportOptions.From(configuration), walker, ct, importMembers, fileHost.CanImport(access.Handle));
         if (!planned.Accepted)
         {
             return new(TenantImportStartKind.Plan, null, planned.Plan, null);

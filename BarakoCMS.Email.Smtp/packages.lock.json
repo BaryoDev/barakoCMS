@@ -4,11 +4,11 @@
     "net10.0": {
       "MailKit": {
         "type": "Direct",
-        "requested": "[5.1.0, )",
-        "resolved": "5.1.0",
-        "contentHash": "EVNa5o5IB4LPKwmPnLHxyxpjtNHth4vgFrVhS5O9CWLvgB7+ueDToN71isgapOfqQO8GOBYiaHzjcPLO6S6eTw==",
+        "requested": "[5.1.1, )",
+        "resolved": "5.1.1",
+        "contentHash": "vcOmgTo5AFVOWpUt356YU+eUcg7s+3xecSgMDegLJaXeQ8L68QWxQFAS+kPNvDZddMjoGhWuWSPxlGDCDLsNrg==",
         "dependencies": {
-          "MimeKit.Core": "5.1.0"
+          "MimeKit.Core": "5.1.1"
         }
       },
       "FastEndpoints.Attributes": {
@@ -373,8 +373,8 @@
       },
       "MimeKit.Core": {
         "type": "Transitive",
-        "resolved": "5.1.0",
-        "contentHash": "iL8Sf6xj6+0Zs0HiBHWhmmjufTKuthcn3HLj9PNLBOT7GjO7HKPAPuPk30EzakNYi0g1sCLSU36l2AT79V7hQg=="
+        "resolved": "5.1.1",
+        "contentHash": "qxMi1kECCCG07Z/Yogvc1TXRNTJvpDhV2j4blHmpm4Ddjsacj6iKqb6WopMBf14zOCpCjPWDi0GciAp8MCj9tw=="
       },
       "NetTopologySuite": {
         "type": "Transitive",
@@ -483,7 +483,7 @@
         "dependencies": {
           "FastEndpoints": "[8.3.0, )",
           "JasperFx": "[2.102.0, )",
-          "Marten": "[9.64.1, )",
+          "Marten": "[9.64.2, )",
           "Microsoft.Extensions.DependencyModel": "[10.0.16, )"
         }
       },
@@ -519,9 +519,9 @@
       },
       "Marten": {
         "type": "CentralTransitive",
-        "requested": "[9.64.1, )",
-        "resolved": "9.64.1",
-        "contentHash": "zY+JK6QYFLkKaVeAghY6l6MlXEfMbRxtiildEZtvAysFYMeBvfXhoFVkP9yfdQf002QM1cj4tsZa0C901uLLVA==",
+        "requested": "[9.64.2, )",
+        "resolved": "9.64.2",
+        "contentHash": "J3GyNj16KpkaS75okGpgX0Bt9ZJ0mu58qoQUTMLXEwWKr2jtTa7UjLboqk0t3B+rHGXjavGpx0tTiqiDdimQLQ==",
         "dependencies": {
           "JasperFx": "2.102.0",
           "JasperFx.Events": "2.102.0",

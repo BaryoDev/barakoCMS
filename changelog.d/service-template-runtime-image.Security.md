@@ -1,0 +1,1 @@
+- **The service template builds on the rebuilt .NET runtime image.** The `Dockerfile` that `barakocms-service` generates pins the rebuild with the fixed glibc (CVE-2026-136270), the same one the 5.10.2 images use.

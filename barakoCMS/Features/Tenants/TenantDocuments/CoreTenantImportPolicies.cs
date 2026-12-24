@@ -26,7 +26,8 @@ namespace barakoCMS.Features.Tenants.TenantDocuments;
 /// </remarks>
 internal static class CoreTenantImportPolicies
 {
-    private const string NotYet = "not imported by this version";
+    /// <summary>Why the files of an archive are skipped on a host whose file store cannot import them.</summary>
+    internal const string FilesCannotImport = "this host's file store cannot import files";
 
     /// <summary>Why the members are skipped when the request does not ask for them. Names the option.</summary>
     internal const string MembersNotAsked = "members are imported only when the request sets importMembers";
@@ -59,8 +60,8 @@ internal static class CoreTenantImportPolicies
         table[ImportJobSource] = TenantImportPolicy.OnlyWhenFinished(
             "a job that is still running describes work that is not running here", "State", ImportJobFinished);
 
-        // The file bytes are not in an archive yet, so a record of a file would point at nothing. Slice 3 makes it an Import.
-        table[StoredFileSource] = TenantImportPolicy.Skip(NotYet);
+        // A record of a file is imported only with its bytes, through the file store, so it is a skip until a host says its store imports.
+        table[StoredFileSource] = TenantImportPolicy.Skip(FilesCannotImport);
         return table;
     }
 
@@ -160,9 +161,6 @@ internal static class CoreTenantImportPolicies
         Add<TenantImportJob>(table, TenantImportPolicy.Skip("the record of an import describes the import and not the tenant"));
     }
 
-    /// <summary>The reason the file bytes of an archive are not imported by this version.</summary>
-    public static string FilesNotImported => NotYet;
-
     /// <summary>
     /// True for a source the core owns: a table that is no document, or a document of the host or of the abstractions
     /// assembly, where the core's own models (content, roles, settings) live. A module's document is in neither.
@@ -176,11 +174,12 @@ internal static class CoreTenantImportPolicies
     /// What this host does with a source, from its own tables and never from the archive. A source the export leaves out
     /// is skipped with the export's reason, whatever else the table says.
     /// </summary>
-    public static TenantImportPolicy Decide(TenantRowSource source, TenantExportPolicy? export, bool importMembers = false) =>
-        Decide(source, export, Decisions, importMembers);
+    public static TenantImportPolicy Decide(TenantRowSource source, TenantExportPolicy? export, bool importMembers = false, bool importFiles = false) =>
+        Decide(source, export, Decisions, importMembers, importFiles);
 
     internal static TenantImportPolicy Decide(
-        TenantRowSource source, TenantExportPolicy? export, IReadOnlyDictionary<string, TenantImportPolicy> table, bool importMembers = false)
+        TenantRowSource source, TenantExportPolicy? export, IReadOnlyDictionary<string, TenantImportPolicy> table, bool importMembers = false,
+        bool importFiles = false)
     {
         if (export is null || export.Mode == TenantExportMode.Exclude)
         {
@@ -189,6 +188,12 @@ internal static class CoreTenantImportPolicies
 
         // The one decision the job's own option changes: the members are written only when the request asked.
         if (importMembers && source.DocumentType == typeof(Membership))
+        {
+            return TenantImportPolicy.Import();
+        }
+
+        // And the files, which a host asks for by whether its file store imports them. Its writer is not the generic one.
+        if (importFiles && string.Equals(source.Name, StoredFileSource, StringComparison.Ordinal))
         {
             return TenantImportPolicy.Import();
         }
