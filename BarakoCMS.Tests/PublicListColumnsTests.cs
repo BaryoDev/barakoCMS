@@ -40,6 +40,12 @@ public class PublicListColumnsTests
         + "and coalesce((select indisvalid from pg_index "
         + "where indexrelid = to_regclass('public.mt_doc_contents_idx_list')), false)";
 
+    private const string ListGone =
+        "select not exists (select 1 from pg_attribute where attrelid = 'public.mt_doc_contents'::regclass "
+        + "and attname like 'list\\_%' and not attisdropped) "
+        + "and to_regclass('public.mt_doc_contents_idx_list') is null "
+        + "and to_regprocedure('public.barako_list_created(text)') is null";
+
     private readonly IntegrationTestFixture _factory;
 
     public PublicListColumnsTests(IntegrationTestFixture factory) => _factory = factory;
@@ -209,6 +215,11 @@ public class PublicListColumnsTests
         }
 
         await ChangeAsync(database, change);
+        if (change.StartsWith("rollback-", StringComparison.Ordinal))
+        {
+            (await database.IsTrueAsync(ListGone)).Should().BeTrue("the rollback removes the columns, the index and the function");
+        }
+
         // The first start recorded every file as done. A database that has not met a file has no row for it.
         var unmet = "'6.0.0/content-list-columns', '6.0.0/content-list-vacuum'"
             + (change.Contains("slug-key", StringComparison.Ordinal) ? ", '6.0.0/content-slug-key'" : "");
