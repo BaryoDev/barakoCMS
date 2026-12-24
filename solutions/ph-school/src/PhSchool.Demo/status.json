@@ -8,22 +8,22 @@
     },
     {
       "title": "Send DepEd Orders 9, 11 and 15 of 2026",
-      "why": "They hold the rules for the three terms, vouchers and grades. The DepEd site does not open from where this is built.",
-      "send": "The PDF files as DepEd released them."
+      "why": "They hold the rules for the three terms, vouchers and grades. The DepEd site blocks automated visitors, so the files cannot be fetched from here.",
+      "send": "Open deped.gov.ph in your own browser, download the three PDF files with their annexes, and send them."
     },
     {
       "title": "Send the latest ESC and voucher billing guidelines",
-      "why": "The billing cut-off date and the amounts are not known here. Until then, some checks can only warn, and some cannot run.",
+      "why": "The billing cut-off date and the amounts are not known here. Until then, some checks can only warn, and some cannot run. The PEAC site also blocks automated visitors.",
       "send": "The guidelines your school got from the program office, for the newest school year you have."
     },
     {
-      "title": "Send the official blank school forms, SF1 to SF10",
-      "why": "The forms must match cell by cell. A form copied from memory would only look right.",
-      "send": "The files your school gets from DepEd for school year 2027-28, or the latest ones you have."
+      "title": "Send six blank forms: SF1, SF2, SF3, SF4, SF7 and SF9",
+      "why": "The forms must match cell by cell. SF5, SF6, SF8 and SF10 are already here, downloaded from DepEd's own LIS support page. The other six were not found there for kinder to Grade 10.",
+      "send": "Empty files only. If a file has learners' names in it, please do not send it."
     },
     {
       "title": "Send DepEd's worked examples of three-term grades",
-      "why": "The grades are done only when they match official examples that no builder saw.",
+      "why": "The grades are done only when they match official examples that no builder saw. A separate checker opens these files. The builders do not.",
       "send": "Any official sample class record or report card. Do not send real learners' records."
     },
     {
