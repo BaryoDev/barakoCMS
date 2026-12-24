@@ -41,6 +41,13 @@ internal sealed class OutboxSender(
     private const int BatchSize = 50;
     private const string PartitionsWithMessagesSql = "select distinct tenant_id from public.mt_doc_outbox_messages";
 
+    // Pending is 0. The Status cast is the indexed expression, so sent and dead messages are not read.
+    // NextAttemptAt is cast plainly, so the index on it, which holds those too, is not picked instead.
+    // A leased message is left to DeliverDueAsync to pass over.
+    internal const string PartitionsWithDueMessagesSql =
+        "select distinct tenant_id from public.mt_doc_outbox_messages "
+        + "where (data ->> 'Status')::integer = 0 and (data ->> 'NextAttemptAt')::timestamptz <= @now";
+
     public int MaxAttempts => Math.Max(1, config.GetValue(MaxAttemptsKey, DefaultMaxAttempts));
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -77,7 +84,10 @@ internal sealed class OutboxSender(
     {
         var sent = 0;
 
-        foreach (var tenantId in await TenantPartitions.ListAsync(store, config, PartitionsWithMessagesSql, ct))
+        var listed = await TenantPartitions.ListAsync(store, config, PartitionsWithMessagesSql, ct);
+        var due = await TenantPartitions.NarrowToDueAsync(store, config, listed, PartitionsWithDueMessagesSql, now, logger, ct);
+
+        foreach (var tenantId in due)
         {
             try
             {

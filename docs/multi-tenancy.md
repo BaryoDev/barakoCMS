@@ -333,8 +333,9 @@ so setting it back to `Single` is the way out.
 **Background work.** The workflow runner, the workflow run and webhook delivery retention sweeps,
 the startup pass that encrypts stored workflow credentials and the startup notice about stored
 validation rules visit registered tenants only, active or not, and not the `default` partition.
-That is one query per registered tenant per pass, as with database enforcement
-(`docs/tenancy-at-the-database.md`). The scheduled content sweep and the collection sync sweep
+The workflow runner, the outbox sender and the build hook sweep ask once which tenants have work due
+and visit only those, unless database enforcement is on. The other passes send one query per
+registered tenant per pass (`docs/tenancy-at-the-database.md`). The scheduled content sweep and the collection sync sweep
 visit active tenants and skip the `default` partition. Not changed by the mode: the job queue,
 which still runs a job already stored in the `default` partition (and, with database enforcement
 off, in any partition), and the startup pass that redacts stored workflow logs, which still visits
