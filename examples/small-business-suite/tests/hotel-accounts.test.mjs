@@ -88,7 +88,7 @@ test('What is owed is put by age from the day it was due, and equals the account
 test('Over the credit limit a clerk needs an approver', async () => {
   const { hotel, second } = await twoStaysOnCredit({ CreditLimit: 2500 });
   await hotel.do('addCharge', { booking: second, kind: 'Item', item: hotel.ids.towel, qty: 4 });
-  hotel.as(CLERK);
+  await hotel.clerkAtWork();
   const ask = { booking: second, method: hotel.ids.OnCredit, amount: 300 };
   await refused(hotel.do('takePayment', ask), /PHP 40\.00 over the credit limit of PHP 2,500\.00/);
   await hotel.do('takePayment', { ...ask, amount: 260 });

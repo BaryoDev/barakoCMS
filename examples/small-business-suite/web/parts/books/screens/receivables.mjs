@@ -1,9 +1,10 @@
 import {
-  html, Screen, Button, Checkbox, Choice, Columns, DataTable, DateInput, DateRange, Dialog, Empty, Form, KeyFigure, KeyFigures, Loading, MoneyInput, Notice, Panel, Row, SheetRows, SheetTable, Stack, TextInput,
-  useEffect, useForm, useLoad, useState, checkMoney, dec, isDay, money, showDate, today,
+  html, Screen, Button, Checkbox, Choice, Columns, DataTable, DateInput, DateRange, Dialog, Empty, Form, KeyFigure, KeyFigures, Loading, MoneyInput, Notice, Panel, SheetRows, SheetTable, Stack, TextInput,
+  useForm, useLoad, useState, checkMoney, dec, isDay, money, showDate, today,
 } from '../../../shell/kit.mjs';
 import { PaperTable } from '../../hotel/screens/paper-table.mjs';
 import { plural, typed } from './common.mjs';
+import { DrawerChoice, DrawerNeeded, useShift } from './drawer.mjs';
 import { accountStatement, collectOwed, owedAccount, owedAccounts, partsOf, payable, shareOut } from './owed.mjs';
 import { ListTable, Paper as PrintSheet, rangeText } from './report.mjs';
 
@@ -50,28 +51,6 @@ export function ReceivablesScreen({ store, ctx, navigate }) {
       <${PaperTable} columns=${paperColumns()} rows=${rows} totals=${!value.capped} />
     <//>`}
   <//>`;
-}
-
-/** The drawer the money goes into: the one this person works from, or the only one that is open. */
-function useDrawer(store, ctx, needed) {
-  const read = useLoad(async () => {
-    if (!needed) return [];
-    const [shifts, staff] = await Promise.all([store.list('shift', { state: 'Open' }), store.list('staff')]);
-    const names = new Map(staff.map((entry) => [entry.id, entry.data.Name]));
-    return shifts.map(({ id, data }) => ({ id, date: data.BusinessDate, label: [data.Drawer, names.get(data.Cashier)].filter(Boolean).join(', ') || data.Number }));
-  }, [store, needed]);
-  const open = read.value ?? [];
-  const shift = open.find(({ id }) => id === ctx.shift) ?? (open.length === 1 ? open[0] : null);
-  const use = (one) => ctx.update({ shift: one.id, businessDate: one.date });
-  useEffect(() => { if (shift && shift.id !== ctx.shift) use(shift); }, [shift?.id, ctx.shift]);
-  return { open, shift, use, loading: !read.value };
-}
-
-function DrawerNotice({ drawer, navigate, store }) {
-  if (drawer.loading || drawer.shift) return null;
-  if (drawer.open.length > 0) return html`<${Notice} tone="wait" title="Which drawer does the money go into?"><${Row}>${drawer.open.map((one) => html`<${Button} key=${one.id} onClick=${() => drawer.use(one)}>${one.label}<//>`)}<//><//>`;
-  const shifts = store.definition('booking') ? 'hotel-shift' : 'pos-shift';
-  return html`<${Notice} tone="wait" title="No shift is open" action=${store.can('create', 'shift') && html`<${Button} onClick=${() => navigate(shifts)}>Open a shift<//>`}>Money can be received only while a shift is open, so that it counts in the drawer.<//>`;
 }
 
 const METHODS = { Cash: 'Cash', Cheque: 'Cheque', BankTransfer: 'Bank transfer', EWallet: 'E-wallet', Card: 'Card' };
@@ -130,6 +109,7 @@ function CollectDialog({ run, account, methods, drawer, onClose }) {
     ${items.length > 1 ? html`<${Shares} ...${{ items, form }} />` : html`<p>For ${items[0].number} ${items[0].what}, ${php(items[0].owed)} owed.</p>`}
     <${Choice} label="Paid by" required options=${methods.map(({ id, name }) => ({ value: id, label: name }))} ...${form.field('method')} />
     <${MethodFields} ...${{ form, method, drawer }} />
+    ${drawer && html`<${DrawerChoice} drawer=${drawer} />`}
     ${change && change.cmp(dec(0)) >= 0 && html`<p role="status" style=${{ fontSize: '1.5rem', fontWeight: 650 }}>Change ${php(change)}</p>`}
     <${TextInput} label="Note" ...${form.field('note')} />
   <//><//><//>`;
@@ -186,16 +166,16 @@ export function ReceivableScreen({ store, ctx, run, navigate, params }) {
 function AccountPage({ store, ctx, run, navigate, data, back }) {
   const { account, hidden, capped, may, methods } = data;
   const [asking, show] = useState('');
-  const drawer = useDrawer(store, ctx, data.drawer);
+  const drawer = useShift(store, ctx);
   const owes = payable(account).length > 0;
   const facts = [account.phone, account.address, account.limit !== null && `credit limit ${php(account.limit)}`].filter(Boolean).join(', ');
   return html`<${Screen} title=${account.name} sub=${facts} more=${html`<${Button} icon="print" onClick=${() => show('print')}>Print the statement<//>${back}`}
     main=${owes && may && html`<${Button} main disabled=${data.drawer && !drawer.shift} onClick=${() => show('collect')}>Receive a payment<//>`}><${Stack}>
     <${NotSeen} hidden=${hidden} />
-    ${owes && may && data.drawer && html`<${DrawerNotice} ...${{ drawer, navigate, store }} />`}
+    ${owes && may && data.drawer && html`<${DrawerNeeded} ...${{ drawer, navigate, store }} />`}
     <${KeyFigures} label="This account"><${KeyFigure} label="Owed now" type="money" value=${account.owed} /><${KeyFigure} label="Of that, late" type="money" value=${account.late} tone=${dec(account.late).cmp(dec(0)) > 0 ? 'wait' : undefined} note=${account.due && `Oldest due ${showDate(account.due)}`} /><//>
     ${account.items.length > 0 && html`<${Panel} title="Not paid yet"><${DataTable} caption="Not paid yet" columns=${itemColumns} rows=${account.items} rowKey=${(item) => item.key} capped=${capped} onOpen=${(item) => navigate(...item.go)} /><//>`}
     <${Statement} ...${{ store, ctx, account, navigate }} printing=${asking === 'print'} onClose=${() => show('')} />
-    ${asking === 'collect' && html`<${CollectDialog} ...${{ run, account, methods }} drawer=${data.drawer} onClose=${() => show('')} />`}
+    ${asking === 'collect' && html`<${CollectDialog} ...${{ run, account, methods }} drawer=${data.drawer && drawer} onClose=${() => show('')} />`}
   <//><//>`;
 }

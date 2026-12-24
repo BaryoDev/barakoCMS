@@ -143,7 +143,7 @@ const NAMES = ['Abad', 'Bello', 'Cinco', 'Dizon', 'Estrada', 'Flores', 'Garcia',
 const FIRST = ['Ana', 'Ben', 'Carla', 'Dante', 'Elena', 'Felix', 'Grace', 'Hector', 'Ines', 'Jose', 'Karen', 'Leo'];
 
 // Rules only the store can hold answer in their own sentence
-const IN_WORDS = /^A shift is closed by its own cashier/;
+const IN_WORDS = /^(A shift is closed by its own cashier|Money goes into and out of your own drawer)/;
 const PAID_OUT = new Set(['Refund', 'DepositReturn']);
 const isMoney = (payment) => !['OnCredit', 'FromDeposit'].includes(payment.means);
 const signed = (payment) => (PAID_OUT.has(payment.kind) ? -payment.amount : payment.amount);
@@ -263,6 +263,15 @@ export class Simulation {
 
   asClerk() {
     this.as(this.chance.from(2, 4));
+  }
+
+  asAnother(clerk) {
+    this.as(2 + ((clerk - 1) % 3));
+  }
+
+  /** Money goes only into one's own drawer, so after a supervisor the clerk whose shift it is goes on. */
+  backAtDesk() {
+    this.as(this.record.shifts.get(this.ctx.shift).cashier);
   }
 
   /** A clerk names the supervisor who approved. */
@@ -657,7 +666,7 @@ export class Simulation {
     shift.counted = Math.max(0, expected.cash + (chance.is(0.15) ? chance.from(-200, 200) * 25 : 0));
     const input = { shift: id, counted: { cash: pesos(shift.counted), card: pesos(Math.max(0, expected.card)) }, note: shift.counted === expected.cash ? '' : 'Counted twice' };
     if (chance.is(0.05)) {
-      this.as(2 + ((shift.cashier - 1) % 3));
+      this.asAnother(shift.cashier);
       await this.mistake('closing the shift of another clerk', 'closeShift', input);
     }
     this.as(chance.is(0.1) ? 1 : shift.cashier);
@@ -1070,7 +1079,7 @@ export class Simulation {
     if (!payment) return;
     this.as(1);
     if (await this.act('voidPayment', { payment: payment.id, reason: 'Typed twice' })) payment.voided = true;
-    this.asClerk();
+    this.backAtDesk();
   }
 
   async reopen(booking) {
@@ -1083,7 +1092,7 @@ export class Simulation {
       await this.leave(booking);
       booking.rooms = reopenedRooms;
     }
-    this.asClerk();
+    this.backAtDesk();
   }
 
   async changeRates() {
@@ -1103,7 +1112,7 @@ export class Simulation {
         await this.store.update(rate.id, { ...rate.data, RoomOnly: pesos(prices.price), WithBreakfast: pesos(prices.breakfast), ExtraBed: pesos(prices.bed), ExtraBreakfast: pesos(prices.meal) });
       }
     }
-    this.asClerk();
+    this.backAtDesk();
   }
 
   async mistakes() {
@@ -1140,6 +1149,11 @@ export class Simulation {
       old && ['more than was paid', 'refundPayment', { payment: old.id, amount: pesos(old.amount + 1), ...this.approved }], reserved && ['leaving before checking in', 'checkOut', { booking: reserved.id }],
     ].filter(Boolean);
     if (old && this.ctx.user.role === 'Front desk' && chance.is(0.2)) await this.forgeries(old);
+    if (chance.is(0.2)) {
+      this.asAnother(record.shifts.get(this.ctx.shift).cashier);
+      await this.mistake('paying into the drawer of another clerk', 'takePayment', { ...cash, amount: pesos(balance) });
+      this.backAtDesk();
+    }
     for (const [what, name, input] of chance.shuffled(all).slice(0, 5)) {
       if (what === 'a room taken for repairs' && record.isFree(room, nightsFrom(this.today, 60))) continue;
       if (this.wants(what)) await this.mistake(what, name, input);
@@ -1196,7 +1210,7 @@ export class Simulation {
     if (chance.is(0.02)) {
       this.as(1);
       await this.leave(booking, { note: 'The company will pay' });
-      this.asClerk();
+      this.backAtDesk();
       return;
     }
     await this.leave(booking);

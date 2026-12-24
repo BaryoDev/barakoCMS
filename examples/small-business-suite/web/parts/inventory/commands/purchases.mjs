@@ -105,7 +105,7 @@ export async function receiveDelivery(store, input, ctx) {
   const levels = await openLevels(store, [...items.values()].map((item) => ({ item, location: place.id })));
   const tax = await taxOn(store, today(ctx));
   if (!tax.VatRegistered && supplier.ChargesVat && input.includesVat === false) fail('Write each cost with the VAT in it. This business is not registered for VAT, so that VAT is part of what the goods cost.', 'vat');
-  const context = { store, ctx, supplier, place, items, levels, includesVat: input.includesVat ?? true, vat: await vatFor(store, tax, supplier, items) };
+  const context = { store, ctx, supplier, place, items, levels, includesVat: input.includesVat ?? true, tax, vat: await vatFor(store, tax, supplier, items) };
 
   const receipt = create('receipt', ctx.id(), {
     Kind: 'Receipt', Supplier: supplier.id, Order: order?.id, Location: place.id, BusinessDate: today(ctx), DueDate: dueAfter(ctx, input.termsDays ?? order?.TermsDays ?? supplier.TermsDays),
@@ -124,7 +124,7 @@ export async function receiveDelivery(store, input, ctx) {
   return command(ctx, [receipt, ...steps], { id: receipt.id, total: stored(sumOf(billed, 'LineTotal')), orderComplete: Boolean(complete), warnings: levels.warnings }, TOO_MANY);
 }
 
-async function deliveryLine({ store, ctx, supplier, place, items, levels, includesVat, vat }, receipt, line) {
+async function deliveryLine({ store, ctx, supplier, place, items, levels, includesVat, tax, vat }, receipt, line) {
   const { from } = line;
   const item = items.get(from?.Item ?? line.item);
   const unit = from ? { name: from.Unit, factor: from.Factor } : await unitOf(store, item, line.unit);
@@ -134,7 +134,7 @@ async function deliveryLine({ store, ctx, supplier, place, items, levels, includ
   const step = create('receiptLine', ctx.id(), {
     Receipt: receipt, OrderLine: from?.id, Supplier: supplier.id, Item: item.id, Location: place.id, BusinessDate: today(ctx), Unit: unit.name, Factor: unit.factor,
     Qty: qty.toNumber(), UnitCost: costOf(line.unitCost ?? from?.UnitCost ?? usual, item), AmountOff: amountFrom(line.amountOff, 'amountOff', 'The discount')?.toNumber(),
-    PriceIncludesVat: includesVat, VatRate: vat[item.id], OverReason: line.overReason,
+    PriceIncludesVat: includesVat, VatRate: vat[item.id], TaxSetting: vat[item.id] > 0 ? tax.id : undefined, OverReason: line.overReason,
   });
   const shown = store.preview('receiptLine', step.data);
   if (dec(shown.Billed).cmp(0) < 0) fail(`The discount on ${item.Name} is more than its cost.`, 'amountOff');

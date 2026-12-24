@@ -1,5 +1,5 @@
-import { html, Screen, Panel, Stack, Columns, Choice, DateRange, QuantityInput, Select, TextInput, MoneyInput, Form, Loading, useForm, useMemo, addDays, checkMoney } from '../../../shell/kit.mjs';
-import { book } from '../commands.mjs';
+import { html, Screen, Panel, Stack, Columns, Choice, DateRange, QuantityInput, Select, TextInput, MoneyInput, Form, Loading, Notice, useForm, useMemo, addDays, checkMoney } from '../../../shell/kit.mjs';
+import { book, tooBig } from '../commands.mjs';
 import { DrawerChoice, NoShift, useShift } from './drawer.mjs';
 import { SOURCES, above, inUse, nightsText, said, useLists } from './common.mjs';
 import { DiscountFields, checkDiscount, isByHand, isByLaw, noDiscount, toDiscount } from './discount.mjs';
@@ -78,6 +78,7 @@ function Filled({ store, ctx, run, navigate, params, lists }) {
   };
   const setKind = (kind) => form.set({ kind, source: kind === 'now' ? 'WalkIn' : 'Phone', ...(kind === 'now' ? { dates: { from: day, to: v.dates.to > day ? v.dates.to : addDays(day, 1) } } : {}) });
   const field = form.field('rooms');
+  const over = v.dates.from < v.dates.to && tooBig(toInput(v, { draft: true, staff: lists.staff }));
 
   return html`<${Screen} title="New booking" sub=${`${chosen.length ? `Room ${chosen.map((r) => r.Code).join(', ')}` : 'No room chosen yet'}${v.dates.from < v.dates.to ? `, ${nightsText(v.dates.from, v.dates.to)}` : ''}`}>
     <${Form} form=${form} big submitLabel=${v.kind === 'now' ? 'Save and check in' : 'Save booking'} hotkey="F9" onCancel=${() => navigate('hotel-desk')}>
@@ -85,7 +86,7 @@ function Filled({ store, ctx, run, navigate, params, lists }) {
         <${Choice} label="The guest is" value=${v.kind} onValue=${setKind} options=${[{ value: 'now', label: 'Here now, walk in' }, { value: 'later', label: 'Coming later' }]} />
         <${DateRange} nights label="Stay" ...${form.field('dates')} />
       <//><//>
-      <${Panel} title="2. Room"><${RoomPicker} entering=${v.kind === 'now'} run=${run} rooms=${rooms} picks=${v.rooms} onValue=${field.onValue} error=${field.error} /><//>
+      <${Panel} title="2. Room"><${RoomPicker} entering=${v.kind === 'now'} run=${run} rooms=${rooms} picks=${v.rooms} onValue=${field.onValue} error=${field.error} />${over && html`<${Notice} tone="wait" title="Too much for one booking">${over}<//>`}<//>
       <${Panel} title="3. Guest"><${Stack}>
         <${GuestFields} guests=${guests} ...${form.field('guest')} />
         <${Columns} min=${200}>

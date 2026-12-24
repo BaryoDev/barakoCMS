@@ -11,9 +11,8 @@ async function allInSight({ main, width }) {
 const number = (text) => Number(text.replaceAll(',', ''));
 
 /** Opens the first account that owes, pays a part of it, and looks at what is left and at the papers. */
-const steps = ({ method, shift }) => async (at) => {
+const steps = ({ method, drawer }) => async (at) => {
   const { go, button, box, sees, keep, page, dialog, main, closed, figure, text } = at;
-  if (shift) await shift(at);
   await go('#books-receivables');
   await sees('Owed to the business');
   const all = number(await figure('Owed to the business'));
@@ -33,6 +32,7 @@ const steps = ({ method, shift }) => async (at) => {
   assert.ok(owed > 100);
   await allInSight(at);
   await keep('account');
+  if (drawer) await button(drawer).click();
   await button('Receive a payment').click();
   await box('Amount to pay').fill('0');
   await button(/^Save the payment/, dialog).click();
@@ -62,5 +62,5 @@ const steps = ({ method, shift }) => async (at) => {
 };
 
 await check('receivables-projects', 'what clients of projects owe', steps({ method: 'Cheque' }), { business: 'construction', role: 'Bookkeeper', start: 'books-receivables' });
-await check('receivables-shop', 'what customers of the till owe', steps({ method: 'Cash' }), { business: 'shop', role: 'Owner', start: 'books-receivables' });
+await check('receivables-shop', 'what customers of the till owe', steps({ method: 'Cash', drawer: 'Store, Joy Salcedo' }), { business: 'shop', role: 'Supervisor', start: 'books-receivables' });
 await check('receivables-hotel', 'what hotel guests owe', steps({ method: 'Cash' }), { business: 'hotel', role: 'Front desk', start: 'books-receivables' });

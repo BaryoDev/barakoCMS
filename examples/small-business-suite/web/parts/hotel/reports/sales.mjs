@@ -4,26 +4,46 @@ import { bookingOn, stoodOn } from '../commands/history.mjs';
 import { isReversal } from '../commands/lines.mjs';
 import { owedOn } from '../commands/money.mjs';
 import { postedLines } from './many.mjs';
-import { between, byId, fromTill, groupBy, guestRooms, kindRows, lineTotals, rangeOf, roomMoney, saysVat, share, trueAmounts } from './reading.mjs';
+import { between, byId, EXTRAS, extrasMoney, fromTill, groupBy, guestRooms, kindRows, lineTotals, rangeOf, roomMoney, saysVat, share, trueAmounts } from './reading.mjs';
 
 const REPORT_LIMIT = 20000;
 
 const linesIn = (store, range, state = 'Posted') => between(store, 'folioLine', 'BusinessDate', range, state);
 
+const NO_ROOM = 'Not one room';
+
+/** A late check-out names no room. It is for the room the guest slept in last, unless there were several. */
+async function withRooms(store, lines) {
+  const open = [...new Set(lines.filter((l) => !l.Room).map((l) => l.Booking))];
+  const nights = new Map(await Promise.all(open.map(async (id) => [id, await listAll(store, 'roomNight', { where: { Booking: id }, state: 'Held' })])));
+  return lines.map((line) => {
+    if (line.Room) return line;
+    const before = nights.get(line.Booking).filter((n) => n.Night <= line.BusinessDate);
+    const last = before.map((n) => n.Night).sort().at(-1);
+    const rooms = new Set(before.filter((n) => n.Night === last).map((n) => n.Room));
+    return rooms.size === 1 ? { ...line, Room: [...rooms][0] } : line;
+  });
+}
+
 export async function roomRevenue(store, options) {
   const range = rangeOf(options);
   const [found, { all, guest }] = await Promise.all([linesIn(store, range), guestRooms(store)]);
-  const lines = found.filter((l) => l.Kind === 'Room');
+  const lines = await withRooms(store, found.filter((l) => l.Kind === 'Room' || EXTRAS.includes(l.Kind)));
   const groups = groupBy(lines, 'Room');
   const shown = all.filter((room) => groups.has(room.id) || guest.includes(room));
   const byRoom = shown.map((room) => ({ id: room.id, room: room.Code, type: room.type?.Name ?? '', ...figures(groups.get(room.id) ?? [], range.days) }));
   const byType = [...groupBy(shown, (r) => r.type?.Name ?? '')].map(([type, rooms]) => ({ type, rooms: rooms.length, ...figures(rooms.flatMap((r) => groups.get(r.id) ?? []), range.days * rooms.length) }));
+  const nowhere = lines.filter((l) => !l.Room);
+  if (nowhere.length > 0) {
+    byRoom.push({ id: 'none', room: NO_ROOM, type: '', ...figures(nowhere, 0) });
+    byType.push({ type: NO_ROOM, rooms: 0, ...figures(nowhere, 0) });
+  }
   return { ...range, ...figures(lines, range.days * guest.length), byRoom, byType, saysVat: await saysVat(store, range, lines), capped: found.capped };
 }
 
 const figures = (lines, nightsToSell) => {
   const money = roomMoney(lines);
-  return { ...money, occupancy: share(money.nightsSold, nightsToSell) };
+  return { ...money, extras: extrasMoney(lines), occupancy: share(money.nightsSold, nightsToSell) };
 };
 
 export async function salesByKind(store, options) {

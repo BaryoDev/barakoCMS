@@ -220,7 +220,7 @@ const CHECKS = {
 for (const [name, check] of Object.entries(CHECKS)) {
   test(name, async () => {
     const hotel = await Hotel.open();
-    hotel.as(CLERK);
+    await hotel.clerkAtWork();
     const supervisor = async (...batch) => {
       hotel.store.user = SUPERVISOR;
       try { return await hotel.store.batch(...batch); } finally { hotel.store.user = CLERK; }
@@ -232,7 +232,7 @@ for (const [name, check] of Object.entries(CHECKS)) {
 
 test('A refund by hand needs an approval as well', async () => {
   const hotel = await Hotel.open();
-  hotel.as(CLERK);
+  await hotel.clerkAtWork();
   const desk = await ByHand.open(hotel.store, Object.assign(hotel.ctx, { arrival: day(3), departure: day(4) }));
   const { payment } = await desk.go('takePayment', { booking: desk.booking, method: desk.cash.id, amount: 100 });
   const step = desk.refund();

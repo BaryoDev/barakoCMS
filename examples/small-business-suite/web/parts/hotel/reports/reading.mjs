@@ -84,6 +84,12 @@ export async function guestRooms(store) {
 export const share = (part, whole) => (whole > 0 ? dec(part).div(whole).round(4).toNumber() : 0);
 export const average = (total, count) => (dec(count).cmp(0) > 0 ? stored(dec(total).div(count)) : 0);
 
+const withVat = (lines) => ['VatableSales', 'ExemptSales', 'VatAmount'].reduce((all, field) => all.add(sumOf(lines, field)), dec(0));
+
+/** Extra beds, extra breakfasts and late check-outs, counted as the rooms are. */
+export const EXTRAS = ['ExtraBed', 'ExtraBreakfast', 'LateCheckOut'];
+export const extrasMoney = (lines) => stored(withVat(lines.filter((line) => EXTRAS.includes(line.Kind))));
+
 /** Room charges with VAT and after discounts, without the service charge, which belongs to the staff. */
 export const roomMoney = (lines) => {
   const rooms = lines.filter((l) => l.Kind === 'Room');

@@ -23,6 +23,7 @@ async function sellAndPrint(shop, said) {
   const { page, main, dialog, scan, button, box, sees, closed } = shop;
   const { note, paper } = notesFor(shop, said);
   const items = main.getByRole('list', { name: 'Items in this sale' }).getByRole('listitem');
+  await button(/^Store, /, main).click();
 
   await scan('2*MED-03');
   await scan('RIC-01');

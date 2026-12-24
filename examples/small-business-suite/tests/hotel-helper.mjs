@@ -84,8 +84,14 @@ export class Hotel {
     try { await this.store.batch(steps, { key: crypto.randomUUID() }); } finally { this.store.user = before; }
   }
 
-  async openShift(openingCash = 1000) {
-    this.ctx.shift = (await this.do('openShift', { drawer: 'Front', openingCash })).shift;
+  /** The clerk at a drawer of their own, because money goes into nobody else's. */
+  async clerkAtWork() {
+    await this.as(CLERK).openShift(1000, 'Second desk');
+    return this;
+  }
+
+  async openShift(openingCash = 1000, drawer = 'Front') {
+    this.ctx.shift = (await this.do('openShift', { drawer, openingCash })).shift;
     return this.ctx.shift;
   }
 

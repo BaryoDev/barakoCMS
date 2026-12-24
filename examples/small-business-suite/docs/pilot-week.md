@@ -24,12 +24,13 @@ at the hotel. Building the server the first time takes from several minutes to h
 | ---: | :--- | :--- | ---: |
 | 1 | Owner | Write the rooms in `rooms.csv`: number, type, floor, how many guests, price, price with breakfast, extra bed, extra breakfast | 15 |
 | 2 | Owner | Write the staff in `staff.csv`: name, position, sign-in name. Every person has a line, nobody shares one. The hotel positions are Owner, Supervisor, Front desk, Cashier, Housekeeping | 5 |
-| 3 | Installer | Run the setup tool with the two files. It makes the rooms, the prices, the ways to pay and the accounts. The passwords are in a file it names: give each person their own on paper, then put the file away | 10 |
+| 3 | Installer | Run the setup tool with the two files. It makes the rooms, the prices, the ways to pay and the accounts. Only this tool makes accounts and new passwords, not the owner's screens. The first passwords are in a file it names: give each person their own on paper, then put the file away | 10 |
 | 4 | Installer | Do the [phone check](phone-check.md) on every phone, tablet and computer the desk will use | 10 each |
 | 5 | Owner | **Setup, Business**: address, check-in and check-out times, the late check-out price, how much a clerk may pay out in a day | 5 |
 | 6 | Owner | **Setup, Tax and discounts**: read the rates it starts with. If the hotel is not registered for VAT, or has a service charge, press **Add rates**. New rates count from tomorrow at the earliest, so do this at least a day before. Leave **Confirmed by** empty until an accountant has agreed | 5 |
 | 7 | Owner | **Setup, Items**: the ten things you charge most often. An extra bed and an extra breakfast are already on the list of a room that has a price for them | 7 |
-| 8 | Owner | Compare **Setup, Rooms** and **Setup, Room prices** with your own price list | 5 |
+| 8 | Everybody | Sign in once, then **Setup, My account**: change the first password to one of your own. It needs the connection | 2 each |
+| 9 | Owner | Compare **Setup, Rooms** and **Setup, Room prices** with your own price list | 5 |
 
 A senior or a person with a disability who shares a room: the suite starts with **Their share of the room**. If your hotel gives the discount on the
 whole room today, keep doing so on your side and leave the suite as it is. The sheet will show a difference, and that is fine. Your accountant
@@ -41,7 +42,8 @@ Allow two to three minutes for each booking.
 
 A front desk clerk does this with his or her own sign-in.
 
-1. **Hotel, Shift**. Leave every count empty and press **Open the shift**. It starts with PHP 0.00. This is the set-up shift. Nobody compares it.
+1. **Hotel, Shift**. Leave every count empty, write "Set-up" as the **Drawer**, and press **Open the shift**. It starts with PHP 0.00. This is the
+   set-up shift. Nobody compares it.
 2. Guests who are in the hotel now: **New booking**, **Coming later**. Use the first day of the pilot as the arrival date, and their real room.
    Leave out the nights already slept. On the first morning, open each of them and press **Check in**.
 3. Bookings that arrive during the week: the same way, with their own dates. **Save booking**.
@@ -58,7 +60,7 @@ Train the two people who will do most of the shifts. Use made-up guests, and can
 | 5 | Sign in. Open a shift by counting the pieces of each bill and coin. Read the room calendar |
 | 8 | Book a walk-in guest, **Save and check in**, then **Take payment** on the bill that opens |
 | 5 | A guest with a senior or PWD ID: guests sharing the room, how many are seniors, the ID number and the name on it |
-| 4 | **Add charge**. Then open the charge and **Void** it: a clerk needs a supervisor's sign-in name and password for that |
+| 4 | **Add charge**. Then open the charge and **Void** it: a clerk needs a supervisor for that, who types his or her own sign-in name and password in the same window |
 | 5 | **Check out**, count and close the shift, print the daily cash report |
 | 3 | Turn on flight mode, take one more payment, look at the words **No internet, 1 waiting**, turn it off again and see it go |
 
@@ -91,8 +93,10 @@ Date: ____________ Shift: ____________ Name: ____________________
 
 - [ ] Count the drawer with the present method.
 - [ ] Sign in to the suite with your own name. The bottom of the screen says **Connected** and **Everything is sent**.
-- [ ] **Hotel, Shift**: type how many pieces there are of each bill and coin. The total must be your own count. Press **Open the shift**.
-- [ ] Nobody else has a shift open in the suite. The hotel screens use whichever is open, so do not use the till during this week.
+- [ ] **Hotel, Shift**: type how many pieces there are of each bill and coin. The total must be your own count. **Drawer** is
+      "Front desk", the same name in every shift. Press **Open the shift**.
+- [ ] The shift is in your own name. What you take goes into your own drawer, and only you or a supervisor can close it. If it says that somebody else has
+      a shift open with this drawer, that person closes first.
 - [ ] **Front desk**: compare today's arrivals and departures with your present list.
 
 **For each guest: present method first, then the suite**
@@ -103,7 +107,7 @@ Date: ____________ Shift: ____________ Name: ____________________
 - [ ] Extra bed, food or service: **Add charge**.
 - [ ] Money received: **Take payment**. The exact amount you really took, and how it was paid. For a deposit, **Take deposit**.
 - [ ] A deposit is held: **Use the deposit** on the bill before taking more money.
-- [ ] Money given back: open the payment, **Give a refund**. A supervisor signs.
+- [ ] Money given back: open the payment, **Give a refund**. A supervisor signs in the same window.
 - [ ] Registered invoice: issue it as you always do. A print of the suite never takes its place.
 - [ ] Departure: **Check out**. If the guest leaves early, the suite asks for the new leaving date first.
 
@@ -113,7 +117,8 @@ Date: ____________ Shift: ____________ Name: ____________________
 - [ ] Enter in the suite the money you really took.
 - [ ] Write the booking number and both amounts on the comparison sheet.
 - [ ] If something is left to pay, **Check out** asks **Why may the guest leave with this unsettled?** Write "pilot difference". The
-      supervisor types his or her sign-in name and password in the same window.
+      supervisor types his or her sign-in name and password in the same window. You stay signed in, and both names are kept.
+- [ ] A supervisor who works at the desk opens a shift too. Without one, or while others have a shift open, the suite asks **Into which drawer?**
 
 **If you made a typing mistake in the suite**
 
@@ -191,7 +196,7 @@ Shifts today: ______ "Our own" column filled in before the suite's report was pr
 | 6, 7, 8, 9 | The figures at the top: **Deposits taken**, with the used and returned ones under it, and **Refunds** |
 | 13, 14 | **Charges by kind**, the column **Amount**: the room, then all the others together |
 | 15, 16 | **Charges by kind**, the discount columns |
-| 17, 18 | **VAT and discounts** |
+| 17, 18 | **VAT and discounts**. A hotel that is not registered for VAT sees **Charges and discounts**, without a VAT row |
 | 19, 20, 21 | **Rooms and guests** |
 
 If your present method does not give a total, write "none". Do not work it out from the suite.
@@ -222,7 +227,7 @@ Nothing changes for the guest. The present method goes on.
 
 **Not saved yet**: the suite's computer is slow. The entry is kept and sent again by itself, which can take ten minutes. **Do not enter it a second time.**
 
-**Not accepted**: press it. Each entry says why. Correct the cause and send it again, or take it out with a supervisor. Write it on the comparison sheet.
+**Not accepted**: press it. Each entry says why. Correct the cause and send it again, or take it out and write why. Write it on the comparison sheet.
 
 **The phone, tablet or desk computer fails**
 
@@ -241,7 +246,7 @@ Nothing changes for the guest. The present method goes on.
 
 1. Count the drawer and write the count on the comparison sheet.
 2. Leave the shift in the suite open. Enter the paper notes and close it when the suite works again.
-3. The next shift starts in the suite only after that. Until then it uses paper notes.
+3. The next shift starts in the suite only after that. Until then it uses paper notes. If the clerk has gone home, a supervisor closes it: **Shift**, **Other open shifts**.
 4. Write "no connection" or "no power", with the times, on the comparison sheet.
 
 **Paper note**
@@ -323,6 +328,7 @@ Fill this in before the first day and keep it at the desk.
 | :--- | :--- | :--- |
 | I do not know which button to use | The other trained person | |
 | A wrong charge or payment I cannot void | The supervisor on duty | |
+| I forgot my password | The installer, who makes a new one with the setup tool. A supervisor or the owner cannot | |
 | The amounts differ | Nobody now. Write it on the sheet | |
 | The suite does not open, **Not accepted** stays, or the same message comes twice | The pilot contact. Give the time, the screen and the words of the message, without guest names | |
 | A guest complains about a bill | The supervisor, then the owner | |

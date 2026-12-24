@@ -116,6 +116,6 @@ await check('day', 'a senior sale, a return, the shift and the report of the day
   await keep('day');
 
   await go('#pos-sell');
-  await sees('No shift is open');
+  await sees('You have no open shift');
   await keep('no-shift');
 });

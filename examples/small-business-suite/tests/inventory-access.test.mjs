@@ -11,6 +11,7 @@ import * as stock from '../web/parts/inventory/commands.mjs';
 import { openSuggestions, stockOnHand } from '../web/parts/inventory/reports.mjs';
 import * as till from '../web/parts/pos/commands.mjs';
 import { addDays } from '../web/shell/dates.mjs';
+import { saveTaxRates } from '../web/parts/shared/tax-rates.mjs';
 import { setUpBusiness } from '../tools/setup-business.mjs';
 import { openShop, packageDocument } from './pos-helper.mjs';
 
@@ -151,6 +152,39 @@ test('A delivery puts into stock the quantity and the cost that are on its line'
   await refused(deliver(10, 30), [422], /takes the cost that is on the line/);
   await deliver(10, 60);
   assert.deepEqual(await onHand(), [30, 180, 6, 'Ready']);
+});
+
+test('A delivery claims only the VAT rate of its own day, from a supplier who charges VAT, and a return gives back the rate it came with', async () => {
+  const { as, run, item, day, place, send, seen } = await start();
+  const settings = async () => (await as('owner').list('taxSetting')).sort((a, b) => (a.data.EffectiveFrom < b.data.EffectiveFrom ? 1 : -1));
+  const before = '2024-01-01';
+  if (!(await settings()).some((entry) => entry.data.EffectiveFrom === before)) {
+    const { ReplacedOn, Ended, ...data } = (await settings())[0].data;
+    await saveTaxRates(as('owner'), { data: { ...data, EffectiveFrom: before, VatRegistered: false } });
+  }
+  const [now, unregistered] = [(await settings())[0].id, (await settings()).find((entry) => entry.data.EffectiveFrom === before).id];
+  const [charges, chargesNone] = [(await run('owner', stock.addSupplier, { name: `V ${id()}`, chargesVat: true })).id, (await run('owner', stock.addSupplier, { name: `N ${id()}` })).id];
+  const paper = async ({ Supplier = charges, BusinessDate = day, Kind = 'Receipt', Dated = BusinessDate, ...data }) => {
+    const [receipt, line] = [id(), id()];
+    const common = { Supplier, Location: place, BusinessDate };
+    await send('clerk', make('receipt', { Kind, ...common, BusinessDate: Dated }, receipt), make('receiptLine', { Receipt: receipt, ...common, Item: item, Unit: 'piece', Factor: 1, Qty: 10, UnitCost: 112, PriceIncludesVat: true, ...data }, line));
+    return line;
+  };
+  await refused(paper({ VatRate: 0.12 }), [422], /tax setting of that day/);
+  await refused(paper({ VatRate: 0.5, TaxSetting: now }), [422], /not the one in force/);
+  await refused(paper({ VatRate: 0.01, TaxSetting: now }), [422], /not the one in force/);
+  await refused(paper({ VatRate: 0.12, TaxSetting: now, Supplier: chargesNone }), [422], /does not charge VAT/);
+  for (const TaxSetting of [now, unregistered]) await refused(paper({ VatRate: 0.12, TaxSetting, BusinessDate: '2024-06-01' }), [422], /not registered for VAT on 2024-06-01/);
+  await refused(paper({ VatRate: 0.12, TaxSetting: now, Dated: '2024-06-01' }), [422], /date of its delivery/);
+
+  await paper({ VatRate: 0, Supplier: chargesNone });
+  await paper({ VatRate: 0, BusinessDate: '2024-06-01' });
+  const line = await paper({ VatRate: 0.12, TaxSetting: now });
+  assert.equal((await seen(line)).InputVat, 120);
+  const back = { Kind: 'Return', ReturnOf: line, Qty: -1 };
+  for (const VatRate of [0, 0.5]) await refused(paper({ ...back, VatRate, TaxSetting: now }), [422], /VAT it came with/);
+  await refused(paper({ ...back, VatRate: 0.12, PriceIncludesVat: false }), [422], /VAT it came with/);
+  assert.equal((await seen(await paper({ ...back, VatRate: 0.12 }))).InputVat, -12);
 });
 
 test('Only the owner or a supervisor sets a price, and a stock clerk suggests one', async () => {

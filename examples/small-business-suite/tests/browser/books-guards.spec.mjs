@@ -15,7 +15,8 @@ const SAMPLE = sampleWith(`
   await store.batch([make('shift', shift, { Key: shift, Cashier: staff.Cashier, Drawer: 'Till 1', BusinessDate: today, OpenedAt: At, OpeningCash: 500 })], { key: newId() });
   ctx.shift = shift;
   await run(books.payVoucher, { payee: 'Water station', purpose: 'Drinking water', account: '6050', amount: 100 });
-  await store.batch([{ op: 'transition', id: shift, transition: 'Close', data: { Key: shift, ClosedAt: At, CountedCash: 400, ExpectedCash: 400, OverShort: 0, Report: {} } }], { key: newId() });
+  const { inTurn } = await import('../parts/shared/turns.mjs');
+  await store.batch(await inTurn({ id: newId }, { shifts: [shift] }, [{ op: 'transition', id: shift, transition: 'Close', data: { Key: shift, ClosedAt: At, CountedCash: 400, ExpectedCash: 400, OverShort: 0, Report: {} } }]), { key: newId() });
   store.user = owner;`);
 const own = { extra: SAMPLE, business: 'sample', start: 'books-vouchers' };
 

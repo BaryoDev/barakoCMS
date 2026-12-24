@@ -35,7 +35,7 @@ export async function openShift(store, input, ctx) {
   if (cashier && me && cashier.id !== me.id) fail(`A shift is opened by the person who works in it. Ask ${cashier.Name} to sign in.`, 'cashier');
   if (!cashier?.UserId) fail(NOT_LINKED, 'cashier');
   const [same] = await listAll(store, 'shift', { where: { Drawer: drawer }, state: 'Open' });
-  if (same) fail(`Drawer ${drawer} already has an open shift, ${same.Number}. Close it first.`, 'drawer');
+  if (same) fail(`Drawer ${drawer} already has an open shift, ${same.Number || 'number follows'}. Close it first.`, 'drawer');
   const businessDate = isBlank(input.businessDate) ? today(ctx) : dayFrom(input.businessDate, 'businessDate', 'business');
   const id = ctx.id();
   const step = create('shift', id, {
@@ -47,7 +47,7 @@ export async function openShift(store, input, ctx) {
 /** Counts the drawer. Over or short is about cash only; card, cheque and other slips are compared apart, in the report. */
 export async function closeShift(store, input, ctx) {
   const shift = await getOne(store, 'shift', input.shift ?? ctx.shift, 'Choose the shift to close.', 'shift');
-  if (shift.state !== 'Open') fail(`Shift ${shift.Number} is already closed.`, 'shift');
+  if (shift.state !== 'Open') fail(`${shift.Number ? `Shift ${shift.Number}` : 'This shift, number follows,'} is already closed.`, 'shift');
   const me = await staffOf(store, ctx);
   if (me && me.id !== shift.Cashier && !mayGive(me)) fail('This is the shift of somebody else. Ask them to close it, or the owner or a supervisor.', 'shift');
   const { payments, capped, ...figures } = await drawerFigures(store, shift);

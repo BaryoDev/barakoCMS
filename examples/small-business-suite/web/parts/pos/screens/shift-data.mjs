@@ -27,7 +27,10 @@ export const salesRows = (r) => [
   ['Sales', r.vat.total, 'total'], ...vatRows(r.vat, r.saysVat),
 ].filter(Boolean);
 
-export const paymentColumns = [
+const PAYMENT_COLUMNS = [
   { key: 'Number', title: 'Number', value: (p) => p.Number ?? 'Not sent yet' }, { key: 'PaidAt', title: 'Time', type: 'datetime' }, { key: 'saleNumber', title: 'Sale' }, { key: 'Kind', title: 'What', value: (p) => PAYMENT_KINDS[p.Kind] ?? p.Kind },
   { key: 'methodName', title: 'Paid by' }, { key: 'Amount', title: 'Amount', type: 'money', total: true, value: (p) => (p.paidOut ? dec(p.Amount).neg() : p.Amount) },
 ];
+
+/** Money that somebody else took into this drawer, or out of it, is shown with their name. */
+export const paymentColumns = ({ payments }) => (payments.some((p) => p.enteredBy) ? [...PAYMENT_COLUMNS, { key: 'enteredBy', title: 'Entered by' }] : PAYMENT_COLUMNS);

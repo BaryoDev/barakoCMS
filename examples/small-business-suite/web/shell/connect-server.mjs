@@ -3,6 +3,7 @@ import { OfflineStore } from '../engine/offline-store.mjs';
 import { IndexedDbPersistence, MemoryPersistence, StoreError } from '../engine/local-store.mjs';
 import { followBusiness, canKeep, TIME_ZONE } from './connect.mjs';
 import { session, drafts } from './session.mjs';
+import { keepSession, savedSession } from './saved-session.mjs';
 import { storage } from './storage.mjs';
 import { toasts } from './notices.mjs';
 import { bringLists } from './offline.mjs';
@@ -11,7 +12,6 @@ import { today } from './dates.mjs';
 import { refusalWords } from './errors.mjs';
 import { money, qty } from './numbers.mjs';
 
-const SAVED = 'server-session';
 // A send that takes less than this is not worth a word: the status would flicker at every save.
 const QUIET_MS = 1500;
 // They may look at what others left waiting on a device, enter it again or take it out.
@@ -97,7 +97,7 @@ export async function connectServer(baseUrl, config, { packageDocument, selfTran
   const lasting = await canKeep();
   const signedOut = new Set();
   const api = new ApiStore({
-    baseUrl, packageDocument, tenant: config.tenant ?? null, onSession: (kept) => (kept ? storage.set(SAVED, kept) : storage.remove(SAVED)),
+    baseUrl, packageDocument, tenant: config.tenant ?? null, onSession: keepSession,
     onClock: () => connection.statusChanged?.(),
   });
   const connection = { store: null, notes: [], signedIn: () => connection.store !== null, onSignedOut: (fn) => signedOut.add(fn) };
@@ -139,7 +139,7 @@ export async function connectServer(baseUrl, config, { packageDocument, selfTran
       stopBringing();
       if (!keepTyping) mine.forEach((key) => storage.remove(key));
       storage.remove('lists-here');
-      storage.remove(SAVED);
+      keepSession(null);
       connection.store = null;
       toasts.clear();
       signedOut.forEach((tell) => tell());
@@ -159,8 +159,8 @@ export async function connectServer(baseUrl, config, { packageDocument, selfTran
     discard: (key, note) => offline.discard(key, note),
   });
 
-  const kept = storage.get(SAVED);
-  if (kept?.user) {
+  const kept = savedSession();
+  if (kept) {
     api.resume(kept);
     await enter();
   }

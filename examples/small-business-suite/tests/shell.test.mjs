@@ -13,6 +13,7 @@ import { makeRegistry, mayOpen } from '../web/shell/registry.mjs';
 import { makeHash, makeRouter, parseHash } from '../web/shell/router.mjs';
 import { makeRunner } from '../web/shell/runner.mjs';
 import { watchQueue, linesOf } from '../web/shell/connect-server.mjs';
+import { keepSession, savedSession } from '../web/shell/saved-session.mjs';
 import { makeSession, newId } from '../web/shell/session.mjs';
 import { makeToasts } from '../web/shell/notices.mjs';
 import { matchOptions } from '../web/shell/picker.mjs';
@@ -119,6 +120,17 @@ test('Every refusal becomes plain words, and server phrases that say nothing are
   assert.equal(isUncertain({ status: 502 }), true);
   assert.equal(isUncertain({ status: 0, offline: true }), true);
   assert.equal(isUncertain({ status: 422 }), false);
+});
+
+test('A session is found only while somebody is signed in to a server', () => {
+  assert.equal(savedSession(), null);
+  keepSession({ user: { username: 'carla@staff.invalid' }, tenant: null, token: 'made-up' });
+  assert.equal(savedSession().user.username, 'carla@staff.invalid');
+  keepSession({ token: 'made-up' });
+  assert.equal(savedSession(), null, 'Tokens without a person are no session.');
+  keepSession({ user: { username: 'carla@staff.invalid' } });
+  keepSession(null);
+  assert.equal(savedSession(), null);
 });
 
 test('Typing is kept in memory when the browser refuses storage', () => {

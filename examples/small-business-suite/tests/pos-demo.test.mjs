@@ -44,7 +44,9 @@ test('The sample store has two weeks of sales, purchases and a count, and the bo
   assert.deepEqual(check.rows, []);
   assert.equal((await store.list('stockCount', { state: 'Posted' })).length, 1);
   assert.equal((await store.list('sale', { state: 'Voided' })).length, 1);
-  assert.equal((await store.list('shift', { state: 'Open' })).length, 1);
+  const open = (await store.list('shift', { state: 'Open' })).map(({ data }) => data);
+  assert.deepEqual(open.map((shift) => [shift.Drawer, shift.BusinessDate]).sort(), [['Office', TODAY], ['Store', TODAY]]);
+  assert.equal(open.find((shift) => shift.Drawer === 'Office').Cashier, shop.staff.Owner);
   assert.equal((await store.get(shop.shift)).data.BusinessDate, TODAY);
 });
 

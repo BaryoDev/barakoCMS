@@ -9,6 +9,7 @@ import { CommandError } from '../../../engine/errors.mjs';
 import { ApproveDialog, withApproval } from '../../shared/approval-dialog.mjs';
 import { voucherList } from '../reports.mjs';
 import { typed, useChart, useShown } from './common.mjs';
+import { OutOfDrawer, useShift } from './drawer.mjs';
 import { Paper, ReportPage, Signatures } from './report.mjs';
 import { FinalPaper, useFinal } from './final.mjs';
 
@@ -139,6 +140,7 @@ export function VoucherForm({ store, ctx, run, navigate }) {
     },
   });
   const tax = useLoad(() => taxOn(store, form.values.date), [store, form.values.date]);
+  const drawer = useShift(store, ctx);
   const large = useLargeAmount({ store, ctx, date: form.values.date });
   const total = sum([...form.values.lines.map((line) => typed(line.amount)), typed(form.values.inputVat)]);
   return html`<${Screen} title="Pay money out" sub="Cash or bank money that leaves the business. What you type is kept on this device until you save.">
@@ -149,6 +151,7 @@ export function VoucherForm({ store, ctx, run, navigate }) {
       <${CostLines} ...${{ form, ctx }} options=${chart.spending} />
       <${VatToClaim} ...${{ form, tax }} />
       <${Select} label="Paid from" required options=${chart.cash} ...${form.field('paidFrom')} />
+      <${OutOfDrawer} drawer=${drawer} from=${form.values.paidFrom} />
       <${TextInput} label="Cheque or reference number" ...${form.field('reference')} />
       ${large.isLarge(total) && html`<p class="hint">${large.words}</p>`}
       ${chart.funds.length > 0 && html`<${Select} label="Fund" options=${[{ value: '', label: 'None' }, ...chart.funds]} ...${form.field('fund')} />`}

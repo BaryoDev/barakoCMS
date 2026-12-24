@@ -32,7 +32,7 @@ test('Two desks booking the same room at the same moment: one wins, the other sa
 
 test('A stay longer than one batch holds is refused with what to do', async () => {
   const hotel = await Hotel.open();
-  await refused(hotel.book({ nights: 46 }), /46 room-nights.*Split the stay/);
+  await refused(hotel.book({ nights: 46 }), /46 nights are too many to save at once\. Book until .* first, then make the stay longer/);
   assert.equal((await hotel.bill(await hotel.book({ nights: 45, deposit: { method: hotel.ids.Cash, amount: 1000 } }))).lines.length, 45);
 });
 

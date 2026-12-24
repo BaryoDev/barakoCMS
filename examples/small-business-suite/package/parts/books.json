@@ -777,7 +777,8 @@
     {"name":"Approval","displayName":"Approval","type":"reference","referenceType":"approval"},
     {"name":"ClerkDay","displayName":"Who paid without an approval, and the date","type":"string"},
     {"name":"ClerkTurn","displayName":"Place among those of that date","type":"int"},
-    {"name":"VoidReason","displayName":"Void reason","type":"text"}
+    {"name":"VoidReason","displayName":"Void reason","type":"text"},
+    {"name":"EnteredBy","displayName":"Sign-in it was entered with","type":"string"}
    ],
    "lifecycle": {
     "states": [
@@ -936,6 +937,22 @@
      "message": "The business is not registered for VAT on {{BusinessDate}}, or this entry does not name the tax setting of that day, so no VAT can be claimed. The whole amount is the cost."
     },
     {
+     "name": "own-drawer",
+     "when": "Save",
+     "if": [{"kind": "field", "field": "Shift", "op": "notEmpty", "value": ""}],
+     "let": [
+      {"kind": "field", "ref": "{{Shift}}", "contentType": "shift", "field": "Cashier", "as": "holder"},
+      {"kind": "field", "ref": "{{let.holder}}", "contentType": "staff", "field": "UserId", "as": "cashier"},
+      {"kind": "value", "value": "$CURRENT_USER", "as": "me"},
+      {"kind": "count", "contentType": "staff", "where": "UserId=$CURRENT_USER;Position=Owner", "as": "owner"},
+      {"kind": "count", "contentType": "staff", "where": "UserId=$CURRENT_USER;Position=Supervisor", "as": "supervisor"},
+      {"kind": "value", "value": "{{= ifeq(let.cashier, let.me, 1, 0) + let.owner + let.supervisor }}", "as": "may"}
+     ],
+     "all": [{"kind": "field", "field": "let.may", "op": "gt", "value": "0"}],
+     "set": {"EnteredBy": "{{let.me}}"},
+     "message": "Money goes into and out of your own drawer. Only the owner or a supervisor may use the drawer of somebody else."
+    },
+    {
      "name": "shift-open",
      "when": "Save",
      "if": [
@@ -1090,7 +1107,8 @@
     {"name":"Reference","displayName":"Deposit slip number","type":"string"},
     {"name":"Shift","displayName":"Shift","type":"reference","referenceType":"shift"},
     {"name":"Note","displayName":"Note","type":"text"},
-    {"name":"VoidReason","displayName":"Void reason","type":"text"}
+    {"name":"VoidReason","displayName":"Void reason","type":"text"},
+    {"name":"EnteredBy","displayName":"Sign-in it was entered with","type":"string"}
    ],
    "lifecycle": {
     "states": [
@@ -1200,6 +1218,22 @@
       {"kind":"member","field":"BankAccount","of":"Code","contentType":"account"}
      ],
      "message": "An account on this entry is not in the chart of accounts."
+    },
+    {
+     "name": "own-drawer",
+     "when": "Save",
+     "if": [{"kind": "field", "field": "Shift", "op": "notEmpty", "value": ""}],
+     "let": [
+      {"kind": "field", "ref": "{{Shift}}", "contentType": "shift", "field": "Cashier", "as": "holder"},
+      {"kind": "field", "ref": "{{let.holder}}", "contentType": "staff", "field": "UserId", "as": "cashier"},
+      {"kind": "value", "value": "$CURRENT_USER", "as": "me"},
+      {"kind": "count", "contentType": "staff", "where": "UserId=$CURRENT_USER;Position=Owner", "as": "owner"},
+      {"kind": "count", "contentType": "staff", "where": "UserId=$CURRENT_USER;Position=Supervisor", "as": "supervisor"},
+      {"kind": "value", "value": "{{= ifeq(let.cashier, let.me, 1, 0) + let.owner + let.supervisor }}", "as": "may"}
+     ],
+     "all": [{"kind": "field", "field": "let.may", "op": "gt", "value": "0"}],
+     "set": {"EnteredBy": "{{let.me}}"},
+     "message": "Money goes into and out of your own drawer. Only the owner or a supervisor may use the drawer of somebody else."
     },
     {
      "name": "shift-open",

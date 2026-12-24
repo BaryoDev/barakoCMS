@@ -21,6 +21,7 @@ export const splitBill = transferCharge;
 export const [takePayment, collectAccount, takeDeposit, useDeposit, returnDeposit, refundPayment, voidPayment, closeShift] = [
   payments.takePayment, payments.collectAccount, payments.takeDeposit, payments.useDeposit, payments.returnDeposit, payments.refundPayment, payments.voidPayment, shifts.closeShift,
 ].map(onBill);
+export { tooBig } from './commands/booking.mjs';
 export { mergeCustomers } from './commands/customers.mjs';
 export { openShift } from './commands/shifts.mjs';
 export { setRoomState, blockRoom, unblockRoom } from './commands/rooms.mjs';

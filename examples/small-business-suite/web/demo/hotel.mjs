@@ -148,10 +148,10 @@ class Desk {
   }
 
   /** A shift is opened by its cashier, so that one step is made under their sign-in. */
-  async openAs(cashier, input) {
+  async openAs(cashier, input, role = 'Front desk') {
     const [{ user }, { user: desk }] = [this.store, this.ctx];
     const id = this.staff.get(cashier);
-    this.store.user = { id: (await this.store.get(id)).data.UserId, name: cashier, roles: ['Front desk'] };
+    this.store.user = { id: (await this.store.get(id)).data.UserId, name: cashier, roles: [role] };
     this.ctx.user = this.store.user;
     try {
       return await this.run(openShift, { ...input, cashier: id });
@@ -188,7 +188,7 @@ class Desk {
     for (const stay of this.stays) if (stay.start === offset && !stay.expected && stay.key !== 'noShow') await this.arrive(stay);
     this.at(offset, '17:00');
     await this.events[offset]?.call(this);
-    if (offset === 0) return;
+    if (offset === 0) return this.openOffice();
 
     this.at(offset, '22:00');
     if (offset === -3) await this.afterMidnight(offset);
@@ -197,6 +197,12 @@ class Desk {
     await this.run(closeShift, { shift, counted: { ...expected, cash }, note: { [-9]: 'Fifty pesos short, counted twice.', [-4]: 'Twenty pesos over, counted twice.' }[offset] });
     this.ctx.shift = null;
     await this.run(postDay, { date: this.date(offset) });
+  }
+
+  /** Whoever tries the practice hotel starts as its owner, and money goes only into one's own drawer. The front desk's is not theirs. */
+  async openOffice() {
+    this.at(0, '07:10');
+    await this.openAs(STAFF[0][0], { drawer: 'Office', openingCount: { 100: 8, 50: 2, 20: 5 } }, 'Owner');
   }
 
   leavesOn(stay) {

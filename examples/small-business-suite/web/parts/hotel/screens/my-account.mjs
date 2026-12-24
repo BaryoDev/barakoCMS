@@ -2,10 +2,9 @@ import { html, Button, Screen, Panel, Stack, Facts, Form, Notice, TextInput, use
 import { ApiStore } from '../../../engine/api-store.mjs';
 import { packageDocument } from '../../../package/suite.mjs';
 import { serverOf } from '../../../shell/connect.mjs';
+import { keepSession, savedSession } from '../../../shell/saved-session.mjs';
 import { storage } from '../../../shell/storage.mjs';
 
-// Where the shell keeps the session of this page.
-const SESSION = 'server-session';
 const CHANGED = 'password-changed';
 const NO_INTERNET = 'A password can be changed only with internet. Try again when it is back.';
 
@@ -32,7 +31,7 @@ async function askServer(baseUrl, { token }, tenant, body) {
 /** Signs in once more with the present password, changes it, and carries on with a new session: the server ends every older one. False when that last sign-in failed. */
 async function changePassword({ current, next }) {
   const config = await fetch('./config.json').then((answer) => answer.json()).catch(() => refuse(NO_INTERNET, 'current'));
-  const kept = storage.get(SESSION);
+  const kept = savedSession();
   const baseUrl = serverOf(config);
   const made = (onSession) => new ApiStore({ baseUrl, packageDocument, tenant: kept.tenant ?? config.tenant ?? null, onSession });
   const signIn = async (store, password) => {
@@ -43,14 +42,14 @@ async function changePassword({ current, next }) {
   const own = await signIn(made(() => {}), current);
   await askServer(baseUrl, own.session, own.tenant, { currentPassword: current, newPassword: next });
   // From here on the password is changed, whatever happens to the new sign-in.
-  return made((session) => session && storage.set(SESSION, session)).login(kept.user.username, next).then(() => true, () => false);
+  return made((session) => session && keepSession(session)).login(kept.user.username, next).then(() => true, () => false);
 }
 
 export function MyAccount({ ctx }) {
-  const isReal = Boolean(storage.get(SESSION)?.user);
+  const mine = savedSession()?.user;
   return html`<${Screen} title="My account" sub="Your own name and password."><${Stack}>
-    <${Panel} title="You"><${Facts} items=${[['Name', ctx.user.name], ['Role', ctx.user.role], isReal && ['Sign-in name', storage.get(SESSION).user.username.replace(/@staff\.invalid$/, '')]].filter(Boolean)} /><//>
-    <${Panel} title="Change your password">${isReal ? html`<${PasswordForm} />` : html`<${Notice} tone="info" title="The practice copy has no passwords">In your own business you change your password here.<//>`}<//>
+    <${Panel} title="You"><${Facts} items=${[['Name', ctx.user.name], ['Role', ctx.user.role], mine && ['Sign-in name', mine.username.replace(/@staff\.invalid$/, '')]].filter(Boolean)} /><//>
+    <${Panel} title="Change your password">${mine ? html`<${PasswordForm} />` : html`<${Notice} tone="info" title="The practice copy has no passwords">In your own business you change your password here.<//>`}<//>
   <//><//>`;
 }
 
@@ -62,7 +61,7 @@ function PasswordForm() {
     initial: { current: '', next: '', again: '' }, check,
     // The page still holds the session that has just ended, so it starts afresh at once and says it then.
     submit: async (v) => {
-      if (!await changePassword(v)) { storage.remove(SESSION); setIsOut(true); return; }
+      if (!await changePassword(v)) { keepSession(null); setIsOut(true); return; }
       storage.set(CHANGED, true);
       location.reload();
     },

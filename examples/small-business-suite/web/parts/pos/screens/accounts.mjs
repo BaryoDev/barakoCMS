@@ -69,7 +69,7 @@ export function Account({ store, ctx, run, navigate, params }) {
   return html`<${Screen} title=${name || 'Account'} sub=${data?.customer.Phone} more=${data && html`<${Button} icon="print" onClick=${() => setOpen('print')}>Print the statement<//>${isManager(ctx) && html`<${Button} icon="edit" onClick=${() => setOpen('edit')}>Change details<//>`}<${Button} quiet onClick=${() => navigate('pos-accounts')}>All accounts<//>`}
     main=${data && above(data.owed) && html`<${Button} main disabled=${!till.shift} onClick=${() => setOpen('collect')}>Collect a payment<//>`}>
     <${Loading} of=${read}>${() => html`<${Stack}>
-      ${above(data.owed) && html`<${ShiftNotice} ...${{ till, ctx, navigate }} what="Money can be collected only while a shift is open." />`}
+      ${above(data.owed) && html`<${ShiftNotice} ...${{ till, ctx, navigate }} what="Money can be collected only while your shift is open." />`}
       <${KeyFigures} label="This account"><${KeyFigure} label="Owed now" type="money" value=${data.owed} /><${KeyFigure} label="Credit limit" value=${data.customer.CreditLimit === undefined || data.customer.CreditLimit === null ? 'Not set' : money(data.customer.CreditLimit)} /><//>
       ${data.customer.Address && html`<${Facts} items=${[['Address', data.customer.Address]]} />`}
       ${data.sales.length > 0 && html`<${Panel} title="Sales not paid yet"><${DataTable} caption="Sales not paid yet" rows=${data.sales} onOpen=${(s) => navigate('pos-sale', { id: s.id })} rowTone=${(s) => (late(s) ? 'wait' : '')} columns=${[

@@ -65,7 +65,7 @@ export function Layaway({ store, ctx, run, navigate, params }) {
       ${mayAct && html`<${Button} danger onClick=${() => setOpen('cancel')}>Cancel the layaway<//>`}<${Button} quiet onClick=${() => navigate('pos-layaways')}>All layaways<//>`}
     main=${mayAct && html`<${Button} main onClick=${() => setOpen('release')}>Hand over the goods<//>`}>
     <${Loading} of=${read}>${() => html`<${Stack}>
-      ${sale.state === 'Open' && html`<${ShiftNotice} ...${{ till, ctx, navigate }} what="Goods can be handed over, and money received, only while a shift is open." />`}
+      ${sale.state === 'Open' && html`<${ShiftNotice} ...${{ till, ctx, navigate }} what="Goods can be handed over, and money received, only while your shift is open." />`}
       ${sale.state === 'Open' && isLate(sale.PickUpBy, ctx) && html`<${Notice} tone="wait" title="The pick-up day is over">The goods stay put aside until they are handed over or this layaway is cancelled.<//>`}
       ${sale.state === 'Cancelled' && html`<${Notice} tone="info" title="This layaway was cancelled">${sale.EndReason}<//>`}
       ${!['Open', 'Cancelled'].includes(sale.state) && html`<${Notice} tone="info" title="The goods were handed over" action=${html`<${Button} onClick=${() => navigate('pos-sale', { id: sale.id })}>Open the sale<//>`}>${SALE_STATE[sale.state]?.label ?? sale.state}<//>`}

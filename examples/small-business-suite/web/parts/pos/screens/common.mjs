@@ -1,5 +1,6 @@
-import { html, useEffect, useLoad, useState, Button, Notice, Row, StatusTag, dec, showDate, today } from '../../../shell/kit.mjs';
+import { html, useEffect, useState, Button, Notice, StatusTag, dec, showDate, today } from '../../../shell/kit.mjs';
 import { LocalStore } from '../../../engine/local-store.mjs';
+import { DrawerChoice, NoShift, useShift } from '../../hotel/screens/drawer.mjs';
 
 export { above, below, inUse, plural, said, useLists, METHOD_KINDS, PAYMENT_KINDS, DISCOUNT_KINDS } from '../../hotel/screens/common.mjs';
 
@@ -26,29 +27,14 @@ export function SaleTag({ sale }) {
   return sale.Kind === 'Return' ? html`<${StatusTag} tone="info">Return<//>` : html`<${StatusTag} tone=${SALE_STATE[sale.state]?.tone}>${stateOf(sale)}<//>`;
 }
 
-/** The drawer this person sells from: the one chosen, their own, or the only one that is open. Money needs one; looking does not. */
-export function useTill(store, ctx) {
-  const read = useLoad(async () => {
-    const [shifts, staff] = await Promise.all([store.list('shift', { state: 'Open' }), store.list('staff')]);
-    return { open: shifts.map(flat), staff: staff.map(flat) };
-  }, [store]);
-  const { open = [], staff = [] } = read.value ?? {};
-  const me = staffOf(staff, ctx.user);
-  const shift = open.find((s) => s.id === ctx.shift) ?? open.find((s) => s.Cashier === me?.id) ?? (open.length === 1 ? open[0] : null);
-  useEffect(() => {
-    if (read.value && (shift?.id ?? null) !== (ctx.shift ?? null)) ctx.update({ shift: shift?.id ?? null, businessDate: shift?.BusinessDate ?? null });
-  }, [read.value, shift?.id, ctx.shift]);
-  return { shift, open, staff, me, loading: read.value === null, error: read.error };
-}
+/** The drawer this person sells from: their own, or one that an owner or supervisor chose by name. Money needs one; looking does not. */
+export const useTill = useShift;
 
-/** Why nothing can be sold or received now, with the way out, or a word about a shift of an earlier day. */
-export function ShiftNotice({ till, ctx, navigate, what = 'The till sells only while a shift is open.' }) {
+/** Why nothing can be sold or received now, with the way out, or a word about a shift of somebody else or of an earlier day. */
+export function ShiftNotice({ till, navigate, what = 'The till sells only while your shift is open.' }) {
   if (till.loading) return null;
-  if (!till.shift && till.open.length > 1) {
-    return html`<${Notice} tone="wait" title="Which drawer do you work from?"><${Row}>${till.open.map((s) => html`<${Button} key=${s.id} onClick=${() => ctx.update({ shift: s.id, businessDate: s.BusinessDate })}>
-      ${s.Drawer}, ${till.staff.find((p) => p.id === s.Cashier)?.Name ?? s.Number}<//>`)}<//><//>`;
-  }
-  if (!till.shift) return html`<${Notice} tone="wait" title="No shift is open" action=${html`<${Button} main onClick=${() => navigate('pos-shift')}>Open a shift<//>`}>${what}<//>`;
+  if (!till.shift) return html`<${NoShift} drawer=${till} navigate=${() => navigate('pos-shift')}>${what}<//>`;
+  if (till.shift.id !== till.own?.id) return html`<${DrawerChoice} drawer=${till} label="Whose drawer do you work in?" />`;
   if (till.shift.BusinessDate !== today()) {
     return html`<${Notice} tone="info" title=${`This shift began on ${showDate(till.shift.BusinessDate)}`} action=${html`<${Button} onClick=${() => navigate('pos-shift')}>Go to the shift<//>`}>What you sell still counts for that day. Close the shift and open a new one when the day is over.<//>`;
   }

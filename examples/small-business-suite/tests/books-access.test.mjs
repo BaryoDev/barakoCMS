@@ -230,6 +230,21 @@ test(`The report of a closed shift is final for vouchers and deposits too, ${whe
   await refused('Supervisor', make('bankDeposit', { ...deposit.data }), /closed/);
 });
 
+test(`Money comes out of the own drawer, and the owner or a supervisor may name another, ${where}`, async () => {
+  const at = await business();
+  const { allowed, refused } = bound(at);
+  const shift = await allowed('Cashier', openShift(at.staff.Cashier));
+  const deposit = () => make('bankDeposit', { ...dated(manilaToday()), FromAccount: CODES.cash, BankAccount: CODES.bank, Amount: 100, Shift: shift });
+  await refused('Front desk', voucher(100, { Shift: shift }), /own drawer/);
+  await refused('Front desk', deposit(), /own drawer/);
+  await allowed('Front desk', ...voucher(100));
+  await allowed('Cashier', ...voucher(100, { Shift: shift }));
+  await allowed('Supervisor', deposit());
+  await allowed('Supervisor', ...voucher(100, { Shift: shift }));
+  // 1,000.00 at the start, less two vouchers and one deposit of 100.00.
+  await allowed('Cashier', ...closeShift(shift, 700));
+});
+
 test(`A month closes only once its last shift is closed, ${where}`, async () => {
   const at = await business();
   const { allowed, refused } = bound(at);

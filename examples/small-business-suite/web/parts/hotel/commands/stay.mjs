@@ -1,6 +1,6 @@
 // What happens to a booking after it is made: check in, check out, cancel, no show, longer, shorter, another room.
 import {
-  addDays, clockDay, command, dayFrom, dayOf, dayText, daysBetween, dec, fail, getBooking, isBlank, later, listAll, loadFolio, mayApprove, mustBe, nowText, peso,
+  STEP_LIMIT, addDays, clockDay, command, dayFrom, dayOf, dayText, daysBetween, dec, fail, getBooking, isBlank, later, listAll, loadFolio, mayApprove, mustBe, nowText, peso,
   reasonOf, sleptIn, stayOf, stored, today,
 } from './common.mjs';
 import { approval, billOf, note } from './approvals.mjs';
@@ -13,7 +13,9 @@ import { roomLineText } from './booking.mjs';
 import { getRoom, heldOn, markRoom, mustBeFree, mustBeReady, nightsOf, priceOn, rateFor, rateOfNight, roomState } from './rooms.mjs';
 import { taxTable } from './tax.mjs';
 
-const TOO_LONG = 'This changes too many nights at once. Shorten the stay first, then make it longer again.';
+const END_IN_PARTS = 'This bill has too many nights to end in one step. Take rooms off it one by one, or make the stay shorter a few nights at a time, then try again.';
+const LONGER_IN_PARTS = 'These are too many nights for one step. Choose an earlier day first, then make the stay longer again.';
+const SHORTER_IN_PARTS = 'These are too many nights for one step. Choose a later day first, then make the stay shorter again.';
 
 export async function checkIn(store, input, ctx) {
   const { booking, nights } = await loadFolio(store, input.booking);
@@ -64,7 +66,7 @@ export async function checkOut(store, input, ctx) {
   steps.push(changeState(ctx, booking, 'CheckOut', 'CheckedOut', out, day));
   const toClean = await roomsToClean(store, booking, nights.filter((n) => !unused.includes(n)), day);
   steps.push(...toClean.map((room) => markRoom(ctx, room, 'Dirty', { Note: 'Guest checked out' })));
-  return command(ctx, steps, { id: booking.id, booking: booking.id, nightsReleased: unused.length, balance: stored(owed.balance), depositHeld: stored(owed.depositHeld) }, TOO_LONG);
+  return command(ctx, steps, { id: booking.id, booking: booking.id, nightsReleased: unused.length, balance: stored(owed.balance), depositHeld: stored(owed.depositHeld) }, END_IN_PARTS);
 }
 
 /** Gives what is still open in words, or nothing when all is settled. */
@@ -108,7 +110,7 @@ async function endBooking(store, input, ctx, name, what) {
     owed.depositHeld.cmp(0) > 0 && `${peso(owed.depositHeld)} of deposit is still held. Return it, or charge a fee and use it.`,
     owed.balance.cmp(0) < 0 && `${peso(owed.balance.neg())} was already paid. Give it back.`,
   ].filter(Boolean);
-  return command(ctx, steps, { id: booking.id, booking: booking.id, nightsReleased: nights.length, balance: stored(owed.balance), depositHeld: stored(owed.depositHeld), warnings }, TOO_LONG);
+  return command(ctx, steps, { id: booking.id, booking: booking.id, nightsReleased: nights.length, balance: stored(owed.balance), depositHeld: stored(owed.depositHeld), warnings }, END_IN_PARTS);
 }
 
 export const cancelBooking = (store, input, ctx) => endBooking(store, input, ctx, 'Cancel', 'cancelling');
@@ -146,7 +148,7 @@ export async function extendStay(store, input, ctx) {
       ...nightly.get(from.id).map((facts) => newLine(ctx, atRateOf(tax, facts.Night, withRates({ ...facts, Booking: folio.booking.id, RoomNight: held, Night: night, BusinessDate: postingDay(night, ctx) }, tax)))),
     ];
   }));
-  return command(ctx, steps, { id: folio.booking.id, booking: folio.booking.id, nights: days.length * last.length, departure }, TOO_LONG);
+  return command(ctx, steps, { id: folio.booking.id, booking: folio.booking.id, nights: days.length * last.length, departure }, LONGER_IN_PARTS);
 }
 
 const BY_NIGHT = ['Room', 'Function', 'ExtraBed', 'ExtraBreakfast'];
@@ -179,7 +181,7 @@ export async function shortenStay(store, input, ctx) {
   const dropped = dropNights(folio, unused, ctx, 'Stay made shorter');
   const { balance } = owedWithout(folio, dropped.lines);
   const warnings = balance.cmp(0) < 0 ? [`${peso(balance.neg())} was paid too much. Give it back.`] : [];
-  return command(ctx, dropped.steps, { id: folio.booking.id, booking: folio.booking.id, nightsReleased: unused.length, departure, balance: stored(balance), warnings }, TOO_LONG);
+  return command(ctx, dropped.steps, { id: folio.booking.id, booking: folio.booking.id, nightsReleased: unused.length, departure, balance: stored(balance), warnings }, SHORTER_IN_PARTS);
 }
 
 /** Moves the nights from a day on to another room. Nights already slept stay where they were. */
@@ -198,14 +200,25 @@ export async function moveRoom(store, input, ctx) {
 
   const [tax, rate] = await Promise.all([taxTable(store), input.keepPrice ? null : rateFor(store, toRoom, input.rate)]);
   const current = standing(folio.lines);
-  const steps = moving.flatMap((night) => moveNight({ night, toRoom, rate, tax, lines: current.filter((line) => line.RoomNight === night.id) }, ctx));
+  const moved = moving.map((night) => moveNight({ night, toRoom, rate, tax, lines: current.filter((line) => line.RoomNight === night.id) }, ctx));
+  const steps = moved.flat();
   if (inHouseNow) {
     const entered = steps.find((s) => s.contentType === 'roomNight');
     const { steps: keys } = await enterRooms(store, ctx, { booking: folio.booking.id, nights: [{ ...entered.data, id: entered.id }] });
     steps.push(...await leaveRooms(store, ctx, folio.booking.id, fromRoom.id), ...keys);
   }
   if (inHouseNow) steps.push(markRoom(ctx, fromRoom.id, 'Dirty', { Note: `Guest moved to room ${toRoom.Code}` }));
-  return command(ctx, steps, { id: folio.booking.id, booking: folio.booking.id, nights: moving.length, from: moving[0].Night }, TOO_LONG);
+  return command(ctx, steps, { id: folio.booking.id, booking: folio.booking.id, nights: moving.length, from: moving[0].Night }, movedInParts(moving, moved, from));
+}
+
+// The turn, the keys of both rooms, the room to clean and an approval.
+const AROUND_A_MOVE = 10;
+
+/** The last nights go first, so that the guest is never without a room in between. */
+function movedInParts(moving, moved, from) {
+  const most = Math.floor((STEP_LIMIT - AROUND_A_MOVE) / Math.max(...moved.map((steps) => steps.length)));
+  const start = moving.at(-most)?.Night;
+  return start && start > from ? `${moving.length} nights are too many to move in one step. Move the nights from ${dayText(start)} on first, then the ones before.` : undefined;
 }
 
 function moveNight({ night, toRoom, rate, tax, lines }, ctx) {

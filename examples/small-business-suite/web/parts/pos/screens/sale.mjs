@@ -73,7 +73,7 @@ export function Sale({ store, ctx, run, navigate, params }) {
       <${Button} quiet onClick=${() => navigate('pos-sales')}>All sales<//>`}
     main=${finished && above(data.owed) && html`<${Button} main onClick=${() => setOpen('collect')}>Collect ${money(data.owed)}<//>`}>
     <${Loading} of=${read}>${() => html`<${Stack}>
-      ${finished && html`<${ShiftNotice} ...${{ till, ctx, navigate }} what="Goods can be taken back, and money collected, only while a shift is open." />`}
+      ${finished && html`<${ShiftNotice} ...${{ till, ctx, navigate }} what="Goods can be taken back, and money collected, only while your shift is open." />`}
       <${SaleStory} data=${data} nameOf=${nameOf} navigate=${navigate} />
       ${noVoid && html`<p class="hint">${noVoid}</p>`}
       <${Panel} title=${sale.Kind === 'Return' ? 'What came back' : 'What was sold'}><${DataTable} caption="Items" columns=${filled(lineColumns, data.lines, ['Description', 'Qty', 'Unit', 'UnitPrice', 'LineTotal'])} rows=${data.lines} empty=${{ title: 'No items', body: 'This entry was dropped before anything was sold.' }} /><//>

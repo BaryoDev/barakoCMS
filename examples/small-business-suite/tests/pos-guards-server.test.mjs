@@ -16,7 +16,7 @@ import { packageDocument } from './pos-helper.mjs';
 const { SUITE_SERVER, SUITE_USER = 'admin', SUITE_PASSWORD = '' } = process.env;
 const live = { skip: SUITE_SERVER ? false : 'SUITE_SERVER is not set', timeout: 300000 };
 const STAFF_PASSWORD = 'Guard-Test-2026-xyz!';
-const STAFF = 'Name,Position,SignIn\nLiza Ramos,Owner,liza\nNoel Baguio,Supervisor,noel\nJun Abella,Cashier,jun\nMia Cruz,Cashier,mia\nDan Lim,Front desk,dan\n';
+const STAFF = 'Name,Position,SignIn\nLiza Ramos,Owner,liza\nNoel Baguio,Supervisor,noel\nJun Abella,Cashier,jun\nMia Cruz,Cashier,mia\nDan Lim,Front desk,dan\nTess Villar,Bookkeeper,tess\n';
 const id = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
 const DAY = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
@@ -64,7 +64,7 @@ async function prepare() {
   }, (what, text) => assert.notEqual(what, 'differs', text));
   const admin = new ApiStore({ baseUrl: SUITE_SERVER, packageDocument: document });
   await admin.login(SUITE_USER, SUITE_PASSWORD);
-  const [cashier, other, supervisor, owner, desk] = await Promise.all(['jun', 'mia', 'noel', 'liza', 'dan'].map(signIn));
+  const [cashier, other, supervisor, owner, desk, keeper] = await Promise.all(['jun', 'mia', 'noel', 'liza', 'dan', 'tess'].map(signIn));
   const staff = Object.fromEntries((await admin.list('staff')).map((entry) => [entry.data.Name.split(' ')[0].toLowerCase(), entry.id]));
   const methods = Object.fromEntries((await admin.list('payMethod')).map((entry) => [entry.data.Kind, entry.id]));
   const place = (await admin.list('location'))[0].id;
@@ -74,7 +74,7 @@ async function prepare() {
   const items = { service: goods({ Name: 'Repair', Price: 1120 }), medicine: goods({ Name: 'Cough syrup', Price: 112, DiscountEligible: true }), basic: goods({ Name: 'Soap', Price: 100 }) };
   steps.push({ op: 'create', contentType: 'itemTerms', id: id(), data: { Item: items.basic, Vat: 'Vatable', BasicGoods: true } });
   await admin.batch(steps, { key: id() });
-  const shop = { admin, cashier, other, supervisor, owner, desk, staff, methods, place, tax, items };
+  const shop = { admin, cashier, other, supervisor, owner, desk, keeper, staff, methods, place, tax, items };
   shop.shift = await openDrawer(shop);
   return shop;
 }
@@ -448,6 +448,83 @@ test('What a customer owes stays within the credit limit, also when two sales ar
   const Approval = await approved(shop, { Action: 'Credit', Subject: sale, Amount: 240 });
   const agreed = [steps[0], { ...steps[1], data: { ...steps[1].data, Approval } }];
   accepted(await shop.cashier.send(inTurn({ id }, { bills: [customer], shifts: [shop.shift] }, agreed)));
+});
+
+test('A clerk sells and takes money only in a drawer of their own', live, async () => {
+  const shop = await start();
+  const sale = await newSale(shop);
+  for (const who of ['other', 'desk', 'keeper']) refused(await shop[who].create('payment', payData(shop, { Sale: sale })), /own drawer/);
+  for (const who of ['other', 'desk']) {
+    const key = id();
+    refused(await shop[who].create('sale', saleData(shop, key), key), /own drawer/);
+  }
+  accepted(await shop.cashier.create('payment', payData(shop, { Sale: sale })));
+
+  const mine = (await shop.other.create('shift', shiftData(shop.staff.mia))).id;
+  const [held, theirs] = [id(), id()];
+  accepted(await shop.other.create('sale', saleData(shop, held, { Shift: mine, Cashier: shop.staff.mia }), held));
+  accepted(await shop.other.create('payment', payData(shop, { Shift: mine, Sale: held })));
+  // A ticket one clerk put on hold is finished by the other, but only in the drawer of who finishes it.
+  accepted(await shop.other.create('sale', saleData(shop, theirs, { Shift: mine, Cashier: shop.staff.mia }), theirs));
+  const complete = (Shift, Cashier) => shop.cashier.move(theirs, 'Complete', { Total: 0, CompletedAt: now(), Tenders: 0, Shift, Cashier, BusinessDate: DAY });
+  refused(await complete(mine, shop.staff.mia), /own drawer/);
+  accepted(await complete(shop.shift, shop.staff.jun));
+});
+
+test('A clerk gives no money back out of the drawer of somebody else, also with an approval', live, async () => {
+  const shop = await start();
+  const { sale, line, payment } = await sold(shop);
+  const back = await newSale(shop, { Kind: 'Return', ReturnOf: sale, Reason: 'Broken', Approval: await approved(shop, { Action: 'Return', Subject: sale }) });
+  accepted(await shop.cashier.create('saleLine', lineData(shop, back, { ReturnOf: line, Qty: -1, VatBack: -120, ExemptBack: 0, ListPrice: undefined })));
+  const refund = payData(shop, { Kind: 'Refund', Sale: back, RefundOf: payment, Approval: await approved(shop, { Subject: back }) });
+  refused(await shop.other.create('payment', refund), /own drawer/);
+  accepted(await shop.cashier.create('payment', refund));
+  const customer = id();
+  accepted(await shop.cashier.create('customer', { LastName: 'Digal' }, customer));
+  const layaway = await newSale(shop, { Kind: 'Layaway', Customer: customer, Basket: { lines: [{ item: shop.items.medicine, qty: 1 }], total: 112 } });
+  const deposit = await shop.cashier.create('payment', payData(shop, { Kind: 'Deposit', Sale: layaway, Amount: 50 }));
+  accepted(deposit);
+  const returned = payData(shop, { Kind: 'DepositReturn', Sale: layaway, RefundOf: deposit.id, Amount: 50, Seq: 2, Approval: await approved(shop, { Action: 'DepositReturn', Subject: layaway }) });
+  refused(await shop.desk.create('payment', returned), /own drawer/);
+  accepted(await shop.cashier.create('payment', returned));
+});
+
+test('An owner or supervisor may use the drawer of somebody else, and the server writes their name on it', live, async () => {
+  const shop = await start();
+  const drawer = await openDrawer(shop);
+  const userOf = async (entry) => (await shop.owner.get(entry)).data.UserId;
+  const [noel, liza, jun] = await Promise.all([shop.staff.noel, shop.staff.liza, shop.staff.jun].map(userOf));
+  const by = async (who, more) => {
+    const made = await shop[who].create('payment', payData(shop, { Shift: drawer, Sale: await newSale(shop), Amount: 100, ...more }));
+    accepted(made);
+    return (await shop.owner.get(made.id)).data.EnteredBy;
+  };
+  assert.deepEqual([await by('supervisor', { EnteredBy: jun }), await by('owner'), await by('cashier', { EnteredBy: noel })], [noel, liza, jun]);
+
+  const supplier = await shop.owner.create('supplier', { Name: 'Wholesaler' });
+  accepted(supplier);
+  const paid = { Supplier: supplier.id, Method: shop.methods.Cash, MethodKind: 'Cash', Amount: 40, Seq: 1, BusinessDate: DAY, PaidAt: now(), Shift: drawer };
+  refused(await shop.keeper.create('supplierPayment', paid), /own drawer/);
+  const bySupervisor = await shop.supervisor.create('supplierPayment', paid);
+  accepted(bySupervisor);
+  assert.equal((await shop.owner.get(bySupervisor.id)).data.EnteredBy, noel);
+
+  const close = { Key: drawer, ClosedAt: now(), CountedCash: 260, ExpectedCash: 260, OverShort: 0, Report: {} };
+  for (const who of ['other', 'desk']) refused(await shop[who].move(drawer, 'Close', close), /its own cashier/);
+  refused(await shop.supervisor.move(drawer, 'Close', { ...close, ClosedBy: jun }), /1 other field was sent/);
+  accepted(await shop.supervisor.move(drawer, 'Close', close));
+  assert.equal((await shop.owner.get(drawer)).data.ClosedBy, noel);
+});
+
+test('A payment that arrives late goes to the shift it was taken in, also when its cashier works in another by now', live, async () => {
+  const shop = await start();
+  const [morning, evening] = [await openDrawer(shop), await openDrawer(shop)];
+  const sale = await newSale(shop, { Shift: evening });
+  accepted(await shop.cashier.create('payment', payData(shop, { Shift: evening, Sale: sale, Amount: 10 })));
+  const earlier = await newSale(shop, { Shift: morning });
+  const late = await shop.cashier.create('payment', payData(shop, { Shift: morning, Sale: earlier, Amount: 20 }));
+  accepted(late);
+  assert.equal((await shop.owner.get(late.id)).data.Shift, morning);
 });
 
 test('Rates that were replaced are refused from the day of the new ones', live, async () => {

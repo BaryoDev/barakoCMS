@@ -614,7 +614,8 @@
     {"name":"ExpectedOther","displayName":"Expected other","type":"money","currency":"PHP"},
     {"name":"OverShort","displayName":"Over (short)","type":"money","currency":"PHP"},
     {"name":"Report","displayName":"Report","type":"json"},
-    {"name":"CloseNote","displayName":"Close note","type":"text"}
+    {"name":"CloseNote","displayName":"Close note","type":"text"},
+    {"name":"ClosedBy","displayName":"Sign-in it was closed with","type":"string"}
    ],
    "lifecycle": {
     "states": [
@@ -740,6 +741,7 @@
      "all": [
       {"kind":"field","field":"let.may","op":"gt","value":"0"}
      ],
+     "set": {"ClosedBy": "{{let.me}}"},
      "message": "A shift is closed by its own cashier, a supervisor or the owner."
     },
     {
@@ -835,6 +837,7 @@
     {"name":"Settles","displayName":"Pays off an account","type":"string"},
     {"name":"Note","displayName":"Note","type":"text"},
     {"name":"VoidReason","displayName":"Void reason","type":"text"},
+    {"name":"EnteredBy","displayName":"Sign-in it was entered with","type":"string"},
     {"name":"ApprovedBy","displayName":"Approved by","type":"reference","referenceType":"staff"},
     {"name":"Approval","displayName":"Approval","type":"reference","referenceType":"approval"}
    ],
@@ -854,6 +857,23 @@
     {"name":"OneUsePerApproval","fields":["Approval"]}
    ],
    "rules": [
+    {
+     "name": "own-drawer",
+     "when": "Save",
+     "let": [
+      {"kind":"field","ref":"{{Shift}}","contentType":"shift","field":"Cashier","as":"holder"},
+      {"kind":"field","ref":"{{let.holder}}","contentType":"staff","field":"UserId","as":"cashier"},
+      {"kind":"value","value":"$CURRENT_USER","as":"me"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Owner","as":"owner"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Supervisor","as":"supervisor"},
+      {"kind":"value","value":"{{= ifeq(let.cashier, let.me, 1, 0) + let.owner + let.supervisor }}","as":"may"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.may","op":"gt","value":"0"}
+     ],
+     "set": {"EnteredBy": "{{let.me}}"},
+     "message": "Money goes into and out of your own drawer. Only the owner or a supervisor may use the drawer of somebody else."
+    },
     {
      "name": "shift-open",
      "when": "Save",

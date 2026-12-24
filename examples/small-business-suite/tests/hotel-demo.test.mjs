@@ -34,12 +34,21 @@ test('Opening cash plus cash in less cash out is the expected cash on every day'
   assert.equal(days.length, 15);
   for (const date of days) {
     const report = await dayReport(store, { date });
-    assert.equal(report.shifts.length, 1, date);
+    assert.equal(report.shifts.length, date === TODAY ? 2 : 1, date);
     const posted = (await store.list('payment', { where: { BusinessDate: date, MethodKind: 'Cash' }, state: 'Posted' })).map((p) => (['Refund', 'DepositReturn'].includes(p.data.Kind) ? -1 : 1) * cents(p.data.Amount));
     assert.equal(cents(report.openingCash) + posted.reduce((a, b) => a + b, 0), cents(report.expectedCash), date);
     assert.equal(cents(report.openingCash) + cents(report.cashIn) - cents(report.cashOut), cents(report.expectedCash), date);
     if (date !== TODAY) assert.equal(cents(report.countedCash) - cents(report.expectedCash), cents(report.overShort), date);
   }
+});
+
+test('The owner, who is the person that starts in the practice hotel, has a drawer of their own today', async () => {
+  const open = (await store.list('shift', { state: 'Open' })).map((s) => s.data);
+  assert.deepEqual(open.map((s) => [s.Drawer, s.BusinessDate]).sort(), [['Front desk', TODAY], ['Office', TODAY]]);
+  const office = open.find((s) => s.Drawer === 'Office');
+  assert.equal((await store.get(office.Cashier)).data.UserId, OWNER.id);
+  // 5,000.00 at the front desk, and 1,000.00 in the office.
+  assert.deepEqual([office.OpeningCash, (await dayReport(store, { date: TODAY })).openingCash], [1000, 6000]);
 });
 
 test('The guest ledger in the books is the sum of the open bills at the end of every finished day', async () => {

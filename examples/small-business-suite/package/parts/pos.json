@@ -168,6 +168,22 @@
      "message": "Check the date."
     },
     {
+     "name": "own-drawer",
+     "when": "Save",
+     "let": [
+      {"kind":"field","ref":"{{Shift}}","contentType":"shift","field":"Cashier","as":"holder"},
+      {"kind":"field","ref":"{{let.holder}}","contentType":"staff","field":"UserId","as":"cashier"},
+      {"kind":"value","value":"$CURRENT_USER","as":"me"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Owner","as":"owner"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Supervisor","as":"supervisor"},
+      {"kind":"value","value":"{{= ifeq(let.cashier, let.me, 1, 0) + let.owner + let.supervisor }}","as":"may"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.may","op":"gt","value":"0"}
+     ],
+     "message": "Money goes into and out of your own drawer. Only the owner or a supervisor may use the drawer of somebody else."
+    },
+    {
      "name": "shift-open",
      "when": "Save",
      "all": [
@@ -327,6 +343,23 @@
       }
      ],
      "message": "A price that is promised must be the one in the price list."
+    },
+    {
+     "name": "complete-in-own-drawer",
+     "when": "Transition",
+     "transition": "Complete",
+     "let": [
+      {"kind":"field","ref":"{{Shift}}","contentType":"shift","field":"Cashier","as":"holder"},
+      {"kind":"field","ref":"{{let.holder}}","contentType":"staff","field":"UserId","as":"cashier"},
+      {"kind":"value","value":"$CURRENT_USER","as":"me"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Owner","as":"owner"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Supervisor","as":"supervisor"},
+      {"kind":"value","value":"{{= ifeq(let.cashier, let.me, 1, 0) + let.owner + let.supervisor }}","as":"may"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.may","op":"gt","value":"0"}
+     ],
+     "message": "Money goes into and out of your own drawer. Only the owner or a supervisor may use the drawer of somebody else."
     },
     {
      "name": "complete-in-open-shift",

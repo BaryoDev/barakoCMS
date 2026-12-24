@@ -76,6 +76,9 @@ the booking), `LateShift` (a shift of an earlier day, subject: the id the new sh
 - `auditNote`: `Staff` is the caller. `ApprovedBy` is the caller too, or the note names the approval in `Approval`.
 - `shift`: opened by its own cashier for today, a day more or less. An earlier day, such as a day without internet that is sent later, needs a
   `LateShift` approval in `Approval`, given for this shift and this day. The day stays the real one. `Close` sends `Key`, the shift's own id, and the server adds up the cash itself.
+- `payment`, `sale`, `supplierPayment`, `cashVoucher`, `bankDeposit`: the shift they name is the caller's own. Only an owner or supervisor may name the shift
+  of somebody else. The server writes who it was in `EnteredBy`, and who closed a shift in `ClosedBy`, as the sign-in's id. It asks whose shift it is and not
+  which one is the latest, so a payment that was made without internet still reaches the shift it was taken in while that is open.
 - `customer`: a change of `CreditLimit` is refused for anyone but the owner or a supervisor, also on a new customer.
 - `payment` on an account: the server adds up what the customer owes (`Settles` marks what was collected) and asks for a `Credit` approval above the limit.
 - `taxSetting`: `ReplacedOn` is the day newer rates start. From that day the older setting is refused on charges and sales, and no newer one can start while

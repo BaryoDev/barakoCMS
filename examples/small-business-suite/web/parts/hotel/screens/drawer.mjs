@@ -28,7 +28,7 @@ export function useShift(store, ctx) {
   };
   const nameOf = (s) => (s.id === own?.id ? `${s.Drawer}, your own` : `${s.Drawer}, ${staff.rows.find((p) => p.id === s.Cashier)?.Name ?? 'no name'}`);
   const drawers = [...open.rows].sort((a, b) => (b.id === own?.id) - (a.id === own?.id)).map((s) => ({ id: s.id, name: nameOf(s) }));
-  return { shift, own, open: open.rows, drawers: mayChoose ? drawers : [], choose, loading, error };
+  return { shift, own, me: me ?? null, staff: staff.rows, open: open.rows, drawers: mayChoose ? drawers : [], choose, loading, error };
 }
 
 export function NoShift({ drawer, navigate, children = 'Money can be taken only in a shift, so that each drawer can be counted.' }) {

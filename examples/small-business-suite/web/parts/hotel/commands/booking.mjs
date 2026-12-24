@@ -1,5 +1,5 @@
 import {
-  amountFrom, command, countFrom, create, dayFrom, dayOf, dayText, dec, fail, getOne, isBlank, listAll, nowText, stored, sumOf, today,
+  STEP_LIMIT, addDays, amountFrom, command, countFrom, create, dayFrom, dayOf, dayText, dec, fail, getOne, isBlank, listAll, nowText, stored, sumOf, today,
 } from './common.mjs';
 import { approval, billOf, lowerPrice, manualIn, note } from './approvals.mjs';
 import { CUSTOMER_FIELDS, currentCustomer, nameOf } from './customers.mjs';
@@ -13,14 +13,36 @@ import { taxTable } from './tax.mjs';
 
 const SOURCES = ['WalkIn', 'Phone', 'Online', 'Agent', 'Other'];
 
+// A night is held and charged, which is two steps, and one more for each kind of extra.
+const stepsOf = ({ extraBeds, extraBreakfasts }) => 2 + (above(extraBeds) ? 1 : 0) + (above(extraBreakfasts) ? 1 : 0);
+const above = (count) => Number(count || 0) > 0;
+// The turn, the guest, the booking and a deposit.
+const AROUND = 6;
+
+/**
+ * What to do when a booking is more than the store keeps in one save, or nothing when it fits: { rooms, arrival, departure, checkInNow }. The rooms
+ * and the days are enough for it, so a screen can say it before the rest is typed. The bill can then grow, because each room added is a save of its own.
+ */
+export function tooBig({ rooms, arrival, departure, checkInNow }) {
+  const nights = nightsOf(arrival, departure).length;
+  const fits = (some, days) => some.length * days <= MOST_NIGHTS && AROUND + (checkInNow ? 1 + some.length : 0) + days * some.reduce((all, room) => all + stepsOf(room), 0) <= STEP_LIMIT;
+  if (rooms.length === 0 || fits(rooms, nights)) return '';
+  const most = rooms.findLastIndex((_, i) => fits(rooms.slice(0, i + 1), nights)) + 1;
+  if (most > 0) {
+    const left = rooms.length - most;
+    return `${rooms.length} rooms for ${nights} nights are too much to save at once. Save ${most} of the rooms first, then open the bill and add the other ${left === 1 ? 'room' : left} there.`;
+  }
+  const days = Array.from({ length: nights }, (_, i) => nights - i).find((count) => fits(rooms.slice(0, 1), count));
+  return `${nights} nights are too many to save at once. Book ${rooms.length > 1 ? 'one room ' : ''}until ${dayText(addDays(arrival, days))} first, then make the stay longer on the bill.`;
+}
+
 /** Books rooms for a guest: one held night and one charge for every room and night, all saved together or not at all. */
 export async function book(store, input, ctx) {
   const stay = stayFrom(input, ctx);
   const guest = await guestFor(store, input.customer, ctx);
   const rooms = await roomsFor(store, input.rooms);
-  if (stay.days.length * rooms.length > MOST_NIGHTS) {
-    fail(`This is ${stay.days.length * rooms.length} room-nights. One booking can hold ${MOST_NIGHTS}. Split the stay into two bookings.`, 'departure');
-  }
+  const over = tooBig(input);
+  if (over) fail(over, 'departure');
   await mustBeFree(store, rooms.map((r) => r.room), stay.days);
   if (input.checkInNow) await readyToEnter(store, stay, rooms, ctx);
 
@@ -44,7 +66,7 @@ export async function book(store, input, ctx) {
   return command(ctx, steps, {
     id: booking, booking, customer: guest.id, nights: stay.days.length * rooms.length, total, choice: choiceOf(chosen),
     warnings: [...capacityWarnings(rooms, people.all), ...await otherBookings(store, guest)],
-  }, 'This booking is too long to save at once. Split the stay into two bookings.');
+  }, 'This booking is too much to save at once. Save fewer rooms or nights first, then add the others on the bill.');
 }
 
 export const typedPrice = (store, input, ctx, { room, price, listed, typed }, booking) => lowerPrice(store, input, ctx, {
@@ -65,7 +87,7 @@ export async function agreedDiscount(store, input, ctx, booking) {
 async function otherBookings(store, guest) {
   if (guest.steps.length > 0) return [];
   const open = (await listAll(store, 'booking', { where: { Customer: guest.id } })).filter((b) => ['Reserved', 'InHouse'].includes(b.state));
-  return open.length > 0 ? [`${guest.name} already has another booking: ${open.map((b) => b.Number).join(', ')}.`] : [];
+  return open.length > 0 ? [`${guest.name} already has another booking: ${open.map((b) => b.Number || 'number follows').join(', ')}.`] : [];
 }
 
 function stayFrom(input, ctx) {

@@ -153,7 +153,7 @@ for (const [what, act, action] of APPROVED) {
     // The booking in the case itself takes room 101 on a later day, so it never meets this one.
     const book = hotel.book.bind(hotel);
     hotel.book = (more) => book({ from: 5, ...more });
-    hotel.as(CLERK);
+    await hotel.clerkAtWork();
     await refused(act(hotel, booking, line, payment), /owner or a supervisor/);
     hotel.approver = hotel.ids['Front desk'];
     await refused(act(hotel, booking, line, payment), /Dan Lim cannot approve this/);

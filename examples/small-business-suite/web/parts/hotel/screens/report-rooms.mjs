@@ -6,14 +6,14 @@ import { ReportPrint as PrintSheet, ReportScreen } from './report-kit.mjs';
 
 const sold = (first, available) => (v) => [
   ...first, { key: 'nightsSold', title: 'Nights sold', type: 'number', total: v.nightsSold }, { key: 'available', title: 'Nights to sell', type: 'number', value: (r) => available(r, v), total: true },
-  { key: 'occupancy', title: 'Occupancy', value: (r) => percent(r.occupancy), total: percent(v.occupancy) }, { key: 'revenue', title: 'Room revenue', type: 'money', total: v.revenue }, ...(v.extras === undefined ? [] : [{ key: 'extras', title: 'Extras', type: 'money', total: v.extras }]), ...(v.saysVat ? [{ key: 'netRevenue', title: 'Without VAT', type: 'money', total: v.netRevenue }] : []),
+  { key: 'occupancy', title: 'Occupancy', value: (r) => percent(r.occupancy), total: percent(v.occupancy) }, { key: 'revenue', title: 'Room revenue', type: 'money', total: v.revenue }, ...(v.saysVat ? [{ key: 'netRevenue', title: 'Without VAT', type: 'money', total: v.netRevenue }] : []), { key: 'extras', title: 'Extras', type: 'money', total: v.extras },
   { key: 'averageRate', title: 'Average price', type: 'money', total: v.averageRate }];
 
 export const RoomRevenue = ({ store, ctx }) => html`<${ReportScreen} ...${{ store, ctx }} title="Room revenue" name="room-revenue" load=${roomRevenue} intro="What the rooms earned, counted on the night they were slept in."
   print=${(p) => html`<${PrintSheet} name="room-revenue" ...${p} />`}
-  figures=${(v) => [{ label: 'Room revenue', value: v.revenue, type: 'money', note: v.saysVat ? 'With VAT, after discounts' : 'After discounts' }, { label: 'Nights sold', value: v.nightsSold }, { label: 'Occupancy', value: percent(v.occupancy) }, { label: 'Average price of a night', value: v.averageRate, type: 'money' }]}
+  figures=${(v) => [{ label: 'Room revenue', value: v.revenue, type: 'money', note: v.saysVat ? 'With VAT, after discounts' : 'After discounts' }, { label: 'Nights sold', value: v.nightsSold }, { label: 'Occupancy', value: percent(v.occupancy) }, { label: 'Extras', value: v.extras, type: 'money', note: 'Extra beds and breakfasts, late check-outs' }, { label: 'Average price of a night', value: v.averageRate, type: 'money' }]}
   tabs=${[
-    { id: 'room', title: 'By room', rows: (v) => v.byRoom, columns: sold([{ key: 'room', title: 'Room' }, { key: 'type', title: 'Type' }], (r, v) => v.days) },
+    { id: 'room', title: 'By room', rows: (v) => v.byRoom, columns: sold([{ key: 'room', title: 'Room' }, { key: 'type', title: 'Type' }], (r, v) => (r.id === 'none' ? 0 : v.days)) },
     { id: 'type', title: 'By type', rows: (v) => v.byType, columns: sold([{ key: 'type', title: 'Type' }, { key: 'rooms', title: 'Rooms', type: 'number', total: true }], (r, v) => v.days * r.rooms) }]} />`;
 
 export const AgentReport = ({ store, ctx, navigate }) => html`<${ReportScreen} ...${{ store, ctx }} title="Agent commission" name="agent-commission" load=${agentCommission} intro="For guests who arrived on these days, from their bills as they stand now."

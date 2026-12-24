@@ -369,6 +369,8 @@ async function oneDay(shop, day, number, { last }) {
   }
   if (last) {
     await shop.run(pos.parkTicket, { label: 'Lady in the blue dress', lines: [shop.line('DRI-02', 2), shop.line('SNA-02', 3)] });
+    // Whoever tries the practice store starts as its owner, and a customer's payment goes only into one's own drawer.
+    await shop.at(day, 7, 10).manage(pos.openShift, { drawer: 'Office', cashier: shop.boss, openingCount: { 100: 8, 50: 2, 20: 5 }, businessDate: day });
     return;
   }
   const [shift] = (await listAll(shop.store, 'shift', { where: { BusinessDate: day } })).filter((row) => row.id === shop.shift);
@@ -381,7 +383,7 @@ async function oneDay(shop, day, number, { last }) {
   }
 }
 
-/** Fills an empty store with two weeks of business that ends today, with today's shift still open. */
+/** Fills an empty store with two weeks of business that ends today, with today's shifts of the cashier and the owner still open. */
 export async function buildShop(store, { today, users = [] }) {
   const luck = dice(20260704);
   const people = Object.fromEntries(['Owner', 'Cashier'].map((role) => [role, users.find((user) => user.role === role) ?? { id: `sample-${role.toLowerCase()}`, name: role, role, roles: [role] }]));

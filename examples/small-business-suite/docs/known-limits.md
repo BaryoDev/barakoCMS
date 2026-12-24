@@ -33,6 +33,22 @@ for that. Change the password when a person leaves, and switch their sign-in off
 **When you change your prices.** The usual price is the one of the day a charge was written. A new price list does not change
 what an earlier day report shows.
 
+**Long stays and groups.** One save holds a limited number of nights. "Extras" are an extra bed and an extra breakfast each night.
+
+| In one save | Without extras | Extra bed | Extra bed and breakfast |
+| :--- | ---: | ---: | ---: |
+| 1 room | 45 nights | 30 nights | 23 nights |
+| 2 rooms | 22 nights | 15 nights | 11 nights |
+| 5 rooms | 8 nights | 5 nights | 4 nights |
+| 10 rooms | 4 nights | 2 nights | 2 nights |
+
+A bill can grow beyond that. When you choose the rooms and dates, the screen says how many rooms to save first. Add the others on the same bill
+with "Add another room", or make the stay longer there. Each of these saves is complete, but they are separate: until you have added the last
+room, somebody else can still book it. For a group, add the rooms right away.
+
+- **Calling off a large group** also takes several steps. Take rooms off the bill first, then cancel the rest. The screen says so.
+- **Moving a guest to another room** works for 22 nights at a time without extras. Move the last nights first. The screen names the day.
+
 **Cash between two shifts.** When a shift opens with less cash than the last one counted, "Hotel day" shows the difference as "Taken out between
 shifts". The suite does not know where it went. Compare it with your bank slips.
 
@@ -64,3 +80,4 @@ shifts". The suite does not know where it went. Compare it with your bank slips.
 | **A device that is lost or broken before it sent its entries.** | Those entries are gone. Nobody can see that they existed. | Look at the bottom of the screen for what waits. After a loss, compare the last hours with your paper. |
 | **Two devices without internet do not see each other.** | Both may give away the same room. The second is refused when it is back. | Use one device for the desk while the internet is gone. |
 | **An approval needs the internet**, because the server checks the password. | Voids, refunds and lower prices by a clerk wait until it is back. | Write them down, or let a supervisor sign in. |
+| **Accounts are made only by the administrator of the server**, with the setup tool. The owner's screens cannot make one, or give a new password to somebody who forgot. | A new or forgetful person waits for whoever looks after the server. | Everybody who is signed in changes their own password in Setup, My account. For the rest, Setup, Staff shows the command. |

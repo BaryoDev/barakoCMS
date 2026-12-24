@@ -5,6 +5,7 @@ import { CODES } from '../chart.mjs';
 import { depositToBank, voidDeposit } from '../commands.mjs';
 import { depositList } from '../reports.mjs';
 import { useBalances, useChart } from './common.mjs';
+import { OutOfDrawer, useShift } from './drawer.mjs';
 import { FinalPaper, useFinal } from './final.mjs';
 import { ReportPage } from './report.mjs';
 import { VoidTag, plainName } from './vouchers.mjs';
@@ -43,7 +44,7 @@ export function DepositsScreen({ store, ctx, run, navigate }) {
     ${shown && html`<${ShowDeposit} ...${{ store, run, navigate }} deposit=${shown} nameOf=${chart.nameOf} onClose=${() => setShown(null)} />`}`;
 }
 
-function DepositDialog({ ctx, run, chart, balances, onClose }) {
+function DepositDialog({ store, ctx, run, chart, balances, onClose }) {
   const form = useForm({
     draft: 'books-deposit', initial: { date: ctx.businessDate, from: CODES.cash, amount: '', fee: '', bankAccount: CODES.bank, bank: '', reference: '', note: '' },
     check: ({ amount, fee }) => ({ amount: checkMoney(amount, { required: true, min: '0.01' }), fee: checkMoney(fee) }),
@@ -52,12 +53,14 @@ function DepositDialog({ ctx, run, chart, balances, onClose }) {
       onClose();
     },
   });
+  const drawer = useShift(store, ctx);
   const { from, amount } = form.values;
   const held = balances?.get(from) ?? dec(0);
   const tooMuch = !checkMoney(amount) && amount && dec(amount).cmp(held) > 0;
   return html`<${Dialog} open title="Deposit to the bank" onClose=${onClose}>
     <${Loading} of=${chart}>${() => html`<${Form} form=${form} submitLabel="Save the deposit" onCancel=${onClose}>
       <${Select} label="From" required options=${chart.cash.filter((account) => account.value !== CODES.bank)} hint=${balances ? `The books show ${php(held)} there now.` : undefined} ...${form.field('from')} />
+      <${OutOfDrawer} ...${{ drawer, from }} />
       <${MoneyInput} label="Amount" required ...${form.field('amount')} />
       ${tooMuch && html`<${Notice} tone="wait">This is more than the books show. Check the amount, or post the day first.<//>`}
       <${DateInput} label="Date" required ...${form.field('date')} />
