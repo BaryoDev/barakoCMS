@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>PhSchool.Module.Tests</RootNamespace>
+    <FluentAssertionsSkill>false</FluentAssertionsSkill>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FluentAssertions" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\PhSchool.Module\PhSchool.Module.csproj" />
+    <ProjectReference Include="..\..\..\..\BarakoCMS.Testing\BarakoCMS.Testing.csproj" />
+  </ItemGroup>
+
+</Project>

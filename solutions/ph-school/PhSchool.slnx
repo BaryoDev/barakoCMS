@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PhSchool.Module/PhSchool.Module.csproj" />
+    <Project Path="src/PhSchool.Rules/PhSchool.Rules.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PhSchool.Module.Tests/PhSchool.Module.Tests.csproj" />
+    <Project Path="tests/PhSchool.Rules.Tests/PhSchool.Rules.Tests.csproj" />
+  </Folder>
+  <Project Path="../../BarakoCMS.Abstractions/BarakoCMS.Abstractions.csproj" />
+  <Project Path="../../BarakoCMS.Testing/BarakoCMS.Testing.csproj" />
+  <Project Path="../../barakoCMS/barakoCMS.csproj" />
+</Solution>
