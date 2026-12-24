@@ -15,7 +15,8 @@ namespace PhSchool.Module.Tests;
 /// other entries beside them. It fills a database of its own for some minutes, so it runs only when asked for:
 /// <c>dotnet run --project tests/PhSchool.Module.Tests -- -explicit only -class PhSchool.Module.Tests.SpeedTests</c>.
 /// </summary>
-public sealed class SpeedTests(SchoolHost host) : IClassFixture<SchoolHost>
+[Collection(nameof(SchoolCollection))]
+public sealed class SpeedTests(SchoolHost host)
 {
     private static readonly int Schools = int.Parse(Environment.GetEnvironmentVariable("PHSCHOOL_SPEED_SCHOOLS") ?? "5", CultureInfo.InvariantCulture);
     private const int LearnersOfYear = 500;

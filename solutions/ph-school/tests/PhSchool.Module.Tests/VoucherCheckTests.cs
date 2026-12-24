@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using barakoCMS.Models;
 using FluentAssertions;
+using Npgsql;
 using PhSchool.Module.ContentTypes;
 using Xunit;
 using static PhSchool.Module.Tests.TestSchool;
@@ -371,15 +372,18 @@ public class VoucherCheckTests(SchoolHost host)
             await school.AddAsync(school.Teacher, SchoolTypes.AttendanceDay, new { Enrolment = enrolment, school.Section, Day = $"2027-07-{day:00}", Mark = "absent" });
         }
 
-        await using (var elsewhere = host.OpenSession((await TestSchool.OpenAsync(host)).Slug))
+        // The same enrolment and section in another school, which no save would take.
+        var other = await TestSchool.OpenAsync(host);
+        var present = await other.AddAsync(other.Teacher, SchoolTypes.AttendanceDay, new { Enrolment = await other.EnrolAsync(await other.AddLearnerAsync()), other.Section, Day = "2027-07-20", Mark = "present" });
+        await using (var db = new NpgsqlConnection(host.ConnectionString))
         {
-            elsewhere.Store(new Content
-            {
-                Id = Guid.NewGuid(),
-                ContentType = SchoolTypes.AttendanceDay,
-                Data = new() { ["Enrolment"] = enrolment.ToString(), ["Section"] = school.Section.ToString(), ["Day"] = "2027-07-20", ["Mark"] = "present" },
-            });
-            await elsewhere.SaveChangesAsync(Ct);
+            await db.OpenAsync(Ct);
+            await using var same = new NpgsqlCommand(
+                "update mt_doc_contents set data = jsonb_set(jsonb_set(data, '{Data,Enrolment}', to_jsonb(@enrolment)), '{Data,Section}', to_jsonb(@section)) where id = @id", db);
+            same.Parameters.AddWithValue("enrolment", enrolment.ToString());
+            same.Parameters.AddWithValue("section", school.Section.ToString());
+            same.Parameters.AddWithValue("id", present);
+            (await same.ExecuteNonQueryAsync(Ct)).Should().Be(1);
         }
 
         var found = Findings(await CheckAsync(school.Principal)).Where(f => Severity(f) == "Error").ToList();

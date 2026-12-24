@@ -32,6 +32,12 @@ internal static class LockedGrades
 
 internal sealed class ClassHook(IDocumentSession session) : SchoolHook
 {
+    public const string Accept = "AcceptOpenAverages";
+
+    public const string OpensAverages =
+        "Every term of this section is locked. A new class has no grades yet, so nobody in the section would have a general average or be promoted until it is graded and locked. "
+        + $"To add it all the same, send {Accept} as true.";
+
     private readonly SchoolEntries _entries = new(session);
 
     public override string ContentType => SchoolTypes.Class;
@@ -48,6 +54,14 @@ internal sealed class ClassHook(IDocumentSession session) : SchoolHook
         {
             await TermStates.HoldClassAsync(session, entry.EntryId, ct);
             errors.AddRange(await TermStates.AnyLockedAsync(_entries, [entry.EntryId], ct) ? [LockedGrades.Fixed] : []);
+        }
+
+        if (context.IsCreate && entry.YesNo(Accept) != true)
+        {
+            // The same lock as a lock of a term, so the last one cannot come in beside this.
+            var section = await FollowAsync(context, entry, "Section", SchoolTypes.Section, ct);
+            await TermStates.HoldSectionAsync(session, section.EntryId, ct);
+            errors.AddRange(await TermStates.IsYearClosedAsync(_entries, section, ct) ? [OpensAverages] : []);
         }
 
         return errors;

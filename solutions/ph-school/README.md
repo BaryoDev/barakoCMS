@@ -343,6 +343,11 @@ A school role gets each new field to read once. A field you took away from a rol
 To see why a school was not brought up to date, sign in there as `admin` and press Staff, "Add what this version needs",
 which does the same and says in full what it added and what it left. Without the screens it is `POST /api/schools/setup`.
 
+A term that was locked by a version that kept no grades still changed with its records. The first start after the update
+keeps its grades once, as the records give them on that day, and the log names every such term (`gradesKept` in the
+answer of `POST /api/schools/setup`). What the grades were on the day of the lock is not known any more, so compare them
+with the cards you issued.
+
 The first start after an update may also make database indexes, which takes longer when there are many records. The log says so.
 
 ### Erasing a record
@@ -350,7 +355,8 @@ The first start after an update may also make database indexes, which takes long
 Only the `admin` of the whole computer can erase, with `DELETE /api/contents/{id}/erase`, and it cannot be undone. A
 record is refused while anything else names it, and the answer says what does. These stay in any case: an entry in an
 account, a billing line that was sent, a grant that was active, the due dates of an account that has entries, attendance
-of a closed term, and whatever is behind a locked term. A mistake in one of those is corrected the way its screen says.
+of a closed term, and whatever is behind a locked term, also when the grade was locked in the section a learner moved to.
+When somebody erases a record while somebody else saves one that names it, one of the two is refused. A mistake in one of those is corrected the way its screen says.
 
 So a learner who only applied can be erased, last of all after their guardian, papers and application. A learner with
 charges or in a locked term cannot. What a school has to keep and for how long, and what it answers a family that asks

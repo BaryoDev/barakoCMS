@@ -73,9 +73,7 @@ internal abstract class GradeHook(IDocumentSession session) : SchoolHook
             return [];
         }
 
-        // On a session of its own: loading on the writer's would replace the version its save is bound to.
-        await using var committed = session.DocumentStore.QuerySession(session.TenantId);
-        var now = await committed.LoadAsync<Content>(id, ct);
+        var now = (await StoredNow.LoadAsync(session, [id], ct)).GetValueOrDefault(id);
         var before = new EntryReader(id, ContentType, read);
         return now is null || now.Data.Keys.Union(read.Keys).Any(f => !before.SameAs(new EntryReader(now, ContentType), f)) ? [ChangedMeanwhile] : [];
     }
