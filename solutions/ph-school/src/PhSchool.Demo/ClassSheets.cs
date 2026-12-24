@@ -24,7 +24,7 @@ internal static class ClassSheets
             today is null || today.NoClassReason is not null || rows.All(r => today.Marks.ContainsKey(r.Row.LearnerId)),
             [
                 .. state.Enrolments.Where(e => e.Status == EnrolmentStatus.Applied)
-                    .Select(e => new Applicant(e.LearnerId, Say.FullName(state.Learners.First(l => l.Id == e.LearnerId)))),
+                    .Select(e => new Applicant(e.LearnerId, PersonNames.Display(state.Learners.First(l => l.Id == e.LearnerId)))),
             ]);
     }
 
@@ -32,7 +32,7 @@ internal static class ClassSheets
         state.Enrolments.Where(e => e.Status == EnrolmentStatus.Enrolled && e.SectionId == state.Section.Id)
             .Select(e => (Learner: state.Learners.First(l => l.Id == e.LearnerId), Enrolment: e))
             .OrderBy(x => x.Learner.Sex)
-            .ThenBy(x => Say.FullName(x.Learner), StringComparer.OrdinalIgnoreCase);
+            .ThenBy(x => PersonNames.Display(x.Learner), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Someone who enrolled before classes opened is on the register from the first day of class.</summary>
     public static DateOnly FirstDay(DemoState state, Enrolment enrolment) =>
@@ -41,7 +41,7 @@ internal static class ClassSheets
     /// <summary>Moves the practice date and opens an attendance day for each weekday passed.</summary>
     public static Change MoveToday(DemoState state, string date)
     {
-        DateOnly last = state.Policy.MonthlyDueDates[^1].AddDays(16);
+        DateOnly last = state.Policy.Enrolment.Dates!.LastDay;
         if (!Say.TryDate(date, out DateOnly today) || today < state.Today || today > last)
         {
             return Change.Refused(new FieldError("today", $"Choose a day from {Say.Day(state.Today)} to {Say.Day(last)}. To go back, press Undo."));
@@ -84,7 +84,7 @@ internal static class ClassSheets
         Mark[] marks = [.. state.Days.Where(d => d.Marks.ContainsKey(learner.Id)).Select(d => d.Marks[learner.Id])];
         ClassRow row = new(
             learner.Id,
-            Say.FullName(learner),
+            PersonNames.Display(learner),
             learner.Lrn,
             learner.Sex,
             FirstDay(state, enrolment),

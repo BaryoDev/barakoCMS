@@ -58,7 +58,7 @@ button:hover,.button:hover{background:var(--wash)}
 button.main,.button.main{background:var(--pen);color:var(--pen-ink);font-weight:700}
 button.main:hover,.button.main:hover{background:color-mix(in srgb,var(--pen) 88%,var(--ink))}
 button:disabled{opacity:.45;cursor:default}
-.link{border:0;padding:8px 0;min-height:44px;text-decoration:underline;text-underline-offset:3px}
+.link{border:0;text-align:start;padding:8px 0;min-height:44px;text-decoration:underline;text-underline-offset:3px}
 :focus-visible{outline:3px solid var(--red);outline-offset:2px}
 a{color:var(--pen)}
 .actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
@@ -135,6 +135,18 @@ tfoot tr:first-child>*{border-top:2px solid var(--rule)}
 .paper{background:#fff;border:1.5px solid var(--soft);padding:18px;color-scheme:light}
 .paper table{table-layout:fixed;border-collapse:collapse;margin-inline:auto;color:#111;font-family:Arial,"Liberation Sans",sans-serif}
 .paper td{border:0;padding:2px 3px;height:22px;line-height:1.25;vertical-align:middle;overflow:hidden}
+.paper.tall{max-height:min(70vh,620px);overflow:auto;padding:10px}
+.paper.tall td{overflow-wrap:break-word;height:18px}
+.address{margin-top:16px}
+.address code{font:inherit;font-weight:700;user-select:all;overflow-wrap:anywhere;padding:8px 12px;border:1.5px solid var(--rule);background:var(--wash);border-radius:6px;max-width:100%}
+.pick{margin-top:20px;padding:16px;border:2px dashed var(--pen);border-radius:8px}
+input[type=file]{border:0;padding:0;min-height:48px;background:transparent}
+input[type=file]::file-selector-button{font:inherit;font-weight:700;min-height:44px;padding:8px 16px;margin-inline-end:12px;border:0;border-radius:8px;background:var(--pen);color:var(--pen-ink);cursor:pointer}
+#blank-status:not(:empty){margin-top:12px;font-weight:700}
+#blank-problem{margin-top:12px}
+#blank-problem:focus,#filled:focus{outline:none}
+#filled-notes{margin-top:10px}
+#stays-empty h4{margin-top:0}
 .paper td.line{border:1px solid #555}
 
 .card{background:var(--card);border:1.5px solid var(--folder-edge);border-radius:4px;padding:clamp(16px,3vw,32px);display:grid;gap:28px;box-shadow:6px 6px 0 color-mix(in srgb,var(--folder-edge) 35%,transparent)}

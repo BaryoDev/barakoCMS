@@ -5,12 +5,13 @@ using PhSchool.Rules.Vouchers;
 namespace PhSchool.Demo;
 
 /// <summary>One mistake to put in the copy of the records that the check reads. The school's own records stay as they are.</summary>
-internal sealed record PlantedMistake(string Code, string Label, string What, Func<VoucherRecords, VoucherRecords> Plant);
+internal sealed record PlantedMistake(string Code, string Label, string What, Func<VoucherRecords, VoucherRecords> Plant, bool IsRare = false);
 
 internal static class PlantedMistakes
 {
     private const string Learner = "learner-3";
     private const string OtherLearner = "learner-1";
+    private const string NoVoucher = "learner-2";
     private static readonly DateOnly LeftOn = new(2027, 6, 25);
 
     public static IReadOnlyList<PlantedMistake> All { get; } =
@@ -32,8 +33,8 @@ internal static class PlantedMistakes
         new(
             "amount-differs",
             "Billed the wrong amount",
-            $"{Learner} is now billed 500.00 more than the grant.",
-            r => r with { BillingLines = Edit(r.BillingLines, l => l.LearnerId == Learner, l => l with { Amount = l.Amount + Centavos.FromPesos(500m) }) }),
+            $"{Learner} is now billed 500.00 less than the grant.",
+            r => r with { BillingLines = Edit(r.BillingLines, l => l.LearnerId == Learner, l => l with { Amount = l.Amount - Centavos.FromPesos(500m) }) }),
         new(
             "not-enrolled",
             "Billed, but never enrolled",
@@ -55,6 +56,87 @@ internal static class PlantedMistakes
             "A paper is missing",
             $"The proof of income class of {Learner} is now not on file.",
             r => r with { Documents = [.. r.Documents!.Where(d => d.LearnerId != Learner || d.Kind != "proof-of-income-class")] }),
+        .. Rare(),
+    ];
+
+    /// <summary>These are harder to see in the records. Two of them need a programme rule nobody here has read, so one is made up.</summary>
+    private static PlantedMistake[] Rare() =>
+    [
+        new(
+            "enrolled-twice",
+            "Enrolled twice at once",
+            $"{Learner} now has two enrolments at the same time.",
+            r => r with { Enrolments = [.. r.Enrolments, r.Enrolments.First(e => e.LearnerId == Learner) with { Id = "enrolment-3-again" }] },
+            true),
+        new(
+            "impossible-attendance",
+            "Attendance that cannot be",
+            $"{Learner} now has 3 more days present in June than there were school days.",
+            r => r with
+            {
+                Attendance = Edit(r.Attendance!, a => a.LearnerId == Learner && a.Month.Month == 6, a => a with { DaysPresent = a.SchoolDays + 3 }),
+            },
+            true),
+        new(
+            "lrn-on-another",
+            "One LRN, two learners",
+            $"{NoVoucher}, who has no voucher, now has the same LRN as {Learner}.",
+            r => r with { Learners = Edit(r.Learners, l => l.Id == NoVoucher, l => l with { Lrn = Line(r, Learner).Lrn }) },
+            true),
+        new(
+            "certificate-on-another",
+            "Certificate on another grant",
+            $"{NoVoucher}, who is not on the bill, now has a grant with the certificate number of {Learner}.",
+            r => r with
+            {
+                Grants = [.. r.Grants, r.Grants.First(g => g.LearnerId == Learner) with { Id = "grant-2", LearnerId = NoVoucher }],
+            },
+            true),
+        new(
+            "wrong-year",
+            "Wrong school year",
+            $"The bill for {Learner} now says school year 2028-2029.",
+            r => r with { BillingLines = Edit(r.BillingLines, l => l.LearnerId == Learner, l => l with { SchoolYear = new SchoolYear(2028) }) },
+            true),
+        new(
+            "wrong-instalment",
+            "An instalment that does not exist",
+            $"{Learner} is now billed for instalment 3. The program is made to pay in 2, only for this trial.",
+            r => r with
+            {
+                Programmes = Edit(r.Programmes, p => p.Id == VoucherDesk.Programme, p => p with { InstalmentsPerYear = PolicyValue<int>.Assumed(2, "Made up for this page.") }),
+                BillingLines = Edit(r.BillingLines, l => l.LearnerId == Learner, l => l with { Instalment = 3 }),
+            },
+            true),
+        new(
+            "impossible-amount",
+            "An amount that cannot be",
+            $"{Learner} is now billed for less than zero.",
+            r => r with { BillingLines = Edit(r.BillingLines, l => l.LearnerId == Learner, l => l with { Amount = -l.Amount }) },
+            true),
+        new(
+            "impossible-charges",
+            "Fees below zero",
+            $"The tuition charged to {Learner} is now below zero.",
+            r => r with { Charges = Edit(r.Charges!, c => c.LearnerId == Learner, c => c with { Tuition = -c.Tuition }) },
+            true),
+        new(
+            "same-grade-last-year",
+            "Same grade last year",
+            $"{Learner} was now also in Grade 7 for part of last school year. The program is made to refuse repeaters, only for this trial.",
+            r => r with
+            {
+                Programmes = Edit(r.Programmes, p => p.Id == VoucherDesk.Programme, p => p with { RepeaterMayContinue = PolicyValue<bool>.Assumed(false, "Made up for this page.") }),
+                Enrolments =
+                [
+                    .. r.Enrolments,
+                    r.Enrolments.First(e => e.LearnerId == Learner) with
+                    {
+                        Id = "enrolment-3-last-year", SchoolYear = new SchoolYear(2026), Status = EnrolmentStatus.Dropped, EnrolledOn = new DateOnly(2026, 6, 8), LeftOn = new DateOnly(2026, 9, 4),
+                    },
+                ],
+            },
+            true),
     ];
 
     private static VoucherBillingLine Line(VoucherRecords records, string learnerId) => records.BillingLines.First(l => l.LearnerId == learnerId);
