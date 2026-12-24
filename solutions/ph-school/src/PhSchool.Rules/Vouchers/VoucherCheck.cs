@@ -22,7 +22,7 @@ public static class VoucherCheck
         MoneyChecks money = new(index, log, grants, receipts);
         ReceiptChecks received = new(index, log, grants, receipts);
         DocumentChecks documents = new(index, log, grants);
-        CoverageChecks coverage = new(index, log, continuing, attendance);
+        CoverageChecks coverage = new(index, log, grants, continuing, attendance, receipts);
         ReadinessChecks readiness = new(index, log);
 
         // The order is the rule for one cause, one finding: each check skips what an earlier one has explained.
@@ -31,6 +31,7 @@ public static class VoucherCheck
         standing.NotEnrolled();
         grants.BeforeTheProgrammeBegan();
         grants.DatedAnotherYear();
+        identity.BillsThatRepeat();
         identity.SameLearnerTwice();
         standing.NeverAttended();
         standing.OnTheCutOff();
@@ -53,14 +54,18 @@ public static class VoucherCheck
         documents.WhenTheyCame();
         new UnclaimedMoney(index, log, receipts).Report();
         money.AgainstTheGrant();
+        money.OfTheProgrammeUnderTheFamily();
         received.AgainstTheLines();
         money.AgainstTheLedger();
         grants.EndedGrantsOnDrafts();
         money.AgainstTheCharges();
         coverage.GranteesNotBilled();
+        coverage.InstalmentsNotBilled();
         coverage.Slots();
         coverage.Summary();
         standing.UndecidedStanding();
+        new BillDayChecks(index, log, grants).Report();
+        readiness.OtherSchools();
         readiness.InputsNotSupplied();
         readiness.ProgrammeRules();
         received.NotOnTheAccounts();

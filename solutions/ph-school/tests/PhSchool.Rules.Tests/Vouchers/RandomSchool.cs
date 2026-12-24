@@ -6,7 +6,8 @@ namespace PhSchool.Rules.Tests.Vouchers;
 /// <summary>
 /// A made-up school with no mistake in it, different for each seed. It holds what an honest school year holds: people
 /// who came late, left, came back, moved in or were cancelled after the cut-off, twins, many born on one day, papers
-/// waived, bills in every state, and money posted in one piece or in parts.
+/// waived or still to come, bills in every state, a bill the programme has paid a part of, two children of one name whom
+/// somebody compared, and money posted in one piece or in parts.
 /// </summary>
 internal sealed class RandomSchool
 {
@@ -22,7 +23,9 @@ internal sealed class RandomSchool
     private readonly Random _random;
     private readonly TestSchool _school = new();
     private readonly Dictionary<string, BillState> _bills = [];
+    private readonly HashSet<DateOnly> _birthdays = [];
     private int _made;
+    private bool _holdsUnfinished;
 
     private enum BillState
     {
@@ -45,16 +48,22 @@ internal sealed class RandomSchool
         RandomSchool made = new(seed);
         BillState senior = made.Any(AnyState);
         BillState[] states = [made.Any(AnyState), made.Any(AnyState), senior, made.Any([.. AnyState.Where(s => s <= senior)])];
-        return made.Fill(made._random.Next(40, 160), states, freeSlots: 20);
+        return made.Fill(made._random.Next(40, 160), states, freeSlots: 20, holdsUnfinished: true);
     }
 
-    private TestSchool Fill(int learners, BillState[] states, int freeSlots)
+    private TestSchool Fill(int learners, BillState[] states, int freeSlots, bool holdsUnfinished = false)
     {
+        _holdsUnfinished = holdsUnfinished;
         _school.AsOf = new DateOnly(2027, 11, 15).AddDays(_random.Next(120));
         MakeBills(states);
         while (_school.Learners.Count < learners)
         {
             AddFamily();
+        }
+
+        if (_holdsUnfinished && Chance(40))
+        {
+            PayAPart(Any(BillIds));
         }
 
         MoveMoneyOfACancelledLine();
@@ -93,8 +102,31 @@ internal sealed class RandomSchool
         }
         else if (Chance(10))
         {
-            string other = Any([.. MiddleNames.Where(n => n != first.MiddleName)]);
+            string other = Any([.. MiddleNames.Where(n => n[0] != first.MiddleName![0])]);
             AddLearner(NewLearner() with { BirthDate = first.BirthDate, FirstName = first.FirstName, MiddleName = other, Sex = first.Sex });
+        }
+        else if (_holdsUnfinished && Chance(3))
+        {
+            Learner cousin = NewLearner() with { LastName = first.LastName, MiddleName = null, NameExtension = first.NameExtension, BirthDate = first.BirthDate, FirstName = first.FirstName, Sex = first.Sex };
+            AddLearner(cousin);
+            _school.CheckedPairs.Add(new TwoChildren(cousin.Id, first.Id, TestSchool.FirstDay));
+        }
+    }
+
+    /// <summary>The programme paid the same share for every learner of one bill, and the rest is still to come.</summary>
+    private void PayAPart(string bill)
+    {
+        int share = _random.Next(20, 90);
+        DateOnly on = _school.Bills.Single(b => b.BillingId == bill).BilledOn is { } billed ? billed.AddDays(12) : TestSchool.CutOff.AddDays(20);
+        bool isOnAccounts = _school.Payments.Count > 0 || Chance(50);
+        foreach (VoucherBillingLine line in _school.Lines.Where(l => l.BillingId == bill && l.Status == BillingLineStatus.Sent).ToList())
+        {
+            Centavos part = new(line.Amount.Value * share / 100);
+            _school.Lines[_school.Lines.IndexOf(line)] = line with { ReceivedAmount = part, ReceivedOn = on };
+            if (isOnAccounts)
+            {
+                _school.Payments.Add(new SubsidyPayment("part-" + line.Id, line.LearnerId, line.ProgrammeId, TestSchool.Year, part, on));
+            }
         }
     }
 
@@ -105,6 +137,12 @@ internal sealed class RandomSchool
         string lastName = Any(Starts) + Any(Ends) + (Chance(20) ? " " + Any(Starts) + Any(Ends) : string.Empty);
         GradeLevel grade = new(_random.Next(13));
         DateOnly born = new DateOnly(2022 - grade.Value, 1, 1).AddDays(_made * 3 % 360);
+        while (!_birthdays.Add(born))
+        {
+            // The pool of names is small, so two families share a birthday only where this class says so.
+            born = born.AddDays(1);
+        }
+
         return new Learner(
             $"learner-{_made:000}", $"9999{((_made * 7919) + _random.Next(7919)) % 100_000_000:00000000}", lastName, firstName,
             Any(MiddleNames), Chance(4) ? "Jr." : null, Chance(50) ? Sex.Male : Sex.Female, born);
@@ -145,7 +183,8 @@ internal sealed class RandomSchool
     {
         string id = learner.Id;
         string certificate = $"CERT-{programme}-{id}";
-        _school.Grants.Add(new VoucherGrant($"grant-{programme}-{id}", id, programme, TestSchool.Year, certificate, amount, GrantStatus.Active));
+        DateOnly? awarded = Chance(50) ? TestSchool.FirstDay.AddDays(_random.Next(150)) : null;
+        _school.Grants.Add(new VoucherGrant($"grant-{programme}-{id}", id, programme, TestSchool.Year, certificate, amount, GrantStatus.Active, null, awarded));
         VoucherBillingLine whole = new($"line-{programme}-{id}", $"bill-{programme}", programme, id, TestSchool.Year, learner.Lrn, certificate, grade, amount, BillingLineStatus.Draft);
         Centavos half = new(amount.Value / 2);
         List<VoucherBillingLine> lines = programme == TestSchool.Senior
@@ -235,6 +274,15 @@ internal sealed class RandomSchool
 
     private void Billed(string id, string programme, GradeLevel grade)
     {
+        if (_holdsUnfinished && Chance(4))
+        {
+            // Not billed yet, because a paper is still to come.
+            _school.MarkSpecial(id);
+            TakeOffTheBill(id);
+            TestSchool.Remove(_school.Documents, d => d.LearnerId == id && d.Kind == "signed-grant-form");
+            return;
+        }
+
         int turn = _random.Next(100);
         DateOnly late = TestSchool.CutOff.AddDays(_random.Next(0, 25));
         DateOnly early = TestSchool.CutOff.AddDays(-_random.Next(5, 60));

@@ -80,7 +80,7 @@ public class CoverageCheckTests
         VoucherFinding finding = _school.Problems().Should().ContainSingle().Subject;
 
         finding.Code.Should().Be(VoucherCodes.NotBilled);
-        finding.Evidence.Should().Contain($"line-esc-{_learner} were cancelled");
+        finding.Evidence.Should().Contain($"line-esc-{_learner} was cancelled");
     }
 
     [Fact]
@@ -92,7 +92,7 @@ public class CoverageCheckTests
 
         VoucherFinding finding = _school.Problems().Should().ContainSingle().Subject;
         finding.Code.Should().Be(VoucherCodes.OverSlots);
-        finding.Evidence.Should().Contain($"Grade 7 has {slot.Slots - 1} slot(s)");
+        finding.Evidence.Should().Contain($"Grade 7 has {slot.Slots - 1} slots");
     }
 
     [Fact]

@@ -4,17 +4,17 @@ internal sealed class DocumentChecks(VoucherIndex index, FindingLog log, GrantCh
 {
     private const int EnoughToBlameTheFiling = 5;
 
+    private readonly PapersOnFile _papers = new(index);
+
     private sealed record Gap(LearnerCase Learner, VoucherProgramme Programme, RequiredDocument Document);
 
     public void Missing()
     {
-        if (index.Records.Documents is not { } documents)
+        if (!_papers.IsKept)
         {
             return;
         }
 
-        HashSet<(string Learner, string Kind)> once = [.. documents.Select(d => (d.LearnerId, Fold(d.Kind)))];
-        HashSet<(string Learner, string Kind)> thisYear = [.. documents.Where(d => d.SchoolYear == index.Year).Select(d => (d.LearnerId, Fold(d.Kind)))];
         List<(LearnerCase Learner, VoucherProgramme Programme)> claims =
         [
             .. grants.Claims()
@@ -25,7 +25,7 @@ internal sealed class DocumentChecks(VoucherIndex index, FindingLog log, GrantCh
         [
             .. from claim in claims
                from document in claim.Programme.RequiredDocuments.Value
-               where Needs(claim.Learner, document) && !(document.EveryYear ? thisYear : once).Contains((claim.Learner.LearnerId, Fold(document.Kind)))
+               where Needs(claim.Learner, document) && !_papers.Has(claim.Learner.LearnerId, document)
                select new Gap(claim.Learner, claim.Programme, document),
         ];
 
@@ -44,7 +44,7 @@ internal sealed class DocumentChecks(VoucherIndex index, FindingLog log, GrantCh
     /// </summary>
     public void WhenTheyCame()
     {
-        ILookup<string, DocumentOnFile> held = (index.Records.Documents ?? []).ToLookup(d => d.LearnerId, StringComparer.Ordinal);
+        ILookup<string, DocumentOnFile> held = (index.Records.Documents ?? []).Where(d => !d.IsWaived).ToLookup(d => d.LearnerId, StringComparer.Ordinal);
         ReportDaysToCome(held);
         Dictionary<string, DateOnly> completeOn = (index.Records.Receivables ?? [])
             .Where(b => b.DocumentsCompleteOn is not null)
@@ -63,7 +63,7 @@ internal sealed class DocumentChecks(VoucherIndex index, FindingLog log, GrantCh
             VoucherBillingLine? first = lines.Where(l => completeOn.ContainsKey(l.BillingId)).MinBy(l => completeOn[l.BillingId]);
             foreach (RequiredDocument document in programme.RequiredDocuments.Value.Where(d => Needs(learner, d)))
             {
-                if (CameOn(held[learner.LearnerId], document) is not { } came)
+                if (CameOn(learner.LearnerId, document) is not { } came)
                 {
                     continue;
                 }
@@ -90,16 +90,16 @@ internal sealed class DocumentChecks(VoucherIndex index, FindingLog log, GrantCh
                 VoucherCodes.PaperAfterCutOff,
                 FindingSeverity.Info,
                 Ref.Cases(programme.Select(l => l.Learner).Distinct()),
-                $"{programme.Select(l => l.Learner).Distinct().Count()} learner(s) billed under {programme.Key} have a paper that came in after the billing cut-off.",
+                $"{Text.Count(programme.Select(l => l.Learner).Distinct().Count(), "learner")} billed under {programme.Key} {Text.Verb(programme.Select(l => l.Learner).Distinct().Count(), "has", "have")} a paper that came in after the billing cut-off.",
                 $"{Some(programme.Select(l => (l.Learner, l.Document, l.CameOn)))} No official text that was read here says whether a paper may come after the cut-off.",
                 "Ask the programme office if you are not sure.");
         }
     }
 
     /// <summary>The day the first copy came, or null when no copy is held or one of them has no day that can be true.</summary>
-    private DateOnly? CameOn(IEnumerable<DocumentOnFile> held, RequiredDocument document)
+    private DateOnly? CameOn(string learner, RequiredDocument document)
     {
-        List<DocumentOnFile> copies = [.. held.Where(d => Fold(d.Kind) == Fold(document.Kind) && (!document.EveryYear || d.SchoolYear == index.Year))];
+        List<DocumentOnFile> copies = [.. _papers.Copies(learner, document)];
         return copies.Count == 0 || copies.Any(d => d.ReceivedOn is null || d.ReceivedOn > index.Records.AsOf) ? null : copies.Min(d => d.ReceivedOn);
     }
 
@@ -111,7 +111,7 @@ internal sealed class DocumentChecks(VoucherIndex index, FindingLog log, GrantCh
             VoucherCodes.PaperAfterBill,
             FindingSeverity.Warning,
             [Ref.Billing(late[0].BillingId), .. Ref.Cases(learners)],
-            $"Bill {late[0].BillingId} says its papers were complete, and papers of {learners.Count} learner(s) came in later.",
+            $"Bill {late[0].BillingId} says its papers were complete, and papers of {Text.Count(learners.Count, "learner")} came in later.",
             $"The bill says {Text.Day(late[0].Complete)}. {Some(late.Select(l => (l.Learner, l.Document, l.CameOn)))}{Doubt(programme, late.Select(l => l.Document))}",
             "Correct the day the paper came in, or the day on the bill. The government's time to pay runs from complete papers.");
     }
@@ -133,7 +133,7 @@ internal sealed class DocumentChecks(VoucherIndex index, FindingLog log, GrantCh
                     FindingSeverity.Warning,
                     Ref.Case(learner),
                     $"A paper of learner {learner.LearnerId} is dated after the day of this check.",
-                    $"{string.Join(", ", toCome.Select(d => $"{d.Kind} on {Text.Day(d.ReceivedOn!.Value)}"))}, and today is {Text.Day(today)}.",
+                    $"{string.Join(" and ", toCome.Select(d => $"{Text.Paper(d.Kind)} on {Text.Day(d.ReceivedOn!.Value)}"))}, and today is {Text.Day(today)}.",
                     "Look at the paper and correct the day it came in. If it has not come in, do not mark it received.");
             }
         }
@@ -141,8 +141,8 @@ internal sealed class DocumentChecks(VoucherIndex index, FindingLog log, GrantCh
 
     private static string Some(IEnumerable<(LearnerCase Learner, RequiredDocument Document, DateOnly CameOn)> papers)
     {
-        List<string> all = [.. papers.OrderBy(p => p.Learner.LearnerId, StringComparer.Ordinal).ThenBy(p => p.Document.Kind, StringComparer.Ordinal).Select(p => $"{p.Learner.LearnerId}: {p.Document.Kind} on {Text.Day(p.CameOn)}")];
-        return string.Join(", ", all.Take(EnoughToBlameTheFiling)) + (all.Count > EnoughToBlameTheFiling ? $" and {all.Count - EnoughToBlameTheFiling} more." : ".");
+        List<string> all = [.. papers.OrderBy(p => p.Learner.LearnerId, StringComparer.Ordinal).ThenBy(p => p.Document.Kind, StringComparer.Ordinal).Select(p => $"{p.Learner.LearnerId}: {Text.Paper(p.Document.Kind)} on {Text.Day(p.CameOn)}")];
+        return Text.List(all, EnoughToBlameTheFiling) + ".";
     }
 
     /// <summary>A paper that nobody has was never collected or never encoded. That is one job, not one per learner.</summary>
@@ -174,33 +174,27 @@ internal sealed class DocumentChecks(VoucherIndex index, FindingLog log, GrantCh
     {
         List<RequiredDocument> documents = [.. gaps.Select(g => g.Document).DistinctBy(d => Fold(d.Kind))];
         VoucherProgramme programme = gaps[0].Programme;
+        List<RequiredDocument> waived = [.. documents.Where(d => _papers.IsWaived(learner.LearnerId, d))];
+        string isWaived = waived.Count == 0 ? string.Empty : $" The school waived {Kinds(waived)}, and a waived paper is not on file.";
         log.Add(
             VoucherCodes.DocumentsMissing,
             FindingSeverity.Warning,
             Ref.Case(learner),
             $"Learner {learner.LearnerId} is billed with papers missing from the file.",
-            $"Not on file: {Kinds(documents)}.{Doubt(programme, documents)}",
-            $"Collect it before an auditor asks. A yearly paper must be the one for {index.Year}.",
+            $"Not on file: {Kinds(documents)}.{isWaived}{Doubt(programme, documents)}",
+            (waived.Count == documents.Count ? "Ask the programme office whether the school may waive it. If not, collect it." : $"Collect it before an auditor asks. A yearly paper must be the one for {index.Year}."),
             SourceOf(programme, documents));
     }
 
     private static bool Needs(LearnerCase learner, RequiredDocument document) =>
-        document.LowestGrade is not { } lowest || learner.Grades.Any(g => g.Value >= lowest.Value);
+        PapersOnFile.Needs(learner.Grades, document);
 
-    private static string Kinds(IEnumerable<RequiredDocument> documents) =>
-        string.Join(", ", documents.Select(d => d.Kind).Order(StringComparer.Ordinal));
+    private static string Kinds(IEnumerable<RequiredDocument> documents) => PapersOnFile.Names(documents);
 
     private static RuleSource SourceOf(VoucherProgramme programme, IEnumerable<RequiredDocument> documents) =>
         documents.Select(d => d.Source).OfType<RuleSource>().FirstOrDefault() ?? programme.RequiredDocuments.Source;
 
-    private static string Doubt(VoucherProgramme programme, IEnumerable<RequiredDocument> documents)
-    {
-        List<RequiredDocument> assumed =
-        [
-            .. documents.Where(d => (d.Source ?? programme.RequiredDocuments.Source).Status == RuleStatus.Assumption),
-        ];
-        return assumed.Count == 0 ? string.Empty : $" That {Kinds(assumed)} is needed is an assumption that nobody has confirmed.";
-    }
+    private static string Doubt(VoucherProgramme programme, IEnumerable<RequiredDocument> documents) => PapersOnFile.Doubt(programme, documents);
 
-    private static string Fold(string kind) => kind.Trim().ToUpperInvariant();
+    private static string Fold(string kind) => PapersOnFile.Fold(kind);
 }

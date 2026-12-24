@@ -41,7 +41,7 @@ internal static class VoucherMapper
         var read = new EntryReader(entry, SchoolTypes.SubsidyGrant);
         return new VoucherGrant(
             entry.Id.ToString(), enrolment.LearnerId, ProgrammeId(read.RequiredText("Program")), enrolment.SchoolYear, read.Text("CertificateNumber"),
-            read.RequiredPesos("Amount"), read.RequiredChoice("Status", Choices.GrantStatuses), read.Date("EndedOn"));
+            read.RequiredPesos("Amount"), read.RequiredChoice("Status", Choices.GrantStatuses), read.Date("EndedOn"), read.Date("AwardedOn"));
     }
 
     /// <param name="entry">The line.</param>
@@ -82,17 +82,29 @@ internal static class VoucherMapper
             read.Text("Program") is { } programme ? ProgrammeId(programme) : null, read.YesNo("BilledThere"));
     }
 
-    /// <summary>The papers held. A waived paper is not held, whatever the enrolment rules make of the waiver.</summary>
+    /// <summary>The pairs somebody compared. One without a name or a day beside it does not count.</summary>
+    public static IReadOnlyList<TwoChildren> ToCheckedPairs(IEnumerable<Content> learners) =>
+    [
+        .. from learner in learners
+           let read = new EntryReader(learner, SchoolTypes.Learner)
+           let other = read.Reference("NotTheSameAs")
+           let compared = read.Date("ComparedOn")
+           where other is not null && compared is not null && !string.IsNullOrWhiteSpace(read.Text("ComparedBy"))
+           select new TwoChildren(learner.Id.ToString(), other.Value.ToString(), compared.Value),
+    ];
+
+    /// <summary>The papers held, and the waived ones marked, because a waived paper is not held whatever the enrolment rules make of the waiver.</summary>
     public static IReadOnlyList<DocumentOnFile> ToDocumentsOnFile(IEnumerable<Content> documents, IReadOnlyDictionary<Guid, Content> years) =>
     [
         .. documents
             .Select(d => new EntryReader(d, SchoolTypes.LearnerDocument))
-            .Where(d => d.RequiredText("Status") == "received")
+            .Where(d => d.RequiredText("Status") is "received" or "waived")
             .Select(d => new DocumentOnFile(
                 d.RequiredReference("Learner").ToString(),
                 d.RequiredText("Kind"),
                 d.Reference("SchoolYear") is { } year ? SchoolMapper.ToSchoolYear(years[year]) : null,
-                d.Date("ReceivedOn"))),
+                d.Date("ReceivedOn"),
+                IsWaived: d.RequiredText("Status") == "waived")),
     ];
 
     /// <summary>What each learner was charged and paid in the year, voided entries left out.</summary>

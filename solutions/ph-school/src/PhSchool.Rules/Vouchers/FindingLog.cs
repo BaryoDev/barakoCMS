@@ -54,7 +54,7 @@ internal sealed class FindingLog
                 FindingSeverity.Info,
                 records.Append(Ref.Programme(programme)),
                 $"The {label} of programme {programme} is not known, so nothing was checked against it.",
-                records.Count == 0 ? rule.Note : $"{rule.Note} It matters for {records.Count} record(s) listed here.",
+                records.Count == 0 ? rule.Note : $"{rule.Note} It matters for {Text.Count(records.Count, "record")} listed here.",
                 "Enter it once you have the official text.",
                 rule.Source);
         }
@@ -114,11 +114,36 @@ internal static class Text
     public static string Ids(IEnumerable<string> ids)
     {
         List<string> all = [.. ids.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
-        string shown = string.Join(", ", all.Take(Shown));
-        return all.Count > Shown ? $"{shown} and {all.Count - Shown} more" : shown;
+        return List(all);
     }
 
-    public static string Lines(IEnumerable<VoucherBillingLine> lines) => Ids(lines.Select(l => l.Id));
+    /// <summary>A name is written "Last, First", so a comma cannot stand between two of them.</summary>
+    public static string List(IReadOnlyList<string> all, int most = Shown) => all.Count switch
+    {
+        0 => string.Empty,
+        1 => all[0],
+        _ when all.Count > most => $"{string.Join("; ", all.Take(most))} and {all.Count - most} more",
+        _ => $"{string.Join("; ", all.SkipLast(1))} and {all[^1]}",
+    };
+
+    /// <summary>The noun and the ids, as in "line a" or "lines a and b".</summary>
+    public static string Named(string noun, IEnumerable<string> ids)
+    {
+        List<string> all = [.. ids.Distinct(StringComparer.Ordinal)];
+        return $"{noun}{(all.Count == 1 ? string.Empty : "s")} {Ids(all)}";
+    }
+
+    public static string Lines(IEnumerable<VoucherBillingLine> lines) => Named("line", lines.Select(l => l.Id));
+
+    public static string LinesFirst(IEnumerable<VoucherBillingLine> lines) => Named("Line", lines.Select(l => l.Id));
+
+    public static string Count(int number, string noun) => $"{number} {noun}{(number == 1 ? string.Empty : "s")}";
+
+    /// <summary>The verb that fits the number, "is" or "are" unless others are given.</summary>
+    public static string Verb(int number, string one = "is", string many = "are") => number == 1 ? one : many;
+
+    /// <summary>Papers are kept under a short code with hyphens.</summary>
+    public static string Paper(string kind) => kind.Trim().Replace('-', ' ').Replace('_', ' ');
 
     public static string Day(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 

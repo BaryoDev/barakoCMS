@@ -57,7 +57,12 @@ internal sealed partial class RecordLabels(IQuerySession session, SchoolEntries 
     public string? Of(RecordRef record) => !Guid.TryParse(record.Id, out var id) ? record.Id : _labels.GetValueOrDefault(id).Label;
 
     /// <summary>A sentence of the rules with the labels in the place of the ids.</summary>
-    public string InWords(string sentence) => Ids().Replace(sentence, m => _labels.TryGetValue(Guid.Parse(m.Value), out var known) ? known.InText : Unknown);
+    public string InWords(string sentence) => Ids().Replace(sentence, m =>
+    {
+        var words = _labels.TryGetValue(Guid.Parse(m.Value), out var known) ? known.InText : Unknown;
+        // A name can end in an initial, whose full stop also ends the sentence.
+        return words.EndsWith('.') && sentence.AsSpan(m.Index + m.Length).StartsWith(".") ? words[..^1] : words;
+    });
 
     private async Task NameAsync(ClaimsPrincipal user, IReadOnlyList<Content> owned, IEnumerable<Content> learners, CancellationToken ct)
     {
@@ -91,6 +96,8 @@ internal sealed partial class RecordLabels(IQuerySession session, SchoolEntries 
                 // The sentences already say that it is a bill.
                 var number = read.RequiredText("Number");
                 return ($"bill {number}", number);
+            case SchoolTypes.Section:
+                return (read.RequiredText("Name"), read.RequiredText("Name"));
             default:
                 return (null, Unknown);
         }

@@ -3,6 +3,20 @@ namespace PhSchool.Rules.Vouchers;
 /// <summary>Says out loud what was not checked, so a short list of findings is not mistaken for a clean school.</summary>
 internal sealed class ReadinessChecks(VoucherIndex index, FindingLog log)
 {
+    public void OtherSchools()
+    {
+        if (index.LiveLines.Count > 0)
+        {
+            log.Add(
+                VoucherCodes.OtherSchoolsNotCompared,
+                FindingSeverity.Info,
+                [],
+                "The records of other schools were not compared with these.",
+                "A child whom another school also billed shows here only when a transfer record says so.",
+                "Ask the school a learner came from, and write the answer on the transfer record.");
+        }
+    }
+
     public void InputsNotSupplied()
     {
         VoucherRecords records = index.Records;
@@ -153,7 +167,7 @@ internal sealed class ReadinessChecks(VoucherIndex index, FindingLog log)
         int age = today.DayNumber - complete.DayNumber;
         string evidence = (age < 0
                 ? $"Its documents are recorded as complete on {Text.Day(complete)}, which is after the day of this check, {Text.Day(today)}. "
-                : $"Its documents were complete on {Text.Day(complete)}, {age} day(s) ago. ")
+                : $"Its documents were complete on {Text.Day(complete)}, {Text.Count(age, "day")} ago. ")
             + (days is { IsKnown: true } ? Due(complete, age, days.Value) : "How long the government has to pay is not known.");
         AddWaiting(
             bill,
@@ -175,8 +189,8 @@ internal sealed class ReadinessChecks(VoucherIndex index, FindingLog log)
             FindingSeverity.Info,
             [Ref.Billing(bill.BillingId)],
             $"Bill {bill.BillingId} was paid late by the programme.",
-            $"Its documents were complete on {Text.Day(complete)}, so it was due by {Text.Day(due)}. It was paid on {Text.Day(paid)}, {paid.DayNumber - due.DayNumber} day(s) after that.",
-            "Nothing on the bill is wrong. Keep the dates in case the programme office asks, or if the school wants to ask.",
+            $"Its documents were complete on {Text.Day(complete)}, so it was due by {Text.Day(due)}. It was paid on {Text.Day(paid)}, {Text.Count(paid.DayNumber - due.DayNumber, "day")} after that.",
+            "The delay is not a mistake of the school. Keep the dates in case the programme office asks, or if the school wants to ask.",
             days.Source);
     }
 
@@ -201,6 +215,6 @@ internal sealed class ReadinessChecks(VoucherIndex index, FindingLog log)
 
     private static string Due(DateOnly complete, int age, int days) =>
         age > days
-            ? $"Payment was due by {Text.Day(complete.AddDays(days))} and is {age - days} day(s) late."
+            ? $"Payment was due by {Text.Day(complete.AddDays(days))} and is {Text.Count(age - days, "day")} late."
             : $"Payment is due by {Text.Day(complete.AddDays(days))}.";
 }

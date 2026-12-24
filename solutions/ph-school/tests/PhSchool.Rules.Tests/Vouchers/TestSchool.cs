@@ -58,6 +58,8 @@ internal sealed class TestSchool
 
     public List<TransferRecord> Transfers { get; } = [];
 
+    public List<TwoChildren> CheckedPairs { get; } = [];
+
     public VoucherRecords ToRecords() => new(Year, Programmes, Learners, Enrolments, Grants, Lines)
     {
         Attendance = Attendance,
@@ -69,6 +71,7 @@ internal sealed class TestSchool
         TransferRecords = Transfers,
         Receivables = Bills,
         SubsidyPayments = Payments,
+        CheckedPairs = CheckedPairs,
         AsOf = AsOf,
     };
 
