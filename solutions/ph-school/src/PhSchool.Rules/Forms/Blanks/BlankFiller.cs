@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Security.Cryptography;
 using PhSchool.Rules.Forms.Workbooks;
 
 namespace PhSchool.Rules.Forms.Blanks;
@@ -12,31 +10,25 @@ namespace PhSchool.Rules.Forms.Blanks;
 /// Where the copy is not as the official form has it: cells that were made one to have room for a value, and
 /// values written shorter than the form asks for.
 /// </param>
-/// <param name="IsTheMappedBlank">
-/// False when the file is another version of the blank, accepted because its printed text is where the map expects it.
-/// </param>
-public sealed record FilledBlank(IReadOnlyList<byte[]> Copies, IReadOnlyList<DrawProblem> Problems, IReadOnlyList<ChangedCells> Changed, bool IsTheMappedBlank);
+public sealed record FilledBlank(IReadOnlyList<byte[]> Copies, IReadOnlyList<DrawProblem> Problems, IReadOnlyList<ChangedCells> Changed)
+{
+    /// <summary>Always true, because no other file is filled. The web API still answers with it.</summary>
+    public bool IsTheMappedBlank => true;
+}
 
 public static class BlankFiller
 {
-    /// <exception cref="WorkbookException">The file is not the blank the map was made for, or it is not blank.</exception>
+    /// <exception cref="WorkbookException">The file is not the blank the map is for.</exception>
     public static FilledBlank Fill(BlankMap map, byte[] blank, FormData data)
     {
-        WorkbookPackage package = WorkbookPackage.Open(blank, WorkbookLimits.Default);
-        WorkbookContents contents = WorkbookContents.Read(blank);
-        bool known = string.Equals(Convert.ToHexString(SHA256.HashData(blank)), map.Blank.Sha256, StringComparison.OrdinalIgnoreCase);
+        map.Blank.Require(blank);
+        BlankCheck.IsBlank(map, WorkbookContents.Read(blank));
         FillOptions options = new()
         {
             Clear = [.. map.Clear.Select(cells => new CellsToClear(cells.Sheet, CellRange.Parse(cells.Range)))],
             Merge = [.. map.Merge.Select(rows => new RowsToMerge(rows.Sheet, CellRange.Parse(rows.Range)))],
             StripPersonalProperties = true,
         };
-        if (!known)
-        {
-            BlankCheck.AnotherVersion(map, package, new WorkbookMap(package), contents);
-        }
-
-        BlankCheck.IsBlank(map, contents, known);
 
         List<DrawProblem> problems = [];
         Dictionary<string, int> counts = CountItems(map, data, problems);
@@ -48,11 +40,6 @@ public static class BlankFiller
 
         // Nothing is written for a blank value, so whatever the blank prints there stays.
         List<BoundCell> values = [.. form.BoundCells.Where(cell => cell.Content is not EmptyContent)];
-        if (!known)
-        {
-            CheckNothingElseIsLeft(map, TemplateFiller.Fill(blank, [], options).File);
-        }
-
         List<byte[]> copies = [];
         IReadOnlyList<RowsToMerge> merged = [];
         for (int page = 1; page <= form.BoundCells.Select(cell => cell.Page).DefaultIfEmpty(1).Max(); page++)
@@ -69,7 +56,7 @@ public static class BlankFiller
             .. map.Merge.Where(rows => merged.Any(row => row.Sheet == rows.Sheet && row.Range.Intersects(CellRange.Parse(rows.Range)))),
             .. map.Shorten.Where(cells => values.Any(value => value.Sheet == cells.Sheet && CellRange.Parse(cells.Range).Contains(value.At))),
         ];
-        return new FilledBlank(copies, [.. problems.Select(problem => WithCopy(problem, copies.Count))], changed, known);
+        return new FilledBlank(copies, [.. problems.Select(problem => WithCopy(problem, copies.Count))], changed);
     }
 
     /// <summary>A sheet of one page beside one of several is on the first copy, and its problems did not say so.</summary>
@@ -77,17 +64,6 @@ public static class BlankFiller
         copies > 1 && problem.Kind is DrawProblemKind.DoesNotFit or DrawProblemKind.TooLong or DrawProblemKind.TooManyItems && problem.At.Length > 0
             ? problem with { Copy = problem.Copy ?? 1 }
             : problem;
-
-    /// <summary>In another version of the blank, what somebody left may be in other cells than the map lists.</summary>
-    private static void CheckNothingElseIsLeft(BlankMap map, byte[] emptied)
-    {
-        IReadOnlyList<BlankFinding> left = map.NotReviewed(BlankScan.Read(emptied));
-        if (left.Count > 0)
-        {
-            throw new WorkbookException(
-                $"This version of the {map.Form} blank holds things nobody has looked at yet: {string.Join(", ", left.Take(10))}.");
-        }
-    }
 
     private static void CheckCleared(IReadOnlyList<CellsToClear> cleared, byte[] copy)
     {

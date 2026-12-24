@@ -2,6 +2,7 @@ using System.Text;
 using System.Xml.Linq;
 using FluentAssertions;
 using PhSchool.Rules.Forms;
+using PhSchool.Rules.Forms.Blanks;
 using PhSchool.Rules.Forms.Documents;
 using PhSchool.Rules.Forms.Workbooks;
 using Xunit;
@@ -42,7 +43,6 @@ public sealed class OfficialDocumentTests
         FilledDocument filled = DocumentFiller.Fill(Map, Blank(), SampleEnrollmentData.Beef(everyBox: true));
 
         filled.Problems.Should().BeEmpty();
-        filled.IsTheMappedBlank.Should().BeTrue();
         XElement[] before = Paragraphs(Blank());
         XElement[] after = Paragraphs(filled.File);
         after.Should().HaveSameCount(before);
@@ -140,22 +140,13 @@ public sealed class OfficialDocumentTests
     }
 
     [Fact]
-    public void The_same_blank_saved_again_is_filled_because_it_prints_the_same_and_hides_nothing()
-    {
-        FilledDocument filled = DocumentFiller.Fill(Map with { Blank = Map.Blank with { Sha256 = "another" } }, Blank(), SampleEnrollmentData.Beef());
-
-        filled.IsTheMappedBlank.Should().BeFalse();
-        filled.Problems.Should().BeEmpty();
-    }
-
-    [Fact]
     public void A_filled_form_is_not_filled_again()
     {
         byte[] copy = DocumentFiller.Fill(Map, Blank(), SampleEnrollmentData.Beef()).File;
 
         Action fill = () => DocumentFiller.Fill(Map, copy, SampleEnrollmentData.Beef());
 
-        fill.Should().Throw<WorkbookException>().And.Message.Should().NotContainAny("HALIMBAWA", "Maria", "9999");
+        fill.Should().Throw<WorkbookException>().WithMessage(BlankFile.NotTheOriginal + "*");
     }
 
     private static byte[] Blank() => BlankMapFiles.Blank(Map.Blank);

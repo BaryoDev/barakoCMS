@@ -20,7 +20,6 @@ public sealed class BlankFillerTests
         FilledBlank filled = BlankFiller.Fill(Map(), Blank, Data(years: 2));
 
         filled.Problems.Should().BeEmpty();
-        filled.IsTheMappedBlank.Should().BeTrue();
         SheetContents sheet = WorkbookContents.Read(filled.Copies.Should().ContainSingle().Subject).Sheets[0];
         sheet["B1"]!.Text.Should().Be("Invented Academy");
         sheet["B3"]!.Number.Should().Be(7);
@@ -72,27 +71,6 @@ public sealed class BlankFillerTests
         second["A20"]!.Text.Should().Be("Learner 3");
         second["A21"].Should().BeNull();
         second["B1"]!.Text.Should().Be("Invented Academy");
-    }
-
-    [Fact]
-    public void Another_file_is_filled_only_when_its_printed_text_is_where_the_map_expects_it()
-    {
-        byte[] respaced = Sheet(a2: "Grade\n  level");
-        byte[] moved = Sheet(a1: null, a2: "Grade level");
-
-        BlankFiller.Fill(Map(), respaced, Data(years: 1)).IsTheMappedBlank.Should().BeFalse();
-        Action fill = () => BlankFiller.Fill(Map(), moved, Data(years: 1));
-        fill.Should().Throw<WorkbookException>().WithMessage("*Form!A1*").And.Message.Should().NotContain("A2");
-    }
-
-    [Fact]
-    public void A_form_somebody_already_filled_is_refused_without_repeating_what_it_holds()
-    {
-        byte[] used = BlankFiller.Fill(Map(), Blank, Data(years: 1)).Copies[0];
-
-        Action fill = () => BlankFiller.Fill(Map(), used, Data(years: 1));
-
-        fill.Should().Throw<WorkbookException>().WithMessage("*not blank*Form!B1*").And.Message.Should().NotContain("Invented");
     }
 
     [Fact]

@@ -216,7 +216,7 @@ public class HostileWorkbookTests
         });
 
         System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
-        PhSchool.Rules.Forms.Blanks.BlankScan.Read(file).Should().NotBeEmpty();
+        BlankScan.Read(file).Should().NotBeEmpty();
 
         clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(30));
     }

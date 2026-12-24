@@ -6,9 +6,6 @@ using PhSchool.Rules.Forms.Blanks;
 namespace PhSchool.Rules.Forms.Documents;
 
 /// <summary>Where each value goes on an official blank that is a Word file.</summary>
-/// <param name="PrintedSha256">
-/// Of all the text the blank prints. A file with another hash is filled only when it prints exactly the same.
-/// </param>
 /// <param name="Capitals">Whether the form asks for capital letters.</param>
 /// <param name="PrintNote">What the person who prints the form has to know, such as a font the computer needs.</param>
 /// <param name="Open">What stays blank, and why.</param>
@@ -18,7 +15,6 @@ public sealed record DocumentMap(
     BlankFile Blank,
     RuleSource Source,
     string DrawnFor,
-    string PrintedSha256,
     IReadOnlyList<DocumentField> Fields,
     IReadOnlyList<OpenPart> Open,
     bool Capitals = false,
@@ -43,7 +39,7 @@ public sealed record DocumentMap(
 
     public IReadOnlyList<string> Check()
     {
-        List<string> problems = [];
+        List<string> problems = [.. Blank.Check()];
         if (Fields.Count == 0)
         {
             problems.Add("The map has no field.");

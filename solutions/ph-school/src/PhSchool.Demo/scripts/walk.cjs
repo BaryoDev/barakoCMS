@@ -124,9 +124,9 @@ async function officialBlanks(page, on, frame, shot, tab, averages) {
   assert.match(await on('#stays').textContent(), /stays in your browser/);
   assert.match(await on('#stays-empty').textContent(), /grading order of 2015.*four quarters.*have not seen an official blank for three terms/);
   assert.match(await on('#other-maps').textContent(), /do not fit a Grade 7 class/);
-  await refused('notes.xlsx', Buffer.from('not a workbook'), 'could not be read');
+  await refused('notes.xlsx', Buffer.from('not a workbook'), 'not the original file from DepEd');
   await refused('big.xlsx', Buffer.alloc(10 * 1024 * 1024 + 1), 'larger than 10 MB');
-  await refused('other.xlsx', fs.readFileSync(path.join(shots, 'saved.xlsx')), 'not one of the four blanks');
+  await refused('other.xlsx', fs.readFileSync(path.join(shots, 'saved.xlsx')), 'not the original file from DepEd');
   await shot('blank-refused');
   if (blanks) {
     const narrow = /"Sampaguita" is there in full, but the box is narrow/;
@@ -134,11 +134,11 @@ async function officialBlanks(page, on, frame, shot, tab, averages) {
     const sf5 = await fill('sf5.xlsx', SF5, names.sf5, narrow);
     assert.match(await on('#filled-notes').textContent(), /Suklay, Perlita S\. has no LRN yet/);
     assert.match(await on('#filled-notes').textContent(), /11 of 11 learners have no final grades yet/);
-    await refused('sf5-again.xlsx', sf5, 'already has something typed');
-    if (fs.existsSync(path.join(blanks, 'sf10-es.xlsx'))) await refused('sf10-es.xlsx', fs.readFileSync(path.join(blanks, 'sf10-es.xlsx')), 'not one of the four blanks');
+    await refused('sf5-again.xlsx', sf5, 'not the original file from DepEd');
+    if (fs.existsSync(path.join(blanks, 'sf10-es.xlsx'))) await refused('sf10-es.xlsx', fs.readFileSync(path.join(blanks, 'sf10-es.xlsx')), 'This page knows four files');
     await fill('sf6.xlsx', { D7: 'Kunwari Academy', V7: '2027-2028' }, names.sf6, /11 of 11 learners have no final grades yet/);
     const sf8 = await fill('sf8.xlsx', SF8, names.sf8, /made up.*Duyan, Ligaya K\. has no height and weight yet/);
-    await refused('sf8-again.xlsx', sf8, 'already has something typed');
+    await refused('sf8-again.xlsx', sf8, 'not the original file from DepEd');
     await fill('sf10-jhs.xlsx', SF10, names.sf10, narrow);
 
     // With the year graded, SF5 takes the averages the report cards show, and SF6 counts them.
