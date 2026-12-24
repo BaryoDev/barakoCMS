@@ -4,7 +4,6 @@ using System.Text.Json;
 using FluentAssertions;
 using Marten;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using barakoCMS.Infrastructure.Auth;
@@ -242,24 +241,7 @@ public class ContentListLastEditorTests
     public async Task A_page_of_100_items_issues_one_users_query()
     {
         var derived = _factory.WithWebHostBuilder(builder =>
-        {
-            builder.ConfigureTestServices(services =>
-            {
-                var notices = services.Where(d =>
-                    d.ImplementationType == typeof(barakoCMS.Infrastructure.Services.StoredValidationRulesNotice)
-                    || d.ImplementationType == typeof(barakoCMS.Infrastructure.Services.StoredReferenceConditionsNotice)).ToList();
-                if (notices.Count != 2)
-                {
-                    throw new InvalidOperationException("The startup notices are no longer registered the way this test expects.");
-                }
-
-                foreach (var notice in notices)
-                {
-                    services.Remove(notice);
-                }
-            });
-            builder.ConfigureServices(services => services.ConfigureMarten(options => options.Logger(_logger)));
-        });
+            builder.ConfigureServices(services => services.RemoveStartupNotices().ConfigureMarten(options => options.Logger(_logger))));
         var client = Client(derived, await _factory.StoredUserTokenAsync("Admin", "SuperAdmin"), null);
 
         var editors = new List<Guid>();
