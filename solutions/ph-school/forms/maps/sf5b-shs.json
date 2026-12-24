@@ -1,0 +1,139 @@
+{
+  "form": "SF5B-SHS",
+  "title": "School Form 5B, List of Learners with Complete Senior High School Requirements",
+  "blank": {
+    "name": "shsf1-7.xlsx",
+    "sha256": "15d4d1dbbe7c8e05bd307f4179cbc26e7073a005e8d0fccc3db90a20665d655f",
+    "sourcePage": "https://support.lis.deped.gov.ph/support/downloads/"
+  },
+  "source": {
+    "instrument": "None printed on the form. The last sheet of the same file is marked SFRT 2017",
+    "paragraph": null,
+    "effectiveFrom": null,
+    "status": "Assumption"
+  },
+  "drawnFor": "The form was drawn for two semesters. The end of a school year.",
+  "anchors": [
+    { "sheet": "SHSF-5B", "at": "A1", "text": "School Form 5B List of Learners with Complete SHS Requirements (SF5B-SHS)" },
+    { "sheet": "SHSF-5B", "at": "B3", "text": "School Name" },
+    { "sheet": "SHSF-5B", "at": "O3", "text": "School ID" },
+    { "sheet": "SHSF-5B", "at": "S3", "text": "District" },
+    { "sheet": "SHSF-5B", "at": "W3", "text": "Division" },
+    { "sheet": "SHSF-5B", "at": "Y3", "text": "Region" },
+    { "sheet": "SHSF-5B", "at": "B5", "text": "Semester" },
+    { "sheet": "SHSF-5B", "at": "O5", "text": "School Year" },
+    { "sheet": "SHSF-5B", "at": "S5", "text": "Section" },
+    { "sheet": "SHSF-5B", "at": "B7", "text": "Track and Strand" },
+    { "sheet": "SHSF-5B", "at": "Q7", "text": "Course/s (only for TVL)" },
+    { "sheet": "SHSF-5B", "at": "A9", "text": "No." },
+    { "sheet": "SHSF-5B", "at": "B9", "text": "LRN" },
+    { "sheet": "SHSF-5B", "at": "C9", "text": "LEARNER'S FULL NAME (Last Name, First Name, Name Extension, Middle Name)" },
+    { "sheet": "SHSF-5B", "at": "S9", "text": "Completed SHS in 2 SYs? (Y/N)" },
+    { "sheet": "SHSF-5B", "at": "T9", "text": "National Certification Level Attained (only if applicable)" },
+    { "sheet": "SHSF-5B", "at": "A13", "text": "MALE" },
+    { "sheet": "SHSF-5B", "at": "A44", "text": "FEMALE" },
+    { "sheet": "SHSF-5B", "at": "W15", "text": "SUMMARY TABLE A" },
+    { "sheet": "SHSF-5B", "at": "W16", "text": "STATUS" },
+    { "sheet": "SHSF-5B", "at": "X16", "text": "MALE" },
+    { "sheet": "SHSF-5B", "at": "Y16", "text": "FEMALE" },
+    { "sheet": "SHSF-5B", "at": "Z16", "text": "TOTAL" },
+    { "sheet": "SHSF-5B", "at": "W17", "text": "Learners who completed SHS Program within 2 SYs or 4 semesters" },
+    { "sheet": "SHSF-5B", "at": "W21", "text": "Learners who completed SHS Program in more than 2 SYs or 4 semesters" },
+    { "sheet": "SHSF-5B", "at": "W25", "text": "TOTAL" },
+    { "sheet": "SHSF-5B", "at": "W29", "text": "SUMMARY TABLE B" },
+    { "sheet": "SHSF-5B", "at": "W30", "text": "STATUS" },
+    { "sheet": "SHSF-5B", "at": "W31", "text": "NC III" },
+    { "sheet": "SHSF-5B", "at": "W32", "text": "NC II" },
+    { "sheet": "SHSF-5B", "at": "W33", "text": "NC I" },
+    { "sheet": "SHSF-5B", "at": "W34", "text": "TOTAL" },
+    { "sheet": "SHSF-5B", "at": "V45", "text": "Reviewed By:" },
+    { "sheet": "SHSF-5B", "at": "W48", "text": "Signature of Class Adviser over Printed Name" },
+    { "sheet": "SHSF-5B", "at": "V52", "text": "Certified Correct & Submitted By:" },
+    { "sheet": "SHSF-5B", "at": "W55", "text": "Signature of School Head over Printed Name" },
+    { "sheet": "SHSF-5B", "at": "V58", "text": "Reviewed By:" },
+    { "sheet": "SHSF-5B", "at": "W61", "text": "Signature of Division Representative over Printed Name" }
+  ],
+  "sheets": [
+    {
+      "name": "SHSF-5B",
+      "cells": [
+        { "at": "E3", "bind": "school.name", "fits": 28 },
+        { "at": "Q3", "bind": "school.id", "fits": 10 },
+        { "at": "T3", "bind": "school.district", "fits": 25 },
+        { "at": "X3", "bind": "school.division", "fits": 12 },
+        { "at": "Z3", "bind": "school.region", "fits": 8 },
+        { "at": "E5", "bind": "semester", "fits": 17 },
+        { "at": "Q5", "bind": "schoolYear", "fits": 11 },
+        { "at": "T5", "bind": "section", "fits": 25 },
+        { "at": "E7", "bind": "trackStrand", "fits": 40 },
+        { "at": "T7", "bind": "course", "fits": 40 },
+        { "at": "X17", "bind": "summary.completed.withinTwoYears.male", "on": "Last" },
+        { "at": "Y17", "bind": "summary.completed.withinTwoYears.female", "on": "Last" },
+        { "at": "Z17", "bind": "summary.completed.withinTwoYears.total", "on": "Last" },
+        { "at": "X21", "bind": "summary.completed.moreThanTwoYears.male", "on": "Last" },
+        { "at": "Y21", "bind": "summary.completed.moreThanTwoYears.female", "on": "Last" },
+        { "at": "Z21", "bind": "summary.completed.moreThanTwoYears.total", "on": "Last" },
+        { "at": "X25", "bind": "summary.completed.total.male", "on": "Last" },
+        { "at": "Y25", "bind": "summary.completed.total.female", "on": "Last" },
+        { "at": "Z25", "bind": "summary.completed.total.total", "on": "Last" },
+        { "at": "X31", "bind": "summary.certificates.nc3.male", "on": "Last" },
+        { "at": "Y31", "bind": "summary.certificates.nc3.female", "on": "Last" },
+        { "at": "Z31", "bind": "summary.certificates.nc3.total", "on": "Last" },
+        { "at": "X32", "bind": "summary.certificates.nc2.male", "on": "Last" },
+        { "at": "Y32", "bind": "summary.certificates.nc2.female", "on": "Last" },
+        { "at": "Z32", "bind": "summary.certificates.nc2.total", "on": "Last" },
+        { "at": "X33", "bind": "summary.certificates.nc1.male", "on": "Last" },
+        { "at": "Y33", "bind": "summary.certificates.nc1.female", "on": "Last" },
+        { "at": "Z33", "bind": "summary.certificates.nc1.total", "on": "Last" },
+        { "at": "X34", "bind": "summary.certificates.total.male", "on": "Last" },
+        { "at": "Y34", "bind": "summary.certificates.total.female", "on": "Last" },
+        { "at": "Z34", "bind": "summary.certificates.total.total", "on": "Last" },
+        { "at": "W47", "bind": "adviser", "on": "Last", "fits": 40 },
+        { "at": "W54", "bind": "schoolHead", "on": "Last", "fits": 40 }
+      ],
+      "blocks": [
+        {
+          "name": "boys",
+          "list": "boys",
+          "firstRow": 15,
+          "itemsPerPage": 29,
+          "cells": [
+            { "at": "A15", "bind": "#index" },
+            { "at": "B15", "bind": "lrn", "fits": 12 },
+            { "at": "C15", "bind": "name", "fits": 44 },
+            { "at": "S15", "bind": "completedInTwoYears", "fits": 3 },
+            { "at": "T15", "bind": "nationalCertificate", "fits": 14 }
+          ]
+        },
+        {
+          "name": "girls",
+          "list": "girls",
+          "firstRow": 45,
+          "itemsPerPage": 21,
+          "cells": [
+            { "at": "A45", "bind": "#index" },
+            { "at": "B45", "bind": "lrn", "fits": 12 },
+            { "at": "C45", "bind": "name", "fits": 44 },
+            { "at": "S45", "bind": "completedInTwoYears", "fits": 3 },
+            { "at": "T45", "bind": "nationalCertificate", "fits": 14 }
+          ]
+        }
+      ]
+    }
+  ],
+  "open": [
+    { "sheet": "SHSF-5B", "range": "W60:Z60", "reason": "The division representative signs here." }
+  ],
+  "merge": [
+    { "sheet": "SHSF-5B", "range": "C28:R28", "reason": "The blank leaves out in these rows the merged cells it has in others, so a name does not fit." },
+    { "sheet": "SHSF-5B", "range": "C36:R38", "reason": "The blank leaves out in these rows the merged cells it has in others, so a name does not fit." },
+    { "sheet": "SHSF-5B", "range": "C47:R50", "reason": "The blank leaves out in these rows the merged cells it has in others, so a name does not fit." }
+  ],
+  "reviewed": [
+    { "sheet": "SHSF-1", "place": "A11:A50 A52:A91", "reason": "Printed row numbers." },
+    { "sheet": "SHSF-1", "place": "R10 R95:R97 R99", "reason": "Printed headings that start in a narrow column." },
+    { "sheet": "SHSF-2", "place": "A12:A28 A30:A56", "reason": "Printed row numbers." },
+    { "sheet": "SHSF-3", "place": "A13:A52 A54:A91", "reason": "Printed row numbers." },
+    { "sheet": null, "place": "xl/externalLinks/externalLink1.xml", "reason": "A link to another workbook that holds no values." }
+  ]
+}

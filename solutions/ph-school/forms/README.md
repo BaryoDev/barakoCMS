@@ -1,0 +1,106 @@
+# School forms: a guide for the registrar
+
+The system can write your school's data on a copy of the official DepEd blank. It does not draw the form
+again. You give it the blank, it fills a copy, and your blank stays as it was.
+
+DepEd has not checked or approved this. Look at every filled form before you sign it.
+
+## Get the blanks
+
+The blanks are not part of this system. Each school gets them from the DepEd LIS support page:
+https://support.lis.deped.gov.ph/support/downloads/
+
+Ask the person who looks after your computers to run this once:
+
+    bash fetch-blanks.sh <folder for the blanks>
+
+It downloads each blank and checks that it is the same file we worked from. If a download does not work,
+download that form yourself and run:
+
+    bash fetch-blanks.sh <folder for the blanks> <folder with your downloads>
+
+If DepEd puts out a new version, the script says MISMATCH and does not keep the file. Tell us, because the
+places on the form have to be checked again. Do not use an old filled form as a blank. The system refuses it.
+
+## Forms that are ready
+
+| Form | For |
+| --- | --- |
+| SF5 | Promotion |
+| SF5-K | Promotion, Kindergarten |
+| SF6 | Summary of promotion |
+| SF8 | Health and nutrition |
+| SF10-ES | Permanent record, elementary |
+| SF10-JHS | Permanent record, junior high school |
+| SF10-SHS | Permanent record, senior high school, the form before the strengthened curriculum |
+| SF10-SHS 2026 | Permanent record, strengthened senior high school |
+| SF1-SHS to SF4-SHS, SF5A-SHS, SF5B-SHS, SF6-SHS, SF7-SHS | Senior high school |
+| BEEF | Enrollment form, a Word file |
+
+Not ready: SF1, SF2, SF3, SF4 and SF7 for Kindergarten to Grade 10, and the report card, SF9.
+
+The senior high school forms SF1 to SF7 are sheets of one Excel file. A filled copy is that whole file with
+only one sheet filled. Print only the sheet you need.
+
+## What stays blank, and why
+
+- **Quarter grades on every SF10.** The forms have four quarters, or two in a semester. The school year now
+  has three terms, and we do not know yet where DepEd wants the three grades. The system does not guess.
+- **Results that come from those grades.** On both senior high school SF10 forms, Excel works out the final
+  grade, the average and the action from the quarters. They stay empty while the quarters are empty.
+- **Signatures and school seals.** You sign and seal on paper.
+- **Names of division and district officials** who review the form.
+- **Cells where the form does not say what to write.**
+
+The senior high school forms still speak of two semesters. We did not change them.
+
+## What you do by hand
+
+- **SF10-SHS 2026, eligibility.** The official file comes with the first button, High School Completer,
+  already chosen. Open every copy in Excel and choose the right one.
+- **SF2-SHS, tardy learners.** The form wants half of the box shaded. The system writes letters only. Shade
+  the boxes yourself.
+- **SF10-ES and SF10-JHS, tick boxes for eligibility.** They are drawings. Tick them by hand. In the older
+  SF10-SHS the system can tick them.
+- **SF5, SF10-ES and SF10-JHS, page numbers or number of pages.** Write them after printing.
+- **BEEF.** Write the school year, the grade level, the 4Ps household number, the track and the strand. The
+  parent or guardian signs.
+
+## Places where we changed the form
+
+The official file splits some cells so narrow that a name or a date does not fit. The system joins those cells
+into one, and tells you each time. This happens in:
+
+- SF1-SHS: LRN, name, birth date, age, barangay, municipality, mother's name and remarks, in the rows where
+  the file splits them.
+- SF3-SHS: name, dates and remarks, and four boxes at the top.
+- SF5B-SHS: the name, in eight rows.
+- SF7-SHS: the third row of the tables of positions.
+
+Some printed text is also written over:
+
+- SF1-SHS prints the row numbers in the LRN column. The LRN takes the place of the number.
+- SF10-SHS 2026 prints the word NAME on some lines for the teacher. The teacher's name takes its place.
+
+## Look at these before you print
+
+- **SF3-SHS dates.** The form asks for month, day and year, but the columns are too narrow. The system writes
+  the month and day, such as 10/15. The school year is at the top.
+- **SF4-SHS numbers.** Most columns have room for two digits. Excel shows ### or a rounded number when a
+  number does not fit. The system tells you where. Make the column wider in your copy, or write the number by hand.
+- **BEEF.** We could only look at it in LibreOffice, which draws even the empty form wrongly. Open the first
+  one in Microsoft Word and check it. A name with more letters than boxes is left out, and the system tells you.
+- **A second copy.** When a class has more learners than the form has rows, you get another copy. The totals
+  are on the last one. More books, subjects or school years than the form has room for are not written, and
+  the system tells you.
+
+## Personal data
+
+- A filled form holds personal data of learners, or of your staff in the case of SF7. Keep it as you keep the
+  paper form.
+- SF7 allows a tax number (TIN) in place of the employee number. Use the employee number. A TIN on a shared
+  form is not needed.
+- Some official files came with things another person left in them, such as a name, an address or old numbers.
+  The system takes out the ones we found in every copy it fills. They are still in the blank you downloaded, so do not
+  pass the blank on.
+- Some official files have hidden sheets. The form needs them, so they stay, with the names they have.

@@ -12,6 +12,10 @@ namespace PhSchool.Rules.Forms.Blanks;
 /// <param name="DrawnFor">In plain words, the rules and the grading periods the blank assumes.</param>
 /// <param name="Anchors">Printed text that has to be where the map expects it before another version of the blank is filled.</param>
 /// <param name="Clear">Cells somebody left something in. The filler always empties them. Addresses and reasons only, never what is there.</param>
+/// <param name="Merge">
+/// Cells the blank splits too narrow to write in. The filler makes one cell of them and says so, because the
+/// form is changed there.
+/// </param>
 /// <param name="Reviewed">What <see cref="BlankScan"/> points at in this blank, after somebody looked and found it to be part of the form.</param>
 /// <param name="Open">Parts nobody has decided how to fill. They stay blank.</param>
 public sealed record BlankMap(
@@ -25,7 +29,8 @@ public sealed record BlankMap(
     IReadOnlyList<BlankRepeat>? Repeats = null,
     IReadOnlyList<OpenCells>? Open = null,
     IReadOnlyList<LeftoverCells>? Clear = null,
-    IReadOnlyList<ReviewedFinding>? Reviewed = null)
+    IReadOnlyList<ReviewedFinding>? Reviewed = null,
+    IReadOnlyList<MergedRows>? Merge = null)
 {
     // A map only places values, so the page a layout needs is never used.
     private static readonly PageSetup NoPage = new(PaperSize.A4, PageOrientation.Portrait);
@@ -37,6 +42,8 @@ public sealed record BlankMap(
     public IReadOnlyList<LeftoverCells> Clear { get; init; } = Clear ?? [];
 
     public IReadOnlyList<ReviewedFinding> Reviewed { get; init; } = Reviewed ?? [];
+
+    public IReadOnlyList<MergedRows> Merge { get; init; } = Merge ?? [];
 
     public static BlankMap Parse(string json)
     {
@@ -61,6 +68,7 @@ public sealed record BlankMap(
         HashSet<string> sheets = new(Sheets.Select(sheet => sheet.Name), StringComparer.Ordinal);
         problems.AddRange(Anchors.Select(anchor => anchor.Sheet)
             .Concat(Open.Select(open => open.Sheet))
+            .Concat(Merge.Select(rows => rows.Sheet))
             .Concat(Repeats.SelectMany(repeat => repeat.Places).Select(place => place.Sheet))
             .Where(name => !sheets.Contains(name))
             .Distinct()
@@ -69,6 +77,9 @@ public sealed record BlankMap(
         problems.AddRange(Open.Where(open => !CellRange.TryParse(open.Range, out _)).Select(open => $"'{open.Range}' is not a cell range."));
         problems.AddRange(Clear.Select(cells => cells.Range).Where(range => !CellRange.TryParse(range, out _)).Select(range => $"'{range}' is not a cell range."));
         problems.AddRange(Clear.Where(cells => cells.Reason.Length == 0).Select(cells => $"{cells.Sheet}!{cells.Range} is cleared without a reason."));
+        problems.AddRange(Merge.Where(rows => !CellRange.TryParse(rows.Range, out CellRange range) || range.From.Column == range.To.Column)
+            .Select(rows => $"'{rows.Range}' has no cells to make one of."));
+        problems.AddRange(Merge.Where(rows => rows.Reason.Length == 0).Select(rows => $"{rows.Sheet}!{rows.Range} is merged without a reason."));
         problems.AddRange(Reviewed.Where(reviewed => reviewed.Reason.Length == 0).Select(reviewed => $"{reviewed.Place} is reviewed without a reason."));
         if (Anchors.Count == 0)
         {
@@ -84,6 +95,7 @@ public sealed record BlankMap(
         problems.AddRange(layout.Check());
         problems.AddRange(MappedTwice(layout, "open", Open.Select(open => (open.Sheet, open.Range))));
         problems.AddRange(MappedTwice(layout, "cleared", Clear.Select(clear => (clear.Sheet, clear.Range))));
+        problems.AddRange(MappedTwice(layout, "hidden by a merged cell", Merge.Select(rows => (rows.Sheet, AfterTheFirst(rows.Range)))));
         problems.AddRange(layout.Sheets.SelectMany(AllCells).Where(cell => !KeepsPrintedWords(cell.Cell)).Select(cell => $"{cell.Sheet}!{cell.Cell.At} does not keep the printed words."));
         return problems;
     }
@@ -158,9 +170,15 @@ public sealed record BlankMap(
             .Select(cell => $"{cell.Sheet}!{cell.Cell.At} is both mapped and {how}.");
     }
 
+    private static string AfterTheFirst(string range)
+    {
+        CellRange cells = CellRange.Parse(range);
+        return new CellRange(cells.From.Offset(1, 0), cells.To).ToString();
+    }
+
     private static bool KeepsPrintedWords(CellLayout cell) =>
         cell.Printed is null
-        || (cell.Template is not null
+        || (cell.Replaces is null && cell.Template is not null
             && TemplateText.Split(cell.Template) is IReadOnlyList<TemplateText.Part> parts
             && string.Concat(parts.Select(part => part.IsPath ? " " : part.Value)) is string said
             && Words(said) == Words(cell.Printed));
@@ -194,6 +212,12 @@ public sealed record BlankRepeat(string List, IReadOnlyList<BlankPlace> Places, 
 
 /// <param name="Item">Counted from 0.</param>
 public sealed record BlankPlace(int Item, string Sheet, int RowsDown = 0);
+
+/// <param name="Range">Each row of it becomes one cell.</param>
+public sealed record MergedRows(string Sheet, string Range, string Reason)
+{
+    public override string ToString() => $"{Sheet}!{Range}";
+}
 
 public sealed record OpenCells(string Sheet, string Range, string Reason);
 

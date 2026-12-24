@@ -8,10 +8,11 @@ namespace PhSchool.Rules.Forms.Blanks;
 /// One filled workbook, or several when a list has more learners than the blank has rows.
 /// </param>
 /// <param name="Problems">What was missing, left out or does not fit. It names places and paths, never a value.</param>
+/// <param name="Changed">Where the form itself is not as the official one: cells that were made one to have room for a value.</param>
 /// <param name="IsTheMappedBlank">
 /// False when the file is another version of the blank, accepted because its printed text is where the map expects it.
 /// </param>
-public sealed record FilledBlank(IReadOnlyList<byte[]> Copies, IReadOnlyList<DrawProblem> Problems, bool IsTheMappedBlank);
+public sealed record FilledBlank(IReadOnlyList<byte[]> Copies, IReadOnlyList<DrawProblem> Problems, IReadOnlyList<MergedRows> Changed, bool IsTheMappedBlank);
 
 public static class BlankFiller
 {
@@ -23,6 +24,7 @@ public static class BlankFiller
         FillOptions options = new()
         {
             Clear = [.. map.Clear.Select(cells => new CellsToClear(cells.Sheet, CellRange.Parse(cells.Range)))],
+            Merge = [.. map.Merge.Select(rows => new RowsToMerge(rows.Sheet, CellRange.Parse(rows.Range)))],
             StripPersonalProperties = true,
         };
         if (!known)
@@ -46,15 +48,18 @@ public static class BlankFiller
         }
 
         List<byte[]> copies = [];
+        IReadOnlyList<RowsToMerge> merged = [];
         for (int page = 1; page <= form.BoundCells.Select(cell => cell.Page).DefaultIfEmpty(1).Max(); page++)
         {
             CellFill[] fills = [.. values.Where(cell => cell.Page == page).Select(cell => CellFill.At(cell.Sheet, cell.At, cell.Content))];
-            byte[] copy = TemplateFiller.Fill(blank, fills, options).File;
-            CheckCleared(options.Clear, copy);
-            copies.Add(copy);
+            FilledTemplate copy = TemplateFiller.Fill(blank, fills, options);
+            CheckCleared(options.Clear, copy.File);
+            copies.Add(copy.File);
+            merged = copy.Merged;
         }
 
-        return new FilledBlank(copies, problems, known);
+        MergedRows[] changed = [.. map.Merge.Where(rows => merged.Any(row => row.Sheet == rows.Sheet && row.Range.Intersects(CellRange.Parse(rows.Range))))];
+        return new FilledBlank(copies, problems, changed, known);
     }
 
     private static void CheckAnchors(BlankMap map, WorkbookContents contents)
@@ -72,9 +77,7 @@ public static class BlankFiller
     /// <summary>A mapped cell that already holds something is a form somebody filled, or a version laid out another way.</summary>
     private static void CheckEmpty(FormLayout layout, WorkbookContents contents, List<BoundCell> values)
     {
-        Dictionary<(string Sheet, CellAddress At), string> printed = layout.Sheets
-            .SelectMany(sheet => sheet.Cells.Where(cell => cell.Printed is not null).Select(cell => (Key: (sheet.Name, CellAddress.Parse(cell.At)), cell.Printed)))
-            .ToDictionary(cell => cell.Key, cell => cell.Printed!);
+        Dictionary<(string Sheet, CellAddress At), string> printed = Printed(layout);
         string[] taken = [.. values
             .Where(cell => BlankMap.Words(contents.Sheet(cell.Sheet)?.Cells.GetValueOrDefault(cell.At) is CellValue value ? value.ToString() + value.Formula : null)
                 != BlankMap.Words(printed.GetValueOrDefault((cell.Sheet, cell.At))))
@@ -84,6 +87,33 @@ public static class BlankFiller
         {
             throw new WorkbookException($"The blank is not blank. It already has something at {string.Join(", ", taken.Take(10))}.");
         }
+    }
+
+    /// <summary>What the blank has to have in the cells that are not empty in it.</summary>
+    private static Dictionary<(string Sheet, CellAddress At), string> Printed(FormLayout layout)
+    {
+        Dictionary<(string Sheet, CellAddress At), string> printed = [];
+        foreach (SheetLayout sheet in layout.Sheets)
+        {
+            foreach (CellLayout cell in sheet.Cells.Where(cell => (cell.Printed ?? cell.Replaces) is not null))
+            {
+                printed[(sheet.Name, CellAddress.Parse(cell.At))] = (cell.Printed ?? cell.Replaces)!;
+            }
+
+            foreach (BlockLayout block in sheet.Blocks)
+            {
+                foreach (CellLayout cell in block.Cells.Where(cell => (cell.Printed ?? cell.Replaces) is not null))
+                {
+                    for (int item = 0; item < block.ItemsPerPage; item++)
+                    {
+                        string text = cell.Replaces == "#index" ? (item + 1).ToString(CultureInfo.InvariantCulture) : (cell.Printed ?? cell.Replaces)!;
+                        printed[(sheet.Name, CellAddress.Parse(cell.At).Offset(0, item * block.RowsPerItem))] = text;
+                    }
+                }
+            }
+        }
+
+        return printed;
     }
 
     /// <summary>In another version of the blank, what somebody left may be in other cells than the map lists.</summary>
@@ -141,26 +171,37 @@ public static class BlankFiller
     /// <summary>Lists longer than the rows the blank prints for them, such as a sixth school year where five fit.</summary>
     private static IEnumerable<DrawProblem> ItemsWithoutARow(FormLayout layout, FormData data)
     {
-        Dictionary<string, (int Rows, string Sheet, string At)> lists = new(StringComparer.Ordinal);
+        HashSet<DrawProblem> problems = [.. ItemsWithoutARow(layout.Sheets.SelectMany(sheet => sheet.Cells.Select(cell => (sheet.Name, cell))), data, "")];
         foreach (SheetLayout sheet in layout.Sheets)
         {
-            foreach (CellLayout cell in sheet.Cells.Where(cell => cell.Bind is not null))
+            foreach (BlockLayout block in sheet.Blocks)
             {
-                string[] steps = cell.Bind!.Split('.');
-                for (int i = 1; i < steps.Length; i++)
+                IReadOnlyList<FormData> items = (data.Find(block.List) as FormList)?.Items ?? [];
+                problems.UnionWith(items.SelectMany(item => ItemsWithoutARow(block.Cells.Select(cell => (sheet.Name, cell)), item, block.List + ".*.")));
+            }
+        }
+
+        return problems;
+    }
+
+    private static IEnumerable<DrawProblem> ItemsWithoutARow(IEnumerable<(string Sheet, CellLayout Cell)> cells, FormData data, string under)
+    {
+        Dictionary<string, (int Rows, string Sheet, string At)> lists = new(StringComparer.Ordinal);
+        foreach ((string sheet, CellLayout cell) in cells.Where(cell => cell.Cell.Bind is not null))
+        {
+            string[] steps = cell.Bind!.Split('.');
+            for (int i = 1; i < steps.Length; i++)
+            {
+                if (int.TryParse(steps[i], NumberStyles.None, CultureInfo.InvariantCulture, out int item))
                 {
-                    if (int.TryParse(steps[i], NumberStyles.None, CultureInfo.InvariantCulture, out int item))
-                    {
-                        string list = string.Join('.', steps[..i]);
-                        int rows = lists.TryGetValue(list, out (int Rows, string Sheet, string At) known) ? known.Rows : 0;
-                        lists[list] = (Math.Max(rows, item + 1), sheet.Name, cell.At);
-                    }
+                    string list = string.Join('.', steps[..i]);
+                    lists[list] = (Math.Max(lists.GetValueOrDefault(list).Rows, item + 1), sheet, cell.At);
                 }
             }
         }
 
         return lists
             .Where(list => (data.Find(list.Key) as FormList)?.Items.Count > list.Value.Rows)
-            .Select(list => new DrawProblem(DrawProblemKind.TooManyItems, list.Value.Sheet, list.Value.At, list.Key));
+            .Select(list => new DrawProblem(DrawProblemKind.TooManyItems, list.Value.Sheet, list.Value.At, under + list.Key));
     }
 }

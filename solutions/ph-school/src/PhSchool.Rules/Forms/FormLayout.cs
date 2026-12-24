@@ -107,6 +107,10 @@ public sealed record StyledRange(string Range, string Style);
 /// The text an official blank already has in the cell, with gaps to fill in. The template then says the same words
 /// with values in the gaps, and the printed text stays when there is no value at all.
 /// </param>
+/// <param name="Replaces">
+/// What an official blank prints where the value goes, such as the word NAME, or <c>#index</c> for the number of
+/// the row. The value takes its place, and it stays when there is no value.
+/// </param>
 /// <param name="Across">Repeats the cell to the right, with <c>*</c> in a path counting 0, 1, 2 and so on.</param>
 public sealed record CellLayout(
     string At,
@@ -119,7 +123,8 @@ public sealed record CellLayout(
     int Across = 1,
     PagePart On = PagePart.Every,
     int? Fits = null,
-    string? Printed = null);
+    string? Printed = null,
+    string? Replaces = null);
 
 /// <summary>A sum or a count over the items of one or more blocks.</summary>
 /// <param name="Field">The path in each item to add up. Left out for a count of the items.</param>
@@ -195,4 +200,5 @@ public sealed class FormLayoutException(IReadOnlyList<string> problems)
     WriteIndented = true)]
 [JsonSerializable(typeof(FormLayout))]
 [JsonSerializable(typeof(Blanks.BlankMap))]
+[JsonSerializable(typeof(Documents.DocumentMap))]
 internal sealed partial class FormLayoutJson : JsonSerializerContext;

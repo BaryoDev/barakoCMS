@@ -1,0 +1,147 @@
+{
+  "form": "SF5A-SHS",
+  "title": "School Form 5A, End of Semester and School Year Status of Learners for Senior High School",
+  "blank": {
+    "name": "shsf1-7.xlsx",
+    "sha256": "15d4d1dbbe7c8e05bd307f4179cbc26e7073a005e8d0fccc3db90a20665d655f",
+    "sourcePage": "https://support.lis.deped.gov.ph/support/downloads/"
+  },
+  "source": {
+    "instrument": "None printed on the form. The last sheet of the same file is marked SFRT 2017",
+    "paragraph": null,
+    "effectiveFrom": null,
+    "status": "Assumption"
+  },
+  "drawnFor": "The form was drawn for two semesters. The status after a semester and the status after the school year are printed in columns of their own.",
+  "anchors": [
+    { "sheet": "SHSF-5A", "at": "B1", "text": "School Form 5A End of Semester and School Year Status of Learners for Senior High School (SF5A-SHS)" },
+    { "sheet": "SHSF-5A", "at": "D3", "text": "School Name" },
+    { "sheet": "SHSF-5A", "at": "J3", "text": "School ID" },
+    { "sheet": "SHSF-5A", "at": "N3", "text": "District" },
+    { "sheet": "SHSF-5A", "at": "Q3", "text": "Division" },
+    { "sheet": "SHSF-5A", "at": "T3", "text": "Region" },
+    { "sheet": "SHSF-5A", "at": "D5", "text": "Semester" },
+    { "sheet": "SHSF-5A", "at": "I5", "text": "School Year" },
+    { "sheet": "SHSF-5A", "at": "N5", "text": "Grade Level" },
+    { "sheet": "SHSF-5A", "at": "Q5", "text": "Section" },
+    { "sheet": "SHSF-5A", "at": "D7", "text": "Track and Strand" },
+    { "sheet": "SHSF-5A", "at": "N7", "text": "Course/s (only for TVL)" },
+    { "sheet": "SHSF-5A", "at": "B10", "text": "No." },
+    { "sheet": "SHSF-5A", "at": "C10", "text": "LRN" },
+    { "sheet": "SHSF-5A", "at": "D10", "text": "LEARNER'S NAME (Last Name, First Name, Name Extension, Middle Name)" },
+    { "sheet": "SHSF-5A", "at": "J10", "text": "BACK SUBJECT/S List down subjects where learner obtained a rating below 75%)" },
+    { "sheet": "SHSF-5A", "at": "N10", "text": "END OF SEMESTER STATUS (Complete/ Incomplete)" },
+    { "sheet": "SHSF-5A", "at": "O10", "text": "END OF SCHOOL YEAR STATUS (Regular/ Irregular)" },
+    { "sheet": "SHSF-5A", "at": "B12", "text": "MALE" },
+    { "sheet": "SHSF-5A", "at": "B44", "text": "FEMALE" },
+    { "sheet": "SHSF-5A", "at": "Q13", "text": "SUMMARY TABLE 1ST SEM" },
+    { "sheet": "SHSF-5A", "at": "Q14", "text": "STATUS" },
+    { "sheet": "SHSF-5A", "at": "R14", "text": "MALE" },
+    { "sheet": "SHSF-5A", "at": "S14", "text": "FEMALE" },
+    { "sheet": "SHSF-5A", "at": "T14", "text": "TOTAL" },
+    { "sheet": "SHSF-5A", "at": "Q15", "text": "COMPLETE" },
+    { "sheet": "SHSF-5A", "at": "Q16", "text": "INCOMPLETE" },
+    { "sheet": "SHSF-5A", "at": "Q17", "text": "TOTAL" },
+    { "sheet": "SHSF-5A", "at": "Q19", "text": "SUMMARY TABLE 2ND SEM" },
+    { "sheet": "SHSF-5A", "at": "Q21", "text": "COMPLETE" },
+    { "sheet": "SHSF-5A", "at": "Q22", "text": "INCOMPLETE" },
+    { "sheet": "SHSF-5A", "at": "Q23", "text": "TOTAL" },
+    { "sheet": "SHSF-5A", "at": "Q25", "text": "SUMMARY TABLE (End of the School Year Only)" },
+    { "sheet": "SHSF-5A", "at": "Q27", "text": "REGULAR" },
+    { "sheet": "SHSF-5A", "at": "Q28", "text": "IRREGULAR" },
+    { "sheet": "SHSF-5A", "at": "Q29", "text": "TOTAL" },
+    { "sheet": "SHSF-5A", "at": "P50", "text": "Prepared By:" },
+    { "sheet": "SHSF-5A", "at": "Q53", "text": "Signature of Class Adviser over Printed Name" },
+    { "sheet": "SHSF-5A", "at": "P57", "text": "Certified Correct By:" },
+    { "sheet": "SHSF-5A", "at": "Q60", "text": "Signature of School Head over Printed Name" },
+    { "sheet": "SHSF-5A", "at": "P63", "text": "Reviewed By:" },
+    { "sheet": "SHSF-5A", "at": "Q66", "text": "Signature of Division Representative over Printed Name" }
+  ],
+  "sheets": [
+    {
+      "name": "SHSF-5A",
+      "cells": [
+        { "at": "F3", "bind": "school.name", "fits": 24 },
+        { "at": "M3", "bind": "school.id", "fits": 18 },
+        { "at": "O3", "bind": "school.district", "fits": 14 },
+        { "at": "R3", "bind": "school.division", "fits": 16 },
+        { "at": "U3", "bind": "school.region", "fits": 8 },
+        { "at": "E5", "bind": "semester", "fits": 24 },
+        { "at": "L5", "bind": "schoolYear", "fits": 18 },
+        { "at": "O5", "bind": "gradeLevel", "fits": 16 },
+        { "at": "R5", "bind": "section", "fits": 30 },
+        { "at": "E7", "bind": "trackStrand", "fits": 66 },
+        { "at": "P7", "bind": "course", "fits": 38 },
+        { "at": "R15", "bind": "summary.firstSemester.complete.male", "on": "Last" },
+        { "at": "S15", "bind": "summary.firstSemester.complete.female", "on": "Last" },
+        { "at": "T15", "bind": "summary.firstSemester.complete.total", "on": "Last" },
+        { "at": "R16", "bind": "summary.firstSemester.incomplete.male", "on": "Last" },
+        { "at": "S16", "bind": "summary.firstSemester.incomplete.female", "on": "Last" },
+        { "at": "T16", "bind": "summary.firstSemester.incomplete.total", "on": "Last" },
+        { "at": "R17", "bind": "summary.firstSemester.total.male", "on": "Last" },
+        { "at": "S17", "bind": "summary.firstSemester.total.female", "on": "Last" },
+        { "at": "T17", "bind": "summary.firstSemester.total.total", "on": "Last" },
+        { "at": "R21", "bind": "summary.secondSemester.complete.male", "on": "Last" },
+        { "at": "S21", "bind": "summary.secondSemester.complete.female", "on": "Last" },
+        { "at": "T21", "bind": "summary.secondSemester.complete.total", "on": "Last" },
+        { "at": "R22", "bind": "summary.secondSemester.incomplete.male", "on": "Last" },
+        { "at": "S22", "bind": "summary.secondSemester.incomplete.female", "on": "Last" },
+        { "at": "T22", "bind": "summary.secondSemester.incomplete.total", "on": "Last" },
+        { "at": "R23", "bind": "summary.secondSemester.total.male", "on": "Last" },
+        { "at": "S23", "bind": "summary.secondSemester.total.female", "on": "Last" },
+        { "at": "T23", "bind": "summary.secondSemester.total.total", "on": "Last" },
+        { "at": "R27", "bind": "summary.schoolYear.regular.male", "on": "Last" },
+        { "at": "S27", "bind": "summary.schoolYear.regular.female", "on": "Last" },
+        { "at": "T27", "bind": "summary.schoolYear.regular.total", "on": "Last" },
+        { "at": "R28", "bind": "summary.schoolYear.irregular.male", "on": "Last" },
+        { "at": "S28", "bind": "summary.schoolYear.irregular.female", "on": "Last" },
+        { "at": "T28", "bind": "summary.schoolYear.irregular.total", "on": "Last" },
+        { "at": "R29", "bind": "summary.schoolYear.total.male", "on": "Last" },
+        { "at": "S29", "bind": "summary.schoolYear.total.female", "on": "Last" },
+        { "at": "T29", "bind": "summary.schoolYear.total.total", "on": "Last" },
+        { "at": "Q52", "bind": "adviser", "on": "Last", "fits": 36 },
+        { "at": "Q59", "bind": "schoolHead", "on": "Last", "fits": 36 }
+      ],
+      "blocks": [
+        {
+          "name": "boys",
+          "list": "boys",
+          "firstRow": 13,
+          "itemsPerPage": 31,
+          "cells": [
+            { "at": "B13", "bind": "#index" },
+            { "at": "C13", "bind": "lrn", "fits": 13 },
+            { "at": "D13", "bind": "name", "fits": 46 },
+            { "at": "J13", "bind": "backSubjects", "fits": 32 },
+            { "at": "N13", "bind": "semesterStatus", "fits": 12 },
+            { "at": "O13", "bind": "schoolYearStatus", "fits": 12 }
+          ]
+        },
+        {
+          "name": "girls",
+          "list": "girls",
+          "firstRow": 45,
+          "itemsPerPage": 22,
+          "cells": [
+            { "at": "B45", "bind": "#index" },
+            { "at": "C45", "bind": "lrn", "fits": 13 },
+            { "at": "D45", "bind": "name", "fits": 46 },
+            { "at": "J45", "bind": "backSubjects", "fits": 32 },
+            { "at": "N45", "bind": "semesterStatus", "fits": 12 },
+            { "at": "O45", "bind": "schoolYearStatus", "fits": 12 }
+          ]
+        }
+      ]
+    }
+  ],
+  "open": [
+    { "sheet": "SHSF-5A", "range": "Q65:T65", "reason": "The division representative signs here." }
+  ],
+  "reviewed": [
+    { "sheet": "SHSF-1", "place": "A11:A50 A52:A91", "reason": "Printed row numbers." },
+    { "sheet": "SHSF-1", "place": "R10 R95:R97 R99", "reason": "Printed headings that start in a narrow column." },
+    { "sheet": "SHSF-2", "place": "A12:A28 A30:A56", "reason": "Printed row numbers." },
+    { "sheet": "SHSF-3", "place": "A13:A52 A54:A91", "reason": "Printed row numbers." },
+    { "sheet": null, "place": "xl/externalLinks/externalLink1.xml", "reason": "A link to another workbook that holds no values." }
+  ]
+}
