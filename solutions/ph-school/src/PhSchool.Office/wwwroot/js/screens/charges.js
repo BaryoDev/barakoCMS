@@ -1,6 +1,7 @@
 import { button, done, fill, h, mainButton, message, table, top } from '../dom.js';
-import { Refused, ask as askServer, newId, post } from '../api.js';
+import { Refused, ask as askServer, post } from '../api.js';
 import { form } from '../form.js';
+import { once } from '../once.js';
 import { forget, kept, learners, nameOf } from '../records.js';
 import { count, grade, peso, sumOf, today, yearName } from '../words.js';
 
@@ -16,7 +17,7 @@ async function draw(office) {
   const look = form({
     fields: [
       { name: 'gradeLevel', label: 'Grade level', type: 'grade', required: true, value: levels[0] },
-      { name: 'on', label: 'Date of the charges', type: 'date', value: today(), required: true },
+      { name: 'on', label: 'Date of the charges', type: 'date', value: today(), within: office.year, required: true },
       { name: 'planId', label: 'Payment plan', type: 'choice', options: plans.map(p => [p.id, p.Name]), value: plans[0]?.id, hint: 'It sets the due dates. Without one, each fee is due on its own date.' },
     ],
     action: 'Show what will be charged',
@@ -31,16 +32,16 @@ async function draw(office) {
   function show(ask, preview) {
     if (!preview.assessed.length) return h('div.note.space-above', { tabindex: '-1', id: 'nothing' }, `Nothing to charge in ${grade(ask.gradeLevel)}. ${count(preview.alreadyDone.length, 'learner')} already charged.`);
     const out = new Set();
-    const key = newId();
+    const send = once((leaveOut, key) => post('/api/schools/assessments', { ...ask, leaveOut }, key));
     const trouble = h('div');
     const go = mainButton('', charge, { id: 'charge' });
     const label = () => { const n = preview.assessed.length - out.size; go.textContent = `Charge ${count(n, 'learner')}`; go.disabled = n === 0; };
     async function charge() {
       go.disabled = true;
       try {
-        const answer = await post('/api/schools/assessments', { ...ask, leaveOut: [...out] }, `${key}-${[...out].length}`);
+        const { answer, late } = await send([...out]);
         forget('enrolment', 'ledger-entry', 'instalment');
-        const box = done(h('p', null, h('b', null, `${count(answer.assessed.length, 'learner')} charged ${peso(sumOf(answer.assessed.map(a => a.charged)))}.`)), 'The registrar can enrol them now.');
+        const box = done(h('p', null, h('b', null, `${count(answer.assessed.length, 'learner')} charged ${peso(sumOf(answer.assessed.map(a => a.charged)))}.`)), 'The registrar can enrol them now.', late && 'This was done the first time you pressed. What you ticked after that is not in it.');
         fill(result, box);
         box.focus();
       } catch (problem) {

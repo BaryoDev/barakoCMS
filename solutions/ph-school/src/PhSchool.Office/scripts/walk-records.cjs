@@ -18,8 +18,8 @@ async function vouchers(world, t) {
     await o.shot('check');
     if (role === 'registrar') {
       await t.press(page, '[data-part=billings]');
-      await t.press(page, '[data-billing]');
-      const lines = (await api.get('/api/contents?contentType=billing-line&pageSize=100')).items;
+      const lines = (await api.get('/api/contents?contentType=billing-line&pageSize=100')).items.filter((l, i, all) => l.data.Statement === all[0].data.Statement);
+      await t.press(page, `[data-billing="${lines[0].data.Statement}"]`);
       t.is('lines of the billing', await page.locator('#table-billing-line tbody tr').count(), lines.length);
       t.ok('the sum of the lines', (await t.text(page, '#billed-total')).includes(t.peso(lines.reduce((sum, l) => sum + Math.round(l.data.Amount * 100), 0) / 100)));
       await o.shot('billing');

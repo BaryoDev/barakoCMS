@@ -3,8 +3,9 @@ import { button, done, facts, fill, h, linkButton, message, table, top } from '.
 import { editor, panel } from '../editor.js';
 import { form } from '../form.js';
 import { recordList } from '../list.js';
+import { once } from '../once.js';
 import { change, create, enrolmentsOf, kept, learners as allLearners, nameOf, open } from '../records.js';
-import { byName, grade, shortDate, today, yearName } from '../words.js';
+import { byName, grade, recordCode, shortDate, today, yearName } from '../words.js';
 import { statusTag } from './learners.js';
 import { releaseAdvice, yearSteps } from './steps.js';
 
@@ -52,6 +53,7 @@ async function details(office, id) {
       ['Last name', data.LastName], ['First name', data.FirstName], row('Middle name', 'MiddleName'), row('Name extension', 'NameExtension'),
       row('LRN', 'Lrn') ?? (office.me.creates('learner') ? ['LRN', 'None yet'] : null),
       ['Sex', data.Sex === 'male' ? 'Male' : 'Female'], row('Birth date', 'BirthDate', shortDate), row('Address', 'Address'), row('Health notes', 'HealthNotes'),
+      ['In this system', recordCode(id)],
     ]), office.me.changes('learner') && h('p.space-above', null, button('Change the details', edit, { id: 'edit-details' })));
     if (news) box.querySelector('.done').focus();
   }
@@ -98,16 +100,21 @@ async function drawPapers(office, learner, box, news) {
     ...counted.filter(d => !wanted.some(r => r.Code === d.Kind)).map(d => ({ code: d.Kind, name: asked.find(r => r.Code === d.Kind)?.Name ?? d.Kind, need: 'Not on the list of this grade level' })),
   ].sort((a, b) => byName(a.name, b.name));
   const trouble = h('div');
-  const mark = async (row, status) => {
+  const save = async (row, status, key) => {
     const there = counted.find(d => d.Kind === row.code);
+    if (there) {
+      const now = await open(there.id);
+      const data = { ...now.data, Status: status };
+      if (status === 'received') data.ReceivedOn ??= today(); else delete data.ReceivedOn;
+      await change('learner-document', there.id, data, now.tag, key);
+    } else await create('learner-document', { Learner: learner, Kind: row.code, SchoolYear: year, Status: status, ...(status === 'received' && { ReceivedOn: today() }) }, key);
+    return `${row.name} is marked ${status}.`;
+  };
+  for (const row of rows) row.save = once((status, key) => save(row, status, key));
+  const mark = async (row, status) => {
     try {
-      if (there) {
-        const now = await open(there.id);
-        const data = { ...now.data, Status: status };
-        if (status === 'received') data.ReceivedOn ??= today(); else delete data.ReceivedOn;
-        await change('learner-document', there.id, data, now.tag);
-      } else await create('learner-document', { Learner: learner, Kind: row.code, SchoolYear: year, Status: status, ...(status === 'received' && { ReceivedOn: today() }) });
-      await drawPapers(office, learner, box, `${row.name} is marked ${status}.`);
+      const { answer } = await row.save(status);
+      await drawPapers(office, learner, box, answer);
       box.querySelector(`[data-paper="${CSS.escape(row.code)}"] [aria-pressed=true]`)?.focus();
     } catch (problem) {
       if (!(problem instanceof Refused)) throw problem;

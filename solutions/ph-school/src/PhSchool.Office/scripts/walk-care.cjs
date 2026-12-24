@@ -1,0 +1,219 @@
+// What went wrong once: a value lost by a change, the wrong one of two children, money posted twice, a session left behind, a year typed wrong.
+async function start(world, t) {
+  const api = await t.signInToApi('sample-one', 'registrar');
+  const made = async (contentType, data) => {
+    const answer = await api.ask('POST', '/api/contents', { contentType, data });
+    t.is(`the ${contentType} for this part is made`, answer.status, 200);
+    return answer.body.id;
+  };
+  const year = (await api.get('/api/contents?contentType=school-year')).items.find(y => y.data.StartYear === 2027).id;
+  return { api, made, year };
+}
+
+// Two children of one name, made once for all parts here.
+async function twinsOf(world, t) {
+  if (world.twins) return world.twins;
+  const { made, year } = await start(world, t);
+  world.twins = [];
+  for (const [day, middle] of [['2015-01-05', 'Halimbawa'], ['2015-09-09', 'Huwaran']]) {
+    const learner = await made('learner', { LastName: `Kambal${world.run}`, FirstName: 'Maria', MiddleName: middle, Sex: 'female', BirthDate: day });
+    world.twins.push({ learner, enrolment: await made('enrolment', { Learner: learner, SchoolYear: year, GradeLevel: 9, Origin: 'new' }) });
+  }
+  return world.twins;
+}
+
+// The adviser has left, so the list of staff does not hold the name any more.
+async function keepsWhatIsStored(world, t) {
+  const { api, made, year } = await start(world, t);
+  const adviser = (await (await t.signInToApi('sample-one', 'teacher')).get('/api/me')).userId;
+  const before = { SchoolYear: year, GradeLevel: 9, Name: `Lumang ${world.run}`, Capacity: 30, Adviser: adviser, AdviserName: 'Kunwari Guro' };
+  const id = await made('section', before);
+  const o = await t.office('principal');
+  const { page } = o;
+  await page.route('**/api/schools/staff*', route => route.fulfill({ json: { items: [], page: 1, pageSize: 100, totalItems: 0 } }));
+  await o.tab('School set-up');
+  await t.press(page, '[data-part=sections]');
+  await t.press(page, `#table-section tr:has-text("${before.Name}") button`);
+  t.is('the adviser who left is shown as such', await page.locator('[data-field=Adviser] option:checked').innerText(), 'Somebody who is no longer on the staff list');
+  await o.shot('adviser-who-left');
+  await o.field('Capacity', '35');
+  await t.press(page, '.panel button[type=submit]');
+  await t.saved(page);
+  const sorted = data => Object.entries(data).sort();
+  t.is('only the seats changed', sorted((await api.get(`/api/contents/${id}`)).data), sorted({ ...before, Capacity: 35 }));
+  await o.end();
+}
+
+async function rightChild(world, t) {
+  const { api, made, year } = await start(world, t);
+  const twins = await twinsOf(world, t);
+  const statement = await made('billing-statement', { SchoolYear: year, Program: 'sample-voucher', Number: `KAMBAL-${world.run}`, BilledOn: '2027-08-02' });
+  const o = await t.office('registrar');
+  const { page } = o;
+  await page.fill('#search', `Kambal${world.run}`);
+  await t.quiet(page);
+  const names = await page.locator('#learners tbody th').allInnerTexts();
+  t.is('two of the same name are told apart', [names.length, new Set(names).size], [2, 2]);
+  t.ok('by the birth date', names.join().includes('9 Sep 2015'));
+  await o.shot('same-name');
+  await o.tab('Vouchers');
+  await t.press(page, '[data-part=billings]');
+  await t.press(page, `[data-billing="${statement}"]`);
+  await t.press(page, '[data-add=billing-line]');
+  const box = page.locator('[data-field=Learner]');
+  const options = await box.evaluate(b => [...(b.list ?? b).querySelectorAll('option')].map(x => x.textContent || x.value));
+  const wanted = options.filter(x => x.startsWith(`Kambal${world.run}`)).at(-1);
+  t.is('every choice reads differently', new Set(options).size, options.length);
+  if (await box.evaluate(b => b.tagName) === 'SELECT') await box.selectOption({ label: wanted }); else await box.fill(wanted);
+  await o.field('GradeLevel', { label: 'Grade 9' });
+  await o.field('Amount', '100');
+  await o.field('Status', { index: 1 });
+  await t.press(page, '.panel button[type=submit]');
+  await t.saved(page);
+  const line = (await api.get(`/api/contents?contentType=billing-line&filter[Statement][eq]=${statement}`)).items[0];
+  t.is('the second of the two is billed', line.data.Learner, wanted.includes('9 Sep 2015') ? twins[1].learner : twins[0].learner);
+
+  // The long list where a name is typed. The file is no form, so the server only has to refuse the right child.
+  await o.tab('Official forms');
+  await t.press(page, '[data-form="sf10-jhs"]');
+  const typed = await page.locator('datalist option').evaluateAll((all, name) => all.map(x => x.value).filter(x => x.startsWith(name)), `Kambal${world.run}`);
+  t.is('two different names to type', new Set(typed).size, 2);
+  await page.setInputFiles('#blank', { name: 'none.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from('none') });
+  await o.field('learnerId', typed.find(x => x.includes('9 Sep 2015')));
+  const asked = page.waitForRequest('**/forms/sf10-jhs/check*');
+  await t.press(page, 'form button[type=submit]');
+  t.is('the form is asked for the second', new URL((await asked).url()).searchParams.get('learnerId'), twins[1].learner);
+  o.refusals++;
+  await o.end();
+
+  const c = await t.office('cashier');
+  await c.page.fill('#search', `Kambal${world.run}`);
+  await t.quiet(c.page);
+  t.is('the cashier tells them apart too', new Set(await c.page.locator('#learners tbody th').allInnerTexts()).size, 2);
+  await c.end();
+}
+
+// The server saves, the answer never arrives, the person changes something and presses again.
+async function postedOnce(world, t) {
+  const { learner, enrolment } = (await twinsOf(world, t))[1];
+  const o = await t.office('cashier');
+  const { page } = o;
+  const api = await t.signInToApi('sample-one', 'cashier');
+  const entries = async () => (await api.get(`/api/contents?contentType=ledger-entry&filter[Enrolment][eq]=${enrolment}&pageSize=100`)).items.map(i => i.data);
+  const loseOne = async where => {
+    let lost = 0;
+    await page.route(where, async route => {
+      if (route.request().method() !== 'POST' || lost++) return route.continue();
+      await route.fetch();
+      return route.abort();
+    });
+  };
+  await page.fill('#search', `Kambal${world.run}`);
+  await t.press(page, `[data-learner="${learner}"]`);
+  await page.waitForSelector('#pay');
+
+  await loseOne('**/payments');
+  await t.press(page, '#pay');
+  await o.field('amount', '150');
+  await o.field('paidOn', '2027-07-05');
+  await t.press(page, '#working button[type=submit]');
+  await o.field('description', 'changed after the answer was lost');
+  for (let i = 0; i < 2 && await page.locator('#working form').count(); i++) await t.press(page, '#working button[type=submit]');
+  t.is('the payment is posted once', (await entries()).map(e => e.Amount), [150]);
+  t.ok('and the screen shows it', (await t.text(page, '#posted')).includes('₱150.00 is posted'));
+  t.ok('and says the change came too late', (await t.text(page, '#view')).includes('saved the first time'));
+  await o.shot('answer-lost');
+  await page.unroute('**/payments');
+
+  await loseOne('**/api/contents');
+  await t.press(page, '#other');
+  await o.field('Kind', { label: 'Extra charge' });
+  await o.field('Amount', '40');
+  await o.field('EntryDate', '2027-07-05');
+  await o.field('ReferenceNumber', `K-${world.run}`);
+  await o.field('Description', 'Sample');
+  await t.press(page, '#working button[type=submit]');
+  await o.field('Description', 'Sample again');
+  for (let i = 0; i < 2 && await page.locator('#working form').count(); i++) await t.press(page, '#working button[type=submit]');
+  t.is('the charge is posted once', (await entries()).filter(e => e.Kind === 'charge').length, 1);
+  await page.unroute('**/api/contents');
+
+  await loseOne('**/void');
+  await t.press(page, '[data-void]');
+  await o.field('voidedOn', '2027-07-06');
+  await o.field('reason', 'Sample');
+  await t.press(page, '#working button[type=submit]');
+  await t.press(page, '#working button:text("Cancel")');
+  t.is('leaving the form shows what was saved', await page.locator('#lines tr.off').count(), 1);
+  t.is('the void is there once', (await entries()).filter(e => e.Kind === 'void').length, 1);
+  await page.unroute('**/void');
+  o.refusals = (await page.evaluate(() => performance.getEntriesByType('resource').filter(e => e.responseStatus === 422).length));
+  o.log.console = o.log.console.filter(m => !m.includes('ERR_FAILED'));
+  await o.end();
+}
+
+async function steppedOnce(world, t) {
+  const { learner, enrolment } = (await twinsOf(world, t))[1];
+  const o = await t.office('registrar');
+  const { page } = o;
+  await page.fill('#search', `Kambal${world.run}`);
+  await t.press(page, `[data-learner="${learner}"]`);
+  await t.press(page, '[data-step=Cancelled]');
+  let lost = 0;
+  await page.route('**/steps', async route => {
+    if (lost++) return route.continue();
+    await route.fetch();
+    return route.abort();
+  });
+  await o.field('reason', 'Sample');
+  await t.press(page, '#this-year .panel button[type=submit]');
+  await o.field('reason', 'Another reason');
+  await t.press(page, '#this-year .panel button[type=submit]');
+  t.is('the step was taken', await page.getAttribute('#this-year [data-status]', 'data-status'), 'Cancelled');
+  t.ok('and the screen says it was the first time', (await t.text(page, '#view')).includes('saved the first time'));
+  const { data } = await (await t.signInToApi('sample-one', 'registrar')).get(`/api/contents/${enrolment}`);
+  t.is('with the first reason', data.LeaveReason, 'Sample');
+  o.refusals = 1;
+  o.log.console = o.log.console.filter(m => !m.includes('ERR_FAILED'));
+  await o.end();
+}
+
+async function strangeDates(world, t) {
+  const { learner, enrolment } = (await twinsOf(world, t))[0];
+  const o = await t.office('cashier');
+  const { page } = o;
+  const api = await t.signInToApi('sample-one', 'cashier');
+  const count = async () => (await api.get(`/api/contents?contentType=ledger-entry&filter[Enrolment][eq]=${enrolment}`)).totalItems;
+  await page.fill('#search', `Kambal${world.run}`);
+  await t.press(page, `[data-learner="${learner}"]`);
+  await t.press(page, '#pay');
+  await o.field('amount', '60');
+  await o.field('paidOn', '2072-07-01');
+  await page.click('#working button[type=submit]');
+  await t.quiet(page);
+  t.ok('a strange date is asked about', (await t.text(page, '#working')).includes('Is 1 Jul 2072 right?'));
+  t.is('and nothing is posted before the answer', await count(), 0);
+  await o.shot('strange-date');
+  await page.click('[data-sure]');
+  await t.saved(page);
+  t.is('yes posts it', await count(), 1);
+  await t.press(page, '#pay');
+  t.ok('the next form does not take the date over', !(await page.inputValue('[data-field=paidOn]')).startsWith('2072'));
+  await o.end();
+}
+
+async function tabLeftBehind(world, t) {
+  const o = await t.office('registrar');
+  const { page } = o;
+  await page.reload();
+  await page.waitForSelector('#tabs a');
+  await t.quiet(page);
+  t.is('a reload at work goes on', await page.locator('#search').count(), 1);
+  await page.evaluate(() => { const kept = JSON.parse(sessionStorage.getItem('school-office')); kept.used -= 6 * 60_000; sessionStorage.setItem('school-office', JSON.stringify(kept)); });
+  await page.reload();
+  await page.waitForSelector('#search, [data-field=password]');
+  t.is('a tab opened again later asks for the password', await page.locator('[data-field=password]').count(), 1);
+  t.is('and forgets the session', await page.evaluate(() => sessionStorage.length), 0);
+}
+
+module.exports = { keepsWhatIsStored, rightChild, postedOnce, steppedOnce, strangeDates, tabLeftBehind };

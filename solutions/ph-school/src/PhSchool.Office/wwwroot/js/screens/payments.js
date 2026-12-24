@@ -2,13 +2,15 @@ import { get, post } from '../api.js';
 import { button, done, figure, fill, flagNotes, h, linkButton, message, table, top } from '../dom.js';
 import { form } from '../form.js';
 import { all, create, enrolmentsOf, forget, kept, learners, nameOf } from '../records.js';
-import { peso, plainWords, shortDate, today, yearName } from '../words.js';
+import { oddDay, ownNames, peso, plainWords, shortDate, today, yearName } from '../words.js';
 import { learnerSearch } from './learners.js';
 
 const METHODS = ['cash', 'cheque', 'bank transfer', 'e-wallet', 'card'].map(m => [m, plainWords(m)]);
 const KINDS = { Charge: 'Charge', Discount: 'Discount', SubsidyCredit: 'Voucher or subsidy', Payment: 'Payment', Refund: 'Refund', Void: 'Void' };
 // The day of the last entry in this session, since a cashier often types a pile of receipts of one day.
+// A day that had to be asked about is not carried on, or one wrong year would go on every receipt after it.
 let lastDay = null;
+const dayToStart = office => lastDay && !oddDay(lastDay, office.year) ? lastDay : today();
 
 const choose = async office => [
   top('Payments', 'Find the learner to see the account, post a payment or void one.'),
@@ -61,7 +63,7 @@ const figures = s => [
 ];
 
 function actions(page, working, redraw) {
-  const open = make => () => { fill(working, make(() => fill(working))); working.querySelector('input,select')?.focus(); };
+  const open = make => () => { fill(working, make(unsure => unsure ? redraw(done('Look at the entries below first. The last one may be there already.')) : fill(working))); working.querySelector('input,select')?.focus(); };
   return h('div.actions.space-below', null,
     h('button.main', { type: 'button', id: 'pay', onclick: open(cancel => payForm(page, redraw, cancel)) }, 'Post a payment'),
     button('Add a discount, refund or extra charge', open(cancel => otherForm(page, redraw, cancel)), { id: 'other' }));
@@ -72,7 +74,7 @@ const enrolmentField = page => page.enrolments.length > 1 && {
 };
 
 const programField = (page, label, family) => page.programmes.length > 0 && {
-  name: 'program', label, type: 'choice', required: true, value: 'family', options: [['family', family], ...page.programmes.map(p => [p.Code, p.Name])],
+  name: 'program', label, type: 'choice', required: true, value: 'family', options: [['family', family], ...page.programmes.map(p => [p.Code, ownNames(page.programmes, x => x.Name, [x => x.Code]).get(p.id)])],
 };
 
 // The receipt numbers of the whole school, since the server compares within one learner's account.
@@ -92,7 +94,7 @@ function payForm(page, redraw, cancel) {
     fields: [
       enrolmentField(page),
       { name: 'amount', label: 'Amount in pesos', type: 'money', required: true },
-      { name: 'paidOn', label: 'Paid on', type: 'date', value: lastDay ?? today(), required: true },
+      { name: 'paidOn', label: 'Paid on', type: 'date', value: dayToStart(office), within: office.year, required: true },
       { name: 'receiptNumber', label: 'Receipt number', max: 120, hint: 'As printed on your receipt. Left empty, the payment goes by its own number.' },
       { name: 'method', label: 'How it was paid', type: 'choice', options: METHODS, value: 'cash', required: true },
       programField(page, 'Who paid', 'The family'),
@@ -136,7 +138,7 @@ function otherForm(page, redraw, cancel) {
       enrolmentField(page),
       { name: 'Kind', label: 'What it is', type: 'choice', required: true, options: [['discount', 'Discount for the family'], ['refund', 'Refund, money given back'], ['charge', 'Extra charge']] },
       { name: 'Amount', label: 'Amount in pesos', type: 'money', required: true },
-      { name: 'EntryDate', label: 'Date', type: 'date', value: lastDay ?? today(), required: true },
+      { name: 'EntryDate', label: 'Date', type: 'date', value: dayToStart(page.office), within: page.office.year, required: true },
       { name: 'ReferenceNumber', label: 'Reference number', max: 120, required: true, hint: 'The number of the paper that approves it.' },
       programField(page, 'For whom', 'The family'),
       { name: 'Description', label: 'What it is for', max: 500, required: true },
@@ -151,10 +153,10 @@ function otherForm(page, redraw, cancel) {
   return h('div.panel.open', null, h('h3', null, 'Discount, refund or extra charge'), node);
 }
 
-function voidForm(line, redraw, cancel) {
+function voidForm(office, line, redraw, cancel) {
   const node = form({
     fields: [
-      { name: 'voidedOn', label: 'Voided on', type: 'date', value: lastDay ?? today(), required: true },
+      { name: 'voidedOn', label: 'Voided on', type: 'date', value: dayToStart(office), within: office.year, required: true },
       { name: 'reason', label: 'Reason', type: 'long', required: true, max: 500, hint: 'An auditor reads this. Do not write private things about the child.' },
     ],
     action: `Void ${peso(line.amount)}`, cancel,
@@ -177,7 +179,7 @@ function lines(page, s, entries, working, redraw) {
     ...(bySubsidy ? [{ label: 'Programme', num: true, cell: l => l.subsidyEffect === 0 ? '' : h('span.cross', null, peso(l.subsidyEffect)) }] : []),
     { label: 'Family owes', num: true, cell: l => peso(l.familyBalance) },
     ...(mayVoid ? [{ label: '', cell: l => !l.isVoided && l.kind !== 'Void' && linkButton('Void', () => {
-      fill(working, voidForm(l, redraw, () => fill(working)));
+      fill(working, voidForm(page.office, l, redraw, unsure => unsure ? redraw() : fill(working)));
       working.scrollIntoView({ block: 'nearest' });
       working.querySelector('textarea').focus();
     }, { 'data-void': l.entryId, 'aria-label': `Void ${KINDS[l.kind]} ${l.reference}` }) }] : []),

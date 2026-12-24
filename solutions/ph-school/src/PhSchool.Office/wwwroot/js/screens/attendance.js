@@ -1,8 +1,7 @@
 import { saveCells } from '../cells.js';
 import { button, done, figure, fill, h, mainButton, message, select, top } from '../dom.js';
-import { sectionName } from '../editor.js';
 import { all, kept, learners, nameOf, sortByLearner } from '../records.js';
-import { count, dayAfter, longDate, statusWords, today, yearName } from '../words.js';
+import { count, dayAfter, longDate, sectionName, statusWords, today, yearName } from '../words.js';
 import { changed, mayLeave, settled } from '../work.js';
 
 const UNSAVED = 'attendance';

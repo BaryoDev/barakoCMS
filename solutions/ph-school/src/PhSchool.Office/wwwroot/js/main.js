@@ -1,7 +1,7 @@
 import { Refused, claimTab, get, onOfficeBusy, onSignInNeeded, signedInSchool } from './api.js';
 import { $, button, done, fill, h, message, select } from './dom.js';
 import { whoAmI } from './me.js';
-import { forgetEverything, kept } from './records.js';
+import { forgetEverything, kept, useYear } from './records.js';
 import { leave, signInOver, signInPage, watchIdle } from './signin.js';
 import { count, today, yearName } from './words.js';
 import { forgetAll, mayLeave } from './work.js';
@@ -98,6 +98,7 @@ function drawTools() {
         if (!mayLeave()) { e.target.value = office.year.id; return; }
         forgetAll();
         office.year = office.years.find(y => y.id === e.target.value);
+        useYear(office.year.id);
         draw(false, `Now showing ${yearName(office.year.StartYear)}.`);
       },
     }),
@@ -113,6 +114,7 @@ const currentYear = years => {
 async function chooseYears() {
   office.years = office.me.reads('school-year') ? [...await kept('school-year')].sort((a, b) => a.StartYear - b.StartYear) : [];
   office.year = office.years.find(y => y.id === office.year?.id) ?? currentYear(office.years);
+  useYear(office.year?.id);
   drawTools();
 }
 

@@ -1,9 +1,8 @@
 import { get } from '../api.js';
 import { facts, flagNotes, h, table, top } from '../dom.js';
-import { sectionName } from '../editor.js';
 import { recordList } from '../list.js';
 import { kept, shape } from '../records.js';
-import { byName, grade, peso, plainWords, shortDate, sumOf, yearName } from '../words.js';
+import { byName, grade, peso, plainWords, sectionName, shortDate, sumOf, yearName } from '../words.js';
 import { partButtons } from './parts.js';
 
 const levels = r => r.FromGrade == null && r.ToGrade == null ? 'Every grade level'

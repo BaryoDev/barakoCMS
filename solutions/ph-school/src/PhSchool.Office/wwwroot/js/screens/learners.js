@@ -1,7 +1,7 @@
 import { button, fill, h, linkButton, mainButton, table, top } from '../dom.js';
-import { editor, panel, sectionName } from '../editor.js';
+import { editor, panel } from '../editor.js';
 import { kept, learners as allLearners, nameOf } from '../records.js';
-import { byName, count, grade, statusKind, statusWords, yearName } from '../words.js';
+import { byName, count, grade, sectionName, statusKind, statusWords, yearName } from '../words.js';
 import { learnerPage } from './learner.js';
 
 const FIRST = 50;

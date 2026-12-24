@@ -1,9 +1,8 @@
 import { get, post } from '../api.js';
 import { button, done, facts, fill, flagNotes, h, table } from '../dom.js';
-import { sectionName } from '../editor.js';
 import { form } from '../form.js';
 import { change, create, enrolmentsOf, forgetPlace, kept, open } from '../records.js';
-import { grade, peso, shortDate, sumOf, today, yearName } from '../words.js';
+import { grade, ownNames, peso, sectionName, shortDate, sumOf, today, yearName } from '../words.js';
 import { statusTag } from './learners.js';
 
 const ORIGINS = [['new', 'New to this school'], ['continuing', 'Continuing from last year'], ['transferred-in', 'Transferred in'], ['returning', 'Returning after some time away']];
@@ -21,9 +20,10 @@ const HOLDS_THE_YEAR = ['Applied', 'Assessed', 'Enrolled', 'Completed'];
 
 async function seats(office) {
   const [sections, enrolments] = await Promise.all([kept('section', { SchoolYear: office.year.id }), kept('enrolment', { SchoolYear: office.year.id })]);
+  const names = ownNames(sections, sectionName);
   return level => sections.filter(s => s.GradeLevel === Number(level)).map(s => {
     const taken = enrolments.filter(e => e.Section === s.id && e.state === 'Enrolled').length;
-    return [s.id, `${s.Name}, ${taken}${s.Capacity ? ` of ${s.Capacity}` : ''} enrolled`];
+    return [s.id, `${names.get(s.id).replace(`${grade(level)} `, '')}, ${taken}${s.Capacity ? ` of ${s.Capacity}` : ''} enrolled`];
   });
 }
 
@@ -69,7 +69,7 @@ async function stepForm(office, enrolment, to, after, cancel) {
   const dated = !(to === 'Cancelled' && enrolment.state !== 'Enrolled');
   return form({
     fields: [
-      dated && { name: 'on', label: words.date, type: 'date', value: to === 'Enrolled' ? today() : '', required: true },
+      dated && { name: 'on', label: words.date, type: 'date', value: to === 'Enrolled' ? today() : '', within: office.year, required: true },
       options && { name: 'sectionId', label: 'Section', type: 'choice', options, value: enrolment.Section, required: true },
       words.reason && { name: 'reason', label: words.reason, type: 'long', required: true, max: 500 },
     ],
@@ -109,7 +109,7 @@ export async function yearSteps(office, learner, { ondone }) {
     const [mine, sections] = await Promise.all([enrolmentsOf(learner, office.year.id), kept('section', { SchoolYear: office.year.id })]);
     const now = mine.find(e => HOLDS_THE_YEAR.includes(e.state)) ?? mine.at(-1);
     const acting = h('div');
-    const act = make => async () => { fill(acting, h('div.panel.open', null, await make(() => fill(acting)))); acting.querySelector('input,select,textarea')?.focus(); };
+    const act = make => async () => { fill(acting, h('div.panel.open', null, await make(unsure => unsure ? draw() : fill(acting)))); acting.querySelector('input,select,textarea')?.focus(); };
     const steps = now && mayAct ? NEXT[now.state] ?? [] : [];
     fill(box, h('h3', null, `School year ${yearName(office.year.StartYear)}`),
       news && h('div.space-below', null, done(news)), flagNotes(flags),

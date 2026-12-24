@@ -51,3 +51,36 @@ export const statusKind = status => STATUS[status]?.[1] ?? 'off';
 
 const letters = new Intl.Collator('fil', { sensitivity: 'base' });
 export const byName = (a, b) => letters.compare(a, b);
+
+export const sectionName = s => s ? `${grade(s.GradeLevel)} ${s.Name}` : 'No section';
+
+// What tells two records of one name apart when nothing else does. The page of a learner shows it.
+export const recordCode = id => `record ${String(id).slice(-4)}`;
+
+/*
+ * A name for each row by its id. Where rows have the same name, something is added that differs: the first of
+ * `hints` that every one of them has and no two share, or else the code of the record.
+ */
+export function ownNames(rows, name, hints = []) {
+  const same = new Map();
+  for (const row of rows) {
+    const key = name(row).trim().toLowerCase();
+    if (same.has(key)) same.get(key).push(row); else same.set(key, [row]);
+  }
+  const names = new Map();
+  for (const group of same.values()) {
+    const hint = [...hints, row => recordCode(row.id)].find(h => group.every(h) && new Set(group.map(h)).size === group.length);
+    for (const row of group) names.set(row.id, group.length === 1 || !hint ? name(row) : `${name(row)} (${hint(row)})`);
+  }
+  return names;
+}
+
+// Why a day looks mistyped, or nothing. Enrolment opens before the first day of class, and people pay then.
+export function oddDay(day, year) {
+  const now = today();
+  const from = year?.EnrolmentOpensOn ?? year?.StartsOn;
+  return [
+    day > now && `It is after today, ${shortDate(now)}.`,
+    year && ((from && day < from) || (year.EndsOn && day > year.EndsOn)) && `It is not in school year ${yearName(year.StartYear)}.`,
+  ].filter(Boolean).join(' ');
+}

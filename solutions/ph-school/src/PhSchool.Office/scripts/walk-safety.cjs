@@ -53,13 +53,17 @@ async function sessionEnds(world, t) {
   await t.press(page, '#pay');
   await o.field('amount', '123.45');
   await o.field('description', 'typed before the session ended');
+  // Asked and answered first, so the next press goes to the server.
+  await o.field('paidOn', '2027-06-30');
+  await page.click('#working button[type=submit]');
+  await page.waitForSelector('[data-sure]');
   // Ends the session at the server, as an administrator would. The next request is answered 401.
   const headers = { Authorization: bearer, 'X-Tenant': 'sample-one' };
   t.ok('the session is ended', (await fetch(`${world.URL}/api/auth/logout`, { method: 'POST', headers })).ok);
   await page.route('**/payments', async (route, request) => {
     if (request.headers().authorization && !world.ended) { world.ended = true; await route.fulfill({ status: 401, body: '' }); } else await route.continue();
   });
-  await page.click('#working button[type=submit]');
+  await page.click('[data-sure]');
   await page.waitForSelector('#cover:not([hidden]) [data-field=password]');
   t.is('no record is on the page while it asks', await page.locator('#main').isVisible(), false);
   await o.shot('sign-in-again');

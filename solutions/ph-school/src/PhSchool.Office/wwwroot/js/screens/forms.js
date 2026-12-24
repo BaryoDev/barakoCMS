@@ -1,8 +1,7 @@
 import { call, get } from '../api.js';
 import { done, fill, h, linkButton, message, table, top } from '../dom.js';
-import { sectionName } from '../editor.js';
 import { kept, learners, nameOf } from '../records.js';
-import { byName, count, monthName, today, yearName } from '../words.js';
+import { byName, count, monthName, sectionName, today, yearName } from '../words.js';
 import { form as entryForm } from '../form.js';
 
 // The blank stays on the office's own computer. It is kept here so it is chosen once for a pile of learners.

@@ -1,7 +1,6 @@
 import { button, fill, h, linkButton, table, top } from '../dom.js';
-import { sectionName } from '../editor.js';
 import { kept, learners, nameOf, sortByLearner } from '../records.js';
-import { count, grade, shortDate, statusWords, yearName } from '../words.js';
+import { count, grade, sectionName, shortDate, statusWords, yearName } from '../words.js';
 
 const ORDER = ['Applied', 'Assessed', 'Enrolled', 'Completed', 'TransferredOut', 'Dropped', 'Cancelled'];
 

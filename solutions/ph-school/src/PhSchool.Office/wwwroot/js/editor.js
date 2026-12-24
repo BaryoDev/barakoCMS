@@ -1,7 +1,7 @@
 import { h } from './dom.js';
 import { form } from './form.js';
 import { change, create, kept, learners, nameOf, open, shape, staff } from './records.js';
-import { byName, grade, spaced, yearName } from './words.js';
+import { byName, grade, sectionName, spaced, yearName } from './words.js';
 
 const LABELS = {
   Lrn: 'LRN', NameExtension: 'Name extension', AdviserName: 'Name of the adviser, as printed', TeacherName: 'Name of the teacher, as printed',
@@ -39,8 +39,6 @@ const labelFor = async (type, year) => {
   }
 };
 
-export const sectionName = s => s ? `${grade(s.GradeLevel)} ${s.Name}` : 'No section';
-// Two learners can have the same name, so the last digits of the LRN tell them apart where it may be seen.
 const pickName = l => l ? `${nameOf(l)}${l.Lrn ? ` (LRN ends in ${l.Lrn.slice(-4)})` : ''}` : 'Unknown learner';
 
 async function toField(field, { year, labels = {}, hints = {}, choices = {} }, value) {
@@ -60,8 +58,8 @@ async function toField(field, { year, labels = {}, hints = {}, choices = {} }, v
     }
     case 'uuid': {
       const people = await staff();
-      return people ? { ...base, type: 'choice', options: people.map(p => [p.userId, `${p.displayName}, ${p.roles.join(', ')}`]) }
-        : { ...base, type: 'choice', options: [], hint: 'The list of staff is not in this version yet, so nobody can be chosen here.' };
+      return people ? { ...base, type: 'choice', gone: 'Somebody who is no longer on the staff list', options: people.map(p => [p.userId, `${p.displayName}, ${p.roles.join(', ') || 'no role'}`]) }
+        : { ...base, type: 'choice', gone: 'Somebody your role cannot see by name', options: [], hint: 'Your role cannot see the list of staff, so nobody can be chosen here.' };
     }
     default: return { ...base, type: field.type };
   }
@@ -79,10 +77,10 @@ export async function editor({ type, id, fixed = {}, leaveOut = [], lockedAfter 
     .map(f => toField(f, words, existing ? existing.data[f.name] : values[f.name])));
   return form({
     fields, action: action ?? (id ? 'Save the change' : 'Save'), cancel, wide: true,
-    async save(typed, key) {
+    async save(typed, key, touched) {
       if (id) {
         const data = { ...existing.data };
-        for (const f of fields) if (f.name in typed) data[f.name] = typed[f.name]; else delete data[f.name];
+        for (const name of touched) if (name in typed) data[name] = typed[name]; else delete data[name];
         await change(type, id, data, existing.tag, key);
         return () => after(id, typed);
       }

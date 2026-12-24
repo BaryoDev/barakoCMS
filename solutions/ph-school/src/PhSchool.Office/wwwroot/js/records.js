@@ -1,5 +1,5 @@
-import { Refused, call, get, newId, put } from './api.js';
-import { byName } from './words.js';
+import { Refused, call, get, json, newId, post, put } from './api.js';
+import { byName, grade, ownNames, recordCode, sectionName, shortDate } from './words.js';
 
 const PAGE = 100;
 const MINUTE = 60_000;
@@ -106,9 +106,32 @@ function putIn(list, fresh) {
 export async function learners() {
   const list = listOf('learner', {});
   const rows = await kept('learner');
-  if (list.byIdOf !== rows) { list.byIdOf = rows; list.byId = new Map(rows.map(l => [l.id, l])); }
-  return { list: rows, byId: list.byId };
+  if (list.namedOf !== rows) {
+    const names = await namesOf(rows);
+    list.named = rows.map(l => ({ ...l, shown: names.get(l.id) }));
+    list.byId = new Map(list.named.map(l => [l.id, l]));
+    list.namedOf = rows;
+  }
+  return { list: list.named, byId: list.byId };
 }
+
+// Two children can have the same name. The birth date tells them apart, or for a role that may not see it, the section.
+async function namesOf(rows) {
+  const hints = [l => l.BirthDate && `born ${shortDate(l.BirthDate)}`, l => l.Lrn && `LRN ends in ${l.Lrn.slice(-4)}`];
+  const names = ownNames(rows, plainName, hints);
+  if (!yearInUse || !rows.some(l => names.get(l.id).includes(recordCode(l.id)))) return names;
+  try {
+    const [places, sections] = await Promise.all(['enrolment', 'section'].map(type => kept(type, { SchoolYear: yearInUse })));
+    const sectionOf = new Map(places.filter(e => e.state !== 'Cancelled').map(e => [e.Learner, e.Section ? sectionName(sections.find(s => s.id === e.Section)) : grade(e.GradeLevel)]));
+    return ownNames(rows, plainName, [...hints, l => sectionOf.get(l.id)]);
+  } catch (problem) {
+    if (problem instanceof Refused && problem.status === 403) return names;
+    throw problem;
+  }
+}
+
+let yearInUse = null;
+export const useYear = id => { yearInUse = id; };
 
 // How many there are, for one request. The answer is used again when the whole list is wanted next.
 export async function learnerCount() {
@@ -154,18 +177,19 @@ export const staff = () => keepFor('staff', 5 * MINUTE, async () => {
 });
 
 const middleInitial = name => { const letter = /\p{L}/u.exec(name ?? '')?.[0]; return letter && `${letter.toUpperCase()}.`; };
-export const nameOf = l => l ? `${l.LastName}, ${[l.FirstName, l.NameExtension, middleInitial(l.MiddleName)].filter(Boolean).join(' ')}` : 'A learner who is not on the list';
+const plainName = l => `${l.LastName}, ${[l.FirstName, l.NameExtension, middleInitial(l.MiddleName)].filter(Boolean).join(' ')}`;
+export const nameOf = l => l ? l.shown ?? plainName(l) : 'A learner who is not on the list';
 
 export const sortByLearner = (rows, learnerOf) => rows.sort((a, b) => byName(nameOf(learnerOf(a)), nameOf(learnerOf(b))));
 
 export async function open(id) {
   const response = await call('GET', `/api/contents/${id}`);
-  const item = await response.json();
+  const item = await json(response);
   return { data: item.data, tag: response.headers.get('ETag'), state: item.lifecycleState };
 }
 
 export async function create(type, data, key) {
-  const made = await call('POST', '/api/contents', { body: { contentType: type, data }, key }).then(r => r.json());
+  const made = await post('/api/contents', { contentType: type, data }, key);
   changedHere(type, null, data);
   return made.id;
 }

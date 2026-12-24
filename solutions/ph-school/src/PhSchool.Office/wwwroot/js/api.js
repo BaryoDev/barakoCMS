@@ -2,7 +2,10 @@ import { count, spaced } from './words.js';
 
 // The refresh token stays in this tab's sessionStorage, so a reload does not sign the person out and
 // two people can work in two tabs. The access token is only ever in memory. Neither goes in a URL.
+// A browser that opens its last tabs again brings sessionStorage back, so the time of the last use stands
+// with the token, and after a few minutes away the password is asked again.
 const KEPT = 'school-office';
+const AWAY = 5 * 60_000;
 let kept = JSON.parse(sessionStorage.getItem(KEPT) ?? 'null');
 let access = null;
 let refreshing = null;
@@ -13,7 +16,7 @@ export const signedInSchool = () => kept?.school ?? null;
 export const onSignInNeeded = ask => { askAgain = ask; };
 
 export class Refused extends Error {
-  constructor(status, reasons, answer) { super(reasons[0]?.text ?? 'Refused'); this.status = status; this.reasons = reasons; this.answer = answer; }
+  constructor(status, reasons, { answer = null, text = '' } = {}) { super(reasons[0]?.text ?? 'Refused'); Object.assign(this, { status, reasons, answer, text }); }
 }
 
 const keep = value => {
@@ -23,8 +26,11 @@ const keep = value => {
 
 const useTokens = (school, answer) => {
   access = { token: answer.token, until: Date.parse(answer.expiry) };
-  keep({ school, refresh: answer.refreshToken, tab: kept?.tab ?? newId() });
+  keep({ school, refresh: answer.refreshToken, tab: kept?.tab ?? newId(), used: Date.now() });
 };
+
+export const stillUsed = () => { if (kept && Date.now() - kept.used > 10_000) keep({ ...kept, used: Date.now() }); };
+const wasUsedJustNow = () => { const away = Date.now() - kept.used; return away >= 0 && away < AWAY; };
 
 export function newId() {
   const b = crypto.getRandomValues(new Uint8Array(16));
@@ -37,6 +43,7 @@ export function newId() {
 // A duplicated tab copies sessionStorage, and two tabs spending one refresh token would sign both out.
 // The tab that holds the lock goes on; the copy has to sign in for itself.
 export async function claimTab() {
+  if (kept && !wasUsedJustNow()) await signOut();
   if (!kept || !navigator.locks) return;
   for (let tries = 0; tries < 8; tries++) {
     if (await holdTab()) return;
@@ -52,6 +59,8 @@ const holdTab = () => new Promise(answer => {
   });
 });
 
+const unanswered = () => new Refused(0, [{ text: 'The school server did not answer, so nobody knows yet whether it was saved. What you typed is still here. Check the connection, then press the same button again. It will not be saved twice.' }]);
+
 const send = async (method, path, { body, type, school, token, headers } = {}) => {
   try {
     return await fetch(path, {
@@ -62,7 +71,7 @@ const send = async (method, path, { body, type, school, token, headers } = {}) =
       },
     });
   } catch {
-    throw new Refused(0, [{ text: 'The school server did not answer. What you typed is still here. Check the connection, then press the same button again. It will not be saved twice.' }]);
+    throw unanswered();
   }
 };
 
@@ -98,10 +107,9 @@ async function patiently(request) {
   }
 }
 
-const json = async response => {
-  const text = await response.text();
-  try { return text ? JSON.parse(text) : null; } catch { return null; }
-};
+const parsed = text => { try { return text ? JSON.parse(text) : null; } catch { return null; } };
+const textOf = response => response.text().catch(() => { throw unanswered(); });
+export const json = async response => parsed(await textOf(response));
 
 const FALLBACK = {
   401: 'You are not signed in any more. Sign in again.',
@@ -128,9 +136,10 @@ const busy = response => {
 
 const refusal = async response => {
   if (response.status === 429) return new Refused(429, [{ text: busy(response) }]);
-  const answer = await json(response);
+  const text = await textOf(response);
+  const answer = parsed(text);
   const reasons = response.status !== 403 && response.status !== 412 && answer?.errors?.length ? answer.errors.map(readReason) : [];
-  return new Refused(response.status, reasons.length ? reasons : [{ text: FALLBACK[response.status] ?? `The school server had a problem (${response.status}). Nothing you typed is lost. Try again, and tell whoever looks after the system if it goes on.` }], answer);
+  return new Refused(response.status, reasons.length ? reasons : [{ text: FALLBACK[response.status] ?? `The school server had a problem (${response.status}). Nothing you typed is lost. Try again, and tell whoever looks after the system if it goes on.` }], { answer, text });
 };
 
 export async function signIn(school, username, password) {

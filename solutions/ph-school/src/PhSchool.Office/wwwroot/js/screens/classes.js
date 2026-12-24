@@ -1,9 +1,9 @@
 import { get } from '../api.js';
 import { saveCells } from '../cells.js';
 import { button, done, fill, h, linkButton, mainButton, message, table, top } from '../dom.js';
-import { editor, panel, sectionName } from '../editor.js';
+import { editor, panel } from '../editor.js';
 import { all, kept } from '../records.js';
-import { byName, count, readNumber, shortDate, statusWords, today, yearName } from '../words.js';
+import { byName, count, ownNames, readNumber, sectionName, shortDate, statusWords, today, yearName } from '../words.js';
 import { changed, mayLeave, settled } from '../work.js';
 import { gradesPlace } from './grades.js';
 
@@ -39,8 +39,10 @@ async function learnersOf(cls) {
   for (let page = 1; ; page++) {
     const answer = await get(`/api/schools/classes/${cls}/learners?pageSize=100&page=${page}`);
     found.push(...answer.items);
-    if (found.length >= answer.totalItems || !answer.items.length) return found;
+    if (found.length >= answer.totalItems || !answer.items.length) break;
   }
+  const names = ownNames(found.map(l => ({ id: l.learnerId, name: l.displayName })), l => l.name);
+  return found.map(l => ({ ...l, displayName: names.get(l.learnerId) }));
 }
 
 async function onePage(office, { cls, term }) {

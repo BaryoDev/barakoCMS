@@ -46,7 +46,7 @@ async function office(browser, width, role, school = 'sample-one') {
   const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: width < 600 ? 'light' : process.env.WALK_DARK ? 'dark' : 'light' });
   const page = await context.newPage();
   last = page;
-  page.setDefaultTimeout(30_000);
+  page.setDefaultTimeout(Number(process.env.WALK_PATIENCE ?? 30) * 1000);
   const log = { console: [], outside: [], urls: [] };
   page.on('console', m => log.console.push(m.text()));
   page.on('pageerror', e => log.console.push(e.stack));
@@ -105,10 +105,15 @@ const quiet = async page => {
   await page.waitForFunction(() => !document.querySelector('#view.busy, form.busy'));
 };
 const text = (page, selector) => page.locator(selector).first().innerText();
-const press = async (page, selector) => { await page.locator(selector).first().click(); await quiet(page); };
+// The sample year is 2027, so most dates typed here are asked about. The walk says yes, as a person would.
+const press = async (page, selector) => {
+  await page.locator(selector).first().click();
+  await quiet(page);
+  if (await page.locator('[data-sure]:visible').count()) { await page.click('[data-sure]'); await quiet(page); }
+};
 const saved = page => page.waitForSelector('.done:focus');
 
-const parts = Object.assign({}, ...['office', 'teacher', 'setup', 'records', 'safety'].map(file => require(`./walk-${file}.cjs`)));
+const parts = Object.assign({}, ...['office', 'teacher', 'setup', 'records', 'safety', 'care'].map(file => require(`./walk-${file}.cjs`)));
 
 (async () => {
   const browser = await chromium.launch();
