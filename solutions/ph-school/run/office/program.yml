@@ -1,0 +1,3 @@
+# What docker-compose.yml adds to the program while SCHOOL_ADDRESS is not set: nothing.
+services:
+  school: {}

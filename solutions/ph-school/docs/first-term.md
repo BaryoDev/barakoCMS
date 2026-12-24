@@ -16,11 +16,12 @@ We have settled none of these for you. Until each has a name and a date next to 
 - [ ] The computer is in a locked room, its disk is encrypted, and it has a password of its own.
 - [ ] A backup was made, and it was opened again on another computer. The steps are at the end.
 - [ ] The school knows where the backups are kept and who can open them. A backup holds everything about every child.
-- [ ] HTTPS is there if more than one computer will use it. See the next lines.
+- [ ] If more than one computer will use it, each of them opens it with HTTPS and without a warning. See the next lines.
 
 As it comes, the system answers only on the computer it runs on. One computer in the office is enough for a trial of one class.
-For more computers somebody who does this for a living puts a web server with HTTPS in front of it, and adds its name to
-`AllowedHosts` in `run/PhSchool.Run/school.json`. We have not tried that for you. Never open it to the school network without HTTPS.
+For more, follow "More than one computer" in [the README](../README.md). It takes one setting, and one file on each other
+computer. We tried it on Linux with made-up computers and not in a real office, so let the person who looks after your
+computers do it, and try it with made-up learners first. Never open it to the internet, and never to the network without HTTPS.
 
 ## Have this ready
 
@@ -150,7 +151,8 @@ The cashier, for each payment:
 6. Press **Through the first term**.
 7. Read **Look at this before it goes out**. A class that is not locked has no grade on the card.
 8. Press **Give out this card**. When places are empty, it lists them and asks once more.
-9. Press **Save the Excel file** and print it from there.
+9. Press **Save the Excel file** and print it from there. It is set to A4. For long paper choose 8.5 x 13 inches when you print.
+10. If you want the grades on paper, press **Print** on the page of the section or of the class. A paper with grades is as private as the screen.
 
 The card says that it is a school layout and not the official SF9. During the trial it does not go to a family. Your own card does.
 

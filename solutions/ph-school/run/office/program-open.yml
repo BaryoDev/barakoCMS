@@ -1,0 +1,12 @@
+# What docker-compose.yml adds to the program when SCHOOL_ADDRESS is set, for the web server in "office" beside it.
+services:
+  school:
+    environment:
+      AllowedHosts: localhost;127.0.0.1;${SCHOOL_ADDRESS}
+      # The limits on sign-ins and requests count each computer by the address this one server passes on, and no other.
+      ForwardedHeaders__Enabled: "true"
+      ForwardedHeaders__ForwardHost: "false"
+      ForwardedHeaders__KnownProxies__0: ${OFFICE_SERVER:-10.87.52.14}
+    networks:
+      default:
+      office:
