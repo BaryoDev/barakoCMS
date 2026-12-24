@@ -12,3 +12,92 @@ dotnet test --project tests/PhSchool.Module.Tests/PhSchool.Module.Tests.csproj
 ```
 
 The second needs Docker running.
+
+## Run it on one computer
+
+This starts the whole system on one computer with two made-up schools in it, so you can try it. It is
+not ready for real learners: grading is not built, there are no screens yet, and DepEd has not seen it.
+Please do not type in a real child's details.
+
+You need Docker Desktop (Windows or Mac) or Docker with the compose plugin (Linux), about 5 GB of
+free disk space, and the internet for the first start. In a terminal, go to this folder's `run` folder.
+
+| To do this | Type this |
+| --- | --- |
+| Start it. The first time takes several minutes. | `docker compose up --build --detach --wait` |
+| Watch the two schools being filled, about a minute | `docker compose logs --follow school` (Ctrl+C to leave) |
+| See the passwords | `docker compose run --rm passwords` |
+| Check that it answers | `docker compose run --rm check` |
+| Stop it. Nothing is lost. | `docker compose stop` |
+
+The check signs in to both schools and runs the voucher check. School one has clean records and school
+two has one billed learner who was never enrolled, so it should say this.
+
+```
+sample-one "errors":0,"warnings":0
+sample-two "errors":1,"warnings":0
+```
+
+The list of everything it can do is at http://localhost:8080/swagger. If another program uses port
+8080, set `SCHOOL_PORT` to another number before you start it. It answers only on this computer. Do not
+open it to other computers without a web server with HTTPS in front of it.
+
+### Signing in
+
+Send `POST /api/auth/login` with a username and password, and name the school in an `X-Tenant` header.
+Send that header and the token you get back with every request after it.
+
+- Schools: `sample-one` and `sample-two`.
+- Staff: `registrar`, `cashier`, `teacher`, `principal` and `auditor`, each followed by `@` and the
+  school, for example `cashier@sample-one.example`. They share the "sample staff" password.
+- `admin` looks after the whole computer and can sign in to either school.
+
+Each computer makes its own passwords on the first start. They are kept by Docker and are in no file here.
+
+### Backing up and restoring
+
+```
+docker compose exec postgres pg_dump -U postgres -Fc -f /tmp/school.dump school
+docker compose cp postgres:/tmp/school.dump ./school.dump
+```
+
+Keep the copy somewhere other than this computer. To put it back, which replaces what is there now:
+
+```
+docker compose stop school
+docker compose cp ./school.dump postgres:/tmp/school.dump
+docker compose exec postgres pg_restore -U postgres -d school --clean --if-exists --single-transaction /tmp/school.dump
+docker compose up --detach --wait
+```
+
+### Updating
+
+Back up, get the new version of this folder, and start it with the first command again. Then, signed in
+to each school as `admin`, send `POST /api/schools/setup`. It adds the record types and fields the new
+version needs, never changes or removes what is there, and answers with what it added and what it left.
+
+### A school of your own
+
+Set `SAMPLE_SCHOOLS` to `false` before the first start to leave the made-up schools out. Then as `admin`:
+
+1. `POST /api/tenants` with a `handle` (the short name for `X-Tenant`) and a `name`.
+2. Sign in again with that school in `X-Tenant`, and send `POST /api/schools/setup`.
+3. `GET /api/roles` shows the roles. `POST /api/tenants/members` with an `email` and `roleIds` adds a
+   person, and `POST /api/users/{id}/password` with a `newPassword` sets their first password.
+
+### One person taking both steps
+
+barakoCMS does not let the person who made an entry also move it to its next step, so that two people
+see it. A small school often has one registrar, who enters an application and later enrols the same
+learner, and with that rule they would be stopped. So this setup turns the rule off for enrolments, in
+`Lifecycle:AllowSelfTransition` in `run/PhSchool.Run/school.json`.
+
+What you give up: one registrar can apply, enrol, transfer out or drop a learner with nobody else looking.
+What stays: the role is still needed, the fees, papers and free seats are still checked, a reason is
+still asked for, and who did it and when is still recorded.
+
+If two people share the work, set the steps that need a second person to `false` and start it again with
+the first command. `Enrol` and `CancelEnrolment` are the two that change who is counted as enrolled.
+
+Sign-in is also looser than usual, 60 tries in 15 minutes instead of 5, because everyone in one office
+looks like the same computer to it. That is `RateLimiting:Auth` in the same file.

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using barakoCMS.Models;
 using FluentAssertions;
 using PhSchool.Module.ContentTypes;
 using Xunit;
@@ -90,6 +91,17 @@ public class VoucherCheckTests(SchoolHost host)
         foreach (var day in Enumerable.Range(1, 10))
         {
             await school.AddAsync(school.Teacher, SchoolTypes.AttendanceDay, new { Enrolment = enrolment, school.Section, Day = $"2027-07-{day:00}", Mark = "absent" });
+        }
+
+        await using (var elsewhere = host.OpenSession((await TestSchool.OpenAsync(host)).Slug))
+        {
+            elsewhere.Store(new Content
+            {
+                Id = Guid.NewGuid(),
+                ContentType = SchoolTypes.AttendanceDay,
+                Data = new() { ["Enrolment"] = enrolment.ToString(), ["Section"] = school.Section.ToString(), ["Day"] = "2027-07-20", ["Mark"] = "present" },
+            });
+            await elsewhere.SaveChangesAsync(Ct);
         }
 
         var found = Findings(await CheckAsync(school.Principal)).Where(f => Severity(f) == "Error").ToList();
