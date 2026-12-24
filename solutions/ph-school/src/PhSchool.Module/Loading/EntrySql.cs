@@ -8,7 +8,7 @@ internal static class EntrySql
     private static readonly HashSet<string> Declared = [.. SchoolTypeDefinitions.Names.SelectMany(n => SchoolTypeDefinitions.FieldNames(n)!)];
 
     /// <summary>The value of a field as text.</summary>
-    /// <remarks>The name is written out and not a parameter, because PostgreSQL uses an index on a field only for a query that says it the same way.</remarks>
+    /// <remarks>The name is written out and not a parameter, so that PostgreSQL can match it to the index on that field whichever way it plans the query.</remarks>
     public static string Text(string field) => $"d.data -> 'Data' ->> '{Checked(field)}'";
 
     /// <summary>The value of a field as JSON, where 1 and 1.0 are the same number.</summary>

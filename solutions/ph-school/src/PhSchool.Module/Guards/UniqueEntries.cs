@@ -3,6 +3,7 @@ using barakoCMS.Core.Interfaces;
 using barakoCMS.Models;
 using Marten;
 using Marten.Linq.MatchesSql;
+using Npgsql;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Loading;
 
@@ -26,11 +27,19 @@ internal static class UniqueEntries
     /// <exception cref="ContentUniquenessException">Another entry holds the values.</exception>
     public static async Task CheckAsync(IDocumentSession session, IReadOnlyList<Content> entries, CancellationToken ct)
     {
-        // Every save takes the locks in this order, so two of them never wait on each other.
+        // Every save takes its locks in this order. A batch saves its steps one by one, so two batches can still wait on each other.
         var held = entries.SelectMany(HeldBy).OrderBy(h => h.Key, StringComparer.Ordinal).ToList();
-        foreach (var key in held.Select(h => h.Key).Distinct())
+        foreach (var one in held.DistinctBy(h => h.Key))
         {
-            await SchoolLock.HoldAsync(session, key, ct);
+            try
+            {
+                await SchoolLock.HoldAsync(session, one.Key, ct);
+            }
+            catch (Exception e) when (IsDeadlock(e))
+            {
+                session.EjectAllPendingChanges();
+                throw ContentUniquenessException.InProgress(one.Entry.ContentType, one.Rule.Name, one.Rule.WhenState);
+            }
         }
 
         Guid[] saving = [.. held.Select(h => h.Entry.Id).Distinct()];
@@ -46,6 +55,9 @@ internal static class UniqueEntries
             }
         }
     }
+
+    private static bool IsDeadlock(Exception e) =>
+        e is PostgresException { SqlState: PostgresErrorCodes.DeadlockDetected } || (e.InnerException is { } inner && IsDeadlock(inner));
 
     private static Task<bool> StoredAsync(IDocumentSession session, Held held, Func<IQueryable<Content>, IQueryable<Content>> among, CancellationToken ct)
     {

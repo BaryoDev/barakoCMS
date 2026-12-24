@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using barakoCMS.Core.Interfaces;
 using barakoCMS.Models;
 using FluentAssertions;
 using Marten;
@@ -82,6 +83,72 @@ public class UniqueEntriesTests(SchoolHost host)
     }
 
     [Fact]
+    public async Task Two_of_one_value_in_one_save_are_refused()
+    {
+        var school = await OpenAsync(host);
+        await using var session = host.OpenSession(school.Slug);
+        var enrolment = Guid.NewGuid();
+
+        await FluentActions.Awaiting(() => UniqueEntries.CheckAsync(session, [Mark(enrolment, "2027-07-01"), Mark(enrolment, "2027-07-02")], Ct)).Should().NotThrowAsync();
+        await FluentActions.Awaiting(() => UniqueEntries.CheckAsync(session, [Mark(enrolment, "2027-07-01"), Mark(enrolment, "2027-07-01")], Ct))
+            .Should().ThrowAsync<ContentUniquenessException>();
+    }
+
+    [Fact]
+    public async Task A_save_waits_for_another_of_the_same_value_and_then_sees_it()
+    {
+        var school = await OpenAsync(host);
+        var enrolment = Guid.NewGuid();
+        var (first, second) = (Mark(enrolment, "2027-07-01"), Mark(enrolment, "2027-07-01"));
+        await using var one = host.OpenSession(school.Slug);
+        await using var two = host.OpenSession(school.Slug);
+        await UniqueEntries.CheckAsync(one, [first], Ct);
+
+        var waiting = UniqueEntries.CheckAsync(two, [second], Ct);
+        await Task.Delay(500, Ct);
+        waiting.IsCompleted.Should().BeFalse("the first has not finished");
+        one.Store(first);
+        await one.SaveChangesAsync(Ct);
+
+        (await FluentActions.Awaiting(() => waiting).Should().ThrowAsync<ContentUniquenessException>()).Which.IsInProgress.Should().BeFalse();
+    }
+
+    /// <summary>Two people save one class at the same moment, each in another order and entry by entry, as a batch does.</summary>
+    [Fact]
+    public async Task Two_saves_that_wait_on_each_other_end_with_one_told_to_try_again()
+    {
+        var school = await OpenAsync(host);
+        var enrolment = Guid.NewGuid();
+        await using var one = host.OpenSession(school.Slug);
+        await using var two = host.OpenSession(school.Slug);
+        await UniqueEntries.CheckAsync(one, [Mark(enrolment, "2027-07-01")], Ct);
+        await UniqueEntries.CheckAsync(two, [Mark(enrolment, "2027-07-02")], Ct);
+
+        async Task<Exception?> TryAsync(IDocumentSession session, string day)
+        {
+            try
+            {
+                await UniqueEntries.CheckAsync(session, [Mark(enrolment, day)], Ct);
+                return null;
+            }
+            catch (Exception e)
+            {
+                return e;
+            }
+        }
+
+        var ends = await Task.WhenAll(TryAsync(one, "2027-07-02"), TryAsync(two, "2027-07-01"));
+
+        ends.Where(e => e is null).Should().ContainSingle();
+        ends.Single(e => e is not null).Should().BeOfType<ContentUniquenessException>().Which.IsInProgress.Should().BeTrue();
+    }
+
+    private static Content Mark(Guid enrolment, string day) => new()
+    {
+        Id = Guid.NewGuid(), ContentType = SchoolTypes.AttendanceDay, Data = new() { ["Enrolment"] = enrolment.ToString(), ["Section"] = enrolment.ToString(), ["Day"] = day, ["Mark"] = "present" },
+    };
+
+    [Fact]
     public async Task An_entry_can_be_saved_again_and_two_that_were_the_same_before_stay_as_they_are()
     {
         var school = await OpenAsync(host);
@@ -123,7 +190,7 @@ public class UniqueEntriesTests(SchoolHost host)
         }
 
         await SetAsync(back, "Enrolled");
-        await FluentActions.Awaiting(() => SetAsync(left, "Enrolled")).Should().ThrowAsync<barakoCMS.Core.Interfaces.ContentUniquenessException>()
+        await FluentActions.Awaiting(() => SetAsync(left, "Enrolled")).Should().ThrowAsync<ContentUniquenessException>()
             .WithMessage("The rule 'OneEnrolledPerYear' on 'enrolment' allows one entry per value while Enrolled*");
         (await school.StoredAsync(left))!.LifecycleState.Should().Be("TransferredOut");
     }
@@ -192,7 +259,7 @@ public class UniqueEntriesTests(SchoolHost host)
         await entries.MarkedDaysAsync([learner], new DateOnly(2027, 7, 1), new DateOnly(2027, 7, 31), Ct);
         await FluentActions.Awaiting(() => UniqueEntries.CheckAsync(
                 session, [new Content { Id = Guid.NewGuid(), ContentType = SchoolTypes.AttendanceDay, Data = new() { ["Enrolment"] = learner, ["Day"] = "2027-06-14" } }], Ct))
-            .Should().ThrowAsync<barakoCMS.Core.Interfaces.ContentUniquenessException>();
+            .Should().ThrowAsync<ContentUniquenessException>();
 
         sent.RemoveAll(c => !c.CommandText.Contains("mt_doc_contents"));
         sent.Should().HaveCount(5);

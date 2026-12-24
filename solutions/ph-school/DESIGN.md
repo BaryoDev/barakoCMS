@@ -65,7 +65,11 @@ scores and 30,000 charges.
 | Attendance screen, one day | 1.88 s | 0.92 s |
 | Scores screen, one page | 1.27 s | 0.64 s |
 
-The last two ask core's own list with a filter, `GET /api/contents?filter[Section][eq]=`. It still reads every entry of the type in
+The time no longer grows with the records. What is left is many small questions for each entry, most of them core's own, so
+it depends on how busy the computer is. With one school in the database and other programs taking all four processors five times over, the
+same 40 marks took 3.3 to 4.1 s, of which the database worked well under one second, and the list of what 500 families owe took 0.43 s.
+
+The last two rows ask core's own list with a filter, `GET /api/contents?filter[Section][eq]=`. It still reads every entry of the type in
 the school, and only core can change that: the filter looks a field up with `jsonb_each` and `lower`, which no index can
 serve. An extra condition that names the field, `d.data -> 'Data' ->> 'Section' = ...`, would let it use the index that is there.
 
