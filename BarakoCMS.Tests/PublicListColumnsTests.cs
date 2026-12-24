@@ -246,6 +246,132 @@ public class PublicListColumnsTests
         ListColumns.IsReady(after.Services.GetRequiredService<IDocumentStore>()).Should().BeTrue();
     }
 
+    /// <summary>
+    /// With the wall off on purpose: with it on, row level security hides the other tenant's row and
+    /// this passes whatever the statement says.
+    /// </summary>
+    [Fact]
+    public async Task An_id_two_tenants_share_is_listed_once_by_each()
+    {
+        await using var host = await HostAsync(walled: false);
+        var id = Guid.NewGuid();
+        foreach (var tenant in new[] { Home, Other })
+        {
+            var entry = Entry(Type, Day);
+            entry.Id = id;
+            entry.Data["Title"] = tenant;
+            await SaveAsync(host.Store, tenant, entry);
+        }
+
+        foreach (var tenant in new[] { Home, Other })
+        {
+            await using var session = host.Store.QuerySession(tenant);
+            var (page, total) = await PublicListSql.ReadAsync(session, Type, false, 0, 20, Ct);
+
+            page.Select(c => c.Data["Title"].ToString()).Should().Equal(tenant);
+            total.Should().Be(1);
+        }
+    }
+
+    /// <summary>
+    /// The order of the page is the outer ORDER BY's. With the planner held to a hash join over
+    /// sequential scans the rows come out as they were written, here oldest first. The statement
+    /// without that line is run too, so the test fails if this setup stops telling the two apart.
+    /// </summary>
+    [Fact]
+    public async Task The_page_keeps_its_order_when_the_join_does_not()
+    {
+        await using var host = await HostAsync(walled: false);
+        await SeedTypeAsync(host.Store, Home);
+        var entries = Enumerable.Range(0, 2000).Select(i => Entry(Type, Day.AddMinutes(i))).ToArray();
+        await SaveAsync(host.Store, Home, entries);
+        await SentByAsync(host, $"/api/public/{Type}?pageSize=5");
+        var sent = host.Log.RawCommands.Last(c => c.Sql.Contains(Marker, StringComparison.Ordinal));
+        var newest = entries.TakeLast(5).Reverse().Select(e => e.Id).ToArray();
+
+        (await HashJoinedAsync(host.Store, sent.Sql, sent.Parameters)).Should().Equal(newest);
+
+        var unordered = sent.Sql[..sent.Sql.LastIndexOf("ORDER BY", StringComparison.Ordinal)];
+        (await HashJoinedAsync(host.Store, unordered, sent.Parameters))
+            .Should().BeEquivalentTo(newest)
+            .And.NotEqual(newest, "a setup that keeps the order without the line proves nothing about it");
+    }
+
+    /// <summary>
+    /// Each change breaks one condition of the start check and leaves the others true: a column that
+    /// is not generated, an index a concurrent build left invalid, and a function this role may not call.
+    /// </summary>
+    [Theory]
+    [InlineData("column")]
+    [InlineData("index")]
+    [InlineData("function")]
+    public async Task The_start_check_refuses_a_shape_it_cannot_use(string broken)
+    {
+        await using var host = await HostAsync(walled: false);
+        await SaveAsync(host.Store, Home, Entry(Type, Day), Entry(Type, Day.AddMinutes(1)));
+
+        await BreakAsync(host.Store, broken);
+        await ListColumns.CheckAsync(host.Store, Ct);
+
+        ListColumns.IsReady(host.Store).Should().BeFalse();
+    }
+
+    private static async Task BreakAsync(IDocumentStore store, string broken)
+    {
+        switch (broken)
+        {
+            case "column":
+                // Dropping the column drops the index, which is made again so only the column is wrong.
+                await RawAsync(store, Home,
+                    "alter table public.mt_doc_contents drop column list_created;"
+                    + "alter table public.mt_doc_contents add column list_created timestamp;"
+                    + $"create index {Index} on public.mt_doc_contents "
+                    + "(tenant_id, list_type, list_status, list_created desc, id) include (list_sensitivity)");
+                break;
+            case "index":
+                // Two entries of one type, so the unique build fails and leaves the index there, invalid.
+                await RawAsync(store, Home, $"drop index public.{Index}");
+                var build = () => RawAsync(store, Home,
+                    $"create unique index concurrently {Index} on public.mt_doc_contents (list_type)");
+                (await build.Should().ThrowAsync<PostgresException>())
+                    .Which.SqlState.Should().Be(PostgresErrorCodes.UniqueViolation);
+                break;
+            case "function":
+                await RawAsync(store, Home,
+                    "revoke execute on function public.barako_list_created(text) from public, current_user");
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(broken), broken, null);
+        }
+    }
+
+    /// <summary>The ids a list statement answers with only a hash join over sequential scans left to it.</summary>
+    private static async Task<List<Guid>> HashJoinedAsync(
+        IDocumentStore store, string sql, NpgsqlParameter[] parameters)
+    {
+        await using var connection = store.Storage.Database.CreateConnection();
+        await connection.OpenAsync(Ct);
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        await using (var settings = new NpgsqlCommand(
+            "analyze public.mt_doc_contents; set local enable_mergejoin = off; set local enable_indexscan = off; "
+            + "set local enable_indexonlyscan = off; set local enable_bitmapscan = off; "
+            + "set local max_parallel_workers_per_gather = 0", connection, transaction))
+        {
+            await settings.ExecuteNonQueryAsync(Ct);
+        }
+
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddRange(parameters.Select(p => p.Clone()).ToArray());
+        var ids = new List<Guid>();
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        while (await reader.ReadAsync(Ct))
+        {
+            ids.Add(reader.GetGuid(0));
+        }
+
+        return ids;
+    }
+
     /// <summary>Loads and saves, so the write carries the version the store checks.</summary>
     private static async Task EditAsync(IDocumentStore store, Guid id, Action<Content> edit)
     {
