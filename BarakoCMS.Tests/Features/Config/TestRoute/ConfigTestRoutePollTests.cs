@@ -12,7 +12,7 @@ namespace BarakoCMS.Tests.Features.Config.TestRoute;
 /// Issue #1203, slice 4b: a <c>Wait</c> that polls, run by a configuration test. The first poll is made when the step
 /// opens, it is captured and not sent, and the case's canned answer decides the step.
 /// </summary>
-[Collection("IntegrationSerial")]
+[Collection("Integration1")]
 public class ConfigTestRoutePollTests
 {
     private const string Flow = "ticket-notify";
