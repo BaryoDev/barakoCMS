@@ -2,7 +2,7 @@
   "id": "sf7",
   "title": "School personnel, Kindergarten to Grade 10 (school layout, not the official SF7)",
   "source": {"instrument": "School layout. The information is that of the official senior high school blank of DepEd (Senior High School Forms, SHSF-7), changed as the LIS support page says: nothing about this form was found there", "paragraph": null, "effectiveFrom": null, "status": "Assumption"},
-  "open": ["The official form for Kindergarten to Grade 10 has not been seen. This layout asks for what the official senior high school form of the same number asks for, without semester, track and course.", "The senior high school form lists the subjects of each semester. This one lists those of the school year, because these grades have no semesters.", "It holds data about staff. The official form lets a tax number stand in place of the employee number. Do not use the tax number."],
+  "open": ["The official form for Kindergarten to Grade 10 has not been seen. This layout asks for what the official senior high school form of the same number asks for, without semester, track and course.", "The senior high school form lists the subjects of each semester. This one lists those of the school year, because these grades have no semesters.", "It holds data about staff. The official form lets a tax number stand in place of the employee number. Do not use the tax number.", "The senior high school form asks in the remarks for the minutes of a teaching load from junior high school. For these grades this layout asks for the minutes on any other level."],
   "styles": {
     "title": {"bold": true, "fontSize": 13, "horizontal": "Centre", "vertical": "Centre"},
     "note": {"italic": true, "fontSize": 9, "horizontal": "Centre", "vertical": "Centre"},
@@ -292,7 +292,7 @@
         {"columns": "L", "width": 8},
         {"columns": "M:N", "width": 7.5},
         {"columns": "O", "width": 10},
-        {"columns": "P", "width": 20}
+        {"columns": "P", "width": 27}
       ],
       "rows": [
         {"row": 1, "height": 20},
@@ -301,7 +301,7 @@
         {"row": 4, "height": 15},
         {"row": 5, "height": 5},
         {"row": 6, "height": 14},
-        {"row": 7, "height": 34},
+        {"row": 7, "height": 46},
         {"row": 8, "height": 13},
         {"row": 9, "height": 13},
         {"row": 10, "height": 13},
@@ -340,7 +340,7 @@
         {"at": "N7", "text": "To", "style": "head"},
         {"at": "O7", "text": "Teaching minutes in a week", "style": "head"},
         {"at": "L6", "text": "Daily program", "style": "head"},
-        {"at": "P6", "text": "Remarks", "style": "head"},
+        {"at": "P6", "text": "Remarks: for a detailed item, the name of the school or office. For indigenous peoples, the ethnicity. For more teaching load on another level, the teaching minutes in a week.", "style": "head"},
         {"at": "A45", "template": "Page {#page} of {#pages}", "style": "under"}
       ],
       "merges": ["A1:P1", "A2:P2", "A3:E3", "F3:I3", "J3:P3", "A4:E4", "F4:I4", "J4:P4", "A6:A7", "B6:B7", "C6:C7", "D6:D7", "E6:E7", "F6:F7", "G6:I6", "J6:J7", "K6:K7", "L6:O6", "P6:P7", "A45:P45"],

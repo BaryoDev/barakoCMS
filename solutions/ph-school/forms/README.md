@@ -53,7 +53,8 @@ It asks for what the official senior high school form of the same number asks fo
 course. Ask your division office whether it takes these sheets before you hand them in.
 
 - SF1 also has mother tongue, ethnic group and learning modality.
-- SF2 has five weeks from Monday to Friday and no Saturday.
+- SF2 has five weeks from Monday to Friday and no Saturday. N marks a class day on which the learner was not
+  enrolled. That mark is ours: the official form names none.
 - SF3 has room for ten books.
 - SF4 has one line for each section, and a second sheet with one line for each grade level.
 - SF7 has room for six subjects for each teacher.
@@ -86,7 +87,9 @@ This system never signs in to the LIS. It helps the person who does:
 - **A check before you start.** It reads your list and says which learner has something missing or wrong, at which
   place in the list, and what to do. An error is something a DepEd guide says. A warning is something to look at. LIS
   can still refuse a learner the check did not mention. LIS also marks learners whose age it finds too low or too high,
-  but no guide says which ages, so the check leaves that out.
+  but no guide says which ages. The check only warns of an age under 3 or over 80. Those limits are ours.
+- **One learner under two numbers.** The check also warns when two entries have the same birth date and nearly the same
+  name, such as PEÑA and PENA, REYES-CRUZ and REYES CRUZ, or MA. and MARIA.
 - **A file.** "LIS for Private Schools and SUCs.xlsx" is a list with 40 learners in each copy. It has school year 2015-2016
   printed on it. Ask your division office before you upload or send it. You can also use it as the list to type from.
 
