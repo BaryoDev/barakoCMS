@@ -145,7 +145,11 @@ public static class SchoolTypeDefinitions
         Text("HealthNotes", 2000).OnlyFor(SchoolRoles.Registrar),
         // The LIS asks for both, and no form of the school needs them, so both are optional.
         Text("MothersMaidenName").OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal),
-        Text("MotherTongue", 100).OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal));
+        Text("MotherTongue", 100).OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal),
+        // A twin or a namesake somebody compared with this child. The voucher check asks no more once all three are there.
+        Reference("NotTheSameAs", SchoolTypes.Learner).OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal, SchoolRoles.Auditor),
+        Text("ComparedBy").OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal, SchoolRoles.Auditor),
+        Date("ComparedOn").OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal, SchoolRoles.Auditor));
 
     private static ContentTypeDefinition Guardian() => Type(
         SchoolTypes.Guardian, "Guardian", "A parent or guardian of one learner.",

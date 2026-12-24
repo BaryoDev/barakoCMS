@@ -195,7 +195,7 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
                 VoucherCodes.InputMissing,
                 FindingSeverity.Info,
                 Ref.Cases(section),
-                $"Attendance for section {section.Key} has not been supplied.",
+                $"Attendance for {attendance.SectionInWords(section.First().LearnerId)} has not been supplied.",
                 $"It has {Text.Count(section.Count(), "billed learner")}, so nobody can see yet whether they attended.",
                 "Ask the adviser for the monthly summaries.");
         }
@@ -213,7 +213,7 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
                 VoucherCodes.AttendanceNotPossible,
                 FindingSeverity.Warning,
                 Ref.Cases(section.Select(x => x.Learner)),
-                $"Attendance in section {section.Key} shows numbers that cannot be true for {Text.Count(section.Count(), "billed learner")}.",
+                $"Attendance of {attendance.SectionInWords(section.First().Learner.LearnerId)} shows numbers that cannot be true for {Text.Count(section.Count(), "billed learner")}.",
                 $"{Text.Named("Learner", section.Select(x => x.Learner.LearnerId))}, {Text.Named("month", section.SelectMany(x => x.Months).Select(Text.Month))}. "
                 + "There are more days present than school days, two different rows for one month, or a month outside the school year.",
                 "Ask the adviser for the sheet and correct the rows, then check again.");

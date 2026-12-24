@@ -54,6 +54,17 @@ public class PlainWordsTests
     }
 
     [Fact]
+    public void Learners_without_a_section_are_called_by_their_grade()
+    {
+        string id = _school.PlainBilled(TestSchool.Esc)[0];
+        TestSchool.Edit(_school.Enrolments, e => e.LearnerId == id, e => e with { SectionId = null });
+        _school.Attendance.RemoveAll(a => a.LearnerId == id);
+
+        VoucherCheck.Run(_school.ToRecords()).Select(f => f.Problem)
+            .Should().Contain($"Attendance for {_school.GradeOf(id)} learners without a section has not been supplied.");
+    }
+
+    [Fact]
     public void A_pending_grant_may_only_have_to_be_marked_active()
     {
         string id = _school.PlainBilled(TestSchool.Esc)[0];
