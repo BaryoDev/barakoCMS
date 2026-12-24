@@ -11,7 +11,7 @@ using PhSchool.Rules.Vouchers;
 namespace PhSchool.Module.Features.Vouchers.Check;
 
 /// <summary>GET /api/schools/vouchers/check?schoolYear=2027. The mistakes in a year's voucher records. It changes nothing.</summary>
-internal sealed class Endpoint(SchoolCaller caller, SchoolEntries entries, VoucherLoader loader, TimeProvider clock) : Endpoint<Request, Response>
+internal sealed class Endpoint(SchoolCaller caller, SchoolEntries entries, VoucherLoader loader, RecordLabels labels, TimeProvider clock) : Endpoint<Request, Response>
 {
     public override void Configure()
     {
@@ -32,7 +32,9 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolEntries entries, Vouch
         try
         {
             var records = await loader.LoadAsync(year, req.AsOf ?? clock.Today(), ct);
-            await Send.OkAsync(Response.From(records, VoucherCheck.Run(records)), ct);
+            var findings = VoucherCheck.Run(records);
+            await labels.ReadAsync(User, findings, ct);
+            await Send.OkAsync(Response.From(records, findings, labels), ct);
         }
         catch (UnreadableRecordException e)
         {

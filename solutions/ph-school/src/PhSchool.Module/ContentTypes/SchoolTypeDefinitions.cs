@@ -45,6 +45,9 @@ public static class SchoolTypeDefinitions
     /// <summary>The fields this module declares on a type, or null for a type that is not one of these.</summary>
     internal static IReadOnlyList<string>? FieldNames(string contentType) => FieldNamesByType.Value.GetValueOrDefault(contentType);
 
+    /// <summary>The names of the types, in the order they are made.</summary>
+    internal static IReadOnlyList<string> Names { get; } = [.. All().Select(t => t.Name)];
+
     /// <summary>The spelling a type is stored under, or null for a type that is not one of these.</summary>
     internal static string? CanonicalName(string contentType) =>
         FieldNamesByType.Value.Keys.FirstOrDefault(n => string.Equals(n, contentType, StringComparison.OrdinalIgnoreCase));

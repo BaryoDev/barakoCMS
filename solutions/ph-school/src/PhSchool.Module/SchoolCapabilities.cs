@@ -53,9 +53,25 @@ public static class SchoolCapabilities
     /// <summary>Read who works at the school, by name and role.</summary>
     public const string ReadStaffList = "read_staff_list";
 
+    /// <summary>Find a learner by name. Who may not find any learner finds those they teach or advise.</summary>
+    public const string SearchLearners = "search_learners";
+
+    /// <summary>Find every learner of the school.</summary>
+    public const string FindAnyLearner = "find_any_learner";
+
+    /// <summary>Read who is in any section. An adviser reads the section they advise without it.</summary>
+    public const string ReadAnySectionList = "read_any_section_list";
+
     /// <summary>Read weights, heights and remarks on a child's health, which is sensitive personal data.</summary>
     public const string ReadHealthRecords = "read_health_records";
 
     /// <summary>Read the record of government assistance and of a tuition increase, which one section of the law asks for.</summary>
     public const string ReadAssistance = "read_assistance_record";
+
+    public static IReadOnlyList<string> All { get; } =
+    [
+        SetUp, ReadLearnerRecord, ReadClassList, TakeEnrolmentStep, PostToLedger, ReadStatement, AssessGradeLevel, CheckVouchers,
+        FillOfficialForms, RecordGrades, ReadGrades, ReadAllGrades, LockTerm, LockAnyTerm, ReopenTerm, TakeAttendance,
+        ReadStaffList, SearchLearners, FindAnyLearner, ReadAnySectionList, ReadHealthRecords, ReadAssistance,
+    ];
 }

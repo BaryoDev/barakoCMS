@@ -64,7 +64,8 @@ internal static class SchoolRoleRules
         new(SchoolRoles.Registrar, "Keeps learners, guardians, sections and enrolment.",
             [SchoolCapabilities.TakeEnrolmentStep, SchoolCapabilities.ReadLearnerRecord, SchoolCapabilities.ReadClassList, SchoolCapabilities.CheckVouchers,
                 SchoolCapabilities.FillOfficialForms, SchoolCapabilities.ReadHealthRecords, SchoolCapabilities.ReadGrades, SchoolCapabilities.ReadAllGrades,
-                SchoolCapabilities.LockTerm, SchoolCapabilities.LockAnyTerm, SchoolCapabilities.ReadStaffList],
+                SchoolCapabilities.LockTerm, SchoolCapabilities.LockAnyTerm, SchoolCapabilities.ReadStaffList, SchoolCapabilities.SearchLearners,
+                SchoolCapabilities.FindAnyLearner, SchoolCapabilities.ReadAnySectionList],
             [
                 TypeAccess.Reads(SchoolTypes.Profile), .. SetupWrites, TypeAccess.WritesUnseen(SchoolTypes.HealthRecord),
                 TypeAccess.Writes(SchoolTypes.Learner), TypeAccess.Writes(SchoolTypes.Guardian),
@@ -76,7 +77,8 @@ internal static class SchoolRoleRules
                 TypeAccess.Reads(SchoolTypes.AttendanceDay), TypeAccess.Reads(SchoolTypes.FeeScheduleLine),
             ]),
         new(SchoolRoles.Cashier, "Posts charges and payments. Sees no grades.",
-            [SchoolCapabilities.PostToLedger, SchoolCapabilities.ReadStatement, SchoolCapabilities.AssessGradeLevel, SchoolCapabilities.ReadAssistance],
+            [SchoolCapabilities.PostToLedger, SchoolCapabilities.ReadStatement, SchoolCapabilities.AssessGradeLevel, SchoolCapabilities.ReadAssistance,
+                SchoolCapabilities.SearchLearners, SchoolCapabilities.FindAnyLearner],
             [
                 .. SetupReads, .. VoucherReads, .. PlanReads, .. IncreaseReads,
                 TypeAccess.Reads(SchoolTypes.Learner), TypeAccess.Reads(SchoolTypes.Guardian), TypeAccess.Reads(SchoolTypes.Enrolment),
@@ -87,7 +89,7 @@ internal static class SchoolRoleRules
             ]),
         new(SchoolRoles.Teacher, "Records scores for the classes they teach and attendance for the section they advise.",
             [SchoolCapabilities.ReadClassList, SchoolCapabilities.RecordGrades, SchoolCapabilities.ReadGrades, SchoolCapabilities.LockTerm,
-                SchoolCapabilities.TakeAttendance],
+                SchoolCapabilities.TakeAttendance, SchoolCapabilities.SearchLearners],
             [
                 .. SetupReads, .. PolicyReads,
                 TypeAccess.Reads(SchoolTypes.Class, "Teacher"),
@@ -103,6 +105,7 @@ internal static class SchoolRoleRules
                 SchoolCapabilities.ReadStatement, SchoolCapabilities.ReadLearnerRecord, SchoolCapabilities.ReadClassList,
                 SchoolCapabilities.CheckVouchers, SchoolCapabilities.ReadAssistance, SchoolCapabilities.ReadGrades, SchoolCapabilities.ReadAllGrades,
                 SchoolCapabilities.LockTerm, SchoolCapabilities.LockAnyTerm, SchoolCapabilities.ReopenTerm, SchoolCapabilities.ReadStaffList,
+                SchoolCapabilities.SearchLearners, SchoolCapabilities.FindAnyLearner, SchoolCapabilities.ReadAnySectionList,
             ],
             [
                 TypeAccess.Writes(SchoolTypes.Profile), .. SetupWrites, TypeAccess.Writes(SchoolTypes.FeeScheduleLine),
@@ -120,7 +123,7 @@ internal static class SchoolRoleRules
         new(SchoolRoles.Auditor, "Reads records, changes nothing, and sees no family contacts.",
             [
                 SchoolCapabilities.ReadStatement, SchoolCapabilities.CheckVouchers, SchoolCapabilities.ReadAssistance, SchoolCapabilities.ReadGrades,
-                SchoolCapabilities.ReadAllGrades,
+                SchoolCapabilities.ReadAllGrades, SchoolCapabilities.SearchLearners, SchoolCapabilities.FindAnyLearner,
             ],
             [
                 .. SetupReads, .. VoucherReads, .. PlanReads, .. IncreaseReads, .. BillingDetailReads, TypeAccess.Reads(SchoolTypes.Instalment), TypeAccess.Reads(SchoolTypes.Class),
@@ -131,7 +134,7 @@ internal static class SchoolRoleRules
                 TypeAccess.Reads(SchoolTypes.BillingStatement), TypeAccess.Reads(SchoolTypes.BillingLine), TypeAccess.Reads(SchoolTypes.LedgerEntry),
             ]),
         new(SchoolRoles.HealthOfficer, "Records the weight and height of learners. Sees no grades, accounts, addresses or LRNs.",
-            [SchoolCapabilities.ReadHealthRecords],
+            [SchoolCapabilities.ReadHealthRecords, SchoolCapabilities.SearchLearners, SchoolCapabilities.FindAnyLearner],
             [.. SetupReads, TypeAccess.Reads(SchoolTypes.Learner), TypeAccess.Reads(SchoolTypes.Enrolment), TypeAccess.WritesUnseen(SchoolTypes.HealthRecord)]),
     ];
 }

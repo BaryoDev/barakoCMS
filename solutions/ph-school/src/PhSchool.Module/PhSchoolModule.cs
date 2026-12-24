@@ -84,6 +84,8 @@ public sealed class PhSchoolModule : IBarakoModule
         services.AddScoped<ReleaseAdvice>();
         services.AddScoped<SchoolWriter>();
         services.AddScoped<GradeAccess>();
+        services.AddScoped<SectionRoster>();
+        services.AddScoped<RecordLabels>();
         services.AddScoped<GradeSheets>();
         services.AddScoped<TermSteps>();
         services.TryAddSingleton(TimeProvider.System);

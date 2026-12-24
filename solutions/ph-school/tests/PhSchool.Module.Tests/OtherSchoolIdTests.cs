@@ -170,6 +170,7 @@ public class OtherSchoolIdTests(SchoolHost host)
             new("POST /api/schools/assessments", school.Cashier, "enrolment", (by, id) => Assess(by, null, id), HttpStatusCode.OK),
         };
         uses.AddRange(GradeUses(school));
+        uses.Add(new("GET /api/schools/sections/{id}/learners", school.Principal, "section", Get("/api/schools/sections/{0}/learners")));
         uses.Add(new("GET /api/schools/learners/{id}/health", school.HealthOfficer, "learner", Get("/api/schools/learners/{0}/health")));
         foreach (var form in OfficialForms.All.Where(f => f.FilledFrom is FormSubject.Section or FormSubject.Learner))
         {

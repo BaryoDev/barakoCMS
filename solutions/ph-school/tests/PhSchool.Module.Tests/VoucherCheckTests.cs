@@ -47,7 +47,31 @@ public class VoucherCheckTests(SchoolHost host)
         Code(error).Should().Be("VCH-NO-ENROLMENT");
         Records(error).Should().Contain(("BillingLine", line.ToString()));
         error.GetProperty("rule").GetProperty("title").GetString().Should().Be("RA 12327");
-        report.GetRawText().Should().NotContain(lrn).And.NotContain(lastName);
+        Label(error, "BillingLine").Should().StartWith($"{lastName}, ").And.EndWith($"(bill SAMPLE-1)");
+        report.GetRawText().Should().NotContain(lrn);
+    }
+
+    [Fact]
+    public async Task A_finding_names_its_records_only_to_those_who_may_read_the_learner_and_writes_no_id_in_a_sentence()
+    {
+        var voucher = await VoucherSchool.OpenAsync(host, holders: 2);
+        var school = voucher.School;
+        var (lrn, lastName) = voucher.NextPerson();
+        await voucher.AddLineAsync(await school.AddLearnerAsync(lastName, lrn), lrn, "SAMPLE-CERT-X");
+        await TakeBackCreditAsync(voucher, 0);
+        var checker = await StaffRoles.SignInWithAsync(host, school, SchoolTypes.Guardian, [SchoolCapabilities.CheckVouchers], SchoolTypes.BillingLine);
+
+        var (named, unnamed) = (Findings(await CheckAsync(school.Auditor)), Findings(await CheckAsync(checker)));
+
+        named.Select(Code).Should().Contain(["VCH-NO-ENROLMENT", "VCH-CREDIT-VOIDED"]).And.Equal(unnamed.Select(Code));
+        string.Concat(named).Should().Contain(lastName);
+        string.Concat(unnamed).Should().NotContain(lastName).And.NotContain("Subok");
+        Label(unnamed.Single(f => Code(f) == "VCH-NO-ENROLMENT"), "BillingLine").Should().Be($"bill SAMPLE-1");
+        Label(unnamed.Single(f => Code(f) == "VCH-NO-ENROLMENT"), "Learner").Should().BeNull();
+        foreach (var said in named.Concat(unnamed).SelectMany(f => new[] { "problem", "evidence", "action" }.Select(p => f.GetProperty(p).GetString()!)))
+        {
+            said.Should().NotMatchRegex("[0-9a-f]{8}-[0-9a-f]{4}");
+        }
     }
 
     [Fact]
@@ -303,6 +327,9 @@ public class VoucherCheckTests(SchoolHost host)
     }
 
     private static IReadOnlyList<JsonElement> Mistakes(JsonElement report) => [.. Findings(report).Where(f => Severity(f) != "Info")];
+
+    private static string? Label(JsonElement finding, string kind) =>
+        finding.GetProperty("records").EnumerateArray().First(r => r.GetProperty("kind").GetString() == kind).GetProperty("label").GetString();
 
     private static string Code(JsonElement finding) => finding.GetProperty("code").GetString()!;
 

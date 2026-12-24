@@ -60,11 +60,41 @@ public class FormsFromRecordsTests(SchoolHost host)
         });
         at.Should().NotContainKeys("F10", "J12", "M12", "J30", "L29", "AW62", "AW68", "F5");
         Reasons(check).Should().Contain(r => r.StartsWith("boys.days: Blank is how")).And.Contain(r => r.StartsWith("semester:")).And.Contain(r => r.StartsWith("summary.enrolment:"));
-        Notes(check).Should().Contain(n => n.StartsWith("1 mark(s) are missing")).And.Contain(n => n.StartsWith("Tardy days")).And.Contain(n => n.StartsWith("For a learner who left"));
+        Notes(check).Should().Contain(n => n.StartsWith("1 mark(s) are missing")).And.Contain(n => n.StartsWith("Tardy days")).And.Contain(n => n.StartsWith("For a learner who came from or went to another school"));
         foreach (var month in new[] { "", "2027-13", "July" })
         {
             await ShouldBeAsync(await SendAsync(school.Registrar, $"sf2-shs/fill?sectionId={section}&month={month}", blank), HttpStatusCode.BadRequest, month);
         }
+    }
+
+    [Fact]
+    public async Task SF2_says_who_came_within_the_month_and_what_an_enrolment_does_not_hold()
+    {
+        var blank = Blank("sf2-shs", false);
+        var school = await SchoolAsync();
+        var section = await school.AddSectionAsync("Sample Yakal", school.Teacher, grade: 11);
+        var (first, _) = await MemberAsync(school, "Alpa", "male", section, 11);
+        foreach (var (lastName, origin, on) in new[] { ("Bago", "transferred-in", "2027-07-05"), ("Kasunod", "continuing", "2027-07-06"), ("Maaga", "transferred-in", "2027-07-01") })
+        {
+            var data = school.ApplicationData((await PersonAsync(school, lastName, "male")), section, 11);
+            data["Origin"] = origin;
+            var enrolment = await school.AddAsync(school.Registrar, SchoolTypes.Enrolment, data);
+            await school.AddAsync(school.Cashier, SchoolTypes.LedgerEntry, Entry(enrolment, "charge", 1000.50m));
+            await ShouldBeAsync(await StepAsync(school.Registrar, enrolment, "Assessed", "2027-06-10"), HttpStatusCode.OK);
+            await ShouldBeAsync(await StepAsync(school.Registrar, enrolment, "Enrolled", on), HttpStatusCode.OK);
+        }
+
+        foreach (var day in new[] { "2027-07-01", "2027-07-06" })
+        {
+            await school.AddAsync(school.Teacher, SchoolTypes.AttendanceDay, new { Enrolment = first, Section = section, Day = day, Mark = "present" });
+        }
+
+        var (at, check) = await FillAsync(school, "sf2-shs", $"sectionId={section}&month=2027-07", blank);
+
+        at.Should().Contain(new Dictionary<string, string> { ["C13"] = "Bago, Subok", ["AV13"] = "Transferred in, first day 2027-07-05", ["C14"] = "Kasunod, Subok", ["AV14"] = "First day 2027-07-06" });
+        at.Should().NotContainKeys("AV12", "AV15");
+        Reasons(check).Should().Contain("boys.remarks: These learners neither came nor left within the month.");
+        Notes(check).Should().Contain(n => n.Contains("the name of that school") && n.Contains("An enrolment holds neither"));
     }
 
     [Theory]
@@ -252,10 +282,15 @@ public class FormsFromRecordsTests(SchoolHost host)
 
     private static async Task<(Guid Enrolment, Guid Learner)> MemberAsync(TestSchool school, string lastName, string sex, Guid section, int grade)
     {
+        var learner = await PersonAsync(school, lastName, sex);
+        return (await school.EnrolAsync(learner, section, grade), learner);
+    }
+
+    private static Task<Guid> PersonAsync(TestSchool school, string lastName, string sex)
+    {
         var data = LearnerData(lastName);
         data["Sex"] = sex;
-        var learner = await school.AddAsync(school.Registrar, SchoolTypes.Learner, data);
-        return (await school.EnrolAsync(learner, section, grade), learner);
+        return school.AddAsync(school.Registrar, SchoolTypes.Learner, data);
     }
 
     private static Content Stored(string type, string? state, params (string Field, object Value)[] data) => new()
