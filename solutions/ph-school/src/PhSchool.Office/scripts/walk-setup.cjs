@@ -107,6 +107,15 @@ async function leaving(world, t) {
     const found = (await api.get(`/api/contents?contentType=learner&filter[LastName][eq]=${names[i]}`)).items[0].id;
     t.is(`the server after ${to}`, (await api.get(`/api/schools/learners/${found}/record`)).enrolments[0].status, to);
     if (to === 'Dropped') await o.shot('dropped');
+    if (to === 'Completed') {
+      await t.press(page, '#undo-completion');
+      await o.field('reason', 'Sample: the wrong learner');
+      await o.shot('undo-completion');
+      await t.press(page, '#this-year .panel button[type=submit]');
+      await t.saved(page);
+      t.is('a completion is taken back', [await status(), (await api.get(`/api/schools/learners/${found}/record`)).enrolments[0].status], ['Enrolled', 'Enrolled']);
+      t.is('and can be made again', await step(to, values), to);
+    }
   }
   await papersAndHealth(o, t, api, world, open, names[2]);
   await open(names[3]);
@@ -128,6 +137,13 @@ async function papersAndHealth(o, t, api, world, open, name) {
     await t.quiet(page);
     t.is(`the paper is ${status}`, [await paper.locator('[aria-pressed=true]').innerText(), await saved()], [text, [status]]);
   }
+  await paper.locator('text="Received"').click();
+  await t.quiet(page);
+  await t.press(page, `[data-paper="s${world.run}"] .link`);
+  await o.field('day', '2026-12-01');
+  await t.press(page, '#papers form button[type=submit]');
+  t.is('the day a paper came in is corrected', (await api.get(`/api/contents?contentType=learner-document&filter[Learner][eq]=${learner}`)).items.map(i => i.data.ReceivedOn), ['2026-12-01']);
+  t.ok('and shown', (await paper.innerText()).includes('Came in on 1 Dec 2026'));
   await o.shot('papers-of-a-learner');
 }
 

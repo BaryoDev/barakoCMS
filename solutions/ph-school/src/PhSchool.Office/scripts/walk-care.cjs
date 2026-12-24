@@ -42,11 +42,11 @@ async function keepsWhatIsStored(world, t) {
   await t.press(page, `#table-section tr:has-text("${before.Name}") button`);
   t.ok('an adviser far down the list of staff is found', (await page.locator('[data-field=Adviser] option:checked').innerText()).startsWith('Kunwari Guro'));
   people.length = 0;
-  await page.route('**/api/schools/staff*', route => route.fulfill({ json: { items: [], page: 1, pageSize: 100, totalItems: 0 } }));
+  await page.route('**/api/schools/staff*', route => route.fulfill({ json: { items: route.request().url().includes('ids=') ? [{ userId: adviser, displayName: 'Kunwari Guro', roles: [], worksHere: false }] : [], page: 1, pageSize: 100, totalItems: 0 } }));
   await o.tab('School set-up');
   await t.press(page, '[data-part=sections]');
   await t.press(page, `#table-section tr:has-text("${before.Name}") button`);
-  t.is('the adviser who left is shown as such', await page.locator('[data-field=Adviser] option:checked').innerText(), 'Somebody who is no longer on the staff list');
+  t.is('the adviser who left is shown as such', await page.locator('[data-field=Adviser] option:checked').innerText(), 'Kunwari Guro, who does not work here any more');
   await o.shot('adviser-who-left');
   await o.field('Capacity', '35');
   await t.press(page, '.panel button[type=submit]');
