@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json.Serialization;
 using barakoCMS.Models;
 using Marten;
 using Marten.Linq.MatchesSql;
@@ -5,11 +7,12 @@ using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Mapping;
 using PhSchool.Rules.Ledger;
 using PhSchool.Rules.Model;
+using PhSchool.Rules.Vouchers;
 
 namespace PhSchool.Module.Loading;
 
 /// <summary>One posted entry with its place in the learner's ledger.</summary>
-internal sealed record PostedEntry(int Sequence, Guid Enrolment, LedgerEntry Entry);
+internal sealed record PostedEntry(int Sequence, Guid Enrolment, LedgerEntry Entry, Guid? Fee, Guid? Grant);
 
 /// <summary>
 /// Loads the entries of one school. A load that finds more than its bound is an error, never a
@@ -21,6 +24,8 @@ internal sealed class SchoolEntries(IQuerySession session)
     // Far above anything real. They keep one request from loading without end.
     public const int MostInASection = 500;
     public const int MostPerLearner = 50;
+    public const int MostInASchool = 20000;
+    public const int MostInALedgerYear = 200000;
     private const int MostLedgerEntries = 2000;
     private const int MostRequirements = 200;
 
@@ -64,21 +69,81 @@ internal sealed class SchoolEntries(IQuerySession session)
         PointingAtAsync(SchoolTypes.DocumentRequirement, "SchoolYear", schoolYear, MostRequirements, ct);
 
     /// <summary>Every entry of a learner's ledger, all years, in the order they were posted.</summary>
-    public async Task<IReadOnlyList<PostedEntry>> LedgerOfAsync(Guid learner, CancellationToken ct)
+    public async Task<IReadOnlyList<PostedEntry>> LedgerOfAsync(Guid learner, CancellationToken ct) =>
+        await LedgerAsync(await EnrolmentsOfAsync(learner, ct), MostLedgerEntries, ct);
+
+    /// <summary>The ledger entries of some enrolments. Those of one learner come in the order they were posted.</summary>
+    public async Task<IReadOnlyList<PostedEntry>> LedgerAsync(IReadOnlyList<Enrolment> enrolments, int atMost, CancellationToken ct)
     {
-        var enrolments = (await EnrolmentsOfAsync(learner, ct)).ToDictionary(e => Guid.Parse(e.Id));
-        var entries = await PointingAtAnyAsync(SchoolTypes.LedgerEntry, "Enrolment", [.. enrolments.Keys], MostLedgerEntries, ct);
+        var byId = enrolments.ToDictionary(e => Guid.Parse(e.Id));
+        var entries = await PointingAtAnyAsync(SchoolTypes.LedgerEntry, "Enrolment", [.. byId.Keys], atMost, ct);
         return
         [
             .. entries
                 .Select(e => (Entry: e, Read: new EntryReader(e, SchoolTypes.LedgerEntry)))
-                .Select(e => (e.Entry, Sequence: e.Read.RequiredInt("Sequence"), Enrolment: e.Read.RequiredReference("Enrolment")))
-                .Select(e => new PostedEntry(e.Sequence, e.Enrolment, SchoolMapper.ToLedgerEntry(e.Entry, enrolments[e.Enrolment])))
+                .Select(e => (e.Entry, e.Read, Sequence: e.Read.RequiredInt("Sequence"), Enrolment: e.Read.RequiredReference("Enrolment")))
+                .Select(e => new PostedEntry(
+                    e.Sequence, e.Enrolment, SchoolMapper.ToLedgerEntry(e.Entry, byId[e.Enrolment]), e.Read.Reference("Fee"), e.Read.Reference("Grant")))
                 .OrderBy(e => e.Sequence),
         ];
     }
 
-    private async Task<IReadOnlyList<Content>> PointingAtAnyAsync(string type, string field, Guid[] ids, int atMost, CancellationToken ct)
+    /// <summary>
+    /// The instalments of a learner's enrolments in one year as one plan, or null when none was made. A
+    /// learner who came back has two enrolments and still one account.
+    /// </summary>
+    public async Task<InstalmentPlan?> InstalmentPlanAsync(IReadOnlyList<Enrolment> enrolments, CancellationToken ct)
+    {
+        var entries = await PointingAtAnyAsync(SchoolTypes.Instalment, "Enrolment", [.. enrolments.Select(e => Guid.Parse(e.Id))], MostPerLearner * 2, ct);
+        var ordered = entries
+            .Select(e => new EntryReader(e, SchoolTypes.Instalment))
+            .Select(e => new Instalment(e.RequiredInt("Number"), e.RequiredDate("DueOn"), e.RequiredPesos("Amount")))
+            .OrderBy(i => i.DueDate)
+            .ThenBy(i => i.Number)
+            .ToList();
+        var first = ordered is [{ Number: 0 }, ..] ? 0 : 1;
+        return ordered.Count == 0 ? null : new InstalmentPlan([.. ordered.Select((instalment, i) => instalment with { Number = first + i })]);
+    }
+
+    /// <summary>The fee schedule lines the entries were charged from.</summary>
+    public async Task<IReadOnlyDictionary<Guid, Content>> FeesAsync(IEnumerable<PostedEntry> ledger, CancellationToken ct) =>
+        (await session.LoadManyAsync<Content>(ct, ledger.Select(p => p.Fee).OfType<Guid>().Distinct().ToArray())).ToDictionary(f => f.Id);
+
+    /// <summary>The school year that starts in a calendar year, or null.</summary>
+    public async Task<Content?> YearAsync(int startYear, CancellationToken ct) =>
+        await session.Query<Content>()
+            .Where(c => c.ContentType == SchoolTypes.SchoolYear && c.MatchesSql("d.data -> 'Data' ->> 'StartYear' = ?", startYear.ToString(CultureInfo.InvariantCulture)))
+            .SingleOrDefaultAsync(ct);
+
+    public async Task<IReadOnlyList<Enrolment>> EnrolmentsOfYearAsync(Guid year, CancellationToken ct) =>
+        await EnrolmentsAsync(await PointingAtAsync(SchoolTypes.Enrolment, "SchoolYear", year, MostInASchool, ct), ct);
+
+    /// <summary>
+    /// Days marked and days present for each month. It is counted in the database, because a school year
+    /// is one entry for each learner and day. A late learner was present.
+    /// </summary>
+    public async Task<IReadOnlyList<MonthlyAttendance>> MonthlyAttendanceAsync(IReadOnlyList<Enrolment> enrolments, CancellationToken ct)
+    {
+        var byId = enrolments.ToDictionary(e => e.Id, StringComparer.OrdinalIgnoreCase);
+        // Written out, so nothing adds the tenant for us.
+        var sql = $"""
+            select jsonb_build_object('Enrolment', m.enrolment, 'Month', m.month, 'Days', count(*), 'Present', count(*) filter (where m.mark <> 'absent'))
+            from (select d.data -> 'Data' ->> 'Enrolment' as enrolment, left(d.data -> 'Data' ->> 'Day', 7) as month, d.data -> 'Data' ->> 'Mark' as mark
+                  from {session.DocumentStore.Options.DatabaseSchemaName}.mt_doc_contents d
+                  where d.tenant_id = ? and d.data ->> 'ContentType' = ?) m
+            where m.enrolment = ANY(?)
+            group by m.enrolment, m.month
+            """;
+        var rows = await session.QueryAsync<MonthRow>(sql, ct, session.TenantId, SchoolTypes.AttendanceDay, byId.Keys.ToArray());
+        return
+        [
+            .. rows.Select(r => new MonthlyAttendance(
+                byId[r.Enrolment].LearnerId, byId[r.Enrolment].SchoolYear, DateOnly.ParseExact($"{r.Month}-01", "yyyy-MM-dd", CultureInfo.InvariantCulture), r.Days, r.Present)),
+        ];
+    }
+
+    /// <summary>The entries of a type whose reference field holds any of some ids.</summary>
+    public async Task<IReadOnlyList<Content>> PointingAtAnyAsync(string type, string field, Guid[] ids, int atMost, CancellationToken ct)
     {
         var values = ids.Select(i => i.ToString()).ToArray();
         var found = await session.Query<Content>()
@@ -89,5 +154,20 @@ internal sealed class SchoolEntries(IQuerySession session)
         return found.Count <= atMost
             ? found
             : throw new UnreadableRecordException($"More than {atMost} {type} entries were found, so the answer would be incomplete.");
+    }
+
+    private sealed class MonthRow
+    {
+        [JsonPropertyName("Enrolment")]
+        public string Enrolment { get; set; } = string.Empty;
+
+        [JsonPropertyName("Month")]
+        public string Month { get; set; } = string.Empty;
+
+        [JsonPropertyName("Days")]
+        public int Days { get; set; }
+
+        [JsonPropertyName("Present")]
+        public int Present { get; set; }
     }
 }

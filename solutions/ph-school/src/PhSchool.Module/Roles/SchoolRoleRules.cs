@@ -13,6 +13,9 @@ internal sealed record TypeAccess(string ContentType, bool Read, bool Create, bo
 
     public static TypeAccess Writes(string type, string? ownerPath = null) => new(type, true, true, true, ownerPath);
 
+    /// <summary>Changes what is there and makes nothing new.</summary>
+    public static TypeAccess Updates(string type) => new(type, true, false, true);
+
     public static TypeAccess Posts(string type) => new(type, true, true, false);
 }
 
@@ -31,28 +34,37 @@ internal static class SchoolRoleRules
     [
         TypeAccess.Writes(SchoolTypes.SchoolYear), TypeAccess.Writes(SchoolTypes.Term), TypeAccess.Writes(SchoolTypes.Section),
         TypeAccess.Writes(SchoolTypes.Subject), TypeAccess.Writes(SchoolTypes.Class), TypeAccess.Writes(SchoolTypes.DocumentRequirement),
+        TypeAccess.Writes(SchoolTypes.VoucherProgramme), TypeAccess.Writes(SchoolTypes.ProgrammeTerm), TypeAccess.Writes(SchoolTypes.SlotAllotment),
     ];
+
+    private static readonly TypeAccess[] VoucherReads =
+    [
+        TypeAccess.Reads(SchoolTypes.VoucherProgramme), TypeAccess.Reads(SchoolTypes.ProgrammeTerm), TypeAccess.Reads(SchoolTypes.SlotAllotment),
+    ];
+
+    private static readonly TypeAccess[] PlanReads = [TypeAccess.Reads(SchoolTypes.PaymentPlan), TypeAccess.Reads(SchoolTypes.PaymentPlanDate)];
 
     public static readonly IReadOnlyList<RoleDefaults> All =
     [
         new(SchoolRoles.Registrar, "Keeps learners, guardians, sections and enrolment.",
-            [SchoolCapabilities.TakeEnrolmentStep, SchoolCapabilities.ReadLearnerRecord, SchoolCapabilities.ReadClassList],
+            [SchoolCapabilities.TakeEnrolmentStep, SchoolCapabilities.ReadLearnerRecord, SchoolCapabilities.ReadClassList, SchoolCapabilities.CheckVouchers],
             [
                 TypeAccess.Reads(SchoolTypes.Profile), .. SetupWrites,
                 TypeAccess.Writes(SchoolTypes.Learner), TypeAccess.Writes(SchoolTypes.Guardian),
                 TypeAccess.Writes(SchoolTypes.LearnerDocument), TypeAccess.Writes(SchoolTypes.Enrolment),
-                TypeAccess.Writes(SchoolTypes.SubsidyGrant),
+                TypeAccess.Writes(SchoolTypes.SubsidyGrant), TypeAccess.Writes(SchoolTypes.BillingStatement), TypeAccess.Writes(SchoolTypes.BillingLine),
                 TypeAccess.Reads(SchoolTypes.ClassRecordItem), TypeAccess.Reads(SchoolTypes.Score),
                 TypeAccess.Reads(SchoolTypes.AttendanceDay), TypeAccess.Reads(SchoolTypes.FeeScheduleLine),
-                TypeAccess.Reads(SchoolTypes.BillingLine),
             ]),
         new(SchoolRoles.Cashier, "Posts charges and payments. Sees no grades.",
-            [SchoolCapabilities.PostToLedger, SchoolCapabilities.ReadStatement],
+            [SchoolCapabilities.PostToLedger, SchoolCapabilities.ReadStatement, SchoolCapabilities.AssessGradeLevel, SchoolCapabilities.ReadAssistance],
             [
-                .. SetupReads,
+                .. SetupReads, .. VoucherReads, .. PlanReads,
                 TypeAccess.Reads(SchoolTypes.Learner), TypeAccess.Reads(SchoolTypes.Guardian), TypeAccess.Reads(SchoolTypes.Enrolment),
                 TypeAccess.Reads(SchoolTypes.FeeScheduleLine), TypeAccess.Reads(SchoolTypes.SubsidyGrant),
-                TypeAccess.Writes(SchoolTypes.BillingLine), TypeAccess.Posts(SchoolTypes.LedgerEntry),
+                // A cashier records what a programme paid. A line holds an LRN, which a cashier does not see.
+                TypeAccess.Updates(SchoolTypes.BillingStatement), TypeAccess.Updates(SchoolTypes.BillingLine),
+                TypeAccess.Writes(SchoolTypes.Instalment), TypeAccess.Posts(SchoolTypes.LedgerEntry),
             ]),
         new(SchoolRoles.Teacher, "Records scores for the classes they teach and attendance for the section they advise.",
             [SchoolCapabilities.ReadClassList],
@@ -64,23 +76,27 @@ internal static class SchoolRoleRules
                 TypeAccess.Writes(SchoolTypes.AttendanceDay, "Section.Adviser"),
             ]),
         new(SchoolRoles.Principal, "Sets up the school year and fees, and reads everything.",
-            [SchoolCapabilities.ReadStatement, SchoolCapabilities.ReadLearnerRecord, SchoolCapabilities.ReadClassList],
+            [
+                SchoolCapabilities.ReadStatement, SchoolCapabilities.ReadLearnerRecord, SchoolCapabilities.ReadClassList,
+                SchoolCapabilities.CheckVouchers, SchoolCapabilities.ReadAssistance,
+            ],
             [
                 TypeAccess.Writes(SchoolTypes.Profile), .. SetupWrites, TypeAccess.Writes(SchoolTypes.FeeScheduleLine),
+                TypeAccess.Writes(SchoolTypes.PaymentPlan), TypeAccess.Writes(SchoolTypes.PaymentPlanDate), TypeAccess.Reads(SchoolTypes.Instalment),
                 TypeAccess.Reads(SchoolTypes.Learner), TypeAccess.Reads(SchoolTypes.Guardian),
                 TypeAccess.Reads(SchoolTypes.LearnerDocument), TypeAccess.Reads(SchoolTypes.Enrolment),
                 TypeAccess.Reads(SchoolTypes.ClassRecordItem), TypeAccess.Reads(SchoolTypes.Score),
                 TypeAccess.Reads(SchoolTypes.AttendanceDay), TypeAccess.Reads(SchoolTypes.SubsidyGrant),
-                TypeAccess.Reads(SchoolTypes.BillingLine), TypeAccess.Reads(SchoolTypes.LedgerEntry),
+                TypeAccess.Reads(SchoolTypes.BillingStatement), TypeAccess.Reads(SchoolTypes.BillingLine), TypeAccess.Reads(SchoolTypes.LedgerEntry),
             ]),
         new(SchoolRoles.Auditor, "Reads records, changes nothing, and sees no family contacts.",
-            [SchoolCapabilities.ReadStatement],
+            [SchoolCapabilities.ReadStatement, SchoolCapabilities.CheckVouchers, SchoolCapabilities.ReadAssistance],
             [
-                .. SetupReads, TypeAccess.Reads(SchoolTypes.Class),
+                .. SetupReads, .. VoucherReads, .. PlanReads, TypeAccess.Reads(SchoolTypes.Instalment), TypeAccess.Reads(SchoolTypes.Class),
                 TypeAccess.Reads(SchoolTypes.Learner), TypeAccess.Reads(SchoolTypes.LearnerDocument), TypeAccess.Reads(SchoolTypes.Enrolment),
                 TypeAccess.Reads(SchoolTypes.ClassRecordItem), TypeAccess.Reads(SchoolTypes.Score), TypeAccess.Reads(SchoolTypes.AttendanceDay),
                 TypeAccess.Reads(SchoolTypes.FeeScheduleLine), TypeAccess.Reads(SchoolTypes.SubsidyGrant),
-                TypeAccess.Reads(SchoolTypes.BillingLine), TypeAccess.Reads(SchoolTypes.LedgerEntry),
+                TypeAccess.Reads(SchoolTypes.BillingStatement), TypeAccess.Reads(SchoolTypes.BillingLine), TypeAccess.Reads(SchoolTypes.LedgerEntry),
             ]),
     ];
 }

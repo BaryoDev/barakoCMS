@@ -1,6 +1,8 @@
+using PhSchool.Rules;
 using PhSchool.Rules.Enrolments;
 using PhSchool.Rules.Ledger;
 using PhSchool.Rules.Model;
+using PhSchool.Rules.Vouchers;
 
 namespace PhSchool.Module.ContentTypes;
 
@@ -25,6 +27,13 @@ public static class SchoolTypes
     public const string BillingLine = "billing-line";
     public const string LearnerDocument = "learner-document";
     public const string DocumentRequirement = "document-requirement";
+    public const string PaymentPlan = "payment-plan";
+    public const string PaymentPlanDate = "payment-plan-date";
+    public const string Instalment = "instalment";
+    public const string VoucherProgramme = "voucher-programme";
+    public const string ProgrammeTerm = "programme-term";
+    public const string SlotAllotment = "slot-allotment";
+    public const string BillingStatement = "billing-statement";
 }
 
 /// <summary>How the choice values of these types line up with the enums of <c>PhSchool.Rules</c>.</summary>
@@ -57,4 +66,40 @@ public static class Choices
     };
 
     public static readonly IReadOnlyDictionary<string, Sex> Sexes = new Dictionary<string, Sex> { ["male"] = Sex.Male, ["female"] = Sex.Female };
+
+    public static readonly IReadOnlyDictionary<string, RemainderPlacement> Remainders = new Dictionary<string, RemainderPlacement>
+    {
+        ["first-instalments"] = RemainderPlacement.FirstInstalments,
+        ["last-instalment"] = RemainderPlacement.LastInstalment,
+    };
+
+    public static readonly IReadOnlyDictionary<string, GrantStatus> GrantStatuses = new Dictionary<string, GrantStatus>
+    {
+        ["pending"] = GrantStatus.Pending,
+        ["active"] = GrantStatus.Active,
+        ["ended"] = GrantStatus.Ended,
+    };
+
+    public static readonly IReadOnlyDictionary<string, BillingLineStatus> BillingStatuses = new Dictionary<string, BillingLineStatus>
+    {
+        ["draft"] = BillingLineStatus.Draft,
+        ["sent"] = BillingLineStatus.Sent,
+        ["paid"] = BillingLineStatus.Paid,
+        ["cancelled"] = BillingLineStatus.Cancelled,
+    };
+
+    /// <summary>How sure the school is of a rule it entered.</summary>
+    public static readonly IReadOnlyDictionary<string, RuleStatus> SourceStatuses = new Dictionary<string, RuleStatus>
+    {
+        ["official-text"] = RuleStatus.OfficialText,
+        ["secondary-source"] = RuleStatus.SecondarySource,
+        ["school-policy"] = RuleStatus.SchoolPolicy,
+        ["assumption"] = RuleStatus.Assumption,
+    };
+
+    public static readonly IReadOnlyDictionary<string, SubsidyCeiling> Ceilings = new Dictionary<string, SubsidyCeiling>
+    {
+        ["tuition-only"] = SubsidyCeiling.TuitionOnly,
+        ["tuition-and-other-fees"] = SubsidyCeiling.TuitionAndOtherFees,
+    };
 }

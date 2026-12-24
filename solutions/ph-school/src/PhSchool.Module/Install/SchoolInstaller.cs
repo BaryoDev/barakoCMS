@@ -1,0 +1,96 @@
+using barakoCMS.Core.Interfaces;
+using barakoCMS.Models;
+using Marten;
+using PhSchool.Module.ContentTypes;
+
+namespace PhSchool.Module.Install;
+
+/// <summary>What an install did, in words a person can check. Nothing was stored when <c>Refused</c> has an entry.</summary>
+internal sealed record InstallReport(
+    IReadOnlyList<string> Created,
+    IReadOnlyList<string> FieldsAdded,
+    IReadOnlyList<string> AlreadyThere,
+    IReadOnlyList<string> LeftAsIs,
+    IReadOnlyList<string> Refused);
+
+/// <summary>
+/// Adds the content types and fields this version needs and a school does not have yet. It never
+/// removes or changes what is stored: a difference is reported and left alone.
+/// </summary>
+internal sealed class SchoolInstaller(IDocumentSession session, IContentSourcingPolicy sourcing)
+{
+    /// <summary>Stages the additions. The caller commits them.</summary>
+    public async Task<InstallReport> StageAsync(CancellationToken ct)
+    {
+        await session.BeginTransactionAsync(ct);
+        await session.QueryAsync<int>(
+            "select 1 from pg_advisory_xact_lock(hashtextextended(?, 0))", ct, $"phschool:install:{session.TenantId}");
+
+        var wanted = SchoolTypeDefinitions.All();
+        var names = wanted.Select(t => t.Name).ToArray();
+        var stored = await session.Query<ContentTypeDefinition>().Where(t => t.Name.ToLower().IsOneOf(names)).ToListAsync(ct);
+        var pairs = wanted
+            .Select(w => (Wanted: w, Stored: stored.FirstOrDefault(s => string.Equals(s.Name, w.Name, StringComparison.OrdinalIgnoreCase))))
+            .ToList();
+
+        var refused = new List<string>();
+        foreach (var (type, held) in pairs)
+        {
+            if (await sourcing.IsEventSourcedAsync(type.Name, ct))
+            {
+                refused.Add($"'{type.Name}' was created here before as an event sourced type, which cannot hold school records.");
+            }
+
+            refused.AddRange(held is null ? [] : TypeDifferences.Clashes(held, type));
+        }
+
+        if (refused.Count > 0)
+        {
+            return new InstallReport([], [], [.. stored.Select(t => t.Name)], [], refused);
+        }
+
+        foreach (var (type, _) in pairs.Where(p => p.Stored is null))
+        {
+            session.Store(type);
+            await sourcing.DecideAsync(type.Name, eventSourced: false, ct);
+        }
+
+        var added = new List<string>();
+        foreach (var (type, held) in pairs.Where(p => p.Stored is not null))
+        {
+            added.AddRange(await AddFieldsAsync(held!, type, ct));
+        }
+
+        return new InstallReport(
+            [.. pairs.Where(p => p.Stored is null).Select(p => p.Wanted.Name)],
+            added,
+            [.. stored.Select(t => t.Name)],
+            [.. pairs.Where(p => p.Stored is not null).SelectMany(p => TypeDifferences.LeftAsIs(p.Stored!, p.Wanted))],
+            []);
+    }
+
+    private async Task<IReadOnlyList<string>> AddFieldsAsync(ContentTypeDefinition stored, ContentTypeDefinition wanted, CancellationToken ct)
+    {
+        var missing = wanted.Fields.Where(f => stored.Fields.All(s => s.Name != f.Name)).ToList();
+        if (missing.Count == 0)
+        {
+            return [];
+        }
+
+        var hasEntries = missing.Exists(f => f.IsRequired)
+            && await session.Query<Content>().AnyAsync(c => c.ContentType == stored.Name, ct);
+        var said = new List<string>();
+        foreach (var field in missing)
+        {
+            // Required would make every entry already stored impossible to save again.
+            var relaxed = field.IsRequired && hasEntries;
+            field.IsRequired = field.IsRequired && !relaxed;
+            stored.Fields.Add(field);
+            said.Add($"{stored.Name}.{field.Name}{(relaxed ? " (optional, because there are entries without it)" : string.Empty)}");
+        }
+
+        stored.UpdatedAt = DateTime.UtcNow;
+        session.Store(stored);
+        return said;
+    }
+}

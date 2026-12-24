@@ -1,0 +1,62 @@
+{
+  "Serilog": {
+    "MinimumLevel": {
+      "Default": "Information",
+      "Override": {
+        "Microsoft": "Warning",
+        "System": "Warning",
+        "FastEndpoints": "Warning",
+        "Marten": "Warning",
+        "Npgsql": "Warning",
+        "barakoCMS": "Warning"
+      }
+    },
+    "WriteToFile": false
+  },
+  "AllowedHosts": "localhost;127.0.0.1",
+  "HealthChecksUI": {
+    "Enabled": false
+  },
+  "Swagger": {
+    "Enabled": true
+  },
+  "InitialAdmin": {
+    "Username": "admin",
+    "Password": ""
+  },
+  "BarakoCMS": {
+    "Modules": {
+      "Enabled": "PhSchool"
+    }
+  },
+  "Seed": {
+    "DemoContent": false
+  },
+  "RateLimiting": {
+    "Global": {
+      "PermitLimit": 1000,
+      "WindowSeconds": 60
+    },
+    "Auth": {
+      "PermitLimit": 60,
+      "WindowSeconds": 900
+    }
+  },
+  "Lifecycle": {
+    "AllowSelfTransition": {
+      "enrolment": {
+        "Assess": true,
+        "Enrol": true,
+        "Complete": true,
+        "TransferOut": true,
+        "Drop": true,
+        "CancelApplication": true,
+        "CancelAssessment": true,
+        "CancelEnrolment": true
+      }
+    }
+  },
+  "Sample": {
+    "Schools": true
+  }
+}

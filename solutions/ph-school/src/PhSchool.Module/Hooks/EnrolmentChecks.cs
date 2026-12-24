@@ -63,7 +63,7 @@ internal sealed class EnrolmentChecks(IDocumentSession session)
             entry.RequiredChoice("Origin", Choices.Origins),
             SchoolMapper.ToPolicy(await LoadAsync(entry, "SchoolYear", year, ct), await _entries.RequirementsAsync(year, ct)))
         {
-            DocumentsReceived = SchoolMapper.ToDocumentsReceived(documents),
+            DocumentsReceived = SchoolMapper.ToDocumentsReceived(documents, year),
             OtherEnrolments = await _entries.EnrolmentsOfAsync(learner, ct),
             // The fees are assessed once a charge stands on this enrolment's account.
             HasAssessment = ledger.Any(p => p.Enrolment.ToString() == enrolment.Id && live.Contains(p.Entry.Id)),

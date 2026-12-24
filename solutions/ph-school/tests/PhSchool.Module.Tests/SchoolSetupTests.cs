@@ -22,7 +22,7 @@ public class SchoolSetupTests(SchoolHost host)
         var tenant = await host.CreateTenantAsync(ct: Ct);
         var admin = await host.CreateAdminClientAsync(tenant, Ct);
         var types = SchoolTypeDefinitions.All();
-        types.Should().HaveCount(18);
+        types.Should().HaveCount(25);
 
         foreach (var type in types)
         {
@@ -44,12 +44,12 @@ public class SchoolSetupTests(SchoolHost host)
         var first = JsonDocument.Parse(await ShouldBeAsync(await admin.PostAsync("/api/schools/setup", null, Ct), HttpStatusCode.OK));
         var second = JsonDocument.Parse(await ShouldBeAsync(await admin.PostAsync("/api/schools/setup", null, Ct), HttpStatusCode.OK));
 
-        first.RootElement.GetProperty("created").GetArrayLength().Should().Be(18);
+        first.RootElement.GetProperty("created").GetArrayLength().Should().Be(25);
         second.RootElement.GetProperty("created").GetArrayLength().Should().Be(0);
-        second.RootElement.GetProperty("alreadyThere").GetArrayLength().Should().Be(18);
+        second.RootElement.GetProperty("alreadyThere").GetArrayLength().Should().Be(25);
 
         await using var session = host.OpenSession(tenant);
-        (await session.Query<ContentTypeDefinition>().CountAsync(Ct)).Should().Be(18);
+        (await session.Query<ContentTypeDefinition>().CountAsync(Ct)).Should().Be(25);
     }
 
     [Fact]
@@ -68,6 +68,86 @@ public class SchoolSetupTests(SchoolHost host)
         body.Should().Contain("'class'");
         await using var session = host.OpenSession(tenant);
         (await session.Query<ContentTypeDefinition>().CountAsync(Ct)).Should().Be(1, "nothing was created");
+    }
+
+    [Fact]
+    public async Task Setup_adds_what_an_earlier_version_lacks_and_leaves_the_rest_as_it_was()
+    {
+        var tenant = await host.CreateTenantAsync(ct: Ct);
+        var admin = await host.CreateAdminClientAsync(tenant, Ct);
+        var before = await StoreEarlierVersionAsync(tenant);
+        var year = JsonDocument.Parse(await ShouldBeAsync(
+            await CreateAsync(admin, "school-year", new { StartYear = 2027, AgeCutOff = "2027-10-31" }), HttpStatusCode.OK)).RootElement.GetProperty("id").GetGuid();
+        var data = new { SchoolYear = year, GradeLevel = 7, Code = "OLD", Name = "Sample old fee", Amount = 100.5m };
+        var fee = JsonDocument.Parse(await ShouldBeAsync(await CreateAsync(admin, "fee-schedule-line", data), HttpStatusCode.OK)).RootElement.GetProperty("id").GetGuid();
+
+        var report = JsonDocument.Parse(await ShouldBeAsync(await admin.PostAsync("/api/schools/setup", null, Ct), HttpStatusCode.OK)).RootElement;
+
+        Texts(report, "created").Should().Equal("payment-plan", "programme-term");
+        Texts(report, "fieldsAdded").Should().Equal("section.Capacity", "learner.HealthNotes", "fee-schedule-line.Category (optional, because there are entries without it)");
+        Texts(report, "alreadyThere").Should().HaveCount(23);
+        Texts(report, "leftAsIs").Should().Equal("learner.FirstName is optional here and required in this version.");
+
+        var after = await DefinitionsAsync(tenant);
+        after.Should().HaveCount(25);
+        foreach (var (name, was) in before)
+        {
+            after[name].DisplayName.Should().Be(was.DisplayName);
+            JsonSerializer.Serialize(after[name].Fields.Take(was.Fields.Count)).Should().Be(JsonSerializer.Serialize(was.Fields), name);
+            JsonSerializer.Serialize(after[name].Uniqueness).Should().Be(JsonSerializer.Serialize(was.Uniqueness), name);
+        }
+
+        var saved = await admin.PutAsJsonAsync($"/api/contents/{fee}", new { data = Named(data) }, Ct);
+        await ShouldBeAsync(saved, HttpStatusCode.OK);
+
+        var again = JsonDocument.Parse(await ShouldBeAsync(await admin.PostAsync("/api/schools/setup", null, Ct), HttpStatusCode.OK)).RootElement;
+        Texts(again, "created").Should().BeEmpty();
+        Texts(again, "fieldsAdded").Should().BeEmpty();
+        Texts(again, "leftAsIs").Should().Contain("fee-schedule-line.Category is optional here and required in this version.").And.HaveCount(2);
+    }
+
+    [Fact]
+    public async Task Setup_stores_nothing_when_a_field_holds_another_kind_of_value()
+    {
+        var tenant = await host.CreateTenantAsync(ct: Ct);
+        var admin = await host.CreateAdminClientAsync(tenant, Ct);
+        await using (var session = host.OpenSession(tenant))
+        {
+            var section = SchoolTypeDefinitions.All().Single(t => t.Name == "section");
+            section.Fields.RemoveAll(f => f.Name == "Adviser");
+            section.Fields.Single(f => f.Name == "Capacity").Type = "string";
+            session.Store(section);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var body = await ShouldBeAsync(await admin.PostAsync("/api/schools/setup", null, Ct), HttpStatusCode.Conflict);
+
+        body.Should().Contain("'section.Capacity' holds string here");
+        (await DefinitionsAsync(tenant)).Should().ContainSingle().Which.Value.Fields.Should().NotContain(f => f.Name == "Adviser");
+    }
+
+    [Fact]
+    public void The_run_host_lets_one_registrar_take_every_step_of_an_enrolment()
+    {
+        var settings = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "school.json"))).RootElement;
+
+        var allowed = settings.GetProperty("Lifecycle").GetProperty("AllowSelfTransition").GetProperty(SchoolTypes.Enrolment).EnumerateObject().ToList();
+
+        allowed.Should().OnlyContain(m => m.Value.GetBoolean());
+        allowed.Select(m => m.Name).Should().BeEquivalentTo(EnrolmentMoves.All.Select(m => m.Name).Distinct());
+    }
+
+    [Fact]
+    public async Task Two_admins_setting_up_at_once_make_one_of_each()
+    {
+        var tenant = await host.CreateTenantAsync(ct: Ct);
+        var admin = await host.CreateAdminClientAsync(tenant, Ct);
+
+        var sent = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => admin.PostAsync("/api/schools/setup", null, Ct)));
+
+        sent.Should().OnlyContain(r => r.StatusCode == HttpStatusCode.OK);
+        await using var session = host.OpenSession(tenant);
+        (await session.Query<ContentTypeDefinition>().CountAsync(Ct)).Should().Be(25);
     }
 
     [Fact]
@@ -92,7 +172,7 @@ public class SchoolSetupTests(SchoolHost host)
             await using var session = host.OpenSession(tenant);
             var types = await session.Query<ContentTypeDefinition>().ToListAsync(Ct);
             var ours = types.Where(t => SchoolTypeDefinitions.FieldNames(t.Name) is not null).ToList();
-            ours.Should().HaveCount(18);
+            ours.Should().HaveCount(25);
             ours.Should().OnlyContain(t => !t.IsPubliclyDeliverable && t.Lookup == null);
 
             var sourced = await session.Query<ContentTypeSourcingPolicy>().Where(p => p.EventSourced).ToListAsync(Ct);
@@ -140,4 +220,34 @@ public class SchoolSetupTests(SchoolHost host)
         await using var after = host.OpenSession(tenant);
         (await after.Query<ContentTypeDefinition>().CountAsync(Ct)).Should().Be(0);
     }
+
+    /// <summary>What a school set up before some types and fields existed holds, with two changes of its own.</summary>
+    private async Task<IReadOnlyDictionary<string, ContentTypeDefinition>> StoreEarlierVersionAsync(string tenant)
+    {
+        await using var session = host.OpenSession(tenant);
+        foreach (var type in SchoolTypeDefinitions.All().Where(t => t.Name is not ("payment-plan" or "programme-term")))
+        {
+            type.Fields.RemoveAll(f => (type.Name, f.Name) is ("learner", "HealthNotes") or ("section", "Capacity") or ("fee-schedule-line", "Category"));
+            if (type.Name == "learner")
+            {
+                type.DisplayName = "Our pupil";
+                type.Fields.Single(f => f.Name == "FirstName").IsRequired = false;
+                type.Fields.Add(new FieldDefinition { Name = "House", DisplayName = "House", Type = "string" });
+            }
+
+            session.Store(type);
+            session.Store(new ContentTypeSourcingPolicy { Name = type.Name, EventSourced = false });
+        }
+
+        await session.SaveChangesAsync(Ct);
+        return await DefinitionsAsync(tenant);
+    }
+
+    private async Task<IReadOnlyDictionary<string, ContentTypeDefinition>> DefinitionsAsync(string tenant)
+    {
+        await using var session = host.OpenSession(tenant);
+        return (await session.Query<ContentTypeDefinition>().ToListAsync(Ct)).ToDictionary(t => t.Name);
+    }
+
+    private static IReadOnlyList<string> Texts(JsonElement from, string name) => [.. from.GetProperty(name).EnumerateArray().Select(t => t.GetString()!)];
 }

@@ -1,5 +1,6 @@
 using barakoCMS.Models;
 using PhSchool.Module.Roles;
+using PhSchool.Module.Vouchers;
 using PhSchool.Rules.Model;
 using static PhSchool.Module.ContentTypes.FieldShapes;
 
@@ -23,7 +24,9 @@ public static class SchoolTypeDefinitions
         Profile(), SchoolYear(), Term(), Section(), Subject(), Class(),
         DocumentRequirement(), Learner(), Guardian(), LearnerDocument(), Enrolment(),
         ClassRecordItem(), Score(), AttendanceDay(),
-        FeeScheduleLine(), SubsidyGrant(), BillingLine(), LedgerEntry(),
+        FeeScheduleLine(), PaymentPlan(), PaymentPlanDate(), Instalment(),
+        VoucherProgramme(), ProgrammeTerm(), SlotAllotment(), SubsidyGrant(), BillingStatement(), BillingLine(),
+        LedgerEntry(),
     ];
 
     /// <summary>The fields this module declares on a type, or null for a type that is not one of these.</summary>
@@ -88,8 +91,10 @@ public static class SchoolTypeDefinitions
 
     private static ContentTypeDefinition LearnerDocument() => Type(
         SchoolTypes.LearnerDocument, "Learner document", "One item of a learner's document checklist.",
-        [OneEach("OneItemPerKind", "Learner", "Kind")],
+        [OneEach("OneItemPerKindAndYear", "Learner", "Kind", "SchoolYear")],
         Reference("Learner", SchoolTypes.Learner).Required(), Text("Kind", 60).Required(),
+        // Left out for a paper that does not change, such as a birth certificate.
+        Reference("SchoolYear", SchoolTypes.SchoolYear),
         Choice("Status", "pending", "received", "waived").Required(),
         Date("ReceivedOn"), Text("Remarks", 500));
 
@@ -148,19 +153,67 @@ public static class SchoolTypeDefinitions
         SchoolTypes.FeeScheduleLine, "Fee", "One fee of a grade level in a school year.",
         [OneEach("OneFeePerCode", "SchoolYear", "GradeLevel", "Code")],
         Reference("SchoolYear", SchoolTypes.SchoolYear).Required(), Whole("GradeLevel", 0, 12).Required(),
-        Text("Code", 40).Required(), Text("Name").Required(), Pesos("Amount", 0m).Required(), Date("DueOn"));
+        Text("Code", 40).Required(), Text("Name").Required(), Pesos("Amount", 0m).Required(), Date("DueOn"),
+        // A subsidy may cover tuition only, so a check has to know which fees are tuition.
+        Choice("Category", "tuition", "other").Required());
 
+    private static ContentTypeDefinition PaymentPlan() => Type(
+        SchoolTypes.PaymentPlan, "Payment plan", "How the school splits a year's fees. Its due dates are separate entries.",
+        [OneEach("OnePlanPerCode", "SchoolYear", "Code")],
+        Reference("SchoolYear", SchoolTypes.SchoolYear).Required(), Text("Code", 40).Required(), Text("Name").Required(),
+        Choice("Remainder", Choices.Remainders.Keys).Required(), Pesos("DownPayment", 0m), Date("DownPaymentOn"));
+
+    private static ContentTypeDefinition PaymentPlanDate() => Type(
+        SchoolTypes.PaymentPlanDate, "Payment plan due date", "One due date of a payment plan, after the down payment.",
+        [OneEach("OneDatePerNumber", "Plan", "Number")],
+        Reference("Plan", SchoolTypes.PaymentPlan).Required(), Whole("Number", 1, 60).Required(), Date("DueOn").Required());
+
+    private static ContentTypeDefinition Instalment() => Type(
+        SchoolTypes.Instalment, "Instalment", "What a family has agreed to pay by one date. Number 0 is the down payment.",
+        [OneEach("OneInstalmentPerNumber", "Enrolment", "Number")],
+        Reference("Enrolment", SchoolTypes.Enrolment).Required(), Whole("Number", 0, 60).Required(),
+        Date("DueOn").Required(), Pesos("Amount", 0.01m).Required());
+
+    private static ContentTypeDefinition VoucherProgramme() => Type(
+        SchoolTypes.VoucherProgramme, "Voucher programme", "A government subsidy programme in one school year. Its rules are programme terms.",
+        [OneEach("OneProgrammePerYear", "SchoolYear", "Code")],
+        Reference("SchoolYear", SchoolTypes.SchoolYear).Required(), Text("Code", 60, "^[a-z0-9-]+$").Required(), Text("Name").Required());
+
+    private static ContentTypeDefinition ProgrammeTerm() => Type(
+        SchoolTypes.ProgrammeTerm, "Programme term", "One rule of a programme for its year, with the text it was read in.",
+        Reference("Programme", SchoolTypes.VoucherProgramme).Required(), Choice("Term", ProgrammeTerms.Names).Required(),
+        Whole("FromGrade", 0, 12), Whole("ToGrade", 0, 12), Whole("Instalment", 1, 12), Date("On"),
+        Pesos("Amount", 0m), Whole("Count", 1, 9999), YesNo("Yes"), Text("Text"),
+        Choice("SourceStatus", Choices.SourceStatuses.Keys).Required(), Text("SourceTitle").Required(),
+        Text("SourceParagraph"), Text("SourceUrl", 500), Text("Note", 500));
+
+    private static ContentTypeDefinition SlotAllotment() => Type(
+        SchoolTypes.SlotAllotment, "Slot allotment", "How many grantees a programme allows. Without a grade it is for the whole programme.",
+        [OneEach("OneAllotmentPerGrade", "Programme", "GradeLevel")],
+        Reference("Programme", SchoolTypes.VoucherProgramme).Required(), Whole("GradeLevel", 0, 12), Whole("Slots", 0, 100000).Required());
+
+    // Two grants of one programme are not refused: one that ended and its replacement are both true. The
+    // voucher check reports two that are active.
     private static ContentTypeDefinition SubsidyGrant() => Type(
         SchoolTypes.SubsidyGrant, "Subsidy grant", "A voucher or other subsidy a learner holds for one enrolment.",
-        [OneEach("OneGrantPerProgram", "Enrolment", "Program")],
         Reference("Enrolment", SchoolTypes.Enrolment).Required(), Text("Program", 60).Required(),
-        Text("GrantNumber", 60), Pesos("Amount", 0m).Required(), Date("AwardedOn"), Text("Remarks", 500));
+        Text("CertificateNumber", 60), Pesos("Amount", 0m).Required(), Choice("Status", Choices.GrantStatuses.Keys).Required(),
+        Date("AwardedOn"), Date("EndedOn"), Text("Remarks", 500));
 
+    private static ContentTypeDefinition BillingStatement() => Type(
+        SchoolTypes.BillingStatement, "Billing statement", "One bill to a programme. What it claims is its billing lines.",
+        [OneEach("OneStatementPerNumber", "SchoolYear", "Number")],
+        Reference("SchoolYear", SchoolTypes.SchoolYear).Required(), Text("Program", 60).Required(), Text("Number", 60).Required(),
+        Whole("Instalment", 1, 12), Date("BilledOn"), Date("DocumentsCompleteOn"), Date("PaidOn"), Text("Remarks", 500));
+
+    // As billed, so a wrong LRN or a learner billed twice can be recorded and then found.
     private static ContentTypeDefinition BillingLine() => Type(
-        SchoolTypes.BillingLine, "Billing line", "One grant claimed in one billing batch.",
-        [OneEach("OneLinePerBatch", "Grant", "Batch")],
-        Reference("Grant", SchoolTypes.SubsidyGrant).Required(), Text("Batch", 60).Required(),
-        Pesos("Amount", 0m).Required(), Date("BilledOn"), Pesos("ReceivedAmount", 0m), Date("ReceivedOn"), Text("Remarks", 500));
+        SchoolTypes.BillingLine, "Billing line", "One learner on one bill, with the LRN, certificate and grade as they were billed.",
+        Reference("Statement", SchoolTypes.BillingStatement).Required(), Reference("Learner", SchoolTypes.Learner).Required(),
+        Text("Lrn", 40).OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal, SchoolRoles.Auditor),
+        Text("CertificateNumber", 60), Whole("GradeLevel", 0, 12).Required(), Pesos("Amount", 0m).Required(),
+        Choice("Status", Choices.BillingStatuses.Keys).Required(),
+        Pesos("ReceivedAmount", 0m), Date("ReceivedOn"), Text("Remarks", 500));
 
     private static ContentTypeDefinition LedgerEntry()
     {

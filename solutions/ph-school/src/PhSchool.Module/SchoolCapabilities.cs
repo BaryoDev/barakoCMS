@@ -19,4 +19,13 @@ public static class SchoolCapabilities
 
     /// <summary>Read a learner's statement of account.</summary>
     public const string ReadStatement = "read_statement_of_account";
+
+    /// <summary>Charge the fees of a whole grade level and set its due dates.</summary>
+    public const string AssessGradeLevel = "assess_grade_level";
+
+    /// <summary>Run the check for mistakes in voucher records.</summary>
+    public const string CheckVouchers = "check_voucher_records";
+
+    /// <summary>Read the record of government assistance of a school year.</summary>
+    public const string ReadAssistance = "read_assistance_record";
 }

@@ -12,9 +12,6 @@ namespace PhSchool.Module.Features.Learners.Statement;
 /// <summary>GET /api/schools/learners/{id}/statement?schoolYear=2027. One learner's account for a year.</summary>
 internal sealed class Endpoint(SchoolCaller caller, SchoolEntries entries, TimeProvider clock) : Endpoint<Request, Response>
 {
-    // The Philippines keeps one offset all year.
-    private static readonly TimeSpan PhilippineTime = TimeSpan.FromHours(8);
-
     public override void Configure()
     {
         Get("/api/schools/learners/{id}/statement");
@@ -34,8 +31,10 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolEntries entries, TimeP
         try
         {
             var ledger = await entries.LedgerOfAsync(req.Id, ct);
-            var asOf = req.AsOf ?? DateOnly.FromDateTime(clock.GetUtcNow().ToOffset(PhilippineTime).DateTime);
-            var built = Statements.Build(ledger.Select(p => p.Entry), req.Id.ToString(), new SchoolYear(req.SchoolYear), asOf);
+            var asOf = req.AsOf ?? clock.Today();
+            var year = new SchoolYear(req.SchoolYear);
+            var plan = await entries.InstalmentPlanAsync([.. (await entries.EnrolmentsOfAsync(req.Id, ct)).Where(e => e.SchoolYear == year)], ct);
+            var built = Statements.Build(ledger.Select(p => p.Entry), req.Id.ToString(), year, asOf, plan);
             foreach (var problem in built.Problems.Where(p => p.Blocks))
             {
                 AddError($"Ledger entry {problem.EntryId}: {problem.Message}");
