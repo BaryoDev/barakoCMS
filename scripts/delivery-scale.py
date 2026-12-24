@@ -52,7 +52,7 @@ CROSS JOIN LATERAL (
     'morning','river','mountain','trade','season','paper','filter','steam','sugar','milk','{common}'])
     [1 + (hashtext(n::text || ':' || w::text) & 1023) % 20], ' ') AS body
   FROM generate_series(1, {words}) w) b;
-ANALYZE mt_doc_contents;
+VACUUM (ANALYZE) mt_doc_contents;
 """
 
 

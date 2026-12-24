@@ -1834,7 +1834,7 @@ public static class ServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Marten cannot declare the slug key column, so the content table is told to keep it as the
+    /// Marten cannot declare the generated columns, so the content table is told to keep them as the
     /// store is built, before anything can apply the schema through that store.
     /// </summary>
     private static void KeepSlugKeyColumn(IServiceCollection services)
@@ -3212,8 +3212,9 @@ public static class ServiceCollectionExtensions
 
             await store.Storage.ApplyAllConfiguredChangesToDatabaseAsync();
 
-            // A lookup by slug uses the slug key column only where this database has it.
+            // A lookup by slug and a plain list use their columns only where this database has them.
             await barakoCMS.Infrastructure.Schema.SlugKey.CheckAsync(store, CancellationToken.None);
+            await barakoCMS.Infrastructure.Schema.ListColumns.CheckAsync(store, CancellationToken.None);
 
             // After the table exists, so a fresh database has day partitions before the first write.
             if (barakoCMS.Infrastructure.Partitioning.WebhookDeliveryPartitioning.IsEnabled(applyLockConfiguration))
