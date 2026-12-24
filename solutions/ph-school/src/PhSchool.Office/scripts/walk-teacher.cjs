@@ -25,7 +25,7 @@ async function teacher(world, t) {
   const column = page.locator('#scores thead th').filter({ hasText: title });
   const index = await column.evaluate(th => th.cellIndex - 1);
   const boxes = page.locator(`#scores input[data-c="${index}"]`);
-  t.is('one box for each learner', await boxes.count(), learners.length);
+  t.is('one box for each learner who is still in the section', await boxes.count(), learners.filter(l => l.status !== 'Moved').length);
 
   await boxes.nth(0).focus();
   await page.keyboard.type('18');
@@ -73,6 +73,20 @@ async function teacher(world, t) {
   t.is('and not written over', (await scores())[0], 5);
   await t.press(page, '#save-scores');
   t.is('a second save replaces it', (await scores())[0], 6);
+
+  // The scores arrive and the answer is lost. Then one is typed anew before the next press.
+  await page.route('**/classes/*/scores', async route => { await route.fetch(); await route.abort(); }, { times: 1 });
+  await boxes.nth(3).fill('3');
+  await t.press(page, '#save-scores');
+  t.ok('a lost answer is told', (await t.text(page, '#outcome')).includes('nobody knows yet whether it was saved'));
+  await boxes.nth(3).fill('4');
+  await t.press(page, '#save-scores');
+  t.ok('the first press had worked', (await t.text(page, '#outcome')).includes('It worked the first time you pressed'));
+  t.is('what is typed now stays', [await boxes.nth(3).inputValue(), (await scores())[3]], ['4', 3]);
+  await t.press(page, '#save-scores');
+  t.is('and is saved by the next press', (await scores())[3], 4);
+  o.log.console = o.log.console.filter(m => !m.includes('ERR_FAILED'));
+  o.refusals++;
 
   await boxes.nth(5).fill('9');
   o.log.dialog = null;
