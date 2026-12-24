@@ -7,6 +7,7 @@ import { count, today, yearName } from './words.js';
 import { forgetAll, mayLeave } from './work.js';
 import './paper.js';
 import { attendance } from './screens/attendance.js';
+import { balances } from './screens/balances.js';
 import { cards } from './screens/cards.js';
 import { charges } from './screens/charges.js';
 import { classes } from './screens/classes.js';
@@ -19,11 +20,11 @@ import { setup } from './screens/setup.js';
 import { account, staff } from './screens/staff.js';
 import { vouchers } from './screens/vouchers.js';
 
-const SCREENS = [learners, enrolment, payments, charges, forms, vouchers, classes, cards, attendance, setup, staff, account];
+const SCREENS = [learners, enrolment, payments, balances, charges, forms, vouchers, classes, cards, attendance, setup, staff, account];
 // What a person does all day comes first, and is what opens after signing in.
 
 function screensOf(me) {
-  const first = me.isTeacher ? [classes, attendance, cards] : me.can('take_enrolment_step') ? [] : me.can('post_to_school_ledger') ? [payments, charges] : [];
+  const first = me.isTeacher ? [classes, attendance, cards] : me.can('take_enrolment_step') ? [] : me.can('post_to_school_ledger') ? [payments, balances, charges] : [];
   return [...new Set([...first, ...SCREENS])].filter(s => s.shows(me));
 }
 

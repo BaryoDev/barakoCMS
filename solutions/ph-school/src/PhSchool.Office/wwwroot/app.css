@@ -301,3 +301,20 @@ td>.link{white-space:nowrap}
 
   .tag,.tag.Error,.tag.Warning,.tag.wait{background:none;color:inherit;border-color:currentColor}
 }
+.folded{display:none}
+.group-of{margin-top:18px}
+.group-of h4{margin:0 0 4px}
+.group-of h4:focus{outline:none}
+.tight th,.tight td{padding-inline:6px}
+.tight td.num{font-size:15px}
+.tight thead .num{min-width:74px}
+@media print{
+  .folded{display:block}
+  #overview{break-inside:avoid}
+  tfoot{display:table-row-group}
+  .tight{font-size:9pt}
+  .tight td,.tight th{padding-block:3pt}
+  .tight thead .num{min-width:0}
+  .tight td.num{font-size:9pt}
+  .tight td.num small{font-size:8pt}
+}
