@@ -13,14 +13,16 @@ internal static class EnrolmentDesk
         string? lrn = Say.Blank(draft.Lrn);
         Enrolment? waiting = state.Enrolments.FirstOrDefault(e =>
             e.Status == EnrolmentStatus.Applied && lrn is not null && state.Learners.Any(l => l.Id == e.LearnerId && l.Lrn == lrn));
+        CleanName lastName = PersonNames.Clean(draft.LastName), firstName = PersonNames.Clean(draft.FirstName), middleName = PersonNames.Clean(draft.MiddleName);
         List<FieldError> errors = CheckForm(state, draft, lrn, waiting?.LearnerId, out DateOnly born);
+        errors.InsertRange(0, [.. NameErrors("lastName", lastName, "Type the last name."), .. NameErrors("firstName", firstName, "Type the first name."), .. NameErrors("middleName", middleName, null)]);
         if (errors.Count > 0)
         {
             return Change.Refused([.. errors]);
         }
 
         string id = waiting?.LearnerId ?? $"learner-{state.Learners.Count + 1}";
-        Learner learner = new(id, lrn, draft.LastName!.Trim(), draft.FirstName!.Trim(), Say.Blank(draft.MiddleName), null, draft.Sex!.Value, born);
+        Learner learner = new(id, lrn, lastName.Value!, firstName.Value!, middleName.Value, null, draft.Sex!.Value, born);
         Enrolment application = waiting ?? new Enrolment($"enrolment-{state.Enrolments.Count + 1}", id, state.Section.SchoolYear, state.Section.GradeLevel, null, EnrolmentStatus.Applied, null, null);
         var context = new EnrolmentContext(learner, LearnerOrigin.New, state.Policy.Enrolment)
         {
@@ -41,7 +43,9 @@ internal static class EnrolmentDesk
                 .. assessment.Problems.Select(p => new FieldError("enrol", p.Message))]);
         }
 
-        return Save(state, draft, learner, enrolled, assessment.Value);
+        IEnumerable<string> flags = new[] { lastName, firstName, middleName }.SelectMany(n => n.Problems).Select(p => p.Message)
+            .Concat(enrolled.Problems.Select(p => p.Message)).Distinct();
+        return Save(state, draft, learner, enrolled.Enrolment, assessment.Value, string.Concat(flags.Select(flag => $" {flag}")));
     }
 
     public static Change SetLrn(DemoState state, string learnerId, string lrn)
@@ -59,7 +63,7 @@ internal static class EnrolmentDesk
                 Learners = [.. state.Learners.Select(l => l.Id == learnerId ? learner : l)],
                 VoucherBook = state.VoucherBook with { Lines = [.. state.VoucherBook.Lines.Select(l => l.LearnerId == learnerId ? l with { Lrn = value } : l)] },
             },
-            value is null ? $"{Say.FullName(learner)} still has no LRN." : $"{Say.FullName(learner)}: LRN saved.",
+            value is null ? $"{PersonNames.Display(learner)} still has no LRN." : $"{PersonNames.Display(learner)}: LRN saved.",
             learnerId);
     }
 
@@ -74,7 +78,7 @@ internal static class EnrolmentDesk
     private static EnrolmentDecision Next(EnrolmentDecision before, EnrolmentStatus to, DateOnly on, EnrolmentContext context) =>
         before.Enrolment is null ? before : EnrolmentRules.Take(before.Enrolment, new EnrolmentStep(to, on), context);
 
-    private static Change Save(DemoState state, EnrolmentDraft draft, Learner learner, EnrolmentDecision enrolled, Assessment assessment)
+    private static Change Save(DemoState state, EnrolmentDraft draft, Learner learner, Enrolment enrolment, Assessment assessment, string flags)
     {
         List<LedgerEntry> entries = [.. assessment.ToEntries($"SOA-{learner.Id}", state.Today)];
         VoucherBook vouchers = state.VoucherBook;
@@ -87,13 +91,12 @@ internal static class EnrolmentDesk
         DemoState next = state with
         {
             Learners = [.. state.Learners.Where(l => l.Id != learner.Id), learner],
-            Enrolments = [.. state.Enrolments.Where(e => e.LearnerId != learner.Id), enrolled.Enrolment!],
+            Enrolments = [.. state.Enrolments.Where(e => e.LearnerId != learner.Id), enrolment],
             Files = [.. state.Files.Where(f => f.LearnerId != learner.Id), new LearnerFile(learner.Id, draft.Plan, draft.Documents)],
             Ledger = [.. state.Ledger, .. entries],
             VoucherBook = vouchers,
         };
-        string flags = string.Concat(enrolled.Problems.Select(p => $" {p.Message}"));
-        return Change.Done(next, $"{Say.FullName(learner)} is enrolled. Fees after discount: {assessment.Net}.{(draft.HasVoucher ? " The voucher is on the draft bill." : "")}{flags}", learner.Id);
+        return Change.Done(next, $"{PersonNames.Display(learner)} is enrolled. Fees after discount: {assessment.Net}.{(draft.HasVoucher ? " The voucher is on the draft bill." : "")}{flags}", learner.Id);
     }
 
     public static LedgerEntry VoucherCredit(string learnerId, SchoolYear year, DateOnly date, Centavos amount) =>
@@ -109,19 +112,15 @@ internal static class EnrolmentDesk
         _ => "enrol",
     };
 
+    private static IEnumerable<FieldError> NameErrors(string field, CleanName name, string? whenBlank)
+    {
+        string? problem = name.Problems.FirstOrDefault(p => p.Blocks)?.Message ?? (name.Value is null ? whenBlank : null);
+        return problem is null ? [] : [new FieldError(field, problem)];
+    }
+
     private static List<FieldError> CheckForm(DemoState state, EnrolmentDraft draft, string? lrn, string? waitingId, out DateOnly born)
     {
         List<FieldError> errors = [];
-        if (Say.Blank(draft.LastName) is null)
-        {
-            errors.Add(new FieldError("lastName", "Type the last name."));
-        }
-
-        if (Say.Blank(draft.FirstName) is null)
-        {
-            errors.Add(new FieldError("firstName", "Type the first name."));
-        }
-
         if (!Say.TryDate(draft.BirthDate, out born))
         {
             errors.Add(new FieldError("birthDate", "Choose the birth date."));
@@ -153,6 +152,6 @@ internal static class EnrolmentDesk
         }
 
         Learner? owner = state.Learners.FirstOrDefault(l => l.Lrn == lrn && l.Id != ownerId);
-        return owner is null ? null : $"This LRN already belongs to {Say.FullName(owner)}.";
+        return owner is null ? null : $"This LRN already belongs to {PersonNames.Display(owner)}.";
     }
 }

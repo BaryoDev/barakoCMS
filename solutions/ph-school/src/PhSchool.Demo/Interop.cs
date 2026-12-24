@@ -61,6 +61,14 @@ public static partial class Interop
     [JSExport]
     internal static string Forms(string state) => Write(Pending.Forms(State(state)), Wire.Default.FormSlotArray);
 
+    [JSExport]
+    internal static string OfficialBlanks() => Write(Demo.OfficialBlanks.Choices(), Wire.Default.BlankChoices);
+
+    /// <summary>Takes the picked file in base64. The file is read here and nowhere else.</summary>
+    [JSExport]
+    internal static string FillBlank(string state, string learnerId, string file) =>
+        Write(Demo.OfficialBlanks.Fill(State(state), learnerId, Convert.FromBase64String(file)), Wire.Default.FilledForm);
+
     private static DemoState State(string json) => Read(json, Wire.Default.DemoState);
 
     private static T Read<T>(string json, JsonTypeInfo<T> type) =>

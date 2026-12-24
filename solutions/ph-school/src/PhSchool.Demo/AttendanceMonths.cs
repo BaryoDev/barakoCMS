@@ -90,19 +90,13 @@ internal static class AttendanceMonths
 
     private static FormList Learners(DemoState state, List<ClassDay> days, MonthlyAttendance counted, Sex sex) =>
         FormData.List(counted.Learners.Where(l => l.Sex == sex).Select(l => FormData.Object(
-            ("name", FormData.Text(Say.FullName(state.Learners.First(x => x.Id == l.LearnerId)))),
+            ("name", FormData.Text(PersonNames.Display(state.Learners.First(x => x.Id == l.LearnerId)))),
             ("marks", FormData.List(days.Select(d => FormData.Text(Letter(d, l.LearnerId))))),
             ("absent", FormData.Number(l.DaysAbsent)),
             ("late", FormData.Number(l.DaysTardy)),
             ("present", FormData.Number(l.DaysPresent)))));
 
-    private static FormLayout Layout()
-    {
-        using Stream file = typeof(AttendanceMonths).Assembly.GetManifestResourceStream(LayoutFile)
-            ?? throw new InvalidOperationException($"{LayoutFile} is not in the build.");
-        using StreamReader reader = new(file);
-        return FormLayout.Parse(reader.ReadToEnd());
-    }
+    private static FormLayout Layout() => FormLayout.Parse(Resources.Text(LayoutFile));
 
     private static SheetRow Row(SheetModel sheet, int number, int columns)
     {

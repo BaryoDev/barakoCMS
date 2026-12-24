@@ -1,15 +1,19 @@
 // Walks the whole story in a sandboxed frame under the page host's content policy, and fails on any
 // console error, any sideways page scroll, or an answer that is not the expected one.
-// Usage: node walk.cjs <site folder> <screenshot folder> [--cors]
+// Usage: node walk.cjs <site folder> <screenshot folder> [--cors] [--blanks <folder>]
+// --blanks is a folder with the official sf5.xlsx and sf10-jhs.xlsx. They are never part of the repository or
+// the site, so without it the walk says that filling them was not tried.
 // --cors lets the frame fetch its own files, which some hosts allow and some do not.
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
+const { compare } = require('./xlsx-cells.cjs');
 
 const [site, shots] = process.argv.slice(2);
 const cors = process.argv.includes('--cors');
+const blanks = process.argv.includes('--blanks') ? process.argv[process.argv.indexOf('--blanks') + 1] : null;
 const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src data: blob: 'self'; connect-src 'self'; worker-src blob: 'self'";
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
 
@@ -34,6 +38,65 @@ const server = http.createServer((request, response) => {
   if (theme && file.endsWith('index.html')) body = body.toString().replace('<html lang="en">', `<html lang="en" data-theme="${theme}">`);
   response.end(body);
 });
+
+const SF5 = {
+  C7: 'Kunwari Academy', G5: '2027-2028', J7: 'Grade 7', M7: 'Sampaguita', L36: 'Gng. Pisara', A33: '5', A60: '6', A61: '11',
+  A13: '999900000001', B13: 'Bakya, Andoy Tabo', A14: '999900000002', B14: 'Kutsara, Benjo Mangkok', A15: '999900000003', B15: 'Parol, Carlito Kandila',
+  A16: '999900000004', B16: 'Salakot, Dindo Kapote', A17: '999900000005', B17: 'Walis, Edong Pandakot',
+  A34: '999900000006', B34: 'Banig, Luningning Unan', A35: '999900000011', B35: 'Duyan, Ligaya Kumot', A36: '999900000007', B36: 'Kaldero, Mayumi Sandok',
+  A37: '999900000008', B37: 'Payong, Nenita Bota', B38: 'Suklay, Perlita Salamin', A39: '999900000010', B39: 'Tsinelas, Rosing Medyas',
+};
+const SF10 = {
+  G7: 'Kutsara', W7: 'Benjo', AX7: 'Mangkok', M8: '999900000002', AH8: '11/02/2014', AV8: 'Male',
+  E21: 'Kunwari Academy', I22: '7', N22: 'Sampaguita', V22: '2027-2028', AI22: 'Gng. Pisara',
+};
+
+async function officialBlanks(page, on, frame, shot) {
+  const asked = [];
+  page.on('request', r => asked.push(r.url()));
+  const pick = (name, buffer) => on('#blank').setInputFiles({ name, mimeType: 'application/octet-stream', buffer });
+  const refused = async (name, buffer, words) => {
+    await pick(name, buffer);
+    await on('#blank-problem', { hasText: words }).waitFor();
+    assert.equal(await on('#filled').count(), 0);
+  };
+  const fill = async (name, expected) => {
+    const blank = fs.readFileSync(path.join(blanks, name));
+    await pick(name, blank);
+    await on('#filled').waitFor();
+    if (name.startsWith('sf10')) await on('#blank-learner').selectOption('learner-2');
+    await on('#save-form-0').click();
+    await on('#save-form-0', { hasText: 'Saved' }).waitFor();
+    const copy = Buffer.from(await frame.evaluate(() => window.savedFile), 'base64');
+    fs.writeFileSync(path.join(shots, 'filled-' + name), copy);
+    const result = compare(blank, copy);
+    assert.ok(result.compared > 500, `only ${result.compared} cells compared`);
+    assert.deepEqual(result.changed, expected);
+    assert.deepEqual(result.other, []);
+    const seen = await on('.paper.tall td.line').allTextContents();
+    assert.deepEqual([...seen].sort(), Object.values(expected).sort());
+    assert.match(await on('.filled-count').textContent(), new RegExp(`^${seen.length} boxes filled in`));
+    assert.match(await on('#filled-notes').textContent(), /"Sampaguita" is there in full, but the box is narrow/);
+    await on('#filled').scrollIntoViewIfNeeded();
+    await shot('blank-' + name.replace('.xlsx', ''));
+    return copy;
+  };
+
+  assert.equal(await on('#address').textContent(), 'https://support.lis.deped.gov.ph/support/downloads/');
+  assert.match(await on('#stays').textContent(), /stays in your browser/);
+  assert.match(await on('#stays-empty').textContent(), /four quarters.*have not seen an official blank for three terms/);
+  await refused('notes.xlsx', Buffer.from('not a workbook'), 'could not be read');
+  await refused('big.xlsx', Buffer.alloc(10 * 1024 * 1024 + 1), 'larger than 10 MB');
+  await refused('other.xlsx', fs.readFileSync(path.join(shots, 'saved.xlsx')), 'not one of the two blanks');
+  await shot('blank-refused');
+  if (blanks) {
+    const sf5 = await fill('sf5.xlsx', SF5);
+    assert.match(await on('#filled-notes').textContent(), /Suklay, Perlita S\. has no LRN yet/);
+    await refused('sf5-again.xlsx', sf5, 'already has something typed');
+    await fill('sf10-jhs.xlsx', SF10);
+  }
+  assert.deepEqual(asked, [], 'the page asked the network for something while it had the file');
+}
 
 async function story(browser, base, width, theme) {
   const context = await browser.newContext({ viewport: { width, height: width < 600 ? 800 : 860 }, hasTouch: width < 600 });
@@ -71,6 +134,9 @@ async function story(browser, base, width, theme) {
   assert.match(await on('#lastName-error').textContent(), /last name/);
   await on('#fill-learner-11').click();
   await on('#middleName').fill('<b>Kumot</b>');
+  await on('#enrol').click();
+  assert.match(await on('#middleName-error').textContent(), /cannot have < or >/);
+  await on('#middleName').fill('Kumot');
   await on('#lrn').fill('123');
   await on('#enrol').click();
   assert.match(await on('#lrn-error').textContent(), /12 digits/);
@@ -79,7 +145,7 @@ async function story(browser, base, width, theme) {
   await on('#enrol').click();
   await on('#family-owes').waitFor();
   assert.equal(await on('#family-owes').textContent(), '₱38,925.50');
-  assert.match(await on('#learner option:checked').textContent(), /Duyan, Ligaya B\.$/);
+  assert.match(await on('#learner option:checked').textContent(), /Duyan, Ligaya K\.$/);
 
   await on('#amount').fill('100.005');
   await on('#post').click();
@@ -118,6 +184,27 @@ async function story(browser, base, width, theme) {
   const parts = await on('#instalments tbody tr td:nth-child(2)').allTextContents();
   assert.equal(parts.length, 9);
   assert.equal(parts.reduce((sum, t) => sum + Number(t.replace(/[,.]/g, '')), 0), 3892550);
+  const takeBack = async (owes, rows) => {
+    await on('button.link', { hasText: 'Take the voucher back' }).click();
+    await on('#reason').fill('Left the program');
+    await on('#void-now').click();
+    assert.equal(await on('#family-owes').textContent(), '₱' + owes);
+    const left = (await on('#instalments tbody td:nth-child(3)').allTextContents()).map(t => Number(t.replace(/[,.]/g, '')));
+    assert.equal(left.length, rows);
+    assert.equal(left.reduce((sum, n) => sum + n, 0), Number(owes.replace(/[,.]/g, '')));
+    assert.equal(await on('#left-in-all').textContent(), owes);
+  };
+  // On the day it was posted, a voucher taken back was a mistake, and the instalments simply grow.
+  await takeBack('36,925.25', 9);
+  assert.equal(await on('#undecided').count(), 0);
+  await on('#undo').click();
+  await on('#learner').selectOption('learner-3');
+  await takeBack('36,925.50', 11);
+  assert.match(await on('#undecided').textContent(), /8,000\.00Due date not decided/);
+  await shot('voucher-back');
+  await on('#undo').click();
+  assert.equal(await on('#undecided').count(), 0);
+  await on('#learner').selectOption('learner-11');
   await on('#amount').fill('29000');
   await on('#post').click();
   assert.equal(await on('#family-owes').textContent(), '₱0.00');
@@ -150,9 +237,9 @@ async function story(browser, base, width, theme) {
   assert.match(await on('#never-held').textContent(), /never holds back/);
   await shot('report-card');
   await tab('forms');
-  assert.match(await on('.paper').textContent(), /July 2027, 11 school days counted/);
-  assert.equal(await on('.paper tr').count(), 21);
-  assert.equal(await on('.paper + .error').count(), 0);
+  assert.match(await on('#paper').textContent(), /July 2027, 11 school days counted/);
+  assert.equal(await on('#paper tr').count(), 21);
+  assert.equal(await on('#paper + .error').count(), 0);
   await on('#save-xlsx').click();
   await on('#save-xlsx', { hasText: 'Saved' }).waitFor();
   const file = Buffer.from(await frame.evaluate(() => window.savedFile), 'base64');
@@ -160,6 +247,7 @@ async function story(browser, base, width, theme) {
   fs.writeFileSync(path.join(shots, 'saved.xlsx'), file);
   assert.equal(await on('#forms-table tbody tr').count(), 10);
   await shot('forms');
+  await officialBlanks(page, on, frame, shot);
 
   await tab('vouchers');
   assert.equal(await on('#bill tbody tr').count(), 7);
@@ -172,12 +260,20 @@ async function story(browser, base, width, theme) {
   const planted = [
     ['left-early', 'Warning', 'VCH-LEFT-BEFORE-CUT-OFF', /assumption/],
     ['billed-twice', 'Error', 'VCH-BILLED-TWICE', /own records/],
-    ['amount-differs', 'Error', 'VCH-AMOUNT-DIFFERS', /own records/],
+    ['amount-differs', 'Warning', 'VCH-AMOUNT-DIFFERS', /own records/],
     ['not-enrolled', 'Error', 'VCH-NO-ENROLMENT', /RA 12327, Sec. 14\(b\)\(1\)/],
     ['same-certificate', 'Error', 'VCH-SAME-CERTIFICATE', /own records/],
     ['paper-missing', 'Warning', 'VCH-DOCUMENTS-MISSING', /RA 12327, Sec. 3/],
+    ['enrolled-twice', 'Warning', 'VCH-TWO-ENROLMENTS', /^Enrolled twice at the same time/],
+    ['impossible-attendance', 'Warning', 'VCH-ATTENDANCE-NOT-POSSIBLE', /^The attendance numbers cannot be true/],
+    ['lrn-on-another', 'Warning', 'VCH-LRN-ON-ANOTHER-RECORD', /^Two learners have the same LRN/],
+    ['certificate-on-another', 'Warning', 'VCH-CERTIFICATE-ON-ANOTHER-GRANT', /^Two grants have the same certificate number/],
+    ['wrong-year', 'Error', 'VCH-SCHOOL-YEAR-DIFFERS', /^The bill has a line for the wrong school year/],
+    ['wrong-instalment', 'Warning', 'VCH-INSTALMENT-WRONG', /^Billed for an instalment that does not exist/],
+    ['impossible-amount', 'Warning', 'VCH-AMOUNT-NOT-POSSIBLE', /^The billed amount cannot be right/],
+    ['impossible-charges', 'Warning', 'VCH-CHARGES-NOT-POSSIBLE', /^The learner's fees add up to less than zero/],
   ];
-  assert.equal(await on('.choices button').count(), planted.length + 1);
+  assert.equal(await on('.choices button').count(), planted.length + 2);
   for (const [name, severity, code, rule] of planted) {
     await on('#plant-' + name).click();
     assert.equal(await on('#findings').count(), 0);
@@ -188,11 +284,15 @@ async function story(browser, base, width, theme) {
     assert.equal(await finding.getAttribute('data-code'), code);
     assert.ok((await finding.getAttribute('class')).includes(severity), name);
     const text = await finding.textContent();
-    assert.match(text, /Parol, Carlito K\./);
+    if (name !== 'wrong-year') assert.match(text, /Parol, Carlito K\./);
     assert.match(text, rule);
-    assert.doesNotMatch(text, /learner-\d|programme esc|under esc/);
-    if (['left-early', 'not-enrolled'].includes(name)) await shot('vouchers-' + name);
+    assert.doesNotMatch(text, /learner-\d|section-\d|programme|under esc/);
+    if (['left-early', 'enrolled-twice'].includes(name)) await shot('vouchers-' + name);
   }
+  await on('#plant-same-grade-last-year').click();
+  await on('#run-check').click();
+  assert.equal(await on('#findings').textContent(), 'No mistakes found');
+  assert.match(await on('.finding.Info[data-code="VCH-INFO-LEFT-SAME-GRADE-LAST-YEAR"]').textContent(), /^In the same grade for part of last yearParol/);
   await on('#plant-none').click();
   await on('#run-check').click();
   assert.equal(await on('#findings').textContent(), 'No mistakes found');
@@ -207,9 +307,9 @@ async function story(browser, base, width, theme) {
   assert.match(await on('#last').textContent(), /20 September 2027/);
   await shot('home-done');
   await tab('forms');
-  assert.match(await on('.paper').textContent(), /September 2027, 0 school days counted/);
+  assert.match(await on('#paper').textContent(), /September 2027, 0 school days counted/);
   await on('#sheet-month').selectOption('2027-06');
-  assert.match(await on('.paper').textContent(), /June 2027, 18 school days counted/);
+  assert.match(await on('#paper').textContent(), /June 2027, 18 school days counted/);
   assert.deepEqual(problems, []);
   await context.close();
   console.log(`ok ${width} ${theme}`);
@@ -222,6 +322,7 @@ async function story(browser, base, width, theme) {
   const browser = await chromium.launch();
   try {
     for (const width of [360, 390, 720, 1280]) for (const theme of ['light', 'dark']) await story(browser, base, width, theme);
+    if (!blanks) console.log('The official blanks were not tried. Give their folder with --blanks.');
   } finally {
     await browser.close();
     server.close();

@@ -63,7 +63,7 @@ internal static class SampleData
         enrolments.Add(new Enrolment("enrolment-11", "learner-11", Year, Grade7, null, EnrolmentStatus.Applied, null, null));
 
         return new DemoState(
-            2,
+            3,
             PracticeToday,
             new School("school-1", "Kunwari Academy", null, null, null),
             section,
@@ -107,7 +107,10 @@ internal static class SampleData
                     new DocumentRequirement("BIRTH", "Birth certificate", EnrolmentStatus.Enrolled, false, [], [], documentList),
                     new DocumentRequirement("CARD", "Report card from last year", EnrolmentStatus.Enrolled, false, [], [], documentList),
                 ],
-                new AgeCutOff(FirstDay, new RuleSource("First day of class of the made-up school", null, null, RuleStatus.Assumption))));
+                new AgeCutOff(FirstDay, new RuleSource("First day of class of the made-up school", null, null, RuleStatus.Assumption)))
+            {
+                Dates = new SchoolYearDates(new(2027, 5, 3), new(2028, 3, 31), new RuleSource("School year dates made up for this page", null, null, RuleStatus.Assumption)),
+            });
     }
 
     private static IEnumerable<LedgerEntry> Payments(int number, string learnerId, DateOnly enrolledOn, long pesos)

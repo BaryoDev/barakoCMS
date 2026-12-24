@@ -28,6 +28,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="layouts/*.json" LogicalName="%(Filename)%(Extension)" />
+    <!-- Only the maps. An official blank never goes into this build. -->
+    <EmbeddedResource Include="../../forms/maps/*.json" LogicalName="%(Filename)%(Extension)" Link="maps/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

@@ -24,7 +24,7 @@ internal static class VoucherDesk
         IReadOnlyList<VoucherFinding> found = VoucherCheck.Run(records);
         Finding[] findings = [.. found.Select(f => Word(f, state))];
         return new VoucherReport(
-            [.. PlantedMistakes.All.Select(m => new MistakeChoice(m.Code, m.Label))],
+            [.. PlantedMistakes.All.Select(m => new MistakeChoice(m.Code, m.Label, m.IsRare))],
             planted is null ? null : WithNames(planted.What, state),
             [.. records.BillingLines.Select(l => Row(state, l))],
             records.BillingLines.Aggregate(Centavos.Zero, (sum, l) => sum + l.Amount).ToString(),
@@ -134,6 +134,7 @@ internal static class VoucherDesk
 
     private static Finding Word(VoucherFinding finding, DemoState state) => new(
         finding.Code,
+        VoucherWords.Heading(finding.Code),
         finding.Severity,
         WithNames(finding.Problem, state),
         WithNames(finding.Evidence, state),
@@ -155,7 +156,7 @@ internal static class VoucherDesk
     {
         foreach (Learner learner in state.Learners.OrderByDescending(l => l.Id.Length))
         {
-            string name = Say.FullName(learner);
+            string name = PersonNames.Display(learner);
             text = text
                 .Replace($"Learner {learner.Id}", name, StringComparison.Ordinal)
                 .Replace($"learner {learner.Id}", name, StringComparison.Ordinal)
@@ -164,6 +165,11 @@ internal static class VoucherDesk
 
         return text
             .Replace($"programme {Programme}", "ESC", StringComparison.Ordinal)
-            .Replace($"under {Programme}", "under ESC", StringComparison.Ordinal);
+            .Replace($"under {Programme}", "under ESC", StringComparison.Ordinal)
+            .Replace($"section {state.Section.Id}", $"section {state.Section.Name}", StringComparison.Ordinal)
+            .Replace("programme", "program", StringComparison.Ordinal)
+            .Replace("line line-", "line-", StringComparison.Ordinal)
+            .Replace("grant grant-", "grant-", StringComparison.Ordinal)
+            .Replace("..", ".", StringComparison.Ordinal);
     }
 }
