@@ -375,27 +375,30 @@ public class WorkflowWaitTests(IntegrationTestFixture fixture)
             services.GetRequiredService<IConfiguration>(),
             services.GetRequiredService<barakoCMS.Features.Workflows.WorkflowMetrics>());
 
-        await runner.RunOnceAsync(Ct);
-        (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked, "not due, so a restart leaves it alone");
-
-        // A signal for the entry state trigger says look again, and the entry is read: it has to be in the
-        // state. Set on the document, so the only thing that wakes the run is the restarted host's signal.
-        await SetStateAsync(entry, "Approved");
-
-        using (var scope = services.CreateScope())
+        await _harness.WithHostedRunnerPausedAsync(async () =>
         {
-            var woken = await scope.ServiceProvider.GetRequiredService<IWorkflowWaits>()
-                .SignalAsync(EntryStateWaitTrigger.KindName, entry.ToString("N"), "Approved", DateTimeOffset.UtcNow.AddSeconds(1), Ct);
-            woken.Should().Be(1);
-        }
+            await runner.RunOnceAsync(Ct);
+            (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked, "not due, so a restart leaves it alone");
 
-        while (await runner.RunOnceAsync(Ct))
-        {
-        }
+            // A signal for the entry state trigger says look again, and the entry is read: it has to be in the
+            // state. Set on the document, so the only thing that wakes the run is the restarted host's signal.
+            await SetStateAsync(entry, "Approved");
 
-        var done = await _harness.LoadRunAsync(run.Id);
-        done.Actions[0].Status.Should().Be(AttemptStatus.Succeeded);
-        WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1);
+            using (var scope = services.CreateScope())
+            {
+                var woken = await scope.ServiceProvider.GetRequiredService<IWorkflowWaits>()
+                    .SignalAsync(EntryStateWaitTrigger.KindName, entry.ToString("N"), "Approved", DateTimeOffset.UtcNow.AddSeconds(1), Ct);
+                woken.Should().Be(1);
+            }
+
+            while (await runner.RunOnceAsync(Ct))
+            {
+            }
+
+            var done = await _harness.LoadRunAsync(run.Id);
+            done.Actions[0].Status.Should().Be(AttemptStatus.Succeeded);
+            WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1);
+        });
     }
 
     [Fact]

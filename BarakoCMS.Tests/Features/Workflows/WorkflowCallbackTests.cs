@@ -2003,19 +2003,24 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     {
         var (type, entry) = await StoreTicketAsync();
         var (host, slug) = await StoreProviderAsync(echo: false, outputs: []);
-        var run = await SeedRequestRunAsync(entry, type, slug);
+        WorkflowRun run = null!;
         string id = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
+            // Seeded here because the step is due, and the hosted runner claims anything due.
+            run = await SeedRequestRunAsync(entry, type, slug);
             await DriveAsync();
             (await _harness.LoadRunAsync(run.Id)).Status.Should().Be(RunStatus.Parked);
             id = IdSentTo(host, 0);
+        });
 
-            // A host started after the run was parked: same database, nothing in memory from before.
-            var restarted = fixture.WithWebHostBuilder(_ => { });
-            using var client = restarted.CreateClient();
+        // A host started after the run was parked: same database, nothing in memory from before.
+        var restarted = fixture.WithWebHostBuilder(_ => { });
+        using var client = restarted.CreateClient();
 
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
             using var first = await client.PostAsync($"{Route}/default/{id}", new StringContent("{}", Encoding.UTF8, "application/json"), Ct);
             using var again = await client.PostAsync($"{Route}/default/{id}", new StringContent("{}", Encoding.UTF8, "application/json"), Ct);
             first.StatusCode.Should().Be(HttpStatusCode.OK);

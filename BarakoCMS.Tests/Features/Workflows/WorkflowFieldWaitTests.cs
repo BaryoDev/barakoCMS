@@ -1199,24 +1199,27 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture) : IAsyncDisp
             services.GetRequiredService<IConfiguration>(),
             services.GetRequiredService<barakoCMS.Features.Workflows.WorkflowMetrics>());
 
-        await runner.RunOnceAsync(Ct);
-        (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked, "not due, so a restart leaves it alone");
-
-        await SetByHandAsync(entry, Stage, "Paid");
-
-        var first = await SignalAsync(entry, services);
-        var second = await SignalAsync(entry);
-
-        first.Should().Be(1, "the restarted host reads the baseline from the database");
-        second.Should().Be(0, "the other node finds the run already resumed");
-
-        while (await runner.RunOnceAsync(Ct))
+        await _harness.WithHostedRunnerPausedAsync(async () =>
         {
-        }
+            await runner.RunOnceAsync(Ct);
+            (await _harness.LoadRunAsync(run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked, "not due, so a restart leaves it alone");
 
-        var done = await _harness.LoadRunAsync(run.Id);
-        done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
-        WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1);
+            await SetByHandAsync(entry, Stage, "Paid");
+
+            var first = await SignalAsync(entry, services);
+            var second = await SignalAsync(entry);
+
+            first.Should().Be(1, "the restarted host reads the baseline from the database");
+            second.Should().Be(0, "the other node finds the run already resumed");
+
+            while (await runner.RunOnceAsync(Ct))
+            {
+            }
+
+            var done = await _harness.LoadRunAsync(run.Id);
+            done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
+            WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1);
+        });
     }
 
     /// <summary>
