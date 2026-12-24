@@ -39,10 +39,15 @@ public enum DrawProblemKind
 
     /// <summary>Nothing is written, because there are too few boxes for the letters or no box to tick for the value.</summary>
     NoPlace,
+
+    /// <summary>The data has a value the form has no box for, so the form does not say it. The problem has only the path.</summary>
+    NoBox,
 }
 
 /// <summary>It names places and paths, never a value, so it is safe to log.</summary>
-public sealed record DrawProblem(DrawProblemKind Kind, string Sheet, string At, string Path);
+/// <param name="At">Where the value stands in the layout, so for a list the row of the item and not the first row.</param>
+/// <param name="Copy">Which page or copy, counted from 1. Null when there is only one.</param>
+public sealed record DrawProblem(DrawProblemKind Kind, string Sheet, string At, string Path, int? Copy = null);
 
 public static class FormDrawer
 {

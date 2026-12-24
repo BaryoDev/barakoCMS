@@ -125,7 +125,7 @@ internal sealed class WorkbookMap
     private static XElement Child(XElement? parent, string name) =>
         Children(parent, name).FirstOrDefault() ?? throw new WorkbookException($"The workbook has no '{name}'.");
 
-    private static bool IsExternal(XElement relationship) =>
+    public static bool IsExternal(XElement relationship) =>
         string.Equals((string?)relationship.Attribute("TargetMode"), "External", StringComparison.OrdinalIgnoreCase);
 
     public static string RelationshipsOf(string part)

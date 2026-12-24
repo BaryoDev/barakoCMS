@@ -414,6 +414,12 @@
     { "sheet": "#4", "range": "B2", "reason": "An address nothing reads." },
     { "sheet": "FRONT", "range": "SED992", "reason": "A word far off the page that nothing reads." }
   ],
+  "formulas": [
+    { "sheet": "FRONT", "ranges": "AT29 AT72 AY29 AY72 BD31:BD43 BD58:BD61 BD74:BD86 BD101:BD104 BI31:BI43 BI58:BI61 BI74:BI86 BI101:BI104" },
+    { "sheet": "BACK", "ranges": "I1 AT9 AT52 AY9 AY52 BD11:BD23 BD38:BD41 BD54:BD66 BD81:BD84 BI11:BI23 BI38:BI41 BI54:BI66 BI81:BI84 BK90" },
+    { "sheet": "ANNEX", "ranges": "A1 A7:A21 A23:A24 A26:A27 A30:A36 A39:A47 A50:A52" },
+    { "sheet": "#4", "ranges": "B4:B99 C21:C22 E4:E12 F4:F6 J7:K86 L7:L87 M7:M14" }
+  ],
   "reviewed": [
     { "sheet": "#4", "place": "B1 B3 C3:C20 D3:D10 E3:F3 J6 M6", "reason": "Headings and lists the form looks things up in." },
     { "sheet": "#4", "place": "A4 A16 A28 A40 A52 A64 A76 A88 I7 I19 I27 I39 I47 I59 I67 I79", "reason": "Numbers of the lines the form looks things up in." }

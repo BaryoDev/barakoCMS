@@ -25,6 +25,7 @@ public sealed class BlankScanTests
             "AddressOrLongNumber #2!B3:C3",
             "SavedResultOnHiddenSheet #2!C2",
             "Link #2!rId9",
+            "PersonalProperty title",
             "PersonalProperty creator",
             "PersonalProperty lastModifiedBy",
             "PersonalProperty Company",

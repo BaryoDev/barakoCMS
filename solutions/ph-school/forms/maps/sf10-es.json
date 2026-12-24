@@ -663,7 +663,12 @@
     { "sheet": "Front", "range": "AJ60:AS75", "reason": "Four quarters. How three terms go here is not decided." },
     { "sheet": "Back", "range": "H39:K54", "reason": "Four quarters. How three terms go here is not decided." },
     { "sheet": "Back", "range": "AB39:AF54", "reason": "Four quarters. How three terms go here is not decided." },
-    { "sheet": "Back", "range": "AF1:AI1", "reason": "The number of pages, which depends on how the school prints it." }
+    {
+      "sheet": "Back",
+      "range": "AF1:AI1",
+      "reason": "The number of pages, which depends on how the school prints it.",
+      "printed": { "AF1": "Page 2 of ________" }
+    }
   ],
   "clear": [
     { "sheet": "Front", "range": "V11", "reason": "Left over in the official file." }

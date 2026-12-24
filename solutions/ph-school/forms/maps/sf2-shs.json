@@ -350,6 +350,9 @@
     { "sheet": "SHSF-2", "range": "AV57:AY58", "reason": "The blank does not say what goes beside the totals." },
     { "sheet": "SHSF-2", "range": "AW69:AY69", "reason": "The row has no heading." }
   ],
+  "formulas": [
+    { "sheet": "Nutritional Status", "ranges": "A12:A56 A58:A59 A61 A63 A65:A108" }
+  ],
   "reviewed": [
     { "sheet": "SHSF-1", "place": "A11:A50 A52:A91", "reason": "Printed row numbers." },
     { "sheet": "SHSF-1", "place": "R10 R95:R97 R99", "reason": "Printed headings that start in a narrow column." },

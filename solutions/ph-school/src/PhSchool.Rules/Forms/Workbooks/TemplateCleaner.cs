@@ -93,27 +93,40 @@ internal static class TemplateCleaner
     /// <summary>The part of it that is the same in a Word file.</summary>
     public static void EmptyProperties(WorkbookPackage package)
     {
-        foreach ((string part, string[] fields) in PersonalProperties.Where(properties => package.Has(properties.Part)))
+        foreach (string part in PropertyParts(package))
         {
             XDocument document = package.ReadXml(part);
-            XElement[] filled = [.. document.Descendants().Where(element => fields.Contains(element.Name.LocalName) && element.Value.Length > 0)];
-            foreach (XElement field in filled)
+            XElement[] personal = [.. PersonalProperties(document)];
+            if (personal.Length > 0)
             {
-                field.Value = "";
-            }
-
-            if (filled.Length > 0)
-            {
+                document.Root!.ReplaceNodes(document.Root.Nodes().Except(personal).ToArray());
                 package.ReplaceXml(part, document);
             }
         }
     }
 
-    public static IReadOnlyList<(string Part, string[] Fields)> PersonalProperties { get; } =
+    /// <summary>
+    /// Every property a person can type in or that repeats what a person typed. The list is of the few that stay, so a
+    /// field nobody thought of goes too. The title goes with them, since a title is free text.
+    /// </summary>
+    public static IEnumerable<XElement> PersonalProperties(XDocument document) => document.Root?.Elements()
+        .Where(element => !PropertiesThatStay.Contains(element.Name.LocalName)) ?? [];
+
+    private static readonly HashSet<string> PropertiesThatStay =
     [
-        ("docProps/core.xml", ["creator", "lastModifiedBy"]),
-        ("docProps/app.xml", ["Company", "Manager", "HyperlinkBase"]),
-        ("docProps/custom.xml", ["lpwstr", "lpstr", "bstr"]),
+        "created", "modified", "lastPrinted", "revision", "Application", "AppVersion", "DocSecurity", "ScaleCrop", "LinksUpToDate",
+        "SharedDoc", "HyperlinksChanged", "TotalTime", "Pages", "Words", "Characters", "Lines", "Paragraphs", "CharactersWithSpaces",
+    ];
+
+    /// <summary>Excel keeps them in docProps, another program may not.</summary>
+    public static IReadOnlyList<string> PropertyParts(WorkbookPackage package) =>
+    [
+        .. (package.Has("_rels/.rels") ? WorkbookMap.Relationships(package.ReadXml("_rels/.rels")) : [])
+            .Where(link => WorkbookMap.IsType(link, "/core-properties") || WorkbookMap.IsType(link, "/extended-properties") || WorkbookMap.IsType(link, "/custom-properties"))
+            .Select(link => WorkbookMap.Resolve("", (string?)link.Attribute("Target")))
+            .Concat(["docProps/core.xml", "docProps/app.xml", "docProps/custom.xml"])
+            .Where(package.Has)
+            .Distinct(StringComparer.OrdinalIgnoreCase),
     ];
 
     /// <summary>The parts that say in which folder a linked workbook was, which tends to hold a user name.</summary>

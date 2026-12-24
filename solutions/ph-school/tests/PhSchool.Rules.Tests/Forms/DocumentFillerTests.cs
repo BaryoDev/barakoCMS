@@ -22,7 +22,7 @@ public sealed class DocumentFillerTests
 
         filled.Problems.Should().BeEmpty();
         Said(filled.File).Should().Be("Name/ANA|ID (LRN)/7Date|\u00A01|\u00A02|/|\u00A03|\u25A0 Yes \u25A1 No||");
-        Encoding.UTF8.GetString(WorkbookFiles.Parts(filled.File)["docProps/custom.xml"]).Should().NotContain("AUTHOR").And.Contain("Created");
+        Encoding.UTF8.GetString(WorkbookFiles.Parts(filled.File)["docProps/custom.xml"]).Should().NotContainAny("AUTHOR", "Creator");
     }
 
     [Theory]
@@ -173,6 +173,7 @@ public sealed class DocumentFillerTests
         return WorkbookFiles.Zip(new Dictionary<string, byte[]>
         {
             ["[Content_Types].xml"] = Encoding.UTF8.GetBytes("""<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>"""),
+            ["_rels/.rels"] = Encoding.UTF8.GetBytes("""<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/></Relationships>"""),
             ["word/document.xml"] = Encoding.UTF8.GetBytes((change?.Invoke(xml) ?? xml) + (resaved ? "\n" : "")),
             ["docProps/custom.xml"] = Encoding.UTF8.GetBytes(
                 """<Properties xmlns:vt="urn:vt"><property name="Creator"><vt:lpwstr>AUTHOR</vt:lpwstr></property><property name="Created"><vt:filetime>2020-01-01T00:00:00Z</vt:filetime></property></Properties>"""),

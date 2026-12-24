@@ -129,7 +129,12 @@
     { "sheet": "School Form 5 (SF5)", "range": "F33:J33", "reason": "The blank does not say what goes beside the total of the boys." },
     { "sheet": "School Form 5 (SF5)", "range": "F60:J61", "reason": "The blank does not say what goes beside the last two totals." },
     { "sheet": "School Form 5 (SF5)", "range": "L46:O46", "reason": "The division representative signs here." },
-    { "sheet": "School Form 5 (SF5)", "range": "L61:O61", "reason": "The page numbers are blanks inside printed text, so they are written by hand." }
+    {
+      "sheet": "School Form 5 (SF5)",
+      "range": "L61:O61",
+      "reason": "The page numbers are blanks inside printed text, so they are written by hand.",
+      "printed": { "L61": "School Form 5: Page ____ of ________" }
+    }
   ],
   "reviewed": [
     { "sheet": "School Form 5 (SF5)", "place": "I12", "reason": "The printed heading of the sub-row under the title row." },

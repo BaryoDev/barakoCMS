@@ -33,6 +33,7 @@ public static class DocumentFiller
         if (!known)
         {
             CheckPrintsTheSame(map, package, text);
+            ForeignParts.Refuse(package, ForeignParts.OfDocuments, []);
         }
 
         List<DrawProblem> problems = [];
@@ -50,6 +51,7 @@ public static class DocumentFiller
             Tick(map, [.. boxes], text, data, problems);
         }
 
+        problems.AddRange(ValuesWithoutABox.Find(map.Fields.SelectMany(field => new[] { field.Bind, field.Bind + ".*" }), data));
         package.ReplaceXml(DocumentText.Part, document);
         TemplateCleaner.EmptyProperties(package);
         return new FilledDocument(package.ToBytes(), problems, known);

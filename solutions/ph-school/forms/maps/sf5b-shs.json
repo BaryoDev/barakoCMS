@@ -129,6 +129,9 @@
     { "sheet": "SHSF-5B", "range": "C36:R38", "reason": "The blank leaves out in these rows the merged cells it has in others, so a name does not fit." },
     { "sheet": "SHSF-5B", "range": "C47:R50", "reason": "The blank leaves out in these rows the merged cells it has in others, so a name does not fit." }
   ],
+  "formulas": [
+    { "sheet": "Nutritional Status", "ranges": "A12:A56 A58:A59 A61 A63 A65:A108" }
+  ],
   "reviewed": [
     { "sheet": "SHSF-1", "place": "A11:A50 A52:A91", "reason": "Printed row numbers." },
     { "sheet": "SHSF-1", "place": "R10 R95:R97 R99", "reason": "Printed headings that start in a narrow column." },

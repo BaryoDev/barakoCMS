@@ -255,10 +255,10 @@ public static partial class BlankScan
 
     private static void ReadProperties(WorkbookPackage package, WorkbookMap map, List<BlankFinding> found)
     {
-        foreach ((string part, string[] fields) in TemplateCleaner.PersonalProperties.Where(properties => package.Has(properties.Part)))
+        foreach (string part in TemplateCleaner.PropertyParts(package))
         {
-            found.AddRange(package.ReadXml(part).Descendants()
-                .Where(element => fields.Contains(element.Name.LocalName) && element.Value.Trim().Length > 0)
+            found.AddRange(TemplateCleaner.PersonalProperties(package.ReadXml(part))
+                .Where(element => element.Value.Trim().Length > 0)
                 .Select(element => new BlankFinding(FindingKind.PersonalProperty, null, element.Name.LocalName)));
         }
 

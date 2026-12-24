@@ -87,7 +87,7 @@ internal static class SampleBlankData
         ("girls", List(Enumerable.Range(1, girls).Select(i => Kinder("DALAGANG", 500 + i, i)))),
         ("learnerCount", Object(("boys", Number(boys)), ("girls", Number(girls)), ("all", Number(boys + girls)))),
         ("summary", Object([.. new[] { "ready", "needsIntervention", "highlyAdvanced", "slightlyAdvanced", "average", "slightDelay", "significantDelay", "all" }
-            .Select((row, i) => (row, BySex(10 + i)))])),
+            .Select((row, i) => (row, (FormData)(row == "all" ? BySex(10 + i).Without("total") : BySex(10 + i))))])),
         ("adviser", Text("GURO A. HALIMBAWA")), ("schoolHead", Text("PUNONG B. HALIMBAWA")));
 
     public static FormObject Sf8(int boys = 45, int girls = 44) => Object(
@@ -127,7 +127,7 @@ internal static class SampleBlankData
         ("girls", List(Enumerable.Range(1, girls).Select(i => Attendance("DALAGANG", 500 + i)))),
         ("daily", List(Enumerable.Range(0, 30).Select(day => (FormData)Object(("male", Number(day)), ("female", Number(day + 30)), ("total", Number(day + 60)))))),
         ("totals", Object(("absent", BySex(1)), ("tardy", BySex(2)))),
-        ("summary", Object([.. MonthRows.Select((row, i) => (row, BySex(10 + i)))])),
+        ("summary", Object([.. MonthRows.Select((row, i) => (row, (FormData)BySex(10 + i)))])),
         ("adviser", Text("GURO A. HALIMBAWA")), ("schoolHead", Text("PUNONG B. HALIMBAWA")));
 
     private static FormData Semester(int item) => Object(
@@ -144,9 +144,9 @@ internal static class SampleBlankData
     private static FormObject Attendance(string name, int number) => Object(
         ("name", Text($"{name}, SUBOK {number} KATHA")), ("days", List(Enumerable.Range(0, 30).Select(_ => Text("x")))), ("absent", Number(30)), ("tardy", Number(0)), ("remarks", Text("Sample")));
 
-    private static FormData BySex(int first) => Object(("male", Number(first)), ("female", Number(first + 1000)), ("total", Number(first + 2000)));
+    private static FormObject BySex(int first) => Object(("male", Number(first)), ("female", Number(first + 1000)), ("total", Number(first + 2000)));
 
-    private static FormObject Totals(int first) => Object([.. Rows.Append("total").Select((row, i) => (row, BySex(first + i)))]);
+    private static FormObject Totals(int first) => Object([.. Rows.Append("total").Select((row, i) => (row, (FormData)BySex(first + i)))]);
 
     private static FormObject Kinder(string name, int number, int row) => Object(
         ("number", Number(row)), ("lrn", Text($"9999{number:00000000}")), ("name", Text($"{name}, SUBOK {number} KATHA")), ("standardScore", Number(80 + row)),

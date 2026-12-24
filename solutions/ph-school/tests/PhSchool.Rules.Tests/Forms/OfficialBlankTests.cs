@@ -12,16 +12,18 @@ namespace PhSchool.Rules.Tests.Forms;
 /// <summary>Fills the real blanks. Every test that needs one is skipped where the folder with the blanks is not there.</summary>
 public sealed class OfficialBlankTests(FullSamples samples) : IClassFixture<FullSamples>
 {
+    private static readonly string[] OfOneSection = ["adviser", "course", "gradeLevel", "section", "trackStrand"];
+
     internal static readonly Dictionary<string, FormObject> Samples = new()
     {
-        ["sf1-shs"] = SampleShsData.Sf1(),
+        ["sf1-shs"] = SampleShsData.Sf1().Without("schoolHead"),
         ["sf2-shs"] = SampleBlankData.Sf2Shs(),
-        ["sf3-shs"] = SampleShsData.Sf3(),
-        ["sf4-shs"] = SampleShsData.Sf4(),
+        ["sf3-shs"] = SampleShsData.Sf3().Without("schoolHead"),
+        ["sf4-shs"] = SampleShsData.Sf4().Without(OfOneSection),
         ["sf5a-shs"] = SampleShsData.Sf5A(),
-        ["sf5b-shs"] = SampleShsData.Sf5B(),
-        ["sf6-shs"] = SampleShsData.Sf6(),
-        ["sf7-shs"] = SampleShsData.Sf7(),
+        ["sf5b-shs"] = SampleShsData.Sf5B().Without("gradeLevel"),
+        ["sf6-shs"] = SampleShsData.Sf6().Without(OfOneSection),
+        ["sf7-shs"] = SampleShsData.Sf7().Without(OfOneSection),
         ["sf10-shs"] = SampleShsData.Sf10(),
         ["sf5"] = SampleBlankData.Sf5(),
         ["sf5k"] = SampleBlankData.Sf5Kinder(),

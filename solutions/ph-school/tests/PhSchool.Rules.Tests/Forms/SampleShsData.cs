@@ -14,8 +14,8 @@ internal static class SampleShsData
         ("semesterBegins", Date(new DateOnly(2027, 6, 7))), ("semesterEnds", Date(new DateOnly(2027, 10, 8))));
 
     public static FormObject Sf3(int boys = 40, int girls = 38, int books = 10) => WithHeading(
-        ("boys", People("BATANG", 0, boys, number => Reader("BATANG", number, books))),
-        ("girls", People("DALAGANG", 500, girls, number => Reader("DALAGANG", number, books))),
+        ("boys", People("BATANG", 0, boys, number => Reader("BATANG", number, books), withNumber: false)),
+        ("girls", People("DALAGANG", 500, girls, number => Reader("DALAGANG", number, books), withNumber: false)),
         ("books", List(Enumerable.Range(1, books).Select(i => (FormData)Object(
             ("title", Text($"Invented Book {i}")), ("issued", BySex(i)), ("returned", BySex(i + 20)))))));
 
@@ -65,6 +65,10 @@ internal static class SampleShsData
         ("trackAccomplished", Text("Sample track")), ("awards", Text("Sample award")), ("graduatedOn", Date(new DateOnly(2027, 4, 5))), ("certifiedBy", Text("PUNONG B. HALIMBAWA")),
         ("certifiedOn", Date(new DateOnly(2027, 4, 6))), ("remarks", Text("Sample purpose")), ("issuedOn", Date(new DateOnly(2027, 4, 7))));
 
+    /// <summary>For what a form has no box for, which the filler would report.</summary>
+    internal static FormObject Without(this FormObject data, params string[] fields) =>
+        Object([.. data.Fields.Where(field => !fields.Contains(field.Key)).Select(field => (field.Key, field.Value))]);
+
     private static FormObject WithHeading(params (string Name, FormData Value)[] own) => Object(
     [
         ("school", Object(
@@ -73,10 +77,10 @@ internal static class SampleShsData
         ("course", Text("Sample course")), ("adviser", Text("GURO A. HALIMBAWA")), ("schoolHead", Text("PUNONG B. HALIMBAWA")), .. own,
     ]);
 
-    private static FormData People(string name, int after, int count, Func<int, FormData> more) =>
+    private static FormData People(string name, int after, int count, Func<int, FormData> more, bool withNumber = true) =>
         List(Enumerable.Range(after + 1, count).Select(number => (FormData)Object(
         [
-            ("lrn", Text($"9999{number:00000000}")), ("name", Text($"{name}, SUBOK {number} K.")), .. ((FormObject)more(number)).Fields.Select(field => (field.Key, field.Value)),
+            .. withNumber ? [("lrn", Text($"9999{number:00000000}"))] : Array.Empty<(string, FormData)>(), ("name", Text($"{name}, SUBOK {number} K.")), .. ((FormObject)more(number)).Fields.Select(field => (field.Key, field.Value)),
         ])));
 
     private static FormData Enrolled(int number) => Object(

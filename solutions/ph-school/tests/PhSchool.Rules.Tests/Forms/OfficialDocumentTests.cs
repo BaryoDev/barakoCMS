@@ -86,7 +86,7 @@ public sealed class OfficialDocumentTests
 
         after.Keys.Should().BeEquivalentTo(before.Keys);
         string[] changed = [.. before.Keys.Where(part => !before[part].AsSpan().SequenceEqual(after[part]))];
-        changed.Should().Equal(["word/document.xml", "docProps/custom.xml", "docProps/core.xml"], because: "nothing else holds a value or a person");
+        changed.Should().Equal(["word/document.xml", "docProps/custom.xml", "docProps/app.xml", "docProps/core.xml"], because: "nothing else holds a value or a person");
         foreach (string part in changed[1..])
         {
             ExpectedPart.IsAsExpected(part, before[part], after[part], clears: false).Should().BeTrue();
