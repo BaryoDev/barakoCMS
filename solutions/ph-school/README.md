@@ -71,7 +71,7 @@ curl -H "X-Tenant: sample-one" -H "Authorization: Bearer $TOKEN" --data-binary @
 
 | Form | Say after `?` |
 | --- | --- |
-| `sf5`, `sf5-k` | `sectionId` |
+| `sf5`, `sf5k` | `sectionId` |
 | `sf2-shs` | `sectionId` and `month`, such as `2027-07` |
 | `sf8` | `sectionId`. With `asOf`, only measurings up to that day are used |
 | `sf6` | `schoolYear`, such as `2027` |

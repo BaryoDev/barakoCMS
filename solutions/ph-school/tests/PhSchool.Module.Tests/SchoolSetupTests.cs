@@ -127,7 +127,9 @@ public class SchoolSetupTests(SchoolHost host)
             "grading-policy", "approved-weights", "score-excuse", "learning-rating", "year-end-rating", "outside-grade", "term-lock", "term-reopening");
         Texts(report, "fieldsAdded").Should().Equal(
             "school-profile.SchoolHead", "school-year.EnrolmentOpensOn", "school-year.WithdrawnSubsidyDueDays", "school-year.WithdrawnSubsidyDueOn",
-            "school-term.ClassDays", "class.WeightGroup", "class.Units", "class.PartOf", "class.TermsTaught");
+            "school-term.ClassDays", "class.WeightGroup", "class.Units", "class.PartOf", "class.TermsTaught",
+            "attendance-day.Cleared", "attendance-day.ClearReason", "attendance-day.ClearedBy", "attendance-day.ClearedAt",
+            "score.Cleared", "score.ClearReason", "score.ClearedBy", "score.ClearedAt");
         Texts(report, "leftAsIs").Should().BeEmpty();
         Texts(report, "alreadyThere").Should().HaveCount(25);
 

@@ -21,7 +21,6 @@ internal sealed class Endpoint(GradeAccess access, GradeSheets sheets, IQuerySes
 
     public override async Task HandleAsync(Request req, CancellationToken ct)
     {
-        HttpContext.Response.Headers.CacheControl = "no-store";
         if (await access.FindClassAsync(User, req.Id, ct) is not { } entry)
         {
             await Send.NotFoundAsync(ct);

@@ -129,6 +129,11 @@ public class OtherSchoolIdTests(SchoolHost host)
         yield return new(scores, school.Teacher, "enrolment", Scores(id => (school.Class, row, id)), HttpStatusCode.BadRequest);
         yield return new("GET /api/schools/classes/{id}/grades", school.Principal, "class", (by, id) => by.GetAsync($"/api/schools/classes/{id}/grades", Ct));
         yield return new("GET /api/schools/classes/{id}/grades", school.Principal, "school-term", (by, id) => by.GetAsync($"/api/schools/classes/{school.Class}/grades?termId={id}", Ct));
+        foreach (var (what, type) in new[] { ("scores", "score"), ("attendance", "attendance-day") })
+        {
+            yield return new($"POST /api/schools/{what}/{{id}}/clear", school.Teacher, type, (by, id) => by.PostAsJsonAsync($"/api/schools/{what}/{id}/clear", new { reason = "Sample" }, Ct));
+        }
+
         foreach (var (step, body) in new[] { ("lock", (object?)null), ("reopening", new { reason = "Sample" }) })
         {
             var route = $"POST /api/schools/classes/{{id}}/terms/{{termId}}/{step}";

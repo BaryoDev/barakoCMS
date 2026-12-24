@@ -91,7 +91,11 @@ public sealed class PhSchoolModule : IBarakoModule
         services.ConfigureMarten(options => options.Listeners.Add(new SchoolRecordGuard()));
     }
 
-    public void ConfigureApp(IApplicationBuilder app) => SchoolRecordRefusals.Use(app);
+    public void ConfigureApp(IApplicationBuilder app)
+    {
+        NoStore.Use(app);
+        SchoolRecordRefusals.Use(app);
+    }
 
     public async Task SeedAsync(IModuleSeedContext context, CancellationToken ct)
     {

@@ -1,4 +1,5 @@
 using barakoCMS.Models;
+using PhSchool.Module.Hooks;
 using PhSchool.Module.Roles;
 using PhSchool.Module.Vouchers;
 using PhSchool.Rules.Model;
@@ -161,7 +162,7 @@ public static class SchoolTypeDefinitions
         Reference("Enrolment", SchoolTypes.Enrolment).Required(), Reference("Section", SchoolTypes.Section).Required(),
         // Text and not a date: a uniqueness rule cannot compare a date field.
         Text("Day", 10, DayPattern).Required(),
-        Choice("Mark", "present", "absent", "late").Required(), Text("Remarks", 500));
+        Choice("Mark", "present", "absent", "late").Required(), Text("Remarks", 500)).Clearable();
 
     // No role reads it through the entry routes, so it is in no list, search or history. Its own endpoint
     // and SF8 read it.
@@ -284,6 +285,13 @@ public static class SchoolTypeDefinitions
 
         // One state and no way out of it, so core refuses a status change as well.
         type.Lifecycle = new LifecycleDefinition { States = ["Posted"], InitialState = "Posted" };
+        return type;
+    }
+
+    /// <summary>What a cleared entry says about it. The hook writes who and when.</summary>
+    internal static ContentTypeDefinition Clearable(this ContentTypeDefinition type)
+    {
+        type.Fields.AddRange([YesNo(Clearing.Flag), Text(Clearing.Reason, 500), UserId(Clearing.By), Text(Clearing.At, 40)]);
         return type;
     }
 

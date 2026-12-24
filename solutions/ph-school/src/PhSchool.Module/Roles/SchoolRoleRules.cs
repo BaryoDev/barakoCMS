@@ -64,7 +64,7 @@ internal static class SchoolRoleRules
         new(SchoolRoles.Registrar, "Keeps learners, guardians, sections and enrolment.",
             [SchoolCapabilities.TakeEnrolmentStep, SchoolCapabilities.ReadLearnerRecord, SchoolCapabilities.ReadClassList, SchoolCapabilities.CheckVouchers,
                 SchoolCapabilities.FillOfficialForms, SchoolCapabilities.ReadHealthRecords, SchoolCapabilities.ReadGrades, SchoolCapabilities.ReadAllGrades,
-                SchoolCapabilities.LockTerm, SchoolCapabilities.LockAnyTerm],
+                SchoolCapabilities.LockTerm, SchoolCapabilities.LockAnyTerm, SchoolCapabilities.ReadStaffList],
             [
                 TypeAccess.Reads(SchoolTypes.Profile), .. SetupWrites, TypeAccess.WritesUnseen(SchoolTypes.HealthRecord),
                 TypeAccess.Writes(SchoolTypes.Learner), TypeAccess.Writes(SchoolTypes.Guardian),
@@ -86,7 +86,8 @@ internal static class SchoolRoleRules
                 TypeAccess.Writes(SchoolTypes.Instalment), TypeAccess.Posts(SchoolTypes.LedgerEntry),
             ]),
         new(SchoolRoles.Teacher, "Records scores for the classes they teach and attendance for the section they advise.",
-            [SchoolCapabilities.ReadClassList, SchoolCapabilities.RecordGrades, SchoolCapabilities.ReadGrades, SchoolCapabilities.LockTerm],
+            [SchoolCapabilities.ReadClassList, SchoolCapabilities.RecordGrades, SchoolCapabilities.ReadGrades, SchoolCapabilities.LockTerm,
+                SchoolCapabilities.TakeAttendance],
             [
                 .. SetupReads, .. PolicyReads,
                 TypeAccess.Reads(SchoolTypes.Class, "Teacher"),
@@ -101,7 +102,7 @@ internal static class SchoolRoleRules
             [
                 SchoolCapabilities.ReadStatement, SchoolCapabilities.ReadLearnerRecord, SchoolCapabilities.ReadClassList,
                 SchoolCapabilities.CheckVouchers, SchoolCapabilities.ReadAssistance, SchoolCapabilities.ReadGrades, SchoolCapabilities.ReadAllGrades,
-                SchoolCapabilities.LockTerm, SchoolCapabilities.LockAnyTerm, SchoolCapabilities.ReopenTerm,
+                SchoolCapabilities.LockTerm, SchoolCapabilities.LockAnyTerm, SchoolCapabilities.ReopenTerm, SchoolCapabilities.ReadStaffList,
             ],
             [
                 TypeAccess.Writes(SchoolTypes.Profile), .. SetupWrites, TypeAccess.Writes(SchoolTypes.FeeScheduleLine),

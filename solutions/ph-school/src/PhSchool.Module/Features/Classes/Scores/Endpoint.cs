@@ -5,6 +5,7 @@ using FluentValidation.Results;
 using Marten;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Grading;
+using PhSchool.Module.Hooks;
 using PhSchool.Module.Loading;
 using PhSchool.Module.Mapping;
 
@@ -50,7 +51,7 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolWriter writer, IDocume
             // An assessment of another class is refused below, and nothing of its scores is told here.
             .Where(e => e.Read.RequiredReference("Class") == req.Id)
             .ToDictionary(e => (e.Read.RequiredReference("Item"), e.Read.RequiredReference("Enrolment")));
-        decimal? Now(ScoreRow row) => held.TryGetValue((row.ItemId, row.EnrolmentId), out var one) ? one.Read.RequiredDecimal("Points") : null;
+        decimal? Now(ScoreRow row) => held.TryGetValue((row.ItemId, row.EnrolmentId), out var one) && !Clearing.IsCleared(one.Read) ? one.Read.RequiredDecimal("Points") : null;
 
         var changed = req.Scores.Where(row => Now(row) != row.Points).ToList();
         var conflicts = changed.Where(row => Now(row) != row.Was).Select(row => new Conflict(row.ItemId, row.EnrolmentId, Now(row), row.Was)).ToList();
@@ -63,7 +64,7 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolWriter writer, IDocume
         foreach (var row in changed)
         {
             var result = held.TryGetValue((row.ItemId, row.EnrolmentId), out var one)
-                ? await writer.StageChangeAsync(HttpContext, one.Entry, new Dictionary<string, object> { ["Points"] = row.Points! }, ct)
+                ? await writer.StageChangeAsync(HttpContext, one.Entry, new Dictionary<string, object> { ["Points"] = row.Points!, [Clearing.Flag] = false }, ct)
                 : await writer.StageAsync(HttpContext, SchoolTypes.Score, New(req.Id, row), ct);
             foreach (var error in result.Errors)
             {

@@ -21,6 +21,25 @@ internal static class TermStates
     /// <summary>Taken before the class by a lock or reopening, and by a change to the school's grading policy.</summary>
     public static Task HoldYearAsync(IDocumentSession session, Guid year, CancellationToken ct) => SchoolLock.HoldAsync(session, $"grading-year:{year}", ct);
 
+    /// <summary>Taken by attendance of a section, and by a lock or reopening between the year and the class.</summary>
+    public static Task HoldSectionAsync(IDocumentSession session, Guid section, CancellationToken ct) => SchoolLock.HoldAsync(session, $"section-attendance:{section}", ct);
+
+    /// <summary>Whether every class of a section locked the term a day is in. One that locked early does not stop the adviser.</summary>
+    public static async Task<bool> IsClosedAsync(SchoolEntries entries, EntryReader section, DateOnly day, CancellationToken ct)
+    {
+        var classes = (await entries.PointingAtAsync(SchoolTypes.Class, "Section", section.EntryId, SchoolEntries.MostPerLearner, ct)).Select(c => c.Id).ToArray();
+        if (classes.Length == 0)
+        {
+            return false;
+        }
+
+        var terms = (await entries.PointingAtAsync(SchoolTypes.Term, "SchoolYear", section.RequiredReference("SchoolYear"), SchoolEntries.MostPerLearner, ct))
+            .Select(t => new EntryReader(t, SchoolTypes.Term))
+            .Where(t => t.RequiredDate("StartsOn") <= day && day <= t.RequiredDate("EndsOn"));
+        var states = await OfAsync(entries, classes, ct);
+        return terms.Any(t => classes.All(c => states.TryGetValue((c, t.EntryId), out var state) && state.Locked));
+    }
+
     public static async Task<IReadOnlyDictionary<(Guid Class, Guid Term), TermState>> OfAsync(SchoolEntries entries, Guid[] classes, CancellationToken ct)
     {
         var steps = new List<(Guid Class, Guid Term, TermState State)>();

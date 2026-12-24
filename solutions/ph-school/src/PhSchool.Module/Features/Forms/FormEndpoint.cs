@@ -58,7 +58,6 @@ internal abstract class FormEndpoint<TResponse>(FormFilling filling) : Endpoint<
         }
 
         // It holds children's records, so no proxy or browser keeps a copy.
-        HttpContext.Response.Headers.CacheControl = "no-store";
         if (outcome.Filled is not null)
         {
             return outcome.Filled;

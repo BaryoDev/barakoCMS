@@ -17,7 +17,6 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolEntries reads) : Endpo
 
     public override async Task HandleAsync(Request req, CancellationToken ct)
     {
-        HttpContext.Response.Headers.CacheControl = "no-store";
         if (await caller.FindReadableAsync(User, SchoolTypes.Learner, req.Id, ct) is null)
         {
             await Send.NotFoundAsync(ct);

@@ -32,6 +32,8 @@ internal sealed class SchoolEntries(IQuerySession session)
     private const int MostLedgerEntries = 2000;
     private const int MostRequirements = 200;
 
+    private const string NotCleared = "coalesce(d.data -> 'Data' ->> 'Cleared', 'false') <> 'true'";
+
     /// <summary>The entries of a type whose reference field holds an id.</summary>
     public async Task<IReadOnlyList<Content>> PointingAtAsync(string type, string field, Guid id, int atMost, CancellationToken ct) =>
         await PointingAtAnyAsync(type, field, [id], atMost, ct);
@@ -143,7 +145,7 @@ internal sealed class SchoolEntries(IQuerySession session)
         const int atMost = MostInASection * 31;
         var found = await session.Query<Content>()
             .Where(c => c.ContentType == SchoolTypes.AttendanceDay && c.MatchesSql(
-                "d.data -> 'Data' ->> 'Section' = ? and left(d.data -> 'Data' ->> 'Day', 7) = ?",
+                "d.data -> 'Data' ->> 'Section' = ? and left(d.data -> 'Data' ->> 'Day', 7) = ? and " + NotCleared,
                 section.ToString(), month.ToString("yyyy-MM", CultureInfo.InvariantCulture)))
             .Take(atMost + 1)
             .ToListAsync(ct);
@@ -162,7 +164,7 @@ internal sealed class SchoolEntries(IQuerySession session)
             select jsonb_build_object('Enrolment', m.enrolment, 'Month', m.month, 'Days', count(*), 'Present', count(*) filter (where m.mark <> 'absent'))
             from (select d.data -> 'Data' ->> 'Enrolment' as enrolment, left(d.data -> 'Data' ->> 'Day', 7) as month, d.data -> 'Data' ->> 'Mark' as mark
                   from {session.DocumentStore.Options.DatabaseSchemaName}.mt_doc_contents d
-                  where d.tenant_id = ? and d.data ->> 'ContentType' = ?) m
+                  where d.tenant_id = ? and d.data ->> 'ContentType' = ? and {NotCleared}) m
             where m.enrolment = ANY(?)
             group by m.enrolment, m.month
             """;

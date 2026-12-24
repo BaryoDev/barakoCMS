@@ -47,6 +47,12 @@ public static class SchoolCapabilities
     /// <summary>Open a locked term again, with a reason on record.</summary>
     public const string ReopenTerm = "reopen_term";
 
+    /// <summary>Take back an attendance mark. Only the adviser of the section does.</summary>
+    public const string TakeAttendance = "take_attendance";
+
+    /// <summary>Read who works at the school, by name and role.</summary>
+    public const string ReadStaffList = "read_staff_list";
+
     /// <summary>Read weights, heights and remarks on a child's health, which is sensitive personal data.</summary>
     public const string ReadHealthRecords = "read_health_records";
 

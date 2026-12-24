@@ -3,6 +3,7 @@ using barakoCMS.Models;
 using Marten;
 using Marten.Linq.MatchesSql;
 using PhSchool.Module.ContentTypes;
+using PhSchool.Module.Features;
 using PhSchool.Module.Grading;
 using PhSchool.Module.Mapping;
 
@@ -58,11 +59,11 @@ internal sealed class ClassRecordItemHook(IDocumentSession session) : GradeHook(
     private Task<bool> IsBelowAScoreAsync(Guid item, decimal highest, CancellationToken ct) =>
         _session.Query<Content>()
             .Where(c => c.ContentType == SchoolTypes.Score && c.MatchesSql(
-                "d.data -> 'Data' ->> 'Item' = ? AND (d.data -> 'Data' ->> 'Points')::numeric > ?", item.ToString(), highest))
+                "d.data -> 'Data' ->> 'Item' = ? AND (d.data -> 'Data' ->> 'Points')::numeric > ? AND coalesce(d.data -> 'Data' ->> 'Cleared', 'false') <> 'true'", item.ToString(), highest))
             .AnyAsync(ct);
 }
 
-internal sealed class ScoreHook(IDocumentSession session) : GradeHook(session)
+internal sealed class ScoreHook(IDocumentSession session, TimeProvider clock) : GradeHook(session)
 {
     public override string ContentType => SchoolTypes.Score;
 
@@ -78,6 +79,7 @@ internal sealed class ScoreHook(IDocumentSession session) : GradeHook(session)
         List<string> errors =
         [
             .. await SavedMeanwhileAsync(context, ct), .. Moved(context, entry, "Item", "Enrolment"), .. await TermProblemsAsync(context, taught, item, ct),
+            .. Clearing.Apply(context, entry, "Points", clock.Now()),
             .. await SeatProblemsAsync(context, taught, entry, ct),
         ];
         if (item.RequiredReference("Class") != taught.EntryId)
@@ -88,6 +90,11 @@ internal sealed class ScoreHook(IDocumentSession session) : GradeHook(session)
         if (entry.RequiredDecimal("Points") > item.RequiredDecimal("HighestPossibleScore"))
         {
             errors.Add("The score is higher than the highest possible score.");
+        }
+
+        if (Clearing.IsCleared(entry))
+        {
+            return errors;
         }
 
         if ((await OfLearnerAsync(SchoolTypes.ScoreExcuse, entry, ct)).Any(e => e.RequiredReference("Item") == item.EntryId))
@@ -158,7 +165,8 @@ internal sealed class OutsideGradeHook(IDocumentSession session) : GradeHook(ses
 
     private async Task<bool> HasAScoreAsync(EntryReader entry, CancellationToken ct)
     {
-        var scores = await Entries.OfClassAndLearnerAsync(SchoolTypes.Score, entry.RequiredReference("Class"), entry.RequiredReference("Enrolment"), ct);
+        var scores = (await Entries.OfClassAndLearnerAsync(SchoolTypes.Score, entry.RequiredReference("Class"), entry.RequiredReference("Enrolment"), ct))
+            .Where(s => !Clearing.IsCleared(new EntryReader(s, SchoolTypes.Score)));
         return (await Entries.TargetsAsync(scores, "Item", ct)).Values
             .Any(i => new EntryReader(i, SchoolTypes.ClassRecordItem).Reference("Term") == entry.RequiredReference("Term"));
     }

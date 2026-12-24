@@ -15,7 +15,7 @@ internal abstract class GradeHook(IDocumentSession session) : SchoolHook
 
     public const string ChangedMeanwhile = "Somebody else saved this at the same moment. Read it again and then change it.";
 
-    protected const string NotYourClass = "Only the teacher of this class may write in its record.";
+    public const string NotYourClass = "Only the teacher of this class may write in its record.";
 
     /// <summary>Read on the session of the write, after the lock it holds.</summary>
     protected SchoolEntries Entries { get; } = new(session);
@@ -64,11 +64,11 @@ internal abstract class GradeHook(IDocumentSession session) : SchoolHook
         return now is null || now.Data.Keys.Union(read.Keys).Any(f => !before.SameAs(new EntryReader(now, ContentType), f)) ? [ChangedMeanwhile] : [];
     }
 
-    /// <summary>The entries of a type this class has about this learner, without the cancelled ones.</summary>
+    /// <summary>The entries of a type this class has about this learner, without what was cancelled or cleared.</summary>
     protected async Task<IReadOnlyList<EntryReader>> OfLearnerAsync(string type, EntryReader entry, CancellationToken ct) =>
     [
         .. (await Entries.OfClassAndLearnerAsync(type, entry.RequiredReference("Class"), entry.RequiredReference("Enrolment"), ct))
             .Select(e => new EntryReader(e, type))
-            .Where(e => e.YesNo("Cancelled") != true),
+            .Where(e => e.YesNo("Cancelled") != true && !Clearing.IsCleared(e)),
     ];
 }

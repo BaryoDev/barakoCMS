@@ -25,6 +25,7 @@ internal abstract class TermStepHook(IDocumentSession session, TimeProvider cloc
         var named = await FollowAsync(context, entry, "Class", SchoolTypes.Class, ct);
         var section = await FollowAsync(context, named, "Section", SchoolTypes.Section, ct);
         await TermStates.HoldYearAsync(session, section.RequiredReference("SchoolYear"), ct);
+        await TermStates.HoldSectionAsync(session, section.EntryId, ct);
         var taught = await HoldClassAsync(context, entry, ct);
         var term = await FollowAsync(context, entry, "Term", SchoolTypes.Term, ct);
         if (term.RequiredReference("SchoolYear") != section.RequiredReference("SchoolYear"))

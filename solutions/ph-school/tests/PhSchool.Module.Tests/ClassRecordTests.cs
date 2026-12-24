@@ -20,6 +20,22 @@ public class ClassRecordTests(SchoolHost host)
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task A_school_role_that_may_create_every_score_still_writes_in_no_class_of_another_teacher()
+    {
+        var school = await OpenAsync(host);
+        var record = await StartAsync(school);
+        var learner = await school.EnrolAsync(await school.AddLearnerAsync());
+        var (scorer, assessor) = (
+            await StaffRoles.SignInWithAsync(host, school, SchoolTypes.Score, []), await StaffRoles.SignInWithAsync(host, school, SchoolTypes.ClassRecordItem, []));
+
+        var score = await CreateAsync(scorer, SchoolTypes.Score, new { Item = record.Items[0], Class = record.Id, Enrolment = learner, Points = 1 });
+        var item = await CreateAsync(assessor, SchoolTypes.ClassRecordItem, new { Class = record.Id, record.Term, Component = "written-work", Title = "Sample", HighestPossibleScore = 10, GivenOn = "2027-07-01" });
+
+        (await ShouldBeAsync(score, HttpStatusCode.BadRequest)).Should().Contain(GradeHook.NotYourClass);
+        (await ShouldBeAsync(item, HttpStatusCode.BadRequest)).Should().Contain(GradeHook.NotYourClass);
+    }
+
+    [Fact]
     public async Task Scores_of_a_class_are_saved_together_and_give_the_grade_worked_out_by_hand()
     {
         var (school, record, learner) = await StartedAsync();

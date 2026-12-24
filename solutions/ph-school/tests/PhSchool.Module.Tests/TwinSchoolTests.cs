@@ -99,6 +99,8 @@ public class TwinSchoolTests(SchoolHost host)
         await Ask("release", school.Principal, $"/api/schools/learners/{learner}/release?asOf=2027-09-01");
         await Ask("statement", school.Cashier, $"/api/schools/learners/{learner}/statement?schoolYear=2027&asOf=2027-09-01");
         await Ask("class list", school.Teacher, $"/api/schools/classes/{ids["class"].Id}/learners");
+        await Ask("class grades", school.Teacher, $"/api/schools/classes/{ids["class"].Id}/grades?termId={ids["school-term"].Id}");
+        await Ask("staff", school.Registrar, "/api/schools/staff?pageSize=100");
         await Ask("assistance", school.Auditor, "/api/schools/assistance?schoolYear=2027&asOf=2027-09-01");
         await Ask("voucher check", school.Auditor, "/api/schools/vouchers/check?schoolYear=2027&asOf=2027-10-15");
         await Ask("increase", school.Auditor, "/api/schools/tuition-increase?schoolYear=2027");

@@ -46,6 +46,12 @@ internal sealed class LedgerPosting(IDocumentSession session, INumberStrategies 
             return errors;
         }
 
+        if (isPayment && entry.Text("ReferenceNumber") is not null
+            && await ReceiptNumbers.OnAnotherAccountAsync(session, candidate, posted.Select(p => p.Entry.Id).ToHashSet(StringComparer.OrdinalIgnoreCase), ct) is { } elsewhere)
+        {
+            Flags = [.. Flags, elsewhere];
+        }
+
         context.Data["Sequence"] = posted.Count == 0 ? 1 : posted[^1].Sequence + 1;
         if (isPayment)
         {

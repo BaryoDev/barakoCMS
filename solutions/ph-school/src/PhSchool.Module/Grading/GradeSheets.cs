@@ -2,6 +2,7 @@ using barakoCMS.Models;
 using Marten;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Forms;
+using PhSchool.Module.Hooks;
 using PhSchool.Module.Loading;
 using PhSchool.Module.Mapping;
 using PhSchool.Rules.Grading;
@@ -47,7 +48,7 @@ internal sealed class GradeSheets(IQuerySession session)
             Classes = classes,
             Members = await MembersAsync(entry.Id, ct),
             Items = items.ToLookup(i => (i.Class, i.Term)),
-            Scores = (await OfClassesAsync(SchoolTypes.Score)).Where(s => s.Decimal("Points") is not null)
+            Scores = (await OfClassesAsync(SchoolTypes.Score)).Where(s => !Clearing.IsCleared(s))
                 .ToDictionary(s => (s.RequiredReference("Item"), s.RequiredReference("Enrolment")), s => s.RequiredDecimal("Points")),
             Excuses = (await OfClassesAsync(SchoolTypes.ScoreExcuse)).ToDictionary(
                 e => (e.RequiredReference("Item"), e.RequiredReference("Enrolment")), e => new SheetExcuse(e.RequiredText("Reason"), e.RequiredReference("ApprovedBy"))),

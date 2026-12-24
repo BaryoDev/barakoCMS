@@ -41,7 +41,7 @@ internal static class GradeTypeDefinitions
         SchoolTypes.Score, "Score", "What one learner got on one class record item.",
         [OneEach("OneScorePerItem", "Item", "Enrolment")],
         Reference("Item", SchoolTypes.ClassRecordItem).Required(), Reference("Class", SchoolTypes.Class).Required(),
-        Reference("Enrolment", SchoolTypes.Enrolment).Required(), Number("Points", 0m).Required());
+        Reference("Enrolment", SchoolTypes.Enrolment).Required(), Number("Points", 0m).Required()).Clearable();
 
     private static ContentTypeDefinition ScoreExcuse() => Type(
         SchoolTypes.ScoreExcuse, "Excused score", "One learner excused from one class record item. Whoever records it is the one who approved it.",
