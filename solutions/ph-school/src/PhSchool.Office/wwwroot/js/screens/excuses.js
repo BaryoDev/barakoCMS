@@ -2,7 +2,7 @@ import { button, fill, h, linkButton, table } from '../dom.js';
 import { panel } from '../editor.js';
 import { form } from '../form.js';
 import { all, change, create, open, staffMember } from '../records.js';
-import { byName } from '../words.js';
+import { byName, theTerm } from '../words.js';
 
 const TYPE = 'score-excuse';
 const standing = rows => rows.filter(e => !e.Cancelled);
@@ -52,7 +52,7 @@ export async function excusesOf(page, items, mayBeExcused, working) {
 
   return h('section.space-above', { id: 'excuses' },
     h('div.top', null, h('div', null, h('h3', null, 'Excused')), mayChange && items.length > 0 && mayBeExcused.length > 0 && button('Excuse a learner', add, { id: 'excuse' })),
-    table({ id: 'excused', empty: `Nobody is excused in the ${term.Name.toLowerCase()}.` }, [
+    table({ id: 'excused', empty: `Nobody is excused in ${theTerm(term)}.` }, [
       { label: 'Learner', cell: nameOf }, { label: 'From', cell: e => itemOf(e).Title }, { label: 'Why', cell: e => e.Reason },
       ...(people.size ? [{ label: 'Approved by', cell: e => people.get(e.ApprovedBy) }] : []),
       ...(mayChange ? [{ label: '', cell: e => linkButton('Cancel the excuse', () => cancel(e), { 'aria-label': `Cancel the excuse of ${nameOf(e)} from ${itemOf(e).Title}` }) }] : []),

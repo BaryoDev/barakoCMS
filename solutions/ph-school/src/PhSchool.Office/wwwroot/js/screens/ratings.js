@@ -2,7 +2,7 @@ import { saveCells } from '../cells.js';
 import { askWhy, standing } from '../clearing.js';
 import { done, fill, h, mainButton, message, select } from '../dom.js';
 import { all } from '../records.js';
-import { count, statusWords } from '../words.js';
+import { capital, count, statusWords, theTerm } from '../words.js';
 import { changed, settled } from '../work.js';
 
 const UNSAVED = 'ratings';
@@ -135,7 +135,7 @@ export async function ratingsPart(page) {
 
   showCount();
   return h('div', { id: 'ratings' },
-    page.isLocked() && page.mayWrite && h('p.note.space-below', { id: 'locked' }, `The ${term.Name.toLowerCase()} is locked for this class, so its ratings cannot change. The principal can open it again.`),
+    page.isLocked() && page.mayWrite && h('p.note.space-below', { id: 'locked' }, `${capital(theTerm(term))} is locked for this class, so its ratings cannot change. The principal can open it again.`),
     h('p.space-below', null, 'This grade level has ratings and no numbers.', mayWrite && ' Choose "None yet" to take back a rating that was saved.'),
     page.learners.length ? h('ul.roll', null, rows.map(line)) : h('p.hint', null, 'Nobody is enrolled in this section yet.'),
     outcome, mayWrite && h('div.actions.bar-below', null, go));

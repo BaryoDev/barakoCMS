@@ -5,7 +5,7 @@ import { editor, panel } from '../editor.js';
 import { once } from '../once.js';
 import { all } from '../records.js';
 import { excusedCells, excusesOf, readExcuses } from './excuses.js';
-import { byName, count, readNumber, shortDate, statusWords, today } from '../words.js';
+import { byName, capital, count, readNumber, shortDate, statusWords, theTerm, today } from '../words.js';
 import { changed, mayLeave, settled } from '../work.js';
 
 const UNSAVED = 'scores';
@@ -53,15 +53,15 @@ export async function scoresPart(page) {
     })));
     working.querySelector('input,select').focus();
   };
-  const when = term.Name.toLowerCase();
+  const when = theTerm(term);
   const came = page.cameWithGrade();
   const mayBeExcused = page.learners.filter(l => l.status === 'Enrolled' && !came.has(l.enrolmentId));
   return [
-    page.isLocked() && page.mayWrite && h('p.note.space-below', { id: 'locked' }, `The ${when} is locked for this class, so its scores cannot change. The principal can open it again.`),
+    page.isLocked() && page.mayWrite && h('p.note.space-below', { id: 'locked' }, `${capital(when)} is locked for this class, so its scores cannot change. The principal can open it again.`),
     mayWrite && h('p.actions.space-below', null, button('Add an item', edit(null), { id: 'add-item' })),
     working,
     items.length ? grid(page, items, mayWrite && edit)
-      : h('p.hint', { id: 'no-items' }, mayWrite ? `No quiz, exam or other item in the ${when} yet. Add one, then type the scores.` : `No scores in the ${when} yet.`),
+      : h('p.hint', { id: 'no-items' }, mayWrite ? `No quiz, exam or other item in ${when} yet. Add one, then type the scores.` : `No scores in ${when} yet.`),
     await excusesOf(page, items, mayBeExcused, working),
   ];
 }

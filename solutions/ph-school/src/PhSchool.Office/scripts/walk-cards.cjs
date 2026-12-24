@@ -100,6 +100,7 @@ async function adviser(t, school) {
   t.ok('with the grade of the learning area', draft.card.rows[0].area.trim() === area && draft.card.rows[0].terms[0]);
   t.is('what staff look at first', await page.locator('#for-staff li').allInnerTexts(), draft.forStaff);
   await t.press(page, '#view [data-term="3"]');
+  t.is('a term called "Term 1" is not called "the term 1"', await page.locator('[aria-label="Report card through"] button').allInnerTexts(), ['Through term 1', 'Through term 2', 'Through term 3']);
   t.is('an adviser gives no card out and decides nothing', await page.locator('#issue, #given-out, #decisions, #list-remedial-mark, [data-file]').count(), 0);
   await o.shot('card');
   await t.press(page, '#back');

@@ -86,3 +86,7 @@ export function oddDay(day, year) {
     year && ((from && day < from) || (year.EndsOn && day > year.EndsOn)) && `It is not in school year ${yearName(year.StartYear)}.`,
   ].filter(Boolean).join(' ');
 }
+
+// "First term" is "the first term" in a sentence, and "Term 1" stays "term 1".
+export const theTerm = term => `${/^term\b/i.test(term.Name) ? '' : 'the '}${term.Name.toLowerCase()}`;
+export const capital = text => text.charAt(0).toUpperCase() + text.slice(1);

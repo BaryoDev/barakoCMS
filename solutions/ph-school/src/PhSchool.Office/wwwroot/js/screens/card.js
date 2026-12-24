@@ -5,7 +5,7 @@ import { PRIVATE_FILE, saveFile } from '../files.js';
 import { form } from '../form.js';
 import { recordList } from '../list.js';
 import { all, change, kept, open, sectionList, staffMember } from '../records.js';
-import { count, dayOf, plainWords, shortDate, today, yearName } from '../words.js';
+import { count, dayOf, plainWords, shortDate, theTerm, today, yearName } from '../words.js';
 
 const DECISION = 'head-decision';
 const REASON_ONLY = ['DecidedOn', 'Reason', 'Document'];
@@ -54,7 +54,7 @@ async function inside(page, news, opened) {
   const remedial = atEnd && me.reads('remedial-mark') ? await remedialMarks(page, draft.card) : null;
   const work = h('div', { id: 'card-work' });
   return h('div.stacked', null,
-    h('div', null, h('div.sub', { role: 'group', 'aria-label': 'Report card through' }, terms.map(t => button(`Through the ${t.Name.toLowerCase()}`, () => { page.through = t; page.draw(); }, { 'aria-current': t === through ? 'true' : null, 'data-term': t.Number }))),
+    h('div', null, h('div.sub', { role: 'group', 'aria-label': 'Report card through' }, terms.map(t => button(`Through ${theTerm(t)}`, () => { page.through = t; page.draw(); }, { 'aria-current': t === through ? 'true' : null, 'data-term': t.Number }))),
       news && h('div.space-below', null, done(...[news].flat())),
       draft.card ? printed(draft.card) : message('No card can be given out yet', draft.reasons),
       draft.forStaff.length > 0 && h('div.note.space-above', { id: 'for-staff' }, h('p', null, h('b', null, draft.card ? 'Look at this before it goes out. It is not printed on the card' : 'Also look at this')), h('ul.plain', null, draft.forStaff.map(t => h('li', null, t)))),
@@ -99,7 +99,7 @@ function issueForm(page, draft, issued, cancel) {
   const { it, enrolment, through } = page;
   const blanks = blanksOf(draft.card, through === page.terms.at(-1));
   const version = (issued?.issued.filter(i => i.throughTerm === through.Number).length ?? 0) + 1;
-  const node = panel(`Give out the card of ${it.displayName} through the ${through.Name.toLowerCase()}?`, form({
+  const node = panel(`Give out the card of ${it.displayName} through ${theTerm(through)}?`, form({
     fields: [{ name: 'comment', label: 'Comment printed on the card', type: 'long', max: 500 }],
     action: blanks.length ? 'Yes, give it out with empty places' : 'Yes, give it out', cancel,
     async save({ comment }, key) {

@@ -34,7 +34,7 @@ async function signIn(username, password, opens = '#tabs a') {
     page,
     tab: async name => { await page.locator('#tabs').getByRole('link', { name, exact: true }).click(); await quiet(); },
     type: async (label, value, nth = -1) => {
-      const boxes = inside().getByLabel(label, { exact: false }).locator('visible=true');
+      const boxes = inside().getByLabel(new RegExp(`^\\s*${label.replace(/[()]/g, '\\$&')}\\s*(\\(if any\\))?\\s*$`)).locator('visible=true');
       const box = nth < 0 ? boxes.last() : boxes.nth(nth);
       if (await box.evaluate(b => b.tagName) === 'SELECT') {
         const options = await box.locator('option').allInnerTexts();
@@ -320,7 +320,7 @@ PARTS.mistakes = async () => {
   await it.quiet();
   await it.sees('is voided. It stays in the list, crossed out.');
   await it.press('Add a discount, refund or extra charge');
-  for (const [label, value] of [['What it is', 'Extra charge'], ['Amount in pesos', '4400.50'], ['Date', '2027-06-14'], ['Reference number', 'MEMO-1'], ['What it is for', 'Books, right amount']]) await it.type(label, value);
+  for (const [label, value] of [['Kind of entry', 'Extra charge'], ['Amount in pesos', '4400.50'], ['Date', '2027-06-14'], ['Reference number', 'MEMO-1'], ['What it is for', 'Books, right amount']]) await it.type(label, value);
   await it.press('Post it');
   await it.sees('4,400.50 is posted.');
   await it.shot();

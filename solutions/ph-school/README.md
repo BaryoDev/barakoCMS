@@ -188,7 +188,7 @@ docker compose exec postgres pg_restore -U postgres -d school --clean --if-exist
 docker compose up --detach --wait
 ```
 
-The passwords of the people are in the copy, that of `admin` too. On another computer `docker compose run --rm
+The sign-in of every person is in the copy, that of `admin` too. On another computer `docker compose run --rm
 passwords` shows a new password for `admin`, and after putting the copy back only the old one works. So keep the old one.
 
 To see whether a copy opens without touching the records, put it in a second database and count:
