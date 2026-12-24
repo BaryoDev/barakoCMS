@@ -133,7 +133,7 @@ async function realSystem(on, frame, shot, tab, width, asked) {
   await tab('real');
   const pictures = on('.pictures img');
   const names = fs.readdirSync(path.join(site, 'pictures')).filter(f => f.endsWith(width >= 900 ? '-wide.webp' : '-phone.webp'));
-  assert.equal(names.length, 9);
+  assert.equal(names.length, 11);
   assert.equal(await pictures.count(), names.length);
   for (let i = 0; i < names.length; i++) {
     await pictures.nth(i).scrollIntoViewIfNeeded();

@@ -13,14 +13,16 @@
 
   // File name, title, one line, and what the picture shows.
   const PICTURES = [
+    ['enrolment', 'Enrolment', 'Who is enrolled, who is not yet, and how many seats are left.', 'The list of the ten enrolled learners of Grade 7 Sampaguita.'],
     ['learner', 'A learner’s page', 'Details, parents, papers and this year’s enrolment in one place.', 'The page of the made-up learner Andoy Bakya, with his details and his enrolment in Grade 7 Sampaguita.'],
     ['payments', 'Payments', 'What the family owes, apart from what the voucher program owes.', 'The account of Andoy Bakya, with what the family owes, what falls due and each entry.'],
+    ['balances', 'Balances', 'What each family still owes, and for how long.', 'What the families owe together, and a list by learner with the days past the due date.'],
     ['attendance', 'Attendance', 'The adviser marks who is absent or late, and the rest with one button.', 'The class list for one day, with Present, Absent and Late for each learner.'],
     ['scores', 'Scores', 'The teacher types raw scores. The grade is never typed.', 'The Mathematics class of the first term, with a box for each score of each learner.'],
     ['term-grades', 'Term grades, with the steps', 'Each grade opens up to show how it was worked out. Some rules behind it are not confirmed yet.', 'The first term grades in Mathematics, with the steps of one grade open.'],
     ['report-card', 'A report card that was given out', 'Every version stays as the family got it. If the records change later, you see it.', 'Two versions of the first term card of Andoy Bakya. Under version 1 it says that the Filipino grade is different now.'],
     ['awards', 'Awards', 'Who gets the award, who does not, and who cannot be decided on yet.', 'The award list of Grade 7, with one learner still waiting for an answer.'],
-    ['vouchers', 'The voucher check', 'Mistakes on a bill, with the evidence and what to do.', 'The voucher check with the mistakes it found on a made-up bill.'],
+    ['vouchers', 'The voucher check', 'Mistakes on a bill, in the order in which to do them.', 'The voucher check of a made-up bill. It found two mistakes, and says how many there are of each kind.'],
     ['set-up', 'School set-up', 'The principal sets the year, terms, sections, classes and fees.', 'The school year and its three terms on the set-up screen.'],
   ];
   const RUN_STEPS = [

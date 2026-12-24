@@ -76,8 +76,10 @@ const gradesOf = async (o, made) => {
 const TITLE = '#view h2';
 // Name of the file, who is signed in, what is done, and where the picture begins on a phone and on a wide screen.
 const EARLY = [
+  ['enrolment', 'registrar', async o => { await o.tab('Enrolment'); await o.press('[data-show=Enrolled]'); }, TITLE, TITLE],
   ['learner', 'registrar', async o => { await o.tab('Learners'); await o.find('Bakya'); }, TITLE],
   ['payments', 'cashier', async o => { await o.tab('Payments'); await o.find('Bakya'); }, TITLE, TITLE],
+  ['balances', 'cashier', async o => { await o.tab('Balances'); }, '#balances', TITLE],
   ['attendance', 'teacher', async o => { await o.tab('Attendance'); await o.page.fill('#day', '2026-06-15'); await o.page.locator('#day-list', { hasText: '15 June 2026' }).waitFor(); await quiet(o.page); }, '#day-list', TITLE],
   ['scores', 'teacher', async (o, made) => { await gradesOf(o, made); await o.press('[data-part=scores]'); }, '#add-item', TITLE],
   ['term-grades', 'teacher', async (o, made) => { await gradesOf(o, made); await o.press('[data-part=grades]'); await o.press('[data-steps] summary'); }, 'text="Grades of the first term"', 'text="Grades of the first term"'],
