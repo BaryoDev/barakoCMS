@@ -54,7 +54,7 @@ export function SupplierDialog({ store, ctx, run, supplier, onSaved, onClose }) 
     <${Columns} min=${200}><${TextInput} label="Contact person" ...${form.field('contact')} /><${TextInput} label="Phone" type="tel" ...${form.field('phone')} /><${TextInput} label="Email" type="email" ...${form.field('email')} /><${QuantityInput} label="Days to pay" unit="days" places=${0} hint="0 is on delivery" ...${form.field('terms')} /><//>
     <${TextInput} label="Address" multiline ...${form.field('address')} />
     <${TextInput} label="Tax number" ...${form.field('taxId')} />
-    <${Checkbox} label="It charges VAT" hint="Then the VAT in its bills is taken out of what the goods cost you." ...${form.field('chargesVat')} />
+    <${Checkbox} label="It charges VAT" hint="If your business is registered for VAT, the VAT in its bills is then taken out of what the goods cost you." ...${form.field('chargesVat')} />
     ${supplier && html`<${Checkbox} label="In use" hint="One that is not in use cannot be chosen any more. Its papers stay." ...${form.field('used')} />`}
   <//><//><//>`;
 }

@@ -1,10 +1,10 @@
 // The daily cash report. Every payment of the day's shifts is counted once, by shift and never by clock.
-import { cmp, dayFrom, dec, fail, getOne, listAll, stored, sumOf, today } from '../commands/common.mjs';
-import { drawerFigures, moneyFigures } from '../../shared/drawer.mjs';
+import { cmp, dayFrom, dec, fail, getOne, listAll, stored, today } from '../commands/common.mjs';
+import { dayFigures, drawerFigures } from '../../shared/drawer.mjs';
 import { unusualPrices } from './prices.mjs';
 import { withNames } from './shift.mjs';
 import { dayOfStays } from './stays.mjs';
-import { kindRows, lineTotals, roomMoney, share, trueAmounts } from './reading.mjs';
+import { fromTill, kindRows, lineTotals, roomMoney, saysVat, share, trueAmounts } from './reading.mjs';
 
 export async function dayReport(store, { date: asked, shift: only } = {}, ctx) {
   const chosen = only ? await getOne(store, 'shift', only, 'Choose a shift.', 'shift') : null;
@@ -20,19 +20,16 @@ export async function dayReport(store, { date: asked, shift: only } = {}, ctx) {
   const { nightsSold, revenue, averageRate } = roomMoney(lines);
   const { gross, otherDiscount, ...vat } = lineTotals(lines);
   return {
-    date, shift: chosen?.id ?? null, ...money, chargesByKind: kindRows(lines), vat, rooms: { ...roomsOn(stays), nightsSold, revenue, averageRate },
+    date, shift: chosen?.id ?? null, ...money, chargesByKind: kindRows(lines), fromTill: fromTill(lines), vat, saysVat: await saysVat(store, { from: date, to: date }, lines), rooms: { ...roomsOn(stays), nightsSold, revenue, averageRate },
     ...stays.lists, unusualPrices: unusual, capped: Boolean(money.capped || posted.capped || stays.capped || unusual.capped),
   };
 }
 
 async function moneyOf(store, shifts) {
-  const ordered = [...shifts].sort((a, b) => cmp(a.OpenedAt, b.OpenedAt));
+  const ordered = [...shifts].sort((a, b) => cmp(a.OpenedAt, b.OpenedAt) || cmp(a.Number ?? '', b.Number ?? ''));
   const [figures, cashiers] = await Promise.all([Promise.all(ordered.map((shift) => drawerFigures(store, shift))), listAll(store, 'staff')]);
   const named = new Map(cashiers.map((p) => [p.id, p.Name]));
   const payments = figures.flatMap((f) => f.payments);
-  const allClosed = ordered.length > 0 && ordered.every((s) => s.state === 'Closed');
-  const total = moneyFigures(payments, sumOf(ordered, 'OpeningCash'), figures.flatMap((f) => f.takenOut));
-  const countedCash = allClosed ? stored(sumOf(ordered, 'CountedCash')) : null;
   return {
     shifts: ordered.map((shift, i) => {
       const counted = shift.state === 'Closed' ? shift.CountedCash : null;
@@ -41,7 +38,7 @@ async function moneyOf(store, shifts) {
         expectedCash: figures[i].expectedCash, countedCash: counted, overShort: counted === null ? null : stored(dec(counted).sub(figures[i].expectedCash)),
       };
     }),
-    ...total, countedCash, overShort: countedCash === null ? null : stored(dec(countedCash).sub(total.expectedCash)),
+    ...dayFigures(ordered, figures),
     payments: await withNames(store, payments), capped: figures.some((f) => f.capped),
   };
 }

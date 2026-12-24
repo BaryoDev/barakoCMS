@@ -9,7 +9,7 @@ import { customerCredit, dayReport, receivables, salesByCashier, salesByDay, sal
 import { soldIn, vatSummary } from '../../parts/pos/reports/sales.mjs';
 import { addDays } from '../../shell/dates.mjs';
 import * as before from '../earlier/shop.mjs';
-import { CAUSES, causeOf, restated } from './shop-causes.mjs';
+import { causeOf, causesOf, isTooLarge, restated } from './shop-causes.mjs';
 import { Shop, attempt, listPrice, number, payTypeOf } from './shop-desk.mjs';
 
 export { SHOP_REASONS } from './shop-causes.mjs';
@@ -59,7 +59,7 @@ function compared(calc, input, suite, { refused } = {}) {
   const isRefusedPaper = 'accepted' in answer && earlier.accepted !== answer.accepted;
   const reasonFor = (field) => {
     const asked = isRefusedPaper && (isMissing(answer[field]) || isMissing(earlier[field])) ? 'accepted' : field;
-    return causeOf(CAUSES[calc][asked] ?? CAUSES[calc].all, work, (figures) => (isMissing(answer[asked]) ? isMissing(figures[asked]) : same(figures[asked], answer[asked])), isMissing(answer[asked]) ? undefined : (figures) => figures[asked]);
+    return causeOf(causesOf(calc, asked, input), work, (figures) => (isMissing(answer[asked]) ? isMissing(figures[asked]) : same(figures[asked], answer[asked])), isMissing(answer[asked]) ? undefined : (figures) => figures[asked]);
   };
   return { earlier, suite: answer, reasons: Object.fromEntries(differing.map((field) => [field, refused ?? reasonFor(field)])) };
 }
@@ -69,7 +69,7 @@ function compared(calc, input, suite, { refused } = {}) {
 const SENIOR = { kind: 'Senior', id: 'sample', name: 'Sample' };
 const isAboveZero = (row) => dec(row.quantity).cmp(0) > 0;
 const hasTooFine = (rows) => rows.some((row) => !dec(row.quantity).eq(dec(row.quantity).round(4)));
-const refusal = (rows) => (rows.length === 0 ? 'nothingToSave' : !rows.every(isAboveZero) ? 'aboveZero' : hasTooFine(rows) ? 'fourDecimals' : 'causeNotFound');
+const refusal = (rows) => (rows.length === 0 ? 'nothingToSave' : rows.some((row) => before.isOverLimit(row.price ?? 0)) ? 'tenMillion' : !rows.every(isAboveZero) ? 'aboveZero' : hasTooFine(rows) ? 'fourDecimals' : 'causeNotFound');
 
 /** The price list has two decimals. A price with more is typed on the line. */
 const typedPrice = (price) => (isMissing(listPrice(price)) ? price : undefined);
@@ -77,6 +77,7 @@ const typedPrice = (price) => (isMissing(listPrice(price)) ? price : undefined);
 /** The lines of a ticket, each with an item of its own, and what they would come to. A ticket the suite refuses has no `priced`. */
 async function tillWith(lines, { senior_box_ticked: ticked, vat_rate: vatRate, senior_pwd_rate: seniorRate }) {
   const shop = await Shop.open({ vatRate, seniorRate });
+  if (lines.some((row) => before.isOverLimit(row.price))) return { shop };
   await shop.openShift();
   const discount = ticked ? SENIOR : undefined;
   const basket = [];
@@ -86,7 +87,7 @@ async function tillWith(lines, { senior_box_ticked: ticked, vat_rate: vatRate, s
 }
 
 async function posLine(input) {
-  const { basket: [wanted], price, priced } = await tillWith([input.line], input);
+  const { basket: [wanted] = [], price, priced } = await tillWith([input.line], input);
   if (!priced) return compared('pos_line', input, {}, { refused: refusal([input.line]) });
   const [line] = priced.lines;
   const [one] = (await price([{ ...wanted, qty: 1 }])).lines;
@@ -113,6 +114,7 @@ async function slipOf(shop, sale) {
 }
 
 async function posCreditLimit(input) {
+  if (before.isOverLimit(input.credit_limit, ...input.credit_sales_oldest_first.map((row) => row.total))) return compared('pos_credit_limit', input, {}, { refused: 'tenMillion' });
   const shop = await Shop.open();
   await shop.openShift();
   const customer = await shop.customer();
@@ -194,7 +196,7 @@ async function keyedIn({ items = {}, sales }) {
   const taxed = vatClasses(sales);
   const known = new Map(); // An item sold at two prices is entered once for each, so each price is the one on the price list.
   shop.names = new Map();
-  for (const sale of inOrder) {
+  for (const sale of inOrder.filter((each) => !isTooLarge(each))) {
     shop.at(...sale.sold_at.split(' '));
     await shop.openShift(sale.cashier);
     const lines = [];

@@ -1,6 +1,6 @@
 import { html, Dialog, Form, Stack, Columns, Choice, Select, MoneyInput, QuantityInput, TextInput, Notice, useForm, dec, money, checkMoney } from '../../../shell/kit.mjs';
 import { changeRate, setBreakfast, setExtras } from '../commands.mjs';
-import { inUse, said } from './common.mjs';
+import { inUse, said, billOf, named } from './common.mjs';
 import { Approver, noApproval, runAgreed } from './approver.mjs';
 import { Change, useChange } from './bill-change.mjs';
 import { NightChoice } from './bill-rooms.mjs';
@@ -23,7 +23,7 @@ export function NightPriceDialog({ store, ctx, run, data, lists, onClose }) {
   const form = useForm({
     initial: { room: rooms[0]?.id ?? '', which: 'all', nights: [], way: 'list', rate: '', price: '', reason: '', ...noApproval }, check: checkNights,
     submit: async (v) => {
-      await runAgreed({ store, ctx, run, staff: lists.staff }, changeRate, toInput(v), v, lower || change?.asks, { saved: said(`Price changed on bill ${booking.Number}`, 'The earlier charges stay in the record.') });
+      await runAgreed({ store, ctx, run, staff: lists.staff }, changeRate, toInput(v), v, lower || change?.asks, { saved: said(`Price changed on ${billOf(booking)}`, 'The earlier charges stay in the record.') });
       onClose();
     },
   });
@@ -63,8 +63,8 @@ export function BreakfastDialog({ store, ctx, run, data, lists, onClose }) {
       const [first, second] = plan(v);
       if (!first) { onClose(); return; }
       const agree = { store, ctx, run, staff: lists.staff };
-      await runAgreed(agree, first.command, first.input, v, change?.asks, { saved: second ? undefined : said(`Bill ${booking.Number} changed`, 'The earlier charges stay in the record.') });
-      if (second) await runAgreed(agree, second.command, second.input, v, change?.asks, { saved: said(`Bill ${booking.Number} changed`, 'The earlier charges stay in the record.') });
+      await runAgreed(agree, first.command, first.input, v, change?.asks, { saved: second ? undefined : said(`${named('Bill', booking.Number)} changed`, 'The earlier charges stay in the record.') });
+      if (second) await runAgreed(agree, second.command, second.input, v, change?.asks, { saved: said(`${named('Bill', booking.Number)} changed`, 'The earlier charges stay in the record.') });
       onClose();
     },
   });

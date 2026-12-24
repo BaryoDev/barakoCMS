@@ -6,6 +6,7 @@ import { DISCOUNT_FIELDS, choiceOf, chooseDiscount, discountFields, discountsOf,
 import { isReversal, lineFacts, newLine, replacement, reversedIds, standing, undoLine, withRates } from './lines.mjs';
 import { approval, billOf, lowerPrice, note } from './approvals.mjs';
 import { agreedDiscount, priceAll } from './booking.mjs';
+import { chargeNamed, isDeduction, vatShare } from './deductions.mjs';
 import { rateOfNight } from './rooms.mjs';
 import { taxTable } from './tax.mjs';
 
@@ -30,6 +31,8 @@ export async function addCharge(store, input, ctx) {
   const base = withRates({ Booking: folio.booking.id, Kind: kind, BusinessDate: today(ctx), Room: input.room, Qty: qty.toNumber() }, tax);
   const priced = await PRICED[kind === 'Item' || kind === 'Package' || kind === 'LateCheckOut' ? kind : 'Typed'](store, input, folio, ctx);
   const line = { ...base, ...priced.line };
+  if (isDeduction(line)) Object.assign(line, chargeNamed(folio, input.takenFrom));
+  if (isDeduction(line)) Object.assign(line, vatShare(folio, line));
   if (!String(line.Description ?? '').trim()) fail('Write what the charge is for.', 'description');
   const discounts = discountsOf(input.discount ?? input.discounts);
   const chosen = await chooseDiscount(store, line, discounts, tax.on(line.BusinessDate));
@@ -48,7 +51,7 @@ async function notesFor(store, input, ctx, { line, listed, booking }) {
     const who = await approval(store, input, ctx, 'A room charge written by hand');
     return [...agreed, note(ctx, { action: 'Room charge by hand', ...billOf(booking), detail: `${line.Description}: ${peso(dec(line.UnitPrice).mul(line.Qty))}`, reason: input.reason }, who)];
   }
-  if (line.Kind !== 'Deduction') return [...agreed, ...await lowerPrice(store, input, ctx, { typed: priceTyped(input), listed, what: line.Description, booking, reason: input.reason })];
+  if (!isDeduction(line)) return [...agreed, ...await lowerPrice(store, input, ctx, { typed: priceTyped(input), listed, what: line.Description, booking, reason: input.reason })];
   const who = await approval(store, input, ctx, 'A deduction');
   return [...agreed, note(ctx, { action: 'Deduction', ...billOf(booking), detail: `${line.Description}: ${peso(dec(line.UnitPrice).mul(line.Qty))}`, reason: input.reason }, who)];
 }
@@ -56,9 +59,9 @@ async function notesFor(store, input, ctx, { line, listed, booking }) {
 const PRICED = {
   async Typed(store, input, folio, ctx) {
     const price = priceTyped(input) ?? fail('Write the price.', 'unitPrice');
-    const isDeduction = input.kind === 'Deduction';
-    if (!isDeduction && price.cmp(0) < 0) fail('Use a deduction for an amount below zero.', 'unitPrice');
-    return { line: { Description: input.description || TITLES[input.kind], UnitPrice: (isDeduction ? price.abs().neg() : price).toNumber() }, listed: await extraPrice(store, input, folio, ctx) };
+    const off = input.kind === 'Deduction';
+    if (!off && price.cmp(0) < 0) fail('Use a deduction for an amount below zero.', 'unitPrice');
+    return { line: { Description: input.description || TITLES[input.kind], UnitPrice: (off ? price.abs().neg() : price).toNumber() }, listed: await extraPrice(store, input, folio, ctx) };
   },
   async Item(store, input) {
     const item = await getOne(store, 'item', input.item, 'Choose the item.', 'item');
@@ -130,6 +133,7 @@ async function lineAndFolio(store, input) {
 
 function mustStand(folio, line) {
   if (line.state !== 'Posted') fail('This charge was already voided.', 'line');
+  if (line.Sale) fail('This charge came from the till. Void the sale there, or take the goods back there.', 'line');
   if (isReversal(line)) fail('This line already takes another one back. Post a new charge instead.', 'line');
   if (reversedIds(folio.lines).has(line.id)) fail('This charge was already taken back.', 'line');
   mustTake(folio.booking, line.Kind);
@@ -159,7 +163,8 @@ export async function correctCharge(store, input, ctx) {
   if (!isBlank(change.kind)) facts.Kind = change.kind;
   let next = { ...lineFacts(line), ...facts };
   if (change.discount !== undefined) next = (await rediscounted(store, next, change.discount, headsOf(folio), line.Night ?? line.BusinessDate)).line;
-  const step = replacement(line, ctx, { ...withoutOldDiscount(next), Description: next.Description });
+  const share = isDeduction(next) ? vatShare(folio, next, isDeduction(line) ? line : null) : { ExemptBack: null, TakenFrom: null };
+  const step = replacement(line, ctx, { ...withoutOldDiscount(next), Description: next.Description, ...share });
   const steps = [...undoLine(line, ctx, reason), step, ...await guestsChanged(store, folio, line, change, ctx, reason)];
   const total = await priceAll(store, steps.filter((s) => s.data.Qty > 0));
   steps.push(...await agreedDiscount(store, { ...input, discount: change.discount, reason }, ctx, folio.booking), ...await loweredNote(store, input, ctx, { line, next, folio, reason }));
@@ -187,8 +192,7 @@ async function guestsChanged(store, folio, line, change, ctx, reason) {
 
 function changedPrice(change, line) {
   const price = priceTyped(change);
-  const isDeduction = (change.kind ?? line.Kind) === 'Deduction';
-  return isDeduction ? price.abs().neg().toNumber() : notBelowZero(price);
+  return isDeduction({ Kind: change.kind ?? line.Kind }) ? price.abs().neg().toNumber() : notBelowZero(price);
 }
 
 /** Every discount field is named, so that one the new line does not have is cleared and not kept from the old line. */
@@ -205,7 +209,7 @@ const LAW_COVERS = new Set(['Room', 'ExtraBed', 'ExtraBreakfast', 'LateCheckOut'
 const PROMO_COVERS = new Set(['Room', 'Function']);
 
 async function linesFor(store, folio, input, discounts) {
-  const current = standing(folio.lines).filter((line) => line.Kind !== 'Deduction');
+  const current = standing(folio.lines).filter((line) => !isDeduction(line) && !line.Sale);
   if (Array.isArray(input.lines)) {
     if (input.lines.length === 0) fail('Choose at least one charge.', 'lines');
     return input.lines.map((id) => current.find((line) => line.id === id) ?? fail('One of these charges cannot take a discount. Choose again.', 'lines'));
@@ -270,6 +274,6 @@ export async function transferCharge(store, input, ctx) {
     // Giving up a night takes its charge off its own bill only, so a night to come has to stay there.
     if (line.RoomNight && line.Night >= today(ctx) && dayOf(ctx.now) <= line.Night) fail('A night that is still to come stays on its own bill. Move it once it is over.', 'line');
   }
-  const steps = lines.flatMap((line) => [...undoLine(line, ctx, reason), replacement(line, ctx, { Booking: target.id })]);
+  const steps = lines.flatMap((line) => [...undoLine(line, ctx, reason), replacement(line, ctx, { Booking: target.id, TakenFrom: null })]);
   return command(ctx, steps, { id: target.id, booking: folio.booking.id, toBooking: target.id, lines: lines.length }, TOO_MANY);
 }

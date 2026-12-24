@@ -33,6 +33,27 @@ for that. Change the password when a person leaves, and switch their sign-in off
 **When you change your prices.** The usual price is the one of the day a charge was written. A new price list does not change
 what an earlier day report shows.
 
+**Cash between two shifts.** When a shift opens with less cash than the last one counted, "Hotel day" shows the difference as "Taken out between
+shifts". The suite does not know where it went. Compare it with your bank slips.
+
+## Till
+
+| What the suite cannot stop | What it means for you | Where you see it, and what to do |
+| :--- | :--- | :--- |
+| **Goods of a layaway taken by the stock room.** A sale cannot take what is put aside. Counting, moving or using up stock still can. | There may be too few when the customer comes. | "Layaways" lists what is put aside. Keep those goods apart and marked. |
+| **Selling below zero is switched on** in the stock settings. Then the till only warns, also for goods put aside. | Goods put aside can be sold to somebody else. | Refuse it in Setup if you take layaways. |
+| **A layaway from before edition 0.3.** Nothing was put aside for it in the stock. | Another program could sell those goods. The screens do not. | Hand it over, or cancel it and start it again. |
+| **Two customers joined into one.** What was bought under the old name is not in the sum the server compares with the credit limit. | A joined customer could owe more than the limit. | "Customer accounts" shows what each owes. |
+| **Money collected on an account before edition 0.3.** The server cannot tell what it was for, so it still counts it as owed. | The limit is reached too early, never too late. | A supervisor can approve the sale. |
+| **A sale voided by another program without its payments.** The screens void both together. | The payment stays in the drawer figures although the sale is gone. | When the shift is closed, the drawer is short by that amount. |
+| **A sale to a room when the guest has checked out.** It cannot be voided any more, because the guest paid it with the stay. | - | Take the goods back and give the money back. |
+
+## Stock
+
+| What the suite cannot stop | What it looks like for staff | How to put it right |
+| :--- | :--- | :--- |
+| **A stock movement that was started and never finished.** The screens save a movement and its reason in one step, so this cannot come from them. Another program, signed in as somebody who may move stock, can start one alone. | The stock screens and reports leave it out and show what is really there. Only the till, and its report of profit by item, can show too few or too many on hand for the time being. Nothing about it is in the history of the item. | Sell or receive the item at that place, or count it and post the count. Any of these takes the unfinished movement back first. A count that agrees with the shelf is enough. |
+
 ## Phones and the installation
 
 | What is not tried, or cannot be stopped | What it means for you | What to do |

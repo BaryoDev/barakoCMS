@@ -7,7 +7,7 @@ import { unrounded } from './hotel-causes-figures.mjs';
 const ORDER = [
   'chargesMissing', 'seniorsMissing', 'monthEnd', 'missingShift', 'cashReceived', 'incomeByCharge', 'salesByDay', 'revenueByNight', 'unsettledToo', 'everyBooking', 'midnightTwice', 'contractWhole',
   'cashApart', 'chequeAmount', 'itemsApart', 'removedToo', 'afterMidnight', 'equalRows', 'accountsToo', 'countNotMoney', 'seniorAtOnce', 'noGuests', 'tooManySeniors', 'afterDiscounts', 'wholeBill',
-  'settleRule', 'discountOnce', 'lawCovers', 'better', 'floor', 'discountKind', 'vatOut', 'vatApart', 'vatOfSenior', 'priceAgreed', 'extraBedsToo', 'lawExtras', 'notOnDeduction', 'lastDiscount',
+  'settleRule', 'discountOnce', 'lawCovers', 'better', 'floor', 'discountKind', 'vatOut', 'vatApart', 'vatOfSenior', 'vatOfDeduction', 'priceAgreed', 'extraBedsToo', 'lawExtras', 'notOnDeduction', 'lastDiscount',
   'amountPerCharge', 'discountNotPaid', 'oncePerNight', 'discountByNight', 'depositOnce', 'creditSales', 'openToo', 'rowsOneByOne', 'onlyWhatIsOnAccount', 'cardOnePrice',
   'cardExtras', 'paymentsOneByOne', 'nothingIsNoEntry', 'qtyAboveZero', 'daysAreNights', 'vatOfSale', 'twoDecimals', 'perCharge', 'roundedOnce', 'taxEach', 'rounding', 'halfCentavo',
 ];
@@ -18,7 +18,7 @@ const ONLY_CENTAVOS = new Set(['perCharge', 'roundedOnce', 'taxEach', 'rounding'
  * where the one by law was not worked out. On a balance before discounts, the size of a discount matters only for the discount by law.
  */
 const WITHOUT_LAW = ['seniorAtOnce', 'noGuests', 'tooManySeniors'];
-const OF_LAW = ['better', 'lawCovers', 'vatOut', 'vatOfSenior'];
+const OF_LAW = ['better', 'lawCovers', 'vatOut', 'vatOfSenior', 'vatOfDeduction'];
 const goTogether = (ids) => {
   const has = (list) => list.some((id) => ids.includes(id));
   if (ids.filter((id) => WITHOUT_LAW.includes(id)).length > 1 || (has(['rounding']) && ids.filter((id) => ONLY_CENTAVOS.has(id)).length > 1)) return false;

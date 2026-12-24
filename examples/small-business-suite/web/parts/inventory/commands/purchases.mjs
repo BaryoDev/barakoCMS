@@ -89,7 +89,8 @@ async function vatFor(store, tax, supplier, items) {
 /**
  * { supplier or order, location, supplierInvoice, termsDays, receivedBy, note, includesVat,
  *   lines: [{ orderLine, or item and unit, qty, unitCost, amountOff, overReason, free }] }. `free` says that a line without a cost came free.
- * Costs are taken as written on the supplier's paper, VAT included unless includesVat is false.
+ * Costs are taken as written on the supplier's paper, VAT included unless includesVat is false. A business that is not registered cannot claim that VAT
+ * back, so it writes what it pays.
  */
 export async function receiveDelivery(store, input, ctx) {
   const order = input.order ? await orderOf(store, input.order) : null;
@@ -103,6 +104,7 @@ export async function receiveDelivery(store, input, ctx) {
   const items = await itemsFor(store, chosen.map((line) => line.from?.Item ?? line.item));
   const levels = await openLevels(store, [...items.values()].map((item) => ({ item, location: place.id })));
   const tax = await taxOn(store, today(ctx));
+  if (!tax.VatRegistered && supplier.ChargesVat && input.includesVat === false) fail('Write each cost with the VAT in it. This business is not registered for VAT, so that VAT is part of what the goods cost.', 'vat');
   const context = { store, ctx, supplier, place, items, levels, includesVat: input.includesVat ?? true, vat: await vatFor(store, tax, supplier, items) };
 
   const receipt = create('receipt', ctx.id(), {

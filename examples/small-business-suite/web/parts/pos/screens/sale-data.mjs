@@ -1,9 +1,10 @@
 // The sales of some days as the list shows them, each with its money worked out once so that the list, its totals and the print agree.
 import { dec, sum } from '../../../shell/kit.mjs';
+import { saysVat } from '../../hotel/reports/reading.mjs';
 import { between, byId, listAll } from '../../inventory/commands/common.mjs';
 import { discountOf } from '../commands/pricing.mjs';
 import { customerName, itemsIn, stateOf } from './common.mjs';
-import { isMoneyBack } from '../commands/money.mjs';
+import { isMoneyBack, methodName } from '../commands/money.mjs';
 
 export const COUNTED = ['Completed', 'Returned'];
 export const isCounted = (sale) => COUNTED.includes(sale.state);
@@ -25,11 +26,11 @@ export async function salesOf(store, range) {
     const paid = (paymentsOf.get(sale.id) ?? []).filter((p) => p.state === 'Posted' && atTheSale(sale)(p));
     return {
       ...sale, at: sale.CompletedAt ?? sale.OpenedAt, cashier: people.get(sale.Cashier)?.Name ?? '', customer: customerName(known.get(sale.Customer)) || sale.CustomerName || '', status: stateOf(sale),
-      paid: paid.map((p) => ({ name: ways.get(p.Method)?.Name ?? p.MethodKind, amount: signed(p) })), methods: [...new Set((paymentsOf.get(sale.id) ?? []).filter(atTheSale(sale)).map((p) => ways.get(p.Method)?.Name ?? p.MethodKind))].join(', '),
-      items: itemsIn(own), discount: sum(own.map(discountOf)), vat: sum(own.map((l) => l.VatAmount)), total: own.length ? sum(own.map((l) => l.LineTotal)) : dec(sale.Total ?? sale.Basket?.total ?? 0),
+      paid: paid.map((p) => ({ name: methodName(ways, p), amount: signed(p) })), methods: [...new Set((paymentsOf.get(sale.id) ?? []).filter(atTheSale(sale)).map((p) => methodName(ways, p)))].join(', '),
+      delivery: sale.DeliverTo ? 'For delivery' : 'Taken in the shop', items: itemsIn(own), discount: sum(own.map(discountOf)), vat: sum(own.map((l) => l.VatAmount)), total: own.length ? sum(own.map((l) => l.LineTotal)) : dec(sale.Total ?? sale.Basket?.total ?? 0),
     };
   });
-  return { rows, capped: Boolean(sales.capped || lines.capped || payments.capped) };
+  return { rows, saysVat: await saysVat(store, range, lines), capped: Boolean(sales.capped || lines.capped || payments.capped) };
 }
 
 /** { count, total, methods: [[name, amount]] } of the sales that count. The methods add up to the total. */

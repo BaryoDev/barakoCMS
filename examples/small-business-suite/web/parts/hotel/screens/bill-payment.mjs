@@ -1,7 +1,8 @@
 import { html, Dialog, Button, Facts, Stack, Row, Notice, Form, MoneyInput, TextInput, useForm, useState, dec, money, showTime, showDate } from '../../../shell/kit.mjs';
 import { refundPayment, returnDeposit, voidPayment } from '../commands.mjs';
+import { DrawerChoice } from './drawer.mjs';
 import { Approver, VoidDialog, noApproval, runAgreed } from './approver.mjs';
-import { GIVEN_BACK, PAYMENT_KINDS, above, paidBy, said } from './common.mjs';
+import { GIVEN_BACK, PAYMENT_KINDS, above, paidBy, said, billOf, named } from './common.mjs';
 
 export function PaymentDialog(props) {
   const payment = [...props.data.payments, ...props.data.voided.payments].find((p) => p.id === props.subject);
@@ -16,7 +17,7 @@ function Show({ data, payment: p, shift, go, onClose }) {
   const amount = money(p.Amount, { currency: true });
   const isDeposit = p.Kind === 'Deposit';
   const mayRefund = shift && p.state === 'Posted' && (isDeposit ? above(data.totals.depositHeld) : p.Kind === 'Payment' && above(p.left));
-  return html`<${Dialog} open title=${`${kind} ${p.Number ?? ''}`} onClose=${onClose} footer=${html`<${Button} onClick=${onClose}>Close<//>`}><${Stack}>
+  return html`<${Dialog} open title=${named(kind, p.Number)} onClose=${onClose} footer=${html`<${Button} onClick=${onClose}>Close<//>`}><${Stack}>
     ${p.state === 'Voided' && html`<${Notice} tone="neutral" title="This entry was voided">${p.VoidReason}<//>`}
     <${Facts} items=${[
       ['Amount', amount], ['Paid by', paidBy(p)], ['When', showTime(p.PaidAt)], ['Business day', showDate(p.BusinessDate)],
@@ -32,11 +33,11 @@ function Show({ data, payment: p, shift, go, onClose }) {
 
 function VoidPayment({ store, ctx, lists, data, run, payment: p, onClose }) {
   const [kind, amount] = [PAYMENT_KINDS[p.Kind], money(p.Amount, { currency: true })];
-  return html`<${VoidDialog} ...${{ store, ctx, run }} staff=${lists.staff} title=${`Void ${kind.toLowerCase()} ${p.Number}?`} body=${`Use this only for a mistake: it says that ${amount} never changed hands. It stays in the record, crossed out.`} ask="Why is it voided?" submitLabel="Void it" onClose=${onClose}
-    byThem command=${voidPayment} input=${{ booking: data.booking.id, payment: p.id }} saved=${said(`${kind} ${p.Number} voided`, `${amount} no longer counts on bill ${data.booking.Number}.`)} />`;
+  return html`<${VoidDialog} ...${{ store, ctx, run }} staff=${lists.staff} title=${p.Number ? `Void ${kind.toLowerCase()} ${p.Number}?` : `Void this ${kind.toLowerCase()}?`} body=${`Use this only for a mistake: it says that ${amount} never changed hands. It stays in the record, crossed out.`} ask="Why is it voided?" submitLabel="Void it" onClose=${onClose}
+    byThem command=${voidPayment} input=${{ booking: data.booking.id, payment: p.id }} saved=${said(p.Number ? `${kind} ${p.Number} voided` : `${kind} voided`, `${amount} no longer counts on ${billOf(data.booking)}.`)} />`;
 }
 
-function GiveBack({ store, ctx, lists, data, run, payment: p, onClose }) {
+function GiveBack({ store, ctx, drawer, lists, data, run, payment: p, onClose }) {
   const isDeposit = p.Kind === 'Deposit';
   const most = dec((isDeposit ? data.totals.depositHeld : p.left) || 0).toFixed(2);
   const over = dec(data.totals.balance).neg();
@@ -44,13 +45,14 @@ function GiveBack({ store, ctx, lists, data, run, payment: p, onClose }) {
     initial: { amount: !isDeposit && above(over) && over.cmp(dec(most)) < 0 ? over.toFixed(2) : most, reason: '', ...noApproval },
     submit: async (v) => {
       const input = isDeposit ? { booking: data.booking.id, method: p.Method, amount: v.amount, reason: v.reason.trim() } : { booking: data.booking.id, payment: p.id, amount: v.amount, reason: v.reason.trim() };
-      await runAgreed({ store, ctx, run, staff: lists.staff }, isDeposit ? returnDeposit : refundPayment, input, v, true, { saved: said(`${money(v.amount, { currency: true })} given back to ${data.booking.GuestName}`, `Written on bill ${data.booking.Number}.`) });
+      await runAgreed({ store, ctx, run, staff: lists.staff }, isDeposit ? returnDeposit : refundPayment, input, v, true, { saved: said(`${money(v.amount, { currency: true })} given back to ${data.booking.GuestName}`, `Written on ${billOf(data.booking)}.`) });
       onClose();
     },
   });
   return html`<${Dialog} open title=${isDeposit ? 'Return the deposit' : 'Give a refund'} size="small" onClose=${onClose}>
     <${Form} form=${form} submitLabel="Give the money back" onCancel=${onClose}><${Stack}>
       <${MoneyInput} label="Amount to give back" big required min="0.01" max=${most} hint=${`At most ${money(most)}.`} ...${form.field('amount')} />
+      <${DrawerChoice} drawer=${drawer} label="Out of which drawer?" />
       <${TextInput} label="Why?" required ...${form.field('reason')} />
       <${Approver} ...${{ store, ctx, form, staff: lists.staff }} />
     <//><//>

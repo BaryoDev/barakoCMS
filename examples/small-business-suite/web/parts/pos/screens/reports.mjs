@@ -3,7 +3,8 @@ import { Sums } from '../../hotel/screens/sums.mjs';
 import { ListTable } from '../../hotel/screens/list-table.mjs';
 import { PaperTable } from '../../hotel/screens/paper-table.mjs';
 import { ReportPrint, useDay, useDays } from '../../hotel/screens/report-kit.mjs';
-import { above, flat, plural } from './common.mjs';
+import { cashRows } from '../../hotel/screens/money-report.mjs';
+import { above, flat, plural, withoutVat } from './common.mjs';
 import { overShortWords } from './shift-data.mjs';
 import { tillDay, tillSales } from './report-data.mjs';
 
@@ -13,13 +14,14 @@ function dayRows(v) {
   const s = v.vatSummary;
   return [
     ['Gross sales', v.gross], ['Discount by law', dec(s.statutoryDiscount).neg()], ['Other discount', dec(s.otherDiscount).neg()], above(s.lessVat) && ['VAT taken off', dec(s.lessVat).neg()], ['Sales', v.total, 'total'],
-    ['VAT', dec(v.vat).neg()], ['Net sales', v.net, 'total'], ['VAT sales in it', s.vatable, 'note'], ['VAT-exempt sales in it', dec(s.exempt).add(dec(s.zeroRated)), 'note'],
-    ['Cost of goods', dec(v.cost).neg()], [`Gross profit${share(v.profit, v.net) && `, ${share(v.profit, v.net)} of net sales`}`, v.profit, 'total'],
+    ...(v.saysVat ? [['VAT', dec(v.vat).neg()], ['Net sales', v.net, 'total'], ['VAT sales in it', s.vatable, 'note'], ['VAT-exempt sales in it', dec(s.exempt).add(dec(s.zeroRated)), 'note']] : []),
+    ['Cost of goods', dec(v.cost).neg()], [`Gross profit${share(v.profit, v.net) && `, ${share(v.profit, v.net)} of ${v.saysVat ? 'net sales' : 'sales'}`}`, v.profit, 'total'],
   ].filter(Boolean);
 }
 const paidRows = (v) => [...v.ways, ...(v.rest.isZero() ? [] : [['Paid earlier as deposits', v.rest]]), ['Sales', v.total, 'total']];
+/** Only what is over or short is added up here: the cash of one shift is mostly the opening cash of the next. */
 const shiftColumns = [
-  { key: 'number', title: 'Shift' }, { key: 'cashier', title: 'Cashier' }, { key: 'drawer', title: 'Drawer' }, { key: 'expected', title: 'Cash expected', type: 'money', total: true }, { key: 'counted', title: 'Counted', type: 'money', total: true },
+  { key: 'number', title: 'Shift' }, { key: 'cashier', title: 'Cashier' }, { key: 'drawer', title: 'Drawer' }, { key: 'expected', title: 'Cash expected', type: 'money' }, { key: 'counted', title: 'Counted', type: 'money' },
   { key: 'overShort', title: 'Over or short', type: 'money', total: true }, { key: 'state', title: 'Result', value: (d) => (d.state === 'Open' ? 'Still open' : overShortWords(d.overShort)) },
 ];
 
@@ -35,17 +37,18 @@ export function TillDay({ store, ctx, navigate }) {
     <${Columns} min=${280}><${DateInput} label="Day" buttons value=${date} onValue=${setDate} /><${Select} label="Cashier" value=${cashier} onValue=${setCashier} options=${[{ value: '', label: 'All cashiers' }, ...staff.map((s) => ({ value: s.id, label: s.Name }))]} /><//>
     <${Loading} of=${read}>${() => v && html`<${Stack}>
       ${v.capped && html`<${Notice} tone="wait" title="This day has too many entries to read at once">These figures are not complete.<//>`}
-      <${KeyFigures} label="The day"><${KeyFigure} label="Sales" type="money" value=${v.total} note=${`${plural(v.sales, 'sale')}, ${qty(v.items)} items`} /><${KeyFigure} label="Net sales" type="money" value=${v.net} /><${KeyFigure} label="Gross profit" type="money" value=${v.profit} note=${share(v.profit, v.net)} />
+      <${KeyFigures} label="The day"><${KeyFigure} label="Sales" type="money" value=${v.total} note=${`${plural(v.sales, 'sale')}, ${qty(v.items)} items`} />${v.saysVat && html`<${KeyFigure} label="Net sales" type="money" value=${v.net} />`}<${KeyFigure} label="Gross profit" type="money" value=${v.profit} note=${share(v.profit, v.net)} />
         <${KeyFigure} label="Voided" type="money" value=${v.voided.amount} note=${plural(v.voided.count, 'sale')} /><//>
       <${Columns} min=${320}>
         <${Panel} title=${v.cashier ? `Sales of ${v.cashier}` : 'Sales and profit'}><${Sums} label="Sales and profit" rows=${dayRows(v)} />${v.returns > 0 && html`<p class="hint">${plural(v.returns, 'return')} of ${money(v.returned)} taken off already.</p>`}<//>
         <${Panel} title="How the sales were paid"><${Sums} label="How the sales were paid" rows=${paidRows(v)} />${v.collected !== null && above(v.collected) && html`<p class="hint">Also collected from customer accounts: ${money(v.collected)}. That belongs to earlier sales.</p>`}<//>
       <//>
+      ${v.cash && v.shifts.length > 0 && html`<${Panel} title="Cash in the drawers"><${Sums} label="Cash in the drawers" rows=${cashRows(v.cash)} /><//>`}
       <${Panel} title="Shifts of the day"><${DataTable} caption="Shifts of the day" columns=${shiftColumns} rows=${v.shifts} onOpen=${(s) => navigate('pos-shift', { id: s.id })} empty=${{ title: 'No shift was opened on this day' }} /><//>
     <//>`}<//>
     ${printing && html`<${ReportPrint} store=${store} ctx=${ctx} name="till-day" title="Till day" onClose=${() => setPrinting(false)}>${() => html`<${Stack}>
       <${SheetRows} rows=${[['Day', showDate(date)], ['Cashier', v.cashier ?? 'All'], ['Number of sales', String(v.sales)], ['Items sold', qty(v.items)], [`Voided (${v.voided.count})`, money(v.voided.amount)], v.returns > 0 && [`Returns (${v.returns}), taken off already`, money(v.returned)]]} />
-      <${SheetRows} rows=${asText(dayRows(v))} /><${SheetRows} rows=${asText(paidRows(v))} />${v.shifts.length > 0 && html`<${PaperTable} columns=${shiftColumns} rows=${v.shifts} />`}<//>`}<//>`}
+      <${SheetRows} rows=${asText(dayRows(v))} /><${SheetRows} rows=${asText(paidRows(v))} />${v.shifts.length > 0 && html`${v.cash && html`<${SheetRows} rows=${asText(cashRows(v.cash).filter(Boolean))} />`}<${PaperTable} columns=${shiftColumns} rows=${v.shifts} />`}<//>`}<//>`}
   <//>`;
 }
 
@@ -72,16 +75,16 @@ export function TillSales({ store, ctx }) {
   const v = read.value;
   const now = TABS.find((t) => t.id === tab);
   const rows = v ? now.rows(v) : [];
-  const columns = v ? now.columns(v) : [];
+  const columns = v ? withoutVat(now.columns(v), v.saysVat) : [];
   return html`<${Screen} title="Till sales" wide sub="The same sales, added up in four ways." more=${html`<${Button} icon="print" disabled=${!v} onClick=${() => setPrinting(true)}>Print<//>`}>
     <${DateRange} label="Days" value=${range} onValue=${setRange} />
     <${Loading} of=${read}>${() => v && html`<${Stack}>
-      <${KeyFigures} label="These days"><${KeyFigure} label="Sales" type="money" value=${v.all.total} note=${plural(v.all.sales, 'sale')} /><${KeyFigure} label="Net sales" type="money" value=${v.all.net} /><${KeyFigure} label="Gross profit" type="money" value=${v.all.profit} note=${share(v.all.profit, v.all.net)} /><//>
+      <${KeyFigures} label="These days"><${KeyFigure} label="Sales" type="money" value=${v.all.total} note=${plural(v.all.sales, 'sale')} />${v.saysVat && html`<${KeyFigure} label="Net sales" type="money" value=${v.all.net} />`}<${KeyFigure} label="Gross profit" type="money" value=${v.all.profit} note=${share(v.all.profit, v.all.net)} /><//>
       <${Tabs} label="Till sales" tabs=${TABS.map(({ id, title }) => ({ id, title }))} value=${tab} onValue=${setTab}>
         <${ListTable} key=${tab} caption=${now.title} file=${`till-sales-${tab}-${range.from}-to-${range.to}`} search=${tab === 'item'} columns=${columns} rows=${rows} sort=${now.sort} capped=${v.capped} rowTone=${(r) => (r.isSubtotal ? 'info' : '')} empty=${{ title: 'No sales on these days', body: 'Choose other days to see more.' }} />
       <//>
     <//>`}<//>
     ${printing && html`<${ReportPrint} store=${store} ctx=${ctx} name="till-sales" title=${`Till sales, ${now.title.toLowerCase()}`} onClose=${() => setPrinting(false)}>${() => html`<${Stack}>
-      <${SheetRows} rows=${[['Days', `${showDate(range.from)} to ${showDate(range.to)}`], ['Sales', money(v.all.total)], ['Net sales', money(v.all.net)], ['Gross profit', money(v.all.profit)]]} /><${PaperTable} columns=${columns} rows=${rows} totals=${!v.capped} /><//>`}<//>`}
+      <${SheetRows} rows=${[['Days', `${showDate(range.from)} to ${showDate(range.to)}`], ['Sales', money(v.all.total)], v.saysVat && ['Net sales', money(v.all.net)], ['Gross profit', money(v.all.profit)]]} /><${PaperTable} columns=${columns} rows=${rows} totals=${!v.capped} /><//>`}<//>`}
   <//>`;
 }

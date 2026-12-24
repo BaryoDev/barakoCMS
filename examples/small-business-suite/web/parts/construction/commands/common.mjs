@@ -1,4 +1,4 @@
-import { find } from '../../books/commands/common.mjs';
+import { fail, find, taxOn } from '../../books/commands/common.mjs';
 
 export * from '../../books/commands/common.mjs';
 
@@ -9,7 +9,14 @@ export const stateText = (project) => `${project.data.Name} is ${STATES[project.
 
 /** The VAT rate in force on a date: zero for a business that is not VAT registered. */
 export async function vatRateOn(store, date) {
-  const settings = (await store.list('taxSetting')).map(({ data }) => data).filter((data) => data.EffectiveFrom <= date);
-  const inForce = settings.sort((a, b) => (a.EffectiveFrom < b.EffectiveFrom ? 1 : -1))[0];
-  return inForce?.VatRegistered ? inForce.VatRate : 0;
+  const tax = await taxOn(store, date);
+  return tax?.VatRegistered ? tax.VatRate : 0;
+}
+
+/** What an entry keeps of the VAT of its date, { VatRate, TaxSetting }: the rate the contract was signed with, and nothing while the business is not registered. */
+export async function vatOfContract(store, project, date) {
+  const agreed = project.data.VatRate ?? 0;
+  if (agreed === 0) return { VatRate: 0 };
+  const tax = await taxOn(store, date) ?? fail('Set the tax rates first, in Setup, Tax and discounts.');
+  return { VatRate: tax.VatRegistered ? agreed : 0, TaxSetting: tax.id };
 }

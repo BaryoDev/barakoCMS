@@ -1,8 +1,9 @@
 // Labour paid twice, and retention and advances written past the commands. tests/access-helper.mjs says how to run this on a server.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dated, id, isLive, make, manilaToday, openBusiness } from './access-helper.mjs';
-import { driver } from './books-helper.mjs';
+import { dated, id, isLive, make, manilaToday, oldDay, openBusiness } from './access-helper.mjs';
+import { addDays } from '../web/shell/dates.mjs';
+import { driver, taxSettings } from './books-helper.mjs';
 import { signedProject } from './construction-helper.mjs';
 import { addLabourDay, addWorker, completeProject, createEstimate, reverseCost } from '../web/parts/construction/commands.mjs';
 
@@ -27,9 +28,9 @@ async function bound() {
 const signed = async () => signedProject(await by('Supervisor'));
 const ofProject = (project) => (Seq, data) => make('projectEntry', { Project: project, Seq, ...dated(today), Description: 'Test', ...data });
 const PART = 112000;
-function progress({ estimate }, percents, before = 0, more = {}) {
+function progress({ estimate, tax }, percents, before = 0, more = {}) {
   const Progress = percents.map(([Item, Percent, Base = PART, from = estimate]) => ({ Item, Percent, Base, Amount: (Base * Percent) / 100, Estimate: from }));
-  return { Kind: 'Progress', Progress, GrossToDate: Progress.reduce((sum, line) => sum + line.Amount, 0), PreviousGross: before, RetentionRate: 0.1, VatRate: 0.12, Recovery: 0, ...more };
+  return { Kind: 'Progress', Progress, GrossToDate: Progress.reduce((sum, line) => sum + line.Amount, 0), PreviousGross: before, RetentionRate: 0.1, VatRate: 0.12, TaxSetting: tax, Recovery: 0, ...more };
 }
 
 const labour = ({ project, worker, days = 1, place = 1, overtime, date = today, ...more }) => make('projectCost', {
@@ -80,6 +81,23 @@ test(`A material does not hold the place of a worker's day, ${where}`, async () 
   const [{ project }, worker] = [await signed(), await newWorker()];
   await refused('Site engineer', labour({ project, worker, Kind: 'Material' }), /labour/i);
   await refused('Site engineer', labour({ project, worker, Worker: undefined }), /labour/i);
+});
+
+test(`A cost has VAT to claim only at the rate and on the days of the tax setting it names, ${where}`, async () => {
+  const { allowed, refused } = await bound();
+  const day = oldDay();
+  const steps = taxSettings([{ from: day, registered: false }, { from: addDays(day, 1) }, { from: addDays(day, 2) }]).slice(0, 2);
+  const [none, registered] = steps.map((step) => step.id);
+  await allowed('Owner', ...steps);
+  const { project } = await signed();
+  // 100 bags at 280.00 come to 28,000.00, of which 3,000.00 would be VAT.
+  const cement = (date, more) => make('projectCost', { Project: project, Kind: 'Material', ...dated(date), Description: 'Cement', Qty: 100, Unit: 'bag', Rate: 280, PaidFrom: 'Payable', PriceIncludesVat: true, VatRate: 0.12, ...more });
+  const engineer = 'Site engineer';
+  for (const TaxSetting of [undefined, none, registered]) await refused(engineer, cement(day, { TaxSetting }), /not registered for VAT/);
+  await refused(engineer, cement(addDays(day, 1), { TaxSetting: none }), /not registered for VAT/);
+  await refused(engineer, cement(addDays(day, 1), { TaxSetting: registered, VatRate: 0.5 }), /not the one in force/);
+  await allowed(engineer, cement(addDays(day, 1), { TaxSetting: registered }));
+  await allowed(engineer, cement(day, { VatRate: 0 }));
 });
 
 test(`A Site engineer writes no billing, ${where}`, async () => {

@@ -1,5 +1,5 @@
 // What a project cost. Costs are only added: a mistake is reversed and the right cost posted.
-import { ZERO, amount, command, create, dated, dec, fail, find, findProject, needText, numberFrom, openDate, rateFrom, stateText, textOf } from './common.mjs';
+import { ZERO, amount, command, create, dated, dec, fail, find, findProject, needText, numberFrom, openDate, rateFrom, stateText, textOf, vatClaimOn } from './common.mjs';
 
 const KINDS = ['Material', 'Labour', 'Equipment', 'Subcontract', 'Other'];
 const SOURCES = ['Cash', 'Bank', 'EWallet', 'Payable', 'Wages', 'Stock'];
@@ -26,11 +26,12 @@ export async function addCost(store, input, ctx) {
   const [qty, rate] = [numberFrom(input.qty ?? 1, 'qty', 'The quantity'), numberFrom(input.rate, 'rate', 'The rate')];
   if (!qty || qty.cmp(ZERO) <= 0) fail('The quantity must be above zero.', 'qty');
   if (!rate || rate.cmp(ZERO) <= 0) fail('The rate must be above zero.', 'rate');
+  const VatRate = rateFrom(input.vatRate, 'vatRate', 'VAT');
   const id = ctx.id();
   const data = {
     Project: project.id, WorkItem: input.workItem, Kind: input.kind, ...dated(date), Description: needText(input.description, 'Write what was bought or done.', 'description'),
     Party: textOf(input.party), Item: input.item, Qty: qty.toNumber(), Unit: textOf(input.unit) || 'lot', Rate: rate.toNumber(), PriceIncludesVat: Boolean(input.priceIncludesVat ?? true),
-    VatRate: rateFrom(input.vatRate, 'vatRate', 'VAT'), PaidFrom: input.paidFrom, Reference: input.reference, SourceKey: input.sourceKey,
+    VatRate, TaxSetting: VatRate > 0 ? await vatClaimOn(store, date, 'vatRate') : undefined, PaidFrom: input.paidFrom, Reference: input.reference, SourceKey: input.sourceKey,
   };
   const { Cost, InputVat, Paid } = store.preview('projectCost', data);
   return command(ctx, input, [create('projectCost', id, data)], { id, cost: Cost, inputVat: InputVat, paid: Paid });

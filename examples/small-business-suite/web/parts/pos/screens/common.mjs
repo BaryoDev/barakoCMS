@@ -11,6 +11,9 @@ export const flat = (entry) => ({ ...entry.data, id: entry.id, state: entry.stat
 export const isPractice = (store) => store instanceof LocalStore;
 export const customerName = (c) => (c ? c.Company || [c.FirstName, c.LastName].filter(Boolean).join(' ') : '');
 export const staffOf = (staff, user) => staff.find((s) => s.UserId && s.UserId === user.id) ?? null;
+/** The VAT inside a sum. A business that is not registered for VAT has nothing to say about it. */
+export const vatRows = (v, saysVat) => (saysVat ? [['VAT sales', v.vatable, 'note'], ['VAT', v.vat, 'note'], ['VAT-exempt sales', dec(v.exempt).add(dec(v.zeroRated)), 'note']] : []);
+export const withoutVat = (columns, saysVat) => (saysVat ? columns : columns.filter((column) => column.key !== 'vat'));
 export const phraseOf = (error) => error?.message ?? String(error);
 
 export const SALE_STATE = {

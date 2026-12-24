@@ -125,7 +125,7 @@ async function moneyOffNeedsApproval(desk) {
   assert.equal((await desk.lines()).length, 13);
   // One approval covers several lines, but not more than its amount together.
   const small = await desk.agreed({ Amount: 80 });
-  const off = () => desk.line({ Kind: 'Deduction', UnitPrice: -50, TakenOff: 50, ApprovedBy: desk.boss, Approval: small });
+  const off = () => desk.line({ Kind: 'Deduction', UnitPrice: -50, TakenFrom: desk.main.id, TakenOff: 50, ApprovedBy: desk.boss, Approval: small });
   await desk.send(off());
   await desk.refuses(off(), NEEDS, 'a second deduction on the same approval');
 }
@@ -309,7 +309,7 @@ test('A guest cannot come in on the room somebody else took, and the room they t
 async function endedInTurn(desk) {
   const { store, ctx, booking } = desk;
   const move = (transition, data) => ({ op: 'transition', id: booking, transition, data });
-  const use = { op: 'create', contentType: 'roomUse', id: ctx.id(), data: { Room: ctx.free, Booking: booking, RoomNight: desk.night.RoomNight, EnteredOn: ctx.businessDate } };
+  const use = { op: 'create', contentType: 'roomUse', id: ctx.id(), data: { Room: desk.night.Room, Booking: booking, RoomNight: desk.night.RoomNight, EnteredOn: ctx.businessDate } };
   const alone = { 'a cancel': [move('Cancel', { EndReason: 'By hand', Key: booking })], 'a no show': [move('MarkNoShow', { EndReason: 'By hand', Key: booking })], 'a check-in': [use, move('CheckIn', { ActualIn: new Date(ctx.now).toISOString(), Staying: true, RoomTaken: use.id })] };
   assert.equal(Object.keys(alone).length, 3);
   for (const [what, steps] of Object.entries(alone)) {

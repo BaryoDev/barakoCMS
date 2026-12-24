@@ -1,7 +1,8 @@
 import { html, Dialog, Form, Stack, Columns, Row, Choice, Select, MoneyInput, TextInput, Button, Facts, Notice, useForm, useAction, dec, money } from '../../../shell/kit.mjs';
 import { takePayment, takeDeposit, useDeposit } from '../commands.mjs';
+import { DrawerChoice } from './drawer.mjs';
 import { AgreedBox, noApproval, runAgreed } from './approver.mjs';
-import { above, inUse, said } from './common.mjs';
+import { above, inUse, said, billOf } from './common.mjs';
 
 const BILLS = ['20', '50', '100', '200', '500', '1000'];
 const readable = (text) => /^\d+(\.\d{1,2})?$/.test(text ?? '');
@@ -21,7 +22,7 @@ export function PayDialog(props) {
   return html`<${Pay} ...${props} deposit=${mode === 'deposit'} />`;
 }
 
-function Pay({ store, ctx, run, data, lists, deposit, onClose }) {
+function Pay({ store, ctx, run, drawer, data, lists, deposit, onClose }) {
   const { booking, totals } = data;
   const due = above(totals.balance) ? dec(totals.balance).toFixed(2) : '';
   const methods = inUse(lists.payMethod).filter((m) => m.Kind !== 'FromDeposit' && !(deposit && m.Kind === 'OnCredit'));
@@ -52,6 +53,7 @@ function Pay({ store, ctx, run, data, lists, deposit, onClose }) {
   return html`<${Dialog} open title=${deposit ? 'Take a deposit' : 'Take payment'} onClose=${onClose}>
     <${Form} form=${form} big submitLabel=${deposit ? 'Save the deposit' : 'Save the payment'} hotkey="F9" onCancel=${onClose}><${Stack}>
       ${!deposit && html`<${Facts} items=${[['Guest', booking.GuestName], ['Left to pay', money(due || 0, { currency: true })], above(totals.depositHeld) && ['Deposit held', money(totals.depositHeld, { currency: true })]]} />`}
+      <${DrawerChoice} drawer=${drawer} />
       ${list.length <= 6 ? html`<${Choice} label="Paid by" required options=${list} ...${form.field('method')} />` : html`<${Select} label="Paid by" required options=${list} ...${form.field('method')} />`}
       <${MoneyInput} label=${deposit ? 'Deposit' : 'Amount to pay'} big required min="0" autoFocus=${deposit} ...${form.field('amount')} />
       ${method?.Kind === 'Cash' && html`<div>
@@ -72,7 +74,7 @@ function FromDeposit({ run, data, totals, onClose, open }) {
   const amount = dec(totals.depositHeld).cmp(dec(totals.balance)) > 0 ? dec(totals.balance) : dec(totals.depositHeld);
   const left = dec(totals.balance).sub(amount);
   const go = () => act.go(async () => {
-    await run(useDeposit, { booking: data.booking.id, amount: amount.toFixed(2) }, { saved: said(`Deposit of ${money(amount, { currency: true })} used on bill ${data.booking.Number}`, left.isZero() ? 'Nothing is left to pay.' : `${money(left, { currency: true })} is left to pay.`) });
+    await run(useDeposit, { booking: data.booking.id, amount: amount.toFixed(2) }, { saved: said(`Deposit of ${money(amount, { currency: true })} used on ${billOf(data.booking)}`, left.isZero() ? 'Nothing is left to pay.' : `${money(left, { currency: true })} is left to pay.`) });
     onClose();
   });
   return html`<${Dialog} open title="Use the deposit" size="small" onClose=${onClose} footer=${html`<${Button} onClick=${() => open('pay')}>Take other payment<//><${Button} main busy=${act.busy} onClick=${go}>Use ${money(amount)}<//>`}>

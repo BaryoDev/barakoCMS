@@ -44,7 +44,7 @@ export class Shop {
     shop.place = await shop.add('location', { Name: 'Store', Kind: 'Store' });
     shop.supplier = await shop.add('supplier', { Name: 'Sample supplier' });
     await shop.add('taxSetting', {
-      EffectiveFrom: '2000-01-01', VatRegistered: true, VatRate: number(vatRate), PricesIncludeVat: true, SeniorRate: number(seniorRate), PwdRate: number(seniorRate), ServiceRate: 0, RoomShare: 'OwnShare',
+      EffectiveFrom: '2000-01-01', VatRegistered: !dec(vatRate).isZero(), VatRate: number(vatRate), PricesIncludeVat: true, SeniorRate: number(seniorRate), PwdRate: number(seniorRate), ServiceRate: 0, RoomShare: 'OwnShare',
     });
     await shop.add('stockSetting', { BelowZero: 'Warn', Location: shop.place });
     await shop.add('shopSetting', { Location: shop.place, OverCredit: 'Approve', CreditDays: 15 });

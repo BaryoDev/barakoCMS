@@ -4,7 +4,7 @@
 import { STEP_LIMIT, command, create, fail, isBlank, transition } from '../../inventory/commands/common.mjs';
 import { note } from '../../hotel/commands/approvals.mjs';
 import { approvalFor, isApproval } from '../../shared/approval.mjs';
-import { closeShift, collect, dropTicket, parkTicket, returnGoods, sell, voidSale } from '../commands.mjs';
+import { addLayawayDeposit, cancelLayaway, closeShift, collect, dropTicket, parkTicket, releaseLayaway, returnGoods, sell, startLayaway, voidSale } from '../commands.mjs';
 import { quick } from './catalog.mjs';
 
 const mayLog = (store) => Boolean(store.definition('auditNote')) && store.can('create', 'auditNote');
@@ -34,12 +34,22 @@ const noted = (make) => async (store, { log, by, ...input }, ctx) => {
   return { ...made, steps: [...made.steps, ...notes] };
 };
 
-/** A held entry keeps the customer it was held for, so a sale that no longer has one is saved as a new sale and the held entry is dropped with it. */
-export const sellNoted = noted(async (store, { withoutCustomer, ticket, ...input }, ctx) => {
-  if (!withoutCustomer) return sell(quick(store), { ...input, ticket }, ctx);
+/** A held entry keeps the customer and the delivery it was held for, so a sale that no longer has them is saved as a new sale and the held entry is dropped with it. */
+export const sellNoted = noted(async (store, { asNew, ticket, ...input }, ctx) => {
+  if (!asNew) return sell(quick(store), { ...input, ticket }, ctx);
   const made = await sell(quick(store), { ...input, approval: undefined }, ctx);
-  return { ...made, steps: [transition(ticket, 'Cancel', { EndReason: 'Finished as a sale without a customer.' }), ...made.steps] };
+  return { ...made, steps: [transition(ticket, 'Cancel', { EndReason: 'Finished as a new sale.' }), ...made.steps] };
 });
+/** A held sale that becomes a layaway is dropped with it. Its approval was for the held entry, so the layaway has its own. */
+export const layawayNoted = noted(async (store, { ticket, ...input }, ctx) => {
+  if (!ticket) return startLayaway(quick(store), input, ctx);
+  const lines = input.lines.map(({ keptPrice, ...line }) => line);
+  const made = await startLayaway(quick(store), { ...input, lines, approval: undefined, id: undefined }, ctx);
+  return { ...made, steps: [transition(ticket, 'Cancel', { EndReason: 'Put aside as a layaway.' }), ...made.steps] };
+});
+export const depositNoted = noted(addLayawayDeposit);
+export const releaseNoted = noted(releaseLayaway);
+export const cancelLayawayNoted = noted(cancelLayaway);
 export const parkNoted = noted((store, input, ctx) => parkTicket(quick(store), input, ctx));
 export const dropNoted = noted(dropTicket);
 export const voidNoted = noted(voidSale);

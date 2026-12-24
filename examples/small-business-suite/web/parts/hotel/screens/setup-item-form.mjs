@@ -69,7 +69,7 @@ function Prices({ form, tax }) {
   return html`<${Columns} min=${170}>
       <${MoneyInput} label="Cost" min="0" ...${form.field('Cost')} onValue=${setCost} /><${QuantityInput} label="Mark-up" unit="%" places=${2} ...${form.field('markup')} onValue=${setMarkup} />
       <${MoneyInput} label="Price" min="0" ...${form.field('Price')} onValue=${setPrice} /><//>
-    <p class="hint">${e.amount === null ? 'Type a cost and a mark-up to work out the price, or type the price.' : `Each ${v.Unit || 'one'} earns ${money(e.amount, { currency: true })} after VAT, ${e.percent}% of the price without VAT.`}</p>`;
+    <p class="hint">${e.amount === null ? 'Type a cost and a mark-up to work out the price, or type the price.' : `Each ${v.Unit || 'one'} earns ${money(e.amount, { currency: true })} ${tax?.VatRegistered ? 'after VAT, ' : 'or '}${e.percent}% of the price${tax?.VatRegistered ? ' without VAT' : ''}.`}</p>`;
 }
 
 function Units({ form }) {

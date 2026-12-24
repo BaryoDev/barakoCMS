@@ -2,7 +2,7 @@
 // posting at once cannot both build on the same figures: the second is refused by the server and tries again.
 import { contractItems, entriesOf, percentsOf, positionOf, standing } from '../position.mjs';
 import {
-  ZERO, amount, amountAboveZero, command, create, dated, dec, fail, find, findProject, moneyFrom, needText, numberFrom, openDate, stateText, textOf,
+  ZERO, amount, amountAboveZero, command, create, dated, dec, fail, find, findProject, moneyFrom, needText, numberFrom, openDate, stateText, textOf, vatOfContract,
 } from './common.mjs';
 
 const MEANS = ['Cash', 'Card', 'Cheque', 'EWallet', 'BankTransfer'];
@@ -34,7 +34,7 @@ export async function billAdvance(store, input, ctx) {
 }
 
 /** What a progress billing would hold, for the screen and for the command: { lines, data, preview }. */
-export async function draftProgress(store, input, { project, entries, position }) {
+export async function draftProgress(store, input, { project, entries, position, date }) {
   const items = await contractItems(store, project.id);
   const before = percentsOf(entries);
   const typed = new Map((input.percents ?? []).map(({ item, percent }) => [item, numberFrom(percent, 'percents', 'The percent') ?? ZERO]));
@@ -48,8 +48,8 @@ export async function draftProgress(store, input, { project, entries, position }
     return { Item: id, Estimate: data.Estimate, Percent: percent.toNumber(), Base: data.Amount, Amount: amount(data.Amount).mul(percent).div(HUNDRED).round(2).toNumber() };
   }).filter((line) => line.Percent > 0);
   const toDate = lines.reduce((sum, line) => sum.add(amount(line.Amount)), ZERO);
-  const { RetentionRate, VatRate } = project.data;
-  const data = { Kind: 'Progress', Progress: lines, GrossToDate: toDate.toNumber(), PreviousGross: position.billed.toNumber(), RetentionRate, VatRate };
+  const { RetentionRate } = project.data;
+  const data = { Kind: 'Progress', Progress: lines, GrossToDate: toDate.toNumber(), PreviousGross: position.billed.toNumber(), RetentionRate, ...await vatOfContract(store, project, date) };
   const plain = store.preview('projectEntry', data);
   data.Recovery = recoveryOf(input, project, position, { gross: amount(plain.Gross), retention: amount(plain.Retention), isLast: toDate.eq(position.contract) }).toNumber();
   return { lines, data, preview: store.preview('projectEntry', data) };

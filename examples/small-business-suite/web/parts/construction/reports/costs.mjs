@@ -13,7 +13,7 @@ const sumOf = (entries, field = 'Cost') => entries.reduce((sum, { data }) => sum
 const byKind = (entries) => Object.fromEntries(KINDS.map((kind) => [kind, money(sumOf(entries.filter(({ data }) => data.Kind === kind)))]));
 
 /**
- * Budget against actual cost by work item, both without VAT. `earned` is the budget times the percent billed; above the
+ * Budget against actual cost by work item, both without the VAT that can be claimed. `hasVat` says whether there was any. `earned` is the budget times the percent billed; above the
  * actual cost the item is under budget so far. Costs posted to no work item stand apart in `unassigned`.
  */
 export async function budgetVsActual(store, { project, to }) {
@@ -34,7 +34,7 @@ export async function budgetVsActual(store, { project, to }) {
   const loose = costs.filter((cost) => !known.has(cost.data.WorkItem));
   const [budget, earned, actual] = [total(rows.map((row) => row.budget.total)), total(rows.map((row) => row.earned)), sumOf(costs)];
   return {
-    rows, unassigned: { ...byKind(loose), total: money(sumOf(loose)) },
+    rows, unassigned: { ...byKind(loose), total: money(sumOf(loose)) }, hasVat: costs.some(({ data }) => data.InputVat) || entries.some(({ data }) => data.Vat),
     totals: { budget: money(budget), earned: money(earned), actual: money(actual), variance: money(earned.sub(actual)), left: money(budget.sub(actual)) }, capped: costs.incomplete || entries.incomplete,
   };
 }

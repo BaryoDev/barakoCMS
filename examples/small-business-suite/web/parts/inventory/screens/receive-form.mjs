@@ -1,7 +1,7 @@
 import { html, Button, Checkbox, Choice, Columns, Form, MoneyInput, Notice, Panel, QuantityInput, Row, Select, Stack, TextInput, addDays, checkQuantity, dec, money, qty, showDate, sum, useForm, useLoad, useState } from '../../../shell/kit.mjs';
 import { staffOf } from '../../hotel/commands/rooms.mjs';
 import { receiveDelivery } from '../commands.mjs';
-import { isBlank } from '../commands/common.mjs';
+import { isBlank, taxOn } from '../commands/common.mjs';
 import { ItemPicker, PlaceSelect, above, asOptions, factorOf, holds, inUse, runNumbered, unitOptions } from './common.mjs';
 import { LineList, Narrow, Wide, focusLine, lineTotal, toNextBox } from './lines.mjs';
 import { ItemDialog } from './item-dialog.mjs';
@@ -19,6 +19,7 @@ const linesOf = (order, extra, lists) => [
 export function ReceiveForm({ store, ctx, run, navigate, order, lists }) {
   const [fresh, setFresh] = useState(null);
   const me = useLoad(() => staffOf(store, ctx), [store, ctx.user.id]);
+  const registered = useLoad(async () => Boolean((await taxOn(store, ctx.businessDate)).VatRegistered), [store, ctx.businessDate]);
   const nowOf = (v, row) => v[`now-${row.key}`] ?? (row.free ? '' : String(row.left));
   const costFor = (v, row) => v[`cost-${row.key}`] ?? cost2(row.cost);
   const overBy = (v, row) => (row.free ? dec(0) : read(nowOf(v, row)).sub(row.left));
@@ -40,7 +41,7 @@ export function ReceiveForm({ store, ctx, run, navigate, order, lists }) {
         ...(row.free ? { item: row.item.id, unit: v[`unit-${row.key}`] } : { orderLine: row.line.id }), qty: nowOf(v, row), unitCost: costFor(v, row), amountOff: (v.cheaper && v[`off-${row.key}`]) || undefined, overReason: overBy(v, row).cmp(0) > 0 ? v[`why-${row.key}`].trim() : undefined, free: Boolean(v[`gift-${row.key}`]),
       }));
       const supplier = lists.suppliers.find((s) => s.id === v.supplier);
-      const input = { order: order?.id, supplier: v.supplier, location: v.place, supplierInvoice: v.invoice.trim() || undefined, termsDays: v.terms === '' ? undefined : Number(v.terms), receivedBy: v.by || me.value?.id, note: v.note.trim() || undefined, includesVat: v.vat === 'yes', lines };
+      const input = { order: order?.id, supplier: v.supplier, location: v.place, supplierInvoice: v.invoice.trim() || undefined, termsDays: v.terms === '' ? undefined : Number(v.terms), receivedBy: v.by || me.value?.id, note: v.note.trim() || undefined, includesVat: registered.value === false || v.vat === 'yes', lines };
       await runNumbered({ run, store }, receiveDelivery, input, (number, r) => ({
         title: `Delivery ${number} saved, ${money(r.result.total, { currency: true })} owed to ${supplier.Name}`,
         detail: `Stock is up. ${order ? (r.result.orderComplete ? 'The order is complete.' : 'The rest is still to come.') : ''} If a line is wrong, open the delivery and take that line back.`.replace('  ', ' '),
@@ -73,7 +74,8 @@ export function ReceiveForm({ store, ctx, run, navigate, order, lists }) {
     <${Narrow}><${Panel} title="Their paper"><${Stack}>
       <${Columns} min=${220}><${TextInput} label="Their delivery or invoice number" ...${form.field('invoice')} /><${QuantityInput} label="Days to pay" unit="days" places=${0} hint=${due ? `To be paid by ${showDate(due)}` : ''} ...${form.field('terms')} />
         <${PlaceSelect} label="Put into" places=${lists.places} ...${form.field('place')} /><${Select} label="Received by" options=${asOptions(lists.staff)} ...${form.field('by')} value=${v.by || (me.value?.id ?? '')} /><//>
-      ${supplier?.ChargesVat && html`<${Choice} label="Do the costs on it include VAT?" options=${[{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No, VAT is added' }]} ...${form.field('vat')} />`}
+      ${supplier?.ChargesVat && registered.value === false && html`<p class="hint">Type each cost with the VAT in it. Your business is not registered for VAT, so that VAT is part of what the goods cost you.</p>`}
+      ${supplier?.ChargesVat && registered.value && html`<${Choice} label="Do the costs on it include VAT?" options=${[{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No, VAT is added' }]} ...${form.field('vat')} />`}
       <${TextInput} label="Note" ...${form.field('note')} />
       <p class="hint">It is entered for today, ${showDate(ctx.businessDate)}.</p>
     <//><//><//>

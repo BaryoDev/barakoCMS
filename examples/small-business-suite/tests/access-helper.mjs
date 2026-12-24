@@ -9,6 +9,7 @@ import { buildPackages, readParts } from '../tools/build-package.mjs';
 import { PasswordFile, STAFF_DOMAIN } from '../tools/setup-business.mjs';
 import { ApiStore } from '../web/engine/api-store.mjs';
 import { LocalStore } from '../web/engine/local-store.mjs';
+import { taxSettings } from './books-helper.mjs';
 import { ACCOUNTS } from '../web/parts/books/chart.mjs';
 
 const { files } = buildPackages(readParts(fileURLToPath(new URL('../package/parts', import.meta.url))));
@@ -59,7 +60,7 @@ class Local extends Business {
     this.people = Object.fromEntries(Object.keys(WHO).map((role) => [role, { id: id(), name: `The ${role}`, roles: [role] }]));
     this.store = new LocalStore(packageDocument, { user: this.people.Owner, selfTransitions, timeZone: 'Asia/Manila', clock: () => this.now() });
     const steps = Object.entries(this.people).map(([role, user]) => make('staff', { Name: user.name, Position: role, UserId: user.id }, (this.staff[role] = id())));
-    await this.allowed('Owner', ...steps, ...ACCOUNTS.map((account) => make('account', { ...account })));
+    await this.allowed('Owner', ...steps, ...ACCOUNTS.map((account) => make('account', { ...account })), ...taxSettings([{ from: '2020-01-01' }]));
     return this;
   }
 

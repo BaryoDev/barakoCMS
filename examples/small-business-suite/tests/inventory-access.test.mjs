@@ -8,7 +8,7 @@ import { ApiStore } from '../web/engine/api-store.mjs';
 import { submit } from '../web/demo/shop.mjs';
 import { levelId } from '../web/parts/inventory/commands/common.mjs';
 import * as stock from '../web/parts/inventory/commands.mjs';
-import { openSuggestions } from '../web/parts/inventory/reports.mjs';
+import { openSuggestions, stockOnHand } from '../web/parts/inventory/reports.mjs';
 import * as till from '../web/parts/pos/commands.mjs';
 import { addDays } from '../web/shell/dates.mjs';
 import { setUpBusiness } from '../tools/setup-business.mjs';
@@ -87,6 +87,23 @@ test('Nobody changes stock without the line that tells why, and what was started
   await send('cashier', move(level, 'Issue', { MoveQty: 5 }));
   await run('cashier', till.sell, { lines: [{ item, qty: 1 }], payments: [{ method: cash }] });
   assert.deepEqual(await onHand(), [14, 84, 6, 'Ready']);
+});
+
+test('A movement nobody finished changes no figure on the screens, and a count or an adjustment that agrees with the shelf clears it', async () => {
+  for (const [started, data] of [['Issue', { MoveQty: 5 }], ['Receive', { MoveQty: 5, GivenValue: 100 }]]) {
+    const { as, run, item, level, place, send, onHand } = await start();
+    const shown = async () => { const [row] = (await stockOnHand(as('owner'), { location: place })).rows.filter((each) => each.item === item); return [row.qty, row.value]; };
+    await send('clerk', move(level, started, data));
+    assert.equal((await onHand())[3], 'Moving');
+    assert.deepEqual(await shown(), [20, 120]);
+    const { id: count } = await run('clerk', stock.recordCount, { location: place, lines: [{ item, counted: 20 }] });
+    await run('owner', stock.postCount, { count });
+    assert.deepEqual([await onHand(), await shown()], [[20, 120, 6, 'Ready'], [20, 120]]);
+
+    await send('clerk', move(level, started, data));
+    await run('owner', stock.adjustStock, { reason: 'Correction', lines: [{ item, newQty: 20 }] });
+    assert.deepEqual(await onHand(), [20, 120, 6, 'Ready']);
+  }
 });
 
 test('A movement with its line is settled and not undone, and it has one line only', async () => {

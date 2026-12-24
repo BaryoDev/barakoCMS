@@ -1,6 +1,6 @@
 import { html, Dialog, Form, Stack, Button, DateRange, Select, Choice, Checkbox, TextInput, Notice, Loading, useForm, addDays, showDate } from '../../../shell/kit.mjs';
 import { addRoom, removeRoom } from '../commands.mjs';
-import { plural, said, stayText } from './common.mjs';
+import { plural, said, stayText, billOf } from './common.mjs';
 import { Change, useChange } from './bill-change.mjs';
 import { PickedRoom, pickOf, roomLabel, toRoom, useRooms } from './room-picker.mjs';
 import { AgreedBox, Approver, noApproval, runAgreed } from './approver.mjs';
@@ -28,7 +28,7 @@ export function AddRoomDialog({ store, ctx, run, data, lists, subject, onClose }
     initial: { dates: subject ? { from: subject.from, to: subject.to } : { from: first, to: last }, pick: subject ? pickOf({ id: subject.room, rates: [] }) : null, reason: '', ...noApproval },
     check: (v) => ({ dates: !(v.dates.from < v.dates.to) && 'Choose both dates.', room: !v.pick && 'Choose a room.' }),
     submit: async (v) => {
-      await runAgreed({ store, ctx, run, staff: lists.staff }, addRoom, toInput(v), v, belowList(v.pick, room) || change?.asks, { saved: said(`Room ${codeOf(v.pick.room)} added to bill ${booking.Number}`, `${stayText(v.dates.from, v.dates.to)}.`) });
+      await runAgreed({ store, ctx, run, staff: lists.staff }, addRoom, toInput(v), v, belowList(v.pick, room) || change?.asks, { saved: said(`Room ${codeOf(v.pick.room)} added to ${billOf(booking)}`, `${stayText(v.dates.from, v.dates.to)}.`) });
       onClose();
     },
   });
@@ -56,7 +56,7 @@ export function RemoveRoomDialog({ store, ctx, run, data, lists, onClose }) {
     initial: { room: mine.length === 1 ? mine[0].id : '', which: 'all', nights: [], reason: '', ...noApproval },
     check: (v) => ({ which: v.which === 'some' && v.nights.length === 0 && 'Tick at least one day.' }),
     submit: async (v) => {
-      await runAgreed({ store, ctx, run, staff: lists.staff }, removeRoom, toInput(v), v, change?.asks, { saved: said(`Room ${mine.find((r) => r.id === v.room).Code} taken off bill ${booking.Number}`, v.which === 'all' ? 'All its days to come are free again.' : `${plural(v.nights.length, 'day')} free again.`) });
+      await runAgreed({ store, ctx, run, staff: lists.staff }, removeRoom, toInput(v), v, change?.asks, { saved: said(`Room ${mine.find((r) => r.id === v.room).Code} taken off ${billOf(booking)}`, v.which === 'all' ? 'All its days to come are free again.' : `${plural(v.nights.length, 'day')} free again.`) });
       onClose();
     },
   });

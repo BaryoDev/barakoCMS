@@ -5,6 +5,7 @@ const ask = (text) => ({ text, right: 'ask' });
 
 export const REASON_TEXTS = {
   seniorVatOut: suite('A sale to a senior or PWD is free of VAT, so the VAT comes out first and the 20 percent is taken from what is left.'),
+  notRegistered: suite('A business that is not registered for VAT has no vatable sales and no VAT, so all its sales are listed as sales without VAT.'),
   seniorExempt: suite('What a senior or PWD pays for these goods is an exempt sale, so it is not counted as vatable and holds no VAT.'),
   noVatOnVatFree: suite('Goods sold without VAT hold no VAT for a senior or PWD either. The earlier till worked out VAT on them once the box was ticked.'),
   seniorAllGoods: suite('Every item of the ticket that allows the discount gets it, also one scanned after the senior or PWD was entered.'),
@@ -19,6 +20,7 @@ export const REASON_TEXTS = {
   linesAddUp: ask('Each line is rounded to the centavo before adding, so the lines shown always add up to the total shown.'),
   aboveZero: suite('A quantity must be more than zero, so this is refused and has no figures. Goods going back have an entry of their own.'),
   fourDecimals: suite('A quantity can have up to four decimals, so one with more is refused and nothing is recorded for it.'),
+  tenMillion: suite('The suite takes at most PHP 10,000,000.00 as one price or one payment. This sale is above that, so the suite refuses it and nothing is sold for it.'),
   wholeCentavos: suite('Cash has at most two decimals, so an amount with more is refused and nothing is sold for it.'),
   zeroLineLeftOut: suite('A line of a delivery with nothing received is left out, because there is nothing to record.'),
   nothingToSave: suite('There is nothing to save without a line that has a quantity, so there is no total.'),

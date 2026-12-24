@@ -1,8 +1,9 @@
-import { html, Screen, Panel, Stack, Columns, Button, Facts, Loading, Notice, TextInput, Form, useForm, useEffect, useLoad, useState, dec, money, showDate, showTime } from '../../../shell/kit.mjs';
+import { html, Screen, Panel, Stack, Row, Columns, Button, Facts, Loading, Notice, TextInput, Form, useForm, useEffect, useLoad, useState, dec, money, showDate, showTime } from '../../../shell/kit.mjs';
 import { openShift } from '../commands.mjs';
 import { dayReport, inHouse, shiftReport } from '../reports.mjs';
 import { ListTable } from './list-table.mjs';
-import { CHARGE_KINDS, above, below, plural, said, useLists, useRows, useShift } from './common.mjs';
+import { CHARGE_KINDS, above, below, plural, said, useLists, useRows, isManager, named, numberColumn, NO_NUMBER } from './common.mjs';
+import { useShift } from './drawer.mjs';
 import { CashCount, countGiven, countTotal } from './cash-count.mjs';
 import { CloseShift } from './shift-close.mjs';
 import { MoneySheet, cashRows, meansName, overShortWords, paymentColumns } from './money-report.mjs';
@@ -10,34 +11,43 @@ import { ReportPrint as PrintSheet } from './report-kit.mjs';
 import { Sums } from './sums.mjs';
 
 export function Shift({ store, ctx, run, navigate, params }) {
-  const { shift, loading } = useShift(store, ctx);
+  const { own, open, drawers, choose, loading } = useShift(store, ctx);
   const past = useRows(store, 'shift', { state: 'Closed', limit: 400 });
-  const shown = params.id ?? shift?.id;
+  const shown = params.id ?? own?.id;
   // The form must not change under somebody who is already counting, so it waits once for the staff and the earlier shifts.
+  const others = drawers.filter((d) => d.id !== shown);
   const lists = useLists(store, ['staff']);
   const [ready, setReady] = useState(false);
   useEffect(() => { if (!loading && !past.loading && lists.value) setReady(true); }, [loading, past.loading, lists.value]);
   if (!shown && lists.error) return html`<${Screen} title="Shift"><${Loading} of=${lists}>${() => null}<//><//>`;
   if (!shown && !ready) return html`<${Screen} title="Shift"><p class="waiting" role="status">Getting the shift...</p><//>`;
-  if (!shown) return html`<${OpenShift} ...${{ ctx, run, past: past.rows, staff: lists.value.staff, navigate }} />`;
-  return html`<${OneShift} key=${shown} ...${{ store, ctx, run, navigate, id: shown, past: past.rows, current: shift }} />`;
+  if (!shown) return html`<${OpenShift} ...${{ ctx, run, past: past.rows, open, others, choose, staff: lists.value.staff, navigate }} />`;
+  return html`<${OneShift} key=${shown} ...${{ store, ctx, run, navigate, id: shown, past: past.rows, own, others }} />`;
 }
 
 function PastShifts({ rows, navigate }) {
   return html`<${Panel} title="Earlier shifts"><${ListTable} caption="Earlier shifts" file="shifts" rows=${rows} sort="-Number" pageSize=${20} onOpen=${(s) => navigate('hotel-shift', { id: s.id })}
     empty=${{ title: 'No closed shifts yet' }} columns=${[
-      { key: 'Number', title: 'Shift' }, { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'OpenedAt', title: 'Opened', type: 'datetime' }, { key: 'ClosedAt', title: 'Closed', type: 'datetime' },
+      numberColumn('Shift'), { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'OpenedAt', title: 'Opened', type: 'datetime' }, { key: 'ClosedAt', title: 'Closed', type: 'datetime' },
       { key: 'CountedCash', title: 'Cash counted', type: 'money' }, { key: 'OverShort', title: 'Over or short', type: 'money' }]} /><//>`;
 }
 
-function OpenShift({ ctx, run, past, staff, navigate }) {
-  const last = [...past].sort((a, b) => (a.ClosedAt < b.ClosedAt ? 1 : -1))[0];
+/** The drawers other people work from now, for an owner or supervisor who has to look or to close one. */
+function OtherShifts({ others, navigate }) {
+  return others.length > 0 && html`<${Panel} title="Other open shifts"><${Row}>${others.map((d) => html`<${Button} key=${d.id} onClick=${() => navigate('hotel-shift', { id: d.id })}>${d.name}<//>`)}<//><//>`;
+}
+
+function OpenShift({ ctx, run, past, open, others, choose, staff, navigate }) {
+  const inUse = open.map((s) => s.Drawer);
+  const last = [...past].sort((a, b) => (a.ClosedAt < b.ClosedAt ? 1 : -1)).find((s) => !inUse.includes(s.Drawer));
   const me = staff.find((s) => s.UserId && s.UserId === ctx.user.id);
   const form = useForm({
-    draft: 'hotel-open-shift', initial: { drawer: last?.Drawer ?? 'Front desk', count: {} },
+    draft: 'hotel-open-shift', initial: { drawer: last?.Drawer ?? (inUse.includes('Front desk') ? '' : 'Front desk'), count: {} },
+    check: (v) => ({ drawer: inUse.includes(v.drawer.trim()) && 'Somebody else has a shift open with this drawer. Type the name of yours.' }),
     submit: async (v) => {
       const cash = countTotal(v.count);
       const done = await run(openShift, { drawer: v.drawer.trim(), cashier: me?.id, openingCash: cash.toFixed(2), openingCount: countGiven(v.count) }, { saved: said('The shift is open', `It starts with ${money(cash, { currency: true })} in the drawer.`) });
+      choose(null);
       ctx.update({ shift: done.result.id });
       return done;
     },
@@ -48,7 +58,7 @@ function OpenShift({ ctx, run, past, staff, navigate }) {
     ${!me && html`<${Notice} tone="wait" title="You cannot open a shift yet">Your sign-in is not linked to your name in the staff list. Ask the owner to link it in Setup, Staff.<//>`}
     <${Form} form=${form} big submitLabel="Open the shift" hotkey="F9"><${Stack}>
       <p>Count the cash in the drawer before you take any money. Type how many pieces there are of each.</p>
-      ${last && html`<${Notice} tone="info" title=${`Shift ${last.Number} closed with ${money(last.CountedCash, { currency: true })}`}>If cash was taken to the bank since then, count what is there now.<//>`}
+      ${last && html`<${Notice} tone="info" title=${`${named('Shift', last.Number)} closed with ${money(last.CountedCash, { currency: true })}`}>If cash was taken to the bank since then, count what is there now.<//>`}
       <${CashCount} ...${form.field('count')} />
       ${before && !counted.isZero() && !counted.eq(dec(before.CountedCash)) && html`<${Notice} tone="wait" title=${`${money(counted.sub(dec(before.CountedCash)).abs(), { currency: true })} ${above(counted.sub(dec(before.CountedCash))) ? 'more' : 'less'} than when this drawer was closed`}>Find out why before you open, or carry on if the cash was moved on purpose.<//>`}
       <${Columns} min=${220}>
@@ -56,6 +66,7 @@ function OpenShift({ ctx, run, past, staff, navigate }) {
         <${TextInput} label="Drawer" required ...${form.field('drawer')} />
       <//>
     <//><//>
+    <${OtherShifts} others=${others} navigate=${navigate} />
     <${PastShifts} rows=${past} navigate=${navigate} />
   <//>`;
 }
@@ -65,7 +76,7 @@ async function readShift(store, id, ctx) {
   const report = await shiftReport(store, { shift: id }, ctx);
   const date = report.shift.BusinessDate;
   const [day, inside] = await Promise.all([dayReport(store, { date }, ctx), report.shift.state === 'Open' ? inHouse(store, { date }, ctx) : { rows: [] }]);
-  return { ...report, vat: day.vat, chargesByKind: day.chargesByKind, stillHere: inside.rows.filter((g) => g.overdue && dec(g.balance).isZero()), overpaid: inside.rows.filter((g) => below(g.balance)) };
+  return { ...report, vat: day.vat, saysVat: day.saysVat, chargesByKind: day.chargesByKind, stillHere: inside.rows.filter((g) => g.overdue && dec(g.balance).isZero()), overpaid: inside.rows.filter((g) => below(g.balance)) };
 }
 
 function Reminders({ r, navigate }) {
@@ -76,19 +87,20 @@ function Reminders({ r, navigate }) {
 
 function Sales({ r }) {
   return html`<${Panel} title=${`Sales of ${showDate(r.shift.BusinessDate, 'short')}`}><p class="hint">Every charge dated that day, by all shifts, paid or not.</p>
-    <${Sums} label="Sales of the day" rows=${[...r.chargesByKind.map((k) => [`${CHARGE_KINDS[k.kind] ?? k.kind} (${k.count})`, k.total]), ['Total charges', r.vat.total, 'total'], ['VAT in it', r.vat.vat, 'note'], ['Senior and PWD discount given', r.vat.statutoryDiscount, 'note']]} /><//>`;
+    <${Sums} label="Sales of the day" rows=${[...r.chargesByKind.map((k) => [`${CHARGE_KINDS[k.kind] ?? k.kind} (${k.count})`, k.total]), ['Total charges', r.vat.total, 'total'], r.saysVat && ['VAT in it', r.vat.vat, 'note'], ['Senior and PWD discount given', r.vat.statutoryDiscount, 'note']]} /><//>`;
 }
 
-function OneShift({ store, ctx, run, navigate, id, past, current }) {
+function OneShift({ store, ctx, run, navigate, id, past, own, others }) {
   const read = useLoad(() => readShift(store, id, ctx), [store, id]);
   const [closing, setClosing] = useState(false);
   const [printing, setPrinting] = useState(false);
   const r = read.value;
   const s = r?.shift;
   const open = s?.state === 'Open';
-  if (closing && open) return html`<${CloseShift} ...${{ store, ctx, run, report: r, onBack: () => setClosing(false), onClosed: () => { setClosing(false); navigate('hotel-shift', { id }); } }} />`;
-  return html`<${Screen} title=${s ? `Shift ${s.Number ?? ''}` : 'Shift'} sub=${s && `${s.Drawer}. Opened ${showTime(s.OpenedAt)}. ${open ? 'Open now' : `Closed ${showTime(s.ClosedAt)}`}`}
-    more=${s && html`${open ? html`<${Button} main icon="lock" hotkey="F9" onClick=${() => setClosing(true)}>Count and close the shift<//>` : !current && html`<${Button} main onClick=${() => navigate('hotel-shift')}>Open a new shift<//>`}<${Button} icon="print" onClick=${() => setPrinting(true)}>Print the shift report<//>`}>
+  const mayClose = open && (s.id === own?.id || isManager(ctx));
+  if (closing && mayClose) return html`<${CloseShift} ...${{ store, ctx, run, report: r, onBack: () => setClosing(false), onClosed: () => { setClosing(false); navigate('hotel-shift', { id }); } }} />`;
+  return html`<${Screen} title=${s ? named('Shift', s.Number) : 'Shift'} sub=${s && `${s.Drawer}. Opened ${showTime(s.OpenedAt)}. ${open ? 'Open now' : `Closed ${showTime(s.ClosedAt)}`}`}
+    more=${s && html`${mayClose ? html`<${Button} main icon="lock" hotkey="F9" onClick=${() => setClosing(true)}>Count and close the shift<//>` : !own && html`<${Button} main onClick=${() => navigate('hotel-shift')}>Open a new shift<//>`}<${Button} icon="print" onClick=${() => setPrinting(true)}>Print the shift report<//>`}>
     <${Loading} of=${read}>${() => html`<${Stack}>
       ${!open && html`<${Notice} tone=${overShortWords(r.overShort) === 'Exact' ? 'good' : 'wait'} title=${overShortWords(r.overShort) === 'Exact' ? 'The cash was exact' : `The cash was ${overShortWords(r.overShort).toLowerCase()} by ${money(String(r.overShort).replace('-', ''), { currency: true })}`}>${s.CloseNote || 'This shift is closed and can no longer change.'}<//>`}
       ${open && html`<${Reminders} r=${r} navigate=${navigate} />`}
@@ -97,9 +109,10 @@ function OneShift({ store, ctx, run, navigate, id, past, current }) {
         <${Panel} title="Money by means">${r.byMeans.length === 0 ? html`<p class="hint">No money was taken yet.</p>` : html`<${Sums} rows=${r.byMeans.map((m) => [`${meansName(m)} (${plural(m.count, 'entry', 'entries')})`, m.net])} label="Money by means" />`}<//>
         <${Sales} r=${r} />
       <//>
-      <${Panel} title="Payments in this shift"><${ListTable} caption="Payments" file=${`shift-${s.Number}-payments`} columns=${paymentColumns} rows=${r.payments} onOpen=${(p) => p.Booking && navigate('hotel-bill', { id: p.Booking })} openLabel="Open the bill of payment" empty=${{ title: 'No payments yet' }} /><//>
+      <${Panel} title="Payments in this shift"><${ListTable} caption="Payments" file=${`shift-${s.Number ?? 'new'}-payments`} columns=${paymentColumns} rows=${r.payments} onOpen=${(p) => p.Booking && navigate('hotel-bill', { id: p.Booking })} openLabel="Open the bill of payment" empty=${{ title: 'No payments yet' }} /><//>
     <//>`}<//>
+    <${OtherShifts} others=${others} navigate=${navigate} />
     <${PastShifts} rows=${past.filter((x) => x.id !== id)} navigate=${navigate} />
-    ${printing && html`<${PrintSheet} store=${store} ctx=${ctx} name="shift-report" title="Shift report" number=${s.Number} copyOf=${{ id: s.id, stamp: [s.state, r.byMeans, r.vat, r.overShort] }} sizes onClose=${() => setPrinting(false)}>${(size) => html`<${MoneySheet} report=${r} title=${showDate(s.BusinessDate)} small=${size === '80mm'} charges=${`Charges dated ${showDate(s.BusinessDate, 'short')}, all shifts`} />`}<//>`}
+    ${printing && html`<${PrintSheet} store=${store} ctx=${ctx} name="shift-report" title="Shift report" number=${s.Number || NO_NUMBER} copyOf=${{ id: s.id, stamp: [s.state, r.byMeans, r.vat, r.overShort] }} sizes onClose=${() => setPrinting(false)}>${(size) => html`<${MoneySheet} report=${r} title=${showDate(s.BusinessDate)} small=${size === '80mm'} charges=${`Charges dated ${showDate(s.BusinessDate, 'short')}, all shifts`} />`}<//>`}
   <//>`;
 }

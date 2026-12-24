@@ -13,7 +13,7 @@ export function ProjectsReport({ store, ctx, navigate }) {
 }
 
 const budgetPaper = (value) => html`<${SheetRows} rows=${budgetFigures(value).map(({ label, value: figure, note }) => [note ? `${label} (${note})` : label, money(figure)])} />
-  <${SheetTable} columns=${onPaper} rows=${budgetRows(value)} /><p>Without VAT. Better or worse is the budget for the work billed so far less what was spent.</p>`;
+  <${SheetTable} columns=${onPaper} rows=${budgetRows(value)} /><p>${value.hasVat && 'Without VAT. '}Better or worse is the budget for the work billed so far less what was spent.</p>`;
 
 export function BudgetReport({ store, ctx }) {
   const projects = useProjects(store, ['Ongoing', 'Completed', 'Closed']);
@@ -46,11 +46,10 @@ export function CostsReport({ store, ctx, run }) {
   const [kind, setKind] = useState('');
   const [shown, setShown] = useState(null);
   const names = new Map(projects.rows.map((row) => [row.id, row.title]));
-  const [what, ...others] = costColumns;
-  const withProject = { ...what, value: (row) => [row.description, names.get(row.project)].filter(Boolean).join(', '), render: (row) => html`${what.render(row)}<br /><span class="hint">${names.get(row.project)}</span>` };
+  const withProject = ([what, ...others]) => [{ ...what, value: (row) => [row.description, names.get(row.project)].filter(Boolean).join(', '), render: (row) => html`${what.render(row)}<br /><span class="hint">${names.get(row.project)}</span>` }, ...others];
   return html`<${ReportPage} ...${{ store, ctx }} deps=${[project, kind]} title="Project costs" sub="Every cost posted to a project." name="project-costs" load=${(range) => costLedger(store, { ...range, project: project || undefined, kind: kind || undefined })}
     filters=${html`<${Columns} min=${220}><${Select} label="Project" value=${project} onValue=${setProject} options=${[{ value: '', label: 'Every project' }, ...projects.rows.map((row) => ({ value: row.id, label: row.title }))]} /><${Select} label="Kind of cost" value=${kind} onValue=${setKind} options=${[{ value: '', label: 'Every kind' }, ...optionsOf(COST_KINDS)]} /><//>`}
-    columns=${() => (project ? costColumns : [withProject, ...others])} sort="-date" onOpen=${setShown} empty=${{ title: 'No costs on these days' }} />
+    columns=${({ rows }) => (project ? costColumns(rows) : withProject(costColumns(rows)))} sort="-date" onOpen=${setShown} empty=${{ title: 'No costs on these days' }} />
     ${shown && html`<${CostDialog} ...${{ store, run }} row=${shown} onClose=${() => setShown(null)} />`}`;
 }
 

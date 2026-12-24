@@ -1,5 +1,5 @@
 import { html, Dialog, Button, Stack, Loading, PrintSheet, SheetRows, SheetTable, dec, money, showDate, showTime, sum, useLoad, useState } from '../../../shell/kit.mjs';
-import { PAYMENT_KINDS, GIVEN_BACK, below, guestName, paidBy, stayText } from './common.mjs';
+import { PAYMENT_KINDS, GIVEN_BACK, below, guestName, paidBy, stayText, numberColumn, NO_NUMBER } from './common.mjs';
 import { eventContract, registrationCard } from '../reports.mjs';
 import { EventPaper } from './paper-event.mjs';
 import { RegistrationPaper } from './paper-registration.mjs';
@@ -10,12 +10,12 @@ import { useCopyMark, withCopy } from './printed.mjs';
 const some = (x) => !dec(x || 0).isZero();
 const shownIf = (label, value, look) => (some(value) ? [label, money(value), look] : null);
 
-function totalRows(t) {
+function totalRows({ totals: t, saysVat }) {
   return [
     ['Total', money(t.charges), 'strong'], shownIf('Paid', t.paid), shownIf('Deposit held', t.depositHeld),
     [below(t.balance) ? 'To give back' : 'Left to pay', money(dec(t.balance).abs()), 'strong'],
-    shownIf('Sales with VAT', t.vatable, 'note'), shownIf('VAT', t.vat, 'note'), shownIf('Sales free of VAT', t.exempt, 'note'),
-    shownIf('Senior and PWD discount', t.statutoryDiscount, 'note'), shownIf('Other discount', t.otherDiscount, 'note'), shownIf('Service charge', t.serviceCharge, 'note')];
+    shownIf('Sales with VAT', t.vatable, 'note'), shownIf('VAT', t.vat, 'note'), shownIf('Sales free of VAT', t.exempt, 'note'), saysVat && shownIf('Sales outside VAT', t.outsideVat, 'note'),
+    shownIf('Senior and PWD discount', t.statutoryDiscount, 'note'), shownIf('Other discount', t.otherDiscount, 'note'), shownIf('Service charge', t.serviceCharge, 'note'), shownIf(saysVat ? 'From the till, VAT on its own slip' : 'From the till, on its own slip', t.fromTill, 'note')];
 }
 
 const paymentText = (p) => [PAYMENT_KINDS[p.Kind], paidBy(p), showDate(p.BusinessDate, 'short')].join(', ');
@@ -23,23 +23,23 @@ const signed = (p) => (GIVEN_BACK.includes(p.Kind) ? dec(p.Amount).neg() : dec(p
 const cards = (lines) => [...new Set(lines.filter((l) => l.DiscountIds).map((l) => `${l.DiscountKind}: ${[l.DiscountIds, l.DiscountNames].filter(Boolean).join(', ')}`))];
 
 function Narrow({ data }) {
-  const { booking, lines, payments, totals } = data;
+  const { booking, lines, payments } = data;
   return html`<${SheetRows} rows=${[
     [booking.GuestName], [`Room ${booking.rooms.join(', ')}`], [stayText(booking.Arrival, booking.Departure)],
     ...groupLines(lines).map((g) => [g.count > 1 ? `${g.title} x ${g.count}` : g.title, money(sum(g.lines.map((l) => l.LineTotal)))]),
-    ...totalRows(totals), ...payments.map((p) => [paymentText(p), money(signed(p)), 'note']), ...cards(lines).map((c) => [c, undefined, 'note'])]} />`;
+    ...totalRows(data), ...payments.map((p) => [paymentText(p), money(signed(p)), 'note']), ...cards(lines).map((c) => [c, undefined, 'note'])]} />`;
 }
 
 function Wide({ data }) {
-  const { booking, customer, lines, payments, totals } = data;
+  const { booking, customer, lines, payments } = data;
   const less = (l) => dec(l.LessVat || 0).add(dec(l.StatutoryDiscount || 0)).add(dec(l.OtherDiscount || 0));
   return html`<${Stack}>
     <${SheetRows} rows=${[['Guest', guestName(customer) || booking.GuestName], customer?.Address && ['Address', customer.Address], ['Room', booking.rooms.join(', ')], ['Stay', stayText(booking.Arrival, booking.Departure)],
       booking.ActualIn && ['Checked in', showTime(booking.ActualIn)], booking.ActualOut && ['Checked out', showTime(booking.ActualOut)]]} />
     <${SheetTable} totals=${false} rows=${lines} columns=${[{ key: 'BusinessDate', title: 'Date', type: 'date' }, { key: 'Description', title: 'Charge' }, { key: 'Qty', title: 'Qty', type: 'qty' },
       { key: 'Gross', title: 'Price', type: 'money' }, { key: 'less', title: 'Less', type: 'money', value: (l) => (some(less(l)) ? less(l).neg() : '') }, { key: 'LineTotal', title: 'Amount', type: 'money' }]} />
-    ${payments.length > 0 && html`<${SheetTable} totals=${false} rows=${payments} columns=${[{ key: 'Number', title: 'Payment' }, { key: 'what', title: 'What', value: paymentText }, { key: 'Amount', title: 'Amount', type: 'money', value: signed }]} />`}
-    <${SheetRows} rows=${totalRows(totals)} />
+    ${payments.length > 0 && html`<${SheetTable} totals=${false} rows=${payments} columns=${[numberColumn('Payment'), { key: 'what', title: 'What', value: paymentText }, { key: 'Amount', title: 'Amount', type: 'money', value: signed }]} />`}
+    <${SheetRows} rows=${totalRows(data)} />
     ${cards(lines).length > 0 && html`<${SheetRows} rows=${cards(lines).map((c) => [c])} />`}
     <${SheetRows} rows=${[['Number of the registered sales document, if one was given', '____________________']]} />
     <${Signatures} names=${['Guest', 'Front desk']} />
@@ -59,7 +59,7 @@ export function PrintDialog({ store, ctx, data, lists, onClose }) {
     <//><//>`;
   }
   if (paper === 'card' || paper === 'event') return html`<${Agreement} key=${paper} ...${{ store, ctx, data, head, paper, onClose }} />`;
-  return html`<${PrintSheet} name="guest-bill" open onClose=${onClose} size=${paper} title="Guest bill" number=${withCopy(data.booking.Number, mark)} business=${head}>
+  return html`<${PrintSheet} name="guest-bill" open onClose=${onClose} size=${paper} title="Guest bill" number=${withCopy(data.booking.Number || NO_NUMBER, mark)} business=${head}>
     ${paper === 'A4' ? html`<${Wide} data=${data} />` : html`<${Narrow} data=${data} />`}
     ${business?.PrintFooter && html`<p style=${{ textAlign: 'center', marginTop: '10px' }}>${business.PrintFooter}</p>`}
   <//>`;
@@ -72,7 +72,7 @@ function Agreement({ store, ctx, data, head, paper, onClose }) {
   const name = paper === 'card' ? 'registration-card' : 'event-contract';
   const mark = useCopyMark(ctx, name, read.value && { id: data.booking.id, stamp: [read.value.rooms ?? [], read.value.packages ?? [], read.value.functionRooms ?? [], read.value.payments?.length, read.value.total, read.value.totals, read.value.terms] });
   if (!read.value) return html`<${Dialog} open title="Getting it ready" size="small" onClose=${onClose}><${Loading} of=${read}>${() => null}<//><//>`;
-  return html`<${PrintSheet} name=${paper === 'card' ? 'registration-card' : 'event-contract'} open onClose=${onClose} size="A4" title=${paper === 'card' ? 'Guest registration card' : 'Event contract'} number=${withCopy(data.booking.Number, mark)} business=${head}>
+  return html`<${PrintSheet} name=${paper === 'card' ? 'registration-card' : 'event-contract'} open onClose=${onClose} size="A4" title=${paper === 'card' ? 'Guest registration card' : 'Event contract'} number=${withCopy(data.booking.Number || NO_NUMBER, mark)} business=${head}>
     ${paper === 'card' ? html`<${RegistrationPaper} card=${read.value} />` : html`<${EventPaper} paper=${read.value} />`}
   <//>`;
 }

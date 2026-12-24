@@ -1,7 +1,7 @@
 import { html, Dialog, Button, Facts, Stack, Row, Notice, Form, TextInput, MoneyInput, QuantityInput, Columns, SearchPicker, Loading, useForm, useState, useList, checkMoney, checkQuantity, dec, money, showDate, showTime } from '../../../shell/kit.mjs';
 import { voidCharge, correctCharge, transferCharge } from '../commands.mjs';
 import { Approver, VoidDialog, noApproval, runAgreed } from './approver.mjs';
-import { DISCOUNT_KINDS, flat, stayText } from './common.mjs';
+import { DISCOUNT_KINDS, flat, stayText, billOf, NO_NUMBER } from './common.mjs';
 import { Sums } from './sums.mjs';
 
 const some = (x) => !dec(x || 0).isZero();
@@ -44,7 +44,7 @@ function Show({ line, onClose, go, lists }) {
 function VoidLine({ store, ctx, lists, data, run, line, onClose }) {
   const amount = money(line.LineTotal, { currency: true });
   return html`<${VoidDialog} ...${{ store, ctx, run }} staff=${lists.staff} title=${`Void ${line.Description}?`} body=${`${amount} comes off the bill. The charge stays in the record, crossed out.`} ask="Why is it voided?" submitLabel="Void the charge" onClose=${onClose}
-    command=${voidCharge} input=${{ booking: data.booking.id, line: line.id }} saved=${{ title: `${line.Description} voided`, detail: `${amount} was taken off bill ${data.booking.Number}.` }} />`;
+    command=${voidCharge} input=${{ booking: data.booking.id, line: line.id }} saved=${{ title: `${line.Description} voided`, detail: `${amount} was taken off ${billOf(data.booking)}.` }} />`;
 }
 
 function Correct({ store, ctx, data, run, line, lists, onClose }) {
@@ -57,7 +57,7 @@ function Correct({ store, ctx, data, run, line, lists, onClose }) {
     initial: { qty: String(line.Qty), unitPrice: dec(line.UnitPrice).toFixed(2), description: line.Description, reason: '', guests, ...noApproval },
     submit: async (v) => {
       await runAgreed({ store, ctx, run, staff: lists.staff }, correctCharge, { booking: data.booking.id, line: line.id, reason: v.reason.trim(), change: { ...(pack && v.guests !== guests ? { guests: v.guests } : {}), ...(nightly ? {} : { qty: v.qty }), unitPrice: v.unitPrice, description: v.description.trim() } }, v, isLower(v),
-        { saved: { title: `${v.description.trim()} corrected on bill ${data.booking.Number}`, detail: 'The earlier charge stays in the record.' } });
+        { saved: { title: `${v.description.trim()} corrected on ${billOf(data.booking)}`, detail: 'The earlier charge stays in the record.' } });
       onClose();
     },
   });
@@ -79,12 +79,12 @@ function Correct({ store, ctx, data, run, line, lists, onClose }) {
 function Transfer({ store, ctx, data, run, lists, line, onClose }) {
   const open = useList(store, 'booking', { state: 'InHouse' });
   const reserved = useList(store, 'booking', { state: 'Reserved' });
-  const options = [...open.rows, ...reserved.rows].map(flat).filter((b) => b.id !== data.booking.id).map((b) => ({ id: b.id, title: b.GuestName, code: b.Number, sub: `${b.Number}, ${stayText(b.Arrival, b.Departure)}` }));
+  const options = [...open.rows, ...reserved.rows].map(flat).filter((b) => b.id !== data.booking.id).map((b) => ({ id: b.id, title: b.GuestName, code: b.Number, Number: b.Number, sub: `${b.Number || NO_NUMBER}, ${stayText(b.Arrival, b.Departure)}` }));
   const form = useForm({
     initial: { to: '', reason: '', ...noApproval },
     submit: async (v) => {
       const other = options.find((o) => o.id === v.to);
-      await runAgreed({ store, ctx, run, staff: lists.staff }, transferCharge, { line: line.id, toBooking: v.to, reason: v.reason.trim() }, v, false, { saved: { title: `${line.Description} moved to ${other.title}`, detail: `It is now on bill ${other.code}.` } });
+      await runAgreed({ store, ctx, run, staff: lists.staff }, transferCharge, { line: line.id, toBooking: v.to, reason: v.reason.trim() }, v, false, { saved: { title: `${line.Description} moved to ${other.title}`, detail: `It is now on ${billOf(other)}.` } });
       onClose();
     },
   });

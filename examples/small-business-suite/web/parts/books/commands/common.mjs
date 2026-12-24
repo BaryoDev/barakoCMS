@@ -1,7 +1,8 @@
 // What the commands of the books and of construction share: exact money, dates, steps, and errors a person can act on.
 import { dec } from '../../../engine/decimal.mjs';
 import { CommandError } from '../../../engine/errors.mjs';
-import { isDay } from '../../../shell/dates.mjs';
+import { isDay, showDate } from '../../../shell/dates.mjs';
+import { rateOf } from '../../shared/tax-rates.mjs';
 import { ZERO, amount, compare, monthOf } from '../ledger.mjs';
 
 export { CommandError, ZERO, amount, compare, dec, monthOf };
@@ -52,6 +53,15 @@ export function rateFrom(value, field, name) {
   const rate = numberFrom(value, field, name) ?? ZERO;
   if (rate.cmp(ZERO) < 0 || rate.cmp(dec(1)) > 0) fail(`${name} must be from 0 to 100 percent.`, field);
   return rate.toNumber();
+}
+
+/** The tax setting in force on a date, or null. */
+export const taxOn = async (store, date) => rateOf((await store.list('taxSetting')).map(({ id, data }) => ({ ...data, id })), date);
+
+/** The id of the tax setting that lets this business claim VAT on a date. The server checks the setting an entry names. */
+export async function vatClaimOn(store, date, field) {
+  const tax = await taxOn(store, date);
+  return tax?.VatRegistered ? tax.id : fail(`This business is not registered for VAT on ${showDate(date)}, so no VAT can be claimed. The whole amount is the cost.`, field);
 }
 
 export async function find(store, type, id, message, field) {

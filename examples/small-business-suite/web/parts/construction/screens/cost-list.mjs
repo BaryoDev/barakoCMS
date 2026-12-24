@@ -3,9 +3,10 @@ import { reverseCost } from '../commands.mjs';
 import { costLedger } from '../reports.mjs';
 import { COST_KINDS, ListTable, PAID_FROM, isMine, php } from './common.mjs';
 
-export const costColumns = [
+const hasVat = (rows) => rows.some((row) => row.inputVat !== 0);
+export const costColumns = (rows) => [
   { key: 'description', title: 'What', wrap: true, render: (row) => html`${row.description}${row.isReversed && html` <${StatusTag}>Reversed<//>`}` }, { key: 'date', title: 'Date', type: 'date' }, { key: 'kind', title: 'Kind', value: (row) => COST_KINDS[row.kind] },
-  { key: 'party', title: 'From or by' }, { key: 'qty', title: 'Quantity', type: 'qty', render: (row) => `${qty(row.qty)} ${row.unit}` }, { key: 'cost', title: 'Cost without VAT', type: 'money', total: true }, { key: 'paid', title: 'Paid or owed', type: 'money', total: true },
+  { key: 'party', title: 'From or by' }, { key: 'qty', title: 'Quantity', type: 'qty', render: (row) => `${qty(row.qty)} ${row.unit}` }, { key: 'cost', title: hasVat(rows) ? 'Cost without VAT' : 'Cost', type: 'money', total: true }, { key: 'paid', title: 'Paid or owed', type: 'money', total: true },
 ];
 
 export function CostDialog({ store, run, row, onClose }) {
@@ -18,7 +19,7 @@ export function CostDialog({ store, run, row, onClose }) {
   const mayUndo = isMine(store, 'projectCost') && !row.isReversal && !row.isReversed;
   return html`<${Dialog} open title=${row.description} onClose=${onClose} footer=${mayUndo && html`<${Button} danger busy=${act.busy} onClick=${undo}>Take it back<//>`}><${Stack}>
     ${row.isReversed && html`<${Notice} tone="wait">This cost was taken back.<//>`}
-    <${Facts} items=${[['Date', showDate(row.date)], ['Kind', COST_KINDS[row.kind]], row.party && ['From or by', row.party], ['Quantity', `${qty(row.qty)} ${row.unit}`], ['Price of one', php(row.rate)], ['Cost without VAT', php(row.cost)], ['VAT', php(row.inputVat)], ['Paid or owed', php(row.paid)], ['Paid from', PAID_FROM[row.paidFrom]], row.reference && ['Reference', row.reference]].filter(Boolean)} />
+    <${Facts} items=${[['Date', showDate(row.date)], ['Kind', COST_KINDS[row.kind]], row.party && ['From or by', row.party], ['Quantity', `${qty(row.qty)} ${row.unit}`], ['Price of one', php(row.rate)], ...(hasVat([row]) ? [['Cost without VAT', php(row.cost)], ['VAT', php(row.inputVat)]] : [['Cost', php(row.cost)]]), ['Paid or owed', php(row.paid)], ['Paid from', PAID_FROM[row.paidFrom]], row.reference && ['Reference', row.reference]].filter(Boolean)} />
   <//><//>`;
 }
 
@@ -26,6 +27,6 @@ export function CostDialog({ store, run, row, onClose }) {
 export function CostList({ store, run, project, from, to, file, empty }) {
   const read = useLoad(() => costLedger(store, { project, from, to }), [store, project, from, to]);
   const [shown, setShown] = useState(null);
-  return html`<${Loading} of=${read}>${({ value }) => html`<${ListTable} file=${file} caption="Costs" columns=${costColumns} rows=${value.rows} sort="-date" capped=${value.capped} onOpen=${setShown} empty=${empty ?? { title: 'No costs yet', body: 'Post materials, labour, equipment and subcontractors as they come.' }} />`}<//>
+  return html`<${Loading} of=${read}>${({ value }) => html`<${ListTable} file=${file} caption="Costs" columns=${costColumns(value.rows)} rows=${value.rows} sort="-date" capped=${value.capped} onOpen=${setShown} empty=${empty ?? { title: 'No costs yet', body: 'Post materials, labour, equipment and subcontractors as they come.' }} />`}<//>
     ${shown && html`<${CostDialog} ...${{ store, run }} row=${shown} onClose=${() => setShown(null)} />`}`;
 }

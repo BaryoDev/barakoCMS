@@ -1,14 +1,16 @@
 // The day at the till on one page, and the printed ticket.
-import { between, byId, dec, flat, getOne, listAll, orZero, stored, sumOf } from '../../inventory/commands/common.mjs';
+import { between, byId, cmp, dec, flat, getOne, listAll, orZero, stored, sumOf } from '../../inventory/commands/common.mjs';
+import { saysVat } from '../../hotel/reports/reading.mjs';
 import { byKind, byMeans } from '../../hotel/reports/shift.mjs';
-import { isMoneyBack, loadSale, moneyIn } from '../commands/money.mjs';
+import { dayFigures } from '../../shared/drawer.mjs';
+import { isMoneyBack, loadSale, methodName, moneyIn } from '../commands/money.mjs';
 import { discountOf } from '../commands/pricing.mjs';
 import { customerName, customersOf, figures, soldIn, vatSummary } from './sales.mjs';
 import { drawerFigures } from './shift.mjs';
 
 /**
- * { date }: sales, VAT, discounts, money by means, what went on account and what was collected, and each drawer. `check` says whether what was sold
- * equals what was received, put on account and released from deposits; it must be zero.
+ * { date }: sales, VAT, discounts, money by means, what went on account and what was collected, each shift in `drawers`, and the cash of all of them
+ * together in `cash`, where money handed from shift to shift counts once. `check` says whether what was sold equals what was received, put on account, charged to rooms and released from deposits; it must be zero.
  */
 export async function dayReport(store, { date }) {
   const day = { from: date, to: date };
@@ -18,26 +20,29 @@ export async function dayReport(store, { date }) {
   const isLater = (p) => p.Kind === 'Payment' && p.Seq > orZero(known.get(p.Sale)?.Tenders).toNumber();
   const collected = sumOf(own.filter(isLater), 'Amount');
   const onAccount = sumOf(own.filter((p) => p.MethodKind === 'OnCredit'), (p) => (isMoneyBack(p) ? dec(p.Amount).neg() : p.Amount));
+  const toRooms = moneyIn(own.filter((p) => p.MethodKind === 'ToRoom'));
   const deposits = moneyIn(own.filter((p) => p.Kind === 'Deposit' || (isMoneyBack(p) && known.get(p.Sale)?.Kind !== 'Return')));
   const released = await releasedDeposits(store, sales);
   const figure = figures(lines);
   const named = byId(staff);
-  const drawers = await Promise.all(shifts.reverse().map(async (shift) => {
-    const { expected, cashIn, cashOut, takenOutCash } = await drawerFigures(store, shift);
+  const ordered = [...shifts].sort((a, b) => cmp(a.OpenedAt, b.OpenedAt) || cmp(a.Number ?? '', b.Number ?? ''));
+  const counts = await Promise.all(ordered.map((shift) => drawerFigures(store, shift)));
+  const drawers = ordered.map((shift, i) => {
+    const { expected, cashIn, cashOut, takenOutCash } = counts[i];
     return {
       id: shift.id, number: shift.Number, drawer: shift.Drawer, cashier: named.get(shift.Cashier)?.Name ?? '', state: shift.state, opening: shift.OpeningCash, cashIn, cashOut, takenOut: takenOutCash,
       expected: expected.cash, counted: shift.CountedCash ?? null, overShort: shift.state === 'Closed' ? stored(dec(shift.CountedCash).sub(expected.cash)) : null,
     };
-  }));
+  });
   const count = (wanted) => all.filter(wanted).length;
   return {
     date,
     counts: {
       sales: sales.filter((s) => s.Kind !== 'Return').length, customers: customersOf(sales), returns: sales.filter((s) => s.Kind === 'Return').length, voided: count((s) => s.state === 'Voided'), parked: count((s) => s.state === 'Open' && s.Kind === 'Sale'),
     },
-    ...figure, vatSummary: vatSummary(lines), byMeans: byMeans(own), byKind: byKind(own), money: stored(moneyIn(own)),
-    account: { added: stored(onAccount), collected: stored(collected) }, deposits: { net: stored(deposits), released: stored(released) }, drawers,
-    check: stored(dec(figure.total).sub(moneyIn(own)).add(collected).add(deposits).sub(onAccount).sub(released)), capped: Boolean(capped || payments.capped),
+    ...figure, vatSummary: vatSummary(lines), byMeans: byMeans(own), byKind: byKind(own), money: stored(moneyIn(own).sub(toRooms)), toRooms: stored(toRooms),
+    account: { added: stored(onAccount), collected: stored(collected) }, deposits: { net: stored(deposits), released: stored(released) }, drawers, cash: dayFigures(ordered, counts), saysVat: await saysVat(store, day, lines),
+    check: stored(dec(figure.total).sub(moneyIn(own)).add(collected).add(deposits).sub(onAccount).sub(released)), capped: Boolean(capped || payments.capped || counts.some((c) => c.capped)),
   };
 }
 
@@ -66,8 +71,8 @@ export async function ticket(store, { sale: id }) {
     customer: customerName(customer?.data) || sale.CustomerName || '', returnOf: original?.data.Number ?? null, reason: sale.Reason ?? '', due: sale.DueDate ?? null,
     lines: shown, items: sumOf(lines, (line) => (line.Unit === 'kilo' ? 1 : line.Qty)).toNumber(),
     discountIds: [...new Map(lines.filter((line) => line.DiscountIds).map((line) => [line.DiscountIds, { kind: line.DiscountKind, id: line.DiscountIds, name: line.DiscountNames ?? '' }])).values()],
-    totals: { gross: stored(sumOf(lines, 'Gross')), ...vatSummary(lines) },
-    payments: posted.map((p) => ({ kind: p.Kind, name: named.get(p.Method)?.Name ?? p.MethodKind, amount: p.Amount, tendered: p.Tendered ?? null, change: p.Change ?? null, reference: p.Reference ?? p.ChequeNumber ?? '' })),
+    totals: { gross: stored(sumOf(lines, 'Gross')), ...vatSummary(lines) }, saysVat: await saysVat(store, { from: sale.BusinessDate, to: sale.BusinessDate }, lines),
+    payments: posted.map((p) => ({ kind: p.Kind, name: methodName(named, p), amount: p.Amount, tendered: p.Tendered ?? null, change: p.Change ?? null, reference: p.Reference ?? p.ChequeNumber ?? '' })),
     change: stored(sumOf(posted, 'Change')),
   };
 }

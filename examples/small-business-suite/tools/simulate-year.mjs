@@ -26,6 +26,7 @@ import { mirrorId } from '../web/parts/hotel/commands/lines.mjs';
 import * as reports from '../web/parts/hotel/reports.mjs';
 import { withApproval } from '../web/parts/shared/approval.mjs';
 import { saveTaxRates } from '../web/parts/shared/tax-rates.mjs';
+import { inTurn } from '../web/parts/shared/turns.mjs';
 
 const readJson = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
 export const packageDocument = readJson('../package/dist/hotel.json');
@@ -96,8 +97,8 @@ const NO_VAT_FOR = new Set(['Senior', 'PWD']);
 const BY_LAW = new Set(['Senior', 'PWD', 'Athlete', 'SoloParent']);
 const LAW_COVERS = new Set(['Room', 'ExtraBed', 'ExtraBreakfast', 'LateCheckOut', 'Item', 'Restaurant', 'Other']);
 
-/** What one charge comes to. qty is in thousandths, rates in hundredths of a percent, money in centavos; prices include VAT. */
-export function priced({ qty, unit, vatRate, serviceRate, discount }) {
+/** What one charge comes to. qty is in thousandths, rates in hundredths of a percent, money in centavos; prices include VAT. free is the part of a deduction that has none. */
+export function priced({ qty, unit, vatRate, serviceRate, discount, free = 0 }) {
   const gross = share(qty * unit, 1000);
   const law = BY_LAW.has(discount?.kind) ? discount : null;
   const own = discount && !law ? discount : null;
@@ -107,12 +108,22 @@ export function priced({ qty, unit, vatRate, serviceRate, discount }) {
   const due = law ? share(noVat ? entitled * (10000 - law.rate) : entitled * (10000 - law.rate), noVat ? 10000 + vatRate : 10000) : 0;
   const rest = gross - entitled;
   const restDue = own && rest > 0 ? Math.max(0, share(rest * (10000 - (own.percent ?? 0)), 10000) - (own.off ?? 0)) : rest;
-  const exempt = noVat ? due : 0;
+  const exempt = noVat ? due : free;
   const taxed = restDue + due - exempt;
   const vat = share(taxed * vatRate, 10000 + vatRate);
   const service = share((taxed - vat + exempt) * serviceRate, 10000);
   return { gross, lessVat: entitled - beforeVat, lawOff: beforeVat - due, ownOff: rest - restDue, vatable: taxed - vat, vat, exempt, service, total: taxed + exempt + service };
 }
+
+/** The part of a deduction without VAT: as much of it as of the charges it is taken from, counted by what the guest pays for each. */
+function freePart({ qty, unit }, charges) {
+  const taken = charges.filter((line) => line.kind !== 'Deduction');
+  const free = sum(taken, (line) => line.amounts.exempt);
+  const all = free + sum(taken, (line) => line.amounts.vatable + line.amounts.vat);
+  return all > 0 ? share(share(qty * unit, 1000) * free, all) : 0;
+}
+
+const freedom = ({ discount }) => (BY_LAW.has(discount?.kind) ? `${NO_VAT_FOR.has(discount.kind)} ${discount.people} ${discount.entitled}` : '');
 
 const ZERO_AMOUNTS = Object.fromEntries(Object.keys(AMOUNTS).map((name) => [name, 0]));
 const added = (lines) => lines.reduce((total, { amounts }) => Object.fromEntries(Object.keys(AMOUNTS).map((name) => [name, total[name] + amounts[name]])), ZERO_AMOUNTS);
@@ -484,12 +495,13 @@ export class Simulation {
   }
 
   /** Sent past the commands, as a changed page could: the store itself must refuse it. */
-  async forged(what, steps) {
+  async forged(what, steps, why = /./) {
     const before = this.changes;
     try {
       await this.store.batch(steps, { key: this.chance.id() });
     } catch (error) {
       if (![403, 409, 422].includes(error.status)) this.differs(`forged "${what}" stopped with something else`, `${error.name}: ${error.message}`);
+      if (!why.test(error.message)) this.differs(`forged "${what}" was refused for another reason`, error.message);
       if (this.changes !== before) this.differs(`forged "${what}" changed something`, error.message);
       this.record.counts.forged = (this.record.counts.forged ?? 0) + 1;
       return;
@@ -505,15 +517,31 @@ export class Simulation {
     const { Number: _, Tendered, Change, Approval, ApprovedBy, ...paid } = data;
     const refund = (more) => ({ op: 'create', contentType: 'payment', id: chance.id(), data: { ...paid, Kind: 'Refund', RefundOf: payment.id, Shift: this.ctx.shift, BusinessDate: this.today, PaidAt: this.ctx.now.toISOString(), Seq: 900, Amount: 0.01, ...more } });
     const approval = { op: 'create', contentType: 'approval', id: chance.id(), data: { Action: 'Refund', Subject: payment.booking, Amount: 0.01, RequestedBy: ids[this.ctx.user.name], ApprovedBy: ids['Sol Cruz'], Reason: 'x', BusinessDate: this.today } };
-    await this.forged('a refund without an approval', [refund()]);
-    await this.forged('a refund that only names the supervisor', [refund({ ApprovedBy: ids['Sol Cruz'] })]);
-    await this.forged('an approval a clerk writes for the supervisor', [approval, refund({ Approval: approval.id })]);
+    // With a turn, as anybody can take one: what is tried is whether the approval is asked for.
+    const inDrawer = (steps) => inTurn({ id: () => crypto.randomUUID() }, { bills: [payment.booking], shifts: [this.ctx.shift] }, steps);
+    await this.forged('a refund without an approval', inDrawer([refund()]), /approval/);
+    await this.forged('a refund that only names the supervisor', inDrawer([refund({ ApprovedBy: ids['Sol Cruz'] })]), /approval/);
+    await this.forged('an approval a clerk writes for the supervisor', inDrawer([approval, refund({ Approval: approval.id })]), /Forbidden|sign-in/);
   }
 
   // Lines of the record
 
   line(booking, kind, { unit, qty = 1000, date = this.today, discount = null, tax = this.record.tax(date), ...more }) {
     return { booking: booking.id, kind, date, qty, unit, vatRate: tax.vat, serviceRate: tax.service, discount, ...more };
+  }
+
+  /** Charges that get or lose a discount by law take the deductions of the bill with them. */
+  withDeductions(booking, plan) {
+    if (plan.undo.every((line, i) => freedom(line) === freedom(plan.lines[i]))) return plan;
+    const left = this.record.standing(booking).filter((line) => !plan.undo.includes(line));
+    const after = [...left, ...plan.lines.map((line) => ({ ...line, amounts: priced(line) }))];
+    for (const line of left.filter((one) => one.kind === 'Deduction')) {
+      const free = freePart(line, after);
+      if (free === (line.free ?? 0)) continue;
+      plan.undo.push(line);
+      plan.lines.push(this.instead(line, { free }));
+    }
+    return plan;
   }
 
   /** The offer that costs least; on equal prices the one by law. offers are checked for the kind first. */
@@ -964,7 +992,7 @@ export class Simulation {
       plan.lines.push(next);
     }
     if (plan.lines.length === 0 || plan.lines.length > 45) return;
-    await this.act('applyDiscount', { booking: booking.id, discount: input, lines: 'all', ...this.approved }, plan);
+    await this.act('applyDiscount', { booking: booking.id, discount: input, lines: 'all', ...this.approved }, this.withDeductions(booking, plan));
   }
 
   // Other things a day brings
@@ -980,7 +1008,10 @@ export class Simulation {
       return this.charge(booking, { kind: 'Item', item: this.ids[item.code], qty: qty / 1000, discount }, line);
     }
     const unit = chance.from(5000, 150000);
-    if (what === 'deduction') return this.charge(booking, { kind: 'Deduction', description: 'Broken aircon', unitPrice: pesos(unit % 20000 + 1) }, this.line(booking, 'Deduction', { unit: -(unit % 20000) - 1 }));
+    if (what === 'deduction') {
+      const line = this.line(booking, 'Deduction', { unit: -(unit % 20000) - 1 });
+      return this.charge(booking, { kind: 'Deduction', description: 'Broken aircon', unitPrice: pesos(unit % 20000 + 1) }, { ...line, free: freePart(line, this.record.standing(booking)) });
+    }
     const kind = { meal: 'Restaurant', breakfast: this.wants('breakfast-by-hand') ? 'ExtraBreakfast' : 'Restaurant', other: 'Other' }[what];
     return this.charge(booking, { kind, description: 'Order', unitPrice: pesos(unit) }, this.line(booking, kind, { unit }));
   }
@@ -1009,7 +1040,7 @@ export class Simulation {
     const change = { description: 'Corrected', unitPrice: pesos(unit) };
     const next = this.instead(line, { unit });
     if (chance.is(0.15)) Object.assign(change, { discount: null }, next.discount = null);
-    await this.act('correctCharge', { line: line.id, change, ...this.approved }, { undo: [line], lines: [next] });
+    await this.act('correctCharge', { line: line.id, change, ...this.approved }, this.withDeductions(booking, { undo: [line], lines: [next] }));
   }
 
   async split(from, to) {
@@ -1273,8 +1304,11 @@ export class Simulation {
     const cash = payments.filter((payment) => payment.means === 'Cash');
     const of = (rows, wanted) => sum(rows.filter(wanted), (payment) => payment.amount);
     const [cashIn, cashOut] = [of(cash, (p) => !PAID_OUT.has(p.kind)), of(cash, (p) => PAID_OUT.has(p.kind))];
-    const opening = sum(shifts, (shift) => shift.opening);
-    const counted = sum(shifts, (shift) => shift.counted);
+    const drawers = [...new Set(shifts.map((shift) => shift.drawer))].map((drawer) => shifts.filter((shift) => shift.drawer === drawer));
+    const opening = sum(drawers, (all) => all[0].opening);
+    const counted = sum(drawers, (all) => all.at(-1).counted);
+    // What the next shift opened with, less what the last one counted: put in, or taken out, between them.
+    const between = sum(drawers, (all) => sum(all.slice(1), (shift) => shift.opening) - sum(all.slice(0, -1), (shift) => shift.counted));
     const lines = record.dated(today);
     const rooms = lines.filter((line) => line.kind === 'Room');
     const revenue = sum(rooms, ({ amounts }) => amounts.vatable + amounts.exempt + amounts.vat);
@@ -1288,7 +1322,7 @@ export class Simulation {
       return [kind, [all.length, gross, lawOff, ownOff, tax, service, total]];
     }));
     return {
-      shifts: shifts.length, openingCash: opening, cashIn, cashOut, expectedCash: opening + cashIn - cashOut, countedCash: counted, overShort: counted - opening - cashIn + cashOut,
+      shifts: shifts.length, openingCash: opening, cashIn, cashOut, expectedCash: opening + cashIn - cashOut + between, countedCash: counted, overShort: counted - opening - cashIn + cashOut - between,
       refunds: of(payments, (p) => p.kind === 'Refund'), deposits: ['Deposit', 'DepositUse', 'DepositReturn'].map((kind) => of(payments, (p) => p.kind === kind)),
       byMeans: Object.fromEntries(Object.keys(MEANS).filter((means) => payments.some((p) => p.means === means)).sort().map((means) => [means, sum(payments.filter((p) => p.means === means), signed)])),
       payments: payments.map((payment) => payment.id).sort(), chargesByKind: byKind,

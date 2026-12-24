@@ -41,6 +41,13 @@ registered for VAT (1), promos for seniors and PWDs (8 and 9), the VAT on a depo
 - **Which is right:** Ask the accountant. The rules of RA 9994 leave out party packages that are agreed beforehand. We found nothing clear on halls and other charges.
 - **Example:** A senior rents a hall for 1,120.00. The earlier way takes 200.00 off. The suite takes nothing off.
 
+#### A deduction on the bill of a senior or PWD
+
+- **Earlier way:** A deduction was taken off the whole bill as if all of it had VAT in it, also the share of a senior or PWD.
+- **Suite:** A deduction takes off VAT only for the part of the bill that has VAT. What a senior or PWD pays has none, so that part takes none off.
+- **Which is right:** Ask the accountant. On a bill that is wholly free of VAT there is no VAT to take off. On a mixed bill we found no rule, so the suite divides it in proportion. See question 18 in the list for the accountant.
+- **Example:** A senior pays 800.00 for a room, a van costs 1,120.00, and 96.00 is taken off the bill. The earlier way takes 10.29 of VAT off for it. In the suite 40.00 of the 96.00 is free of VAT, and the other 56.00 takes 6.00 of VAT off.
+
 #### A line for promos in the entry
 
 - **Earlier way:** Income was entered at the full price, and the promo on a line of its own.
@@ -583,6 +590,13 @@ These are choices of the business, not of law.
 - **Which is right:** The suite. Law: goods sold without VAT have no VAT to show, whoever buys them.
 - **Example:** A senior buys rice of 100.00 that is sold without VAT and pays 80.00. The earlier way shows VAT of 8.57 in it. The suite shows 0.00.
 
+#### A business that is not registered for VAT
+
+- **Earlier way:** Goods marked as having VAT were still listed as sales with VAT, although the VAT itself was zero.
+- **Suite:** A business that is not registered for VAT has no vatable sales and no VAT, so all its sales are listed as sales without VAT.
+- **Which is right:** The suite. Bookkeeping: a business that is not registered has no sales with VAT to list.
+- **Example:** A business that is not registered sells goods for 100.00. The earlier way lists 100.00 as a sale with VAT. The suite lists 100.00 as a sale without VAT.
+
 #### VAT on a sale to a senior or PWD
 
 - **Earlier way:** The sale was counted as a sale with VAT.
@@ -682,6 +696,13 @@ These are choices of the business, not of law.
 - **Example:** 1.23456 kilos at 100.00. The earlier way charges 123.46 and saves 1.23 kilos. The suite asks for the quantity again.
 
 ### Shop: payments and customer credit
+
+#### A sale above ten million pesos
+
+- **Earlier way:** Any amount was accepted.
+- **Suite:** The suite takes at most PHP 10,000,000.00 as one price or one payment. This sale is above that, so the suite refuses it and nothing is sold for it.
+- **Which is right:** The suite. Common sense: in a small shop such an amount is nearly always a typing mistake. A real one can be entered as two sales.
+- **Example:** Two lots of goods at 6,000,000.00 on one ticket. The earlier way sells them for 12,000,000.00. The suite refuses the ticket.
 
 #### Cash with a part of a centavo
 

@@ -2,6 +2,7 @@
 import { html, Button, Choice, Columns, DateInput, Dialog, Form, MoneyInput, Notice, Row, Stack, TextInput, addDays, checkMoney, dec, money, sum, useForm, useRef, useState } from '../../../shell/kit.mjs';
 import { ApprovalFields, approve, isManager, noApproval } from './approve.mjs';
 import { above } from './common.mjs';
+import { RoomField, TO_ROOM_CHOICE, isCutOff, sellsToRooms } from './room-pick.mjs';
 import { creditText } from './sell-parts.mjs';
 import { needsApproval } from './ticket.mjs';
 
@@ -12,7 +13,7 @@ function likelyNotes(left) {
   const next = ['20', '50', '100', '500', '1000'].filter((note) => note !== '20' || left.cmp(20) < 0).map((note) => { const part = left.div(note); return part.floor().add(part.eq(part.floor()) ? 0 : 1).mul(note).toFixed(2); });
   return [...new Set(next)].filter((x) => dec(x).cmp(left) > 0);
 }
-const blankEntry = { tendered: '', amount: '', reference: '', last4: '', bank: '', chequeNumber: '' };
+const blankEntry = { tendered: '', amount: '', reference: '', last4: '', bank: '', chequeNumber: '', booking: '', guest: '' };
 
 /** What the entry being typed comes to: { amount, change, left }. A box left empty means all of what is left, except for cash. */
 function worked(method, v, left) {
@@ -33,6 +34,7 @@ function checkEntry(method, v, left, { account, catalog }) {
     const over = overBy(account, worked(method, v, left).amount);
     return { amount, method: !account.id ? 'Choose the customer first. Only a named customer can pay later.' : over && catalog.settings.OverCredit !== 'Approve' ? `This is ${money(over)} over the credit limit.` : '' };
   }
+  if (kind === 'ToRoom') return { amount, booking: !v.booking && 'Choose the room or the guest.' };
   if (kind === 'Card') return { amount, reference: isWholeCard(v.reference) ? 'Never type the whole card number here. Type the approval code on the slip.' : '', last4: /^\d{4}$/.test(v.last4.trim()) ? '' : 'Type the last four digits of the card.' };
   return { amount, reference: method?.NeedsReference && !v.reference.trim() && 'Type the reference number.', chequeNumber: kind === 'Cheque' && !v.chequeNumber.trim() && 'Type the cheque number.' };
 }
@@ -46,20 +48,28 @@ function overBy({ room }, amount) {
 function toPayment(method, v, { amount }) {
   const base = { method: method.id, amount: amount.toFixed(2) };
   if (method.Kind === 'Cash') return { ...base, tendered: v.tendered };
+  if (method.Kind === 'ToRoom') return { ...base, booking: v.booking, reference: v.guest };
   if (method.Kind === 'Cheque') return { ...base, bank: v.bank.trim(), chequeNumber: v.chequeNumber.trim() };
   return { ...base, reference: v.reference.trim(), ...(method.Kind === 'Card' && { note: `Card ending ${v.last4.trim()}` }) };
 }
 
+/** The ways to pay that can still be used. One sale goes to one room, and an unreachable server cannot say who is staying. */
+function waysToPay({ store, ctx, catalog, rooms }, paid) {
+  const own = catalog.methods.filter((m) => m.Kind !== 'FromDeposit');
+  const mayCharge = rooms && sellsToRooms(store, ctx) && !isCutOff(store) && !paid.some((p) => p.method === TO_ROOM_CHOICE.id);
+  return mayCharge ? [...own, TO_ROOM_CHOICE] : own;
+}
+
 export function PayDialog(props) {
-  const { store, ctx, staff, ticket, catalog, sums, account, onFinish, onCustomer, onClose } = props;
-  const methods = catalog.methods.filter((m) => m.Kind !== 'FromDeposit');
-  const cash = methods.find((m) => m.Kind === 'Cash') ?? methods[0];
+  const { store, ctx, staff, ticket, catalog, sums, account, rooms = true, title = 'Take payment', back = 'Back to the sale', submitLabel = 'Finish the sale', onFinish, onCustomer, onClose } = props;
   const [paid, setPaid] = useState([]);
+  const methods = waysToPay({ store, ctx, catalog, rooms }, paid);
+  const cash = methods.find((m) => m.Kind === 'Cash') ?? methods[0];
   const total = dec(sums.value?.totals.total ?? 0);
   const left = total.sub(sum(paid.map((p) => p.amount)));
   const cashBox = useRef(null);
   const asks = !isManager(ctx) && needsApproval(ticket, sums.value?.cut);
-  const nameOf = (id) => methods.find((m) => m.id === id)?.Name ?? '';
+  const nameOf = (id) => [...methods, TO_ROOM_CHOICE].find((m) => m.id === id)?.Name ?? '';
   const form = useForm({
     initial: { method: cash?.id ?? '', ...blankEntry, dueDate: addDays(ctx.businessDate, Number(catalog.settings.CreditDays ?? 0)), ...noApproval },
     after: 'keep',
@@ -90,11 +100,11 @@ export function PayDialog(props) {
   const partly = above(now.left) && above(now.amount);
   const exact = () => { form.set({ tendered: left.toFixed(2) }); cashBox.current?.focus(); };
   if (total.isZero()) return html`<${Free} ...${{ onFinish, onClose }} />`;
-  return html`<${Dialog} open title="Take payment" onClose=${onClose}><${Form} form=${form} big submitLabel=${partly ? `Add ${money(now.amount)}, then pay the rest` : 'Finish the sale'} onCancel=${onClose} cancelLabel="Back to the sale"><${Stack}>
+  return html`<${Dialog} open title=${title} onClose=${onClose}><${Form} form=${form} big submitLabel=${partly ? `Add ${money(now.amount)}, then pay the rest` : submitLabel} onCancel=${onClose} cancelLabel=${back}><${Stack}>
     <div><span class="hint">${paid.length ? 'Left to pay' : 'To pay'}</span><strong style=${{ display: 'block', fontSize: '2.75rem', lineHeight: 1.05, fontVariantNumeric: 'tabular-nums' }}>${money(left)}</strong></div>
     ${paid.length > 0 && html`<ul aria-label="Paid so far" style=${{ listStyle: 'none', margin: 0, padding: 0 }}>${paid.map((p, i) => html`<li key=${i} style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--line)' }}>
       <span>${nameOf(p.method)} <strong>${money(p.amount)}</strong></span><${Button} quiet icon="close" aria-label=${`Take off ${nameOf(p.method)} ${money(p.amount)}`} onClick=${() => setPaid(paid.filter((_, n) => n !== i))} /></li>`)}</ul>`}
-    <${Choice} label="Paid by" options=${methods.map((m) => ({ value: m.id, label: m.Name }))} ...${form.field('method')} />
+    <${Choice} label="Paid by" options=${methods.map((m) => ({ value: m.id, label: m.Name }))} hint=${rooms && sellsToRooms(store, ctx) && isCutOff(store) ? 'A room can be charged only with internet.' : undefined} ...${form.field('method')} />
     ${method?.Kind === 'Cash' ? html`<div><${MoneyInput} key=${paid.length} label="Cash received" big autoFocus inputRef=${cashBox} min="0" ...${form.field('tendered')} form=${undefined} />
       <div style=${{ marginTop: 'var(--gap)' }}><${Row}><${Button} hotkey="F8" onClick=${exact}>Exact<//>${likelyNotes(left).map((x) => html`<${Button} key=${x} onClick=${() => { form.set({ tendered: x }); cashBox.current?.focus(); }}>${money(x).replace('.00', '')}<//>`)}<//></div></div>`
       : html`<${OtherMeans} ...${{ store, ctx, staff, form, method, left, account, onCustomer, asks, amount: now.amount }} />`}
@@ -110,6 +120,7 @@ function OtherMeans({ store, ctx, staff, form, method, left, account, amount, as
   const label = { Card: 'Approval code on the slip', EWallet: 'Reference number', BankTransfer: 'Reference number' }[kind];
   return html`<${Stack}>
     ${kind === 'OnCredit' && (account.id ? html`<${Notice} tone="info" title=${account.name}>${creditText(account)} No money is received now.<//>` : html`<${Notice} tone="wait" title="Who will pay later?" action=${html`<${Button} onClick=${onCustomer}>Choose the customer<//>`}>Only a named customer can buy on account.<//>`)}
+    ${kind === 'ToRoom' && html`<${RoomField} ...${{ store, ctx, form }} />`}
     <${MoneyInput} label="Amount" hint=${`Leave it empty for all of ${money(left)}.`} min="0" ...${form.field('amount')} />
     ${label && html`<${Columns} min=${170}><${TextInput} label=${label} required=${Boolean(method.NeedsReference) || kind === 'Card'} autoFocus autoComplete="off" ...${form.field('reference')} />
       ${kind === 'Card' && html`<${TextInput} label="Last four digits" required autoComplete="off" placeholder="1234" ...${form.field('last4')} />`}<//>`}

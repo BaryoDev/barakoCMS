@@ -1,7 +1,7 @@
 // Selling. A sale is one batch: the ticket, its payments, its lines with their stock, and the step that completes it. The server refuses to complete a
 // sale whose payments do not add up to its lines, so a half-paid or half-saved sale cannot exist.
 import {
-  STEP_LIMIT, ZERO, command, create, dueAfter, fail, getOne, isBlank, listAll, nowText, orZero, reasonOf, stored, sumOf, transition,
+  STEP_LIMIT, ZERO, command, create, dueAfter, fail, getOne, isBlank, isDay, listAll, nowText, orZero, reasonOf, stored, sumOf, transition,
 } from '../../inventory/commands/common.mjs';
 import { bringIn, openLevels, placeFor, takeOut } from '../../inventory/commands/stock.mjs';
 import { moveStep } from '../../inventory/commands/moves.mjs';
@@ -9,6 +9,7 @@ import { approvalFor } from '../../shared/approval.mjs';
 import { owedOnAccount } from '../../shared/credit.mjs';
 import { loadSale, openShiftOf, positionOf, settle, tenderSteps, withinCredit } from './money.mjs';
 import { agreedCut, mayAgree } from './agreed.mjs';
+import { billSteps, checkRoom, offTheBill } from './room-charge.mjs';
 import { priceTicket, shopSettings } from './pricing.mjs';
 import { heedLayaways, letGo, putAside } from './set-aside.mjs';
 
@@ -21,8 +22,17 @@ export async function atTill(store, ctx) {
 }
 
 const newSale = (at, shift, input, more) => create('sale', more.Key, {
-  Customer: input.customer, CustomerName: input.customerName, Shift: shift.id, Cashier: input.cashier ?? shift.Cashier, BusinessDate: shift.BusinessDate, OpenedAt: nowText(at), Note: input.note, ...more,
+  Customer: input.customer, CustomerName: input.customerName, Shift: shift.id, Cashier: input.cashier ?? shift.Cashier, BusinessDate: shift.BusinessDate, OpenedAt: nowText(at), Note: input.note, ...deliveryOf(input), ...more,
 });
+
+/** Where the goods go, for a sale the shop delivers: { to, on, note }, or null when it is not delivered after all. The goods leave the stock when the sale is saved, like any other. */
+function deliveryOf({ delivery, customer }) {
+  if (!delivery) return {};
+  if (isBlank(customer)) fail('Choose the customer these goods are delivered to.', 'customer');
+  if (isBlank(String(delivery.to ?? '').trim())) fail('Write the address to deliver to.', 'deliverTo');
+  if (!isBlank(delivery.on) && !isDay(delivery.on)) fail('Choose the day of the delivery.', 'deliverOn');
+  return { DeliverTo: String(delivery.to).trim(), DeliverOn: delivery.on || undefined, DeliveryNote: String(delivery.note ?? '').trim() || undefined };
+}
 
 /**
  * What a parked ticket or a layaway remembers, so it can be sold later at the price first given. The server takes an older price only when the ticket
@@ -39,7 +49,8 @@ function remembered(input, priced, agreed) {
 }
 
 /**
- * { lines, discount, approvedBy, approval, id, customer, customerName, cashier, location, dueDate, note, payments: [{ method, amount, tendered, reference, bank, chequeNumber }] }.
+ * { lines, discount, approvedBy, approval, id, customer, customerName, cashier, location, dueDate, note, delivery: { to, on, note },
+ *   payments: [{ method, amount, tendered, reference, bank, chequeNumber, booking }] }. The method 'ToRoom' charges the bill of that booking.
  * `ticket` is the id of a parked ticket to finish. Its own lines are used unless new ones are given. `approval` is one given earlier for this sale, whose
  * id is then in `id` or `ticket`; without it `approvedBy` approves now.
  */
@@ -48,6 +59,7 @@ export async function sell(store, input, ctx) {
   if (!input.ticket) return complete(store, at, shift, input, { id: input.id ?? at.id() });
   const ticket = await getOne(store, 'sale', input.ticket, 'Choose the ticket.', 'ticket');
   if (ticket.state !== 'Open' || ticket.Kind !== 'Sale') fail('This ticket is already finished.', 'ticket');
+  if (input.delivery === null && ticket.DeliverTo) fail('This ticket was held for a delivery. Drop it, and sell the goods as a new sale.', 'delivery');
   const kept = ticket.Basket ?? {};
   const whole = { customer: ticket.Customer, customerName: ticket.CustomerName, ...input, lines: input.lines ?? kept.lines, discount: input.discount ?? kept.discount, approval: input.approval ?? kept.approval?.id };
   return complete(store, at, shift, whole, { id: ticket.id, saved: ticket });
@@ -63,6 +75,7 @@ async function complete(store, at, shift, input, { id, saved = null, before = ZE
   const due = priced.total.sub(before);
   if (due.cmp(0) < 0) fail('The deposits are more than these goods come to. Give the difference back first.', 'amount');
   const paid = settle(await listAll(store, 'payMethod'), input.payments, due);
+  await checkRoom(store, paid);
   const credit = sumOf(paid.filter(({ method }) => method.Kind === 'OnCredit'), 'amount');
   const { over, ...account } = credit.isZero() ? {} : await onAccount(store, at, settings, input, credit);
   const agreed = await agreedCut(store, input, at, { sale: id, priced });
@@ -78,10 +91,10 @@ async function complete(store, at, shift, input, { id, saved = null, before = ZE
   });
   const finish = transition(id, 'Complete', {
     Total: stored(priced.total), CompletedAt: nowText(at), Tenders: seq - 1 + tenders.length, Shift: shift.id, Cashier: input.cashier ?? shift.Cashier, BusinessDate: shift.BusinessDate,
-    ...account, Customer: input.customer, CustomerName: input.customerName, Approval: more[0]?.id,
+    ...account, Customer: input.customer, CustomerName: input.customerName, Approval: more[0]?.id, ...(saved && deliveryOf(input)),
   });
   const result = { id, sale: id, total: stored(priced.total), change: stored(sumOf(paid, 'change')), onAccount: stored(credit), approval: agreed.id ? { id: agreed.id, by: agreed.by } : null, warnings: [...priced.warnings, ...levels.warnings] };
-  return command(at, [...agreed.steps, ...more, ...head, ...use, ...tenders, ...lines, finish], result, TOO_MANY);
+  return command(at, [...agreed.steps, ...more, ...head, ...use, ...tenders, ...billSteps(at, shift, tenders, id), ...lines, finish], result, TOO_MANY);
 }
 
 /** What a sale on account keeps besides its payment. The place makes two sales at the same moment collide, so the limit is checked one sale at a time. */
@@ -156,7 +169,7 @@ async function depositSteps(store, at, shift, deposit, { sale, customer, seq, le
   if (amount.cmp(0) <= 0) fail('Write the amount of the deposit.', 'amount');
   if (amount.cmp(left) > 0) fail(`Only ${stored(left).toFixed(2)} is left to pay.`, 'amount');
   const paid = settle(await listAll(store, 'payMethod'), [deposit], amount);
-  if (paid[0].method.Kind === 'OnCredit') fail('A deposit is money received now.', 'method');
+  if (['OnCredit', 'ToRoom'].includes(paid[0].method.Kind)) fail('A deposit is money received now.', 'method');
   const steps = tenderSteps(at, shift, paid, { sale, customer, seq }).map((step) => ({ ...step, data: { ...step.data, Kind: 'Deposit' } }));
   return { steps, amount, change: stored(paid[0].change) };
 }
@@ -177,11 +190,11 @@ export async function addLayawayDeposit(store, input, ctx) {
   return command(at, made.steps, { id: sale.id, left: stored(left.sub(made.amount)), change: made.change });
 }
 
-/** { sale, payments }. The goods leave at the price first given, the rest is paid, and the deposits count as payment. */
+/** { sale, payments, approvedBy, dueDate }. The goods leave at the price first given, the rest is paid, and the deposits count as payment. */
 export async function releaseLayaway(store, input, ctx) {
   const { shift, at } = await atTill(store, ctx);
   const { sale, held, seq } = await openLayaway(store, input);
-  const whole = { customer: sale.Customer, customerName: sale.CustomerName, location: sale.Location, ...sale.Basket, approval: input.approvedBy ? undefined : sale.Basket.approval?.id, approvedBy: input.approvedBy, payments: input.payments, cashier: input.cashier };
+  const whole = { customer: sale.Customer, customerName: sale.CustomerName, location: sale.Location, ...sale.Basket, approval: input.approvedBy ? undefined : sale.Basket.approval?.id, approvedBy: input.approvedBy, payments: input.payments, cashier: input.cashier, dueDate: input.dueDate };
   const made = await complete(store, at, shift, whole, { id: sale.id, saved: sale, before: held, seq });
   return { ...made, steps: [...made.steps, ...await letGo(store, sale.id)] };
 }
@@ -203,7 +216,7 @@ export async function voidSale(store, input, ctx) {
   const steps = [
     transition(sale.id, 'Void', { VoidReason: reason, VoidedAt: nowText(ctx), VoidedBy: input.voidedBy }),
     ...payments.filter((p) => p.state === 'Posted').map((p) => transition(p.id, 'Void', { Key: p.id, VoidReason: reason })),
-    ...uses.map((use) => transition(use.id, 'Void')), ...back.steps,
+    ...await offTheBill(store, sale, reason), ...uses.map((use) => transition(use.id, 'Void')), ...back.steps,
   ];
   return command(at, steps, { id: sale.id, sale: sale.id, warnings: back.warnings });
 }

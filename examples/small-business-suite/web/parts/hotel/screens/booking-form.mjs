@@ -1,6 +1,7 @@
 import { html, Screen, Panel, Stack, Columns, Choice, DateRange, QuantityInput, Select, TextInput, MoneyInput, Form, Loading, useForm, useMemo, addDays, checkMoney } from '../../../shell/kit.mjs';
 import { book } from '../commands.mjs';
-import { SOURCES, NoShift, above, inUse, nightsText, said, useLists, useShift } from './common.mjs';
+import { DrawerChoice, NoShift, useShift } from './drawer.mjs';
+import { SOURCES, above, inUse, nightsText, said, useLists } from './common.mjs';
 import { DiscountFields, checkDiscount, isByHand, isByLaw, noDiscount, toDiscount } from './discount.mjs';
 import { GuestFields, checkGuest, noGuest, toCustomer, useGuests } from './guest-fields.mjs';
 import { RoomPicker, pickOf, toRoom, useRooms } from './room-picker.mjs';
@@ -45,7 +46,8 @@ export function BookingForm({ store, ctx, run, navigate, params }) {
 function Filled({ store, ctx, run, navigate, params, lists }) {
   const day = ctx.businessDate;
   const guests = useGuests(store);
-  const { shift } = useShift(store, ctx);
+  const drawer = useShift(store, ctx);
+  const { shift } = drawer;
   const methods = inUse(lists.payMethod).filter((m) => !['OnCredit', 'FromDeposit'].includes(m.Kind));
   const picked = params.room ? { kind: params.from === day ? 'now' : 'later', source: params.from === day ? 'WalkIn' : 'Phone', dates: { from: params.from, to: params.to }, rooms: [pickOf({ id: params.room, rates: [] })] } : {};
   const form = useForm({
@@ -105,7 +107,7 @@ function Filled({ store, ctx, run, navigate, params, lists }) {
           <${MoneyInput} label="Deposit now" min="0" ...${form.field('deposit')} />
           <${Select} label="Paid by" options=${methods.map((m) => ({ value: m.id, label: m.Name }))} ...${form.field('depositMethod')} />
           ${methods.find((m) => m.id === v.depositMethod)?.NeedsReference && html`<${TextInput} label="Reference number" ...${form.field('depositReference')} />`}
-        <//><p class="hint">Leave this empty to take the payment on the bill, which opens next.</p>` : html`<${NoShift} navigate=${navigate}>You can save the booking now and take money later.<//>`}
+        <//>${readable(v.deposit) && html`<${DrawerChoice} drawer=${drawer} />`}<p class="hint">Leave this empty to take the payment on the bill, which opens next.</p>` : html`<${NoShift} drawer=${drawer} navigate=${navigate}>You can save the booking now and take money later.<//>`}
       <//><//>
     <//>
   <//>`;

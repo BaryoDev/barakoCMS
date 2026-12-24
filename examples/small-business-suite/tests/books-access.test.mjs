@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CODES } from '../web/parts/books/chart.mjs';
 import { dated, id, isLive, make, manilaToday, move, oldDay, openBusiness } from './access-helper.mjs';
+import { taxSettings } from './books-helper.mjs';
+import { addDays } from '../web/shell/dates.mjs';
 import { inTurn } from '../web/parts/shared/turns.mjs';
 
 const where = isLive ? 'on the server' : 'in the local store';
@@ -37,6 +39,41 @@ test(`An entry by hand is for the owner, the supervisor and the bookkeeper, ${wh
     await refused(role, entry('Purchase', `purchase:${id()}`, manilaToday(), taken));
   }
   await allowed('Bookkeeper', manual(taken));
+});
+
+/** Two days long ago: not registered for VAT on the first, registered on the second. Neither touches the setting of today. */
+async function twoDays({ allowed }) {
+  const day = oldDay();
+  const steps = taxSettings([{ from: day, registered: false }, { from: addDays(day, 1) }, { from: addDays(day, 2) }]).slice(0, 2);
+  await allowed('Owner', ...steps);
+  return { days: [day, addDays(day, 1)], settings: steps.map((step) => step.id) };
+}
+
+/** 1,120.00 paid, 120.00 of it written as VAT to claim. */
+function claiming(date, more = {}) {
+  const paper = id();
+  const lines = [line(CODES.supplies, 1000), line(CODES.inputVat, 120), line(CODES.cash, 0, 1120)];
+  return [
+    make('cashVoucher', { ...dated(date), Payee: 'Corner store', Purpose: 'Pails', PaidFrom: CODES.cash, Lines: [{ Account: CODES.supplies, Amount: 1000 }, { Account: CODES.inputVat, Amount: 120 }], Amount: 1120, ...more }, paper),
+    entry('Cash', `voucher:${paper}`, date, lines, { SourceId: paper, ...more }),
+  ];
+}
+
+test(`VAT is claimed only on a day the business is registered for it, whoever asks, ${where}`, async () => {
+  const { allowed, refused } = bound(await business());
+  const { days: [before, after], settings: [none, registered] } = await twoDays({ allowed });
+  for (const role of ['Bookkeeper', 'Supervisor', 'Owner']) {
+    for (const TaxSetting of [undefined, none, registered]) await refused(role, claiming(before, { TaxSetting }), /not registered for VAT/);
+    for (const TaxSetting of [undefined, none]) await refused(role, claiming(after, { TaxSetting }), /not registered for VAT/);
+    await refused(role, manual([line(CODES.inputVat, 120), line(CODES.cash, 0, 120)], before), /not registered for VAT/);
+  }
+  const [small, booked] = claiming(manilaToday(), { TaxSetting: none });
+  Object.assign(small.data, { Lines: [{ Account: CODES.supplies, Amount: 100 }, { Account: CODES.inputVat, Amount: 12 }], Amount: 112 });
+  booked.data.Lines = [line(CODES.supplies, 100), line(CODES.inputVat, 12), line(CODES.cash, 0, 112)];
+  for (const role of CLERKS) await refused(role, [small, booked], /not registered for VAT/);
+
+  await allowed('Bookkeeper', ...claiming(after, { TaxSetting: registered }));
+  await allowed('Bookkeeper', manual([line(CODES.supplies, 1120), line(CODES.cash, 0, 1120)], before));
 });
 
 test(`A clerk posts a day only to the accounts a day uses and under the next key of that day, ${where}`, async () => {

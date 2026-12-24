@@ -1,12 +1,14 @@
 // One sale: what was sold, how it was paid, who did what, and what can still be done with it.
 import { html, Button, DataTable, Facts, Loading, Notice, Panel, Row, Screen, Stack, Columns, dec, money, qty, showDate, showTime, sum, useLoad, useState, useToast } from '../../../shell/kit.mjs';
 import { run as submit } from '../../../engine/run.mjs';
+import { saysVat } from '../../hotel/reports/reading.mjs';
 import { Sums } from '../../hotel/screens/sums.mjs';
-import { isMoneyBack, loadSale, positionOf } from '../commands/money.mjs';
+import { isMoneyBack, loadSale, methodName, positionOf } from '../commands/money.mjs';
 import { discountOf } from '../commands/pricing.mjs';
 import { DISCOUNT_KINDS, PAYMENT_KINDS, SaleTag, ShiftNotice, above, customerName, useLists, useTill } from './common.mjs';
 import { ApproveDialog, actAs, isManager } from './approve.mjs';
 import { CollectDialog } from './collect.mjs';
+import { DeliveryButtons, DeliveryPrint } from './delivery-papers.mjs';
 import { ReturnDialog } from './sale-return.mjs';
 import { voidNoted } from './noted.mjs';
 import { SlipPrint, VoidPrint } from './slip.mjs';
@@ -15,7 +17,8 @@ import { totalRows } from './sell-parts.mjs';
 async function readSale(store, id) {
   const loaded = await loadSale(store, id);
   const [entry, shift, customer, original] = await Promise.all([store.get(id), store.get(loaded.sale.Shift), loaded.sale.Customer ? store.get(loaded.sale.Customer) : null, loaded.sale.ReturnOf ? store.get(loaded.sale.ReturnOf) : null]);
-  return { ...loaded, by: entry.createdBy, pending: entry.pending === true, shiftOpen: shift?.state === 'Open', shiftNumber: shift?.data.Number, customer: customer?.data ?? null, original, owed: positionOf(loaded).owed };
+  const day = { from: loaded.sale.BusinessDate, to: loaded.sale.BusinessDate };
+  return { ...loaded, saysVat: await saysVat(store, day, loaded.lines), by: entry.createdBy, pending: entry.pending === true, shiftOpen: shift?.state === 'Open', shiftNumber: shift?.data.Number, customer: customer?.data ?? null, original, owed: positionOf(loaded).owed };
 }
 
 /** Columns that are empty on every row only take up room, most of all on a phone. */
@@ -28,7 +31,7 @@ const lineColumns = [
 ];
 const paymentColumns = (methods) => [
   { key: 'Number', title: 'Payment', value: (p) => p.Number ?? 'Not sent yet' }, { key: 'PaidAt', title: 'Time', type: 'datetime' }, { key: 'Kind', title: 'What', value: (p) => PAYMENT_KINDS[p.Kind] ?? p.Kind },
-  { key: 'Method', title: 'Paid by', value: (p) => methods.find((m) => m.id === p.Method)?.Name ?? p.MethodKind },
+  { key: 'Method', title: 'Paid by', value: (p) => methodName(methods, p) },
   { key: 'Amount', title: 'Amount', type: 'money', value: (p) => (isMoneyBack(p) ? dec(p.Amount).neg() : p.Amount) }, { key: 'Tendered', title: 'Received', type: 'money' }, { key: 'Change', title: 'Change', type: 'money' }, { key: 'Reference', title: 'Reference', value: (p) => [p.Reference, p.ChequeNumber, p.Bank, p.Note].filter(Boolean).join(', ') },
 ];
 
@@ -64,6 +67,7 @@ export function Sale({ store, ctx, run, navigate, params }) {
   const given = { store, ctx, run, staff: till.staff, me: till.me, methods: lists.value?.payMethod ?? [], onClose: close };
   return html`<${Screen} title=${sale ? `${sale.Kind === 'Return' ? 'Return' : 'Sale'} ${sale.Number ?? ''}` : 'Sale'} sub=${sale && showTime(sale.CompletedAt ?? sale.OpenedAt)}
     more=${sale && html`${sale.state === 'Voided' ? html`<${Button} icon="print" onClick=${() => setOpen('void-slip')}>Print the void slip<//>` : sale.state !== 'Cancelled' && html`<${Button} icon="print" onClick=${() => setOpen('slip')}>Print a copy<//>`}
+      ${finished && sale.DeliverTo && html`<${DeliveryButtons} onOpen=${setOpen} />`}
       ${finished && !data.pending && html`<${Button} icon="undo" onClick=${() => setOpen('return')}>Take goods back<//>`}
       ${finished && !noVoid && html`<${Button} danger onClick=${() => setOpen('void')}>Void<//>`}
       <${Button} quiet onClick=${() => navigate('pos-sales')}>All sales<//>`}
@@ -74,12 +78,13 @@ export function Sale({ store, ctx, run, navigate, params }) {
       ${noVoid && html`<p class="hint">${noVoid}</p>`}
       <${Panel} title=${sale.Kind === 'Return' ? 'What came back' : 'What was sold'}><${DataTable} caption="Items" columns=${filled(lineColumns, data.lines, ['Description', 'Qty', 'Unit', 'UnitPrice', 'LineTotal'])} rows=${data.lines} empty=${{ title: 'No items', body: 'This entry was dropped before anything was sold.' }} /><//>
       <${Columns} min=${340}>
-        ${data.lines.length > 0 && html`<${Panel} title="The sum"><${Sums} label="The sum" rows=${totalRows(data.lines, { isReturn: sale.Kind === 'Return' })} /><//>`}
+        ${data.lines.length > 0 && html`<${Panel} title="The sum"><${Sums} label="The sum" rows=${totalRows(data.lines, { isReturn: sale.Kind === 'Return', saysVat: data.saysVat })} /><//>`}
       <//>
-      <${Panel} title="Payments"><${DataTable} caption="Payments" columns=${filled(paymentColumns(given.methods), data.payments, ['Number', 'PaidAt', 'Method', 'Amount'])} rows=${data.payments} rowTone=${(p) => (p.state === 'Voided' ? 'bad' : '')} empty=${{ title: 'No payments' }} /><//>
+      <${Panel} title="Payments"><${DataTable} caption="Payments" columns=${filled(paymentColumns(new Map(given.methods.map((m) => [m.id, m]))), data.payments, ['Number', 'PaidAt', 'Method', 'Amount'])} rows=${data.payments} rowTone=${(p) => (p.state === 'Voided' ? 'bad' : '')} empty=${{ title: 'No payments' }} /><//>
       ${data.returns.length > 0 && html`<${Panel} title="Goods that came back">${data.returns.map((r) => html`<${Row} key=${r.sale.id}><${Button} onClick=${() => navigate('pos-sale', { id: r.sale.id })}>${r.sale.Number ?? 'Return'}<//>
         <span>${showDate(r.sale.BusinessDate, 'short')}: ${r.lines.map((l) => `${qty(dec(l.Qty).neg())} ${l.Description}`).join(', ')}, ${money(sum(r.lines.map((l) => l.LineTotal)).neg())}. ${r.sale.Reason}</span><//>`)}<//>`}
     <//>`}<//>
+    <${DeliveryPrint} which=${open} store=${store} ctx=${ctx} sale=${params.id} onClose=${close} />
     ${open === 'slip' && html`<${SlipPrint} store=${store} sale=${sale.id} copy onClose=${close} />`}
     ${open === 'void-slip' && html`<${VoidPrint} store=${store} sale=${sale} staff=${till.staff} onClose=${close} />`}
     ${open === 'collect' && html`<${CollectDialog} ...${given} sale=${sale.id} name=${customerName(data.customer)} owed=${data.owed} />`}
@@ -99,6 +104,7 @@ function SaleStory({ data, nameOf, navigate }) {
     ${original && html`<${Notice} tone="info" title=${`Goods back from sale ${original.data.Number}`} action=${html`<${Button} onClick=${() => navigate('pos-sale', { id: original.id })}>Open the sale<//>`}>${sale.Reason}<//>`}
     <${Facts} items=${[
       ['Status', html`<${SaleTag} sale=${{ ...sale, pending: data.pending }} />`], ['Customer', customerName(customer) || sale.CustomerName || 'Walk-in'], ['Cashier', nameOf(sale.Cashier)], ['Shift', data.shiftNumber],
-      sale.ApprovedBy && ['Approved by', nameOf(sale.ApprovedBy)], sale.DueDate && ['To be paid by', showDate(sale.DueDate)], above(owed) && ['Still owed', money(owed, { currency: true })], ids.length > 0 && ['Discount', ids.join('; ')], sale.Label && ['Held as', sale.Label]]} />
+      sale.ApprovedBy && ['Approved by', nameOf(sale.ApprovedBy)], sale.DueDate && ['To be paid by', showDate(sale.DueDate)], above(owed) && ['Still owed', money(owed, { currency: true })], ids.length > 0 && ['Discount', ids.join('; ')], sale.Label && ['Held as', sale.Label],
+      sale.DeliverTo && ['Deliver to', sale.DeliverTo], sale.DeliverTo && sale.DeliverOn && ['Deliver on', showDate(sale.DeliverOn)], sale.DeliverTo && sale.DeliveryNote && ['Instruction', sale.DeliveryNote]]} />
   <//>`;
 }

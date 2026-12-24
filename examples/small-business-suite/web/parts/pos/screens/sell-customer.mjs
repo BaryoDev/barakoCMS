@@ -1,9 +1,10 @@
-import { html, Button, Columns, Dialog, Form, MoneyInput, Notice, SearchPicker, Stack, TextInput, useForm, useList, useMemo, useState } from '../../../shell/kit.mjs';
+import { html, Button, Columns, Dialog, Form, MoneyInput, Notice, SearchPicker, Stack, TextInput, useForm, useList, useMemo, useState, useToast } from '../../../shell/kit.mjs';
 import { splitName } from '../../hotel/screens/guest-fields.mjs';
 import { addCustomer } from './noted.mjs';
 import { isManager } from './approve.mjs';
 import { customerName } from './common.mjs';
 import { creditText } from './sell-parts.mjs';
+import { withCustomer } from './ticket.mjs';
 
 export function useCustomers(store) {
   const list = useList(store, 'customer', { state: 'Active' });
@@ -15,7 +16,13 @@ export function useCustomers(store) {
 export function CustomerDialog({ store, ctx, run, ticket, change, account, onClose }) {
   const customers = useCustomers(store);
   const [fresh, setFresh] = useState(null);
-  const pick = (id) => { change({ customer: id }); onClose(); };
+  const toast = useToast();
+  const pick = (id) => {
+    const next = withCustomer(ticket, id);
+    if (ticket.delivery && !next.delivery) toast.info({ title: 'The delivery was for another customer', detail: 'Press Delivery to fill it in again.' });
+    change(next);
+    onClose();
+  };
   if (fresh !== null) return html`<${NewCustomer} ...${{ ctx, run, typed: fresh, onClose }} onSaved=${pick} />`;
   return html`<${Dialog} open title="Customer" onClose=${onClose} footer=${html`
       ${ticket.customer && html`<${Button} onClick=${() => pick('')}>Walk-in customer<//>`}<${Button} onClick=${onClose}>Keep ${account.name || 'walk-in customer'}<//>`}><${Stack}>

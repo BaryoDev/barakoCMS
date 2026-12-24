@@ -11,14 +11,19 @@ export async function openShiftOf(store, ctx) {
   return shift;
 }
 
+/** Not in the list of ways to pay: it is there whenever the business has rooms. */
+export const TO_ROOM = Object.freeze({ Name: 'To a room', Kind: 'ToRoom' });
+export const methodName = (methods, { Method, MethodKind }) => methods.get(Method)?.Name ?? (MethodKind === TO_ROOM.Kind ? TO_ROOM.Name : MethodKind);
+
 export function methodIn(methods, wanted) {
   if (isBlank(wanted)) fail('Choose how it is paid.', 'method');
+  if (wanted === TO_ROOM.Kind) return TO_ROOM;
   return methods.find((m) => m.id === wanted) ?? methods.find((m) => m.Name === wanted) ?? methods.find((m) => m.Kind === wanted) ?? fail('Choose how it is paid.', 'method');
 }
 
 /**
  * The payments that cover `due` exactly. Each is { method, amount, tendered, reference, bank, chequeNumber, note }. A payment without an amount takes
- * what is left. Only cash may be more than what is left, and the difference is the change.
+ * what is left. Only cash may be more than what is left, and the difference is the change. A charge to a room names the `booking`.
  */
 export function settle(methods, payments, due) {
   let left = due;
@@ -47,7 +52,7 @@ const typed = ({ reference, bank, chequeNumber, note }) => ({ Reference: referen
 export function paymentStep(ctx, shift, { kind, method, amount, sale, customer, seq, given, change, payment = {}, refundOf, approval }) {
   return create('payment', ctx.id(), {
     Kind: kind, Method: method.id, MethodKind: method.Kind, Amount: stored(amount), Sale: sale, Customer: customer, Shift: shift.id, BusinessDate: shift.BusinessDate,
-    PaidAt: nowText(ctx), Seq: seq, RefundOf: refundOf, Approval: approval, ...typed(payment), ...(given && { Tendered: stored(given), Change: stored(change) }),
+    PaidAt: nowText(ctx), Seq: seq, RefundOf: refundOf, Approval: approval, ToBill: method.Kind === TO_ROOM.Kind ? payment.booking : undefined, ...typed(payment), ...(given && { Tendered: stored(given), Change: stored(change) }),
   });
 }
 

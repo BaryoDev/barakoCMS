@@ -181,6 +181,7 @@
       }
      }
     },
+    {"name":"TaxSetting","displayName":"Tax setting","type":"reference","referenceType":"taxSetting"},
     {"name":"Reverses","displayName":"Reverses","type":"string"}
    ],
    "uniqueness": [
@@ -376,7 +377,7 @@
       {"kind":"field","field":"Origin","op":"eq","value":"Till"}
      ],
      "all": [
-      {"kind":"member","field":"Lines.Account","of":"let.none","also":"1010,1020,1030,1040,1050,1120,1210,2110,2210,4110,4120,4910,4920,5010,6910"}
+      {"kind":"member","field":"Lines.Account","of":"let.none","also":"1010,1020,1030,1040,1050,1110,1120,1210,2110,2210,4110,4120,4910,4920,5010,6910"}
      ],
      "message": "An account on this entry is not one that a day of this kind is posted to."
     },
@@ -597,6 +598,89 @@
      "message": "Its voucher or deposit is not void."
     },
     {
+     "name": "vat-only-when-registered",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Origin","op":"in","value":"Manual,Purchase,Cash,Closing"},
+      {"kind":"field","field":"Reverses","op":"empty","value":""}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{TaxSetting}}","contentType":"taxSetting","field":"EffectiveFrom","as":"from"},
+      {"kind":"field","ref":"{{TaxSetting}}","contentType":"taxSetting","field":"ReplacedOn","as":"until"},
+      {"kind":"field","ref":"{{TaxSetting}}","contentType":"taxSetting","field":"VatRegistered","as":"registered"}
+     ],
+     "all": [
+      {
+       "kind": "each",
+       "field": "Lines",
+       "each": [
+        {
+         "kind": "field",
+         "field": "Debit",
+         "op": "lte",
+         "value": "0",
+         "if": [
+          {"kind":"field","field":"Account","op":"eq","value":"1310"},
+          {"kind":"field","field":"let.registered","op":"ne","value":"true"}
+         ]
+        },
+        {
+         "kind": "field",
+         "field": "Debit",
+         "op": "lte",
+         "value": "0",
+         "if": [
+          {"kind":"field","field":"Account","op":"eq","value":"1310"},
+          {"kind":"field","field":"let.from","op":"gt","value":"{{parent.BusinessDate}}"}
+         ]
+        },
+        {
+         "kind": "field",
+         "field": "Debit",
+         "op": "lte",
+         "value": "0",
+         "if": [
+          {"kind":"field","field":"Account","op":"eq","value":"1310"},
+          {"kind":"field","field":"let.until","op":"notEmpty","value":""},
+          {"kind":"field","field":"let.until","op":"lte","value":"{{parent.BusinessDate}}"}
+         ]
+        }
+       ]
+      }
+     ],
+     "message": "The business is not registered for VAT on {{BusinessDate}}, or this entry does not name the tax setting of that day, so no VAT can be claimed. The whole amount is the cost."
+    },
+    {
+     "name": "vat-of-a-day",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Origin","op":"in","value":"Stock,Project"},
+      {"kind":"field","field":"Reverses","op":"empty","value":""}
+     ],
+     "let": [
+      {"kind":"count","contentType":"taxSetting","where":"VatRegistered=true","as":"registered"}
+     ],
+     "all": [
+      {
+       "kind": "each",
+       "field": "Lines",
+       "each": [
+        {
+         "kind": "field",
+         "field": "Debit",
+         "op": "lte",
+         "value": "0",
+         "if": [
+          {"kind":"field","field":"Account","op":"eq","value":"1310"},
+          {"kind":"field","field":"let.registered","op":"lt","value":"1"}
+         ]
+        }
+       ]
+      }
+     ],
+     "message": "This business was never registered for VAT, so no VAT can be claimed. The whole amount is the cost."
+    },
+    {
      "name": "written-once",
      "when": "Save",
      "all": [
@@ -687,6 +771,7 @@
       "min": 0.01
      }
     },
+    {"name":"TaxSetting","displayName":"Tax setting","type":"reference","referenceType":"taxSetting"},
     {"name":"Shift","displayName":"Shift","type":"reference","referenceType":"shift"},
     {"name":"ApprovedBy","displayName":"Approved by","type":"reference","referenceType":"staff"},
     {"name":"Approval","displayName":"Approval","type":"reference","referenceType":"approval"},
@@ -800,6 +885,55 @@
       {"kind":"each","field":"Lines","each":[{"kind":"field","field":"Account","op":"ne","value":"{{parent.PaidFrom}}"}]}
      ],
      "message": "The money cannot go to the account it comes from."
+    },
+    {
+     "name": "vat-only-when-registered",
+     "when": "Save",
+     "let": [
+      {"kind":"field","ref":"{{TaxSetting}}","contentType":"taxSetting","field":"EffectiveFrom","as":"from"},
+      {"kind":"field","ref":"{{TaxSetting}}","contentType":"taxSetting","field":"ReplacedOn","as":"until"},
+      {"kind":"field","ref":"{{TaxSetting}}","contentType":"taxSetting","field":"VatRegistered","as":"registered"}
+     ],
+     "all": [
+      {
+       "kind": "each",
+       "field": "Lines",
+       "each": [
+        {
+         "kind": "field",
+         "field": "Amount",
+         "op": "lte",
+         "value": "0",
+         "if": [
+          {"kind":"field","field":"Account","op":"eq","value":"1310"},
+          {"kind":"field","field":"let.registered","op":"ne","value":"true"}
+         ]
+        },
+        {
+         "kind": "field",
+         "field": "Amount",
+         "op": "lte",
+         "value": "0",
+         "if": [
+          {"kind":"field","field":"Account","op":"eq","value":"1310"},
+          {"kind":"field","field":"let.from","op":"gt","value":"{{parent.BusinessDate}}"}
+         ]
+        },
+        {
+         "kind": "field",
+         "field": "Amount",
+         "op": "lte",
+         "value": "0",
+         "if": [
+          {"kind":"field","field":"Account","op":"eq","value":"1310"},
+          {"kind":"field","field":"let.until","op":"notEmpty","value":""},
+          {"kind":"field","field":"let.until","op":"lte","value":"{{parent.BusinessDate}}"}
+         ]
+        }
+       ]
+      }
+     ],
+     "message": "The business is not registered for VAT on {{BusinessDate}}, or this entry does not name the tax setting of that day, so no VAT can be claimed. The whole amount is the cost."
     },
     {
      "name": "shift-open",

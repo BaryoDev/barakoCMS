@@ -13,9 +13,30 @@ const PEOPLE = ['Owner', 'Supervisor', 'Front desk', 'Cashier', 'Housekeeping', 
 const personId = (role) => `00000000-0000-4000-8000-${String(PEOPLE.indexOf(role) + 1).padStart(12, '0')}`;
 export const barcode = (index) => `200000${String(index).padStart(6, '0')}`;
 
-async function openShop(browser, site, name, width, role) {
+// The sample hotel with a till added, for what only a business with both can do.
+const HOTEL_PARTS = "parts: ['hotel', 'books']";
+async function addTill(context, site) {
+  await context.route('**/demo/index.mjs', async (route) => {
+    const text = await (await fetch(`${site.url}/demo/index.mjs`)).text();
+    assert.ok(text.includes(HOTEL_PARTS), 'the sample hotel has other parts now');
+    await route.fulfill({ contentType: 'text/javascript', body: text.replace(HOTEL_PARTS, "parts: ['hotel', 'pos', 'inventory', 'books']") });
+  });
+}
+
+/** The sample shop of a business that is not registered for VAT. */
+async function withoutVat(context, site) {
+  await context.route('**/demo/shop.mjs', async (route) => {
+    const text = await (await fetch(`${site.url}/demo/shop.mjs`)).text();
+    assert.ok(text.includes('VatRegistered: vat'), 'the sample shop sets its taxes in another way now');
+    await route.fulfill({ contentType: 'text/javascript', body: text.replace('VatRegistered: vat', 'VatRegistered: false') });
+  });
+}
+
+async function openShop(browser, site, name, width, { role, business, vat }) {
   const context = await browser.newContext({ viewport: { width, height: width < 700 ? 844 : 900 }, timezoneId: 'Asia/Manila', hasTouch: width < 700, isMobile: width < 700 });
-  await context.addInitScript((id) => { localStorage.setItem('suite:demo-user', localStorage.getItem('suite:demo-user') ?? JSON.stringify(id)); localStorage.setItem('suite:demo-business', JSON.stringify('shop')); }, personId(role));
+  if (business === 'hotel') await addTill(context, site);
+  if (!vat) await withoutVat(context, site);
+  await context.addInitScript(([id, which]) => { localStorage.setItem('suite:demo-user', localStorage.getItem('suite:demo-user') ?? JSON.stringify(id)); localStorage.setItem('suite:demo-business', JSON.stringify(which)); }, [personId(role), business]);
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   const problems = [];
@@ -49,13 +70,13 @@ async function openShop(browser, site, name, width, role) {
 }
 
 /** Runs the steps on the sample shop, once on a desk screen and once on a phone. The page must report no fault of its own. */
-export async function check(name, title, steps, { role = 'Cashier' } = {}) {
+export async function check(name, title, steps, { role = 'Cashier', business = 'shop', vat = true } = {}) {
   const site = await serve({});
   const browser = await chromium.launch();
   await Promise.all(WIDTHS.map(async (width) => {
     let shop = null;
     try {
-      shop = await openShop(browser, site, name, width, role);
+      shop = await openShop(browser, site, name, width, { role, business, vat });
       await steps(shop);
       assert.deepEqual(shop.problems, []);
       console.log(`ok   ${title} at ${width} px`);

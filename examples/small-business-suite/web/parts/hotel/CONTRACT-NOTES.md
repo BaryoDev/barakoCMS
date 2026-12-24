@@ -31,6 +31,9 @@ Exact shapes and small additions. Every row a report returns has the entry's fie
 - A shift is opened by the person who works in it and closed by them, a supervisor or the owner.
 - A rule cannot tell: that the tax setting named on a charge is the newest one; a cheaper price chosen from the list; a typed price where the list has none (other, restaurant, late check-out); an extra bed or breakfast without its
   night. The commands work out the first, and ask for approval of the last. The day report shows the prices (`unusualPrices`), and `docs/known-limits.md` tells the owner.
+- A deduction has the VAT of what it is taken from. `addCharge` with kind `Deduction` takes `takenFrom`, the id of a charge on this bill. Without it the deduction is shared in proportion between the charges free of VAT and those
+  with VAT, as the guest pays them. `ExemptBack` on the charge is the part free of VAT, below zero, and the store checks it. When the VAT of the charges changes later, for example by a senior card shown late, the command replaces the
+  deduction too; one of a finished day is taken back today. A deduction moved to another bill keeps its share.
 - Checking in, checking out, cancelling, a no show and opening again need a turn on the booking, also from another program. Cancel and MarkNoShow need `Key`, the booking's own id.
 - The server writes `UsualPrice` (the price in the default price list, or of the item or package, at that moment) and `EnteredBy` (the user id) on every charge, whatever the caller sends. A charge with a `MadeOn` more than a day ago is
   refused unless it belongs to a shift of that day that is still open.
@@ -59,10 +62,15 @@ Exact shapes and small additions. Every row a report returns has the entry's fie
 - `arrivals`, `departures`, `inHouse` `(store, { date })`: `{ date, rows: [{ ...booking, rooms, nights, balance, overdue }], capped }`. `housekeeping`: `rows: [{ id, code, type, floor, state, note, guest, leaving, arriving, staying }]`.
 - `roomRevenue(store, { from, to })`: `{ nightsSold, revenue, netRevenue, occupancy, averageRate, byRoom: [], byType: [] }`. `revenue` includes VAT and leaves out service charge; occupancy is a share, 0.75 for 75 percent.
 - `salesByKind`, `discountRegister`, `voidRegister`, `agentCommission`, `bookingsBySource` `(store, { from, to })` and `guestLedger(store, { date })`: `{ rows, total or totals, capped }`.
+- The cash of a whole day in `dayReport`: `openingCash` is the first opening of each drawer, and `expectedCash` is that plus cash in, less cash out, less `takenOutCash`, less `takenBetween`, plus `addedBetween`. A shift that opens a drawer
+  after another shift closed it took the cash over: `handedOver` is that cash, and `handovers: [{ drawer, from, to, counted, opened, change }]` shows each one. `takenBetween` and `addedBetween` are the differences between what was counted and
+  what the next shift opened with. `countedCash` is the last count of each drawer. For one shift by itself all of these are zero.
 - Cash and cheques taken out for suppliers, vouchers and the bank come off the expected money: `takenOut: [{ id, number, what, means, amount, note }]` and `takenOutCash`. The till uses the same sum, `web/parts/shared/drawer.mjs`.
 - `pastBookings(store, { search, from, to, state, room, agent, limit })` (days are of arrival) and `salesByBooking(store, { from, to })` (days are of leaving): rows are bookings with `rooms, nights, gross, lessVat, statutoryDiscount, otherDiscount, discounts, vat,
   charges, paid, onCredit, refunds, depositHeld, balance`, and `totals`. `pastBookings` also gives `found`.
-- `multiShiftSummary(store, { shifts: [ids] })`: `rows: [{ id, number, date, drawer, cashier, state, cash, card, cheque, eWallet, bank, onCredit, openingCash, takenOutCash, expectedCash, countedCash, overShort, deposits, refunds, onAccount }]`, `totals`.
+- `multiShiftSummary(store, { shifts: [ids] })`: `rows: [{ id, number, date, drawer, cashier, state, cash, card, cheque, eWallet, bank, onCredit, openingCash, takenOutCash, expectedCash, countedCash, overShort, deposits, refunds, onAccount }]`, `totals` (not of opening, expected and counted cash, because a handover would be in them twice).
+- `saysVat` on `bill`, `dayReport`, `salesByKind`, `salesByBooking`, `discountRegister` and `roomRevenue`: false for days on which the business was not registered for VAT. A screen or a paper then shows no VAT at all, not even zero.
+  `vatable` holds only charges with a rate. Those without one are in `outsideVat`, which is worth a row only when `saysVat` is true, for a business that registered in between.
 - `activityLog(store, { from, to, staff, action, search })`: `rows: [{ id, at, date, name, action, subject, subjectId, detail, approvedBy }]`, `actions`.
 - `customerAccounts(store, { date })`: `rows: [{ customer, name, phone, creditLimit, stays: [{ number, date, due, owed, age }], ...ages }]`. `customerStatement(store, { customer, from, to })`: `opening`, `rows: [{ date, what, number, charge, payment, amount, balance }]`, `closing`, `ages`.
   Both are about stays only; what is owed at the till is in its own report.

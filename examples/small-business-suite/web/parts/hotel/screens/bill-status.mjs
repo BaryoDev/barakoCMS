@@ -2,7 +2,7 @@ import { html, Dialog, Form, Stack, Facts, Notice, TextInput, Button, useForm, a
 import { checkIn, checkOut, cancelBooking, markNoShow, reopenBooking } from '../commands.mjs';
 import { Approver, noApproval, runAgreed } from './approver.mjs';
 import { LateCharge } from './bill-late.mjs';
-import { above, below, nightsText, said, stayText } from './common.mjs';
+import { above, below, nightsText, said, stayText, named } from './common.mjs';
 
 export function CheckInDialog({ ctx, run, data, onClose }) {
   const { booking } = data;
@@ -78,7 +78,7 @@ export function ReopenDialog({ run, data, onClose }) {
   const form = useForm({
     initial: { note: '' },
     submit: async (v) => {
-      await run(reopenBooking, { booking: booking.id, note: v.note.trim(), reason: v.note.trim() }, { saved: said(`Bill ${booking.Number} is open again`, 'Correct it, then check the guest out.') });
+      await run(reopenBooking, { booking: booking.id, note: v.note.trim(), reason: v.note.trim() }, { saved: said(`${named('Bill', booking.Number)} is open again`, 'Correct it, then check the guest out.') });
       onClose();
     },
   });

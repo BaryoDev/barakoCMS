@@ -118,6 +118,14 @@ export async function journalList(store, { from, to, origin } = {}) {
   return { from: from ?? null, to: to ?? null, rows, total: money(total(rows.map((row) => row.total))), capped };
 }
 
+/** 'Yes', 'No' or 'Part': whether the business was registered for VAT on the days from one date to another. */
+async function registeredIn(store, { from, to }) {
+  const settings = (await store.list('taxSetting')).map(({ data }) => data).filter((data) => (!to || data.EffectiveFrom <= to) && !(from && data.ReplacedOn && data.ReplacedOn <= from));
+  const registered = settings.filter((data) => data.VatRegistered).length;
+  if (registered === 0) return 'No';
+  return registered === settings.length ? 'Yes' : 'Part';
+}
+
 /** Figures for the bookkeeper to work from. This is not a tax return. */
 export async function vatSummary(store, { from, to } = {}) {
   const { accounts, entries, capped } = await loadLedger(store);
@@ -131,7 +139,7 @@ export async function vatSummary(store, { from, to } = {}) {
   const [outputVat, inputVat] = [output, input].map((rows) => total(rows.map((row) => row.amount)));
   return {
     from: from ?? null, to: to ?? null, output, input, outputVat: money(outputVat), inputVat: money(inputVat), difference: money(outputVat.sub(inputVat)),
-    income: income.total, note: 'Figures for the bookkeeper only. Not a tax return.', capped,
+    income: income.total, registered: await registeredIn(store, { from, to }), note: 'Figures for the bookkeeper only. Not a tax return.', capped,
   };
 }
 

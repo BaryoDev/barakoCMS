@@ -56,6 +56,7 @@ export async function adjustStock(store, input, ctx) {
     const change = isBlank(line.newQty) ? dec(line.qty ?? 0) : qtyFrom(line.newQty, 'newQty', { zero: true }).sub(level.balance);
     return changeSteps(levels, item, place.id, change, line, moveStep(ctx, { kind: 'Adjust', item, location: place.id, reason: input.reason, note: input.note }));
   });
+  steps.push(...levels.finishLeft());
   if (steps.length === 0) fail('Nothing would change.', 'lines');
   return finish(ctx, steps, levels, { id: place.id });
 }
@@ -131,8 +132,10 @@ export async function postCount(store, input, ctx) {
   const count = await openCount(store, input);
   const done = new Set((await listAll(store, 'stockMove', { where: { SourceId: count.id } })).map((move) => move.Item));
   const waiting = count.Lines.filter((line) => !differenceOf(line).isZero() && !done.has(line.Item)).sort((a, b) => cmp(a.Item, b.Item));
-  const items = await itemsFor(store, waiting.map((line) => line.Item));
-  const levels = await openLevels(store, waiting.map((line) => ({ item: items.get(line.Item), location: count.Location })));
+  const unfinished = new Set((await listAll(store, 'stockLevel', { where: { Location: count.Location }, state: 'Moving' })).map((level) => level.Item));
+  const touched = count.Lines.filter((line) => waiting.includes(line) || unfinished.has(line.Item)).map((line) => line.Item);
+  const items = await itemsFor(store, touched);
+  const levels = await openLevels(store, touched.map((item) => ({ item: items.get(item), location: count.Location })));
   const steps = [];
   let posted = 0;
   for (const line of waiting) {
@@ -144,7 +147,7 @@ export async function postCount(store, input, ctx) {
     posted++;
   }
   const left = waiting.length - posted;
-  if (left === 0) steps.push(transition(count.id, 'Post'));
+  if (left === 0) steps.push(...levels.finishLeft(), transition(count.id, 'Post'));
   return finish(ctx, steps, levels, { id: count.id, posted, left });
 }
 

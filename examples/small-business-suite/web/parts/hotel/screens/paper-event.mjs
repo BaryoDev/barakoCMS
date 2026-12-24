@@ -1,6 +1,6 @@
 import { html, Stack, SheetRows, dec, money, showDate } from '../../../shell/kit.mjs';
 import { PaperTable } from './paper-table.mjs';
-import { GIVEN_BACK, PAYMENT_KINDS, below, guestName, paidBy } from './common.mjs';
+import { GIVEN_BACK, PAYMENT_KINDS, below, guestName, paidBy, numberColumn } from './common.mjs';
 import { Signatures } from './signatures.mjs';
 
 const lineColumns = (first) => [first, { key: 'description', title: 'What' }, { key: 'qty', title: 'Qty', type: 'qty' }, { key: 'price', title: 'Price', type: 'money' }, { key: 'total', title: 'Amount', type: 'money', total: true }];
@@ -22,7 +22,7 @@ export function EventPaper({ paper }) {
     <${Part} title="Packages" rows=${[...paper.packages].sort((a, b) => Number(a.isExtraGuests) - Number(b.isExtraGuests))} columns=${lineColumns(day)} />
     <${Part} title="Function rooms" rows=${paper.functionRooms} columns=${lineColumns(day)} />
     <${Part} title="Other charges" rows=${paper.others} columns=${lineColumns(day)} />
-    <${Part} title="Payments" rows=${paper.payments} columns=${[{ key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'Number', title: 'Number' }, { key: 'Kind', title: 'What', value: (p) => PAYMENT_KINDS[p.Kind] ?? p.Kind }, { key: 'MethodKind', title: 'Paid by', value: paidBy },
+    <${Part} title="Payments" rows=${paper.payments} columns=${[{ key: 'BusinessDate', title: 'Day', type: 'date' }, numberColumn('Number'), { key: 'Kind', title: 'What', value: (p) => PAYMENT_KINDS[p.Kind] ?? p.Kind }, { key: 'MethodKind', title: 'Paid by', value: paidBy },
       { key: 'Amount', title: 'Amount', type: 'money', value: (p) => (GIVEN_BACK.includes(p.Kind) ? dec(p.Amount).neg() : p.Amount) }]} />
     <${SheetRows} rows=${[['Total', money(t.charges), 'strong'], ['Paid', money(t.paid)], !dec(t.depositHeld).isZero() && ['Deposit held', money(t.depositHeld)], [below(t.balance) ? 'To give back' : 'Left to pay', money(dec(t.balance).abs()), 'strong']]} />
     ${paper.terms && html`<div><strong>Terms</strong><p style=${{ whiteSpace: 'pre-line' }}>${paper.terms}</p></div>`}

@@ -21,9 +21,10 @@ export async function activityLog(store, options) {
 }
 
 const MEANS = { cash: 'Cash', card: 'Card', cheque: 'Cheque', eWallet: 'EWallet', bank: 'BankTransfer', onCredit: 'OnCredit' };
-const SUMS = [...Object.keys(MEANS), 'openingCash', 'takenOutCash', 'expectedCash', 'countedCash', 'overShort', 'deposits', 'refunds', 'onAccount'];
+// Opening, expected and counted cash have no sum: what one shift hands to the next would be in it twice.
+const SUMS = [...Object.keys(MEANS), 'takenOutCash', 'overShort', 'deposits', 'refunds', 'onAccount'];
 
-/** Only the shifts chosen: { shifts: [ids] }. Each row is what the report of that shift says, and the totals are their sums. */
+/** Only the shifts chosen: { shifts: [ids] }. Each row is what the report of that shift says, and the totals are their sums. For the cash of a whole day see dayReport. */
 export async function multiShiftSummary(store, { shifts: ids }) {
   if (!Array.isArray(ids) || ids.length === 0) fail('Choose at least one shift.', 'shifts');
   const shifts = await Promise.all([...new Set(ids)].map((id) => getOne(store, 'shift', id, 'Choose the shifts again.', 'shifts')));

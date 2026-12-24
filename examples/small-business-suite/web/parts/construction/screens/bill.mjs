@@ -16,12 +16,12 @@ const percentsIn = (percents, items) => items.filter((item) => percents[item.id]
 const checkPercent = (text, was) => (text === undefined || text === '' ? '' : checkQuantity(text, { min: 0, max: 100, places: 2 }) || (typed(text).cmp(dec(was)) < 0 ? `Already billed at ${was}%.` : ''));
 
 /** What the typed percents come to, worked out by the command itself, or why they cannot be billed. */
-function useDraft(store, data, { percents, recovery }) {
-  const key = JSON.stringify([percents, recovery]);
+function useDraft(store, data, { percents, recovery, date }) {
+  const key = JSON.stringify([percents, recovery, date]);
   return useLoad(async () => {
     const list = percentsIn(percents, data.items);
     if (list.some(({ item, percent }) => checkPercent(percent, data.items.find((row) => row.id === item).was))) return null;
-    const { preview, data: made } = await draftProgress(store, { percents: list, recovery: recovery === '' || checkMoney(recovery) ? undefined : recovery }, data);
+    const { preview, data: made } = await draftProgress(store, { percents: list, recovery: recovery === '' || checkMoney(recovery) ? undefined : recovery }, { ...data, date });
     return { ...made, ...preview };
   }, [key, data]);
 }
@@ -45,7 +45,7 @@ function WorkStep({ data, form, draft }) {
 }
 
 const rowsFor = ({ project }, draft) => amountRows({
-  toDate: draft.GrossToDate, previous: draft.PreviousGross, gross: draft.Gross, retentionRate: project.data.RetentionRate, retention: draft.Retention, recovery: draft.Recovery, netBilled: draft.NetBilled,
+  toDate: draft.GrossToDate, previous: draft.PreviousGross, gross: draft.Gross, vat: draft.Vat, retentionRate: project.data.RetentionRate, retention: draft.Retention, recovery: draft.Recovery, netBilled: draft.NetBilled,
 });
 
 function CheckStep({ data, form, draft }) {
@@ -53,7 +53,7 @@ function CheckStep({ data, form, draft }) {
   const { advanceLeft } = data.position;
   if (!value) return error ? html`<${Notice} tone="bad">${error.message}<//>` : html`<${Loading} of=${draft}>${() => null}<//>`;
   return html`<${Columns} min=${340}>
-    <${Panel} title="This billing"><${Steps} label="This billing" rows=${rowsFor(data, value)} /><p class="hint">Of ${php(value.Gross)}, ${php(value.Vat)} is VAT.</p><//>
+    <${Panel} title="This billing"><${Steps} label="This billing" rows=${rowsFor(data, value)} />${value.Vat > 0 && html`<p class="hint">Of ${php(value.Gross)}, ${php(value.Vat)} is VAT.</p>`}<//>
     <${Panel} title="On the statement"><${Stack}>
       <${DateInput} label="Date" required ...${form.field('date')} />
       <${TextInput} label="Description" placeholder="Left empty: Progress billing and its number" ...${form.field('description')} />

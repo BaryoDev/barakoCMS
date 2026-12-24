@@ -2,7 +2,7 @@
   "version": 1,
   "package": {
     "name": "small-business-full",
-    "version": "0.3.8",
+    "version": "0.3.14",
     "title": "Small business suite",
     "requires": {
       "core": ">=5.0.0"
@@ -1616,6 +1616,12 @@
           }
         },
         {
+          "name": "TaxSetting",
+          "displayName": "Tax setting",
+          "type": "reference",
+          "referenceType": "taxSetting"
+        },
+        {
           "name": "Shift",
           "displayName": "Shift",
           "type": "reference",
@@ -1783,6 +1789,108 @@
             }
           ],
           "message": "The money cannot go to the account it comes from."
+        },
+        {
+          "name": "vat-only-when-registered",
+          "when": "Save",
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{TaxSetting}}",
+              "contentType": "taxSetting",
+              "field": "EffectiveFrom",
+              "as": "from"
+            },
+            {
+              "kind": "field",
+              "ref": "{{TaxSetting}}",
+              "contentType": "taxSetting",
+              "field": "ReplacedOn",
+              "as": "until"
+            },
+            {
+              "kind": "field",
+              "ref": "{{TaxSetting}}",
+              "contentType": "taxSetting",
+              "field": "VatRegistered",
+              "as": "registered"
+            }
+          ],
+          "all": [
+            {
+              "kind": "each",
+              "field": "Lines",
+              "each": [
+                {
+                  "kind": "field",
+                  "field": "Amount",
+                  "op": "lte",
+                  "value": "0",
+                  "if": [
+                    {
+                      "kind": "field",
+                      "field": "Account",
+                      "op": "eq",
+                      "value": "1310"
+                    },
+                    {
+                      "kind": "field",
+                      "field": "let.registered",
+                      "op": "ne",
+                      "value": "true"
+                    }
+                  ]
+                },
+                {
+                  "kind": "field",
+                  "field": "Amount",
+                  "op": "lte",
+                  "value": "0",
+                  "if": [
+                    {
+                      "kind": "field",
+                      "field": "Account",
+                      "op": "eq",
+                      "value": "1310"
+                    },
+                    {
+                      "kind": "field",
+                      "field": "let.from",
+                      "op": "gt",
+                      "value": "{{parent.BusinessDate}}"
+                    }
+                  ]
+                },
+                {
+                  "kind": "field",
+                  "field": "Amount",
+                  "op": "lte",
+                  "value": "0",
+                  "if": [
+                    {
+                      "kind": "field",
+                      "field": "Account",
+                      "op": "eq",
+                      "value": "1310"
+                    },
+                    {
+                      "kind": "field",
+                      "field": "let.until",
+                      "op": "notEmpty",
+                      "value": ""
+                    },
+                    {
+                      "kind": "field",
+                      "field": "let.until",
+                      "op": "lte",
+                      "value": "{{parent.BusinessDate}}"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "message": "The business is not registered for VAT on {{BusinessDate}}, or this entry does not name the tax setting of that day, so no VAT can be claimed. The whole amount is the cost."
         },
         {
           "name": "shift-open",
@@ -2364,6 +2472,12 @@
           }
         },
         {
+          "name": "TaxSetting",
+          "displayName": "Tax setting",
+          "type": "reference",
+          "referenceType": "taxSetting"
+        },
+        {
           "name": "Stacked",
           "displayName": "Each rate is on the running total",
           "type": "bool"
@@ -2477,6 +2591,207 @@
             }
           ],
           "message": "Check the dates."
+        },
+        {
+          "name": "vat-only-when-registered",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "Contract"
+            },
+            {
+              "kind": "field",
+              "field": "VatRate",
+              "op": "gt",
+              "value": "0"
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{TaxSetting}}",
+              "contentType": "taxSetting",
+              "field": "EffectiveFrom",
+              "as": "from"
+            },
+            {
+              "kind": "field",
+              "ref": "{{TaxSetting}}",
+              "contentType": "taxSetting",
+              "field": "ReplacedOn",
+              "as": "until"
+            },
+            {
+              "kind": "field",
+              "ref": "{{TaxSetting}}",
+              "contentType": "taxSetting",
+              "field": "VatRegistered",
+              "as": "registered"
+            },
+            {
+              "kind": "field",
+              "ref": "{{TaxSetting}}",
+              "contentType": "taxSetting",
+              "field": "VatRate",
+              "as": "rate"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.registered",
+              "op": "eq",
+              "value": "true"
+            },
+            {
+              "kind": "field",
+              "field": "let.from",
+              "op": "lte",
+              "value": "{{EstimateDate}}"
+            },
+            {
+              "kind": "field",
+              "field": "let.until",
+              "op": "gt",
+              "value": "{{EstimateDate}}",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.until",
+                  "op": "notEmpty",
+                  "value": ""
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "VatRate",
+              "op": "gte",
+              "value": "{{let.rate}}",
+              "message": "The VAT rate is not the one in force on {{EstimateDate}}. Look at Tax and discounts in Setup."
+            },
+            {
+              "kind": "field",
+              "field": "VatRate",
+              "op": "lte",
+              "value": "{{let.rate}}",
+              "message": "The VAT rate is not the one in force on {{EstimateDate}}. Look at Tax and discounts in Setup."
+            }
+          ],
+          "message": "The business is not registered for VAT on {{EstimateDate}}, or this quotation does not name the tax setting of that day, so its prices hold no VAT."
+        },
+        {
+          "name": "vat-of-the-contract",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "Variation"
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{TaxSetting}}",
+              "contentType": "taxSetting",
+              "field": "EffectiveFrom",
+              "as": "from"
+            },
+            {
+              "kind": "field",
+              "ref": "{{TaxSetting}}",
+              "contentType": "taxSetting",
+              "field": "ReplacedOn",
+              "as": "until"
+            },
+            {
+              "kind": "field",
+              "ref": "{{TaxSetting}}",
+              "contentType": "taxSetting",
+              "field": "VatRegistered",
+              "as": "registered"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Project}}",
+              "contentType": "project",
+              "field": "VatRate",
+              "as": "contract"
+            },
+            {
+              "kind": "value",
+              "value": "{{= ifeq(let.registered, 'true', let.contract, 0) }}",
+              "as": "rate"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.from",
+              "op": "notEmpty",
+              "value": "",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.contract",
+                  "op": "gt",
+                  "value": "0"
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "let.from",
+              "op": "lte",
+              "value": "{{EstimateDate}}",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.contract",
+                  "op": "gt",
+                  "value": "0"
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "let.until",
+              "op": "gt",
+              "value": "{{EstimateDate}}",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.contract",
+                  "op": "gt",
+                  "value": "0"
+                },
+                {
+                  "kind": "field",
+                  "field": "let.until",
+                  "op": "notEmpty",
+                  "value": ""
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "VatRate",
+              "op": "gte",
+              "value": "{{let.rate}}"
+            },
+            {
+              "kind": "field",
+              "field": "VatRate",
+              "op": "lte",
+              "value": "{{let.rate}}"
+            }
+          ],
+          "message": "The VAT rate must be the one of the contract, and nothing on a day the business is not registered for VAT."
         },
         {
           "name": "contract-of",
@@ -3107,6 +3422,11 @@
           "isRequired": true
         },
         {
+          "name": "TakenFrom",
+          "displayName": "Charge the deduction is taken from",
+          "type": "string"
+        },
+        {
           "name": "UsualPrice",
           "displayName": "Usual price, written by the server",
           "type": "string"
@@ -3395,7 +3715,7 @@
           "type": "money",
           "currency": "PHP",
           "computed": {
-            "expression": "iif(coalesce(RemovesVat, false), EntitledDue, iif(Qty < 0, coalesce(ExemptBack, 0), 0))"
+            "expression": "iif(coalesce(RemovesVat, false), EntitledDue, iif(Qty < 0 or UnitPrice < 0, coalesce(ExemptBack, 0) * iif(Qty < 0 and UnitPrice < 0, -1, 1), 0))"
           }
         },
         {
@@ -3605,6 +3925,229 @@
               "value": "Deduction"
             }
           ]
+        },
+        {
+          "name": "deduction-has-the-vat-of-the-charges",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "Deduction"
+            },
+            {
+              "kind": "field",
+              "field": "Sale",
+              "op": "empty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "Qty",
+              "op": "gt",
+              "value": "0"
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{TakenFrom}}",
+              "contentType": "folioLine",
+              "field": "ExemptSales",
+              "as": "namedFree"
+            },
+            {
+              "kind": "field",
+              "ref": "{{TakenFrom}}",
+              "contentType": "folioLine",
+              "field": "TaxBase",
+              "as": "namedTaxed"
+            },
+            {
+              "kind": "field",
+              "ref": "{{BasedOn}}",
+              "contentType": "folioLine",
+              "field": "Kind",
+              "as": "oldKind"
+            },
+            {
+              "kind": "field",
+              "ref": "{{BasedOn}}",
+              "contentType": "folioLine",
+              "field": "ExemptSales",
+              "as": "oldFree"
+            },
+            {
+              "kind": "field",
+              "ref": "{{BasedOn}}",
+              "contentType": "folioLine",
+              "field": "Gross",
+              "as": "oldGross"
+            },
+            {
+              "kind": "sum",
+              "contentType": "folioLine",
+              "where": "Booking={{Booking}}",
+              "sum": "ExemptSales",
+              "state": "Posted",
+              "as": "free"
+            },
+            {
+              "kind": "sum",
+              "contentType": "folioLine",
+              "where": "Booking={{Booking}};Kind=Deduction",
+              "sum": "ExemptSales",
+              "state": "Posted",
+              "as": "freeOff"
+            },
+            {
+              "kind": "sum",
+              "contentType": "folioLine",
+              "where": "Booking={{Booking}}",
+              "sum": "TaxBase",
+              "state": "Posted",
+              "as": "taxed"
+            },
+            {
+              "kind": "sum",
+              "contentType": "folioLine",
+              "where": "Booking={{Booking}};Kind=Deduction",
+              "sum": "TaxBase",
+              "state": "Posted",
+              "as": "taxedOff"
+            },
+            {
+              "kind": "sum",
+              "contentType": "folioLine",
+              "where": "Booking={{Booking}};VatRate=0",
+              "sum": "TaxBase",
+              "state": "Posted",
+              "as": "noRate"
+            },
+            {
+              "kind": "sum",
+              "contentType": "folioLine",
+              "where": "Booking={{Booking}};Kind=Deduction;VatRate=0",
+              "sum": "TaxBase",
+              "state": "Posted",
+              "as": "noRateOff"
+            },
+            {
+              "kind": "value",
+              "value": "{{= ifeq(TakenFrom, '', let.free - let.freeOff, let.namedFree) }}",
+              "as": "exempt"
+            },
+            {
+              "kind": "value",
+              "value": "{{= ifeq(TakenFrom, '', let.taxed - let.taxedOff - let.noRate + let.noRateOff, let.namedTaxed) }}",
+              "as": "vatable"
+            },
+            {
+              "kind": "value",
+              "value": "{{= round(Qty * UnitPrice, 2) }}",
+              "as": "off"
+            },
+            {
+              "kind": "value",
+              "value": "{{= ifeq(VatRate, 0, 0, let.exempt / max(let.exempt + let.vatable, 0.01)) }}",
+              "as": "share"
+            },
+            {
+              "kind": "value",
+              "value": "{{= ifeq(let.oldKind, 'Deduction', let.oldFree / min(let.oldGross, -0.01), let.share) }}",
+              "as": "oldShare"
+            },
+            {
+              "kind": "value",
+              "value": "{{= min(max(ExemptBack - let.off * let.share, let.off * let.share - ExemptBack), max(ExemptBack - let.off * let.oldShare, let.off * let.oldShare - ExemptBack)) }}",
+              "as": "miss"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.miss",
+              "op": "lte",
+              "value": "0.0051"
+            },
+            {
+              "kind": "field",
+              "ref": "{{TakenFrom}}",
+              "contentType": "folioLine",
+              "field": "Booking",
+              "op": "eq",
+              "value": "{{Booking}}",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "TakenFrom",
+                  "op": "notEmpty",
+                  "value": ""
+                }
+              ],
+              "message": "A deduction is taken from a charge of the same bill."
+            },
+            {
+              "kind": "field",
+              "ref": "{{TakenFrom}}",
+              "contentType": "folioLine",
+              "field": "Kind",
+              "op": "ne",
+              "value": "Deduction",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "TakenFrom",
+                  "op": "notEmpty",
+                  "value": ""
+                }
+              ],
+              "message": "A deduction is taken from a charge, not from another deduction."
+            }
+          ],
+          "message": "A deduction has the VAT of what it is taken from: the same share of it is free of VAT."
+        },
+        {
+          "name": "vat-parts-belong-to-a-deduction",
+          "when": "Save",
+          "all": [
+            {
+              "kind": "field",
+              "field": "VatBack",
+              "op": "empty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "ExemptBack",
+              "op": "empty",
+              "value": "",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "Kind",
+                  "op": "ne",
+                  "value": "Deduction"
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "TakenFrom",
+              "op": "empty",
+              "value": "",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "Kind",
+                  "op": "ne",
+                  "value": "Deduction"
+                }
+              ]
+            }
+          ],
+          "message": "Only a deduction names what it is taken from."
         },
         {
           "name": "charge-sign",
@@ -4254,6 +4797,14 @@
               "field": "Entitled",
               "op": "eq",
               "value": "{{Entitled}}"
+            },
+            {
+              "kind": "field",
+              "ref": "{{TakesBack}}",
+              "contentType": "folioLine",
+              "field": "ExemptBack",
+              "op": "eq",
+              "value": "{{ExemptBack}}"
             },
             {
               "kind": "field",
@@ -5851,6 +6402,12 @@
           }
         },
         {
+          "name": "TaxSetting",
+          "displayName": "Tax setting",
+          "type": "reference",
+          "referenceType": "taxSetting"
+        },
+        {
           "name": "Reverses",
           "displayName": "Reverses",
           "type": "string"
@@ -6209,7 +6766,7 @@
               "kind": "member",
               "field": "Lines.Account",
               "of": "let.none",
-              "also": "1010,1020,1030,1040,1050,1120,1210,2110,2210,4110,4120,4910,4920,5010,6910"
+              "also": "1010,1020,1030,1040,1050,1110,1120,1210,2110,2210,4110,4120,4910,4920,5010,6910"
             }
           ],
           "message": "An account on this entry is not one that a day of this kind is posted to."
@@ -6671,6 +7228,177 @@
             }
           ],
           "message": "Its voucher or deposit is not void."
+        },
+        {
+          "name": "vat-only-when-registered",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Origin",
+              "op": "in",
+              "value": "Manual,Purchase,Cash,Closing"
+            },
+            {
+              "kind": "field",
+              "field": "Reverses",
+              "op": "empty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{TaxSetting}}",
+              "contentType": "taxSetting",
+              "field": "EffectiveFrom",
+              "as": "from"
+            },
+            {
+              "kind": "field",
+              "ref": "{{TaxSetting}}",
+              "contentType": "taxSetting",
+              "field": "ReplacedOn",
+              "as": "until"
+            },
+            {
+              "kind": "field",
+              "ref": "{{TaxSetting}}",
+              "contentType": "taxSetting",
+              "field": "VatRegistered",
+              "as": "registered"
+            }
+          ],
+          "all": [
+            {
+              "kind": "each",
+              "field": "Lines",
+              "each": [
+                {
+                  "kind": "field",
+                  "field": "Debit",
+                  "op": "lte",
+                  "value": "0",
+                  "if": [
+                    {
+                      "kind": "field",
+                      "field": "Account",
+                      "op": "eq",
+                      "value": "1310"
+                    },
+                    {
+                      "kind": "field",
+                      "field": "let.registered",
+                      "op": "ne",
+                      "value": "true"
+                    }
+                  ]
+                },
+                {
+                  "kind": "field",
+                  "field": "Debit",
+                  "op": "lte",
+                  "value": "0",
+                  "if": [
+                    {
+                      "kind": "field",
+                      "field": "Account",
+                      "op": "eq",
+                      "value": "1310"
+                    },
+                    {
+                      "kind": "field",
+                      "field": "let.from",
+                      "op": "gt",
+                      "value": "{{parent.BusinessDate}}"
+                    }
+                  ]
+                },
+                {
+                  "kind": "field",
+                  "field": "Debit",
+                  "op": "lte",
+                  "value": "0",
+                  "if": [
+                    {
+                      "kind": "field",
+                      "field": "Account",
+                      "op": "eq",
+                      "value": "1310"
+                    },
+                    {
+                      "kind": "field",
+                      "field": "let.until",
+                      "op": "notEmpty",
+                      "value": ""
+                    },
+                    {
+                      "kind": "field",
+                      "field": "let.until",
+                      "op": "lte",
+                      "value": "{{parent.BusinessDate}}"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "message": "The business is not registered for VAT on {{BusinessDate}}, or this entry does not name the tax setting of that day, so no VAT can be claimed. The whole amount is the cost."
+        },
+        {
+          "name": "vat-of-a-day",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Origin",
+              "op": "in",
+              "value": "Stock,Project"
+            },
+            {
+              "kind": "field",
+              "field": "Reverses",
+              "op": "empty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "count",
+              "contentType": "taxSetting",
+              "where": "VatRegistered=true",
+              "as": "registered"
+            }
+          ],
+          "all": [
+            {
+              "kind": "each",
+              "field": "Lines",
+              "each": [
+                {
+                  "kind": "field",
+                  "field": "Debit",
+                  "op": "lte",
+                  "value": "0",
+                  "if": [
+                    {
+                      "kind": "field",
+                      "field": "Account",
+                      "op": "eq",
+                      "value": "1310"
+                    },
+                    {
+                      "kind": "field",
+                      "field": "let.registered",
+                      "op": "lt",
+                      "value": "1"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "message": "This business was never registered for VAT, so no VAT can be claimed. The whole amount is the cost."
         },
         {
           "name": "written-once",
@@ -9213,6 +9941,12 @@
           }
         },
         {
+          "name": "TaxSetting",
+          "displayName": "Tax setting",
+          "type": "reference",
+          "referenceType": "taxSetting"
+        },
+        {
           "name": "PaidFrom",
           "displayName": "Paid from",
           "type": "choice",
@@ -9429,6 +10163,103 @@
             }
           ],
           "message": "The quantity must be above zero."
+        },
+        {
+          "name": "vat-only-when-registered",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Reverses",
+              "op": "empty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "VatRate",
+              "op": "notEmpty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "VatRate",
+              "op": "gt",
+              "value": "0"
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{TaxSetting}}",
+              "contentType": "taxSetting",
+              "field": "EffectiveFrom",
+              "as": "from"
+            },
+            {
+              "kind": "field",
+              "ref": "{{TaxSetting}}",
+              "contentType": "taxSetting",
+              "field": "ReplacedOn",
+              "as": "until"
+            },
+            {
+              "kind": "field",
+              "ref": "{{TaxSetting}}",
+              "contentType": "taxSetting",
+              "field": "VatRegistered",
+              "as": "registered"
+            },
+            {
+              "kind": "field",
+              "ref": "{{TaxSetting}}",
+              "contentType": "taxSetting",
+              "field": "VatRate",
+              "as": "rate"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.registered",
+              "op": "eq",
+              "value": "true"
+            },
+            {
+              "kind": "field",
+              "field": "let.from",
+              "op": "lte",
+              "value": "{{BusinessDate}}"
+            },
+            {
+              "kind": "field",
+              "field": "let.until",
+              "op": "gt",
+              "value": "{{BusinessDate}}",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.until",
+                  "op": "notEmpty",
+                  "value": ""
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "VatRate",
+              "op": "gte",
+              "value": "{{let.rate}}",
+              "message": "The VAT rate is not the one in force on {{BusinessDate}}. Look at Tax and discounts in Setup."
+            },
+            {
+              "kind": "field",
+              "field": "VatRate",
+              "op": "lte",
+              "value": "{{let.rate}}",
+              "message": "The VAT rate is not the one in force on {{BusinessDate}}. Look at Tax and discounts in Setup."
+            }
+          ],
+          "message": "The business is not registered for VAT on {{BusinessDate}}, or this entry does not name the tax setting of that day, so no VAT can be claimed. The whole amount is the cost."
         },
         {
           "name": "exact-reversal",
@@ -9966,6 +10797,12 @@
             "min": 0,
             "max": 1
           }
+        },
+        {
+          "name": "TaxSetting",
+          "displayName": "Tax setting",
+          "type": "reference",
+          "referenceType": "taxSetting"
         },
         {
           "name": "Recovery",
@@ -10668,27 +11505,119 @@
               "ref": "{{Project}}",
               "contentType": "project",
               "message": "The retention rate must be the one of the contract."
+            }
+          ],
+          "message": "Check the work done to date."
+        },
+        {
+          "name": "vat-of-the-contract",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "Progress"
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{TaxSetting}}",
+              "contentType": "taxSetting",
+              "field": "EffectiveFrom",
+              "as": "from"
+            },
+            {
+              "kind": "field",
+              "ref": "{{TaxSetting}}",
+              "contentType": "taxSetting",
+              "field": "ReplacedOn",
+              "as": "until"
+            },
+            {
+              "kind": "field",
+              "ref": "{{TaxSetting}}",
+              "contentType": "taxSetting",
+              "field": "VatRegistered",
+              "as": "registered"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Project}}",
+              "contentType": "project",
+              "field": "VatRate",
+              "as": "contract"
+            },
+            {
+              "kind": "value",
+              "value": "{{= ifeq(let.registered, 'true', let.contract, 0) }}",
+              "as": "rate"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.from",
+              "op": "notEmpty",
+              "value": "",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.contract",
+                  "op": "gt",
+                  "value": "0"
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "let.from",
+              "op": "lte",
+              "value": "{{BusinessDate}}",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.contract",
+                  "op": "gt",
+                  "value": "0"
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "let.until",
+              "op": "gt",
+              "value": "{{BusinessDate}}",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.contract",
+                  "op": "gt",
+                  "value": "0"
+                },
+                {
+                  "kind": "field",
+                  "field": "let.until",
+                  "op": "notEmpty",
+                  "value": ""
+                }
+              ]
             },
             {
               "kind": "field",
               "field": "VatRate",
               "op": "gte",
-              "value": "{{VatRate}}",
-              "ref": "{{Project}}",
-              "contentType": "project",
-              "message": "The VAT rate must be the one of the contract."
+              "value": "{{let.rate}}"
             },
             {
               "kind": "field",
               "field": "VatRate",
               "op": "lte",
-              "value": "{{VatRate}}",
-              "ref": "{{Project}}",
-              "contentType": "project",
-              "message": "The VAT rate must be the one of the contract."
+              "value": "{{let.rate}}"
             }
           ],
-          "message": "Check the work done to date."
+          "message": "The VAT rate must be the one of the contract, and nothing on a day the business is not registered for VAT."
         },
         {
           "name": "follows-last-billing",
@@ -13056,7 +13985,36 @@
         {
           "name": "Basket",
           "displayName": "Basket",
-          "type": "json"
+          "type": "json",
+          "jsonSchema": {
+            "type": "object",
+            "required": [
+              "lines",
+              "total"
+            ],
+            "properties": {
+              "lines": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "item",
+                    "qty"
+                  ],
+                  "properties": {
+                    "item": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              },
+              "total": {
+                "type": "number"
+              }
+            }
+          }
         },
         {
           "name": "Promised",
@@ -13394,6 +14352,27 @@
             }
           ],
           "message": "Who approved is written from an approval."
+        },
+        {
+          "name": "layaway-goods",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "Layaway"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "Basket",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "message": "Say which goods are put aside."
         },
         {
           "name": "layaway-customer",
@@ -14557,7 +15536,7 @@
           "type": "money",
           "currency": "PHP",
           "computed": {
-            "expression": "iif(coalesce(RemovesVat, false), EntitledDue, iif(Qty < 0, coalesce(ExemptBack, 0), 0))"
+            "expression": "iif(coalesce(RemovesVat, false), EntitledDue, iif(Qty < 0 or UnitPrice < 0, coalesce(ExemptBack, 0) * iif(Qty < 0 and UnitPrice < 0, -1, 1), 0))"
           }
         },
         {
@@ -14649,6 +15628,15 @@
           "computed": {
             "expression": "iif(StockQty < 0, 0 - LevelValue, LevelValue)"
           }
+        }
+      ],
+      "uniqueness": [
+        {
+          "name": "OneLineForAMovement",
+          "fields": [
+            "Level",
+            "StockSeq"
+          ]
         }
       ],
       "rules": [
@@ -15686,6 +16674,190 @@
           "message": "The VAT taken back is not what is left of the VAT on that line."
         },
         {
+          "name": "returned-as-sold",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "ReturnOf",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{ReturnOf}}",
+              "contentType": "saleLine",
+              "field": "VatClass",
+              "as": "class"
+            },
+            {
+              "kind": "field",
+              "ref": "{{ReturnOf}}",
+              "contentType": "saleLine",
+              "field": "DiscountKind",
+              "as": "discount"
+            },
+            {
+              "kind": "field",
+              "ref": "{{ReturnOf}}",
+              "contentType": "saleLine",
+              "field": "VatRate",
+              "as": "rate"
+            },
+            {
+              "kind": "field",
+              "ref": "{{ReturnOf}}",
+              "contentType": "saleLine",
+              "field": "RemovesVat",
+              "as": "removed"
+            },
+            {
+              "kind": "field",
+              "ref": "{{ReturnOf}}",
+              "contentType": "saleLine",
+              "field": "Qty",
+              "as": "sold"
+            },
+            {
+              "kind": "sum",
+              "contentType": "saleLine",
+              "where": "ReturnOf={{ReturnOf}}",
+              "sum": "Qty",
+              "as": "back"
+            },
+            {
+              "kind": "value",
+              "value": "{{= let.sold + let.back + Qty }}",
+              "as": "still"
+            },
+            {
+              "kind": "field",
+              "ref": "{{ReturnOf}}",
+              "contentType": "saleLine",
+              "field": "VatAmount",
+              "as": "vat"
+            },
+            {
+              "kind": "field",
+              "ref": "{{ReturnOf}}",
+              "contentType": "saleLine",
+              "field": "ExemptSales",
+              "as": "exempt"
+            },
+            {
+              "kind": "value",
+              "value": "{{= ifeq(let.removed, 'true', 0, let.rate) }}",
+              "as": "keeps"
+            },
+            {
+              "kind": "value",
+              "value": "{{= max(VatRate - let.keeps, let.keeps - VatRate) }}",
+              "as": "otherRate"
+            },
+            {
+              "kind": "value",
+              "value": "{{= round(let.vat * (0 - Qty) / max(let.sold, 0.0001), 2) + VatBack }}",
+              "as": "vatOver"
+            },
+            {
+              "kind": "value",
+              "value": "{{= max(let.vatOver, 0 - let.vatOver) }}",
+              "as": "vatOff"
+            },
+            {
+              "kind": "value",
+              "value": "{{= round(let.exempt * (0 - Qty) / max(let.sold, 0.0001), 2) + ExemptBack }}",
+              "as": "exemptOver"
+            },
+            {
+              "kind": "value",
+              "value": "{{= max(let.exemptOver, 0 - let.exemptOver) }}",
+              "as": "exemptOff"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "VatClass",
+              "op": "eq",
+              "value": "{{let.class}}"
+            },
+            {
+              "kind": "field",
+              "field": "DiscountKind",
+              "op": "eq",
+              "value": "{{let.discount}}"
+            },
+            {
+              "kind": "field",
+              "field": "let.otherRate",
+              "op": "lte",
+              "value": "0"
+            },
+            {
+              "kind": "field",
+              "field": "PriceIncludesVat",
+              "op": "eq",
+              "value": "true"
+            },
+            {
+              "kind": "field",
+              "field": "RemovesVat",
+              "op": "ne",
+              "value": "true"
+            },
+            {
+              "kind": "field",
+              "field": "Entitled",
+              "op": "empty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "DiscountRate",
+              "op": "empty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "ServiceRate",
+              "op": "empty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "let.vatOff",
+              "op": "lte",
+              "value": "0.01",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.still",
+                  "op": "gt",
+                  "value": "0"
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "let.exemptOff",
+              "op": "lte",
+              "value": "0.01",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.still",
+                  "op": "gt",
+                  "value": "0"
+                }
+              ]
+            }
+          ],
+          "message": "Goods brought back keep the VAT they were sold with."
+        },
+        {
           "name": "entitled-within-people",
           "when": "Save",
           "all": [
@@ -15921,6 +17093,98 @@
             "StockSeq": "{{let.seq}}"
           },
           "message": "This line does not match the stock movement it belongs to."
+        },
+        {
+          "name": "stock-brought-back",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "ReturnOf",
+              "op": "notEmpty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "Level",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{ReturnOf}}",
+              "contentType": "saleLine",
+              "field": "Level",
+              "as": "level"
+            },
+            {
+              "kind": "field",
+              "ref": "{{ReturnOf}}",
+              "contentType": "saleLine",
+              "field": "LevelValue",
+              "as": "out"
+            },
+            {
+              "kind": "field",
+              "ref": "{{ReturnOf}}",
+              "contentType": "saleLine",
+              "field": "Qty",
+              "as": "sold"
+            },
+            {
+              "kind": "sum",
+              "contentType": "saleLine",
+              "where": "ReturnOf={{ReturnOf}}",
+              "sum": "LevelValue",
+              "as": "back"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Level}}",
+              "contentType": "stockLevel",
+              "field": "MoveValue",
+              "as": "value"
+            },
+            {
+              "kind": "value",
+              "value": "{{= min(let.out - let.back, round(let.out * (0 - Qty) / max(let.sold, 0.0001), 2) + 0.01) }}",
+              "as": "most"
+            },
+            {
+              "kind": "value",
+              "value": "{{= 0 - Qty * Factor }}",
+              "as": "pieces"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "Level",
+              "op": "eq",
+              "value": "{{let.level}}"
+            },
+            {
+              "kind": "field",
+              "field": "StockQty",
+              "op": "gte",
+              "value": "{{= let.pieces - 0.0001 }}"
+            },
+            {
+              "kind": "field",
+              "field": "StockQty",
+              "op": "lte",
+              "value": "{{= let.pieces + 0.0001 }}"
+            },
+            {
+              "kind": "field",
+              "field": "let.value",
+              "op": "lte",
+              "value": "{{let.most}}"
+            }
+          ],
+          "message": "Goods brought back go where they left the stock, with at most the {{let.most}} they took out."
         },
         {
           "name": "goods-name-their-stock",

@@ -31,8 +31,9 @@ class Entry {
   }
 }
 
-/** Income is posted before a senior or PWD discount, which has its own account. Other discounts are already off the price. */
+/** What a guest took at the till is posted there, with its VAT. Income is posted before a senior or PWD discount, which has its own account. Other discounts are already off the price. */
 function addCharge(entry, line) {
+  if (line.Sale) return;
   const [account, memo] = incomeOf(line.Kind);
   const discount = LAW.has(line.DiscountKind) ? dec(line.StatutoryDiscount ?? 0) : ZERO;
   entry.add(CODES.guestLedger, 'Charges to guests', dec(line.LineTotal));

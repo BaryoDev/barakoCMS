@@ -20,7 +20,7 @@ Actions in use: `Refund`, `DepositReturn` (payment, subject: the sale or booking
 `Voucher` (cash voucher by a clerk above the limit, subject: the name of who is paid),
 `Bill` (hotel: everything one save takes off a bill below the list or the law, or takes back; one approval covers all its lines, up to the amount
 together; subject: the booking), `CheckOut` (leaving with an amount open, subject: the booking), `CreditLimit` (a stay on account over the limit, subject:
-the booking). Add yours to this list.
+the booking), `LateShift` (a shift of an earlier day, subject: the id the new shift will have, `BusinessDate`: its real day). Add yours to this list.
 
 ## On your content type
 
@@ -74,8 +74,12 @@ the booking). Add yours to this list.
   One approval for each payment. `ApprovedBy` is written from it, and refused without it. A deposit is given back only by a `DepositReturn`.
   `BusinessDate` is that of the shift, and `MethodKind` that of the pay method.
 - `auditNote`: `Staff` is the caller. `ApprovedBy` is the caller too, or the note names the approval in `Approval`.
-- `shift`: opened by its own cashier for today, a day more or less. `Close` sends `Key`, the shift's own id, and the server adds up the cash itself.
+- `shift`: opened by its own cashier for today, a day more or less. An earlier day, such as a day without internet that is sent later, needs a
+  `LateShift` approval in `Approval`, given for this shift and this day. The day stays the real one. `Close` sends `Key`, the shift's own id, and the server adds up the cash itself.
 - `customer`: a change of `CreditLimit` is refused for anyone but the owner or a supervisor, also on a new customer.
+- `payment` on an account: the server adds up what the customer owes (`Settles` marks what was collected) and asks for a `Credit` approval above the limit.
+- `taxSetting`: `ReplacedOn` is the day newer rates start. From that day the older setting is refused on charges and sales, and no newer one can start while
+  another is open. `saveTaxRates` in `tax-rates.mjs` ends the old one and starts the new one in a single step, so a Setup screen only calls that.
 - `VatBack` and `ExemptBack` on a price line are what a returned line takes back, and count only on a line with a quantity below zero.
 - All of these know a person by `staff.UserId`, so sample data and tests must link the staff entries to the users.
 

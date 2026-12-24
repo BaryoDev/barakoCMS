@@ -52,7 +52,7 @@ export class Desk {
     desk.store = new LocalStore(packageDocument, { user: OWNER, selfTransitions, timeZone: 'Asia/Manila', clock: () => desk.ctx.now });
     await desk.addAll([
       ['taxSetting', {
-        EffectiveFrom: '1900-01-01', VatRegistered: true, VatRate: rateOr(vatRate, '0.12'), PricesIncludeVat: true, SeniorRate: rateOr(seniorRate, '0.20'), PwdRate: rateOr(seniorRate, '0.20'),
+        EffectiveFrom: '1900-01-01', VatRegistered: rateOr(vatRate, '0.12') !== 0, VatRate: rateOr(vatRate, '0.12'), PricesIncludeVat: true, SeniorRate: rateOr(seniorRate, '0.20'), PwdRate: rateOr(seniorRate, '0.20'),
         ServiceRate: 0, RoomShare: 'OwnShare',
       }],
       ['staff', { Name: OWNER.name, Position: 'Owner', UserId: OWNER.id }],

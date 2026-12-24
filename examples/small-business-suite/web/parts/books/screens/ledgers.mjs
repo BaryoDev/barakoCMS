@@ -79,16 +79,25 @@ export function JournalReport({ store, ctx, run }) {
 }
 
 const NOT_A_FILING = html`<${Notice} tone="wait" title="For your bookkeeper. Not a tax filing.">These are the VAT amounts in the books. Your bookkeeper checks them before anything is filed.<//>`;
+const VAT_NOTICES = {
+  Yes: NOT_A_FILING,
+  Part: html`${NOT_A_FILING}<${Notice} title="Registered for VAT on some of these days only">VAT belongs only to the days on which the business is registered. Choose other dates to see them apart.<//>`,
+  No: html`<${Notice} title="Not registered for VAT on these days">The business charges no VAT and claims none. VAT on a supplier's bill is part of the cost.<//>`,
+  Leftover: html`<${Notice} tone="wait" title="There is VAT here, but the business was not registered on these days">It can come from an earlier entry that was taken back. Ask your bookkeeper to look at it before anything is filed.<//>`,
+};
+const noticeOf = ({ registered, output, input }) => VAT_NOTICES[registered === 'No' && output.length + input.length > 0 ? 'Leftover' : registered];
+const isWithoutVat = ({ registered, output, input }) => registered === 'No' && output.length + input.length === 0;
+const incomeLabel = (value) => (isWithoutVat(value) ? 'Income' : 'Income without VAT');
 const vatColumns = [{ key: 'origin', title: 'Posted from', value: (row) => ORIGINS[row.origin] ?? row.origin }, { key: 'amount', title: 'VAT', type: 'money', total: true }];
 
 export function VatReport({ store, ctx }) {
   const words = (value) => (value.difference < 0 ? 'More VAT paid than charged' : 'VAT charged less VAT paid');
   const none = { title: 'No VAT here on these days' };
-  return html`<${ReportPage} ...${{ store, ctx }} title="VAT summary" sub="VAT charged to customers and VAT paid to suppliers." name="vat-summary" load=${(range) => vatSummary(store, range)} warning=${() => NOT_A_FILING}
-    figures=${(value) => [{ label: 'VAT charged to customers', type: 'money', value: value.outputVat }, { label: 'VAT paid to suppliers', type: 'money', value: value.inputVat }, { label: words(value), type: 'money', value: value.difference }, { label: 'Income without VAT', type: 'money', value: value.income }]}
-    paper=${(value) => html`<${SheetRows} rows=${[['VAT charged to customers', money(value.outputVat)], ['VAT paid to suppliers', money(value.inputVat)], [words(value), money(value.difference), 'strong'], ['Income without VAT', money(value.income)]]} />
-      <h3>Charged to customers</h3><${SheetTable} columns=${vatColumns} rows=${value.output} /><h3>Paid to suppliers</h3><${SheetTable} columns=${vatColumns} rows=${value.input} />`}>
-    ${(value) => html`<${Columns} min=${320}>
+  return html`<${ReportPage} ...${{ store, ctx }} title="VAT summary" sub="VAT charged to customers and VAT paid to suppliers." name="vat-summary" load=${(range) => vatSummary(store, range)} warning=${noticeOf}
+    figures=${(value) => [...(isWithoutVat(value) ? [] : [{ label: 'VAT charged to customers', type: 'money', value: value.outputVat }, { label: 'VAT paid to suppliers', type: 'money', value: value.inputVat }, { label: words(value), type: 'money', value: value.difference }]), { label: incomeLabel(value), type: 'money', value: value.income }]}
+    paper=${(value) => (isWithoutVat(value) ? html`<${SheetRows} rows=${[[incomeLabel(value), money(value.income)]]} />` : html`<${SheetRows} rows=${[['VAT charged to customers', money(value.outputVat)], ['VAT paid to suppliers', money(value.inputVat)], [words(value), money(value.difference), 'strong'], ['Income without VAT', money(value.income)]]} />
+      <h3>Charged to customers</h3><${SheetTable} columns=${vatColumns} rows=${value.output} /><h3>Paid to suppliers</h3><${SheetTable} columns=${vatColumns} rows=${value.input} />`)}>
+    ${(value) => !isWithoutVat(value) && html`<${Columns} min=${320}>
       <${Panel} title="Charged to customers"><${DataTable} caption="VAT charged" columns=${vatColumns} rows=${value.output} rowKey=${(row) => row.origin} empty=${none} /><//>
       <${Panel} title="Paid to suppliers"><${DataTable} caption="VAT paid" columns=${vatColumns} rows=${value.input} rowKey=${(row) => row.origin} empty=${none} /><//>
     <//>`}

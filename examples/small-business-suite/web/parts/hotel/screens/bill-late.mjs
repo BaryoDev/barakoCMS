@@ -1,6 +1,6 @@
 import { html, Notice, Button, useAction, useLoad, money, sum, today as todayInManila } from '../../../shell/kit.mjs';
 import { addCharge } from '../commands.mjs';
-import { said } from './common.mjs';
+import { said, billOf } from './common.mjs';
 import { priceOf } from './price.mjs';
 
 const clock = (now) => new Date(now).toLocaleTimeString('en-GB', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit' });
@@ -15,6 +15,6 @@ export function LateCharge({ store, ctx, run, data, lists }) {
   const input = { booking: booking.id, kind: 'LateCheckOut' };
   const { value } = useLoad(async () => (isLate ? sum((await priceOf(store, addCharge, input, ctx)).map((l) => l.LineTotal)) : null), [store, booking.id, isLate]);
   if (!isLate || !value) return null;
-  const add = () => act.go(() => run(addCharge, input, { saved: said('Late check-out added', `${money(value, { currency: true })} on bill ${booking.Number}.`) }));
+  const add = () => act.go(() => run(addCharge, input, { saved: said('Late check-out added', `${money(value, { currency: true })} on ${billOf(booking)}.`) }));
   return html`<${Notice} tone="info" title=${`Check-out was at ${house.CheckOutTime}. It is now ${clock(ctx.now)}.`} action=${html`<${Button} busy=${act.busy} onClick=${add}>Charge ${money(value)}<//>`}>The house rule asks ${money(value, { currency: true })} for leaving late. Charge it, or leave it out.<//>`;
 }

@@ -191,7 +191,7 @@
     "type": "money",
     "currency": "PHP",
     "computed": {
-     "expression": "iif(coalesce(RemovesVat, false), EntitledDue, iif(Qty < 0, coalesce(ExemptBack, 0), 0))"
+     "expression": "iif(coalesce(RemovesVat, false), EntitledDue, iif(Qty < 0 or UnitPrice < 0, coalesce(ExemptBack, 0) * iif(Qty < 0 and UnitPrice < 0, -1, 1), 0))"
     }
    },
    {

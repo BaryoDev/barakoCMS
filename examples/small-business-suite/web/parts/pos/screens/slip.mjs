@@ -1,7 +1,7 @@
 // The papers of one sale. The date on them is the date of the sale; the foot of the paper says when it was printed.
 import { html, Dialog, Loading, PrintSheet, SheetRows, Stack, dec, money, qty, showDate, showTime, useLoad } from '../../../shell/kit.mjs';
 import { ticket as readSlip } from '../reports.mjs';
-import { DISCOUNT_KINDS, METHOD_KINDS, above } from './common.mjs';
+import { DISCOUNT_KINDS, METHOD_KINDS, above, vatRows } from './common.mjs';
 
 const some = (x) => !dec(x || 0).isZero();
 
@@ -13,7 +13,7 @@ function lineRows(slip, sign = 1) {
   });
 }
 
-function totalRows({ totals, lines, returnOf }) {
+function totalRows({ totals, lines, returnOf, saysVat }) {
   const shown = lines.reduce((all, l) => all.add(dec(l.gross)), dec(0));
   // The lines of a return hold what was paid, discount already off.
   const cut = returnOf !== null ? [] : [
@@ -22,7 +22,7 @@ function totalRows({ totals, lines, returnOf }) {
   ];
   return [
     ...cut, ['TOTAL', money(totals.total, { currency: true }), 'strong'],
-    ['VAT sales', money(totals.vatable), 'note'], ['VAT', money(totals.vat), 'note'], ['VAT-exempt sales', money(dec(totals.exempt).add(dec(totals.zeroRated))), 'note'],
+    ...vatRows(totals, saysVat).map(([label, amount, look]) => [label, money(amount), look]),
   ];
 }
 

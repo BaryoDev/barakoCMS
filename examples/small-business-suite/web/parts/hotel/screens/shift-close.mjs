@@ -1,6 +1,6 @@
 import { html, Screen, Panel, Stack, Columns, MoneyInput, TextInput, Form, Notice, OtherDevices, useForm, dec, money } from '../../../shell/kit.mjs';
 import { closeShift } from '../commands.mjs';
-import { said } from './common.mjs';
+import { said, named } from './common.mjs';
 import { CashCount, countGiven, countTotal } from './cash-count.mjs';
 import { overShortWords } from './money-report.mjs';
 import { Sums } from './sums.mjs';
@@ -18,7 +18,7 @@ export function CloseShift({ store, ctx, run, report, onBack, onClosed }) {
       const cash = countTotal(v.count);
       const diff = cash.sub(dec(report.expectedCash));
       await run(closeShift, { shift: shift.id, counted: { cash: cash.toFixed(2), card: v.card || null, cheque: v.cheque || null, other: v.other || null }, count: countGiven(v.count), note: v.note.trim() },
-        { saved: said(`Shift ${shift.Number} is closed`, diff.isZero() ? 'The cash was exact.' : `The cash was ${overShortWords(diff).toLowerCase()} by ${money(diff.abs(), { currency: true })}.`) });
+        { saved: said(`${named('Shift', shift.Number)} is closed`, diff.isZero() ? 'The cash was exact.' : `The cash was ${overShortWords(diff).toLowerCase()} by ${money(diff.abs(), { currency: true })}.`) });
       ctx.update({ shift: null, businessDate: null });
       onClosed();
     },
@@ -27,7 +27,7 @@ export function CloseShift({ store, ctx, run, report, onBack, onClosed }) {
   const cash = countTotal(v.count);
   const diff = cash.sub(dec(report.expectedCash));
   const words = overShortWords(diff);
-  return html`<${Screen} title=${`Close shift ${shift.Number}`} sub="Count the drawer, then compare.">
+  return html`<${Screen} title=${shift.Number ? `Close shift ${shift.Number}` : 'Close the new shift'} sub="Count the drawer, then compare.">
     <${Form} form=${form} big submitLabel="Close the shift" hotkey="F9" onCancel=${onBack} cancelLabel="Not yet"><${Stack}>
       <${OtherDevices} store=${store} />
       <${Panel} title="1. Count the cash"><${CashCount} ...${form.field('count')} /><//>

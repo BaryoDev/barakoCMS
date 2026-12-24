@@ -1,6 +1,6 @@
 import { html, Dialog, Stack, Row, Button, Facts, Panel, Loading, DataTable, useLoad, useState, money, sum, showDate, dec } from '../../../shell/kit.mjs';
 import { customerIds } from '../commands/customers.mjs';
-import { BOOKING_STATUS, flat, guestName, plural } from './common.mjs';
+import { BOOKING_STATUS, flat, guestName, plural, numberColumn } from './common.mjs';
 import { MergeDialog } from './customer-merge.mjs';
 import { StatementDialog } from './customer-statement.mjs';
 
@@ -29,7 +29,7 @@ export function CustomerView({ store, ctx, run, navigate, row: c, owes, close, c
 
 function Records({ bookings, sales, navigate }) {
   return html`<${Panel} title=${bookings.length ? plural(bookings.length, 'booking') : 'Bookings'}><${DataTable} caption="Bookings" rows=${bookings} onOpen=${(b) => navigate('hotel-bill', { id: b.id })} openLabel="Open bill" empty=${{ title: 'No bookings' }} columns=${[
-    { key: 'Number', title: 'Bill' }, { key: 'Arrival', title: 'Arrived', type: 'date' }, { key: 'Departure', title: 'Left', type: 'date' }, { key: 'state', title: 'Status', value: (b) => BOOKING_STATUS[b.state]?.label ?? b.state }]} /><//>
+    numberColumn('Bill'), { key: 'Arrival', title: 'Arrived', type: 'date' }, { key: 'Departure', title: 'Left', type: 'date' }, { key: 'state', title: 'Status', value: (b) => BOOKING_STATUS[b.state]?.label ?? b.state }]} /><//>
   ${sales.length > 0 && html`<${Panel} title=${`${plural(sales.length, 'sale')}, ${money(sum(sales.filter((s) => s.state !== 'Voided').map((s) => dec(s.Total ?? 0))))} in all`}><${DataTable} caption="Sales" rows=${sales} columns=${[
-    { key: 'Number', title: 'Sale' }, { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'Total', title: 'Amount', type: 'money' }]} /><//>`}`;
+    numberColumn('Sale'), { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'Total', title: 'Amount', type: 'money' }]} /><//>`}`;
 }

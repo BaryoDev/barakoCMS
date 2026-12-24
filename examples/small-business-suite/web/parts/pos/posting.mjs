@@ -1,5 +1,5 @@
 // Posts the till's day to the books: what was sold, the VAT in it, the discounts, how it was paid, what customers owe, and what the goods cost.
-import { MEANS } from '../books/chart.mjs';
+import { CODES, MEANS } from '../books/chart.mjs';
 import { ZERO, between, byId, dec, fail, has, isDay, listAll, orZero, sumOf } from '../inventory/commands/common.mjs';
 import { Entry, POSTS_TO, postDifference } from '../inventory/posting.mjs';
 import { STATUTORY, discountOf } from './commands/pricing.mjs';
@@ -28,6 +28,7 @@ function postCost(entry, { StockValue, CostFix }) {
 function postPayment(entry, payment, sale, party) {
   const amount = isMoneyBack(payment) ? dec(payment.Amount).neg() : dec(payment.Amount);
   if (payment.MethodKind === 'OnCredit') entry.add(POSTS_TO.receivable, amount, party);
+  else if (payment.MethodKind === 'ToRoom') entry.add(CODES.guestLedger, amount, party);
   else entry.add(MEANS[payment.MethodKind], amount);
   if (payment.Kind === 'Deposit') entry.add(POSTS_TO.customerDeposits, amount.neg(), party);
   else if (isMoneyBack(payment) && sale.Kind !== 'Return') entry.add(POSTS_TO.customerDeposits, amount.neg(), party);

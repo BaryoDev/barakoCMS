@@ -13,7 +13,7 @@ const methods = {
   toForm: (r) => ({ Name: r?.Name ?? '', Kind: r?.Kind ?? 'Cash', NeedsReference: Boolean(r?.NeedsReference), Sort: String(r?.Sort ?? '') }),
   toData: (v) => ({ Name: v.Name.trim(), Kind: v.Kind, NeedsReference: v.NeedsReference, Sort: v.Sort === '' ? undefined : Number(v.Sort) }),
   check: (v, { all }) => ({ Name: all.some((r) => same(r.Name, v.Name)) && 'Another way to pay has this name.' }),
-  fields: (form) => html`<${Columns} min=${200}><${TextInput} label="Name" required ...${form.field('Name')} /><${Select} label="Counts as" required options=${options(METHOD_KINDS)} ...${form.field('Kind')} />
+  fields: (form) => html`<${Columns} min=${200}><${TextInput} label="Name" required ...${form.field('Name')} /><${Select} label="Counts as" required options=${options(METHOD_KINDS).filter((kind) => kind.value !== 'ToRoom')} ...${form.field('Kind')} />
     <${QuantityInput} label="Order in lists" places=${0} ...${form.field('Sort')} /><//><${Checkbox} label="Ask for a reference number" ...${form.field('NeedsReference')} />
     <p class="hint">Payments already taken keep the kind they had.</p>`,
 };

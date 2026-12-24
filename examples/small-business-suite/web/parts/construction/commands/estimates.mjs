@@ -3,7 +3,7 @@ import { isDay } from '../../../shell/dates.mjs';
 import { entriesOf, positionOf } from '../position.mjs';
 import { AT_ONCE, copyId, copyNote, copyNoteOf, needWhole } from './estimate-copies.mjs';
 import {
-  ZERO, amount, command, create, dated, fail, find, findProject, moneyFrom, needText, numberFrom, openDate, rateFrom, stateText, textOf, transition, vatRateOn,
+  ZERO, amount, command, create, dated, fail, find, findProject, moneyFrom, needText, numberFrom, openDate, rateFrom, stateText, textOf, transition, vatClaimOn, vatOfContract, vatRateOn,
 } from './common.mjs';
 
 const RATES = [['overheadRate', 'OverheadRate', 'Indirect cost'], ['contingencyRate', 'ContingencyRate', 'Contingency'], ['profitRate', 'ProfitRate', 'Profit'], ['vatRate', 'VatRate', 'VAT']];
@@ -27,17 +27,29 @@ export async function createEstimate(store, input, ctx) {
   if (kind === 'Variation' && project.state !== 'Ongoing') fail(`${stateText(project)}. A variation order needs an ongoing project.`, 'project');
   const date = input.date ?? ctx.businessDate;
   if (!isDay(date) || (input.validUntil && !isDay(input.validUntil))) fail('Choose the date.', 'date');
-  const rates = typedRates(input, kind === 'Variation' ? await contractRates(store, project) : { VatRate: await vatRateOn(store, date) });
-  if (kind === 'Variation' && rates.VatRate !== project.data.VatRate) fail('A variation order uses the VAT rate of the contract.', 'vatRate');
+  const { rates, TaxSetting } = await (kind === 'Variation' ? variationRates : quotationRates)(store, input, project, date);
   const versions = await store.list('estimate', { where: { Project: project.id, Kind: kind } });
   const version = Math.max(0, ...versions.map(({ data }) => data.Version)) + 1;
   const id = ctx.id();
   const header = create('estimate', id, {
     Key: id, Project: project.id, Kind: kind, Version: version, Title: textOf(input.title) || (kind === 'Contract' ? `Quotation, version ${version}` : `Variation order ${version}`),
-    EstimateDate: date, ValidUntil: input.validUntil, Terms: input.terms, ContractOf: kind === 'Contract' ? project.id : undefined, EndReason: input.copyNote, ...rates,
+    EstimateDate: date, ValidUntil: input.validUntil, Terms: input.terms, ContractOf: kind === 'Contract' ? project.id : undefined, EndReason: input.copyNote, ...rates, TaxSetting,
   });
   const items = await itemSteps(store, { estimate: id, project: project.id, kind, rates, from: 0 }, input.items ?? [], ctx);
   return command(ctx, input, [header, ...items], { id, version, total: totalOf(store, items.map((step) => step.data)), items: items.map((step) => step.id) }, TOO_MANY);
+}
+
+async function quotationRates(store, input, _project, date) {
+  const rates = typedRates(input, { VatRate: await vatRateOn(store, date) });
+  return { rates, TaxSetting: rates.VatRate > 0 ? await vatClaimOn(store, date, 'vatRate') : undefined };
+}
+
+/** A variation order has the VAT of the contract, and none on a day the business is not registered. */
+async function variationRates(store, input, project, date) {
+  const { VatRate, TaxSetting } = await vatOfContract(store, project, date);
+  const rates = typedRates(input, { ...await contractRates(store, project), VatRate });
+  if (rates.VatRate !== VatRate) fail('A variation order uses the VAT rate of the contract.', 'vatRate');
+  return { rates, TaxSetting };
 }
 
 /** A variation order is priced like the contract unless other percentages are given. */
@@ -110,13 +122,13 @@ export async function removeItem(store, input, ctx) {
 }
 
 /**
- * { estimate, refreshCosts, and anything createEstimate takes }: a new version with the same items unless others are given.
+ * { estimate, refreshCosts, and anything createEstimate takes }: a new version with the same items unless others are given. Its VAT is that of its own date.
  * More items than one step takes come in with copyItems, and until the last one is in the draft cannot be given to the client: `left` says how many.
  */
 export async function reviseEstimate(store, input, ctx) {
   const old = await find(store, 'estimate', input.estimate, 'Choose the estimate to revise.', 'estimate');
   const { data } = old;
-  const kept = Object.fromEntries(RATES.map(([key, name]) => [key, data[name]]));
+  const kept = Object.fromEntries(RATES.filter(([, name]) => name !== 'VatRate').map(([key, name]) => [key, data[name]]));
   const given = { title: undefined, terms: data.Terms, validUntil: data.ValidUntil, stacked: data.Stacked, ...kept, ...input, project: data.Project, kind: data.Kind };
   if (input.items) return createEstimate(store, given, ctx);
   await needWhole(store, old);

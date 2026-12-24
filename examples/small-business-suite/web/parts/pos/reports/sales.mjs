@@ -2,7 +2,7 @@
 // returned that day. Voided sales are left out and shown on their own.
 import { between, byId, cmp, dec, listAll, orZero, stored, sumOf } from '../../inventory/commands/common.mjs';
 import { STATUTORY, discountOf } from '../commands/pricing.mjs';
-import { isMoneyBack } from '../commands/money.mjs';
+import { isMoneyBack, methodName } from '../commands/money.mjs';
 
 const FINISHED = new Set(['Completed', 'Returned']);
 const MANILA_HOURS = 8;
@@ -102,7 +102,7 @@ export function vatSummary(lines) {
   };
 }
 
-/** Money received and given back at the till by way of paying: { from, to }. Sales on account are listed but are not money. */
+/** Money received and given back at the till by way of paying: { from, to }. Sales on account or to a room are listed but are not money. */
 export async function salesByMeans(store, range) {
   const [payments, methods] = await Promise.all([between(store, 'payment', range), listAll(store, 'payMethod')]);
   const named = byId(methods);
@@ -110,7 +110,7 @@ export async function salesByMeans(store, range) {
   const rows = group(own, (p) => p.Method ?? p.MethodKind).map(([id, list]) => {
     const [out, received] = [list.filter(isMoneyBack), list.filter((p) => !isMoneyBack(p))];
     const [taken, back] = [sumOf(received, 'Amount'), sumOf(out, 'Amount')];
-    return { method: id, name: named.get(id)?.Name ?? id, means: list[0].MethodKind, count: list.length, received: stored(taken), refunded: stored(back), net: stored(taken.sub(back)), isMoney: list[0].MethodKind !== 'OnCredit' };
+    return { method: id, name: methodName(named, list[0]), means: list[0].MethodKind, count: list.length, received: stored(taken), refunded: stored(back), net: stored(taken.sub(back)), isMoney: !['OnCredit', 'ToRoom'].includes(list[0].MethodKind) };
   }).sort((a, b) => b.net - a.net || cmp(a.name, b.name));
   const money = rows.filter((row) => row.isMoney);
   return { rows, total: { received: stored(sumOf(money, 'received')), refunded: stored(sumOf(money, 'refunded')), net: stored(sumOf(money, 'net')) }, capped: payments.capped };

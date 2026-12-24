@@ -17,7 +17,7 @@ const saysNothingNew = (line, old) => Boolean(old) && old.MadeOn < line.MadeOn &
 /** { typed: [row], cheaper: [row], cheaperTotal, capped } for one business day. Charges alike on one bill are one row, with `count` and the `first` night. */
 export async function unusualPrices(store, date, staff) {
   const written = await listAll(store, 'folioLine', { where: { MadeOn: date } });
-  const lines = written.filter((line) => !isReversal(line) && line.Kind !== 'Deduction' && stoodOn(line, date) && (isTyped(line) || isCheaper(line)));
+  const lines = written.filter((line) => !isReversal(line) && !line.Sale && line.Kind !== 'Deduction' && stoodOn(line, date) && (isTyped(line) || isCheaper(line)));
   const before = await byId(store, lines.map((line) => line.Replaces));
   const shown = lines.filter((line) => !saysNothingNew(line, before.get(line.Replaces)));
   const bookings = await byId(store, shown.map((line) => line.Booking));

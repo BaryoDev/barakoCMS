@@ -30,17 +30,18 @@ export async function openLevels(store, need) {
     const left = state === 'Moving' ? await leftMoving(store, id, data) : {};
     return [id, { id, item, location, made: Boolean(data), balance: orZero(data?.Balance), average: orZero(data ? data.AverageCost : item.Cost), ...left }];
   })));
-  return { of: (item, location) => levels.get(levelId(item.id, location)), refuses: BelowZero === 'Refuse', warnings: [] };
+  const finishLeft = () => [...levels.values()].filter((level) => level.heal).flatMap(makeLevel);
+  return { of: (item, location) => levels.get(levelId(item.id, location)), finishLeft, refuses: BelowZero === 'Refuse', warnings: [] };
 }
 
 /** A movement somebody started at the server and never finished: it is settled when its line is there, and undone when nothing tells why. */
-async function leftMoving(store, id, { Seq, Before, CostBefore, MoveSign }) {
+export async function leftMoving(store, id, { Seq, Before, ValueBefore, CostBefore, MoveSign }) {
   if (Number(MoveSign) === 0) return { heal: transition(id, 'Keep') };
   const types = ['stockMove', 'saleLine', 'receiptLine'].filter((type) => store.definition(type) && store.can('read', type));
   // A rule wrote the number of the movement on the line as text, which a server does not find by a number, so the lines are read and compared here.
   const lines = (await Promise.all(types.map((type) => listAll(store, type, { where: { Level: id } })))).flat();
   const line = lines.find((row) => String(row.StockSeq) === String(Seq));
-  return line ? { heal: settle(id, line.id) } : { heal: transition(id, 'Undo'), balance: orZero(Before), average: orZero(CostBefore) };
+  return line ? { heal: settle(id, line.id) } : { heal: transition(id, 'Undo'), balance: orZero(Before), value: orZero(ValueBefore), average: orZero(CostBefore) };
 }
 
 const settle = (level, line) => transition(level, 'Settle', { Line: line });

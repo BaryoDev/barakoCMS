@@ -1,7 +1,8 @@
 import { html, Screen, Stack, Tabs, Button, Notice, Loading, KeyFigures, KeyFigure, useLoad, useState, dec, showDate, addDays, daysBetween } from '../../../shell/kit.mjs';
 import { arrivals, bill, departures, housekeeping, inHouse } from '../reports.mjs';
 import { ListTable } from './list-table.mjs';
-import { BOOKING_STATUS, BookingTag, NoShift, flat, plural, useShift } from './common.mjs';
+import { NoShift, useShift } from './drawer.mjs';
+import { BOOKING_STATUS, BookingTag, flat, plural, named, numberColumn } from './common.mjs';
 
 const isReady = (r) => ['Clean', 'Inspected'].includes(r.state);
 const status = { key: 'state', title: 'Status', value: (r) => BOOKING_STATUS[r.state]?.label ?? r.state, render: (r) => html`<${BookingTag} state=${r.state} />` };
@@ -13,7 +14,7 @@ const people = { key: 'people', title: 'Guests', type: 'number', value: (r) => (
 const owed = { key: 'balance', title: 'Left to pay', type: 'money' };
 const nights = { key: 'nights', title: 'Nights', type: 'number', value: (r) => daysBetween(r.Arrival, r.Departure) };
 const breakfast = { key: 'breakfast', title: 'Breakfast', value: (r) => (r.breakfast ? 'Yes' : 'No') };
-const number = { key: 'Number', title: 'Bill' };
+const number = numberColumn('Bill');
 
 /** A booking that is on none of today's lists, with its rooms and what is left to pay. */
 async function fullRow(store, booking) {
@@ -40,11 +41,12 @@ async function readDesk(store, day, ctx) {
 export function Desk({ store, ctx, navigate }) {
   const day = ctx.businessDate;
   const read = useLoad(() => readDesk(store, day, ctx), [store, day]);
-  const { shift, loading } = useShift(store, ctx);
+  const drawer = useShift(store, ctx);
+  const { shift, own, loading } = drawer;
   const [tab, setTab] = useState('coming');
-  return html`<${Screen} title="Front desk" sub=${`${showDate(day)}${shift ? `. Shift ${shift.Number} is open, drawer ${shift.Drawer}` : ''}`}
+  return html`<${Screen} title="Front desk" sub=${`${showDate(day)}${shift ? `. ${named('Shift', shift.Number)}, drawer ${shift.Drawer}${shift.id === own?.id ? '' : ', of somebody else'}` : ''}`}
     more=${html`<${Button} main icon="plus" hotkey="F2" onClick=${() => navigate('hotel-new')}>New booking<//><${Button} icon="calendar" onClick=${() => navigate('hotel-calendar')}>Room calendar<//>`}>
-    ${!loading && !shift && html`<${NoShift} navigate=${navigate} />`}
+    ${!loading && !shift && html`<${NoShift} drawer=${drawer} navigate=${navigate} />`}
     <${Loading} of=${read}>${() => html`<${Today} ...${{ day, tab, setTab, navigate }} ...${read.value} />`}<//>
   <//>`;
 }

@@ -90,7 +90,27 @@
     {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true},
     {"name":"OpenedAt","displayName":"Opened at","type":"datetime","isRequired":true},
     {"name":"CompletedAt","displayName":"Completed at","type":"datetime"},
-    {"name":"Basket","displayName":"Basket","type":"json"},
+    {
+     "name": "Basket",
+     "displayName": "Basket",
+     "type": "json",
+     "jsonSchema": {
+      "type": "object",
+      "required": ["lines", "total"],
+      "properties": {
+       "lines": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+         "type": "object",
+         "required": ["item", "qty"],
+         "properties": { "item": {"type": "string", "minLength": 1} }
+        }
+       },
+       "total": {"type": "number"}
+      }
+     }
+    },
     {"name":"Promised","displayName":"Prices promised when it was put aside","type":"json"},
     {"name":"PickUpBy","displayName":"Pick up by","type":"string"},
     {"name":"DeliverTo","displayName":"Deliver to this address","type":"text"},
@@ -199,6 +219,17 @@
       {"kind":"field","field":"ApprovedBy","op":"empty","value":""}
      ],
      "message": "Who approved is written from an approval."
+    },
+    {
+     "name": "layaway-goods",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Layaway"}
+     ],
+     "all": [
+      {"kind":"field","field":"Basket","op":"notEmpty","value":""}
+     ],
+     "message": "Say which goods are put aside."
     },
     {
      "name": "layaway-customer",
@@ -584,6 +615,9 @@
       "expression": "coalesce(0 - StockValue, round(Qty * Factor * coalesce(UnitCost, 0), 2))"
      }
     }
+   ],
+   "uniqueness": [
+    {"name":"OneLineForAMovement","fields":["Level","StockSeq"]}
    ],
    "rules": [
     {
@@ -1026,6 +1060,59 @@
      "message": "The VAT taken back is not what is left of the VAT on that line."
     },
     {
+     "name": "returned-as-sold",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"ReturnOf","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{ReturnOf}}","contentType":"saleLine","field":"VatClass","as":"class"},
+      {"kind":"field","ref":"{{ReturnOf}}","contentType":"saleLine","field":"DiscountKind","as":"discount"},
+      {"kind":"field","ref":"{{ReturnOf}}","contentType":"saleLine","field":"VatRate","as":"rate"},
+      {"kind":"field","ref":"{{ReturnOf}}","contentType":"saleLine","field":"RemovesVat","as":"removed"},
+      {"kind":"field","ref":"{{ReturnOf}}","contentType":"saleLine","field":"Qty","as":"sold"},
+      {"kind":"sum","contentType":"saleLine","where":"ReturnOf={{ReturnOf}}","sum":"Qty","as":"back"},
+      {"kind":"value","value":"{{= let.sold + let.back + Qty }}","as":"still"},
+      {"kind":"field","ref":"{{ReturnOf}}","contentType":"saleLine","field":"VatAmount","as":"vat"},
+      {"kind":"field","ref":"{{ReturnOf}}","contentType":"saleLine","field":"ExemptSales","as":"exempt"},
+      {"kind":"value","value":"{{= ifeq(let.removed, 'true', 0, let.rate) }}","as":"keeps"},
+      {"kind":"value","value":"{{= max(VatRate - let.keeps, let.keeps - VatRate) }}","as":"otherRate"},
+      {"kind":"value","value":"{{= round(let.vat * (0 - Qty) / max(let.sold, 0.0001), 2) + VatBack }}","as":"vatOver"},
+      {"kind":"value","value":"{{= max(let.vatOver, 0 - let.vatOver) }}","as":"vatOff"},
+      {"kind":"value","value":"{{= round(let.exempt * (0 - Qty) / max(let.sold, 0.0001), 2) + ExemptBack }}","as":"exemptOver"},
+      {"kind":"value","value":"{{= max(let.exemptOver, 0 - let.exemptOver) }}","as":"exemptOff"}
+     ],
+     "all": [
+      {"kind":"field","field":"VatClass","op":"eq","value":"{{let.class}}"},
+      {"kind":"field","field":"DiscountKind","op":"eq","value":"{{let.discount}}"},
+      {"kind":"field","field":"let.otherRate","op":"lte","value":"0"},
+      {"kind":"field","field":"PriceIncludesVat","op":"eq","value":"true"},
+      {"kind":"field","field":"RemovesVat","op":"ne","value":"true"},
+      {"kind":"field","field":"Entitled","op":"empty","value":""},
+      {"kind":"field","field":"DiscountRate","op":"empty","value":""},
+      {"kind":"field","field":"ServiceRate","op":"empty","value":""},
+      {
+       "kind": "field",
+       "field": "let.vatOff",
+       "op": "lte",
+       "value": "0.01",
+       "if": [
+        {"kind":"field","field":"let.still","op":"gt","value":"0"}
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "let.exemptOff",
+       "op": "lte",
+       "value": "0.01",
+       "if": [
+        {"kind":"field","field":"let.still","op":"gt","value":"0"}
+       ]
+      }
+     ],
+     "message": "Goods brought back keep the VAT they were sold with."
+    },
+    {
      "name": "entitled-within-people",
      "when": "Save",
      "all": [
@@ -1109,6 +1196,30 @@
       "StockSeq": "{{let.seq}}"
      },
      "message": "This line does not match the stock movement it belongs to."
+    },
+    {
+     "name": "stock-brought-back",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"ReturnOf","op":"notEmpty","value":""},
+      {"kind":"field","field":"Level","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{ReturnOf}}","contentType":"saleLine","field":"Level","as":"level"},
+      {"kind":"field","ref":"{{ReturnOf}}","contentType":"saleLine","field":"LevelValue","as":"out"},
+      {"kind":"field","ref":"{{ReturnOf}}","contentType":"saleLine","field":"Qty","as":"sold"},
+      {"kind":"sum","contentType":"saleLine","where":"ReturnOf={{ReturnOf}}","sum":"LevelValue","as":"back"},
+      {"kind":"field","ref":"{{Level}}","contentType":"stockLevel","field":"MoveValue","as":"value"},
+      {"kind":"value","value":"{{= min(let.out - let.back, round(let.out * (0 - Qty) / max(let.sold, 0.0001), 2) + 0.01) }}","as":"most"},
+      {"kind":"value","value":"{{= 0 - Qty * Factor }}","as":"pieces"}
+     ],
+     "all": [
+      {"kind":"field","field":"Level","op":"eq","value":"{{let.level}}"},
+      {"kind":"field","field":"StockQty","op":"gte","value":"{{= let.pieces - 0.0001 }}"},
+      {"kind":"field","field":"StockQty","op":"lte","value":"{{= let.pieces + 0.0001 }}"},
+      {"kind":"field","field":"let.value","op":"lte","value":"{{let.most}}"}
+     ],
+     "message": "Goods brought back go where they left the stock, with at most the {{let.most}} they took out."
     },
     {
      "name": "goods-name-their-stock",

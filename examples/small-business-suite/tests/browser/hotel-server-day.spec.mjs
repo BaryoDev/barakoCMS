@@ -2,9 +2,10 @@
 // hotel-live.mjs says how to run it. Four guest rooms must be free.
 import assert from 'node:assert/strict';
 import { check } from './hotel-browser.mjs';
-import { agreedBy, allOnDevice, charge, isLive, meantToHappen, oneAddress, passwords, shiftOpen, signInAs, skipped, walkIn } from './hotel-live.mjs';
+import { agreedBy, allOnDevice, charge, isLive, meantToHappen, oneAddress, passwords, shiftOpen, signInAs, skipped, supervisorAtWork, walkIn } from './hotel-live.mjs';
 
 const REPORTS = ['Front desk', 'Supervisor'];
+const AT_LEAST = { 'Front desk': 10, Supervisor: 25 };
 const NO_ACCOUNTS = 403;
 const A_MINUTE = 61000;
 
@@ -14,6 +15,8 @@ async function offlineHours(hotel) {
   const status = page.locator('.rail-foot button:visible, .top button:visible').first();
   const said = async () => `${await status.innerText()} ${await status.getAttribute('aria-label')}`;
   const heading = (name) => page.getByRole('heading', { name }).waitFor();
+  const supervisor = await supervisorAtWork();
+  const before = (await supervisor.taken()).length;
   await shiftOpen(hotel);
   await walkIn(hotel, `Ana ${guest}`);
   await button(/^Save and check in/).click();
@@ -40,6 +43,8 @@ async function offlineHours(hotel) {
   await walkIn(hotel, `Ben ${guest}`);
   await button(/^Save and check in/).click();
   await heading(`Ben ${guest}`);
+  await sees(/New bill, number follows/);
+  assert.doesNotMatch(await text(page.locator('body')), /undefined/);
   await keep('booked-offline');
   await page.reload();
   await heading(`Ben ${guest}`);
@@ -52,6 +57,7 @@ async function offlineHours(hotel) {
   await hotel.go('#hotel-bookings');
   await box('Search').fill(guest);
   await sees(/^2 bookings$/);
+  assert.equal((await supervisor.taken()).length, before, 'Nothing went into the drawer of somebody else.');
   await main.getByRole('button', { name: new RegExp(`Ana ${guest}`) }).first().click();
   await heading(`Ana ${guest}`);
   assert.ok((await text()).includes(left), 'The payment made without internet is on the bill.');
@@ -79,7 +85,7 @@ const everyPage = (role) => async ({ page, main, dialog, go, keep, problems }) =
     for (const h of await links()) if (h.startsWith(`${part.split('-')[0]}-`)) wanted.add(h);
     if (await dialog.count()) await page.keyboard.press('Escape');
   }
-  assert.ok(wanted.size > 12, `${role} has ${wanted.size} pages`);
+  assert.ok(wanted.size >= AT_LEAST[role], `${role} has ${wanted.size} pages`);
   for (const hash of wanted) {
     await go(hash);
     await page.waitForFunction((h) => location.hash === h, hash);

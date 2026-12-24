@@ -1,15 +1,17 @@
 import { html, Stack, Row, Button, Checkbox, Select, Panel, StatusTag, useState, dec, money } from '../../../shell/kit.mjs';
 import { PaperTable } from './paper-table.mjs';
 import { multiShiftSummary } from '../reports.mjs';
-import { flat, plural } from './common.mjs';
+import { flat, plural, NO_NUMBER } from './common.mjs';
 import { ListTable } from './list-table.mjs';
 import { ReportPrint as PrintSheet, ReportScreen } from './report-kit.mjs';
 import { overShortWords } from './money-report.mjs';
 
 const amount = (key, title) => ({ key, title, type: 'money', total: true });
+// Expected and counted cash are not added up: what one shift hands to the next would be in the sum twice.
+const plain = (key, title) => ({ key, title, type: 'money' });
 const difference = { ...amount('overShort', 'Over or short'), render: (r) => (r.overShort === null ? '' : dec(r.overShort).isZero() ? 'Exact' : `${overShortWords(r.overShort)} ${money(dec(r.overShort).abs())}`) };
 const known = (x) => (x === null || x === undefined ? '' : x);
-const who = [{ key: 'number', title: 'Shift', value: (r) => String(r.number ?? '') }, { key: 'cashier', title: 'Cashier' }];
+const who = [{ key: 'number', title: 'Shift', value: (r) => String(r.number || NO_NUMBER) }, { key: 'cashier', title: 'Cashier' }];
 const times = [{ key: 'openedAt', title: 'Opened', type: 'datetime' }, { key: 'closedAt', title: 'Closed', type: 'datetime' }];
 
 const summary = [...who, ...times, amount('cash', 'Cash'), amount('card', 'Card'), amount('cheque', 'Cheque'), amount('eWallet', 'E-wallet'), amount('bank', 'Bank'), amount('onCredit', 'On account'),
@@ -34,8 +36,8 @@ export function ShiftList({ store, ctx, navigate }) {
       options=${[{ value: '', label: 'Anybody' }, ...new Set((value?.rows ?? []).map((r) => r.cashier).filter(Boolean))]} /></div>`}
     onOpen=${(r) => navigate('hotel-shift', { id: r.id })} openLabel="Open shift" rows=${(v, chosen) => shown(v, chosen.cashier)} empty=${{ title: 'No shift on these days', body: 'Choose other days to see more.' }}
     paper=${['number', 'cashier', 'drawer', 'openedAt', 'closedAt', 'openingCash', 'expectedCash', 'countedCash', 'overShort']} columns=${() => [
-      who[0], { key: 'pick', title: 'Add up', sort: false, value: (r) => (ticked.includes(r.id) ? 'Yes' : ''), render: (r) => html`<${Checkbox} label=${html`Add<span class="unseen"> shift ${r.number}</span>`} value=${ticked.includes(r.id)} onValue=${(on) => tick(r.id, on)} />` },
-      who[1], ...times, amount('expectedCash', 'Expected'), { ...amount('countedCash', 'Counted'), value: (r) => known(r.countedCash) }, { ...difference, value: (r) => known(r.overShort) }, { key: 'openingCash', title: 'Opening cash', type: 'money' }, { key: 'drawer', title: 'Drawer' },
+      who[0], { key: 'pick', title: 'Add up', sort: false, value: (r) => (ticked.includes(r.id) ? 'Yes' : ''), render: (r) => html`<${Checkbox} label=${html`Add<span class="unseen"> shift ${r.number || NO_NUMBER}</span>`} value=${ticked.includes(r.id)} onValue=${(on) => tick(r.id, on)} />` },
+      who[1], ...times, plain('expectedCash', 'Expected'), { ...plain('countedCash', 'Counted'), value: (r) => known(r.countedCash) }, { ...difference, value: (r) => known(r.overShort) }, { key: 'openingCash', title: 'Opening cash', type: 'money' }, { key: 'drawer', title: 'Drawer' },
       { key: 'state', title: 'Status', value: (r) => (r.state === 'Open' ? 'Open now' : 'Closed'), render: (r) => html`<${StatusTag} tone=${r.state === 'Open' ? 'info' : 'neutral'}>${r.state === 'Open' ? 'Open now' : 'Closed'}<//>` }]}>
     ${(v) => {
       const chosen = v.rows.filter((r) => ticked.includes(r.id));

@@ -3,7 +3,13 @@
 // The people are carla (front desk), noel (supervisor) and liza (owner), as in tools/examples. A run leaves its entries, so use a server made for trying.
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { PasswordFile } from '../../tools/setup-business.mjs';
+import { randomUUID } from 'node:crypto';
+import { ApiStore } from '../../web/engine/api-store.mjs';
+import { run } from '../../web/engine/run.mjs';
+import { packageDocument } from '../../web/package/suite.mjs';
+import { openShift } from '../../web/parts/hotel/commands.mjs';
+import { today } from '../../web/shell/dates.mjs';
+import { PasswordFile, STAFF_DOMAIN } from '../../tools/setup-business.mjs';
 import { serve } from './server.mjs';
 
 const { SUITE_SERVER, SUITE_PASSWORDS } = process.env;
@@ -32,6 +38,16 @@ export const signInAs = (name, password = () => passwords.for(name)) => async (p
   await page.getByRole('button', { name: /^Sign in/ }).click();
   await page.locator('.rail').waitFor();
 };
+
+/** A supervisor with an open shift of their own, whose drawer nobody else may touch. taken() gives the payments that went into it. */
+export async function supervisorAtWork() {
+  const store = new ApiStore({ baseUrl: SUITE_SERVER, packageDocument });
+  await store.login(`noel@${STAFF_DOMAIN}`, passwords.for('noel'));
+  const me = (await store.list('staff')).find((p) => p.data.UserId === store.user.id);
+  const mine = (await store.list('shift', { state: 'Open' })).find((s) => s.data.Cashier === me.id);
+  const shift = mine?.id ?? (await run(store, openShift, { drawer: 'Office', openingCash: 500 }, { now: new Date(), businessDate: today(), user: store.user, id: randomUUID })).result.id;
+  return { taken: () => store.list('payment', { where: { Shift: shift } }) };
+}
 
 /** Opens a shift unless one is open already. */
 export async function shiftOpen({ go, main, box, button, sees }) {

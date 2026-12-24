@@ -4,15 +4,16 @@ import {
 } from '../../inventory/commands/common.mjs';
 import { approvalFor } from '../../shared/approval.mjs';
 import { bringIn, openLevels } from '../../inventory/commands/stock.mjs';
-import { loadSale, methodIn, openAccounts, paymentStep, positionOf, refundSteps, refundable, settle } from './money.mjs';
+import { TO_ROOM, loadSale, methodIn, openAccounts, paymentStep, positionOf, refundSteps, refundable, settle } from './money.mjs';
 import { discountOf } from './pricing.mjs';
+import { billSteps, stillOnBill } from './room-charge.mjs';
 import { letGo } from './set-aside.mjs';
 import { TOO_MANY, atTill } from './sell.mjs';
 
 /**
  * { sale, reason, approvedBy, lines: [{ line, qty, damaged }] or 'all', refunds: [{ method, amount, reference }] }.
  * Goods come back at the cost they left with; damaged goods do not go back on the shelf. What the customer still owes on this sale is taken off
- * first, and only the rest is given back in money.
+ * first, then what is on the bill of a guest who is still staying, and only the rest is given back in money.
  */
 export async function returnGoods(store, input, ctx) {
   const { shift, at } = await atTill(store, ctx);
@@ -42,8 +43,8 @@ export async function returnGoods(store, input, ctx) {
   });
   const finish = transition(id, 'Complete', { Total: stored(total.neg()), CompletedAt: nowText(at), Tenders: money.steps.length, Shift: shift.id, Cashier: input.cashier ?? shift.Cashier, BusinessDate: shift.BusinessDate });
   const all = loaded.lines.every((line) => made.filter((one) => one.line.id === line.id).reduce((left, one) => left.sub(one.qty), leftOf(loaded, line)).isZero());
-  const steps = [agreed, ...money.approvals, head, ...await basicGoodsBack(store, at, sale, id, made), ...money.steps, ...lines, finish, ...(all ? [transition(sale.id, 'MarkReturned')] : [])];
-  return command(at, steps, { id, sale: id, total: stored(total), refunded: stored(money.refunded), offAccount: stored(money.offAccount), warnings: levels.warnings }, TOO_MANY);
+  const steps = [agreed, ...money.approvals, head, ...await basicGoodsBack(store, at, sale, id, made), ...money.steps, ...billSteps(at, shift, money.steps, id), ...lines, finish, ...(all ? [transition(sale.id, 'MarkReturned')] : [])];
+  return command(at, steps, { id, sale: id, total: stored(total), refunded: stored(money.refunded), offAccount: stored(money.offAccount), offBill: stored(money.offBill), warnings: levels.warnings }, TOO_MANY);
 }
 
 const returnedOf = ({ returns }, line) => sumOf(returns.flatMap((row) => row.lines).filter((back) => back.ReturnOf === line.id), 'Qty').neg();
@@ -81,19 +82,23 @@ async function giveBack(store, at, shift, loaded, { id, total, refunds, approve 
   const account = sources.filter((p) => p.Kind === 'OnAccount');
   const owed = positionOf(loaded).owed;
   const offAccount = account.length === 0 || owed.cmp(0) <= 0 ? ZERO : (owed.cmp(total) < 0 ? owed : total);
-  const refunded = total.sub(offAccount);
+  const onBill = await stillOnBill(store, sources);
+  const offBill = sumOf(onBill, 'left').min(total.sub(offAccount));
+  const refunded = total.sub(offAccount).sub(offBill);
   const approvals = [];
   const to = { sale: id, customer: loaded.sale.Customer, approve: keptIn(approvals, approve) };
   const steps = offAccount.isZero() ? [] : refundSteps(at, shift, account, { ...to, method: methodIn(methods, 'OnCredit'), amount: offAccount, seq: 1 });
+  if (!offBill.isZero()) steps.push(...refundSteps(at, shift, onBill, { ...to, method: TO_ROOM, amount: offBill, payment: { booking: onBill[0].ToBill, reference: onBill[0].Reference }, seq: steps.length + 1 }));
   if (!refunded.isZero()) {
     if (!refunds?.length) fail(`Choose how ${peso(refunded)} is given back.`, 'method');
-    const money = sources.filter((p) => p.Kind !== 'OnAccount');
+    const money = sources.filter((p) => p.Kind !== 'OnAccount' && !onBill.includes(p));
     for (const { method, amount, payment } of settle(methods, refunds, refunded)) {
       if (method.Kind === 'OnCredit') fail('Nothing more is owed on this sale. Give the money back.', 'method');
+      if (method === TO_ROOM) fail('The guest has left. Give the money back.', 'method');
       steps.push(...refundSteps(at, shift, money, { ...to, method, amount, payment, seq: steps.length + 1 }));
     }
   }
-  return { steps, approvals, refunded, offAccount };
+  return { steps, approvals, refunded, offAccount, offBill };
 }
 
 const keptIn = (approvals, approve) => (amount) => {
@@ -126,7 +131,7 @@ export async function cancelLayaway(store, input, ctx) {
     if (!input.refunds?.length) fail(`Choose how the deposit of ${peso(held)} is given back.`, 'method');
     const sources = refundable(loaded);
     for (const { method, amount, payment } of settle(await listAll(store, 'payMethod'), input.refunds, held)) {
-      if (method.Kind === 'OnCredit') fail('A deposit is given back in money.', 'method');
+      if (['OnCredit', 'ToRoom'].includes(method.Kind)) fail('A deposit is given back in money.', 'method');
       steps.push(...refundSteps(at, shift, sources, { kind: 'DepositReturn', sale: sale.id, customer: sale.Customer, approve: agreed, method, amount, payment, seq: last + steps.length + 1 }));
     }
   }
@@ -147,7 +152,7 @@ export async function collect(store, input, ctx) {
   const wanted = amountFrom(input.amount) ?? owed;
   if (wanted.cmp(owed) > 0) fail(`Only ${peso(owed)} is owed.`, 'amount');
   const [paid] = settle(await listAll(store, 'payMethod'), [{ ...input, amount: wanted.toNumber() }], wanted);
-  if (paid.method.Kind === 'OnCredit') fail('Choose how the money was received.', 'method');
+  if (['OnCredit', 'ToRoom'].includes(paid.method.Kind)) fail('Choose how the money was received.', 'method');
   const steps = [];
   let left = wanted;
   for (const row of open) {

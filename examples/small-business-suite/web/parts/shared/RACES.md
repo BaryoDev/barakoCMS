@@ -31,64 +31,27 @@ Two steps for asking and taking are needed: the rules of a step are checked befo
 
 ## State
 
-The hotel's part is in the package: charges, nights, check-out. The hotel's own payments, refunds, voids and shift closing take turns as well, so two
-desks that use these commands cannot cross. What follows is still to be added to `shared.json`, `inventory.json` and `books.json`. Until then a program
-that skips the turn, and the commands of the till, stock and books, can still put money in a shift while it is being closed.
+In the package: the type `turn`; every payment and its void (`in-turn`, `void-in-turn`: the shift, and the booking or the sale it is for); the close of a
+shift (`close-in-turn`); and the hotel's charges, nights and check-out. A payment is voided with `Key`, its own id.
 
-1. Move `contentTypes.turn`, `selfTransitions.turn` and every `<role>/turn` grant from `hotel.json` to `shared.json`, unchanged. The packages without a
-   hotel need them. Owner, Supervisor, Front desk, Cashier and Bookkeeper write money, so all five have the grant.
-2. `payment`: a field, `Key` in the `requiredFields` of `Void`, and two rules.
+A turn is also taken on
 
-   ```json
-   {"name":"Key","displayName":"Own id","type":"string"}
-   ```
+- the customer, when a sale is put on an account, so that two sales cannot both use what is left of the credit limit;
+- the booking in `ToBill`, when a sale is charged to a room, so that it cannot cross a check-out.
 
-   ```json
-   {
-    "name": "in-turn", "when": "Save",
-    "let": [ {"kind":"field","ref":"{{RefundOf}}","contentType":"payment","field":"Sale","as":"sale"} ],
-    "all": [
-     {"kind":"count","contentType":"turn","where":"Shift={{Shift}}","state":"Held","op":"gt","value":"0"},
-     {"kind":"count","contentType":"turn","where":"Bill={{Booking}}","state":"Held","op":"gt","value":"0","if":[{"kind":"field","field":"Booking","op":"notEmpty","value":""}]},
-     {"kind":"count","contentType":"turn","where":"Bill={{let.sale}}","state":"Held","op":"gt","value":"0","if":[{"kind":"field","field":"let.sale","op":"notEmpty","value":""}]}
-    ],
-    "message": "Somebody else may be saving on the same bill or shift. Take a turn on it first, in the same step."
-   },
-   {
-    "name": "void-in-turn", "when": "Transition", "transition": "Void",
-    "let": [ {"kind":"sum","contentType":"payment","where":"RefundOf={{Key}}","state":"Posted","sum":"Amount","as":"given"} ],
-    "all": [
-     {"kind":"field","ref":"{{Key}}","contentType":"payment","field":"Number","op":"eq","value":"{{Number}}","message":"A payment is voided under its own id."},
-     {"kind":"count","contentType":"turn","where":"Shift={{Shift}}","state":"Held","op":"gt","value":"0"},
-     {"kind":"count","contentType":"turn","where":"Bill={{Booking}}","state":"Held","op":"gt","value":"0","if":[{"kind":"field","field":"Booking","op":"notEmpty","value":""}]},
-     {"kind":"count","contentType":"turn","where":"Bill={{Sale}}","state":"Held","op":"gt","value":"0","if":[{"kind":"field","field":"Sale","op":"notEmpty","value":""}]},
-     {"kind":"field","field":"let.given","op":"lte","value":"0","message":"Part of this payment was given back. Void that refund first."}
-    ],
-    "message": "Somebody else may be saving on the same bill or shift. Take a turn on it first, in the same step."
-   }
-   ```
+Goods for a layaway need no turn: the stock level is changed on the way (`SetAside`, then `Keep`), and a sale of the same goods waits for that.
 
-   The commands that void a payment must then send `Key: payment.id`: `voidPayment` (hotel) and `voidSale` (till).
-3. `shift`:
+The commands of the till and the hotel, and `collectOwed` in the books, are wrapped. Tried on a running server by hand-written requests: a payment and
+the close of its shift, and two sales against one credit limit, sent at the same moment. One of the two is refused each time
+(`tests/pos-guards-server.test.mjs`).
 
-   ```json
-   {
-    "name": "close-in-turn", "when": "Transition", "transition": "Close",
-    "all": [ {"kind":"count","contentType":"turn","where":"Shift={{Key}}","state":"Held","op":"gt","value":"0"} ],
-    "message": "Somebody else may be saving on the same bill or shift. Take a turn on it first, in the same step."
-   }
-   ```
+Still open: `supplierPayment`, `cashVoucher` and `bankDeposit` name a shift as well, but their rules do not ask for a turn yet. A cash voucher and the close
+of the same shift can still cross. To close it, in one change:
 
-4. `supplierPayment`, `cashVoucher`, `bankDeposit`: the same count on `Shift={{Shift}}`, on Save and on Void, with `if` Shift notEmpty.
-5. Wrap the commands that move money: `export const sell = onDrawer(selling.sell)`. In the till: closeShift, sell, startLayaway, addLayawayDeposit,
-   releaseLayaway, cancelLayaway, collect, returnGoods, voidSale. In the stock: paySupplier, voidSupplierPayment. In the books: payVoucher,
-   depositToBank, voidVoucher, voidDeposit, collectOwed.
-
-Add the rules and the commands in one change: with only the rules, the till cannot sell.
-
-Tried as a whole on a copy, against a running server: a sale and the close of its shift sent at the same moment, 50 rounds, one of the two refused each
-time and no payment left out of a count. Tests that write a payment, voucher, deposit or closing by hand need `inTurn` in the same change: those in
-`books-*.test.mjs` and one in `hotel-money.test.mjs`.
+1. On Save and on Void of each, with `if` Shift notEmpty:
+   `{"kind":"count","contentType":"turn","where":"Shift={{Shift}}","state":"Held","op":"gt","value":"0"}`
+2. `onDrawer` around paySupplier and voidSupplierPayment in the stock, and payVoucher, depositToBank, voidVoucher and voidDeposit in the books.
+3. `inTurn` in the tests that write one of these by hand.
 
 ## What it costs
 

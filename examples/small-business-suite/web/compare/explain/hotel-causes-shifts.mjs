@@ -1,9 +1,9 @@
 // The models of the causes for shifts and the books: see hotel-causes.mjs.
 import { dec } from '../../engine/decimal.mjs';
-import { figure, isAbove } from './hotel-desk.mjs';
+import { figure, isAbove, isBelow } from './hotel-desk.mjs';
 import { dateOf } from './hotel-answer.mjs';
 import { netInBinary } from '../earlier/hotel-rounding.mjs';
-import { ZERO, cents, roughly, total, most, uniqueBy, plain, amounts, isDuring, underLaw } from './hotel-causes-figures.mjs';
+import { ZERO, cents, freeOf, roughly, total, most, uniqueBy, plain, amounts, isDuring, underLaw } from './hotel-causes-figures.mjs';
 
 export const pieces = (counts) => total(Object.entries(counts ?? {}).map(([value, many]) => dec(value).mul(figure(many))));
 export const IN_DRAWER = (has) => (has('cashApart') ? ['cash', 'credit_card', 'check'] : ['cash']);
@@ -70,20 +70,28 @@ export function creditRows({ shift, bookings, payments }, has) {
 
 const UNDATED = ['amenities', 'packages', 'other_charges'];
 
-/** Every charge with its day: { kind, date, price }, and for a room { full, isLaw } too. A charge without a date is on the bill from its first payment, or from the first shift. */
+/** Every charge with its day: { kind, date, price }, for a room { full, isLaw } too, and for a deduction `free`, the part without VAT. A charge without a date is on the bill from its first payment, or from the first shift. */
 function chargesOf(bookings, payments, shifts) {
-  const dayOf = (line) => {
-    const [first = shifts[0]?.id] = payments.filter((p) => p.for_line === line.line).map((p) => p.shift).sort((a, b) => a - b);
-    return shifts.find((s) => s.id === first)?.date;
-  };
-  return bookings.flatMap((b) => [
+  const firstShift = (line) => payments.filter((p) => p.for_line === line.line).map((p) => p.shift).sort((a, b) => a - b)[0] ?? shifts[0]?.id;
+  return bookings.flatMap((b) => withFree([
     ...b.room_nights.flatMap((night) => [
       { kind: 'room', date: night.date, full: figure(night.original_rate), price: night.senior_or_pwd ? underLaw(night.original_rate).due : figure(night.rate_charged), isLaw: night.senior_or_pwd },
       ...(isAbove(night.extras) ? [{ kind: 'bed', date: night.date, price: figure(night.extras) }] : []),
     ]),
     ...b.function_rooms.map((hall) => ({ kind: 'hall', date: hall.date, price: figure(hall.total) })),
-    ...UNDATED.flatMap((name) => (b[name] ?? []).map((line) => ({ kind: name === 'amenities' ? 'item' : 'hall', date: dayOf(line), price: figure(line.total) }))),
-  ]);
+    ...UNDATED.flatMap((name) => (b[name] ?? []).map((line) => ({ kind: name === 'amenities' ? 'item' : 'hall', shift: firstShift(line), price: figure(line.total) })))
+      .sort((a, b) => a.shift - b.shift).map((one) => ({ ...one, date: shifts.find((s) => s.id === one.shift)?.date })),
+  ]));
+}
+
+/** A deduction is taken from what was charged before it. */
+function withFree(charges) {
+  const before = [];
+  return charges.map((one) => {
+    if (isBelow(one.price)) return { ...one, free: cents(freeOf(one.price, before)) };
+    before.push(one.isLaw ? { free: one.price, taxed: ZERO } : { free: ZERO, taxed: one.price });
+    return one;
+  });
 }
 
 const packageLines = ({ shift, bookings, payments }) => {
@@ -167,7 +175,7 @@ export const creditModel = (input, has, facts) => (has('creditOfDay')
 const roughNet = (gross) => roughly(gross.div('1.12'), netInBinary(gross));
 const netOfVat = (gross) => gross.sub(cents(gross.sub(gross.div('1.12'))));
 
-// Income and its VAT come from parts: { into: room or hall, gross, isFree }, isFree for a night without VAT.
+// Income and its VAT come from parts: { into: room or hall, gross, isFree }, isFree for a night without VAT, or isNet for an amount that never had any.
 
 const itemsInto = (has) => (has('itemsApart') ? 'room' : 'hall');
 const roomPart = (price, isLaw, has) => ({ into: 'room', gross: figure(price), isFree: isLaw && !has('vatOfSenior') });
@@ -191,9 +199,11 @@ function partsPaid(input, has, isIn) {
 /** The suite has every charge of the days. A night by law is entered at its price before the discount, which is entered apart. */
 function partsCharged(input, has, { from, to, shifts }) {
   const charges = chargesOf(input.bookings, input.payments, shifts).filter((one) => isDuring(one.date, { from, to }) && !(one.kind === 'bed' && has('extraBedsToo')));
-  return charges.map((one) => {
+  return charges.flatMap((one) => {
     if (one.kind === 'room') return roomPart(one.isLaw || has('priceAgreed') ? one.full : one.price, one.isLaw, has);
-    return { into: { bed: 'room', hall: 'hall', item: itemsInto(has) }[one.kind], gross: one.price };
+    const into = { bed: 'room', hall: 'hall', item: itemsInto(has) }[one.kind];
+    const free = has('vatOfDeduction') ? ZERO : one.free ?? ZERO;
+    return [{ into, gross: one.price.sub(free) }, ...(free.isZero() ? [] : [{ into, gross: free, isNet: true }])];
   });
 }
 
@@ -203,9 +213,10 @@ function incomeModel(input, has, facts) {
   const netOf = (gross, isFree) => (has('halfCentavo') ? roughNet(gross) : isFree ? cents(gross.div('1.12')) : netOfVat(gross));
   const net = (own) => (has('taxEach') ? netOf(total(own.map((one) => one.gross))) : total(own.map((one) => netOf(one.gross, one.isFree))));
   const incomeOf = (into) => {
-    const own = parts.filter((one) => one.into === into);
+    const own = parts.filter((one) => one.into === into && !one.isNet);
     const taxed = own.filter((one) => !one.isFree);
-    return { income: net(own), vat: total(taxed.map((one) => one.gross)).sub(net(taxed)) };
+    const without = total(parts.filter((one) => one.into === into && one.isNet).map((one) => one.gross));
+    return { income: net(own).add(without), vat: total(taxed.map((one) => one.gross)).sub(net(taxed)) };
   };
   const [room, hall] = [incomeOf('room'), incomeOf('hall')];
   return { room: room.income, hall: hall.income, vat: room.vat.add(hall.vat) };

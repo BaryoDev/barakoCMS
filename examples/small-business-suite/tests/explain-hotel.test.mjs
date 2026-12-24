@@ -77,6 +77,9 @@ const reference = (payType, value, number) => ({ pay_type: payType, amount: valu
 const owing = (booking, status, payments) => ({ booking, status, checked_out: status === 'open' ? null : '2021-04-10 10:00', payments });
 const posted = (value, at = '2021-04-25 15:00') => ({ posted_at: at, amount: value, explanation: 'Collection', bank: '', check_number: '' });
 
+const SENIOR_ROOM = night('N1', '1', '2021-04-05', '1120.00', { rate_charged: '800.00', senior_or_pwd: true, amount_paid_so_far: '800.00' });
+const lessForSenior = (...others) => summary([shift(5, '2021-04-05', {}, {})], [booked('B1', 'Guest One', { room_nights: [SENIOR_ROOM], other_charges: others.map((total, i) => ({ line: `O${i}`, total })) })], [paid('B1', 'N1', '704.00', '2021-04-05 09:00', 5)]);
+
 // Each case: [behaviour, facts, some of the earlier figures, some of the suite's figures or null when it gives the same].
 const SAME = null;
 const CASES = {
@@ -134,10 +137,13 @@ const CASES = {
     ['An overpaid bill was settled without a word', billed({ rooms: ['800.00'], payments: ['1000.00'] }), { settle_allowed: 'yes', folio_balance: '-200.00' }, { settle_allowed: 'no', folio_balance: '-200.00' }],
     ['The general discount came off before the senior one', billed({ senior_or_pwd_ids: 1, whole_bill_discount: amount('112.00') }), { discount: '112.00', vat: '108.00', senior_pwd_discount: '180.00', final_charge: '828.00', folio_balance: '940.00' }, { discount: '0.00', final_charge: '800.00' }],
     ['No guests counted as one', billed({ senior_or_pwd_ids: 1, guests: 0 }), { senior_pwd_discount: '200.00', final_charge: '920.00' }, { senior_pwd_discount: '200.00', final_charge: '800.00' }],
-    ['A deduction, a part payment and two seniors of three', billed({ rooms: ['1500.00', '1500.00'], charges: { other_charges: ['-200.00'], restaurant: ['450.00'] }, payments: ['500.00', '250.50'], senior_or_pwd_ids: 2, guests: 3 }), { total_charges: '3250.00', vat: '348.21', senior_pwd_discount: '386.90', final_charge: '2863.10', total_paid: '750.50', folio_balance: '2112.60', settle_allowed: 'no' }, { total_charges: '3250.00', total_paid: '750.50' }],
+    ['A deduction, a part payment and two seniors of three', billed({ rooms: ['1500.00', '1500.00'], charges: { other_charges: ['-200.00'], restaurant: ['450.00'] }, payments: ['500.00', '250.50'], senior_or_pwd_ids: 2, guests: 3 }), { total_charges: '3250.00', vat: '348.21', senior_pwd_discount: '386.90', final_charge: '2863.10', total_paid: '750.50', folio_balance: '2112.60', settle_allowed: 'no' }, { total_charges: '3250.00', vat: '114.39', final_charge: '2592.87', total_paid: '750.50' }],
     ['Half a centavo in the senior discount goes up', billed({ rooms: ['1000.02'], senior_or_pwd_ids: 1 }), { senior_pwd_discount: '178.58' }, {}],
     ['The discount was cut and the rest rounded', billed({ rooms: ['1234.56'], senior_or_pwd_ids: 1, whole_bill_discount: percent('10.00') }), { discount: '123.45', vat: '119.05', senior_pwd_discount: '198.41', final_charge: '912.70' }, {}],
     ['Half a centavo of the seniors in a group went down', billed({ rooms: ['1505.14'], senior_or_pwd_ids: 3, guests: 5 }), { senior_pwd_discount: '161.26', final_charge: '1343.88' }, {}],
+    ['A deduction from what only a senior pays takes off no VAT', billed({ charges: { other_charges: ['-112.00'] }, senior_or_pwd_ids: 1 }), { vat: '108.00' }, { vat: '0.00', final_charge: '688.00' }],
+    ['A deduction beside a senior and a charge with VAT takes its share from each', billed({ rooms: ['1120.00', '-96.00'], charges: { other_charges: ['1120.00'] }, senior_or_pwd_ids: 1 }), { vat: '229.71' }, { vat: '114.00', final_charge: '1824.00' }],
+    ['A business that is not registered has no VAT to show or to take off', billed({ charges: { other_charges: ['-112.00'] }, senior_or_pwd_ids: 1, vat_rate: '0.00' }), { vat: '0.00', senior_pwd_discount: '201.60' }, { vat: '0.00', senior_pwd_discount: '224.00', final_charge: '784.00' }],
   ],
   hotel_agent_share: [
     ['Percent of the charges and an amount', { total_charges: '6000.00', agent_percent: '5.00', agent_amount: '100.00' }, { share_on_screen: '400.00', share_saved: '400.00' }, SAME],
@@ -250,6 +256,8 @@ const CASES = {
       overage: '5.00', room_revenue: '893.12', function_revenue: '250.12', output_vat: '137.20', total_credit: '1285.44',
     }, {}],
     ['A payment of nothing brought the whole night in', summary([shift(5, '2021-04-05', {}, {})], [booked('B1', 'Guest One', { room_nights: [night('N1', '1', '2021-04-05', '1500.00', { rate_charged: '1350.00', general_discount: true, amount_paid_so_far: '0.00' })] })], [paid('B1', 'N1', '0.00', '2021-04-05 09:00', 5)]), { promo_discount: '1500.00', room_revenue: '1339.29', output_vat: '160.71' }, {}],
+    ['A deduction beside a senior and a charge with VAT lowers the VAT by its share', lessForSenior('1120.00', '-96.00'), { function_revenue: '0.00', output_vat: '120.00' }, { room_revenue: '1000.00', function_revenue: '910.00', output_vat: '114.00' }],
+    ['A deduction from a senior alone lowers no VAT', lessForSenior('-96.00'), { output_vat: '120.00' }, { function_revenue: '-96.00', output_vat: '0.00' }],
   ],
   hotel_room_revenue_report: [
     ['The whole stay fell on the day of leaving', { from_date: '2021-05-01', to_date: '2021-05-30', bookings: [left('B1', '2021-05-02 11:00', [['1', '1500.00'], ['1', '1850.00']])] }, { rooms: [{ room: '1', nights: '2', revenue: '3350.00' }] }, { rooms: [{ room: '1', nights: '1', revenue: '1500.00' }] }],
@@ -285,9 +293,9 @@ const CASES = {
 };
 
 const COUNTS = {
-  hotel_room_nights: 4, hotel_room_senior_rate: 5, hotel_room_general_discount: 7, hotel_amenity_discount: 4, hotel_bill_screen: 13, hotel_bill_saved: 14, hotel_agent_share: 3, hotel_package_total: 1, hotel_other_charges: 2,
+  hotel_room_nights: 4, hotel_room_senior_rate: 5, hotel_room_general_discount: 7, hotel_amenity_discount: 4, hotel_bill_screen: 13, hotel_bill_saved: 17, hotel_agent_share: 3, hotel_package_total: 1, hotel_other_charges: 2,
   hotel_payment_spread: 11, hotel_deposit_balance: 5, hotel_open_balance: 3, hotel_guest_receivable: 2, hotel_registration_card: 3, hotel_shift_close: 4, hotel_daily_cash_report: 15, hotel_cash_summary_report: 5,
-  hotel_accounting_entries_report: 10, hotel_room_revenue_report: 5, hotel_sales_by_transaction_report: 9, hotel_statement_of_account: 4, hotel_event_contract: 2,
+  hotel_accounting_entries_report: 12, hotel_room_revenue_report: 5, hotel_sales_by_transaction_report: 9, hotel_statement_of_account: 4, hotel_event_contract: 2,
 };
 
 test('Every hotel calculation is there and has its worked examples', () => {
@@ -379,6 +387,9 @@ const WHY = [
   ['hotel_bill_saved', 'an amount above the bill', billed({ whole_bill_discount: amount('2000.00') }), { discount: 'floor', vat: 'floor+perCharge', final_charge: 'floor', folio_balance: 'afterDiscounts', settle_allowed: 'afterDiscounts' }],
   ['hotel_bill_saved', 'a percent left on an amount', billed({ whole_bill_discount: off('amount', '10.00', '50.00') }), { discount: 'discountKind', vat: 'discountKind', final_charge: 'discountKind', folio_balance: 'afterDiscounts' }],
   ['hotel_bill_saved', 'a percent on a deduction', billed({ whole_bill_discount: percent('10.00'), charges: { other_charges: ['-100.00'] } }), { discount: 'notOnDeduction', vat: 'notOnDeduction+perCharge', final_charge: 'notOnDeduction', folio_balance: 'afterDiscounts' }],
+  ['hotel_bill_saved', 'a deduction beside a senior and a hall', seniors(1, 1, { charges: { function_rooms: ['1120.00'], other_charges: ['-96.00'] } }), {
+    vat: 'vatOfSenior+vatOfDeduction+perCharge', senior_pwd_discount: 'lawCovers+notOnDeduction+perCharge', final_charge: 'lawCovers+vatOut+notOnDeduction+perCharge', folio_balance: 'lawCovers+vatOut+notOnDeduction+perCharge',
+  }],
   ['hotel_bill_saved', 'only a senior', seniors(1, 1), { vat: 'vatOfSenior', final_charge: 'vatOut', folio_balance: 'vatOut' }],
   ['hotel_bill_saved', 'more seniors than guests', seniors(2, 1), { senior_pwd_discount: 'tooManySeniors', final_charge: 'tooManySeniors', folio_balance: 'tooManySeniors' }],
   ['hotel_bill_saved', 'a senior at a function', seniors(1, 1, { rooms: [], charges: { function_rooms: ['1120.00'] } }), { senior_pwd_discount: 'lawCovers', final_charge: 'lawCovers', folio_balance: 'lawCovers' }],
@@ -431,6 +442,7 @@ const WHY = [
   ['hotel_accounting_entries_report', 'a senior room paid in full', summary([shift(5, '2021-04-05', {}, { 500: 1, 100: 3 })], inRoom(seniorRoom('2021-04-05')), [ofRoom('800.00')]), { senior_discount: 'vatApart', output_vat: 'vatOfSenior' }],
   ['hotel_accounting_entries_report', 'a senior room paid in part', summary([shift(5, '2021-04-05', {}, { 500: 1 })], inRoom(seniorRoom('2021-04-05', { amount_paid_so_far: '500.00' })), [ofRoom('500.00')]), { senior_discount: 'discountNotPaid+vatApart', output_vat: 'vatOfSenior' }],
   ['hotel_accounting_entries_report', 'a senior room of another day', summary([shift(5, '2021-04-05', {}, { 500: 1, 100: 3 })], inRoom(seniorRoom('2021-04-09')), [ofRoom('800.00')]), { senior_discount: 'discountByNight+vatApart', room_revenue: 'incomeByCharge', output_vat: 'incomeByCharge+vatOfSenior' }],
+  ['hotel_accounting_entries_report', 'a deduction from a senior', lessForSenior('-96.00'), { cash_on_hand: 'cashReceived', senior_discount: 'vatApart', deficit: 'countedAgain', function_revenue: 'incomeByCharge+vatOfDeduction', output_vat: 'vatOfSenior' }],
   ['hotel_accounting_entries_report', 'an exact half centavo', oneHall('1500.38'), { cash_on_hand: 'cashReceived', function_revenue: 'halfCentavo', output_vat: 'halfCentavo' }],
   ['hotel_accounting_entries_report', 'two charges with a part of a centavo each', oneHall('100.00', '100.00'), { cash_on_hand: 'cashReceived', function_revenue: 'taxEach', output_vat: 'taxEach' }],
   ['hotel_accounting_entries_report', 'only an item', oneDayBooks([booked('B1', 'Guest One', { amenities: [item('A1', 'Towel', '112.00', 1, '112.00')] })], [paid('B1', 'A1', '112.00', '2021-04-05 09:00', 5)]), { cash_on_hand: 'cashReceived', room_revenue: 'itemsApart', function_revenue: 'itemsApart' }],
@@ -465,12 +477,12 @@ for (const [calc, facts, input, wanted] of WHY) {
 }
 
 test('Every cause has a case that gives it and a case that differs for another cause', async () => {
-  assert.equal(WHY.length, 102);
+  assert.equal(WHY.length, 104);
   const given = new Map();
   for (const [calc, , , wanted] of WHY) for (const [field, id] of Object.entries(wanted)) given.set(`${calc}.${field}`, [...(given.get(`${calc}.${field}`) ?? []), id.split('+')]);
   const all = [...given.values()];
   const causes = Object.keys(HOTEL_REASONS).filter((id) => !id.includes('+') && !ALONE.includes(id));
-  assert.equal(causes.length, 63);
+  assert.equal(causes.length, 64);
   const isTold = (id) => all.some((ids) => ids.some((one) => one.includes(id)) && ids.some((one) => !one.includes(id)));
   assert.deepEqual(causes.filter((id) => !isTold(id)), []);
 });
@@ -482,7 +494,7 @@ const areFigures = (value) => Array.isArray(value) && value.every(isFigure);
 
 test('The causes that are named make up the whole difference, and rounding is told where a part comes from it', async () => {
   const facts = [...Object.entries(CASES).flatMap(([calc, cases]) => cases.map((one) => [calc, one[1]])), ...WHY.map(([calc, , input]) => [calc, input])];
-  assert.equal(facts.length, 233);
+  assert.equal(facts.length, 240);
   const checked = { named: 0, figures: 0, rounded: 0 };
   for (const [calc, input] of facts) {
     const { earlier, suite, reasons } = await HOTEL[calc](input);
@@ -504,7 +516,7 @@ test('The causes that are named make up the whole difference, and rounding is to
       checked.figures += 1;
     }
   }
-  assert.deepEqual(checked, { named: 427, figures: 344, rounded: 65 });
+  assert.deepEqual(checked, { named: 457, figures: 374, rounded: 73 });
 });
 
 test('The largest cause is told first', async () => {
@@ -553,7 +565,7 @@ const isCombined = (id) => id.includes('+');
 
 test('Every reason is one plain sentence or two, and says which figure to trust', () => {
   const reasons = Object.entries(HOTEL_REASONS).filter(([id]) => !isCombined(id));
-  assert.equal(reasons.length, 75);
+  assert.equal(reasons.length, 76);
   for (const [id, { text, right }] of reasons) {
     assert.ok(['suite', 'earlier', 'ask'].includes(right), id);
     assert.match(text, /^[A-Z][^\u2000-\uffff]{30,220}\.$/, id);
@@ -562,7 +574,7 @@ test('Every reason is one plain sentence or two, and says which figure to trust'
 
 test('Causes that add up are both told, and one that has to be asked is asked', () => {
   const combined = Object.keys(HOTEL_REASONS).filter(isCombined);
-  assert.equal(combined.length, 2266);
+  assert.equal(combined.length, 2698);
   for (const id of combined) {
     const parts = id.split('+').map((one) => HOTEL_REASONS[one]);
     assert.ok(parts.length > 1 && parts.every((part) => HOTEL_REASONS[id].text.includes(part.text)), id);

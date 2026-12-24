@@ -33,7 +33,7 @@ export function priceSteps(parts, { overhead, contingency, profit, vat, stacked 
     { label: 'Indirect cost', note: `Office, supervision and permits: ${overhead}% of the direct cost`, value: parts.overhead },
     { label: 'Contingency', note: `For what cannot be foreseen: ${contingency}% of the ${on('direct cost', 'direct and indirect cost')}`, value: parts.contingency },
     { label: 'Profit', note: `${profit}% of the ${on('direct cost', 'three amounts above')}`, value: parts.profit },
-    { label: 'VAT', note: vat === '0' ? 'The business is not VAT registered' : `${vat}% of all of the above`, value: parts.vat },
+    vat === '0' ? null : { label: 'VAT', note: `${vat}% of all of the above`, value: parts.vat },
     parts.rounding ? { label: 'Rounding', note: 'Each unit price is rounded to the centavo', value: parts.rounding } : null,
     { label: 'Price to the client', value: parts.total, strong: true },
   ];

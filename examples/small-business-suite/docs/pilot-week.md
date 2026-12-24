@@ -147,8 +147,10 @@ On the last day the hotel opens the envelope and we go through the sheets togeth
 
 There is only one real drawer. Count it once and use the same count on both sides.
 
-**More than one shift in a day.** **Whole day** adds the opening cash of all shifts together, so money handed from one shift to the next counts twice
-in it. For rows 1 and 10 to 12, choose each shift at the top of the report and fill in one sheet for each. For all other rows use **Whole day**.
+**More than one shift in a day.** Use **Whole day** for every row. Row 1 is then the cash of the first shift of each drawer. Cash that one shift hands
+to the next in the same drawer counts once. If the next shift opens with less or more than was counted, the report shows the difference as
+"Taken out between shifts" or "Put in between shifts", for example cash that went to the bank. Give the drawer the same name in every shift,
+or the suite takes it for a second drawer.
 
 ## Daily comparison sheet
 
@@ -184,7 +186,7 @@ Shifts today: ______ "Our own" column filled in before the suite's report was pr
 
 | Rows | Where |
 | :--- | :--- |
-| 1, 2, 10, 11, 12 | **Cash in the drawer**. Rows 11 and 12 appear when the shift is closed |
+| 1, 2, 10, 11, 12 | **Cash in the drawer**. Rows 11 and 12 appear when every shift is closed |
 | 3, 4, 5 | **Money by means**, the column **Received** |
 | 6, 7, 8, 9 | The figures at the top: **Deposits taken**, with the used and returned ones under it, and **Refunds** |
 | 13, 14 | **Charges by kind**, the column **Amount**: the room, then all the others together |

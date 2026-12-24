@@ -1,7 +1,7 @@
 import { html, Screen, Stack, Columns, Row, Button, DateRange, Select, TextInput, Loading, SheetRows, useEffect, useLoad, useState, money, showDate } from '../../../shell/kit.mjs';
 import { PaperTable } from './paper-table.mjs';
 import { pastBookings, salesByBooking } from '../reports.mjs';
-import { BOOKING_STATUS, inUse, plural, useLists } from './common.mjs';
+import { BOOKING_STATUS, inUse, plural, useLists, numberColumn } from './common.mjs';
 import { ListTable } from './list-table.mjs';
 import { ReportPrint as PrintSheet, ReportScreen } from './report-kit.mjs';
 
@@ -11,7 +11,7 @@ const blank = { from: '', to: '', state: '', room: '', agent: '' };
 const FEW = 200;
 
 const columns = (totals) => [
-  { key: 'GuestName', title: 'Guest' }, { key: 'Number', title: 'Bill' }, { key: 'Arrival', title: 'Arrives', type: 'date' }, { key: 'Departure', title: 'Leaves', type: 'date' }, { key: 'nights', title: 'Nights', type: 'number', total: totals?.nights ?? true }, roomsText,
+  { key: 'GuestName', title: 'Guest' }, numberColumn('Bill'), { key: 'Arrival', title: 'Arrives', type: 'date' }, { key: 'Departure', title: 'Leaves', type: 'date' }, { key: 'nights', title: 'Nights', type: 'number', total: totals?.nights ?? true }, roomsText,
   { key: 'state', title: 'Status', value: (r) => BOOKING_STATUS[r.state]?.label ?? r.state }, added('balance', 'Left to pay', totals), added('charges', 'Charges', totals), added('discounts', 'Discounts', totals), added('paid', 'Paid', totals)];
 
 /** Every booking ever made. Without dates it shows the newest ones, and a search looks through all of them. */
@@ -56,9 +56,9 @@ export function Bookings({ store, ctx, navigate }) {
 
 export const BookingSales = ({ store, ctx, navigate }) => html`<${ReportScreen} ...${{ store, ctx }} title="Sales by booking" name="booking-sales" load=${salesByBooking} intro="Guests who checked out on these days, each once with the whole bill."
   print=${(p) => html`<${PrintSheet} name="booking-sales" ...${p} />`}
-  figures=${(v) => [{ label: 'Charges', value: v.totals.charges, type: 'money', note: plural(v.totals.bookings, 'booking') }, { label: 'VAT', value: v.totals.vat, type: 'money' }, { label: 'Discount by law', value: v.totals.statutoryDiscount, type: 'money' }, { label: 'Paid', value: v.totals.paid, type: 'money' }]}
+  figures=${(v) => [{ label: 'Charges', value: v.totals.charges, type: 'money', note: plural(v.totals.bookings, 'booking') }, v.saysVat && { label: 'VAT', value: v.totals.vat, type: 'money' }, { label: 'Discount by law', value: v.totals.statutoryDiscount, type: 'money' }, { label: 'Paid', value: v.totals.paid, type: 'money' }].filter(Boolean)}
   onOpen=${(r) => navigate('hotel-bill', { id: r.id })} openLabel="Open the bill of" empty=${{ title: 'Nobody checked out on these days', body: 'Choose other days to see more.' }}
   paper=${['GuestName', 'Number', 'checkedOut', 'nights', 'gross', 'lessVat', 'statutoryDiscount', 'otherDiscount', 'vat', 'charges', 'paid', 'onCredit', 'balance']} columns=${(v) => [
-    { key: 'GuestName', title: 'Guest' }, { key: 'Number', title: 'Bill' }, { key: 'checkedOut', title: 'Checked out', type: 'date' }, { key: 'nights', title: 'Nights', type: 'number', total: v.totals.nights }, added('gross', 'Price', v.totals),
+    { key: 'GuestName', title: 'Guest' }, numberColumn('Bill'), { key: 'checkedOut', title: 'Checked out', type: 'date' }, { key: 'nights', title: 'Nights', type: 'number', total: v.totals.nights }, added('gross', 'Price', v.totals),
     added('lessVat', 'VAT taken off', v.totals), added('statutoryDiscount', 'Discount by law', v.totals), added('otherDiscount', 'Other discount', v.totals), added('vat', 'VAT', v.totals), added('charges', 'Charges', v.totals), added('paid', 'Paid', v.totals),
-    added('onCredit', 'On account', v.totals), added('refunds', 'Given back', v.totals), added('balance', 'Left to pay', v.totals)]} />`;
+    added('onCredit', 'On account', v.totals), added('refunds', 'Given back', v.totals), added('balance', 'Left to pay', v.totals)].filter((c) => v.saysVat || !['vat', 'lessVat'].includes(c.key))} />`;

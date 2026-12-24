@@ -4,13 +4,16 @@ import { drafts } from '../../../shell/session.mjs';
 import { CommandError } from '../../hotel/commands/common.mjs';
 import { quote } from '../commands.mjs';
 import { justNote, dropNoted, sellNoted } from './noted.mjs';
-import { addLine, currentLine, EMPTY, findItems, fromHeld, isChanged, isNearlyFull, stepLine, takeOffLine, toInput } from './ticket.mjs';
+import { addLine, currentLine, EMPTY, findItems, fromHeld, isChanged, isNearlyFull, isNewSale, stepLine, takeOffLine, toInput } from './ticket.mjs';
 import { describe, quick, useCatalog } from './catalog.mjs';
 import { ShiftNotice, flat, itemsIn, plural, useTill, useWaiting } from './common.mjs';
 import { useAsking, withApproval } from './approve.mjs';
 import { LastSale, Lines, TotalPanel, useAccount } from './sell-parts.mjs';
 import { LineDialog } from './sell-line.mjs';
+import { DeliveryDialog } from './sell-delivery.mjs';
+import { DeliveryPrint } from './delivery-papers.mjs';
 import { DiscountDialog } from './sell-discount.mjs';
+import { LayawayDialog } from './layaway-start.mjs';
 import { CustomerDialog } from './sell-customer.mjs';
 import { HeldDialog, HoldDialog } from './sell-hold.mjs';
 import { PayDialog } from './sell-pay.mjs';
@@ -114,10 +117,10 @@ function useSaving({ store, run, me, ticket, latest, change, clear, sums, accoun
     const sold = latest.current;
     const total = money(sums.value.totals.total, { currency: true });
     const done = await run(withApproval(sellNoted, more.as ?? null), {
-      ...toInput(sold, me), ticket: sold.ticket || undefined, withoutCustomer: Boolean(sold.ticket && sold.heldFor && !sold.customer), payments, by: me, dueDate: more.dueDate, approvedBy: more.approvedBy, log: [...logOf(sold, total), ...(more.log ?? [])],
+      ...toInput(sold, me), ticket: sold.ticket || undefined, asNew: isNewSale(sold), payments, by: me, dueDate: more.dueDate, approvedBy: more.approvedBy, log: [...logOf(sold, total), ...(more.log ?? [])],
     });
     const entry = await store.get(done.result.id).catch(() => null);
-    setLast({ ...done.result, number: entry?.data.Number, queued: done.queued, customer: account.name });
+    setLast({ ...done.result, number: entry?.data.Number, queued: done.queued, customer: account.name, delivery: Boolean(sold.delivery) });
     clear();
     goods.afterSale(sold.lines.map((l) => l.item));
     close();
@@ -163,14 +166,17 @@ function picking({ ctx, catalog, latest, change, setLast, setProblem }) {
   };
 }
 
-function OpenDialog({ open, setOpen, dialog, line, waiting, canPay, finish, takeOff, onHeld, onTake }) {
+function OpenDialog({ open, setOpen, dialog, line, waiting, canPay, finish, takeOff, onHeld, onTake, onLayaway }) {
+  const onCustomer = () => setOpen('customer');
   return html`
     ${open === 'line' && line && html`<${LineDialog} ...${dialog} line=${line} onTakeOff=${() => { dialog.onClose(); takeOff(line.key); }} />`}
     ${open === 'discount' && html`<${DiscountDialog} ...${dialog} />`}
+    ${open === 'delivery' && html`<${DeliveryDialog} ...${dialog} onCustomer=${onCustomer} />`}
+    ${open === 'layaway' && canPay && html`<${LayawayDialog} ...${dialog} onCustomer=${onCustomer} onSaved=${onLayaway} />`}
     ${open === 'customer' && html`<${CustomerDialog} ...${dialog} />`}
     ${open === 'hold' && html`<${HoldDialog} ...${dialog} onHeld=${onHeld} />`}
     ${open === 'held' && html`<${HeldDialog} ...${dialog} rows=${waiting} onTake=${onTake} />`}
-    ${open === 'pay' && canPay && html`<${PayDialog} ...${dialog} onFinish=${finish} onCustomer=${() => setOpen('customer')} />`}`;
+    ${open === 'pay' && canPay && html`<${PayDialog} ...${dialog} onFinish=${finish} onCustomer=${onCustomer} />`}`;
 }
 
 function Till({ store, ctx, run, navigate, till, goods }) {
@@ -209,10 +215,11 @@ function Till({ store, ctx, run, navigate, till, goods }) {
   const canPay = any && sums.ready && sums.value !== null && Boolean(till.shift);
   // Pay pressed right after the last scan waits for the total, so the key is never lost.
   const mayAsk = canPay || (any && !sums.ready && Boolean(till.shift));
-  useEffect(() => { if (open === 'pay' && !mayAsk) close(); }, [open, mayAsk]);
+  useEffect(() => { if ((open === 'pay' || open === 'layaway') && !mayAsk) close(); }, [open, mayAsk]);
   const pay = html`<${Button} main big disabled=${!mayAsk} hotkey="F9" onClick=${() => setOpen('pay')}>Pay<//>`;
   const actions = {
     onCustomer: () => setOpen('customer'), onDiscount: () => setOpen('discount'), onHold: () => setOpen('hold'), onHeld: () => setOpen('held'), onCancel: cancel, held: waiting.length,
+    onDelivery: () => setOpen('delivery'), onLayaway: () => setOpen('layaway'),
   };
   const dialog = { store, ctx, run, staff: till.staff, me: till.me, ticket, change, sums, catalog, onHand, account, onClose: close };
   return html`<${Screen} title="Sell" wide sub=${till.shift ? `${till.shift.Drawer}, ${till.me?.Name ?? ctx.user.name}` : ''}
@@ -230,13 +237,13 @@ function Till({ store, ctx, run, navigate, till, goods }) {
           : !last && html`<${Empty} title="Ready for the next customer" body=${waiting.length ? `Scan the first item, or take up a sale on hold.` : 'Scan the first item, or type part of its name.'} />`}
       <//></div>
       <div style=${{ flex: '2 1 270px', minWidth: 0, position: narrow ? 'static' : 'sticky', top: '16px' }}>
-        ${last && !any ? html`<${LastSale} last=${last} onPrint=${() => setPrinting({ id: last.id })} onOpen=${() => navigate('pos-sale', { id: last.id })} actions=${actions} />`
-          : html`<${TotalPanel} ...${{ ticket, sums, account, narrow, any, total, actions, pay }} />`}
+        ${last && !any ? html`<${LastSale} last=${last} onPrint=${() => setPrinting({ id: last.id })} onPaper=${(which) => setPrinting({ id: last.id, which })} onOpen=${() => navigate('pos-sale', { id: last.id })} actions=${actions} />`
+          : html`<${TotalPanel} ...${{ ticket, sums, catalog, account, narrow, any, total, actions, pay }} />`}
       </div>
     </div>
-    <${OpenDialog} ...${{ open, setOpen, dialog, line, waiting, canPay, finish, takeOff }} onHeld=${() => { clear(); close(); }} onTake=${(sale) => { setLast(null); clear(fromHeld(sale, catalog.options)); close(); }} />
+    <${OpenDialog} ...${{ open, setOpen, dialog, line, waiting, canPay, finish, takeOff }} onHeld=${() => { clear(); close(); }} onLayaway=${(id) => { clear(); goods.afterSale(ticket.lines.map((l) => l.item)); navigate('pos-layaway', { id }); }} onTake=${(sale) => { setLast(null); clear(fromHeld(sale, catalog.options)); close(); }} />
     ${askBox}
-    ${printing && html`<${SlipPrint} store=${store} ctx=${ctx} sale=${printing.id} onClose=${() => { setPrinting(null); ready(); }} />`}
+    ${printing && html`<${printing.which ? DeliveryPrint : SlipPrint} store=${store} ctx=${ctx} which=${printing.which} sale=${printing.id} onClose=${() => { setPrinting(null); ready(); }} />`}
   <//>`;
 }
 

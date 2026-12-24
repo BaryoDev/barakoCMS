@@ -6,12 +6,17 @@ export const PLAIN_ITEMS = [
   { itemNo: 'B', division: 'Masonry', description: 'Wall', unit: 'sq m', qty: 50, material: 1200, labour: 800 },
 ];
 
+// The tax setting each estimate was priced with, for the raw entries below.
+const taxOf = new Map();
+
 export async function signedProject(business, { items = PLAIN_ITEMS, terms = { retentionRate: 0.1, advanceRate: 0.15 }, rates = { vatRate: 0.12 } } = {}) {
   const { id: project } = await business.do(createProject, { name: 'Sample house', customer: { LastName: 'Dela Cruz', FirstName: 'Juan' } });
   const estimate = await business.do(createEstimate, { project, items, ...rates });
+  const { TaxSetting } = (await business.store.get(estimate.id)).data;
+  taxOf.set(estimate.id, TaxSetting);
   await business.do(sendEstimate, { estimate: estimate.id });
   await business.do(acceptEstimate, { estimate: estimate.id, ...terms });
-  return { project, estimate: estimate.id, items: estimate.items };
+  return { project, estimate: estimate.id, items: estimate.items, tax: TaxSetting };
 }
 
 export async function approvedVariation(business, project, items) {
@@ -31,5 +36,5 @@ export const rawEntry = (project, seq, data, date = '2026-03-10') => ({
 export function rawProgress(project, seq, estimate, lines, previous, more = {}) {
   const progress = lines.map(([Item, Base, Percent]) => ({ Item, Estimate: estimate, Percent, Base, Amount: (Base * Percent) / 100 }));
   const toDate = progress.reduce((sum, line) => sum + line.Amount, 0);
-  return rawEntry(project, seq, { Kind: 'Progress', Progress: progress, GrossToDate: toDate, PreviousGross: previous, RetentionRate: 0.1, VatRate: 0.12, Recovery: 0, ...more });
+  return rawEntry(project, seq, { Kind: 'Progress', Progress: progress, GrossToDate: toDate, PreviousGross: previous, RetentionRate: 0.1, VatRate: 0.12, TaxSetting: taxOf.get(estimate), Recovery: 0, ...more });
 }

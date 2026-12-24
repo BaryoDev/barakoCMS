@@ -2,9 +2,10 @@ import { html, Dialog, Stack, Row, Button, DateRange, Loading, SheetRows, DataTa
 import { PaperTable } from './paper-table.mjs';
 import { customerStatement } from '../reports.mjs';
 import { ReportPrint as PrintSheet } from './report-kit.mjs';
+import { numberColumn } from './common.mjs';
 
 const columns = [
-  { key: 'date', title: 'Day', type: 'date' }, { key: 'what', title: 'What' }, { key: 'number', title: 'Number' }, { key: 'guest', title: 'Guest' }, { key: 'reference', title: 'Reference' }, { key: 'due', title: 'Due', type: 'date', value: (r) => r.due || '' },
+  { key: 'date', title: 'Day', type: 'date' }, { key: 'what', title: 'What' }, numberColumn('Number', 'number'), { key: 'guest', title: 'Guest' }, { key: 'reference', title: 'Reference' }, { key: 'due', title: 'Due', type: 'date', value: (r) => r.due || '' },
   { key: 'charge', title: 'Charged', type: 'money', value: (r) => r.charge || '' }, { key: 'payment', title: 'Paid', type: 'money', value: (r) => r.payment || '' }, { key: 'balance', title: 'Owed after', type: 'money' }];
 
 /** What was put on account, what was paid, and what is still owed after each. */

@@ -148,6 +148,7 @@ test('The year end leaves every income and expense account at zero and moves the
 
 test('1,000 random entries keep the trial balance equal and the balance sheet balanced', async () => {
   const business = await newBusiness();
+  const [{ id: TaxSetting }] = await business.store.list('taxSetting');
   let seed = 20260310;
   const next = (below) => { seed = (seed * 48271) % 2147483647; return seed % below; };
   const code = () => ACCOUNTS[next(ACCOUNTS.length)].Code;
@@ -158,7 +159,8 @@ test('1,000 random entries keep the trial balance equal and the balance sheet ba
       const sum = cents.reduce((a, b) => a + b, 0);
       expected += sum;
       const date = `2026-0${1 + next(9)}-${String(1 + next(28)).padStart(2, '0')}`;
-      return journalOf([...cents.map((value) => [code(), value / 100, 0]), [code(), 0, sum / 100]], { date });
+      const step = journalOf([...cents.map((value) => [code(), value / 100, 0]), [code(), 0, sum / 100]], { date });
+      return { ...step, data: { ...step.data, TaxSetting } };
     });
     await business.store.batch(steps);
   }

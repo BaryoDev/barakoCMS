@@ -50,7 +50,7 @@ export const onDrawer = (command) => async (store, input, ctx) => {
   // A sale that is made in this save cannot be changed by anyone else yet. Money given back belongs to the sale that was paid.
   const isNew = new Set(made.steps.filter((step) => step.op === 'create').map((step) => step.id));
   const paid = await Promise.all(found.map(async ({ RefundOf }) => (RefundOf ? (await store.get(RefundOf))?.data.Sale : null)));
-  const bills = [...found.flatMap(({ Booking, Sale }) => [Booking, Sale]), ...paid, ...accounts].filter((id) => !isNew.has(id));
+  const bills = [...found.flatMap(({ Booking, ToBill, Sale }) => [Booking, ToBill, Sale]), ...paid, ...accounts].filter((id) => !isNew.has(id));
   const steps = inTurn(ctx, { bills, shifts: found.map(({ Shift }) => Shift) }, made.steps);
   if (steps.length > STEP_LIMIT) fail(made.tooMany ?? 'This is too much for one step. Do it in smaller parts.');
   return { ...made, steps };

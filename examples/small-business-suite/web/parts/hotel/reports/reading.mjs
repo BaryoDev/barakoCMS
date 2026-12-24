@@ -28,10 +28,24 @@ export async function trueAmounts(store, lines) {
   }));
 }
 
-export const lineTotals = (lines) => ({
+/** A sale of the till on the bill of a guest is counted at the till, with its VAT, and not once more as a sale of the hotel. */
+export const ofHotel = (lines) => lines.filter((line) => !line.Sale);
+export const fromTill = (lines) => stored(sumOf(lines.filter((line) => line.Sale), 'LineTotal'));
+
+/** A business that is not registered for VAT writes its charges with a rate of zero. */
+const hasRate = (line) => !orZero(line.VatRate).isZero();
+
+/** Whether a report has to say anything about VAT: the business was registered on one of the days, or a charge has a rate. */
+export async function saysVat(store, { from, to }, lines = []) {
+  if (lines.some(hasRate)) return true;
+  return (await listAll(store, 'taxSetting')).some((t) => t.VatRegistered && t.EffectiveFrom <= to && !(t.ReplacedOn && t.ReplacedOn <= from));
+}
+
+export const lineTotals = (lines) => totalsOf(ofHotel(lines));
+const totalsOf = (lines) => ({
   gross: stored(sumOf(lines, 'Gross')), lessVat: stored(sumOf(lines, 'LessVat')), statutoryDiscount: stored(sumOf(lines, 'StatutoryDiscount')),
-  otherDiscount: stored(sumOf(lines, 'OtherDiscount')), vatable: stored(sumOf(lines, 'VatableSales')), vat: stored(sumOf(lines, 'VatAmount')),
-  exempt: stored(sumOf(lines, 'ExemptSales')), serviceCharge: stored(sumOf(lines, 'ServiceCharge')), total: stored(sumOf(lines, 'LineTotal')),
+  otherDiscount: stored(sumOf(lines, 'OtherDiscount')), vatable: stored(sumOf(lines.filter(hasRate), 'VatableSales')), vat: stored(sumOf(lines, 'VatAmount')),
+  exempt: stored(sumOf(lines, 'ExemptSales')), outsideVat: stored(sumOf(lines.filter((line) => !hasRate(line)), 'VatableSales')), serviceCharge: stored(sumOf(lines, 'ServiceCharge')), total: stored(sumOf(lines, 'LineTotal')),
 });
 
 export function groupBy(rows, keyOf) {
@@ -54,7 +68,7 @@ export async function byId(store, ids) {
 const LINE_KINDS = ['Room', 'ExtraBed', 'ExtraBreakfast', 'LateCheckOut', 'Item', 'Function', 'Package', 'Restaurant', 'Other', 'Deduction'];
 
 export function kindRows(lines) {
-  const groups = groupBy(lines, 'Kind');
+  const groups = groupBy(ofHotel(lines), 'Kind');
   return LINE_KINDS.filter((kind) => groups.has(kind)).map((kind) => ({ kind, count: groups.get(kind).length, qty: sumOf(groups.get(kind), 'Qty').toNumber(), ...lineTotals(groups.get(kind)) }));
 }
 

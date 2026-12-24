@@ -51,15 +51,15 @@ function OtherSteps({ data, next, navigate, show, steps, store }) {
 }
 
 const positionRows = ({ position, percentBilled }) => [
-  { label: 'Contract with variation orders', value: position.contract }, { label: 'Billed for work done', note: `${qty(percentBilled)}% of the contract, VAT included`, value: position.billed },
+  { label: 'Contract with variation orders', value: position.contract }, { label: 'Billed for work done', note: `${qty(percentBilled)}% of the contract${position.vat ? ', VAT included' : ''}`, value: position.billed },
   { label: 'Retention held by the client', note: 'Paid after the work is finished', value: position.retentionHeld }, position.advance > 0 && { label: 'Advance received or billed', value: position.advance },
   position.advance > 0 && { label: 'Advance still to be taken back', note: 'From the next billings', value: position.advanceLeft }, { label: 'Collected', value: position.collected }, position.withheld > 0 && { label: 'Tax withheld by the client', value: position.withheld },
   { label: 'The client owes now', value: position.owed, strong: true },
 ];
 
-const costRows = ({ cost, budget, costByKind, incomeSoFar, marginSoFar }) => [
+const costRows = ({ cost, budget, costByKind, incomeSoFar, marginSoFar, position }) => [
   { label: 'Budget', value: budget }, ...Object.entries(COST_KINDS).filter(([kind]) => costByKind[kind]).map(([kind, label]) => ({ label, value: costByKind[kind] })), { label: 'Spent so far', value: cost, strong: true },
-  { label: 'Billed so far, without VAT', value: incomeSoFar }, { label: marginSoFar < 0 ? 'Spent more than billed' : 'Left after costs', value: Math.abs(marginSoFar), strong: true },
+  { label: position.vat ? 'Billed so far, without VAT' : 'Billed so far', value: incomeSoFar }, { label: marginSoFar < 0 ? 'Spent more than billed' : 'Left after costs', value: Math.abs(marginSoFar), strong: true },
 ];
 
 function Overview({ data }) {
@@ -88,7 +88,7 @@ const entryColumns = [
 function EntryDialog({ row, print, steps, may, act, onClose }) {
   const canCancel = may && !row.cancelledBy && !row.cancels && !changesContract(row);
   const amounts = [
-    ['Work billed, with VAT', row.gross], ['VAT in it', row.vat], ['Retention', row.retention], ['Advance taken back', row.recovery], ['To pay', row.netBilled], ['Received', row.collected], ['Tax withheld by the client', row.withheld], ['The contract changes by', row.contractChange],
+    [row.vat ? 'Work billed, with VAT' : 'Work billed', row.gross], ['VAT in it', row.vat], ['Retention', row.retention], ['Advance taken back', row.recovery], ['To pay', row.netBilled], ['Received', row.collected], ['Tax withheld by the client', row.withheld], ['The contract changes by', row.contractChange],
   ].filter(([, value]) => value).map(([label, value]) => [label, money(value)]);
   const footer = html`${canCancel && html`<${Button} danger busy=${act.busy} onClick=${async () => { await steps.cancel(row)(); onClose(); }}>Cancel this ${row.kind === 'Collection' ? 'payment' : 'billing'}<//>`}${hasStatement(row.kind) && html`<${Button} main icon="print" onClick=${() => print(row.id)}>Print the statement<//>`}`;
   return html`<${Dialog} open title=${row.number} onClose=${onClose} footer=${(canCancel || hasStatement(row.kind)) && footer}><${Stack}>

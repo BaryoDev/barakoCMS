@@ -6,7 +6,7 @@ import { figure, isAbove, isBelow, number, sizeOf } from './hotel-desk.mjs';
 import { dateOf } from './hotel-answer.mjs';
 import { seniorInBinary } from '../earlier/hotel-rounding.mjs';
 import { causesOf, together, withRounding } from './hotel-causes-pick.mjs';
-import { ZERO, cents, cut, isInCentavos, isNothing, total, least, most, uniqueBy, plain, amounts, isDuring, isJustAfter, endsMonth, roughly, underLaw } from './hotel-causes-figures.mjs';
+import { ZERO, cents, cut, freeOf, isInCentavos, isNothing, total, least, most, uniqueBy, plain, amounts, isDuring, isJustAfter, endsMonth, roughly, underLaw } from './hotel-causes-figures.mjs';
 import {
   pieces, IN_DRAWER, drawerModel, dayModel, daySales, creditRows, nightDiscounts, seniorValue, promoValue, summaryCash, entryCash, foundAtCount, slipsModel, creditModel, OF_INCOME, income, vatOfIncome,
 } from './hotel-causes-shifts.mjs';
@@ -18,7 +18,7 @@ const exact = (value) => dec(value);
 const KINDS = ['rooms', 'amenities', 'other_charges', 'function_rooms', 'packages', 'restaurant'];
 const BY_LAW = new Set(['rooms', 'amenities', 'restaurant']);
 
-const LAW_FAULTS = ['better', 'lawCovers', 'vatOut', 'vatOfSenior'];
+const LAW_FAULTS = ['better', 'lawCovers', 'vatOut', 'vatOfSenior', 'vatOfDeduction'];
 
 /** kind: screen, saved or open. Gives the sums of the bill, exact until the end when charges are not rounded one by one. */
 function billModel(input, isOn, kind) {
@@ -46,6 +46,7 @@ function billModel(input, isOn, kind) {
   const beyond = has('floor') ? rest : ZERO;
 
   const sums = { discount: beyond, senior: ZERO, lawOn: ZERO, vatOff: ZERO, taxed: [] };
+  const [charged, deducted] = [[], []];
   for (const line of lines) {
     const off = line.isOpen ? offOf(line.price, line.afterPercent.sub(line.part)) : ZERO;
     const isLaw = isAbove(share) && line.isOpen && (BY_LAW.has(line.name) || has('lawCovers'));
@@ -54,7 +55,7 @@ function billModel(input, isOn, kind) {
       const own = round(price.mul(share));
       const free = round(own.div(vat.add(1)));
       const due = round(own.div(vat.add(1)).mul(dec(1).sub(rate)));
-      return { own, senior: free.sub(due), vatOff: own.sub(free) };
+      return { own, due, senior: free.sub(due), vatOff: own.sub(free) };
     };
     const full = isLaw ? lawOn(line.price) : null;
     const lawWins = isLaw && (!isPromo || full.senior.add(full.vatOff).cmp(off) >= 0);
@@ -65,8 +66,14 @@ function billModel(input, isOn, kind) {
     const law = isLaw && (lawWins || has('better')) ? lawOn(priceOfLaw) : null;
     sums.discount = sums.discount.add(promo);
     if (law) Object.assign(sums, { lawOn: sums.lawOn.add(priceOfLaw), senior: sums.senior.add(law.senior), vatOff: sums.vatOff.add(isFree ? law.vatOff : 0) });
-    sums.taxed.push(line.price.sub(promo).sub(isFree && !has('vatOfSenior') ? law.own : 0));
+    const left = line.price.sub(promo);
+    if (isBelow(line.price)) deducted.push(left);
+    else {
+      charged.push({ free: isFree ? law.due : ZERO, taxed: left.sub(isFree ? law.own : 0) });
+      sums.taxed.push(left.sub(isFree && !has('vatOfSenior') ? law.own : 0));
+    }
   }
+  for (const amount of deducted) sums.taxed.push(amount.sub(has('vatOfDeduction') ? 0 : round(freeOf(amount, charged))));
   if (kind === 'saved') storeDiscount(sums, { has, share, vat, rate, beyond });
   const gross = total(lines.map((line) => line.price));
   const vatOff = has('vatOut') ? ZERO : sums.vatOff;
@@ -305,7 +312,7 @@ export const CAUSES = {
   },
   hotel_bill_saved: {
     discount: saved((bill) => bill.discount, OF_DISCOUNT),
-    vat: saved((bill) => bill.tax, ['discountKind', 'notOnDeduction', 'floor', 'better', 'perCharge', 'vatOfSenior']),
+    vat: saved((bill) => bill.tax, ['discountKind', 'notOnDeduction', 'floor', 'better', 'perCharge', 'vatOfSenior', 'vatOfDeduction']),
     senior_pwd_discount: saved((bill) => bill.senior, [...OF_SENIOR, 'discountKind', 'floor']),
     final_charge: saved((bill) => lessAll(bill), OF_BILL),
     folio_balance: saved((bill, has) => lessAll(bill).add(has('afterDiscounts') ? bill.discount : 0).sub(bill.paid), [...OF_BILL, 'afterDiscounts']),
@@ -374,8 +381,8 @@ export const CAUSES = {
     deficit: foundAtCount('deficit', true),
     overage: foundAtCount('overage', true),
     room_revenue: income('room', OF_INCOME),
-    function_revenue: income('hall', ['incomeByCharge', 'itemsApart', 'taxEach', 'halfCentavo']),
-    output_vat: vatOfIncome(['incomeByCharge', 'vatOfSenior', 'priceAgreed', 'extraBedsToo', 'taxEach', 'halfCentavo']),
+    function_revenue: income('hall', ['incomeByCharge', 'itemsApart', 'vatOfDeduction', 'taxEach', 'halfCentavo']),
+    output_vat: vatOfIncome(['incomeByCharge', 'vatOfSenior', 'vatOfDeduction', 'priceAgreed', 'extraBedsToo', 'taxEach', 'halfCentavo']),
     senior_discount: [['vatApart', 'discountNotPaid', 'discountByNight', 'rounding'], (input, has, period) => nightDiscounts(input, has, 'senior_or_pwd', period, seniorValue(has))],
   },
   hotel_room_revenue_report: {

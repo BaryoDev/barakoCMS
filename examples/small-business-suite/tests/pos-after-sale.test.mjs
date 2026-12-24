@@ -5,6 +5,8 @@ import * as till from '../web/parts/pos/commands.mjs';
 import { customerCredit, customerStatement, layaways, receivables, returnsAndVoids, salesByDay } from '../web/parts/pos/reports.mjs';
 import { stockOnHand } from '../web/parts/inventory/reports.mjs';
 import { addDays } from '../web/shell/dates.mjs';
+import { layawayNoted } from '../web/parts/pos/screens/noted.mjs';
+import { fromHeld, toInput } from '../web/parts/pos/screens/ticket.mjs';
 import { DAY, openShop, refuses } from './pos-helper.mjs';
 
 const lines = async (shop, sale) => (await shop.rows('saleLine', { Sale: sale })).sort((a, b) => a.LineNo - b.LineNo);
@@ -191,4 +193,17 @@ test('Goods of a cancelled layaway can be sold again', async () => {
   await shop.run(till.cancelLayaway, { sale: held.id, reason: 'No longer needed' });
   await shop.sell([shop.line('fan', 1)]);
   assert.equal((await shop.onHand('fan')).qty, 0);
+});
+
+test('A held sale that becomes a layaway is dropped with it, and the layaway has an approval of its own', async () => {
+  const shop = await openShop({ goods: { fan: { price: 1290, cost: 980, opening: 3 } } });
+  const customer = await shop.add('customer', { LastName: 'Pacatang' });
+  const cut = { discount: { kind: 'Manual', amountOff: 90, reason: 'Regular customer' }, approvedBy: shop.staff.Supervisor };
+  const held = await shop.run(till.parkTicket, { label: 'Fan', customer, lines: [shop.line('fan', 1)], ...cut });
+  const ticket = await shop.entry(held.id);
+  const input = { ...toInput(fromHeld({ ...ticket, id: held.id }, [])), ticket: held.id, by: shop.staff.Cashier, pickUpBy: '2026-07-20' };
+  await refuses(shop.run(layawayNoted, input), /approval/);
+  const made = await shop.run(layawayNoted, { ...input, approvedBy: shop.staff.Supervisor });
+  assert.equal(made.total, 1200);
+  assert.deepEqual([(await shop.entry(held.id)).state, (await shop.entry(made.id)).state, (await shop.entry(made.id)).PickUpBy], ['Cancelled', 'Open', '2026-07-20']);
 });

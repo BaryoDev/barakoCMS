@@ -1,6 +1,6 @@
 // A count with a difference, explained and posted, and goods moved from one place to another and back.
 import assert from 'node:assert/strict';
-import { check, onHand, orderCordsOnly, runLow } from './inventory-browser.mjs';
+import { check, onHand, CORD, orderCordsOnly, runLow } from './inventory-browser.mjs';
 
 const BLEACH = 'Bleach 500 ml';
 const bottles = (shop) => onHand(shop, BLEACH, 'bottle');
@@ -89,7 +89,7 @@ await check('clerk', 'a stock clerk counts, and a supervisor posts', async (shop
   assert.equal(await main.getByRole('button', { name: /Approve|Receive a delivery/ }).count(), 0);
   await go('#inventory-reorder');
   await sees(/already on order PO-/);
-  await sees('Make the orders');
+  assert.equal(await box(`Order ${CORD}`).isChecked(), false);
   await keep('clerk-reorder');
   assert.equal(await page.getByText('We owe').count(), 0);
 });

@@ -5,7 +5,7 @@ import { check, openShift } from './hotel-browser.mjs';
 
 await check('walkin', 'a walk-in from count to report', async (hotel) => {
   const { page, main, dialog, keep, button, box, go, sees, closed, text } = hotel;
-  await sees('No shift is open');
+  await sees('You have no open shift');
   await keep('desk-empty');
 
   await openShift(hotel);

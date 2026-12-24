@@ -1,17 +1,17 @@
 // Journal entries: by hand, reversed, and the balances a business starts with.
 import { CODES } from '../chart.mjs';
-import { ZERO, amount, cents, command, compare, create, dated, fail, find, isBlank, moneyFrom, needText, openDate, textOf } from './common.mjs';
+import { ZERO, amount, cents, command, compare, create, dated, fail, find, isBlank, moneyFrom, needText, openDate, textOf, vatClaimOn } from './common.mjs';
 
 const MAX_LINES = 200;
 const PARTS = { Hotel: 'the hotel part', Till: 'the till', Stock: 'the stock part', Purchase: 'the purchasing part', Project: 'the project part' };
 
 /** The step that posts one journal entry. `lines` are stored lines: { Account, Debit, Credit, Memo, Party, Project, Fund }. */
-export function journalStep(id, { date, key, origin, description, lines, sourceId, reverses }) {
+export function journalStep(id, { date, key, origin, description, lines, sourceId, reverses, taxSetting }) {
   if (lines.length < 2) fail('A journal entry needs at least two lines.', 'lines');
   if (lines.length > MAX_LINES) fail(`A journal entry holds at most ${MAX_LINES} lines. Split it.`, 'lines');
   const [debit, credit] = ['Debit', 'Credit'].map((side) => lines.reduce((sum, line) => sum.add(amount(line[side])), ZERO));
   if (!debit.eq(credit)) fail(`Debits are ${debit.toFixed(2)} and credits are ${credit.toFixed(2)}. They must be equal.`, 'lines');
-  return create('journal', id, { ...dated(date), Key: key, Origin: origin, Description: description, Lines: lines.map(cleanLine), SourceId: sourceId, Reverses: reverses });
+  return create('journal', id, { ...dated(date), Key: key, Origin: origin, Description: description, Lines: lines.map(cleanLine), SourceId: sourceId, Reverses: reverses, TaxSetting: taxSetting });
 }
 
 function cleanLine({ Account, Debit, Credit, Memo, Party, Project, Fund }) {
@@ -55,8 +55,10 @@ export async function postEntry(store, input, ctx) {
   const description = needText(input.description, 'Write what this entry is for.', 'description');
   const lines = (input.lines ?? []).map(typedLine);
   await checkCodes(store, lines.map((line) => line.Account), lines.map((line) => line.Fund));
+  const claimsVat = lines.some((line) => line.Account === CODES.inputVat && !line.Debit.isZero());
+  const taxSetting = claimsVat ? await vatClaimOn(store, date, 'lines') : undefined;
   const id = ctx.id();
-  return command(ctx, input, [journalStep(id, { date, key: `manual:${id}`, origin: 'Manual', description, lines })], { id, date });
+  return command(ctx, input, [journalStep(id, { date, key: `manual:${id}`, origin: 'Manual', description, lines, taxSetting })], { id, date });
 }
 
 /** { entry, reason, date }: posts the exact opposite. An entry another part posted is corrected in that part. */

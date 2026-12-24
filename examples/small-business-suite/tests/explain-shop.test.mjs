@@ -43,7 +43,8 @@ const line = (row, ticked = false) => ({ line: row, senior_box_ticked: ticked, .
 const priced = (unit_price, line_vat, line_total) => ({ unit_price, line_vat, line_total });
 const LINE_DIFFERS = { unit_price: 'seniorVatOut', line_vat: 'seniorExempt', line_total: 'seniorVatOut' };
 
-covers('pos_line', 12, [
+covers('pos_line', 13, [
+  ['a senior at a shop that is not registered for VAT', { ...line(goods('112.00', '2'), true), vat_rate: '0' }, ...Array(2).fill(priced('89.60', '0.00', '179.20'))],
   ['half a centavo of VAT goes up when an item is scanned', line(goods('7.70')), priced('7.70', '0.83', '7.70'), priced('7.70', '0.83', '7.70')],
   ['three of them after the quantity is typed', line(goods('7.70', '3')), priced('7.70', '2.47', '23.10'), priced('7.70', '2.48', '23.10'), { line_vat: 'exactHalf' }],
   ['a lowered price', line(goods('225.00', '2')), priced('225.00', '48.21', '450.00'), priced('225.00', '48.21', '450.00')],
@@ -61,7 +62,11 @@ covers('pos_line', 12, [
 const sale = (lines, tendered, ticked = false) => ({ lines, senior_box_ticked: ticked, tendered, ...RATES });
 const split = (total_due, vatable_sales, vat, non_vat_sales) => ({ total_due, vatable_sales, vat, non_vat_sales });
 
-covers('pos_sale', 17, [
+covers('pos_sale', 21, [
+  ['a shop that is not registered for VAT', { ...sale([goods('112.00', '2'), goods('50.00', '1', NO_VAT)], '300.00'), vat_rate: '0' }, split('274.00', '224.00', '0.00', '50.00'), { ...split('274.00', '0.00', '0.00', '274.00'), accepted: 'yes', change: '26.00' }, { vatable_sales: 'notRegistered', non_vat_sales: 'notRegistered' }],
+  ['a senior at a shop that is not registered for VAT', { ...sale([goods('112.00')], '100.00', true), vat_rate: '0.00' }, split('89.60', '89.60', '0.00', '0.00'), split('89.60', '0.00', '0.00', '89.60'), { non_vat_sales: 'notRegistered' }],
+  ['more than ten million', sale([goods('6000000.00', '2')], '12000000.00'), { total_due: '12000000.00', accepted: 'yes' }, { total_due: '12000000.00', accepted: 'no', change: null }, { accepted: 'tenMillion', change: 'tenMillion' }],
+  ['one price above ten million', sale([goods('11200000.00')], '11200000.00'), { total_due: '11200000.00', accepted: 'yes' }, { total_due: null, accepted: 'no' }, { total_due: 'tenMillion', accepted: 'tenMillion' }],
   ['a quantity below zero became one', sale([goods('45.50', '-2')], '50.00'), { vat: '4.87', accepted: 'yes', change: '4.50' }, { accepted: 'no', vat: null }, { vat: 'aboveZero' }],
   ['a senior price without VAT that was cut short', sale([goods('12.47', '3', NO_VAT)], '30.00', true), { total_due: '29.93', receipt_line_amounts: ['29.91'] }, { total_due: '29.93', receipt_line_amounts: ['29.93'] }, { receipt_line_amounts: 'priceKept', sales_list_amount: 'priceKept' }],
   ['goods with and without VAT', sale([goods('1120.00'), goods('50.00', '1', NO_VAT)], '1170.00'), split('1170.00', '1000.00', '120.00', '50.00'), split('1170.00', '1000.00', '120.00', '50.00')],
@@ -87,7 +92,8 @@ covers('pos_sale', 17, [
 ]);
 
 const credit = (total, paid = false, voided = false) => ({ total, paid, voided });
-covers('pos_credit_limit', 4, [
+covers('pos_credit_limit', 5, [
+  ['a credit sale above ten million', { credit_limit: '5000.00', credit_sales_oldest_first: [credit('10000000.01')] }, { credit_left: '-9995000.00' }, { credit_left: null }, { credit_left: 'tenMillion' }],
   ['three sales of 100.50', { credit_limit: '5000.00', credit_sales_oldest_first: [credit('100.50'), credit('100.50'), credit('100.50')] }, { credit_left: '4700.00' }, { credit_left: '4698.50' }, { credit_left: 'exactCredit' }],
   ['a voided sale', { credit_limit: '5000.00', credit_sales_oldest_first: [credit('2000.00'), credit('1000.00', false, true)] }, { credit_left: '2000.00' }, { credit_left: '3000.00' }, { credit_left: 'voidFreesCredit' }],
   ['a paid sale', { credit_limit: '5000.00', credit_sales_oldest_first: [credit('2000.00', true), credit('500.00')] }, { credit_left: '4500.00' }, { credit_left: '4500.00' }],
@@ -279,7 +285,7 @@ covers('suite_purchase_order', 8, [
   ['zero', typed(['100.00', '0']), { quantities_used: ['0.00'], total_amount: '0.00' }, { quantities_used: null }, { total_amount: 'aboveZero' }],
 ]);
 
-const REASONS_WRITTEN = 56;
+const REASONS_WRITTEN = 58;
 
 // Each case has something in it that could be taken for the cause and is not: [what it shows, calculation, input, the reasons of the fields named].
 const FINE = '0.33333';
@@ -339,6 +345,7 @@ const WHY = [
   ['a senior price saved without its last decimals', 'pos_daily_sales_status_report', day([seniorCut('29.93')]), { gross_sales: 'savedPriceCut', cash_sales_line: 'savedPriceCut' }],
   ['a senior sale that is off by more than was cut', 'pos_daily_sales_status_report', day([seniorCut('30.93')]), { gross_sales: 'amountFromLines' }],
   ['a sale saved without a line', 'pos_daily_sales_status_report', day([THIRD, sold('T5', 'A', 'cash', '100.00', '89.29', '10.71', '0.00', [])]), { gross_sales: 'nothingToSave', sales_count: 'nothingToSave' }],
+  ['a sale above ten million beside one that is not', 'pos_daily_sales_status_report', day([THIRD, sold('T5', 'A', 'cash', '11200000.00', '10000000.00', '1200000.00', '0.00', [['truck', '11200000.00']])]), { gross_sales: 'tenMillion', total_tax: 'tenMillion', sales_count: 'tenMillion' }],
   ['goods given away beside goods with VAT and beside goods without', 'pos_product_sales_report', day([freeSale('T5', '50.00', [['rice', '50.00'], ['soap', '0.00']]), sold('T6', 'A', 'cash', '560.00', '500.00', '60.00', '0.00', [['lamp', '560.00'], ['soap', '0.00']])]), { rows: 'profitAfterVat' }],
   ['goods given away', 'pos_payment_type_report', day([freeSale('T5', '0.00', [['rice', '0.00']])]), { rows: 'nothingPaid' }],
   ['an item without VAT in one sale and with VAT in another', 'pos_x_reading', reading([YESTERDAY, FIRST, sold('T6', 'A', 'cash', '50.00', '44.64', '5.36', '0.00', [['rice', '50.00']])], 'A'), { tax: undefined, non_vat: undefined }],
@@ -355,7 +362,7 @@ const WHY = [
 ];
 
 test('A reason is given only for what causes the difference, and two when it takes two', async () => {
-  assert.equal(WHY.length, 62);
+  assert.equal(WHY.length, 63);
   for (const [what, calc, input, wanted] of WHY) assert.deepEqual(only((await SHOP[calc](input)).reasons, wanted), wanted, what);
 });
 

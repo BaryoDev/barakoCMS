@@ -17,6 +17,7 @@ const ONE_CAUSE = {
   noGuests: suite('A booking has at least one guest, so the discount of a senior or PWD can always be worked out.'),
   tooManySeniors: suite('There cannot be more seniors than guests, so their discount is refused.'),
   seniorAtOnce: suite('The discount of a senior or PWD is worked out as soon as it is given, also on a booking just made.'),
+  vatOfDeduction: ask('A deduction takes off VAT only for the part of the bill that has VAT. What a senior or PWD pays has none, so that part takes none off.'),
   perCharge: suite('Each charge is rounded by itself, and half a centavo goes up.'),
   discountOnce: suite('A discount is taken off once, also on a booking just made.'),
   discountKind: suite('A figure that does not belong to the kind of the discount is left out.'),

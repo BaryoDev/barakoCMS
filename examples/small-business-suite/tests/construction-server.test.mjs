@@ -9,7 +9,7 @@ import { closeMonth, closeYear, depositToBank, payVoucher, postEntry, reopenMont
 import { balanceSheet, incomeStatement, trialBalance } from '../web/parts/books/reports.mjs';
 import * as commands from '../web/parts/construction/commands.mjs';
 import * as reports from '../web/parts/construction/reports.mjs';
-import { driver, journalOf, packageDocument, refusedByStore } from './books-helper.mjs';
+import { driver, journalOf, packageDocument, refusedByStore, taxSettings } from './books-helper.mjs';
 import { approvedVariation, rawEntry, rawProgress, signedProject } from './construction-helper.mjs';
 
 const { SUITE_SERVER, SUITE_USER = 'admin', SUITE_PASSWORD = '' } = process.env;
@@ -25,6 +25,7 @@ const start = () => (started ??= (async () => {
   const year = Number(held.slice(0, 4)) + 1;
   const business = driver(store, { date: `${year}-03-10`, user: store.user });
   if ((await store.list('account')).length === 0) await business.do(setUpChart, {});
+  if ((await store.list('taxSetting')).length === 0) await store.batch(taxSettings([{ from: '2020-01-01' }]), { key: crypto.randomUUID() });
   // Large vouchers go by the position in the staff list, and the administrator of a server is not in it.
   if ((await store.list('staff', { where: { UserId: store.user.id } })).length === 0) await store.batch([{ op: 'create', contentType: 'staff', id: crypto.randomUUID(), data: { Name: 'Server administrator', Position: 'Owner', UserId: store.user.id } }], { key: crypto.randomUUID() });
   return { business, store, year, date: `${year}-03-10` };

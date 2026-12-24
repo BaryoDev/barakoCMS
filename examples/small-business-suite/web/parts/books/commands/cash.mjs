@@ -1,6 +1,6 @@
 // Money out by voucher and money moved to the bank. Each is one paper and one journal entry, posted together.
 import { CODES, MEANS } from '../chart.mjs';
-import { ZERO, amountAboveZero, command, create, dated, dec, fail, find, moneyFrom, needText, openDate, textOf, transition } from './common.mjs';
+import { ZERO, amountAboveZero, command, create, dated, dec, fail, find, moneyFrom, needText, openDate, textOf, transition, vatClaimOn } from './common.mjs';
 import { checkCodes, journalStep, reversal } from './entries.mjs';
 import { staffOf } from '../../hotel/commands/rooms.mjs';
 import { approvalFor } from '../../shared/approval.mjs';
@@ -36,6 +36,7 @@ export async function payVoucher(store, input, ctx) {
   const lines = typed.map((line) => ({ Account: line.account, Amount: amountAboveZero(line.amount, 'lines'), Memo: line.memo, Project: line.project, Fund: line.fund }));
   const vat = moneyFrom(input.inputVat, 'inputVat', 'The input VAT');
   if (!vat.isZero()) lines.push({ Account: CODES.inputVat, Amount: vat, Memo: 'Input VAT' });
+  const TaxSetting = lines.some((line) => line.Account === CODES.inputVat) ? await vatClaimOn(store, date, vat.isZero() ? 'lines' : 'inputVat') : undefined;
   await checkCodes(store, [paidFrom, ...lines.map((line) => line.Account)], lines.map((line) => line.Fund));
   if (lines.some((line) => line.Account === paidFrom)) fail('The money cannot go to the account it comes from.', 'lines');
 
@@ -45,9 +46,9 @@ export async function payVoucher(store, input, ctx) {
   const kept = lines.map((line) => JSON.parse(JSON.stringify({ ...line, Amount: line.Amount.toNumber() })));
   const steps = [
     ...(approval ? [approval] : []),
-    create('cashVoucher', id, { ...dated(date), Payee: payee, Purpose: purpose, PaidFrom: paidFrom, Reference: input.reference, Lines: kept, Amount: amount.toNumber(), Shift: ctx.shift, Approval: approval?.id, ApprovedBy: approval?.data.ApprovedBy }),
+    create('cashVoucher', id, { ...dated(date), Payee: payee, Purpose: purpose, PaidFrom: paidFrom, Reference: input.reference, Lines: kept, Amount: amount.toNumber(), TaxSetting, Shift: ctx.shift, Approval: approval?.id, ApprovedBy: approval?.data.ApprovedBy }),
     journalStep(journal, {
-      date, key: `voucher:${id}`, origin: 'Cash', sourceId: id, description: `${payee}: ${purpose}`,
+      date, key: `voucher:${id}`, origin: 'Cash', sourceId: id, taxSetting: TaxSetting, description: `${payee}: ${purpose}`,
       lines: [...lines.map(({ Account, Amount, Memo, Project, Fund }) => ({ Account, Debit: Amount, Credit: 0, Memo, Project, Fund, Party: payee })), ...paidByFund(lines, paidFrom)],
     }),
   ];
@@ -74,6 +75,7 @@ export async function depositToBank(store, input, ctx) {
   const date = await openDate(store, input, ctx);
   const from = sourceOf(input.from ?? 'Cash', 'from');
   const bankAccount = textOf(input.bankAccount) || CODES.bank;
+  if (bankAccount === CODES.inputVat) fail('Money is deposited to a bank or a cash account.', 'bankAccount');
   if (from === bankAccount) fail('Choose a different account to deposit to.', 'bankAccount');
   const amount = amountAboveZero(input.amount);
   const fee = moneyFrom(input.fee, 'fee', 'The bank charge');

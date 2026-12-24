@@ -16,8 +16,8 @@ export function owedOn(lines, payments) {
 const PAID_OUT = new Set(['Refund', 'DepositReturn']);
 export const isPaidOut = (payment) => PAID_OUT.has(payment.Kind);
 
-/** Money that passed over the desk: not a deposit used, which came in earlier, and not a charge on credit. */
-export const isMoney = (payment) => !['FromDeposit', 'OnCredit'].includes(payment.MethodKind);
+/** Money that passed over the desk: not a deposit used, which came in earlier, and not a charge on credit or to a room. */
+export const isMoney = (payment) => !['FromDeposit', 'OnCredit', 'ToRoom'].includes(payment.MethodKind);
 
 export function moneyBy(payments, wanted = () => true) {
   const rows = payments.filter((p) => isMoney(p) && wanted(p));

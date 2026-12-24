@@ -2,6 +2,7 @@
 // then together; the smallest set that gives the suite's figure is the cause. When it takes two, both are named: 'qtyKept+priceKept'.
 import { dec } from '../../engine/decimal.mjs';
 import { exactly, isUnrounded, rounded } from '../earlier/shop-rounding.mjs';
+import { isOverLimit } from '../earlier/shop.mjs';
 import { REASON_TEXTS } from './shop-reasons.mjs';
 
 const TICKET = ['priceAsTyped', 'seniorAllGoods', 'seniorVatOut', 'exactHalf', 'grossRounded'];
@@ -23,7 +24,7 @@ const without = (cause, causes) => causes.filter((each) => each !== cause);
 export const CAUSES = {
   pos_line: { unit_price: ['priceAsTyped', 'seniorVatOut', 'exactHalf'], line_vat: [...without('seniorAllGoods', TICKET_VAT), 'noVatOnVatFree'], line_total: without('seniorAllGoods', TICKET) },
   pos_sale: {
-    all: TICKET, accepted: [...TICKET, 'wholeCentavos'], vat: TICKET_VAT, vatable_sales: [...TICKET_VAT, 'vatSplitAddsUp'], non_vat_sales: [...TICKET, 'seniorExempt'], receipt_unit_prices: ['priceAsTyped', 'slipShowsDiscount', 'priceKept', 'slipPriceInFull'],
+    all: TICKET, accepted: [...TICKET, 'wholeCentavos', 'tenMillion'], vat: TICKET_VAT, vatable_sales: ['notRegistered', ...TICKET_VAT, 'vatSplitAddsUp'], non_vat_sales: ['notRegistered', ...TICKET, 'seniorExempt'], receipt_unit_prices: ['priceAsTyped', 'slipShowsDiscount', 'priceKept', 'slipPriceInFull'],
     receipt_line_amounts: [...TICKET, 'qtyKept', 'priceKept', 'slipAmountInFull'], sales_list_amount: [...TICKET, 'qtyKept', 'priceKept', 'amountFromLines'], item_count: ['qtyKept'],
   },
   pos_credit_limit: { all: ['exactCredit', 'voidFreesCredit'] },
@@ -62,9 +63,18 @@ function choicesOf(causes) {
 
 const saysRounding = (causes) => causes.some((cause) => /\b(round|cut\b)/.test(REASON_TEXTS[cause].text));
 
+const REPORTS = Object.keys(CAUSES).filter((calc) => calc.startsWith('pos_') && (calc.endsWith('report') || calc.endsWith('reading')));
+const sets = (calcs) => calcs.flatMap((calc) => Object.values(CAUSES[calc]));
+
+/** What can make this field differ. Only an input that holds a sale above the limit is asked about it, because every cause doubles the work. */
+export function causesOf(calc, field, { sales = [] }) {
+  const causes = CAUSES[calc][field] ?? CAUSES[calc].all;
+  return REPORTS.includes(calc) && sales.some(isTooLarge) ? ['tenMillion', ...causes] : causes;
+}
+
 /** One cause has its own sentence; several together have the sentence of each. Causes that do not speak of rounding can have that sentence added. */
 export const SHOP_REASONS = { ...REASON_TEXTS };
-for (const causes of new Set(Object.values(CAUSES).flatMap(Object.values))) {
+for (const causes of new Set([...sets(Object.keys(CAUSES)), ...sets(REPORTS).map((causes) => ['tenMillion', ...causes])])) {
   for (const chosen of choicesOf(causes)) {
     for (const named of saysRounding(chosen) ? [chosen] : [chosen, [...chosen, 'partRounding']]) {
       const parts = idOf(named).split('+').map((id) => REASON_TEXTS[id]);
@@ -109,6 +119,12 @@ function cellsOf(field) {
 const isAboveZero = (line) => dec(line.quantity).cmp(0) > 0;
 const add = (lines, field) => lines.reduce((sum, line) => sum.add(line[field]), dec(0));
 
+/** A sale the suite refuses because a price in it, or what has to be paid, is above the limit. */
+export function isTooLarge({ lines }) {
+  const kept = lines.filter(isAboveZero);
+  return isOverLimit(...kept.map((line) => line.price_charged), kept.reduce((sum, line) => sum.add(dec(line.quantity).mul(line.price_charged).round(2)), dec(0)));
+}
+
 /** Stored sales with their totals or VAT worked out from their lines again, and without what the suite refuses, as far as `off` asks for it. */
 export function restated(sales, isTaxed, off) {
   return sales.map((sale) => {
@@ -117,6 +133,7 @@ export function restated(sales, isTaxed, off) {
       const taxed = isTaxed(sale, line.item);
       return { ...line, amount, vat: taxed ? rounded(amount.sub(amount.div('1.12'))) : dec(0), free: taxed ? dec(0) : amount };
     });
+    if (off.has('tenMillion') && isTooLarge(sale)) return null;
     if (off.has('nothingToSave') && lines.length === 0) return null;
     if (off.has('fourDecimals') && lines.some((line) => !dec(line.quantity).eq(dec(line.quantity).round(4)))) return null;
     const [kept, refused] = [lines.filter(isAboveZero), lines.filter((line) => !isAboveZero(line))];

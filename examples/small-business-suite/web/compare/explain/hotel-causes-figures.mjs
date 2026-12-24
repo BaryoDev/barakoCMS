@@ -41,6 +41,13 @@ const dayAfter = (day) => new Date(Date.parse(`${day}T00:00:00Z`) + 86400000).to
 export const isJustAfter = (at, { to }) => dateOf(at) === dayAfter(to) && /^00:00(:00)?$/.test(String(at).slice(11));
 export const endsMonth = (day) => dayAfter(day).endsWith('-01');
 
+/** The part of a deduction that holds no VAT: as large as that of the charges it is taken from, each { free, taxed }. */
+export function freeOf(amount, charges) {
+  const free = total(charges.map((one) => one.free));
+  const all = free.add(total(charges.map((one) => one.taxed)));
+  return all.isZero() ? ZERO : amount.mul(free).div(all);
+}
+
 /** The earlier way has these rates fixed. */
 const LAW_RATE = dec('0.80');
 export const underLaw = (price) => ({ due: cents(figure(price).div('1.12').mul(LAW_RATE)), discount: cents(figure(price).div('1.12')).sub(cents(figure(price).div('1.12').mul(LAW_RATE))) });

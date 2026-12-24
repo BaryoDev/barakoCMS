@@ -6,7 +6,7 @@ import { owedOn, refundsOf } from '../commands/money.mjs';
 import { leftOf } from '../commands/payments.mjs';
 import { roomStates } from '../commands/rooms.mjs';
 import { foliosOf, moneyOf, staysOn } from './many.mjs';
-import { byId, groupBy, guestRooms, lineTotals, trueAmounts } from './reading.mjs';
+import { byId, fromTill, groupBy, guestRooms, lineTotals, saysVat, trueAmounts } from './reading.mjs';
 import { withNames } from './shift.mjs';
 
 /** Days next to each other as one span; `to` is the day after the last. */
@@ -65,21 +65,21 @@ export async function bill(store, { booking: id }) {
   ]);
   const gone = reversedIds(folio.lines);
   const stay = stayOf(folio);
-  const { gross, lessVat, statutoryDiscount, otherDiscount, vatable, vat, exempt, serviceCharge } = lineTotals(lines);
+  const { gross, lessVat, statutoryDiscount, otherDiscount, vatable, vat, exempt, outsideVat, serviceCharge } = lineTotals(lines);
   const { charges, paid, refunded, depositHeld, balance } = owedOn(folio.lines, folio.payments);
   return {
     booking: { ...booking, Arrival: stay.arrival, Departure: stay.departure, BookedDeparture: booking.Departure, nights: stay.count, rooms: [...new Set(nights.map((n) => rooms.get(n.Room)?.Code))] },
     customer: entries.get(booking.Customer) ?? null, nights,
     lines: lines.map((line) => {
       const [taking, taken] = [isReversal(line), gone.has(line.id)];
-      return { ...line, isReversal: taking, isReversed: taken, reversalOf: taking ? mirrorId(line.id) : null, canChange: !taking && !taken && OPEN.includes(booking.state) };
+      return { ...line, isReversal: taking, isReversed: taken, reversalOf: taking ? mirrorId(line.id) : null, canChange: !line.Sale && !taking && !taken && OPEN.includes(booking.state) };
     }),
     payments: payments.map((p) => ({
       ...p, refunded: stored(refundsOf(folio.payments, p.id)), left: stored(leftOf(folio.payments, p)), canVoid: entries.get(p.Shift)?.state === 'Open',
     })),
-    voided: folio.voided,
+    voided: folio.voided, saysVat: await saysVat(store, { from: stay.arrival, to: stay.departure }, lines),
     totals: {
-      gross, lessVat, charges: stored(charges), statutoryDiscount, otherDiscount, vatable, vat, exempt, serviceCharge,
+      gross, lessVat, charges: stored(charges), fromTill: fromTill(folio.lines), statutoryDiscount, otherDiscount, vatable, vat, exempt, outsideVat, serviceCharge,
       paid: stored(paid), refunded: stored(refunded), depositHeld: stored(depositHeld), balance: stored(balance),
     },
   };

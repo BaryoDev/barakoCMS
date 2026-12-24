@@ -1,7 +1,7 @@
 // One shift at the till. It is the same shift the front desk uses, so its money is added up by the same code.
 import { byId, dec, flat, getOne, isBlank, listAll, stored } from '../../inventory/commands/common.mjs';
 import { drawerFigures } from '../../shared/drawer.mjs';
-import { isMoneyBack } from '../commands/money.mjs';
+import { isMoneyBack, methodName } from '../commands/money.mjs';
 
 export { drawerFigures };
 
@@ -24,7 +24,7 @@ export async function shiftReport(store, { shift: id }) {
     countedCash: counted?.cash ?? null, overShort: closed ? difference(shift.CountedCash, expected.cash) : null,
     differences: counted && Object.fromEntries(Object.entries(counted).map(([means, amount]) => [means, difference(amount, expected[means])])),
     sales: { count: count('Sale', 'Completed', 'Returned'), voided: count('Sale', 'Voided'), returns: count('Return', 'Completed'), parked: count('Sale', 'Open') },
-    payments: payments.map((p) => ({ ...p, saleNumber: numbers.get(p.Sale)?.Number ?? '', methodName: named.get(p.Method)?.Name ?? p.MethodKind, paidOut: isMoneyBack(p) })),
+    payments: payments.map((p) => ({ ...p, saleNumber: numbers.get(p.Sale)?.Number ?? '', methodName: methodName(named, p), paidOut: isMoneyBack(p) })),
     saved: shift.Report ?? null,
   };
 }

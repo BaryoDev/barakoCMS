@@ -1,7 +1,7 @@
 import { html, Screen, Panel, Stack, Columns, Row, DateInput, Choice, Loading, KeyFigures, KeyFigure, DataTable, Dialog, Button, CsvExport, useLoad, useState, dec, sum, money } from '../../../shell/kit.mjs';
 import { dayReport } from '../reports.mjs';
-import { CHARGE_KINDS, GIVEN_BACK, PAYMENT_KINDS, flat, plural } from './common.mjs';
-import { MoneySheet, cashRows, dayTitle, meansName, paymentColumns, percent } from './money-report.mjs';
+import { CHARGE_KINDS, GIVEN_BACK, PAYMENT_KINDS, flat, plural, named } from './common.mjs';
+import { MoneySheet, cashRows, dayTitle, meansName, outsideVat, paymentColumns, percent } from './money-report.mjs';
 import { ReportPrint as PrintSheet, useDay } from './report-kit.mjs';
 import { Sums } from './sums.mjs';
 
@@ -25,7 +25,7 @@ const priceColumns = [
 const whoColumns = [{ key: 'by', title: 'Written by', value: (p) => p.by || 'Not in the staff list' }, { key: 'approvedBy', title: 'Approved by', value: (p) => p.approvedBy || 'Nobody' }];
 const typedColumns = [...priceColumns, { key: 'amount', title: 'Amount', type: 'money', total: true }, ...whoColumns];
 const cheaperColumns = [...priceColumns, { key: 'usual', title: 'Usual price', type: 'money' }, { key: 'below', title: 'Less than usual', type: 'money', total: true }, ...whoColumns];
-const isMoney = (p) => !['FromDeposit', 'OnCredit'].includes(p.MethodKind);
+const isMoney = (p) => !['FromDeposit', 'OnCredit', 'ToRoom'].includes(p.MethodKind);
 const signed = (p) => (GIVEN_BACK.includes(p.Kind) ? dec(p.Amount).neg() : dec(p.Amount));
 
 async function readDay(store, day, shift, ctx) {
@@ -46,13 +46,13 @@ export function DayReport({ store, ctx, navigate }) {
   const change = (next) => { setShift(''); setDay(next); };
   const see = {
     money: (title, keep = () => true) => setEntries({ title, rows: r.payments.filter(keep), columns: paymentColumns }),
-    charges: (title, keep = () => true) => setEntries({ title, rows: r.lines.filter(keep), columns: chargeColumns }),
+    charges: (title, keep = () => true) => setEntries({ title, rows: r.lines.filter(keep), columns: chargeColumns.filter((c) => r.saysVat || c.key !== 'VatAmount') }),
   };
   return html`<${Screen} title="Hotel day" sub="The daily cash report. Open any figure to see the entries behind it."
     more=${html`<${Button} icon="print" disabled=${!r} onClick=${() => setPrinting(true)}>Print<//><${CsvExport} name=${`hotel-day-${day}`} columns=${paymentColumns} rows=${r?.payments ?? []} label="Save the payments" />`}>
     <${DateInput} label="Day" buttons max=${ctx.businessDate} value=${day} onValue=${change} />
     <${Loading} of=${read}>${() => r && html`<${Stack}>
-      ${r.shifts?.length > 1 && html`<${Choice} label="Shift" value=${shift} onValue=${setShift} options=${[{ value: '', label: 'Whole day' }, ...r.shifts.map((s) => ({ value: s.id, label: `Shift ${s.number}`, note: `${s.drawer}, ${s.cashier}` }))]} />`}
+      ${r.shifts?.length > 1 && html`<${Choice} label="Shift" value=${shift} onValue=${setShift} options=${[{ value: '', label: 'Whole day' }, ...r.shifts.map((s) => ({ value: s.id, label: named('Shift', s.number), note: `${s.drawer}, ${s.cashier}` }))]} />`}
       <${Figures} r=${r} see=${see} />
       <${Columns} min=${340}>
         <${Panel} title="Cash in the drawer"><${Sums} label="Cash" rows=${cashRows(r)} />
@@ -89,15 +89,15 @@ function Tables({ r, see }) {
     <${Panel} title="Charges by kind"><${DataTable} caption="Charges by kind" rows=${r.chargesByKind} rowKey=${(k) => k.kind} onOpen=${(k) => see.charges(kind(CHARGE_KINDS)(k), (l) => l.Kind === k.kind)} empty=${{ title: 'No charges on this day' }} columns=${[
       { key: 'kind', title: 'Charge', value: kind(CHARGE_KINDS) }, { key: 'count', title: 'Entries', type: 'number', total: true }, { key: 'gross', title: 'Price', type: 'money', total: true },
       { key: 'lessVat', title: 'Less VAT', type: 'money', total: true }, { key: 'statutoryDiscount', title: 'Senior, PWD', type: 'money', total: true }, { key: 'otherDiscount', title: 'Other discount', type: 'money', total: true }, { key: 'vat', title: 'VAT', type: 'money', total: true },
-      { key: 'total', title: 'Amount', type: 'money', total: true }]} /><//>
-    <${Panel} title="VAT and discounts"><div style=${{ maxWidth: '460px' }}><${Sums} label="VAT" rows=${[
-      ['Sales with VAT, without the VAT', r.vat.vatable], ['VAT', r.vat.vat], ['Sales free of VAT', r.vat.exempt], ['Service charge', r.vat.serviceCharge], ['Total charges', r.vat.total, 'total'],
-      ['VAT taken off for seniors and PWD', r.vat.lessVat, 'note'], ['Senior and PWD discount', r.vat.statutoryDiscount, 'note']]} /></div><//>`;
+      { key: 'total', title: 'Amount', type: 'money', total: true }].filter((c) => r.saysVat || !['vat', 'lessVat'].includes(c.key))} /><//>
+    <${Panel} title=${r.saysVat ? 'VAT and discounts' : 'Charges and discounts'}><div style=${{ maxWidth: '460px' }}><${Sums} label=${r.saysVat ? 'VAT' : 'Charges'} rows=${[
+      ...(r.saysVat ? [['Sales with VAT, without the VAT', r.vat.vatable], ['VAT', r.vat.vat], ['Sales free of VAT', r.vat.exempt]] : []), outsideVat(r), ['Service charge', r.vat.serviceCharge], ['Total charges', r.vat.total, 'total'],
+      r.saysVat && ['VAT taken off for seniors and PWD', r.vat.lessVat, 'note'], ['Senior and PWD discount', r.vat.statutoryDiscount, 'note'], !dec(r.fromTill || 0).isZero() && ['Also on the bills from the till, counted there', r.fromTill, 'note']]} /></div><//>`;
 }
 
 /** The whole day, also when one shift is chosen: a price belongs to the bill and not to a drawer. */
 function UnusualPrices({ of: { typed, cheaper, capped }, navigate }) {
-  const table = (caption, rows, columns, title) => html`<${DataTable} caption=${caption} rows=${rows} columns=${columns} capped=${capped} onOpen=${(p) => navigate('hotel-bill', { id: p.Booking })} openLabel="Open the bill of" empty=${{ title }} />`;
+  const table = (caption, rows, columns, title) => html`<h3>${caption}</h3><${DataTable} caption=${caption} rows=${rows} columns=${columns} capped=${capped} onOpen=${(p) => navigate('hotel-bill', { id: p.Booking })} openLabel="Open the bill of" empty=${{ title }} />`;
   return html`<${Panel} title="Prices typed by hand and cheaper than usual"><${Stack}>
     <p>Everything written on this day, also for nights to come. Nothing here has to be wrong. Ask about what you do not expect.</p>
     ${table('Typed by hand', typed, typedColumns, 'No price was typed by hand')}

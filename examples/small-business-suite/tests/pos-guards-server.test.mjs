@@ -169,7 +169,7 @@ test('A deposit is given back once, with an approval, and never as a refund', li
   const shop = await start();
   const customer = id();
   accepted(await shop.cashier.create('customer', { LastName: 'Digal' }, customer));
-  const sale = await newSale(shop, { Kind: 'Layaway', Customer: customer });
+  const sale = await newSale(shop, { Kind: 'Layaway', Customer: customer, Basket: { lines: [{ item: shop.items.medicine, qty: 1 }], total: 112 } });
   const deposit = await shop.cashier.create('payment', payData(shop, { Kind: 'Deposit', Sale: sale, Amount: 500 }));
   accepted(deposit);
   const back = payData(shop, { Kind: 'DepositReturn', Sale: sale, RefundOf: deposit.id, Amount: 500, Seq: 2 });
@@ -177,6 +177,16 @@ test('A deposit is given back once, with an approval, and never as a refund', li
   refused(await shop.cashier.create('payment', { ...back, Kind: 'Refund', Approval: await approved(shop, { Subject: sale }) }), /belongs to the return/);
   accepted(await shop.cashier.create('payment', { ...back, Approval: await approved(shop, { Action: 'DepositReturn', Subject: sale }) }));
   refused(await shop.cashier.create('payment', { ...back, Seq: 3, Approval: await approved(shop, { Action: 'DepositReturn', Subject: sale }) }), /still be given back|deposit is left/);
+});
+
+test('A layaway says what is put aside, so that nobody breaks the lists of the shop with an empty one', live, async () => {
+  const shop = await start();
+  const customer = id();
+  accepted(await shop.cashier.create('customer', { LastName: 'Digal' }, customer));
+  const layaway = (Basket, key = id()) => shop.cashier.create('sale', saleData(shop, key, { Kind: 'Layaway', Customer: customer, Basket }), key);
+  refused(await layaway(undefined), /goods/);
+  for (const basket of [{}, { lines: [], total: 0 }, { lines: 'x', total: 1 }, { lines: [{ qty: 1 }], total: 1 }, { lines: [{ item: shop.items.medicine, qty: 1 }] }]) refused(await layaway(basket), /./);
+  accepted(await layaway({ lines: [{ item: shop.items.medicine, qty: 1 }], total: 112 }));
 });
 
 test('Any discount the law does not set needs an approval', live, async () => {
@@ -344,6 +354,74 @@ test('Goods put aside for a layaway are not sold to somebody else', live, async 
   refused(await shop.cashier.move(kept.id, 'Release'), /still open/);
   accepted(await buy(1));
   await shop.admin.update(settings.id, { ...settings.data });
+});
+
+const issue = (level, qty, line) => [{ op: 'transition', id: level, transition: 'Issue', data: { MoveQty: qty } }, ...line, { op: 'transition', id: level, transition: 'Settle', data: { Line: line[0].id } }];
+const newLine = (data) => ({ op: 'create', contentType: 'saleLine', id: id(), data });
+
+test('One stock movement serves one line of a sale', live, async () => {
+  const shop = await start();
+  const { item, level } = await stocked(shop, 5);
+  const sale = await newSale(shop);
+  const line = () => newLine(lineData(shop, sale, { Item: item, Description: 'Fan', UnitPrice: 100, ListPrice: 100, Location: shop.place, Level: level, StockQty: -1 }));
+  refused(await shop.cashier.send(issue(level, 1, [line(), line()])), /./);
+  accepted(await shop.cashier.send(issue(level, 1, [line()])));
+  assert.equal((await shop.cashier.get(level)).data.Balance, 4);
+});
+
+/** Two fans that cost 60 each, sold and brought back by requests written by hand. */
+async function fansSold(shop) {
+  const { item, level } = await stocked(shop, 5);
+  const ctx = { now: new Date(), businessDate: DAY, user: { ...shop.cashier.store.user }, shift: shop.shift, settings: {}, id };
+  const { result } = await run(shop.cashier.store, till.sell, { lines: [{ item, qty: 2 }], payments: [{ method: shop.methods.Cash }] }, ctx);
+  const [line] = await shop.cashier.store.list('saleLine', { where: { Sale: result.sale } });
+  const back = await newSale(shop, { Kind: 'Return', ReturnOf: result.sale, Reason: 'Broken', Approval: await approved(shop, { Action: 'Return', Subject: result.sale }) });
+  const bring = async (qty, value, more = {}) => {
+    const data = lineData(shop, back, {
+      ReturnOf: line.id, Item: item, Description: 'Fan', DiscountKind: 'None', Qty: -qty, UnitPrice: 100, ListPrice: undefined, VatBack: -10.71, ExemptBack: 0, TaxSetting: undefined, Location: shop.place, Level: level, StockQty: qty, ...more,
+    });
+    const step = newLine(data);
+    return shop.cashier.send([{ op: 'transition', id: level, transition: 'Receive', data: { MoveQty: data.StockQty, GivenValue: value } }, step, { op: 'transition', id: level, transition: 'Settle', data: { Line: step.id } }]);
+  };
+  return { bring, level };
+}
+
+test('Goods brought back bring in no more stock, and no more value, than was taken out for them', live, async () => {
+  const shop = await start();
+  const { bring, level } = await fansSold(shop);
+  refused(await bring(1, 5000), /took out|left the stock/);
+  refused(await bring(1, 120), /took out|left the stock/);
+  refused(await bring(1, 60, { StockQty: 50 }), /./);
+  accepted(await bring(1, 60));
+  // Two fans had 21.43 VAT in them, so the second one takes back the centavo that is left.
+  const last = { VatBack: -10.72 };
+  refused(await bring(1, 61, last), /took out|left the stock/);
+  accepted(await bring(1, 60, last));
+  const { Balance, Value } = (await shop.cashier.get(level)).data;
+  assert.deepEqual([Balance, Value], [5, 300]);
+});
+
+test('Goods brought back keep the VAT they were sold with', live, async () => {
+  const shop = await start();
+  const sale = await newSale(shop);
+  const [exempt, taxed] = [id(), id()];
+  const senior = { Item: shop.items.medicine, Description: 'Cough syrup', Qty: 4, UnitPrice: 112, ListPrice: 112, DiscountKind: 'Senior', DiscountRate: 0.2, RemovesVat: true, People: 1, Entitled: 1, DiscountIds: 'OSCA-1' };
+  accepted(await shop.cashier.create('saleLine', lineData(shop, sale, senior), exempt));
+  accepted(await shop.cashier.create('saleLine', lineData(shop, sale, { LineNo: 2, Qty: 4 }), taxed));
+  accepted(await shop.cashier.create('payment', payData(shop, { Sale: sale, Amount: 4800 })));
+  accepted(await shop.cashier.move(sale, 'Complete', { Total: 4800, CompletedAt: now(), Tenders: 1, Shift: shop.shift, Cashier: shop.staff.jun, BusinessDate: DAY }));
+  const back = await newSale(shop, { Kind: 'Return', ReturnOf: sale, Reason: 'Broken', Approval: await approved(shop, { Action: 'Return', Subject: sale, Amount: 4800 }) });
+  const ofExempt = (more) => shop.cashier.create('saleLine', lineData(shop, back, { ReturnOf: exempt, Item: shop.items.medicine, Description: 'Cough syrup', Qty: -1, UnitPrice: 80, ListPrice: undefined, TaxSetting: undefined, VatRate: 0, VatBack: 0, ExemptBack: -80, DiscountKind: 'Senior', DiscountIds: 'OSCA-1', ...more }));
+  const ofTaxed = (more) => shop.cashier.create('saleLine', lineData(shop, back, { ReturnOf: taxed, Qty: -1, ListPrice: undefined, TaxSetting: undefined, VatBack: -120, ExemptBack: 0, ...more }));
+  refused(await ofExempt({ ExemptBack: 0 }), /VAT they were sold with/);
+  refused(await ofExempt({ VatRate: 0.12, ExemptBack: 0 }), /VAT they were sold with/);
+  refused(await ofExempt({ VatClass: 'ZeroRated' }), /VAT they were sold with/);
+  refused(await ofExempt({ RemovesVat: true }), /VAT they were sold with/);
+  refused(await ofTaxed({ VatBack: -480 }), /VAT they were sold with/);
+  refused(await ofTaxed({ VatBack: 0 }), /VAT they were sold with/);
+  refused(await ofTaxed({ PriceIncludesVat: false }), /VAT they were sold with/);
+  accepted(await ofExempt({}));
+  accepted(await ofTaxed({}));
 });
 
 test('What a customer owes stays within the credit limit, also when two sales are sent at once', live, async () => {

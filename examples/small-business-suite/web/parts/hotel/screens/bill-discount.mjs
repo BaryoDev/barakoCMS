@@ -5,6 +5,7 @@ import { DiscountFields, checkDiscount, isByHand, noDiscount, toDiscount } from 
 import { knownDiscount, withKnown } from './bill-charge.mjs';
 import { priceOf } from './price.mjs';
 import { Sums } from './sums.mjs';
+import { billOf } from './common.mjs';
 
 /** What the bill comes to once the new lines are in and the ones they replace are out. */
 async function change(store, input, ctx, lines) {
@@ -25,7 +26,7 @@ export function DiscountDialog({ store, ctx, run, data, lists, onClose }) {
     initial: { discount: { ...noDiscount, people }, lines: lines.map((l) => l.id), reason: '', ...noApproval },
     check: (v) => ({ discount: v.discount.kind === 'None' && !discounted ? 'Choose a discount.' : checkDiscount(v.discount), lines: v.lines.length ? '' : 'Tick at least one charge.' }),
     submit: async (v) => {
-      await runAgreed({ store, ctx, run, staff: lists.staff }, applyDiscount, toInput(v, false), v, isByHand(v.discount), { saved: { title: v.discount.kind === 'None' ? `Discount taken off bill ${booking.Number}` : `Discount given on bill ${booking.Number}`, detail: 'The earlier charges stay in the record.' } });
+      await runAgreed({ store, ctx, run, staff: lists.staff }, applyDiscount, toInput(v, false), v, isByHand(v.discount), { saved: { title: v.discount.kind === 'None' ? `Discount taken off ${billOf(booking)}` : `Discount given on ${billOf(booking)}`, detail: 'The earlier charges stay in the record.' } });
       onClose();
     },
   });

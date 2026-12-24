@@ -1,4 +1,4 @@
-import { html, useEffect, useList, useLoad, StatusTag, Notice, Button, dec, showDate, daysBetween } from '../../../shell/kit.mjs';
+import { html, useList, useLoad, StatusTag, dec, showDate, daysBetween } from '../../../shell/kit.mjs';
 
 export const DESK = ['Front desk', 'Supervisor'];
 export const MANAGERS = ['Supervisor'];
@@ -31,7 +31,7 @@ export const DISCOUNT_KINDS = { None: 'None', Senior: 'Senior', PWD: 'PWD', Athl
 export const PAYMENT_KINDS = { Payment: 'Payment', Deposit: 'Deposit', DepositUse: 'Deposit used', DepositReturn: 'Deposit returned', Refund: 'Refund', OnAccount: 'Charged to account' };
 export const GIVEN_BACK = ['DepositReturn', 'Refund'];
 export const METHOD_KINDS = {
-  Cash: 'Cash', Card: 'Card', Cheque: 'Cheque', EWallet: 'E-wallet', BankTransfer: 'Bank transfer', OnCredit: 'On credit', FromDeposit: 'From the deposit',
+  Cash: 'Cash', Card: 'Card', Cheque: 'Cheque', EWallet: 'E-wallet', BankTransfer: 'Bank transfer', OnCredit: 'On credit', FromDeposit: 'From the deposit', ToRoom: 'To a room',
 };
 export const paidBy = (p) => (p.methodName && p.methodName !== p.MethodKind ? p.methodName : METHOD_KINDS[p.MethodKind] ?? p.MethodKind);
 
@@ -70,20 +70,12 @@ export function useLists(store, types) {
   }, [store, types.join()]);
 }
 
-/** Finds the shift this person is working in and tells every screen. */
-export function useShift(store, ctx) {
-  const { rows, loading, error, reload } = useRows(store, 'shift', { state: 'Open' });
-  const shift = rows.find((s) => s.id === ctx.shift) ?? rows[0] ?? null;
-  useEffect(() => {
-    if (loading || error) return;
-    if ((shift?.id ?? null) === (ctx.shift ?? null)) return;
-    ctx.update({ shift: shift?.id ?? null, businessDate: shift?.BusinessDate ?? null });
-  }, [loading, error, shift?.id, ctx.shift]);
-  return { shift, open: rows, loading, error, reload };
-}
-
-export const NoShift = ({ navigate, children = 'Money can be taken only while a shift is open.' }) => html`<${Notice} tone="wait" title="No shift is open"
-  action=${html`<${Button} onClick=${() => navigate('hotel-shift')}>Open a shift<//>`}>${children}<//>`;
+// Only the server gives numbers, so an entry made without internet waits for its own.
+export const NO_NUMBER = 'Number follows';
+export const named = (what, number) => (number ? `${what} ${number}` : `New ${what.toLowerCase()}, number follows`);
+/** Inside a sentence. */
+export const billOf = (booking) => (booking.Number ? `bill ${booking.Number}` : 'the new bill');
+export const numberColumn = (title, key = 'Number') => ({ key, title, value: (r) => r[key] || NO_NUMBER });
 
 /** What is said after a save, with anything the command wants the clerk to know. */
 export const said = (title, detail = '', more = {}) => (r) => ({ title, detail: [detail, ...(r?.result?.warnings ?? [])].filter(Boolean).join(' '), ...more });

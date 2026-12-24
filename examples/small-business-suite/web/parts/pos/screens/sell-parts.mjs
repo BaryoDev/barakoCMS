@@ -1,9 +1,11 @@
-import { html, Button, Notice, Panel, Row, Stack, StatusTag, dec, money, qty, sum, useLoad } from '../../../shell/kit.mjs';
+import { html, Button, Notice, Panel, Row, Stack, StatusTag, dec, money, qty, showDate, sum, useLoad } from '../../../shell/kit.mjs';
 import { vatSummary } from '../reports/sales.mjs';
 import { discountOf } from '../commands/pricing.mjs';
 import { openAccounts } from '../commands/money.mjs';
 import { Sums } from '../../hotel/screens/sums.mjs';
-import { DISCOUNT_KINDS, above, customerName, itemsIn } from './common.mjs';
+import { saysVat } from './catalog.mjs';
+import { DISCOUNT_KINDS, above, customerName, itemsIn, vatRows } from './common.mjs';
+import { DeliveryButtons } from './delivery-papers.mjs';
 import { isChanged } from './ticket.mjs';
 
 /** Who buys, and how much more may be put on their account. */
@@ -14,10 +16,10 @@ export function useAccount(store, id) {
     const owed = sum(open.map((row) => row.owed));
     const { CreditLimit } = entry.data;
     const limit = CreditLimit === undefined || CreditLimit === null ? null : dec(CreditLimit);
-    return { id, name: customerName(entry.data), phone: entry.data.Phone ?? '', owed, limit, room: limit && limit.sub(owed) };
+    return { id, name: customerName(entry.data), phone: entry.data.Phone ?? '', address: entry.data.Address ?? '', owed, limit, room: limit && limit.sub(owed) };
   }, [store, id]);
   const known = read.value?.id === id ? read.value : null;
-  return { name: '', owed: null, limit: null, room: null, ...known, loading: Boolean(id) && !known, error: read.error };
+  return { name: '', address: '', owed: null, limit: null, room: null, ...known, loading: Boolean(id) && !known, error: read.error };
 }
 
 export function creditText({ limit, room, owed }) {
@@ -63,9 +65,9 @@ export function Lines({ ticket, sums, onHand, factors, line: here, onOpen }) {
 }
 
 /** A return keeps the prices as they were paid, discount already off, so its discount is not a step of the sum. */
-export function totalRows(lines, { isReturn = false } = {}) {
+export function totalRows(lines, { isReturn = false, saysVat = true } = {}) {
   const v = vatSummary(lines);
-  const vat = [['VAT sales', v.vatable, 'note'], ['VAT', v.vat, 'note'], ['VAT-exempt sales', dec(v.exempt).add(dec(v.zeroRated)), 'note']];
+  const vat = vatRows(v, saysVat);
   if (isReturn) return [['Value of the goods', v.total, 'total'], ...vat];
   const cut = [[`Discount by law`, v.statutoryDiscount], ['Other discount', v.otherDiscount], ['VAT taken off', v.lessVat]].filter(([, amount]) => !dec(amount).isZero()).map(([label, amount]) => [label, dec(amount).neg()]);
   return [['Before discount', sum(lines.map((l) => l.Gross))], ...cut, ['To pay', v.total, 'total'], ...vat];
@@ -77,11 +79,12 @@ function Actions({ any, actions }) {
   return html`<${Row}>
     ${any && html`<${Button} hotkey="F7" onClick=${actions.onHold}>Hold<//>`}
     <${Button} hotkey="F8" onClick=${actions.onHeld}>On hold (${actions.held})<//>
+    ${any && html`<${Button} onClick=${actions.onLayaway}>Layaway<//>`}
     ${any && html`<${Button} quiet icon="trash" hotkey="F10" onClick=${actions.onCancel}>Cancel sale<//>`}
   <//>`;
 }
 
-export function TotalPanel({ ticket, sums, account, narrow, any, total, actions, pay }) {
+export function TotalPanel({ ticket, sums, catalog, account, narrow, any, total, actions, pay }) {
   const lines = sums.value?.lines ?? [];
   return html`<${Stack}>
     ${!narrow && html`<section aria-label="Total to pay" style=${{ background: 'var(--sunk)', borderRadius: 'var(--radius)', padding: '16px', display: 'grid', gap: '12px' }}>
@@ -93,14 +96,16 @@ export function TotalPanel({ ticket, sums, account, narrow, any, total, actions,
         ${creditText(account) && html`<br /><span style=${small}>${creditText(account)}</span>`}</span><${Button} hotkey="F6" onClick=${actions.onCustomer}>Customer<//></div>
       <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}><span>${ticket.discount ? html`<strong>${discountText(ticket.discount)}</strong>` : 'No discount'}</span>
         <${Button} hotkey="F4" disabled=${!any} onClick=${actions.onDiscount}>Discount<//></div>
+      <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}><span>${ticket.delivery ? html`<strong>Deliver ${ticket.delivery.on ? showDate(ticket.delivery.on, 'short') : ''}</strong><br /><span style=${small}>${ticket.delivery.to}</span>` : 'Not for delivery'}</span>
+        <${Button} disabled=${!any} onClick=${actions.onDelivery}>Delivery<//></div>
     </div>
-    ${lines.length > 0 && html`<${Sums} label="How the total is made up" rows=${totalRows(lines)} />`}
+    ${lines.length > 0 && html`<${Sums} label="How the total is made up" rows=${totalRows(lines, { saysVat: saysVat(catalog, lines) })} />`}
     <${Actions} any=${any} actions=${actions} />
   <//>`;
 }
 
 /** What the cashier still needs of the sale just finished: the change and the paper. It goes away with the first item of the next customer. */
-export function LastSale({ last, onPrint, onOpen, actions }) {
+export function LastSale({ last, onPrint, onPaper, onOpen, actions }) {
   const change = above(last.change);
   return html`<${Stack}><${Panel} title=${last.queued ? 'Sale kept on this device' : `Sale ${last.number ?? ''} saved`}>
     <div role="status"><span style=${small}>${change ? 'Give change' : 'No change to give'}</span>
@@ -108,6 +113,6 @@ export function LastSale({ last, onPrint, onOpen, actions }) {
       <p>Total ${money(last.total, { currency: true })}.${above(last.onAccount) ? ` ${money(last.onAccount, { currency: true })} is on the account of ${last.customer}.` : ''}</p></div>
     ${last.queued && html`<${Notice} tone="wait" title="Waiting to be sent">The server does not have this sale yet. It is safe on this device, which sends it by itself. Do not enter it a second time. It gets its number when it is sent.<//>`}
     ${(last.warnings ?? []).map((text) => html`<${Notice} key=${text} tone="wait">${text}<//>`)}
-    <${Row}><${Button} icon="print" hotkey="F9" onClick=${onPrint}>Print the slip<//><${Button} quiet onClick=${onOpen}>Open this sale<//><//>
+    <${Row}><${Button} icon="print" hotkey="F9" onClick=${onPrint}>Print the slip<//>${last.delivery && html`<${DeliveryButtons} onOpen=${onPaper} />`}<${Button} quiet onClick=${onOpen}>Open this sale<//><//>
   <//><${Actions} any=${false} actions=${actions} /><//>`;
 }

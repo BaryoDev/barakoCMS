@@ -31,7 +31,7 @@ function tillLine({ price, quantity, vatable, senior_discountable: eligible, sca
   const less = isSenior && vatable && off.has('seniorVatOut') ? withVat : dec(1);
   const isTyped = !dec(quantity).eq(1);
   const gross = off.has('grossRounded') ? rounded(shelf.mul(qty)) : null;
-  const line = { shelf, qty, isTaxed: vatable && !(isSenior && off.has('seniorExempt')) };
+  const line = { shelf, qty, isTaxed: vatable && !(isSenior && off.has('seniorExempt')) && !(off.has('notRegistered') && dec(vatRate).isZero()) };
   if (off.has('exactHalf')) {
     const charged = (gross ?? shelf.mul(qty)).mul(share).div(less);
     Object.assign(line, { unit: shelf.mul(share).div(less), amount: rounded(charged), vat: rounded(charged.mul(vatRate).div(withVat)) });
@@ -50,6 +50,9 @@ function tillLine({ price, quantity, vatable, senior_discountable: eligible, sca
   return line;
 }
 
+/** The most the suite takes as one price or one payment. */
+export const isOverLimit = (...amounts) => amounts.some((amount) => dec(amount).cmp(10_000_000) > 0);
+
 export function posLine({ line, ...sale }, off = NONE) {
   const { unit, vat, amount } = tillLine(line, sale, off);
   return { unit_price: money(unit), line_vat: money(vat), line_total: money(amount) };
@@ -63,7 +66,7 @@ export function posSale({ lines, tendered, ...sale }, off = NONE) {
   const withVat = worked.filter((line) => line.isTaxed);
   const taxed = sum(withVat, (line) => line.amount);
   const isCash = !off.has('wholeCentavos') || dec(cash).eq(dec(cash).round(2));
-  const accepted = lines.length > 0 && isCash && dec(cash).cmp(total) >= 0;
+  const accepted = lines.length > 0 && isCash && dec(cash).cmp(total) >= 0 && !(off.has('tenMillion') && isOverLimit(cash, total));
   const vatable = off.has('vatSplitAddsUp') ? sum(withVat, (line) => line.amount.sub(line.vat)) : taxed.div(dec(1).add(sale.vat_rate));
   const answer = { total_due: money(total), vatable_sales: money(vatable), vat: money(sum(withVat, (line) => line.vat)), non_vat_sales: money(total.sub(taxed)), accepted: yesNo(accepted) };
   if (!accepted) return answer;

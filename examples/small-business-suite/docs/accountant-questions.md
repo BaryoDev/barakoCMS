@@ -1,6 +1,6 @@
 # Questions for the accountant
 
-Seventeen questions on tax and discounts that the law texts we read do not settle for us, most important first. Please answer in a few
+Twenty questions on tax and discounts that the law texts we read do not settle for us, most important first. Please answer in a few
 words, and name the rule if you know it. This is not tax advice; it is a list of what we need to be told.
 
 How to read it:
@@ -211,6 +211,50 @@ The law gives a Medal of Valor holder 20 percent off. Is there a VAT exemption a
 - **Setting.** No setting yet.
 - **Law.** [RA 9049](https://lawphil.net/statutes/repacts/ra2001/ra_9049_2001.html) s.3 grants the 20 percent and does not mention VAT.
 
+## 18. Which VAT does a deduction on a mixed bill have?
+
+A bill holds the room of a senior, free of VAT, and other charges with VAT. The hotel takes an amount off the whole bill, for example because
+there was no hot water. Which part of it is taken from the sales free of VAT, and which from the sales with VAT?
+
+- **Why it matters.** Room of a senior 800.00 free of VAT, van 1,120.00 with VAT. The hotel takes 96.00 off. In proportion, 40.00 is free of VAT and
+  56.00 has 6.00 VAT in it, so the VAT of the bill is 114.00. If all of it were taken from the van, the VAT would be 109.71. If all of it were taken
+  from the room, it would stay 120.00. The guest pays 1,824.00 each time.
+- **Until answered.** In proportion to what the guest pays for each. When the clerk names one charge, the deduction has the VAT of that charge.
+  On a bill where everything is free of VAT, a deduction takes no VAT off.
+  The proportion is that of the bill at the moment the deduction is entered. A charge added later does not change it, because an entry of a
+  finished day never changes. In the example, a deduction entered before the van takes no VAT off, and the VAT stays 120.00.
+- **Setting.** No setting yet. The clerk can choose the charge in "Taken from".
+- **Law.** No rule found. Tax Code s.106(D) and s.108 as amended by RA 11976, on allowances and discounts: to be confirmed.
+
+## 19. The VAT registration starts or ends while a building contract runs: what is billed?
+
+A client signed a contract. Before the work is finished, the business becomes VAT registered, or stops being so. Do the later billings have
+VAT, and does the price to the client change?
+
+- **Why it matters.** Signed while registered: 224,000.00, of which 24,000.00 is VAT. Half is billed, with 12,000.00 of VAT, and then the
+  registration ends. The other 112,000.00 is either all income, or the price has to come down to 100,000.00. The other way round, a contract of
+  200,000.00 was signed without VAT and the registration starts halfway. The second 100,000.00 either has 10,714.29 of VAT in it, or 12,000.00
+  is added, or it stays without VAT.
+- **Until answered.** The price in the contract does not change. A billing has VAT only when the contract was signed with VAT and the business is
+  registered on the date of the billing. A contract signed without VAT is billed without VAT to its end. If the registration starts during such a
+  contract, ask before the next billing. Billings made before the change stay as they were, and one that is cancelled later takes back the VAT it had.
+- **Setting.** No setting yet. "VAT registered", with its start date, decides for each billing.
+- **Law.** Tax Code s.108 as amended by RA 11976 (gross sales), s.236 on registration and its cancellation: to be confirmed.
+
+## 20. What happens to VAT on purchases when the registration ends or starts?
+
+When a business stops being VAT registered, may it still claim the VAT on what it bought before, and what happens to VAT it has not used yet?
+When it becomes registered, may it claim VAT on goods it already has?
+
+- **Why it matters.** Supplies of 1,120.00 with 120.00 of VAT, billed on 30 June, and the registration ends on 1 July. If the bill is paid and
+  written on 3 July, the cost is either 1,120.00, or 1,000.00 with 120.00 to claim. If 3,000.00 of VAT to claim is left on 1 July, it is either
+  still an asset or a cost of 3,000.00.
+- **Until answered.** The date of the entry decides. An entry dated on a day of the registration can claim VAT, and one dated later cannot, so the
+  bill above is a cost of 1,120.00 unless it is written with the date of 30 June. What is left in "Input VAT" stays there until the bookkeeper moves
+  it by hand. Nothing is claimed for goods bought before the registration began.
+- **Setting.** No setting yet.
+- **Law.** Tax Code s.110, s.111(A) (transitional input tax) and s.112(B) (cancellation of the registration), as amended by RA 11976: to be confirmed.
+
 ## Answers
 
 | No. | Answer | Rule or reason | Applies from | Name and date |
@@ -232,3 +276,6 @@ The law gives a Medal of Valor holder 20 percent off. Is there a VAT exemption a
 | 15 | | | | |
 | 16 | | | | |
 | 17 | | | | |
+| 18 | | | | |
+| 19 | | | | |
+| 20 | | | | |

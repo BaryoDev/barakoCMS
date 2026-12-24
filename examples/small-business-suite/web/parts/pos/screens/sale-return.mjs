@@ -45,7 +45,7 @@ export function ReturnDialog({ store, ctx, run, staff, me, methods, data, onDone
       const done = await run(withApproval(returnNoted, who.as), {
         sale: sale.id, reason, approvedBy: who.approvedBy, cashier: me?.id, by: me?.id, lines, refunds: [{ method: v.method, reference: v.reference.trim(), bank: v.bank.trim(), chequeNumber: v.chequeNumber.trim() }],
         log: { action: 'Goods taken back', subject: `Sale ${sale.Number}`, reason, approved: 'Return', detail: names },
-      }, { saved: ({ result: r }) => ({ title: above(r.refunded) ? `Give back ${money(r.refunded, { currency: true })}` : 'Goods taken back', detail: [names, above(r.offAccount) && `${money(r.offAccount, { currency: true })} is taken off what the customer owes`].filter(Boolean).join('. ') + '.' }) });
+      }, { saved: ({ result: r }) => ({ title: above(r.refunded) ? `Give back ${money(r.refunded, { currency: true })}` : 'Goods taken back', detail: [names, above(r.offAccount) && `${money(r.offAccount, { currency: true })} is taken off what the customer owes`, above(r.offBill) && `${money(r.offBill, { currency: true })} is taken off the bill of the room`].filter(Boolean).join('. ') + '.' }) });
       onDone(done.result.id);
     },
   });
@@ -63,7 +63,7 @@ export function ReturnDialog({ store, ctx, run, staff, me, methods, data, onDone
     <${TextInput} label="Why does it come back?" required ...${form.field('reason')} />
     ${(!refund.result || above(refund.result.refunded)) && html`<${Choice} label="Money given back by" options=${offered.map((m) => ({ value: m.id, label: m.Name }))} ...${form.field('method')} /><${SlipFields} form=${form} method=${method} />`}
     ${refund.error && html`<p class="hint">${refund.error}</p>`}
-    ${refund.result && html`<${Panel} title="What the customer gets"><${Sums} rows=${[['Paid for these goods', refund.result.total], above(refund.result.offAccount) && ['Taken off what is owed', dec(refund.result.offAccount).neg()], ['Give back', refund.result.refunded, 'total']]} /><//>`}
+    ${refund.result && html`<${Panel} title="What the customer gets"><${Sums} rows=${[['Paid for these goods', refund.result.total], above(refund.result.offAccount) && ['Taken off what is owed', dec(refund.result.offAccount).neg()], above(refund.result.offBill) && ['Taken off the bill of the room', dec(refund.result.offBill).neg()], ['Give back', refund.result.refunded, 'total']]} /><//>`}
     <${ApprovalFields} ...${{ store, ctx, staff, form }} />
   <//><//><//>`;
 }

@@ -1,5 +1,6 @@
 // The figures of the two till reports. Both add up the same lines, so a day in one is that day in the other.
 import { dec, sum } from '../../../shell/kit.mjs';
+import { saysVat } from '../../hotel/reports/reading.mjs';
 import { byId, listAll } from '../../inventory/commands/common.mjs';
 import { figures, group, soldIn, vatSummary } from '../reports/sales.mjs';
 import { dayReport } from '../reports.mjs';
@@ -15,7 +16,7 @@ function row(lines) {
   return { ...figures(lines), gross: beforeDiscount(lines), less: dec(v.statutoryDiscount).add(dec(v.otherDiscount)).add(dec(v.lessVat)), sales: countOf(lines), items: itemsIn(lines), noCost: lines.some((l) => dec(l.Cost || 0).isZero()) };
 }
 
-/** { date, cashier }. With a cashier every figure is of that cashier's sales only. */
+/** { date, cashier }. With a cashier every figure is of that cashier's sales only. `cash` is of all the drawers, so then it is null. */
 export async function tillDay(store, { date, cashier }) {
   const range = { from: date, to: date };
   const [sold, list, day, staff] = await Promise.all([soldIn(store, range), salesOf(store, range), dayReport(store, { date }), listAll(store, 'staff')]);
@@ -30,7 +31,7 @@ export async function tillDay(store, { date, cashier }) {
   const rest = dec(all.total).sub(sum([...ways.values()]));
   const name = byId(staff).get(cashier)?.Name;
   return {
-    date, cashier: name ?? null, ...all, vatSummary: vatSummary(lines), ways: [...ways], rest, returns: counted.filter((s) => s.Kind === 'Return').length,
+    date, cashier: name ?? null, ...all, vatSummary: vatSummary(lines), saysVat: day.saysVat, cash: cashier ? null : day.cash, ways: [...ways], rest, returns: counted.filter((s) => s.Kind === 'Return').length,
     voided: { count: voided.length, amount: sum(voided.map((s) => s.total)) }, shifts: day.drawers.filter((d) => !name || d.cashier === name), collected: cashier ? null : day.account.collected, capped: Boolean(sold.capped || list.capped || day.capped),
   };
 }
@@ -50,7 +51,7 @@ export async function tillSales(store, range) {
     { id: name, method: `${name}, all cashiers`, cashier: '', isSubtotal: true, count: ofMethod.length, amount: sum(ofMethod.map((p) => p.amount)) },
   ]);
   return {
-    all: row(sold.lines), methods, capped: Boolean(sold.capped || list.capped),
+    all: row(sold.lines), saysVat: await saysVat(store, range, sold.lines), methods, capped: Boolean(sold.capped || list.capped),
     cashiers: by((l) => l.sale.Cashier, (id) => ({ name: people.get(id)?.Name ?? 'Unknown' })), days: by((l) => l.BusinessDate, (date) => ({ date })),
     items: by((l) => l.Item, (id, lines) => {
       const item = goods.get(id);

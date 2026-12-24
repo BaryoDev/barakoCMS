@@ -595,6 +595,7 @@
     {"name":"DiscountNames","displayName":"Names on the IDs","type":"text"},
     {"name":"ApprovedBy","displayName":"Approved by","type":"reference","referenceType":"staff"},
     {"name":"Key","displayName":"Own id","type":"string","isRequired":true},
+    {"name":"TakenFrom","displayName":"Charge the deduction is taken from","type":"string"},
     {"name":"UsualPrice","displayName":"Usual price, written by the server","type":"string"},
     {"name":"EnteredBy","displayName":"Sign-in that wrote it","type":"string"},
     {"name":"TaxSetting","displayName":"Tax setting","type":"reference","referenceType":"taxSetting"},
@@ -702,6 +703,50 @@
      "if": [
       {"kind":"field","field":"Kind","op":"eq","value":"Deduction"}
      ]
+    },
+    {
+     "name": "deduction-has-the-vat-of-the-charges",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Deduction"},
+      {"kind":"field","field":"Sale","op":"empty","value":""},
+      {"kind":"field","field":"Qty","op":"gt","value":"0"}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{TakenFrom}}","contentType":"folioLine","field":"ExemptSales","as":"namedFree"},
+      {"kind":"field","ref":"{{TakenFrom}}","contentType":"folioLine","field":"TaxBase","as":"namedTaxed"},
+      {"kind":"field","ref":"{{BasedOn}}","contentType":"folioLine","field":"Kind","as":"oldKind"},
+      {"kind":"field","ref":"{{BasedOn}}","contentType":"folioLine","field":"ExemptSales","as":"oldFree"},
+      {"kind":"field","ref":"{{BasedOn}}","contentType":"folioLine","field":"Gross","as":"oldGross"},
+      {"kind":"sum","contentType":"folioLine","where":"Booking={{Booking}}","sum":"ExemptSales","state":"Posted","as":"free"},
+      {"kind":"sum","contentType":"folioLine","where":"Booking={{Booking}};Kind=Deduction","sum":"ExemptSales","state":"Posted","as":"freeOff"},
+      {"kind":"sum","contentType":"folioLine","where":"Booking={{Booking}}","sum":"TaxBase","state":"Posted","as":"taxed"},
+      {"kind":"sum","contentType":"folioLine","where":"Booking={{Booking}};Kind=Deduction","sum":"TaxBase","state":"Posted","as":"taxedOff"},
+      {"kind":"sum","contentType":"folioLine","where":"Booking={{Booking}};VatRate=0","sum":"TaxBase","state":"Posted","as":"noRate"},
+      {"kind":"sum","contentType":"folioLine","where":"Booking={{Booking}};Kind=Deduction;VatRate=0","sum":"TaxBase","state":"Posted","as":"noRateOff"},
+      {"kind":"value","value":"{{= ifeq(TakenFrom, '', let.free - let.freeOff, let.namedFree) }}","as":"exempt"},
+      {"kind":"value","value":"{{= ifeq(TakenFrom, '', let.taxed - let.taxedOff - let.noRate + let.noRateOff, let.namedTaxed) }}","as":"vatable"},
+      {"kind":"value","value":"{{= round(Qty * UnitPrice, 2) }}","as":"off"},
+      {"kind":"value","value":"{{= ifeq(VatRate, 0, 0, let.exempt / max(let.exempt + let.vatable, 0.01)) }}","as":"share"},
+      {"kind":"value","value":"{{= ifeq(let.oldKind, 'Deduction', let.oldFree / min(let.oldGross, -0.01), let.share) }}","as":"oldShare"},
+      {"kind":"value","value":"{{= min(max(ExemptBack - let.off * let.share, let.off * let.share - ExemptBack), max(ExemptBack - let.off * let.oldShare, let.off * let.oldShare - ExemptBack)) }}","as":"miss"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.miss","op":"lte","value":"0.0051"},
+      {"kind":"field","ref":"{{TakenFrom}}","contentType":"folioLine","field":"Booking","op":"eq","value":"{{Booking}}","if":[{"kind":"field","field":"TakenFrom","op":"notEmpty","value":""}],"message":"A deduction is taken from a charge of the same bill."},
+      {"kind":"field","ref":"{{TakenFrom}}","contentType":"folioLine","field":"Kind","op":"ne","value":"Deduction","if":[{"kind":"field","field":"TakenFrom","op":"notEmpty","value":""}],"message":"A deduction is taken from a charge, not from another deduction."}
+     ],
+     "message": "A deduction has the VAT of what it is taken from: the same share of it is free of VAT."
+    },
+    {
+     "name": "vat-parts-belong-to-a-deduction",
+     "when": "Save",
+     "all": [
+      {"kind":"field","field":"VatBack","op":"empty","value":""},
+      {"kind":"field","field":"ExemptBack","op":"empty","value":"","if":[{"kind":"field","field":"Kind","op":"ne","value":"Deduction"}]},
+      {"kind":"field","field":"TakenFrom","op":"empty","value":"","if":[{"kind":"field","field":"Kind","op":"ne","value":"Deduction"}]}
+     ],
+     "message": "Only a deduction names what it is taken from."
     },
     {
      "name": "charge-sign",
@@ -879,6 +924,7 @@
       {"kind": "field", "ref": "{{TakesBack}}", "contentType": "folioLine", "field": "RemovesVat", "op": "eq", "value": "{{RemovesVat}}"},
       {"kind": "field", "ref": "{{TakesBack}}", "contentType": "folioLine", "field": "People", "op": "eq", "value": "{{People}}"},
       {"kind": "field", "ref": "{{TakesBack}}", "contentType": "folioLine", "field": "Entitled", "op": "eq", "value": "{{Entitled}}"},
+      {"kind": "field", "ref": "{{TakesBack}}", "contentType": "folioLine", "field": "ExemptBack", "op": "eq", "value": "{{ExemptBack}}"},
       {"kind": "field", "field": "PercentOff", "op": "empty", "value": ""},
       {"kind": "field", "field": "AmountOff", "op": "empty", "value": ""},
       {"kind": "field", "field": "let.left", "op": "gte", "value": "0"},

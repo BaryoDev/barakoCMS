@@ -3,6 +3,7 @@
 import { approvalFor, isApproval } from '../../shared/approval.mjs';
 import { STEP_LIMIT, ZERO, dec, fail, isBlank, orZero, stored } from './common.mjs';
 import { accountOf, inTurn, turnsOf } from '../../shared/turns.mjs';
+import { deductionsFollow } from './deductions.mjs';
 import { linesOf, nightsOf } from './history.mjs';
 
 const isNew = (step, type) => step.op === 'create' && step.contentType === type;
@@ -18,10 +19,13 @@ export const onBill = (command) => async (store, input, ctx) => {
   const bill = input.booking ?? (isBlank(input.payment) ? null : (await store.get(input.payment))?.data.Booking);
   const seen = isBlank(bill) ? new Map() : new Map([[bill, await turnsOf(store, bill)]]);
   const made = await command(store, input, ctx);
-  const book = new Book(store, ctx, made.steps);
-  const steps = inTurn(ctx, await changedBy(made.steps, book), await complete(store, input, ctx, book, made.steps), seen);
+  const follow = await deductionsFollow(store, ctx, made.steps, String(input.reason ?? '').trim() || 'VAT of the bill changed');
+  const planned = [...made.steps, ...follow.steps];
+  const book = new Book(store, ctx, planned);
+  const steps = inTurn(ctx, await changedBy(planned, book), await complete(store, input, ctx, book, planned), seen);
   if (steps.length > STEP_LIMIT) fail(made.tooMany);
-  return { ...made, steps };
+  const result = made.result?.change === undefined ? made.result : { ...made.result, change: stored(follow.change.add(made.result.change)) };
+  return { ...made, steps, result };
 };
 
 /** The bills these steps change, and the shift they put money in or take it out of. */
@@ -42,10 +46,10 @@ async function changedBy(steps, book) {
 async function complete(store, input, ctx, book, steps) {
   const [approvals, stamped] = await withApprovals(store, input, ctx, book, steps);
   const at = (rank) => stamped.filter((s) => rankOf(s) === rank);
-  return [...approvals, ...at('first'), ...at('release'), ...at('night'), ...at('line'), ...at('back'), ...at('void'), ...at('rest')];
+  return [...approvals, ...at('first'), ...at('release'), ...at('night'), ...at('line'), ...at('back'), ...at('void'), ...at('deduction'), ...at('rest')];
 }
 
-/** A charge is taken off only after its night was given up, or after the charge in its place is there. */
+/** A charge is taken off only after its night was given up, or after the charge in its place is there. A deduction is held against the bill as it is then. */
 function rankOf(step) {
   if (isApproval(step)) return 'first';
   if (isRelease(step)) return 'release';
@@ -53,8 +57,9 @@ function rankOf(step) {
   if (step.op !== 'create') return 'rest';
   if (['customer', 'booking'].includes(step.contentType)) return 'first';
   if (step.contentType === 'roomNight') return 'night';
-  if (step.contentType === 'folioLine') return dec(step.data.Qty).cmp(0) < 0 ? 'back' : 'line';
-  return 'rest';
+  if (step.contentType !== 'folioLine') return 'rest';
+  if (dec(step.data.Qty).cmp(0) < 0) return 'back';
+  return step.data.Kind === 'Deduction' ? 'deduction' : 'line';
 }
 
 async function withApprovals(store, input, ctx, book, steps) {

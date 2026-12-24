@@ -2,7 +2,7 @@
 import { cmp, dayOf, fail, isBlank, listAll, orZero, stayOf, stored, sumOf } from '../commands/common.mjs';
 import { owedOn } from '../commands/money.mjs';
 import { foliosOf } from './many.mjs';
-import { aroundDays, byId, lineTotals, rangeOf, trueAmounts } from './reading.mjs';
+import { aroundDays, byId, fromTill, lineTotals, rangeOf, saysVat, trueAmounts } from './reading.mjs';
 
 const REPORT_LIMIT = 20000;
 const ROWS_SHOWN = 200;
@@ -25,7 +25,7 @@ async function rowsOf(store, bookings) {
     const stay = stayOf(folio);
     return {
       ...folio.booking, Arrival: stay.arrival, Departure: stay.departure, nights: folio.nights.filter((n) => !n.isDay).length, rooms: [...new Set(folio.nights.map((n) => rooms.get(n.Room)?.Code))],
-      agentName: agents.get(folio.booking.Agent)?.Name ?? '', gross, lessVat, statutoryDiscount, otherDiscount, discounts: stored(orZero(statutoryDiscount).add(otherDiscount)), vat, charges: total, ...moneyOf(folio),
+      agentName: agents.get(folio.booking.Agent)?.Name ?? '', gross, lessVat, statutoryDiscount, otherDiscount, discounts: stored(orZero(statutoryDiscount).add(otherDiscount)), vat, charges: stored(orZero(total).add(fromTill(folio.lines))), ...moneyOf(folio),
     };
   }));
 }
@@ -66,5 +66,7 @@ export async function salesByBooking(store, options) {
   const ended = await listAll(store, 'booking', { where: { ActualOut: aroundDays(range) }, state: 'CheckedOut', limit: REPORT_LIMIT });
   const wanted = ended.filter((b) => dayOf(b.ActualOut) >= range.from && dayOf(b.ActualOut) <= range.to);
   const rows = (await rowsOf(store, wanted)).map((row) => ({ ...row, checkedOut: dayOf(row.ActualOut) })).sort((a, b) => cmp(a.checkedOut, b.checkedOut) || cmp(a.Number ?? '', b.Number ?? ''));
-  return { ...range, rows, totals: totalsOf(rows), capped: Boolean(ended.capped) };
+  const totals = totalsOf(rows);
+  const hadVat = [totals.vat, totals.lessVat].some((amount) => amount !== 0);
+  return { ...range, rows, totals, saysVat: hadVat || await saysVat(store, range), capped: Boolean(ended.capped) };
 }

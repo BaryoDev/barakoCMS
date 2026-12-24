@@ -4,7 +4,7 @@ import { bookingOn, stoodOn } from '../commands/history.mjs';
 import { isReversal } from '../commands/lines.mjs';
 import { owedOn } from '../commands/money.mjs';
 import { postedLines } from './many.mjs';
-import { between, byId, groupBy, guestRooms, kindRows, lineTotals, rangeOf, roomMoney, share, trueAmounts } from './reading.mjs';
+import { between, byId, fromTill, groupBy, guestRooms, kindRows, lineTotals, rangeOf, roomMoney, saysVat, share, trueAmounts } from './reading.mjs';
 
 const REPORT_LIMIT = 20000;
 
@@ -18,7 +18,7 @@ export async function roomRevenue(store, options) {
   const shown = all.filter((room) => groups.has(room.id) || guest.includes(room));
   const byRoom = shown.map((room) => ({ id: room.id, room: room.Code, type: room.type?.Name ?? '', ...figures(groups.get(room.id) ?? [], range.days) }));
   const byType = [...groupBy(shown, (r) => r.type?.Name ?? '')].map(([type, rooms]) => ({ type, rooms: rooms.length, ...figures(rooms.flatMap((r) => groups.get(r.id) ?? []), range.days * rooms.length) }));
-  return { ...range, ...figures(lines, range.days * guest.length), byRoom, byType, capped: found.capped };
+  return { ...range, ...figures(lines, range.days * guest.length), byRoom, byType, saysVat: await saysVat(store, range, lines), capped: found.capped };
 }
 
 const figures = (lines, nightsToSell) => {
@@ -30,7 +30,7 @@ export async function salesByKind(store, options) {
   const range = rangeOf(options);
   const found = await linesIn(store, range);
   const lines = await trueAmounts(store, found);
-  return { ...range, rows: kindRows(lines), totals: lineTotals(lines), capped: found.capped };
+  return { ...range, rows: kindRows(lines), totals: lineTotals(lines), fromTill: fromTill(lines), saysVat: await saysVat(store, range, lines), capped: found.capped };
 }
 
 export async function discountRegister(store, options) {
@@ -44,7 +44,7 @@ export async function discountRegister(store, options) {
     gross: stored(l.Gross), lessVat: stored(orZero(l.LessVat)), discount: stored(orZero(l.StatutoryDiscount).add(orZero(l.OtherDiscount))), total: stored(l.LineTotal),
   })).sort(byDateAndBooking);
   const totals = [...groupBy(rows, 'kind')].map(([kind, of]) => ({ kind, count: of.length, ...Object.fromEntries(['gross', 'lessVat', 'discount', 'total'].map((name) => [name, stored(sumOf(of, name))])) }));
-  return { ...range, rows, totals, capped: found.capped };
+  return { ...range, rows, totals, saysVat: await saysVat(store, range, lines), capped: found.capped };
 }
 
 const byDateAndBooking = (a, b) => cmp(a.date, b.date) || cmp(a.number, b.number);

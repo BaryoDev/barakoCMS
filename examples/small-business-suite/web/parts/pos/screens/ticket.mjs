@@ -1,7 +1,7 @@
 // The sale being rung up, before it is saved: plain data and functions, so that it can be kept as a draft and tested without a page.
 import { dec, matchOptions, checkQuantity, qty as showQty } from '../../../shell/kit.mjs';
 
-export const EMPTY = { lines: [], current: '', discount: null, customer: '', ticket: '', heldFor: '', label: '', sale: '', approval: '', approved: '' };
+export const EMPTY = { lines: [], current: '', discount: null, customer: '', ticket: '', heldFor: '', heldDelivery: false, label: '', sale: '', approval: '', approved: '', delivery: null };
 
 const same = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
 
@@ -59,19 +59,24 @@ export function stepLine(ticket, by) {
   return ticket.lines[Math.min(ticket.lines.length - 1, Math.max(0, at))]?.key ?? '';
 }
 
+/** Another customer lives somewhere else, so the delivery is filled in again for them. */
+export const withCustomer = (ticket, customer) => ({ customer, delivery: customer === ticket.customer ? ticket.delivery : null });
+
 export const isChanged = (line) => line.price !== undefined && !dec(line.price).eq(dec(line.keptPrice ?? line.first));
 
-/** Whether what is taken off (`cut`) still has to be agreed to. A held sale that lost its customer is saved as a new sale, which its approval is not for. */
+/** A held entry keeps its customer and its delivery, so a sale that lost one of them is saved as a new sale. */
+export const isNewSale = (ticket) => Boolean(ticket.ticket && ((ticket.heldFor && !ticket.customer) || (ticket.heldDelivery && !ticket.delivery)));
+
+/** Whether what is taken off (`cut`) still has to be agreed to. The approval of a held sale is not for the new sale it may become. */
 export function needsApproval(ticket, cut) {
   if (dec(cut || 0).isZero()) return false;
-  const isNewSale = Boolean(ticket.ticket && ticket.heldFor && !ticket.customer);
-  return isNewSale || !ticket.approval || dec(cut).cmp(dec(ticket.approved || 0)) > 0;
+  return isNewSale(ticket) || !ticket.approval || dec(cut).cmp(dec(ticket.approved || 0)) > 0;
 }
 
 /** What the commands take. "None" is said outright: a held sale would otherwise fall back on the discount it was held with. */
 export const toInput = (ticket, cashier) => ({
   lines: ticket.lines.map(({ item, unit, qty, price, keptPrice, priceReason }) => ({ item, unit, qty, price, keptPrice, priceReason })),
-  discount: ticket.discount ?? { kind: 'None' }, id: (!ticket.ticket && ticket.sale) || undefined, approval: ticket.approval || undefined, customer: ticket.customer || undefined, cashier: cashier || undefined,
+  discount: ticket.discount ?? { kind: 'None' }, id: (!ticket.ticket && ticket.sale) || undefined, approval: ticket.approval || undefined, customer: ticket.customer || undefined, cashier: cashier || undefined, delivery: ticket.delivery,
 });
 
 /** A held sale back on the screen, at the prices first given. */
@@ -84,7 +89,7 @@ export function fromHeld(sale, options) {
   });
   return {
     ...EMPTY, lines: shown, current: shown.at(-1)?.key ?? '', discount: discount && discount.kind !== 'None' ? discount : null, approval: approval?.id ?? '', approved: String(approval?.amount ?? ''),
-    customer: sale.Customer ?? '', heldFor: sale.Customer ?? '', ticket: sale.id, label: sale.Label ?? '',
+    customer: sale.Customer ?? '', heldFor: sale.Customer ?? '', ticket: sale.id, label: sale.Label ?? '', heldDelivery: Boolean(sale.DeliverTo), delivery: sale.DeliverTo ? { to: sale.DeliverTo, on: sale.DeliverOn ?? '', note: sale.DeliveryNote ?? '' } : null,
   };
 }
 

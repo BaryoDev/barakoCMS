@@ -9,6 +9,8 @@ const latest = new WeakMap();
 /** The prices, units and rates come from memory and everything else from the store, so what is saved is what the customer was told. */
 export const quick = (store) => latest.get(store) ?? store;
 
+export const saysVat = (catalog, lines) => lines.some((line) => catalog.rates.find((rate) => rate.id === line.TaxSetting)?.VatRegistered);
+
 function keptStore(store, entries) {
   const byId = new Map(Object.values(entries).flat().map((entry) => [entry.id, entry]));
   const fits = ({ where = {}, state }) => (entry) => (state === undefined || entry.state === state) && Object.entries(where).every(([field, value]) => entry.data[field] === value);
@@ -16,6 +18,7 @@ function keptStore(store, entries) {
     list: async (type, query = {}) => (entries[type] ? entries[type].filter(fits(query)) : store.list(type, query)),
     get: async (id) => byId.get(id) ?? store.get(id),
     preview: (type, data) => store.preview(type, data), definition: (type) => store.definition(type), can: (...what) => store.can(...what),
+    get status() { return store.status; },
   };
 }
 

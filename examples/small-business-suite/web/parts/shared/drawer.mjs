@@ -4,11 +4,11 @@ import { CODES } from '../books/chart.mjs';
 import { cmp, dec, fail, listAll, stored, sumOf } from '../hotel/commands/common.mjs';
 import { isPaidOut, moneyBy } from '../hotel/commands/money.mjs';
 
-export const MEANS = ['Cash', 'Card', 'Cheque', 'EWallet', 'BankTransfer', 'OnCredit', 'FromDeposit'];
+export const MEANS = ['Cash', 'Card', 'Cheque', 'EWallet', 'BankTransfer', 'OnCredit', 'FromDeposit', 'ToRoom'];
 const KINDS = ['Payment', 'Deposit', 'DepositUse', 'DepositReturn', 'Refund', 'OnAccount'];
 const OTHER_MEANS = new Set(['EWallet', 'BankTransfer']);
 
-/** payments are posted ones. OnCredit and FromDeposit are listed but are not money received. */
+/** payments are posted ones. OnCredit, FromDeposit and ToRoom are listed but are not money received. */
 export function byMeans(payments) {
   return MEANS.map((means) => {
     const rows = payments.filter((p) => p.MethodKind === means);
@@ -67,5 +67,34 @@ export async function drawerFigures(store, shift) {
       other: stored(net((p) => OTHER_MEANS.has(p.MethodKind))),
     },
     cheques: payments.filter((p) => p.MethodKind === 'Cheque').map((p) => ({ payment: p.id, number: p.ChequeNumber ?? '', bank: p.Bank ?? '', amount: stored(isPaidOut(p) ? dec(p.Amount).neg() : p.Amount) })),
+  };
+}
+
+const nameOf = (shift) => String(shift.Drawer ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+/** The store lets one shift at a time be open in a drawer, but it takes a name that is written differently for another drawer. */
+const comesAfter = (last, next) => last.state === 'Closed' && nameOf(last) === nameOf(next) && (last.Drawer === next.Drawer || last.ClosedAt <= next.OpenedAt);
+
+/**
+ * Shifts of one day as one. What a shift hands to the next in the same drawer is the same cash and counts once. When the next one opens with less or
+ * more than was counted, the difference was taken out or put in between them. figures are the drawerFigures of the shifts, both in order of opening.
+ */
+export function dayFigures(shifts, figures) {
+  const drawers = [];
+  const handovers = [];
+  for (const shift of shifts) {
+    const drawer = drawers.find((one) => comesAfter(one.at(-1), shift));
+    if (!drawer) { drawers.push([shift]); continue; }
+    const last = drawer.at(-1);
+    handovers.push({ drawer: shift.Drawer, from: last.Number, to: shift.Number, counted: last.CountedCash, opened: shift.OpeningCash, change: stored(dec(shift.OpeningCash).sub(last.CountedCash)) });
+    drawer.push(shift);
+  }
+  const money = moneyFigures(figures.flatMap((f) => f.payments), sumOf(drawers.map(([first]) => first), 'OpeningCash'), figures.flatMap((f) => f.takenOut));
+  const added = sumOf(handovers.filter((h) => h.change > 0), 'change');
+  const taken = sumOf(handovers.filter((h) => h.change < 0), 'change').neg();
+  const expected = dec(money.expectedCash).sub(taken).add(added);
+  const counted = shifts.length > 0 && shifts.every((shift) => shift.state === 'Closed') ? sumOf(drawers.map((all) => all.at(-1)), 'CountedCash') : null;
+  return {
+    ...money, handovers, handedOver: stored(sumOf(handovers, (h) => dec(h.counted).min(h.opened))), takenBetween: stored(taken), addedBetween: stored(added),
+    expectedCash: stored(expected), countedCash: counted && stored(counted), overShort: counted && stored(counted.sub(expected)),
   };
 }
