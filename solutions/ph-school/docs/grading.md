@@ -131,6 +131,9 @@ DepEd does not say these. They are choices of this system, and a school should k
   keeps new ones. A learner whose grade was held or undecided at the lock has none until the term is reopened.
 - The remark is blank while a recorded decision of the school head is not being used, and when the days marked absent
   are over the limit already, whatever the days without a mark turn out to be.
+- A decision or remedial mark that no longer counts, because grades were corrected, never blocks a card for good. The
+  message names it and who can cancel it. Entries are dated up to 31 August after the school year, which is our reading.
+- A learner who is retained or gets no credit is not listed for an award.
 
 ## Not here
 

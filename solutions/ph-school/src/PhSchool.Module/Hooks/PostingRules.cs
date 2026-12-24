@@ -1,3 +1,4 @@
+using System.Globalization;
 using PhSchool.Rules;
 using PhSchool.Rules.Ledger;
 using PhSchool.Rules.Model;
@@ -23,6 +24,16 @@ internal static class PostingRules
     public const string DateToCome = "ledger.date.future";
     public const string RefundAbovePaid = "ledger.refund.more-than-paid";
     public const string RefundAboveCredit = "ledger.refund.more-than-credit";
+    public const string RefundTooEarly = "ledger.refund.before-payment";
+    public const string TooLarge = "ledger.amount.too-large";
+
+    /// <summary>Ours: more than any school charges one learner, so above it a digit was typed too many.</summary>
+    public static readonly Centavos MostOfOneEntry = Centavos.FromPesos(100_000_000m);
+
+    /// <summary>A void has the amount of what it cancels, which may be older than this limit.</summary>
+    public static IEnumerable<LedgerProblem> OfAmount(LedgerEntry entry) => entry.Kind != LedgerEntryKind.Void && entry.Amount > MostOfOneEntry
+        ? [new LedgerProblem(TooLarge, true, $"One entry is at most {MostOfOneEntry.Pesos.ToString("N0", CultureInfo.InvariantCulture)} pesos.")]
+        : [];
 
     /// <summary>A void may carry the date of what it cancels, or an entry dated by mistake could never be taken back.</summary>
     public static IEnumerable<LedgerProblem> OfDate(LedgerEntry entry, IReadOnlyList<LedgerEntry> posted, PostingWindow window, DateOnly today)
@@ -50,6 +61,10 @@ internal static class PostingRules
             {
                 yield return new LedgerProblem(RefundAbovePaid, true, "The refund is more than what was paid, less what was already given back.");
             }
+            else if (IsBeforeItsPayment(entry, posted))
+            {
+                yield return new LedgerProblem(RefundTooEarly, true, "The refund is dated before the money it gives back was paid.");
+            }
             else if (entry.Amount > left - OwedBy(entry, posted))
             {
                 yield return new LedgerProblem(RefundAboveCredit, false, "The refund is more than the credit on the account, so the difference is owed again.");
@@ -61,6 +76,14 @@ internal static class PostingRules
         {
             yield return new LedgerProblem(RefundAbovePaid, false, "Without this payment more was given back than was paid. Look at the refund as well.");
         }
+    }
+
+    /// <summary>Whether on some day more would have been given back than had been paid by then.</summary>
+    private static bool IsBeforeItsPayment(LedgerEntry refund, IReadOnlyList<LedgerEntry> posted)
+    {
+        List<LedgerEntry> refunds = [.. Statements.LiveEntries(posted).Where(e => e.Kind == LedgerEntryKind.Refund && e.Date > refund.Date && IsSamePayer(e, refund))];
+        return refunds.Select(e => e.Date).Append(refund.Date).Distinct().Any(day =>
+            LeftOf(refund, [.. Statements.LiveEntries(posted).Where(e => e.Date <= day)]) < refund.Amount);
     }
 
     private static Centavos LeftOf(LedgerEntry payer, IReadOnlyList<LedgerEntry> posted) =>

@@ -27,6 +27,7 @@ internal sealed class ClassRecordItemHook(IDocumentSession session) : GradeHook(
         }
 
         List<string> errors = [.. await SavedMeanwhileAsync(context, ct), .. Moved(context, entry, "Class", "Term"), .. await TermProblemsAsync(context, taught, entry, ct)];
+        errors.AddRange(context.IsCreate ? await TaughtProblemsAsync(context, taught, entry, ct) : []);
         var component = entry.RequiredText("Component");
         if (!AssessmentComponents.All.Contains(component))
         {
@@ -184,6 +185,7 @@ internal sealed class OutsideGradeHook(IDocumentSession session) : GradeHook(ses
             .. await SeatProblemsAsync(context, taught, entry, ct),
         ];
         var stands = entry.YesNo("Cancelled") != true;
+        errors.AddRange(stands ? await TaughtProblemsAsync(context, taught, entry, ct) : []);
         if (stands && await _moved.BroughtProblemAsync(
             taught, await FollowAsync(context, entry, "Enrolment", SchoolTypes.Enrolment, ct), entry.RequiredReference("Term"), ct) is { } brought)
         {

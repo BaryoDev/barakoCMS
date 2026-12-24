@@ -109,6 +109,54 @@ public class MovedLearnerTests(SchoolHost host)
     }
 
     [Fact]
+    public async Task Work_given_while_a_learner_was_in_the_other_section_does_not_hold_the_grade_when_they_came_back()
+    {
+        var two = await TwoSectionsAsync();
+        var (old, school) = (two.Old, two.School);
+        await old.FillAsync(two.Learner);
+        async Task GiveAsync(ClassRecord record, string on) => await school.AddAsync(
+            record.Teacher, SchoolTypes.ClassRecordItem, new { Class = record.Id, record.Term, Component = "written-work", Title = "Sample quiz", HighestPossibleScore = 40, GivenOn = on });
+        await MoveAsync(two, "2027-08-02");
+        await GiveAsync(old, "2027-08-10");
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, two.Learner, ("Section", school.Section), ("MovedOn", "2027-08-16")), HttpStatusCode.OK);
+
+        (await old.GradeOfAsync(two.Learner)).GetProperty("grade").GetInt32().Should().Be(Grade);
+        await GiveAsync(old, "2027-08-16");
+        (await old.GradeOfAsync(two.Learner)).GetProperty("grade").ValueKind.Should().Be(JsonValueKind.Null, "they were back that day");
+    }
+
+    [Fact]
+    public async Task The_work_of_both_stays_and_of_the_section_between_them_counts_together()
+    {
+        var two = await TwoSectionsAsync(withItems: false);
+        var (old, now, school) = (two.Old, two.New, two.School);
+        async Task GiveAsync(ClassRecord record, string component, decimal highest, string on, decimal? points)
+        {
+            var item = await school.AddAsync(record.Teacher, SchoolTypes.ClassRecordItem, new { Class = record.Id, record.Term, Component = component, Title = "Sample", HighestPossibleScore = highest, GivenOn = on });
+            if (points is { } p)
+            {
+                await ShouldBeAsync(await record.SaveAsync(record.Teacher, Row(item, two.Learner, p)), HttpStatusCode.OK);
+            }
+        }
+
+        await GiveAsync(old, "written-work", 20m, "2027-07-01", 18m);
+        await GiveAsync(old, "performance-task", 50m, "2027-07-02", 45m);
+        await GiveAsync(old, "summative-test-1", 30m, "2027-07-20", 24m);
+        await MoveAsync(two, "2027-08-02");
+        await GiveAsync(old, "written-work", 40m, "2027-08-10", null);
+        await GiveAsync(now, "written-work", 40m, "2027-07-05", null);
+        await GiveAsync(now, "written-work", 30m, "2027-08-10", 22m);
+        await GiveAsync(now, "summative-test-2", 30m, "2027-08-12", 21m);
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, two.Learner, ("Section", school.Section), ("MovedOn", "2027-08-16")), HttpStatusCode.OK);
+        await GiveAsync(now, "performance-task", 40m, "2027-08-20", null);
+        await GiveAsync(old, "term-examination", 50m, "2027-09-01", 45m);
+
+        await ShouldBeAsync(await DecideAsync(two, school.Principal, "both-sections", old.Id), HttpStatusCode.OK);
+
+        (await old.GradeOfAsync(two.Learner)).GetProperty("grade").GetInt32().Should().Be(Grade);
+    }
+
+    [Fact]
     public async Task A_learner_who_leaves_the_school_keeps_the_grades_and_has_them_again_when_coming_back_that_year()
     {
         var two = await TwoSectionsAsync();

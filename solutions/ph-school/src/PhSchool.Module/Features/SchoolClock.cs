@@ -12,5 +12,8 @@ internal static class SchoolClock
     public static string Now(this TimeProvider clock) =>
         clock.GetUtcNow().ToOffset(PhilippineTime).ToString("yyyy-MM-ddTHH:mm:ss.fffzzz", CultureInfo.InvariantCulture);
 
+    /// <summary>A day as people read it, such as 14 Jun 2027.</summary>
+    public static string InWords(this DateOnly day) => day.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
+
     public static DateOnly Today(this TimeProvider clock) => DateOnly.FromDateTime(clock.GetUtcNow().ToOffset(PhilippineTime).DateTime);
 }

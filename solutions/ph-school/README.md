@@ -151,6 +151,16 @@ What we assumed, until the school or DepEd says otherwise:
 - The school head enters `head-decision` for absences, for retention from Kindergarten to Grade 2, and where the
   grades leave the promotion open. `award-clearance` says whether a learner has a derogatory record. Without one
   the award is not decided.
+- Decisions of the head and remedial marks are dated from the first day of the school year to 31 August after it, and
+  never in the future. 31 August is our reading of when remedial classes are over.
+- A learner who is retained or gets no credit is on no award list, and the list says why.
+
+What we assumed about payments:
+
+- One entry in an account is at most 100,000,000 pesos. More is taken as a digit too many.
+- A refund is not dated before the money it gives back was paid.
+- Two receipt numbers are the same when only capital letters, spaces, kinds of dash or invisible characters differ.
+  Numbers that start with `PAY-` are the system's own, so nobody types one it did not give.
 
 A completed enrolment that was a mistake is taken back with
 `POST /api/schools/enrolments/{id}/undo-completion` and a reason.

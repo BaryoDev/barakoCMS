@@ -7,7 +7,14 @@ internal sealed record SectionMove(Guid From, DateOnly On);
 
 /// <param name="FromAnother">The learner came from another section of the school.</param>
 /// <param name="ToAnother">The learner went on to another section of the school.</param>
-internal sealed record SectionStay(DateOnly First, DateOnly? Last, bool FromAnother, bool ToAnother);
+internal sealed record SectionStay(DateOnly First, DateOnly? Last, bool FromAnother, bool ToAnother)
+{
+    /// <summary>
+    /// Whether work given on a day was this learner's to do. A learner may be enrolled in the records later than in
+    /// the room, so what was given before their first section has them is theirs until somebody excuses it.
+    /// </summary>
+    public bool Covers(DateOnly day) => (!FromAnother || day >= First) && (Last is null || day <= Last);
+}
 
 /// <summary>
 /// The sections an enrolment was in before the one it names now. They are kept on the enrolment, so its old
@@ -33,6 +40,9 @@ internal static class SectionMoves
 
     /// <summary>Since when the learner is gone from a section they are not in now, or null when they were never in it as far as anybody recorded.</summary>
     public static DateOnly? LeftOn(EntryReader enrolment, Guid section) => Of(enrolment).LastOrDefault(m => m.From == section)?.On;
+
+    /// <summary>The same up to the day before the learner was gone from the school.</summary>
+    public static IReadOnlyList<SectionStay> StaysIn(EntryReader enrolment, Guid section) => StaysIn(enrolment, section, enrolment.Date("LeftOn")?.AddDays(-1));
 
     /// <summary>When the learner was in a section. The last day is null while they are there. None when nobody recorded it.</summary>
     /// <param name="enrolment">The enrolment.</param>

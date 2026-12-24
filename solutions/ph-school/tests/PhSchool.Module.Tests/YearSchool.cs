@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using PhSchool.Module.ContentTypes;
 using Xunit;
 using static PhSchool.Module.Tests.TestSchool;
@@ -13,9 +14,10 @@ internal sealed class YearSchool
 {
     private static readonly string[][] Days = [["2027-07-01", "2027-07-02"], ["2027-10-04", "2027-10-05"], ["2028-01-10", "2028-01-11"]];
 
-    private YearSchool(TestSchool school, Guid section, IReadOnlyList<Guid> terms, IReadOnlyDictionary<string, Guid> classes, int grade)
+    private YearSchool(TestSchool school, TestClock clock, Guid section, IReadOnlyList<Guid> terms, IReadOnlyDictionary<string, Guid> classes, int grade)
     {
         School = school;
+        Clock = clock;
         Section = section;
         Terms = terms;
         Classes = classes;
@@ -23,6 +25,8 @@ internal sealed class YearSchool
     }
 
     public TestSchool School { get; }
+
+    public TestClock Clock { get; }
 
     public Guid Section { get; }
 
@@ -49,7 +53,7 @@ internal sealed class YearSchool
             classes[area] = await school.AddClassAsync(section, school.Teacher, area.ToUpperInvariant().Replace(' ', '-'), area, ("WeightGroup", "academic"));
         }
 
-        return new YearSchool(school, section, terms, classes, grade);
+        return new YearSchool(school, host.Services.GetRequiredService<TestClock>(), section, terms, classes, grade);
     }
 
     public async Task<Guid> EnrolAsync(string lastName = "Halimbawa", Guid? section = null) =>
@@ -93,12 +97,31 @@ internal sealed class YearSchool
         }
     }
 
-    public Task<HttpResponseMessage> DecideAsync(Guid enrolment, string about, params (string Field, object Value)[] more) => CreateAsync(
-        School.Principal, SchoolTypes.HeadDecision,
-        new Dictionary<string, object>(more.Select(m => KeyValuePair.Create(m.Field, m.Value)))
+    /// <summary>A decision of 5 April 2028, recorded five days later.</summary>
+    public async Task<HttpResponseMessage> DecideAsync(Guid enrolment, string about, params (string Field, object Value)[] more)
+    {
+        using var later = Clock.On("2028-04-10");
+        var entry = new Dictionary<string, object> { ["Enrolment"] = enrolment, ["About"] = about, ["DecidedOn"] = "2028-04-05", ["Reason"] = "Sample reason" };
+        more.ToList().ForEach(m => entry[m.Field] = m.Value);
+        return await CreateAsync(School.Principal, SchoolTypes.HeadDecision, entry);
+    }
+
+    /// <summary>A mark of the Summer Remedial Class of 30 May 2028, recorded two days later.</summary>
+    public async Task<HttpResponseMessage> RemedyAsync(Guid enrolment, string area, int mark = 80, string completedOn = "2028-05-30")
+    {
+        using var later = Clock.On("2028-06-01");
+        return await CreateAsync(School.Registrar, SchoolTypes.RemedialMark, new
         {
-            ["Enrolment"] = enrolment, ["About"] = about, ["DecidedOn"] = "2026-01-05", ["Reason"] = "Sample reason",
+            Enrolment = enrolment, Subject = (await School.StoredAsync(Classes[area]))!.Data["Subject"], Mark = mark, CompletedOn = completedOn,
         });
+    }
+
+    /// <summary>Changes an entry of an old day on 10 June 2028.</summary>
+    public async Task ChangeAsync(HttpClient by, Guid entry, params (string Field, object Value)[] changes)
+    {
+        using var later = Clock.On("2028-06-10");
+        await ShouldBeAsync(await School.UpdateAsync(by, entry, changes), HttpStatusCode.OK);
+    }
 
     public static Task<HttpResponseMessage> IssueAsync(HttpClient by, Guid enrolment, int throughTerm, string? comment = null) =>
         by.PostAsJsonAsync($"/api/schools/enrolments/{enrolment}/report-cards", new { throughTerm, comment }, Ct);

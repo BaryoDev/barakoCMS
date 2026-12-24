@@ -61,7 +61,7 @@ internal sealed class LearningRatingHook(IDocumentSession session, TimeProvider 
 
         return
         [
-            .. errors, .. await SeatProblemsAsync(context, taught, entry, ct),
+            .. errors, .. await SeatProblemsAsync(context, taught, entry, ct), .. await TaughtProblemsAsync(context, taught, entry, ct),
             .. Said(await Away.BroughtProblemAsync(taught, enrolment, entry.RequiredReference("Term"), ct)),
             .. await CodeProblemsAsync(context, taught, code => new DescriptiveRecord("The learning area", [code]), entry, ct),
         ];

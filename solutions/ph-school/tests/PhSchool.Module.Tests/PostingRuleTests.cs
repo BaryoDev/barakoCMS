@@ -172,6 +172,66 @@ public class PostingRuleTests(SchoolHost host)
     }
 
     [Fact]
+    public async Task A_refund_is_not_dated_before_the_money_it_gives_back_was_paid()
+    {
+        var (school, _, enrolment) = await StartedAsync();
+        async Task PaidAsync(decimal amount, string on) =>
+            await ShouldBeAsync(await school.Cashier.PostAsJsonAsync($"/api/schools/enrolments/{enrolment}/payments", new { amount, paidOn = on }, Ct), HttpStatusCode.OK);
+        async Task<HttpResponseMessage> GiveBackAsync(decimal amount, string on) =>
+            await school.Cashier.PostAsJsonAsync($"/api/schools/enrolments/{enrolment}/refunds", new { amount, refundedOn = on, reason = "Sample overpayment" }, Ct);
+        await PaidAsync(100m, "2027-06-10");
+        await PaidAsync(100m, "2027-06-20");
+
+        (await ShouldBeAsync(await GiveBackAsync(100.01m, "2027-06-19"), HttpStatusCode.BadRequest)).Should().Contain("before the money it gives back was paid");
+        await ShouldBeAsync(await GiveBackAsync(100m, "2027-06-12"), HttpStatusCode.OK);
+        // The first payment is all given back on the 12th, so what is left came in on the 20th.
+        (await ShouldBeAsync(await GiveBackAsync(50m, "2027-06-11"), HttpStatusCode.BadRequest)).Should().Contain("before the money it gives back was paid");
+        await ShouldBeAsync(await GiveBackAsync(50m, "2027-06-20"), HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("OR\u20137020")]
+    [InlineData("\uFF2F\uFF32\uFF0D\uFF17\uFF10\uFF12\uFF10")]
+    [InlineData("O\u200BR-70\u00AD20\u2060")]
+    [InlineData("or\u22127020\uFE0F")]
+    public async Task A_number_that_only_looks_like_another_one_is_used_too(string same)
+    {
+        var (school, _, enrolment) = await StartedAsync();
+        await ShouldBeAsync(await PayAsync(school.Cashier, enrolment, 500m, "OR-7020"), HttpStatusCode.OK);
+
+        (await ShouldBeAsync(await PayAsync(school.Cashier, enrolment, 300m, same), HttpStatusCode.Conflict)).Should().Contain(Used);
+        await ShouldBeAsync(await PayAsync(school.Cashier, enrolment, 300m, "OR-7021"), HttpStatusCode.OK);
+
+        var (other, _, theirs) = await StartedAsync();
+        await ShouldBeAsync(await PayAsync(other.Cashier, theirs, 500m, same), HttpStatusCode.OK);
+        (await ShouldBeAsync(await PayAsync(other.Cashier, theirs, 300m, "OR-7020"), HttpStatusCode.Conflict)).Should().Contain(Used);
+    }
+
+    [Fact]
+    public async Task A_number_of_the_systems_own_series_is_refused_unless_the_system_gave_it()
+    {
+        var (school, _, enrolment) = await StartedAsync();
+        var (_, second) = await EnrolledAsync(school, "Kapatid");
+
+        (await ShouldBeAsync(await PayAsync(school.Cashier, enrolment, 500m, "pay \u2013 000001"), HttpStatusCode.BadRequest)).Should().Contain("given by this system");
+        var own = JsonDocument.Parse(await ShouldBeAsync(await PayAsync(school.Cashier, enrolment, 500m), HttpStatusCode.OK)).RootElement.GetProperty("id").GetGuid();
+        var number = (await school.StoredAsync(own))!.Data["Number"].ToString();
+        number.Should().Be("PAY-000001");
+        (await ShouldBeAsync(await PayAsync(school.Cashier, second, 300m, number), HttpStatusCode.Conflict)).Should().Contain(Used);
+        await ShouldBeAsync(await PayAsync(school.Cashier, second, 300m, number, accept: true), HttpStatusCode.OK);
+        (await ShouldBeAsync(await PayAsync(school.Cashier, second, 300m, "\u200B"), HttpStatusCode.BadRequest)).Should().Contain("nothing in it that prints");
+    }
+
+    [Fact]
+    public async Task One_entry_is_at_most_a_hundred_million_pesos()
+    {
+        var (school, _, enrolment) = await StartedAsync();
+
+        (await ShouldBeAsync(await PayAsync(school.Cashier, enrolment, 100_000_000.01m), HttpStatusCode.BadRequest)).Should().Contain("100,000,000 pesos");
+        await ShouldBeAsync(await PayAsync(school.Cashier, enrolment, 100_000_000m), HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task A_refund_above_the_credit_posts_with_a_flag()
     {
         var (school, _, enrolment) = await StartedAsync();
@@ -252,7 +312,7 @@ public class PostingRuleTests(SchoolHost host)
     }
 
     private static Task<HttpResponseMessage> RefundAsync(TestSchool school, Guid enrolment, decimal amount, string? program = null) =>
-        CreateAsync(school.Cashier, SchoolTypes.LedgerEntry, Entry(enrolment, "refund", amount, program: program));
+        CreateAsync(school.Cashier, SchoolTypes.LedgerEntry, Entry(enrolment, "refund", amount, on: "2027-06-22", program: program));
 
     private static Task<HttpResponseMessage> VoidAsync(TestSchool school, Guid entry, string on) =>
         school.Cashier.PostAsJsonAsync($"/api/schools/ledger/{entry}/void", new { voidedOn = on, reason = "Sample reason" }, Ct);

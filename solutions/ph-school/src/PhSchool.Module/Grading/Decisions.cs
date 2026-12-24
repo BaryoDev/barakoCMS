@@ -34,6 +34,9 @@ internal sealed class Decisions(IReadOnlyList<EntryReader> entries)
         ? new KeyStageOneDecision(d.RequiredYesNo("Retain"), d.Text("Reason"), d.Text("Interventions"), d.Date("ParentsConsultedOn"))
         : null;
 
+    /// <summary>These decisions with one more, which stands in the place of an earlier one about the same thing.</summary>
+    public Decisions With(EntryReader entry) => new([entry, .. entries.Where(e => e.EntryId != entry.EntryId)]);
+
     private EntryReader? On(DecisionSubject about) =>
         entries.FirstOrDefault(d => d.YesNo("Cancelled") != true && d.RequiredChoice("About", Choices.DecisionSubjects) == about);
 }

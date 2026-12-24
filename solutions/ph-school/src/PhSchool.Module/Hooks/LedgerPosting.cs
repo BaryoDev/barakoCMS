@@ -20,7 +20,7 @@ internal sealed class LedgerPosting(IDocumentSession session, INumberStrategies 
 {
     // Not core's numbering rule: that numbers every entry of a type, and a charge between two
     // payments would then look like a missing payment.
-    private static readonly NumberSeries Payments = new("phschool.payment", "PAY-", Padding: 6);
+    private static readonly NumberSeries Payments = new("phschool.payment", ReceiptNumbers.OwnSeries, Padding: 6);
 
     public IReadOnlyList<LedgerProblem> Flags { get; private set; } = [];
 
@@ -54,6 +54,7 @@ internal sealed class LedgerPosting(IDocumentSession session, INumberStrategies 
         var problems = LedgerCheck.CheckAppend(posted, candidate)
             .Where(p => p.Blocks || !isPayment)
             .Concat(PostingRules.OfDate(candidate, posted, window, clock.Today()))
+            .Concat(PostingRules.OfAmount(candidate))
             .ToList();
         if (!problems.Exists(p => p.Blocks))
         {
@@ -92,8 +93,23 @@ internal sealed class LedgerPosting(IDocumentSession session, INumberStrategies 
         var accepted = entry.YesNo(ReceiptNumbers.Accept) ?? false;
         // Kept only where it says something: that a used number was accepted.
         context.Data.Remove(ReceiptNumbers.Accept);
-        if (entry.Text("ReferenceNumber") is null
-            || await ReceiptNumbers.FindAsync(session, payment, own.Select(e => e.Id).ToHashSet(StringComparer.OrdinalIgnoreCase), ct) is not { } use)
+        if (entry.Text("ReferenceNumber") is not { } typed)
+        {
+            return null;
+        }
+
+        if (ReceiptNumbers.Plain(typed).Length == 0)
+        {
+            return ReceiptNumbers.NothingTyped;
+        }
+
+        var use = await ReceiptNumbers.FindAsync(session, payment, own.Select(e => e.Id).ToHashSet(StringComparer.OrdinalIgnoreCase), ct);
+        if (use.IsOwnSeriesButNotGiven)
+        {
+            return ReceiptNumbers.NotGiven;
+        }
+
+        if (use.Payments.Count == 0)
         {
             return null;
         }

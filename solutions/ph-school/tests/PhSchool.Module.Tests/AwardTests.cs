@@ -88,6 +88,36 @@ public class AwardTests(SchoolHost host)
     }
 
     [Fact]
+    public async Task A_learner_without_credit_gets_no_award_and_the_reason_is_said()
+    {
+        var year = await StartAsync(host, 7, Reading);
+        var (without, waits, next) = (await year.EnrolAsync("Walang-kredito"), await year.EnrolAsync("Hintay"), await year.EnrolAsync("Sunod"));
+        foreach (var (learner, grade, absent) in new[] { (without, 98, 2), (waits, 97, 2), (next, 95, 0) })
+        {
+            await year.GradeAsync(learner, Reading, grade, grade, grade);
+            await year.AttendAsync(learner, absent);
+            await year.School.AddAsync(year.School.Principal, SchoolTypes.AwardClearance, new { Enrolment = learner, HasDerogatoryRecord = false });
+        }
+
+        await year.LockAsync();
+        await ShouldBeAsync(await year.DecideAsync(without, "absences", ("Exempted", false)), HttpStatusCode.OK);
+        async Task<JsonElement> AwardsAsync() => await ReadAsync(year.School.Principal, "/api/schools/awards?schoolYear=2027&gradeLevel=7");
+
+        var awards = await AwardsAsync();
+        Names(awards.GetProperty("awardees")).Should().Equal("Sunod, Subok");
+        Texts(awards.GetProperty("notQualified").EnumerateArray().Should().ContainSingle().Subject, "reasons")[0].Should().Contain("retained").And.Contain("no credit because of absences");
+        Texts(awards.GetProperty("notDecided").EnumerateArray().Should().ContainSingle().Subject, "reasons")[0].Should().Contain("has not decided");
+        var area = awards.GetProperty("learningAreas")[0];
+        area.GetProperty("awardees").GetArrayLength().Should().Be(0);
+        Texts(area, "reasons").Should().ContainSingle().Which.Should().StartWith("Hintay, Subok");
+
+        await ShouldBeAsync(await year.DecideAsync(waits, "absences", ("Exempted", true), ("Document", "Sample medical certificate")), HttpStatusCode.OK);
+        area = (await AwardsAsync()).GetProperty("learningAreas")[0];
+        area.GetProperty("grade").GetInt32().Should().Be(97);
+        Names(area.GetProperty("awardees")).Should().Equal("Hintay, Subok");
+    }
+
+    [Fact]
     public async Task A_level_without_numbers_has_no_academic_award()
     {
         var year = await StartAsync(host, 1, Reading);
