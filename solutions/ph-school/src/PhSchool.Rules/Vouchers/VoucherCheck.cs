@@ -14,8 +14,9 @@ public static class VoucherCheck
         FindingLog log = new();
         GrantFinder finder = new(index);
         AttendanceView attendance = new(index);
+        Receipts receipts = new(index);
         IdentityChecks identity = new(index, log, finder);
-        StandingChecks standing = new(index, log, finder, attendance);
+        StandingChecks standing = new(index, log, finder, attendance, receipts);
         GrantChecks grants = new(index, log, finder);
         ContinuingChecks continuing = new(index, log, grants);
         MoneyChecks money = new(index, log, grants);

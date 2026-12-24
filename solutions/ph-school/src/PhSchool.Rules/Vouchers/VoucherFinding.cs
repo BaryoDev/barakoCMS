@@ -22,6 +22,7 @@ public enum RecordKind
     Enrolment,
     SubsidyCredit,
     TransferRecord,
+    SubsidyPayment,
 }
 
 public readonly record struct RecordRef(RecordKind Kind, string Id);
@@ -51,6 +52,7 @@ public static class VoucherCodes
     public const string EnrolledLate = "VCH-ENROLLED-AFTER-CUT-OFF";
     public const string LeftEarly = "VCH-LEFT-BEFORE-CUT-OFF";
     public const string LeftDateMissing = "VCH-LEFT-DATE-MISSING";
+    public const string EnrolmentCancelled = "VCH-ENROLMENT-CANCELLED";
 
     public const string TwoEnrolments = "VCH-TWO-ENROLMENTS";
     public const string AttendanceNotPossible = "VCH-ATTENDANCE-NOT-POSSIBLE";
@@ -59,8 +61,10 @@ public static class VoucherCodes
     public const string SameLrn = "VCH-SAME-LRN";
     public const string SameCertificate = "VCH-SAME-CERTIFICATE";
     public const string ProbableDuplicate = "VCH-PROBABLE-DUPLICATE";
+    public const string MaybeSameChild = "VCH-MAYBE-SAME-CHILD";
     public const string BilledByTwoSchools = "VCH-BILLED-BY-TWO-SCHOOLS";
 
+    public const string LrnSwapped = "VCH-LRN-SWAPPED";
     public const string LrnOnAnotherRecord = "VCH-LRN-ON-ANOTHER-RECORD";
     public const string CertificateOnAnotherGrant = "VCH-CERTIFICATE-ON-ANOTHER-GRANT";
 
@@ -69,6 +73,8 @@ public static class VoucherCodes
     public const string LrnDiffers = "VCH-LRN-DIFFERS";
     public const string CertificateDiffers = "VCH-CERTIFICATE-DIFFERS";
     public const string DocumentsMissing = "VCH-DOCUMENTS-MISSING";
+    public const string PaperAfterBill = "VCH-PAPER-AFTER-BILL";
+    public const string DateNotPossible = "VCH-DATE-NOT-POSSIBLE";
 
     public const string BeforeProgrammeBegan = "VCH-BEFORE-PROGRAMME-BEGAN";
     public const string NoGrant = "VCH-NO-GRANT";
@@ -88,10 +94,20 @@ public static class VoucherCodes
     public const string AboveCharges = "VCH-ABOVE-CHARGES";
     public const string ChargesNotPossible = "VCH-CHARGES-NOT-POSSIBLE";
     public const string NoCharges = "VCH-NO-CHARGES";
+    public const string ChargesNotLinked = "VCH-CHARGES-NOT-LINKED";
     public const string NeverCredited = "VCH-NEVER-CREDITED";
     public const string CreditVoided = "VCH-CREDIT-VOIDED";
     public const string CreditDiffers = "VCH-CREDIT-DIFFERS";
     public const string CreditWithoutGrant = "VCH-CREDIT-WITHOUT-GRANT";
+
+    public const string PaidShort = "VCH-PAID-SHORT";
+    public const string PaidTooMuch = "VCH-PAID-TOO-MUCH";
+    public const string PaymentDiffers = "VCH-PAYMENT-DIFFERS";
+    public const string PaymentIncomplete = "VCH-PAYMENT-INCOMPLETE";
+    public const string PaidBeforeBilled = "VCH-PAID-BEFORE-BILLED";
+    public const string NotMarkedPaid = "VCH-NOT-MARKED-PAID";
+    public const string PaidLineCancelled = "VCH-PAID-LINE-CANCELLED";
+    public const string MoneyWithoutClaim = "VCH-MONEY-WITHOUT-CLAIM";
 
     public const string NotBilled = "VCH-NOT-BILLED";
     public const string OverSlots = "VCH-OVER-SLOTS";
@@ -107,4 +123,7 @@ public static class VoucherCodes
     public const string EnrolmentDateMissing = "VCH-INFO-ENROLMENT-DATE-MISSING";
     public const string LeftSameGradeLastYear = "VCH-INFO-LEFT-SAME-GRADE-LAST-YEAR";
     public const string AwaitingPayment = "VCH-INFO-AWAITING-PAYMENT";
+    public const string PaidLate = "VCH-INFO-PAID-LATE";
+    public const string PaymentNotPosted = "VCH-INFO-PAYMENT-NOT-POSTED";
+    public const string PaperAfterCutOff = "VCH-INFO-PAPER-AFTER-CUT-OFF";
 }

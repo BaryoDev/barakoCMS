@@ -21,7 +21,7 @@ internal sealed class BillYears
         Misdated = [.. liveLines.Where(IsMisdated)];
 
         HashSet<(string, string)> billedThisYear = [.. liveLines.Where(l => l.SchoolYear == _year).Select(l => (l.LearnerId, l.ProgrammeId))];
-        HashSet<(string Learner, SchoolYear Year)> enrolled = [.. records.Enrolments.Where(e => VoucherIndex.TookEffect(e.Status)).Select(e => (e.LearnerId, e.SchoolYear))];
+        HashSet<(string Learner, SchoolYear Year)> enrolled = [.. records.Enrolments.Where(e => VoucherIndex.TookEffect(e)).Select(e => (e.LearnerId, e.SchoolYear))];
         HashSet<SchoolYear> yearsOnRecord = [.. enrolled.Select(e => e.Year)];
         Adopted =
         [

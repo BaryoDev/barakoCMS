@@ -32,7 +32,13 @@ public sealed record VoucherRecords(
 
     public IReadOnlyList<BillingReceivable>? Receivables { get; init; }
 
-    /// <summary>The day the check is made for. Only the age of a receivable needs it.</summary>
+    /// <summary>
+    /// What the programmes paid, as it stands on the learners' accounts. Null when the school keeps no accounts here.
+    /// What the bill says was received is on the billing line.
+    /// </summary>
+    public IReadOnlyList<SubsidyPayment>? SubsidyPayments { get; init; }
+
+    /// <summary>The day the check is made for. A date after it cannot have happened yet.</summary>
     public DateOnly? AsOf { get; init; }
 
     public VoucherCheckSettings Settings { get; init; } = new();
@@ -73,6 +79,7 @@ public enum BillingLineStatus
 /// <remarks>
 /// <para><c>BillingId</c>: The billing statement this line is part of.</para>
 /// <para><c>Instalment</c>: Null when the line bills the whole year.</para>
+/// <para><c>ReceivedAmount</c>: What the programme paid for this line. A paid line that was cancelled keeps it.</para>
 /// </remarks>
 public sealed record VoucherBillingLine(
     string Id,
@@ -85,7 +92,9 @@ public sealed record VoucherBillingLine(
     GradeLevel GradeLevel,
     Centavos Amount,
     BillingLineStatus Status,
-    int? Instalment = null);
+    int? Instalment = null,
+    Centavos? ReceivedAmount = null,
+    DateOnly? ReceivedOn = null);
 
 /// <remarks><c>Month</c>: Any date in the month.</remarks>
 public sealed record MonthlyAttendance(
@@ -102,7 +111,11 @@ public sealed record LearnerCharges(
     Centavos Tuition,
     Centavos OtherFees,
     Centavos Discounts,
-    Centavos FamilyPaid);
+    Centavos FamilyPaid)
+{
+    /// <summary>Charges that point at no fee, so nobody can tell whether they are tuition. They are in neither of the other two.</summary>
+    public Centavos NotLinkedToAFee { get; init; } = Centavos.Zero;
+}
 
 /// <summary>A subsidy posted to a learner's account. A reversal is a second record with a negative amount.</summary>
 /// <remarks>
@@ -116,8 +129,20 @@ public sealed record SubsidyCredit(
     SchoolYear SchoolYear,
     Centavos Amount);
 
-/// <remarks><c>SchoolYear</c>: The year the document is for, null for one that does not change, such as a birth certificate.</remarks>
-public sealed record DocumentOnFile(string LearnerId, string Kind, SchoolYear? SchoolYear);
+/// <summary>Money from a programme on a learner's account. What went back, or was voided, is a record with a negative amount.</summary>
+public sealed record SubsidyPayment(
+    string Id,
+    string LearnerId,
+    string ProgrammeId,
+    SchoolYear SchoolYear,
+    Centavos Amount,
+    DateOnly ReceivedOn);
+
+/// <remarks>
+/// <para><c>SchoolYear</c>: The year the document is for, null for one that does not change, such as a birth certificate.</para>
+/// <para><c>ReceivedOn</c>: The day the paper came in. Null when nobody wrote it down.</para>
+/// </remarks>
+public sealed record DocumentOnFile(string LearnerId, string Kind, SchoolYear? SchoolYear, DateOnly? ReceivedOn = null);
 
 public sealed record BillingSummaryLine(
     string BillingId,
@@ -144,9 +169,10 @@ public sealed record TransferRecord(
     string? ProgrammeId,
     bool? BilledThere);
 
-/// <summary>A billing the government owes, and when the wait for payment began.</summary>
+/// <summary>The dates of one bill: when it was made, when the wait for payment began and when it was paid.</summary>
 public sealed record BillingReceivable(
     string BillingId,
     string ProgrammeId,
     DateOnly? DocumentsCompleteOn,
-    DateOnly? PaidOn);
+    DateOnly? PaidOn,
+    DateOnly? BilledOn = null);

@@ -18,7 +18,7 @@ internal sealed class LearnerCase(
 
     public IReadOnlyList<VoucherBillingLine> Lines { get; } = lines;
 
-    /// <summary>This year's enrolments that took effect. An application or a cancelled enrolment is not here.</summary>
+    /// <summary>This year's enrolments that took effect. An application is not here, cancelled or not.</summary>
     public IReadOnlyList<Enrolment> Enrolments { get; } = enrolments;
 
     /// <summary>Nothing more can usefully be said about these lines until the reported finding is settled.</summary>
