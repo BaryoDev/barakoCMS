@@ -11,4 +11,8 @@
     <ProjectReference Include="..\..\src\PhSchool.Module\PhSchool.Module.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Content Include="..\..\src\PhSchool.Office\wwwroot\**" LinkBase="office" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>
