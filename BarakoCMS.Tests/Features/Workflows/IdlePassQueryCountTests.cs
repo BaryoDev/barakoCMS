@@ -42,12 +42,12 @@ public class IdlePassQueryCountTests
     }
 
     [Fact]
-    public async Task An_idle_outbox_pass_sends_more_commands_with_more_tenants()
+    public async Task An_idle_outbox_pass_sends_the_same_commands_at_2_and_40_tenants()
     {
         var (few, many) = await CountAsync(jobs => DatabaseCommandCounter.RecordAsync(
             async () => (await jobs.Outbox().SweepAllTenantsAsync(DateTimeOffset.UtcNow, Ct)).Should().Be(0)));
 
-        many.Should().BeGreaterThan(few);
+        many.Should().Be(few);
     }
 
     [Fact]
