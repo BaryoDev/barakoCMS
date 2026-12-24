@@ -81,7 +81,7 @@ async function orderLines(store, orderId) {
 }
 
 /** VAT is on a line only when both sides are registered and the goods are not exempt. */
-async function vatFor(store, tax, supplier, items) {
+export async function vatFor(store, tax, supplier, items) {
   const exempt = new Set(has(store, 'itemTerms') ? (await listAll(store, 'itemTerms')).filter((row) => row.Vat !== 'Vatable').map((row) => row.Item) : []);
   return Object.fromEntries([...items.keys()].map((id) => [id, tax.VatRegistered && supplier.ChargesVat && !exempt.has(id) ? tax.VatRate : 0]));
 }
@@ -134,7 +134,7 @@ async function deliveryLine({ store, ctx, supplier, place, items, levels, includ
   const step = create('receiptLine', ctx.id(), {
     Receipt: receipt, OrderLine: from?.id, Supplier: supplier.id, Item: item.id, Location: place.id, BusinessDate: today(ctx), Unit: unit.name, Factor: unit.factor,
     Qty: qty.toNumber(), UnitCost: costOf(line.unitCost ?? from?.UnitCost ?? usual, item), AmountOff: amountFrom(line.amountOff, 'amountOff', 'The discount')?.toNumber(),
-    PriceIncludesVat: includesVat, VatRate: vat[item.id], TaxSetting: vat[item.id] > 0 ? tax.id : undefined, OverReason: line.overReason,
+    PriceIncludesVat: includesVat || !(vat[item.id] > 0), VatRate: vat[item.id], TaxSetting: vat[item.id] > 0 ? tax.id : undefined, OverReason: line.overReason,
   });
   const shown = store.preview('receiptLine', step.data);
   if (dec(shown.Billed).cmp(0) < 0) fail(`The discount on ${item.Name} is more than its cost.`, 'amountOff');

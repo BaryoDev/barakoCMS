@@ -69,6 +69,7 @@ shifts". The suite does not know where it went. Compare it with your bank slips.
 | What the suite cannot stop | What it looks like for staff | How to put it right |
 | :--- | :--- | :--- |
 | **A stock movement that was started and never finished.** The screens save a movement and its reason in one step, so this cannot come from them. Another program, signed in as somebody who may move stock, can start one alone. | The stock screens and reports leave it out and show what is really there. Only the till, and its report of profit by item, can show too few or too many on hand for the time being. Nothing about it is in the history of the item. | Sell or receive the item at that place, or count it and post the count. Any of these takes the unfinished movement back first. A count that agrees with the shelf is enough. |
+| **A cost typed without its VAT, and marked as VAT included.** The server works out the bill from what was typed and cannot see the paper. | The bill is too low by the VAT: 560.00 where the paper says 627.20. | Compare the total on the screen with the paper before you save. Afterwards, send the goods back in the suite and enter the delivery again. |
 
 ## Phones and the installation
 

@@ -16,7 +16,7 @@ import { setUpBusiness } from '../tools/setup-business.mjs';
 import { openShop, packageDocument } from './pos-helper.mjs';
 
 const { SUITE_SERVER, SUITE_USER = 'admin', SUITE_PASSWORD = '' } = process.env;
-const STAFF_PASSWORD = 'Stock-Test-2026-xyz!';
+const STAFF_PASSWORD = `${SUITE_PASSWORD}-staff`; // The same each time, because the test can run again on one server.
 const NAMES = { owner: ['Olga Sy', 'Owner'], supervisor: ['Sergio Tan', 'Supervisor'], cashier: ['Carla Uy', 'Cashier'], clerk: ['Klaro Go', 'Stock clerk'], bookkeeper: ['Berta Lee', 'Bookkeeper'] };
 const signInOf = (who) => NAMES[who][0].split(' ')[0].toLowerCase();
 const id = () => crypto.randomUUID();

@@ -48,11 +48,16 @@ await check('buy', 'reorder, receive half, receive the rest', async (shop) => {
   await sees('Say why more is accepted.');
   await keep('receive-too-many');
   await box(`Came now: ${CORD}`).fill('1');
+  await main.getByRole('radio', { name: 'No, VAT is added' }).check();
+  await sees(/VAT is PHP 21\.84, so the bill is/);
+  await sees('PHP 203.84');
+  await keep('receive-vat-added');
   await button('Save the delivery').click();
+  await sees(/PHP 203\.84 owed to Chocolate Hills Hardware/, page.locator('body'));
   await sees(/The order is complete/, page.locator('body'));
   await keep('order-complete');
   assert.equal(await onHand(shop, CORD, 'piece'), 4);
   await keep('stock-after');
-  assert.equal(await owed(shop), before + cents('364.00'));
+  assert.equal(await owed(shop), before + cents('385.84'));
   await keep('payables-after');
 });

@@ -68,8 +68,8 @@ export function LineList({ title, columns, rows, rowKey = (r) => r.key ?? r.id, 
 export const Wide = ({ children }) => html`<div ref=${(el) => el?.querySelector('form')?.style.setProperty('max-width', 'none')}>${children}</div>`;
 export const Narrow = ({ children }) => html`<div style=${{ maxWidth: '720px' }}>${children}</div>`;
 
-/** What a line comes to, by the same formula the server uses. Nothing while a number is missing or cannot be read. */
-export function lineTotal(store, quantity, cost, off) {
+/** What a line comes to, by the same formula the server uses, with VAT put on top when a rate is given. Nothing while a number is missing or cannot be read. */
+export function lineTotal(store, quantity, cost, off, vatOnTop = 0) {
   if (isBlank(quantity) || isBlank(cost) || checkQuantity(quantity) || checkMoney(cost) || checkMoney(off ?? '')) return '';
-  return store.preview('receiptLine', { Qty: dec(quantity).toNumber(), UnitCost: dec(cost).toNumber(), AmountOff: isBlank(off) ? undefined : dec(off).toNumber(), PriceIncludesVat: true, VatRate: 0 }).LineTotal;
+  return store.preview('receiptLine', { Qty: dec(quantity).toNumber(), UnitCost: dec(cost).toNumber(), AmountOff: isBlank(off) ? undefined : dec(off).toNumber(), PriceIncludesVat: !vatOnTop, VatRate: vatOnTop }).LineTotal;
 }

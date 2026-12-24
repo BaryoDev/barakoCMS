@@ -2,6 +2,7 @@ import { html, Button, Checkbox, Choice, Columns, Form, MoneyInput, Notice, Pane
 import { staffOf } from '../../hotel/commands/rooms.mjs';
 import { receiveDelivery } from '../commands.mjs';
 import { isBlank, taxOn } from '../commands/common.mjs';
+import { vatFor } from '../commands/purchases.mjs';
 import { ItemPicker, PlaceSelect, above, asOptions, factorOf, holds, inUse, runNumbered, unitOptions } from './common.mjs';
 import { LineList, Narrow, Wide, focusLine, lineTotal, toNextBox } from './lines.mjs';
 import { ItemDialog } from './item-dialog.mjs';
@@ -20,10 +21,11 @@ export function ReceiveForm({ store, ctx, run, navigate, order, lists }) {
   const [fresh, setFresh] = useState(null);
   const me = useLoad(() => staffOf(store, ctx), [store, ctx.user.id]);
   const registered = useLoad(async () => Boolean((await taxOn(store, ctx.businessDate)).VatRegistered), [store, ctx.businessDate]);
+  const vat = useLoad(async () => vatFor(store, await taxOn(store, ctx.businessDate), { ChargesVat: true }, new Map(lists.items.map((item) => [item.id, item]))), [store, ctx.businessDate, lists.items]);
   const nowOf = (v, row) => v[`now-${row.key}`] ?? (row.free ? '' : String(row.left));
   const costFor = (v, row) => v[`cost-${row.key}`] ?? cost2(row.cost);
   const overBy = (v, row) => (row.free ? dec(0) : read(nowOf(v, row)).sub(row.left));
-  const amountOf = (v, row) => lineTotal(store, nowOf(v, row), costFor(v, row), v.cheaper ? v[`off-${row.key}`] : '');
+  const amountOf = (v, row, vatOnTop) => lineTotal(store, nowOf(v, row), costFor(v, row), v.cheaper ? v[`off-${row.key}`] : '', vatOnTop);
   const atNoCost = (v, row) => above(read(nowOf(v, row))) && amountOf(v, row) !== '' && dec(amountOf(v, row)).isZero();
   const form = useForm({
     draft: `stock-receive-${order?.id ?? 'free'}`,
@@ -54,6 +56,9 @@ export function ReceiveForm({ store, ctx, run, navigate, order, lists }) {
   const rows = linesOf(order, v.extra, lists);
   const supplier = lists.suppliers.find((s) => s.id === v.supplier);
   const amount = (row) => amountOf(v, row);
+  const isOnTop = Boolean(supplier?.ChargesVat && registered.value && v.vat === 'no');
+  const net = sum(rows.map(amount));
+  const bill = isOnTop && vat.value ? sum(rows.map((row) => amountOf(v, row, vat.value[row.item.id]))) : net;
   const all = (value) => form.set(Object.fromEntries(rows.filter((row) => !row.free).map((row) => [`now-${row.key}`, value(row)])));
   const add = (item) => {
     if (!v.extra.includes(item.id)) form.set({ extra: [...v.extra, item.id], [`unit-${item.id}`]: item.Unit, [`now-${item.id}`]: '', [`cost-${item.id}`]: cost2(item.Cost) });
@@ -63,7 +68,7 @@ export function ReceiveForm({ store, ctx, run, navigate, order, lists }) {
   const due = supplier && v.terms !== '' && !checkQuantity(v.terms, { places: 0 }) ? addDays(ctx.businessDate, Number(v.terms)) : '';
   return html`<${Wide}><${Form} form=${form} hotkey="F9" submitLabel="Save the delivery"><${Stack}>
     ${!order && html`<${Narrow}><${Select} label="Supplier" required options=${asOptions(inUse(lists.suppliers))} ...${form.field('supplier')} onValue=${(id) => form.set({ supplier: id, terms: String(lists.suppliers.find((s) => s.id === id)?.TermsDays ?? '') })} /><//>`}
-    <${Panel} title="What came" action=${html`<strong>${money(sum(rows.map(amount)), { currency: true })}</strong>`}><${Stack}>
+    <${Panel} title="What came" action=${html`<strong>${money(net, { currency: true })}</strong>`}><${Stack}>
       ${order && html`<${Row}><${Button} onClick=${() => all((row) => String(row.left))}>All of it came<//><${Button} onClick=${() => all(() => '')}>Clear, I will type it<//><//>`}
       <${LineList} title="What came" rows=${rows} columns=${columnsFor({ form, order, lists, nowOf, costFor, amount, setUnit })} name=${(row) => row.name} sub=${(row) => subOf(row, lists, v)} detail=${(row) => detailOf(row, { form, over: overBy(v, row), isFree: atNoCost(v, row) })}
         onRemove=${rows.some((row) => row.free) ? (row) => (row.free ? form.set({ extra: v.extra.filter((id) => id !== row.key) }) : form.set({ [`now-${row.key}`]: '' })) : undefined} empty=${{ title: 'No items yet', body: 'Find the first one below.' }} />
@@ -76,6 +81,7 @@ export function ReceiveForm({ store, ctx, run, navigate, order, lists }) {
         <${PlaceSelect} label="Put into" places=${lists.places} ...${form.field('place')} /><${Select} label="Received by" options=${asOptions(lists.staff)} ...${form.field('by')} value=${v.by || (me.value?.id ?? '')} /><//>
       ${supplier?.ChargesVat && registered.value === false && html`<p class="hint">Type each cost with the VAT in it. Your business is not registered for VAT, so that VAT is part of what the goods cost you.</p>`}
       ${supplier?.ChargesVat && registered.value && html`<${Choice} label="Do the costs on it include VAT?" options=${[{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No, VAT is added' }]} ...${form.field('vat')} />`}
+      ${isOnTop && vat.value && html`<p class="hint">VAT is ${money(dec(bill).sub(net), { currency: true })}, so the bill is <strong>${money(bill, { currency: true })}</strong>. Compare it with their paper.</p>`}
       <${TextInput} label="Note" ...${form.field('note')} />
       <p class="hint">It is entered for today, ${showDate(ctx.businessDate)}.</p>
     <//><//><//>
