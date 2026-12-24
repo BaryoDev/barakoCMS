@@ -58,7 +58,7 @@ internal static class BlankCheck
         contents.Sheet(open.Sheet)?.Cells
             .Where(cell => CellRange.Parse(open.Range).Contains(cell.Key)
                 && !map.HasFormulaAt(open.Sheet, cell.Key)
-                && (cell.Value.Number is not null || Letters(cell.Value.Text) != Letters(open.Printed.GetValueOrDefault(cell.Key.ToString()))))
+                && (cell.Value.Number is not null || (Letters(cell.Value.Text) is { Length: > 0 } text && text != Letters(open.Printed.GetValueOrDefault(cell.Key.ToString())))))
             .Select(cell => $"{open.Sheet}!{cell.Key}") ?? [];
 
     private static void CheckFormulas(BlankMap map, WorkbookPackage package, WorkbookMap workbook)

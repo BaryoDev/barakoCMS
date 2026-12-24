@@ -7,6 +7,8 @@ using FluentAssertions;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Forms;
 using PhSchool.Rules.Forms.Workbooks;
+using PhSchool.Rules.Forms;
+using PhSchool.Rules.Forms.Blanks;
 using Xunit;
 using static PhSchool.Module.Tests.TestSchool;
 
@@ -230,6 +232,20 @@ public class OfficialFormTests(SchoolHost host)
             body.Contains("School Form 5 (SF5)!L61").Should().Be(answer != HttpStatusCode.OK, typed);
             body.Should().NotContain("Lumang");
         }
+    }
+
+    [Fact]
+    public void Only_a_heading_the_form_does_not_print_is_not_sent_and_anything_else_without_a_box_is_told()
+    {
+        var map = OfficialForms.Find("sf5")!.Map;
+        var row = FormData.Object(("number", FormData.Number(1)), ("name", FormData.Text("Halimbawa, Subok")), ("remarks", FormData.Text("Sample")));
+        var sent = FormHeading.AskedBy(map, FormData.Object(
+            ("school", FormData.Object(("name", FormData.Text("Sample School")), ("district", FormData.Text("Sample District")), ("telephone", FormData.Text("0")))),
+            ("gradeLevel", FormData.Text("Grade 7")), ("track", FormData.Text("Sample track")), ("boys", FormData.List([row]))));
+
+        var left = BlankFiller.Fill(map, MadeUpBlank.Of(map), sent).Problems.Where(p => p.Kind == DrawProblemKind.NoBox).Select(p => p.Path);
+
+        left.Should().Equal("boys.*.remarks", "track");
     }
 
     [Fact]

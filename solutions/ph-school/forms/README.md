@@ -38,6 +38,7 @@ or a formula the official blank does not have.
 | SF10-SHS 2026 | Permanent record, strengthened senior high school |
 | SF1-SHS to SF4-SHS, SF5A-SHS, SF5B-SHS, SF6-SHS, SF7-SHS | Senior high school |
 | BEEF | Enrollment form, a Word file |
+| LIS registry for private schools | A list of learners, made by DepEd for school year 2015-2016 |
 
 ## Forms in our own layout
 
@@ -57,6 +58,34 @@ If you have an official blank of one of these forms, send it to us empty. Then t
 
 The senior high school forms SF1 to SF7 are sheets of one Excel file. A filled copy is that whole file with
 only one sheet filled. Print only the sheet you need.
+
+## Learners in the LIS
+
+DepEd's guides show one way to enrol a learner in the LIS: a person types it on the screen. The class comes first,
+then a search by name, then the learner's record. Several learners can be enrolled at once only by ticking last
+year's learners. We found no guide for sending a file of learners. The files that schools upload, such as the
+school profile, are for BEIS, which is another system. The news on the same site still speaks of encoding: for
+school year 2026-2027 the LIS opened for Kindergarten to Grade 10 on 13 July 2026.
+
+Sources, on https://support.lis.deped.gov.ph/support/: LIS Users Manual, chapter 4, Enrolment of Learners; FAQs;
+Data Issues Management Facility; the news on the first page. The manual is of 2014, so the screens may look different now.
+
+This system never signs in to the LIS. It helps the person who does:
+
+- **A check before you start.** It reads your list and says which learner has something missing or wrong, at which
+  place in the list, and what to do. An error is something a DepEd guide says. A warning is something to look at. LIS
+  can still refuse a learner the check did not mention. LIS also marks learners whose age it finds too low or too high,
+  but no guide says which ages, so the check leaves that out.
+- **A file.** "LIS for Private Schools and SUCs.xlsx" is a list with 40 learners in each copy. It has school year 2015-2016
+  printed on it. Nobody has confirmed that LIS or a division office still takes it, so ask before you send it. You can
+  use it as the list to type from.
+
+About that file:
+
+- The file offers choices in some cells, but its lists are one or two columns off. If you type in it, Excel may refuse
+  a right value or offer the wrong list.
+- A long name is all there, but the column may not show all of it. Make the column wider if you print.
+- The other sheet, for state universities and colleges, stays empty.
 
 ## What stays blank, and why
 

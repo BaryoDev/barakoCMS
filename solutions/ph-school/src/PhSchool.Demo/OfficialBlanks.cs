@@ -125,12 +125,17 @@ internal static class OfficialBlanks
     private static string[] Notes(FilledBlank filled, FormData data) =>
     [
         .. filled.IsTheMappedBlank ? Array.Empty<string>() : ["This is another version of the form. Its printed words are where they should be, so it was filled. Check it with care."],
-        .. filled.Problems.Select(p => p.Kind switch
+        .. filled.Problems.Where(p => p.Kind == DrawProblemKind.NoBox).Select(p => $"This form has no box for the {PlainName(p.Path)}, so it is not on it."),
+        .. filled.Problems.Where(p => p.Kind != DrawProblemKind.NoBox).Select(p => p.Kind switch
         {
             DrawProblemKind.DoesNotFit => $"Box {p.At}: {(data.Find(p.Path) is FormText text ? $"\"{text.Value}\"" : "The text")} is there in full, but the box is narrow. Print may cut its end.",
             _ => $"Box {p.At} was left empty, because the page has nothing that fits it.",
         }),
     ];
+
+    /// <summary>"boys.*.nameExtension" as "name extension".</summary>
+    private static string PlainName(string path) =>
+        string.Concat(path[(path.LastIndexOf('.') + 1)..].Select(letter => char.IsAsciiLetterUpper(letter) ? $" {char.ToLowerInvariant(letter)}" : $"{letter}"));
 
     private static bool HasTheWordsOf(WorkbookContents contents, BlankMap map) =>
         map.Anchors.All(anchor => Words(contents.Sheet(anchor.Sheet)?[anchor.At]?.Text) == Words(anchor.Text));

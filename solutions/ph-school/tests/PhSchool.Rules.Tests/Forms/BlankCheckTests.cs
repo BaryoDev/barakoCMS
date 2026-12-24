@@ -86,6 +86,7 @@ public sealed class BlankCheckTests
 
     [Theory]
     [InlineData("Page ____ of ___", true)]
+    [InlineData(" ", true)]
     [InlineData("Page 4 of ___", false)]
     [InlineData("LEFTOVER", false)]
     public void An_open_cell_of_another_version_may_hold_only_what_the_blank_prints(string text, bool accepted)
