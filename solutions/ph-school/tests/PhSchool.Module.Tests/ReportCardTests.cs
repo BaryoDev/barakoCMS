@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using barakoCMS.Models;
 using FluentAssertions;
+using Marten;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Roles;
 using PhSchool.Rules.Forms.Workbooks;
@@ -40,9 +42,8 @@ public class ReportCardTests(SchoolHost host)
         await ShouldBeAsync(await record.LockAsync(school.Teacher), HttpStatusCode.OK);
         var after = (await ReadAsync(school.Auditor, $"/api/schools/enrolments/{learner}/report-cards")).GetProperty("issued").EnumerateArray().Should().ContainSingle().Subject;
         Texts(RowOf(after.GetProperty("card"), Reading), "terms").Should().Equal("85", "", "");
-        var difference = after.GetProperty("differences").EnumerateArray().Should().ContainSingle().Subject;
-        difference.GetProperty("where").GetString().Should().Be("Sample Reading, term 1");
-        (difference.GetProperty("was").GetString(), difference.GetProperty("now").GetString()).Should().Be(("85", "90"));
+        after.GetProperty("differences").EnumerateArray().Select(d => string.Join('|', d.GetProperty("where"), d.GetProperty("was"), d.GetProperty("now")))
+            .Should().Equal("Sample Reading, term 1|85|90", "Sample Reading, descriptor|Benchmarking|Advancing");
 
         (await FileAsync(school.Registrar, issued)).Should().Contain("85").And.Contain(c => c.Contains("Sample comment")).And.NotContain("90");
         var second = await AnswerAsync(await IssueAsync(school.Registrar, learner, 1));
@@ -216,7 +217,7 @@ public class ReportCardTests(SchoolHost host)
         // No credit was decided, and only one of six class days is marked.
         var one = await OfAsync(decided);
         one.Remark.Should().BeEmpty();
-        one.Staff.Should().Contain("decision about absences is not used until the attendance of every term is complete");
+        one.Staff.Should().Contain("decision of 5 Apr 2028 about absences is not used until the attendance of every term is complete");
         // Two of six are over a fifth, whatever the four days without a mark are.
         var two = await OfAsync(absent);
         two.Remark.Should().BeEmpty();
@@ -234,14 +235,126 @@ public class ReportCardTests(SchoolHost host)
         var year = await StartAsync(host, 7, Reading);
         var learner = await year.EnrolAsync();
         await year.GradeAsync(learner, Reading, 85, 85, 85);
-        await year.AttendAsync(learner);
-        await year.LockAsync();
-        await ShouldBeAsync(await year.DecideAsync(learner, "absences", ("Exempted", false)), HttpStatusCode.OK);
+        var other = await year.EnrolAsync("Iba");
+        await year.AttendAsync(learner, absent: 2);
+        await year.AttendAsync(other);
+        var decision = JsonDocument.Parse(await ShouldBeAsync(await year.DecideAsync(learner, "absences", ("Exempted", false)), HttpStatusCode.OK)).RootElement.GetProperty("id").GetGuid();
+        (await ShouldBeAsync(await year.DecideAsync(other, "absences", ("Exempted", false)), HttpStatusCode.BadRequest)).Should().Contain("nothing to decide");
+        // One of the two days was marked by mistake.
+        await using (var session = host.OpenSession(year.School.Slug))
+        {
+            var wrong = (await session.Query<Content>().Where(c => c.ContentType == SchoolTypes.AttendanceDay).ToListAsync(Ct))
+                .First(c => c.Data["Mark"].ToString() == "absent" && c.Data["Enrolment"].ToString() == learner.ToString());
+            await ShouldBeAsync(await year.School.UpdateAsync(year.School.Teacher, wrong.Id, ("Mark", "present")), HttpStatusCode.OK);
+        }
 
+        await year.LockAsync();
         var draft = await year.DraftAsync(learner, 3);
 
         draft.GetProperty("card").GetProperty("remark").GetString().Should().BeEmpty();
-        Texts(draft, "forStaff").Should().Contain(n => n.Contains("not over the limit") && n.Contains("cancels it"));
+        Texts(draft, "forStaff").Should().Contain(n => n.Contains("decision of 5 Apr 2028") && n.Contains("not over the limit") && n.Contains("can cancel it"));
+        await ShouldBeAsync(await year.School.UpdateAsync(year.School.Principal, decision, ("Cancelled", true)), HttpStatusCode.OK);
+        (await year.DraftAsync(learner, 3)).GetProperty("card").GetProperty("remark").GetString().Should().Be("Promoted");
+    }
+
+    [Fact]
+    public async Task A_mark_or_a_decision_that_would_stop_a_card_later_is_refused_and_one_that_lost_its_use_stops_nothing()
+    {
+        const string third = "Sample Values";
+        var year = await StartAsync(host, 7, Reading, Numbers, third);
+        var (many, two, passed) = (await year.EnrolAsync("Tatlo"), await year.EnrolAsync("Dalawa"), await year.EnrolAsync("Pasado"));
+        foreach (var (learner, failed) in new[] { (many, 3), (two, 2), (passed, 0) })
+        {
+            foreach (var (area, i) in new[] { Reading, Numbers, third }.Select((a, i) => (a, i)))
+            {
+                await year.GradeAsync(learner, area, i < failed ? [70, 70, 70] : [85, 85, 85]);
+            }
+        }
+
+        await year.LockAsync();
+        (await ShouldBeAsync(await year.RemedyAsync(many, Reading), HttpStatusCode.BadRequest)).Should().Contain("3 learning areas failed").And.Contain("at most 2");
+        (await ShouldBeAsync(await year.DecideAsync(passed, "promotion", ("Outcome", "retained")), HttpStatusCode.BadRequest)).Should().Contain("already settle");
+        foreach (var (day, why) in new[] { ("2026-12-31", "from 1 Jan 2027 to 31 Aug 2028"), ("2028-06-02", "a day to come") })
+        {
+            (await ShouldBeAsync(await year.RemedyAsync(two, Reading, completedOn: day), HttpStatusCode.BadRequest)).Should().Contain(why);
+            (await ShouldBeAsync(await year.DecideAsync(two, "absences", ("Exempted", false), ("DecidedOn", day)), HttpStatusCode.BadRequest)).Should().Contain(why);
+        }
+
+        var mark = JsonDocument.Parse(await ShouldBeAsync(await year.RemedyAsync(two, Reading), HttpStatusCode.OK)).RootElement.GetProperty("id").GetGuid();
+        var draft = await year.DraftAsync(two, 3);
+        const string waits = "Remark: blank until Sample Numbers has a mark of the Summer Remedial Class too.";
+        draft.GetProperty("card").GetProperty("remark").GetString().Should().BeEmpty();
+        Texts(draft.GetProperty("card"), "notes").Should().Contain(waits);
+        Texts(draft, "forStaff").Should().Contain(waits);
+
+        // The grades behind the mark are corrected, and it has nothing to remedy any more.
+        foreach (var term in year.Terms)
+        {
+            await ShouldBeAsync(await year.ReopenAsync(year.Classes[Reading], term), HttpStatusCode.OK);
+        }
+
+        await using (var session = host.OpenSession(year.School.Slug))
+        {
+            var outside = (await session.Query<Content>().Where(c => c.ContentType == SchoolTypes.OutsideGrade).ToListAsync(Ct))
+                .Where(c => c.Data["Enrolment"].ToString() == two.ToString() && c.Data["Class"].ToString() == year.Classes[Reading].ToString()).ToList();
+            outside.Should().HaveCount(3);
+            foreach (var grade in outside)
+            {
+                await ShouldBeAsync(await year.School.UpdateAsync(year.School.Registrar, grade.Id, ("Grade", 85)), HttpStatusCode.OK);
+            }
+        }
+
+        foreach (var term in year.Terms)
+        {
+            await ShouldBeAsync(await year.LockAsync(year.Classes[Reading], term), HttpStatusCode.OK);
+        }
+
+        var after = await AnswerAsync(await IssueAsync(year.School.Registrar, two, 3));
+        after.GetProperty("card").GetProperty("remark").GetString().Should().BeEmpty();
+        Texts(after, "forStaff").Should().Contain(n => n.StartsWith("The Summer Remedial Class mark 80 of 30 May 2028 for Sample Reading is not used.") && n.Contains("The registrar can cancel it."));
+        await ShouldBeAsync(await year.School.UpdateAsync(year.School.Registrar, mark, ("Cancelled", true)), HttpStatusCode.OK);
+        (await year.DraftAsync(two, 3)).GetProperty("card").GetProperty("remark").GetString().Should().Be("For the Summer Remedial Class: Sample Numbers");
+    }
+
+    [Fact]
+    public async Task A_card_prints_its_version_and_day_and_shows_every_printed_thing_that_changed()
+    {
+        var year = await StartAsync(host, 7, Reading);
+        var school = year.School;
+        var learner = await year.EnrolAsync();
+        await year.GradeAsync(learner, Reading, 70, 70, 70);
+        await year.LockAsync();
+        async Task<JsonElement> OnAsync(string day)
+        {
+            using var then = year.Clock.On(day);
+            return await AnswerAsync(await IssueAsync(school.Registrar, learner, 3));
+        }
+
+        var first = await OnAsync("2028-04-07");
+        first.GetProperty("card").GetProperty("edition").GetString().Should().Be("version 1, issued on 7 Apr 2028");
+        first.GetProperty("card").GetProperty("replaces").ValueKind.Should().Be(JsonValueKind.Null);
+        (await FileAsync(school.Registrar, first)).Should().Contain(c => c.Contains("version 1, issued on 7 Apr 2028")).And.NotContain(c => c.Contains("Replaces"));
+        (await year.DraftAsync(learner, 3)).GetProperty("card").GetProperty("edition").ValueKind.Should().Be(JsonValueKind.Null);
+
+        await ShouldBeAsync(await year.RemedyAsync(learner, Reading), HttpStatusCode.OK);
+        await using (var session = host.OpenSession(school.Slug))
+        {
+            var profile = await session.Query<Content>().Where(c => c.ContentType == SchoolTypes.Profile).SingleAsync(Ct);
+            await ShouldBeAsync(await school.UpdateAsync(school.Principal, profile.Id, ("Name", "Sample School of Bagong Isip"), ("SchoolHead", "Another Sample Head")), HttpStatusCode.OK);
+        }
+
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, year.Section, ("AdviserName", "Sample New Adviser")), HttpStatusCode.OK);
+
+        var issued = (await ReadAsync(school.Registrar, $"/api/schools/enrolments/{learner}/report-cards")).GetProperty("issued")[0];
+        var changed = issued.GetProperty("differences").EnumerateArray().ToDictionary(d => d.GetProperty("where").GetString()!, d => d.GetProperty("now").GetString()!);
+        changed.Keys.Should().BeEquivalentTo("School", "School head", "Adviser", "Notes", "Remark");
+        changed["School"].Should().Be("Sample School of Bagong Isip");
+        changed["School head"].Should().Be("Another Sample Head");
+        changed["Notes"].Should().Contain("Summer Remedial Class 80");
+
+        var second = await OnAsync("2028-06-02");
+        second.GetProperty("card").GetProperty("replaces").GetString().Should().Be("Replaces version 1 of 7 Apr 2028.");
+        (await FileAsync(school.Registrar, second)).Should().Contain(c => c.Contains("version 2, issued on 2 Jun 2028")).And.Contain(c => c.Contains("Replaces version 1 of 7 Apr 2028."));
     }
 
     [Fact]
@@ -274,7 +387,11 @@ public class ReportCardTests(SchoolHost host)
         await ShouldBeAsync(await year.DecideAsync(learner, "absences"), HttpStatusCode.BadRequest);
         var decided = JsonDocument.Parse(await ShouldBeAsync(await year.DecideAsync(learner, "absences", ("Exempted", false)), HttpStatusCode.OK)).RootElement.GetProperty("id").GetGuid();
         (await RemarkAsync()).Should().Be("Retained");
-        await ShouldBeAsync(await year.School.UpdateAsync(year.School.Principal, decided, ("Exempted", true), ("Document", "Sample medical certificate")), HttpStatusCode.OK);
+        var retained = await year.DraftAsync(learner, 3);
+        RowOf(retained.GetProperty("card"), Reading).GetProperty("remark").GetString().Should().Be("Passed");
+        Texts(retained.GetProperty("card"), "notes").Should().Contain(n => n.Contains("gave no credit for this year because of absences"));
+        Texts(retained, "forStaff").Should().Contain(n => n.Contains("decided on 2028-04-05") && n.Contains("no credit"));
+        await year.ChangeAsync(year.School.Principal, decided, ("Exempted", true), ("Document", "Sample medical certificate"));
         (await RemarkAsync()).Should().Be("Promoted");
         await ShouldBeAsync(await year.School.UpdateAsync(year.School.Principal, decided, ("Cancelled", true)), HttpStatusCode.OK);
         (await RemarkAsync()).Should().Be("For the school head to decide");
@@ -289,10 +406,7 @@ public class ReportCardTests(SchoolHost host)
         await year.GradeAsync(learner, Reading, 85, 85, 85);
         await year.GradeAsync(learner, Numbers, 70, 72);
         await year.LockAsync(2);
-        async Task<HttpResponseMessage> MarkAsync(string area) => await CreateAsync(school.Registrar, SchoolTypes.RemedialMark, new
-        {
-            Enrolment = learner, Subject = (await school.StoredAsync(year.Classes[area]))!.Data["Subject"], Mark = 80, CompletedOn = "2028-05-30",
-        });
+        Task<HttpResponseMessage> MarkAsync(string area) => year.RemedyAsync(learner, area);
         (await ShouldBeAsync(await MarkAsync(Numbers), HttpStatusCode.BadRequest)).Should().Contain("no final grade yet");
         await school.AddAsync(school.Registrar, SchoolTypes.OutsideGrade, new
         {
@@ -338,8 +452,43 @@ public class ReportCardTests(SchoolHost host)
 
         (await ShouldBeAsync(await year.DecideAsync(learner, "retention", ("Retain", true)), HttpStatusCode.BadRequest)).Should().Contain("interventions").And.Contain("parents");
         await ShouldBeAsync(await year.DecideAsync(learner, "promotion", ("Outcome", "promoted")), HttpStatusCode.BadRequest);
-        await ShouldBeAsync(await year.DecideAsync(learner, "retention", ("Retain", true), ("Interventions", "Sample tutoring"), ("ParentsConsultedOn", "2026-01-04")), HttpStatusCode.OK);
+        await ShouldBeAsync(await year.DecideAsync(learner, "retention", ("Retain", true), ("Interventions", "Sample tutoring"), ("ParentsConsultedOn", "2028-03-04")), HttpStatusCode.OK);
         Texts(await year.DraftAsync(learner, 3), "forStaff").Should().NotContain(n => n.Contains("has not recorded whether this learner stays"));
+    }
+
+    [Fact]
+    public async Task A_decision_that_a_grade_one_learner_stays_is_on_the_card_and_staff_see_when_it_is_not_used()
+    {
+        var year = await StartAsync(host, 1, Reading);
+        var learner = await year.EnrolAsync();
+        await ShouldBeAsync(
+            await year.DecideAsync(learner, "retention", ("Retain", true), ("Interventions", "Sample tutoring"), ("ParentsConsultedOn", "2028-03-04")), HttpStatusCode.OK);
+        const string stays = "After it met the parents, the school recommends that the learner stays in Grade 1 for another year.";
+        Texts((await year.DraftAsync(learner, 3)).GetProperty("card"), "notes").Should().Contain(stays);
+
+        // Two of six class days are over the limit, and nobody has decided what that means.
+        await year.AttendAsync(learner, absent: 2);
+
+        var draft = await year.DraftAsync(learner, 3);
+        Texts(draft.GetProperty("card"), "notes").Should().NotBeEmpty().And.NotContain(stays);
+        Texts(draft, "forStaff").Should().Contain(n => n.StartsWith("The school head's decision about staying in the grade level is not used.") && n.Contains("over the limit of absences"));
+    }
+
+    [Fact]
+    public async Task Nothing_is_recorded_for_a_term_a_learning_area_is_not_taught_in()
+    {
+        var year = await StartAsync(host, 7, Reading);
+        var school = year.School;
+        var learner = await year.EnrolAsync();
+        var part = await school.AddClassAsync(year.Section, school.Teacher, "SAMPLE-PART", "Sample Part of the Year", ("WeightGroup", "academic"), ("TermsTaught", "1,3"));
+        object Brought(int term) => new { Class = part, Term = year.Terms[term - 1], Enrolment = learner, School = "Sample Other School", Grade = 88, Evidence = "Sample report card" };
+
+        await ShouldBeAsync(await CreateAsync(school.Registrar, SchoolTypes.OutsideGrade, Brought(1)), HttpStatusCode.OK);
+        (await ShouldBeAsync(await CreateAsync(school.Registrar, SchoolTypes.OutsideGrade, Brought(2)), HttpStatusCode.BadRequest)).Should().Contain("not taught in term 2");
+        (await ShouldBeAsync(await CreateAsync(school.Teacher, SchoolTypes.ClassRecordItem, new
+        {
+            Class = part, Term = year.Terms[1], Component = "written-work", Title = "Sample quiz", HighestPossibleScore = 20, GivenOn = "2027-10-01",
+        }), HttpStatusCode.BadRequest)).Should().Contain("not taught in term 2");
     }
 
     [Fact]

@@ -11,7 +11,8 @@ namespace PhSchool.Module.Grading;
 /// <param name="Enrolment">The enrolment they are about. A learner who left and came back has another one.</param>
 /// <param name="Section">The name of the section.</param>
 /// <param name="GoneOn">The first day the learner was not there any more, or null when nobody recorded it.</param>
-internal sealed record EarlierRecord(SheetClass Class, Guid Enrolment, string Section, DateOnly? GoneOn);
+/// <param name="Stays">Every time the learner was there. None when nobody recorded it.</param>
+internal sealed record EarlierRecord(SheetClass Class, Guid Enrolment, string Section, DateOnly? GoneOn, IReadOnlyList<SectionStay> Stays);
 
 /// <summary>What the head of the school decided about a term in which a learner moved.</summary>
 internal enum MovedTermChoice
@@ -58,7 +59,7 @@ internal sealed class EarlierRecords(SchoolEntries entries)
             where s.Stay.EntryId != s.Now || s.Stay.Reference("Section") != taught.Section.EntryId
             let gone = SectionMoves.LeftOn(s.Stay, taught.Section.EntryId) ?? s.Stay.Date("LeftOn")
             orderby gone descending, taught.Class.Id
-            select (s.Now, Record: new EarlierRecord(taught.Class, s.Stay.EntryId, taught.Section.RequiredText("Name"), gone)))
+            select (s.Now, Record: new EarlierRecord(taught.Class, s.Stay.EntryId, taught.Section.RequiredText("Name"), gone, SectionMoves.StaysIn(s.Stay, taught.Section.EntryId))))
             .ToLookup(f => f.Now, f => f.Record);
     }
 

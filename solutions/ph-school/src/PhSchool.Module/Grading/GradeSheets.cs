@@ -42,7 +42,7 @@ internal sealed class GradeSheets(IQuerySession session)
             AdoptionRecorded = adoption.Recorded,
             Terms = await TermsAsync(yearId, ct),
             Classes = classes,
-            Members = await roster.HereAsync(listed, ct),
+            Members = await roster.HereAsync(entry.Id, listed, ct),
             Moved = await roster.MovedAsync(entry.Id, listed, ct),
             Earlier = earlier,
             Decisions = await DecisionsAsync([.. listed.Here.Select(e => e.Id)], ct),

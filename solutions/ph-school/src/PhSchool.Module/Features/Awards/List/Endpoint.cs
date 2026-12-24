@@ -9,7 +9,7 @@ using PhSchool.Module.Mapping;
 namespace PhSchool.Module.Features.Awards.List;
 
 /// <summary>GET /api/schools/awards?schoolYear=2027&amp;gradeLevel=7. Who gets an academic award in one grade level, and on whom nobody can decide yet.</summary>
-internal sealed class Endpoint(SchoolCaller caller, SchoolEntries entries, GradeSheets sheets) : Endpoint<Request, Response>
+internal sealed class Endpoint(SchoolCaller caller, SchoolEntries entries, GradeSheets sheets, CardMaker cards) : Endpoint<Request, Response>
 {
     public override void Configure()
     {
@@ -38,7 +38,13 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolEntries entries, Grade
                 .Select(c => new EntryReader(c, SchoolTypes.AwardClearance))
                 .ToDictionary(c => c.RequiredReference("Enrolment"), c => c.RequiredYesNo("HasDerogatoryRecord"));
             var (policy, recorded, _) = await sheets.PolicyAsync(year.Id, SchoolMapper.ToSchoolYear(year), new(req.GradeLevel), ct);
-            await Send.OkAsync(new AwardRound(loaded, policy, cleared).Answer($"{req.SchoolYear}-{req.SchoolYear + 1}", req.GradeLevel, recorded ? [] : [GradeSheet.NoAdoption]), ct);
+            var results = new Dictionary<Guid, YearResult>();
+            foreach (var sheet in loaded.Where(s => s.Policy.IsGiven && !s.IsDescriptive))
+            {
+                (await cards.ResultsAsync(sheet, ct)).ToList().ForEach(r => results[r.Key] = r.Value);
+            }
+
+            await Send.OkAsync(new AwardRound(loaded, policy, cleared, results).Answer($"{req.SchoolYear}-{req.SchoolYear + 1}", req.GradeLevel, recorded ? [] : [GradeSheet.NoAdoption]), ct);
         }
         catch (UnreadableRecordException e)
         {

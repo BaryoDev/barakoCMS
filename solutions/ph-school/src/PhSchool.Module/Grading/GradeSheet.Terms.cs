@@ -1,4 +1,6 @@
 using PhSchool.Module.Features;
+using PhSchool.Module.Forms;
+using PhSchool.Module.Mapping;
 using PhSchool.Rules.Grading;
 using PhSchool.Rules.Model;
 
@@ -7,16 +9,28 @@ namespace PhSchool.Module.Grading;
 /// <summary>How a term grade is found, also for a learner who has records in more than one class of the same learning area.</summary>
 internal sealed partial class GradeSheet
 {
-    /// <summary>What one class has about one enrolment. What was given outside the two days and has no score was never the learner's to do.</summary>
-    private sealed record Part(SheetClass Class, Guid Enrolment, DateOnly? From = null, DateOnly? Until = null)
+    /// <summary>What one class has about one enrolment. What was given while the learner was not there and has no score was never theirs to do.</summary>
+    /// <param name="Class">The class.</param>
+    /// <param name="Enrolment">The enrolment.</param>
+    /// <param name="Stays">When the learner was in the section of the class.</param>
+    /// <param name="GoneOn">The first day they were not there any more, for when no stay is recorded.</param>
+    private sealed record Part(SheetClass Class, Guid Enrolment, IReadOnlyList<SectionStay> Stays, DateOnly? GoneOn)
     {
-        public bool IsTheirs(DateOnly givenOn) => (From is null || givenOn >= From) && (Until is null || givenOn < Until);
+        /// <summary>Set for a learner who left the school and came back, because another enrolment has the time before.</summary>
+        public DateOnly? BackOn { get; init; }
+
+        public bool IsTheirs(DateOnly givenOn) =>
+            (BackOn is null || givenOn >= BackOn) && (Stays.Count == 0 ? GoneOn is null || givenOn < GoneOn : Stays.Any(s => s.Covers(givenOn)));
+
+        public static Part Of(EarlierRecord record) => new(record.Class, record.Enrolment, record.Stays, record.GoneOn);
     }
 
-    private IReadOnlyDictionary<Guid, DateOnly>? _goneOn;
+    private IReadOnlyDictionary<Guid, SectionMember>? _listed;
 
-    private IReadOnlyDictionary<Guid, DateOnly> GoneOn =>
-        _goneOn ??= Members.Concat(Moved).Where(m => m.GoneOn is not null).ToDictionary(m => Guid.Parse(m.Enrolment.Id), m => m.GoneOn!.Value);
+    private IReadOnlyDictionary<Guid, SectionMember> Listed => _listed ??= Members.Concat(Moved).ToDictionary(m => Guid.Parse(m.Enrolment.Id));
+
+    private Part PartOf(SheetClass taught, Guid enrolment) =>
+        Listed.TryGetValue(enrolment, out var member) ? new Part(taught, enrolment, member.Stays, member.GoneOn) : new Part(taught, enrolment, [], null);
 
     /// <summary>
     /// The term grade of a learner. A grade locked in the class the learner was in before counts here too. Records of
@@ -78,7 +92,7 @@ internal sealed partial class GradeSheet
     /// <summary>What an earlier class by itself gives, whether it counts or not.</summary>
     public TermOutcome OfEarlier(EarlierRecord record, SheetTerm term)
     {
-        var today = WorkOut(record.Class, term, [new Part(record.Class, record.Enrolment, Until: record.GoneOn)]);
+        var today = WorkOut(record.Class, term, [Part.Of(record)]);
         return KeptBy(record.Class, record.Enrolment, term) is { } kept ? Beside(kept.Outcome, today) : today;
     }
 
@@ -93,11 +107,11 @@ internal sealed partial class GradeSheet
     private static TermOutcome Beside(TermOutcome kept, TermOutcome today) => kept.Kept(kept.From is null && kept.Decision is null ? today : null);
 
     private TermOutcome Alone(SheetClass taught, Guid enrolment, SheetTerm term) =>
-        WorkOut(taught, term, [new Part(taught, enrolment, Until: GoneOn.TryGetValue(enrolment, out var gone) ? gone : null)]);
+        WorkOut(taught, term, [PartOf(taught, enrolment)]);
 
     /// <summary>The assessments of an earlier class that were the learner's, with what is recorded for each.</summary>
     public IReadOnlyList<(SheetItem Item, RawScore Score)> ScoresIn(EarlierRecord record, SheetTerm term) =>
-        [.. ItemsOf(new Part(record.Class, record.Enrolment, Until: record.GoneOn), term).Select(i => (i, ScoreOf(i, record.Enrolment)))];
+        [.. ItemsOf(Part.Of(record), term).Select(i => (i, ScoreOf(i, record.Enrolment)))];
 
     /// <summary>Learning areas the learner was graded in before and that this section does not teach. The latest class of each stands for it.</summary>
     public List<SheetClass> NotTaughtHere(Guid enrolment)
@@ -185,8 +199,8 @@ internal sealed partial class GradeSheet
             case MovedTermChoice.EarlierSection when before.FirstOrDefault(e => e.Class.Id == decision.FromClass) is { } chosen:
                 return OfEarlier(chosen, term) with { From = EarlierClass.From(chosen) };
             case MovedTermChoice.BothSections:
-                var came = before.Max(e => e.GoneOn);
-                return WorkOut(taught, term, [new Part(taught, enrolment, came), .. before.Select(e => new Part(e.Class, e.Enrolment, Until: e.GoneOn))]);
+                var here = PartOf(taught, enrolment) with { BackOn = before.Where(e => e.Enrolment != enrolment).Max(e => e.GoneOn) };
+                return WorkOut(taught, term, [here, .. before.Select(Part.Of)]);
             case MovedTermChoice.NotCounted:
                 return None(term.Number, AnswerState.Refused, ["The school head decided that it does not count."]);
             default:

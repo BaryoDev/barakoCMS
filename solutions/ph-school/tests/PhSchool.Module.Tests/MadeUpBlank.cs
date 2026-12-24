@@ -93,8 +93,13 @@ internal sealed class MadeUpBlanksModule : IBarakoModule
 
     public int ContractVersion => ModuleContract.Version;
 
-    public string? Description => "The official forms, which also take the blanks the tests made up.";
+    public string? Description => "The official forms, which also take the blanks the tests made up, and a clock a test can set.";
 
-    public void ConfigureServices(IServiceCollection services, IConfiguration configuration) =>
+    public void ConfigureServices(IServiceCollection services, IConfiguration configuration)
+    {
         services.Replace(ServiceDescriptor.Singleton(MadeUpBlank.Forms.Value));
+        var clock = new TestClock();
+        services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock));
+        services.AddSingleton(clock);
+    }
 }

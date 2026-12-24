@@ -97,11 +97,13 @@ internal static class OneOfEach
         await add(school.Teacher, "term-lock", new { school.Class, school.Term });
         await add(school.Principal, "term-reopening", new { school.Class, school.Term, Reason = "Sample correction" });
 
+        // A day of this year that is also in the past while the tests run.
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, school.Year, ("EnrolmentOpensOn", "2026-01-02")), HttpStatusCode.OK);
         // Taught in one term only, so its final grade is already there to fail.
         var brief = await school.AddClassAsync(school.Section, school.Teacher, "SAMPLE-5", null, ("WeightGroup", "academic"), ("TermsTaught", "1"));
         await school.AddAsync(school.Registrar, "outside-grade", new { Class = brief, school.Term, Enrolment = enrolment, School = "Sample Other School", Grade = 70, Evidence = "Sample report card" });
         await ShouldBeAsync(await school.Teacher.PostAsync($"/api/schools/classes/{brief}/terms/{school.Term}/lock", null, TestContext.Current.CancellationToken), HttpStatusCode.OK);
-        await add(school.Registrar, "remedial-mark", new { Enrolment = enrolment, Subject = (await school.StoredAsync(brief))!.Data["Subject"], Mark = 80, CompletedOn = "2028-05-30" });
+        await add(school.Registrar, "remedial-mark", new { Enrolment = enrolment, Subject = (await school.StoredAsync(brief))!.Data["Subject"], Mark = 80, CompletedOn = "2026-01-05" });
         await add(school.Principal, "head-decision", new { Enrolment = enrolment, About = "absences", Exempted = false, DecidedOn = "2026-01-05", Reason = "Sample reason" });
         await add(school.Principal, "award-clearance", new { Enrolment = enrolment, HasDerogatoryRecord = false });
         await add(school.Registrar, "report-card-issue", new { Enrolment = enrolment, ThroughTerm = 1 });

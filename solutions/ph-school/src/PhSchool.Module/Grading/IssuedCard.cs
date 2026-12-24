@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using PhSchool.Module.Features;
 using PhSchool.Rules.Forms.Workbooks;
 using PhSchool.Rules.Grading.ReportCard;
 using PhSchool.Rules.Model;
@@ -31,6 +33,9 @@ internal sealed record IssuedCard(
     string SchoolHeadName,
     string Comment)
 {
+    /// <summary>Null on a draft, and on a card that was issued before it was printed.</summary>
+    public IssueStamp? Stamp { get; init; }
+
     public static IssuedCard From(ReportCard card) => new(
         card.IsDescriptive, card.ReportName, card.School.Name, card.Learner.Lrn, card.Learner.LastName, card.Learner.FirstName, card.Learner.MiddleName,
         card.Learner.NameExtension, card.Learner.Sex.ToString(), card.Section.Name, card.Section.GradeLevel.Value, card.Section.SchoolYear.StartYear,
@@ -47,16 +52,19 @@ internal sealed record IssuedCard(
     public byte[] ToWorkbook()
     {
         var card = new ReportCard(
-            IsDescriptive, ReportName, new School(string.Empty, SchoolName, null, null, null),
+            IsDescriptive, Stamp is null ? ReportName : $"{ReportName}, {Stamp.Edition}", new School(string.Empty, SchoolName, null, null, null),
             ToLearner(),
             new Section(string.Empty, Section, new GradeLevel(GradeLevel), new SchoolYear(SchoolYear), AdviserName),
-            ThroughTerm, Rows, GeneralAverage, Attendance, Notes, Remark, Legend, SchoolHeadName, Comment);
+            ThroughTerm, Rows, GeneralAverage, Attendance, Stamp?.Replaced is { } replaced ? [replaced, .. Notes] : Notes, Remark, Legend, SchoolHeadName, Comment);
         return XlsxWriter.Write(ReportCardForm.Draw(card).Workbook);
     }
 
     private Learner ToLearner() => new(string.Empty, Lrn, LastName, FirstName, MiddleName, NameExtension, Enum.Parse<Sex>(Sex), default);
 
-    /// <summary>What differs between this card and another of the same learner, in the words printed on both.</summary>
+    /// <summary>
+    /// What differs between this card and another of the same learner, in the words printed on both. A comment is
+    /// written for one card, so it is not compared.
+    /// </summary>
     public IEnumerable<CardDifference> Against(IssuedCard now)
     {
         var (was, then) = (Printed(), now.Printed());
@@ -73,7 +81,15 @@ internal sealed record IssuedCard(
             ["Remark"] = Remark,
             ["Name"] = string.Join(' ', new[] { LastName, FirstName, MiddleName, NameExtension }.OfType<string>()),
             ["LRN"] = Lrn ?? string.Empty,
+            ["Sex"] = Sex,
             ["Section"] = Section,
+            ["Grade level"] = GradeLevel.ToString(CultureInfo.InvariantCulture),
+            ["School"] = SchoolName,
+            ["Adviser"] = AdviserName ?? string.Empty,
+            ["School head"] = SchoolHeadName,
+            ["Report"] = ReportName,
+            ["Legend"] = Legend,
+            ["Notes"] = string.Join('\n', Notes),
         };
         foreach (var row in Rows)
         {
@@ -84,6 +100,7 @@ internal sealed record IssuedCard(
             }
 
             printed[$"{area}, final"] = row.Final;
+            printed[$"{area}, descriptor"] = row.Descriptor;
             printed[$"{area}, remark"] = row.Remark;
         }
 
@@ -94,6 +111,20 @@ internal sealed record IssuedCard(
 
         return printed;
     }
+}
+
+/// <summary>Which card of this learner and term it is.</summary>
+/// <param name="Version">The first one is 1.</param>
+/// <param name="IssuedOn">The day it was given out.</param>
+/// <param name="Replaces">The version before it, or null for the first one.</param>
+/// <param name="ReplacesIssuedOn">The day that one was given out.</param>
+internal sealed record IssueStamp(int Version, DateOnly IssuedOn, int? Replaces, DateOnly? ReplacesIssuedOn)
+{
+    [JsonIgnore]
+    public string Edition => $"version {Version}, issued on {IssuedOn.InWords()}";
+
+    [JsonIgnore]
+    public string? Replaced => Replaces is { } before && ReplacesIssuedOn is { } on ? $"Replaces version {before} of {on.InWords()}." : null;
 }
 
 /// <summary>One thing that is not the same any more as on an issued card.</summary>

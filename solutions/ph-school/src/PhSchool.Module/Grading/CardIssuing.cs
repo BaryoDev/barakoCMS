@@ -1,13 +1,14 @@
 using barakoCMS.Models;
 using Marten;
 using PhSchool.Module.ContentTypes;
+using PhSchool.Module.Features;
 using PhSchool.Module.Loading;
 using PhSchool.Module.Mapping;
 
 namespace PhSchool.Module.Grading;
 
 /// <summary>Makes the card that is about to be issued. The endpoint reads here what the hook of the entry found.</summary>
-internal sealed class CardIssuing(IDocumentSession session)
+internal sealed class CardIssuing(IDocumentSession session, TimeProvider clock)
 {
     private readonly SchoolEntries _entries = new(session);
 
@@ -28,8 +29,12 @@ internal sealed class CardIssuing(IDocumentSession session)
 
         var before = (await _entries.PointingAtAsync(SchoolTypes.ReportCardIssue, "Enrolment", enrolment.EntryId, SchoolEntries.MostInASection, ct))
             .Select(e => new EntryReader(e, SchoolTypes.ReportCardIssue))
-            .Count(e => e.RequiredInt("ThroughTerm") == throughTerm);
-        return (IssuedCard.From(made.Card.Value), before + 1, []);
+            .Where(e => e.RequiredInt("ThroughTerm") == throughTerm)
+            .MaxBy(e => e.RequiredInt("Version"));
+        var last = before?.RequiredInt("Version");
+        // At starts with the day where the school is.
+        var stamp = new IssueStamp((last ?? 0) + 1, clock.Today(), last, before is null ? null : EntryReader.TryDate(before.RequiredText("At")[..10], out var on) ? on : null);
+        return (IssuedCard.From(made.Card.Value) with { Stamp = stamp }, stamp.Version, []);
     }
 
     /// <summary>Nothing about the grades or attendance of the section is saved while a card is made, and one card of a school year is made at a time.</summary>

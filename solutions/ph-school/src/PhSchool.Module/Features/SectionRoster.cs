@@ -23,7 +23,7 @@ internal sealed class SectionRoster(SchoolEntries entries)
     public async Task<IReadOnlyList<SectionMember>> OfAsync(Guid section, CancellationToken ct)
     {
         var listed = await EnrolmentsAsync(section, ct);
-        return [.. await HereAsync(listed, ct), .. await MovedAsync(section, listed, ct)];
+        return [.. await HereAsync(section, listed, ct), .. await MovedAsync(section, listed, ct)];
     }
 
     public async Task<SectionEnrolments> EnrolmentsAsync(Guid section, CancellationToken ct)
@@ -39,13 +39,23 @@ internal sealed class SectionRoster(SchoolEntries entries)
         return new SectionEnrolments(here, [.. moved]);
     }
 
-    public async Task<IReadOnlyList<SectionMember>> HereAsync(SectionEnrolments listed, CancellationToken ct) =>
-        await ReadAsync(listed.Here, (_, enrolment, learner) => new SectionMember(enrolment, learner) { GoneOn = enrolment.LeftOn }, ct);
+    public async Task<IReadOnlyList<SectionMember>> HereAsync(Guid section, SectionEnrolments listed, CancellationToken ct) =>
+        await ReadAsync(
+            listed.Here,
+            (entry, enrolment, learner) => new SectionMember(enrolment, learner)
+            {
+                GoneOn = enrolment.LeftOn, Stays = SectionMoves.StaysIn(new EntryReader(entry, SchoolTypes.Enrolment), section),
+            },
+            ct);
 
     public async Task<IReadOnlyList<SectionMember>> MovedAsync(Guid section, SectionEnrolments listed, CancellationToken ct) =>
         await ReadAsync(
             listed.Moved,
-            (entry, enrolment, learner) => new SectionMember(enrolment, learner) { Moved = true, GoneOn = SectionMoves.LeftOn(new EntryReader(entry, SchoolTypes.Enrolment), section) },
+            (entry, enrolment, learner) =>
+            {
+                var read = new EntryReader(entry, SchoolTypes.Enrolment);
+                return new SectionMember(enrolment, learner) { Moved = true, GoneOn = SectionMoves.LeftOn(read, section), Stays = SectionMoves.StaysIn(read, section) };
+            },
             ct);
 
     /// <summary>The learners somebody teaches or advises in one year.</summary>

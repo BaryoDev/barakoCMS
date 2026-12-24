@@ -1,3 +1,4 @@
+using PhSchool.Module.Mapping;
 using PhSchool.Rules.Forms;
 using PhSchool.Rules.Model;
 using static PhSchool.Rules.Forms.FormData;
@@ -12,6 +13,9 @@ internal sealed record SectionMember(Enrolment Enrolment, Learner Learner)
 
     /// <summary>The first day this learner was not in this section any more, or null while they are here and when nobody recorded it.</summary>
     public DateOnly? GoneOn { get; init; }
+
+    /// <summary>Every time this learner was in this section. None when nobody recorded it.</summary>
+    public IReadOnlyList<SectionStay> Stays { get; init; } = [];
 
     /// <summary>The status as a list of this section shows it.</summary>
     public string Standing => Moved ? "Moved" : Enrolment.Status.ToString();

@@ -41,6 +41,13 @@ internal abstract class GradeHook(IDocumentSession session) : SchoolHook
         return (await TermStates.OfAsync(Entries, taught.EntryId, term.EntryId, ct)).Locked ? [TermIsLocked] : [];
     }
 
+    /// <summary>Why nothing new is recorded in a term the learning area is not taught in, or an empty list. The report card has no place for it.</summary>
+    protected static async Task<IReadOnlyList<string>> TaughtProblemsAsync(IContentHookContext context, EntryReader taught, EntryReader termOf, CancellationToken ct)
+    {
+        var number = (await FollowAsync(context, termOf, "Term", SchoolTypes.Term, ct)).RequiredInt("Number");
+        return SheetClasses.TermsTaughtOf(taught) is { } terms && !terms.Contains(number) ? [$"This class is not taught in term {number}."] : [];
+    }
+
     protected static async Task<IReadOnlyList<string>> SeatProblemsAsync(IContentHookContext context, EntryReader taught, EntryReader entry, CancellationToken ct) =>
         (await FollowAsync(context, entry, "Enrolment", SchoolTypes.Enrolment, ct)).Reference("Section") != taught.RequiredReference("Section")
             ? ["The learner is not in the section of this class."]
