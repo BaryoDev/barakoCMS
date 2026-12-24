@@ -9,7 +9,7 @@ internal sealed class Receipts
     private readonly ILookup<(string Learner, string Programme), SubsidyPayment> _onAccount;
     private readonly ILookup<(string Learner, string Programme), VoucherBillingLine> _cancelled;
     private readonly HashSet<string> _programmesOnAccounts;
-    private readonly HashSet<(string Learner, string Programme)> _said = [];
+    private readonly HashSet<(string Learner, string Programme)> _reported = [];
 
     public Receipts(VoucherIndex index)
     {
@@ -36,8 +36,30 @@ internal sealed class Receipts
     /// <summary>Cancelled lines that say money was received for them.</summary>
     public IReadOnlyList<VoucherBillingLine> OnCancelledLines(string learner, string programme) => [.. _cancelled[(learner, programme)]];
 
-    /// <summary>True when a finding already says that the money of this learner goes back.</summary>
-    public bool IsSaid(string learner, string programme) => _said.Contains((learner, programme));
+    /// <summary>What was received and not returned, from the account when it shows anything, or else from the lines.</summary>
+    public Centavos Kept(string learner, string programme, IEnumerable<VoucherBillingLine>? lines = null)
+    {
+        IReadOnlyList<SubsidyPayment> account = OnAccount(learner, programme);
+        return new Centavos(account.Count > 0
+            ? account.Sum(p => p.Amount.Value)
+            : (lines ?? OnCancelledLines(learner, programme)).Sum(l => l.ReceivedAmount?.Value ?? 0));
+    }
+
+    /// <summary>True when a finding already speaks of the money of this learner.</summary>
+    public bool IsReported(string learner, string programme) => _reported.Contains((learner, programme));
+
+    public void Report(IEnumerable<(string Learner, string Programme)> people) => _reported.UnionWith(people);
+
+    /// <summary>What the programme paid more than once when several lines bill one part of the year.</summary>
+    public Centavos PaidAgain(LearnerCase learner, string programme, IReadOnlyList<VoucherBillingLine> repeated)
+    {
+        long again = repeated
+            .GroupBy(l => l.Instalment)
+            .Sum(g => g.Sum(l => l.ReceivedAmount?.Value ?? 0) - g.Max(l => l.ReceivedAmount?.Value ?? 0));
+        IReadOnlyList<VoucherBillingLine> all = learner.LinesOf(programme);
+        long once = all.Sum(l => l.ReceivedAmount?.Value ?? 0) - again;
+        return new Centavos(Math.Clamp(Kept(learner.LearnerId, programme, all).Value - once, 0, again));
+    }
 
     /// <summary>The end of a sentence that takes these lines off the bill, empty when nothing was received for them.</summary>
     public string GoesBack(LearnerCase learner, IReadOnlyList<VoucherBillingLine> lines)
@@ -45,14 +67,13 @@ internal sealed class Receipts
         long received = 0;
         foreach (IGrouping<string, VoucherBillingLine> programme in lines.GroupBy(l => l.ProgrammeId, StringComparer.Ordinal))
         {
-            long onLines = programme.Sum(l => l.ReceivedAmount?.Value ?? 0);
-            IReadOnlyList<SubsidyPayment> account = OnAccount(learner.LearnerId, programme.Key);
-            bool isAll = programme.Count() == learner.LinesOf(programme.Key).Count;
-            long back = isAll && account.Count > 0 ? account.Sum(p => p.Amount.Value) : onLines;
-            if (back > 0)
+            List<VoucherBillingLine> own = [.. programme];
+            bool isAll = own.Count == learner.LinesOf(programme.Key).Count;
+            long back = isAll ? Kept(learner.LearnerId, programme.Key, own).Value : own.Sum(l => l.ReceivedAmount?.Value ?? 0);
+            received += Math.Max(back, 0);
+            if (isAll || back > 0)
             {
-                received += back;
-                _said.Add((learner.LearnerId, programme.Key));
+                _reported.Add((learner.LearnerId, programme.Key));
             }
         }
 

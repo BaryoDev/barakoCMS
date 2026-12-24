@@ -130,13 +130,15 @@ public sealed record SubsidyCredit(
     Centavos Amount);
 
 /// <summary>Money from a programme on a learner's account. What went back, or was voided, is a record with a negative amount.</summary>
+/// <remarks><c>TakesBackId</c>: The payment that this record voids, so that a wrong date on it is no longer looked at.</remarks>
 public sealed record SubsidyPayment(
     string Id,
     string LearnerId,
     string ProgrammeId,
     SchoolYear SchoolYear,
     Centavos Amount,
-    DateOnly ReceivedOn);
+    DateOnly ReceivedOn,
+    string? TakesBackId = null);
 
 /// <remarks>
 /// <para><c>SchoolYear</c>: The year the document is for, null for one that does not change, such as a birth certificate.</para>

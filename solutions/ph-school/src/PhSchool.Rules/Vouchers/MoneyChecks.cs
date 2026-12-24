@@ -1,7 +1,7 @@
 namespace PhSchool.Rules.Vouchers;
 
 /// <summary>Whether the bill, the grant and the learner's account say the same amount.</summary>
-internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantChecks grants)
+internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantChecks grants, Receipts receipts)
 {
     private const int EnoughToBlameThePosting = 5;
 
@@ -126,8 +126,14 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
             claim.Records,
             $"Learner {claim.Learner.LearnerId} is billed {(isOver ? "more" : "less")} than the grant.",
             $"Line(s) {Text.Lines(claim.Lines)} come to PHP {claim.Billed} and grant {claim.Grant.Id} is PHP {claim.Grant.Amount}, a difference of PHP {(isOver ? -difference : difference)}.",
-            isOver ? "Check the award notice and correct the bill or the grant." : "Check the award notice. If the grant is right, the school is asking for too little.");
+            isOver ? $"Check the award notice and correct the bill or the grant.{PaidOver(claim)}" : "Check the award notice. If the grant is right, the school is asking for too little.");
         return true;
+    }
+
+    private string PaidOver(Claim claim)
+    {
+        Centavos over = receipts.Kept(claim.Learner.LearnerId, claim.Programme, claim.Lines) - claim.Grant.Amount;
+        return over > Centavos.Zero ? $" If the grant is right, the money above it goes back: PHP {over}." : string.Empty;
     }
 
     private bool IsWholeYear(Claim claim) =>
@@ -323,7 +329,7 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
         Centavos credited = Total(own.Select(c => c.Amount));
         bool isExpected = index.IsBilled(own.Key.Learner, own.Key.Programme)
             || index.GrantsOf(own.Key.Learner, own.Key.Programme).Any(g => g.Status == GrantStatus.Active || (g.Status == GrantStatus.Ended && !isBilling));
-        if (credited == Centavos.Zero || isExpected)
+        if (credited == Centavos.Zero || isExpected || receipts.IsReported(own.Key.Learner, own.Key.Programme))
         {
             return;
         }

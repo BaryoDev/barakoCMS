@@ -15,11 +15,12 @@ public static class VoucherCheck
         GrantFinder finder = new(index);
         AttendanceView attendance = new(index);
         Receipts receipts = new(index);
-        IdentityChecks identity = new(index, log, finder);
+        IdentityChecks identity = new(index, log, finder, receipts);
         StandingChecks standing = new(index, log, finder, attendance, receipts);
-        GrantChecks grants = new(index, log, finder);
+        GrantChecks grants = new(index, log, finder, receipts);
         ContinuingChecks continuing = new(index, log, grants);
-        MoneyChecks money = new(index, log, grants);
+        MoneyChecks money = new(index, log, grants, receipts);
+        ReceiptChecks received = new(index, log, grants, receipts);
         CoverageChecks coverage = new(index, log, continuing, attendance);
         ReadinessChecks readiness = new(index, log);
 
@@ -47,7 +48,9 @@ public static class VoucherCheck
         continuing.Repeaters();
         continuing.Transferees();
         new DocumentChecks(index, log, grants).Missing();
+        new UnclaimedMoney(index, log, receipts).Report();
         money.AgainstTheGrant();
+        received.AgainstTheLines();
         money.AgainstTheLedger();
         grants.EndedGrantsOnDrafts();
         money.AgainstTheCharges();
@@ -57,6 +60,7 @@ public static class VoucherCheck
         standing.UndecidedStanding();
         readiness.InputsNotSupplied();
         readiness.ProgrammeRules();
+        received.NotOnTheAccounts();
         readiness.WaitingForPayment();
         return log.Finish();
     }

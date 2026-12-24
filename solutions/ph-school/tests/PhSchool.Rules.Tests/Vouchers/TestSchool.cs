@@ -289,7 +289,6 @@ internal sealed class TestSchool
         {
             Centavos half = new(amount.Value / 2);
             Lines.Add(line with { Id = line.Id + "-1", BillingId = line.BillingId + "-1", Amount = half, Instalment = 1, Status = BillingLineStatus.Paid, ReceivedAmount = half, ReceivedOn = PaidOn });
-            Payments.Add(new SubsidyPayment($"payment-{programme}-{id}", id, programme, Year, half, PaidOn));
             Lines.Add(line with { Id = line.Id + "-2", BillingId = line.BillingId + "-2", Amount = amount - half, Instalment = 2, Status = BillingLineStatus.Draft });
         }
         else
@@ -300,6 +299,11 @@ internal sealed class TestSchool
         if (withLedgerAndPapers)
         {
             Credits.Add(new SubsidyCredit($"credit-{programme}-{id}", id, programme, Year, amount));
+            if (programme == Senior)
+            {
+                Payments.Add(new SubsidyPayment($"payment-{programme}-{id}", id, programme, Year, new Centavos(amount.Value / 2), PaidOn));
+            }
+
             FilePapers(id);
         }
     }

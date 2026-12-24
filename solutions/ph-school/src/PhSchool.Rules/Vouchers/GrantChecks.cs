@@ -3,7 +3,7 @@ using PhSchool.Rules.Model;
 namespace PhSchool.Rules.Vouchers;
 
 /// <summary>Whether the learner has the grant that is billed, and may use it in this grade and this school.</summary>
-internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinder finder)
+internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinder finder, Receipts receipts)
 {
     private readonly ILookup<(string Programme, string Certificate), VoucherGrant> _unbilledByCertificate = index.Grants
         .Where(g => g.Status == GrantStatus.Active && Number.Normal(g.CertificateNumber) is not null && !index.IsBilled(g.LearnerId, g.ProgrammeId))
@@ -42,7 +42,7 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
                 isToCome ? FindingSeverity.Error : FindingSeverity.Warning,
                 [.. Ref.Lines(lines), .. lines.Select(l => Ref.Billing(l.BillingId)), .. lines.Select(l => Ref.Learner(l.LearnerId))],
                 $"{lines.Count()} billing line(s) are dated {lines.Key}, which does not fit the billing.",
-                $"Line(s) {Text.Lines(lines)}, on billing(s) {Text.Ids(lines.Select(l => l.BillingId))}. "
+                $"Line(s) {Text.Lines(lines)}, on bill(s) {Text.Ids(lines.Select(l => l.BillingId))}. "
                 + (isToCome ? $"That year comes after {index.Year}." : "Most lines of the billing are for another school year."),
                 "Correct the school year on the line, or move the line to the billing of its own year.");
         }
@@ -61,16 +61,21 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
                 IReadOnlyList<VoucherBillingLine> lines = learner.LinesOf(programme);
                 IReadOnlyList<VoucherGrant> pending = index.GrantsOf(learner.LearnerId, programme);
                 index.Corrected.Drop(lines);
+                string? other = learner.ProgrammeIds.FirstOrDefault(p => index.GrantFor(learner, p) is not null);
                 string found = pending.Count == 0
-                    ? $"No grant is on record for {index.Year}."
+                    ? $"No grant is on record{(other is null ? string.Empty : $" under {programme}")} for {index.Year}."
                     : $"Grant(s) {Text.Ids(pending.Select(g => g.Id))} are still pending, not awarded.";
                 log.Add(
                     VoucherCodes.NoGrant,
                     FindingSeverity.Error,
                     [.. Ref.Lines(lines), Ref.Learner(learner.LearnerId), .. pending.Select(Ref.Grant)],
-                    $"Learner {learner.LearnerId} is billed under {programme} without a grant.",
-                    $"{found} The billing line(s) are {Text.Lines(lines)}.{finder.Hint(learner)}",
-                    "Find the award notice and enter the grant, or take the line off the billing.",
+                    other is null
+                        ? $"Learner {learner.LearnerId} is billed under {programme} without a grant."
+                        : $"Learner {learner.LearnerId} is billed in two programmes, {other} and {programme}, and has a grant only in {other}.",
+                    $"{found} The billing line(s) {(other is null ? "are" : $"under {programme} are")} {Text.Lines(lines)}.{finder.Hint(learner)}",
+                    other is null
+                        ? $"Find the award notice and enter the grant, or take the line off the billing{receipts.GoesBack(learner, lines)}."
+                        : $"Keep the programme the learner was awarded, {other}, and take the other line off the billing{receipts.GoesBack(learner, lines)}.",
                     Ra12327.FalseClaims);
             }
         }
@@ -93,7 +98,7 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
         IReadOnlyList<VoucherBillingLine> lines = learner.LinesOf(programme);
         RecordRef[] records = [.. Ref.Lines(lines), Ref.Learner(learner.LearnerId), Ref.Grant(grant)];
         string problem = $"Learner {learner.LearnerId} is billed on a grant that has ended.";
-        const string action = "Check the date the grant ended. If it is right, take the line off the billing.";
+        string Action() => $"Check the date the grant ended. If it is right, take the line off the billing{receipts.GoesBack(learner, lines)}.";
         DateOnly? cutOff = lines.Max(index.CutOffFor);
         if (grant.EndedOn is not { } ended)
         {
@@ -116,7 +121,7 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
                 records,
                 problem,
                 $"Grant {grant.Id} ended on {Text.Day(ended)}, before the learner enrolled for {index.Year}.",
-                action,
+                Action(),
                 Ra12327.FalseClaims);
         }
         else if (cutOff is { } date && ended < date)
@@ -129,7 +134,7 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
                 records,
                 problem,
                 $"Grant {grant.Id} ended on {Text.Day(ended)} and the billing cut-off is {Text.Day(date)}.",
-                action);
+                Action());
         }
         else if (cutOff is null && !IsOnADraft(lines) && index.Programmes.TryGetValue(programme, out VoucherProgramme? known))
         {

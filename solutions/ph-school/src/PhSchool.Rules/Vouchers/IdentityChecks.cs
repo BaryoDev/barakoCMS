@@ -3,7 +3,7 @@ using PhSchool.Rules.Model;
 namespace PhSchool.Rules.Vouchers;
 
 /// <summary>Who is on the bill, and whether the same child is there twice.</summary>
-internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFinder finder)
+internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFinder finder, Receipts receipts)
 {
     private readonly ILookup<string, string> _notBilledByLrn = index.Learners.Keys
         .Where(id => index.CaseOf(id) is null && index.WellFormedLrn(id) is not null)
@@ -21,7 +21,7 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
                 Ref.Case(learner),
                 "A learner is billed who is not in the school's learner list.",
                 $"Line(s) {Text.Lines(learner.Lines)} name learner {learner.LearnerId}, and no such record exists.{finder.Hint(learner)}",
-                "Find out who the line is for. Correct it, or take it off the billing.",
+                $"Find out who the line is for. Correct it, or take it off the billing{receipts.GoesBack(learner, learner.Lines)}.",
                 Ra12327.FalseClaims);
         }
     }
@@ -118,13 +118,14 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
             }
 
             learner.BilledTwice = true;
+            Centavos paidAgain = repeated.Distinct().GroupBy(l => l.ProgrammeId).Aggregate(Centavos.Zero, (sum, g) => sum + receipts.PaidAgain(learner, g.Key, [.. g]));
             log.Add(
                 VoucherCodes.SameLearnerTwice,
                 FindingSeverity.Error,
                 Ref.Lines(repeated).Append(Ref.Learner(learner.LearnerId)),
                 $"Learner {learner.LearnerId} is billed more than once for the same part of the year.",
                 $"Lines {Text.Lines(repeated)} are for the same programme and the same instalment.",
-                "Cancel the extra line. The amounts for this learner are checked after that.");
+                $"Cancel the extra line{(paidAgain > Centavos.Zero ? $", and the money paid for it goes back: PHP {paidAgain}" : string.Empty)}. The amounts for this learner are checked after that.");
         }
     }
 

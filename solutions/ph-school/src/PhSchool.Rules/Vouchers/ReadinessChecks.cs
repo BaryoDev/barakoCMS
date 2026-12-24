@@ -6,6 +6,7 @@ internal sealed class ReadinessChecks(VoucherIndex index, FindingLog log)
     public void InputsNotSupplied()
     {
         VoucherRecords records = index.Records;
+        bool hasPaidLines = index.LiveLines.Any(l => l.Status == BillingLineStatus.Paid);
         (object? Input, string Name, string Effect)[] inputs =
         [
             (records.Attendance is { Count: > 0 } ? records.Attendance : null, "Attendance", "Whether billed learners attended was not checked."),
@@ -15,6 +16,7 @@ internal sealed class ReadinessChecks(VoucherIndex index, FindingLog log)
             (records.BillingSummary, "The billing summary by grade", "The lines were not compared with the summary."),
             (records.Slots, "The slot allotment", "Whether there are more grantees than slots was not checked."),
             (records.TransferRecords, "Transfer records from other schools", "Whether another school billed the same learner was not checked."),
+            (records.SubsidyPayments is null && hasPaidLines ? null : true, "Payments of the programmes on the accounts", "What the accounts show was not compared with what was billed."),
             (records.Receivables, "Unpaid billings", "How long the school has waited for payment was not checked."),
         ];
         foreach ((_, string name, string effect) in inputs.Where(i => i.Input is null))
@@ -107,39 +109,95 @@ internal sealed class ReadinessChecks(VoucherIndex index, FindingLog log)
         }
     }
 
+    /// <summary>How long each bill waited or still waits. The government's delay is no mistake of the school, so it is a note.</summary>
     public void WaitingForPayment()
     {
-        foreach (BillingReceivable billing in (index.Records.Receivables ?? []).Where(r => r.PaidOn is null).OrderBy(r => r.BillingId, StringComparer.Ordinal))
+        ILookup<string, BillingLineStatus> states = index.AllLiveLines.ToLookup(l => l.BillingId, l => l.Status, StringComparer.Ordinal);
+        foreach (BillingReceivable bill in (index.Records.Receivables ?? []).OrderBy(r => r.BillingId, StringComparer.Ordinal))
         {
-            PolicyValue<int>? days = index.Programmes.GetValueOrDefault(billing.ProgrammeId)?.DaysToPay;
-            if (billing.DocumentsCompleteOn is not { } complete || index.Records.AsOf is not { } today)
+            List<BillingLineStatus> lines = [.. states[bill.BillingId]];
+            if (bill.PaidOn is { } paid)
             {
-                log.Add(
-                    VoucherCodes.AwaitingPayment,
-                    FindingSeverity.Info,
-                    [Ref.Billing(billing.BillingId)],
-                    $"Billing {billing.BillingId} is unpaid and its age cannot be told.",
-                    billing.DocumentsCompleteOn is null ? "The day its documents were complete is not recorded." : "The day of this check was not given.",
-                    "Enter the date. The government's time to pay runs from complete documents.",
-                    days?.Source);
-                continue;
+                ReportPaidLate(bill, paid);
+                ReportNoBillDay(bill, lines);
             }
-
-            int age = today.DayNumber - complete.DayNumber;
-            string evidence = (age < 0
-                    ? $"Its documents are recorded as complete on {Text.Day(complete)}, which is after the day of this check, {Text.Day(today)}. "
-                    : $"Its documents were complete on {Text.Day(complete)}, {age} day(s) ago. ")
-                + (days is { IsKnown: true } ? Due(complete, age, days.Value) : "How long the government has to pay is not known.");
-            log.Add(
-                VoucherCodes.AwaitingPayment,
-                FindingSeverity.Info,
-                [Ref.Billing(billing.BillingId)],
-                $"Billing {billing.BillingId} under {billing.ProgrammeId} is not paid yet.",
-                evidence,
-                "Follow it up with the programme office. The wait never blocks a learner's enrolment, exams or records.",
-                days?.Source);
+            else if (lines.Count > 0 && lines.All(l => l == BillingLineStatus.Paid))
+            {
+                ReportNoBillDay(bill, lines);
+                AddWaiting(
+                    bill,
+                    $"Every line of bill {bill.BillingId} is marked paid, and the bill has no day of payment.",
+                    "Whether it was paid in time cannot be told.",
+                    "Enter the day the bill was paid.");
+            }
+            else if (lines.Count == 0 || lines.Any(l => l != BillingLineStatus.Draft))
+            {
+                ReportUnpaid(bill);
+            }
         }
     }
+
+    private void ReportUnpaid(BillingReceivable bill)
+    {
+        PolicyValue<int>? days = DaysToPay(bill);
+        if (bill.DocumentsCompleteOn is not { } complete || index.Records.AsOf is not { } today)
+        {
+            AddWaiting(
+                bill,
+                $"Bill {bill.BillingId} is unpaid and its age cannot be told.",
+                bill.DocumentsCompleteOn is null ? "The day its documents were complete is not recorded." : "The day of this check was not given.",
+                "Enter the date. The government's time to pay runs from complete documents.");
+            return;
+        }
+
+        int age = today.DayNumber - complete.DayNumber;
+        string evidence = (age < 0
+                ? $"Its documents are recorded as complete on {Text.Day(complete)}, which is after the day of this check, {Text.Day(today)}. "
+                : $"Its documents were complete on {Text.Day(complete)}, {age} day(s) ago. ")
+            + (days is { IsKnown: true } ? Due(complete, age, days.Value) : "How long the government has to pay is not known.");
+        AddWaiting(
+            bill,
+            $"Bill {bill.BillingId} under {bill.ProgrammeId} is not paid yet.",
+            evidence,
+            "Follow it up with the programme office. The wait never blocks a learner's enrolment, exams or records.");
+    }
+
+    private void ReportPaidLate(BillingReceivable bill, DateOnly paid)
+    {
+        if (DaysToPay(bill) is not { IsKnown: true } days || bill.DocumentsCompleteOn is not { } complete || paid <= complete.AddDays(days.Value))
+        {
+            return;
+        }
+
+        DateOnly due = complete.AddDays(days.Value);
+        log.Add(
+            VoucherCodes.PaidLate,
+            FindingSeverity.Info,
+            [Ref.Billing(bill.BillingId)],
+            $"Bill {bill.BillingId} was paid late by the programme.",
+            $"Its documents were complete on {Text.Day(complete)}, so it was due by {Text.Day(due)}. It was paid on {Text.Day(paid)}, {paid.DayNumber - due.DayNumber} day(s) after that.",
+            "Nothing on the bill is wrong. Keep the dates in case the programme office asks, or if the school wants to ask.",
+            days.Source);
+    }
+
+    private void ReportNoBillDay(BillingReceivable bill, List<BillingLineStatus> lines)
+    {
+        if (bill.BilledOn is null && lines.Contains(BillingLineStatus.Paid))
+        {
+            log.Add(
+                VoucherCodes.InputMissing,
+                FindingSeverity.Info,
+                [Ref.Billing(bill.BillingId)],
+                $"The day bill {bill.BillingId} was made is not written down.",
+                "Whether money came in before the bill was made was not checked.",
+                "Enter the date on the bill.");
+        }
+    }
+
+    private PolicyValue<int>? DaysToPay(BillingReceivable bill) => index.Programmes.GetValueOrDefault(bill.ProgrammeId)?.DaysToPay;
+
+    private void AddWaiting(BillingReceivable bill, string problem, string evidence, string action) =>
+        log.Add(VoucherCodes.AwaitingPayment, FindingSeverity.Info, [Ref.Billing(bill.BillingId)], problem, evidence, action, DaysToPay(bill)?.Source);
 
     private static string Due(DateOnly complete, int age, int days) =>
         age > days

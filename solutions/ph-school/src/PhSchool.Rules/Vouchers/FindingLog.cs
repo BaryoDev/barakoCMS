@@ -99,6 +99,9 @@ internal static class Ref
     public static IEnumerable<RecordRef> Enrolments(IEnumerable<Model.Enrolment> enrolments) =>
         enrolments.Select(e => new RecordRef(RecordKind.Enrolment, e.Id));
 
+    public static IEnumerable<RecordRef> Payments(IEnumerable<SubsidyPayment> payments) =>
+        payments.Select(p => new RecordRef(RecordKind.SubsidyPayment, p.Id));
+
     public static IEnumerable<RecordRef> Case(LearnerCase learner) => Lines(learner.Lines).Append(Learner(learner.LearnerId));
 
     public static IEnumerable<RecordRef> Cases(IEnumerable<LearnerCase> learners) => learners.SelectMany(Case);

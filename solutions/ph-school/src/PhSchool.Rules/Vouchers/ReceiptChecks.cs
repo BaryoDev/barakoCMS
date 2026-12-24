@@ -1,0 +1,332 @@
+using PhSchool.Rules.Model;
+
+namespace PhSchool.Rules.Vouchers;
+
+/// <summary>Whether the money the programmes paid is the money that was billed, no more and no less, and in the right order.</summary>
+internal sealed class ReceiptChecks
+{
+    private readonly VoucherIndex _index;
+    private readonly FindingLog _log;
+    private readonly GrantChecks _grants;
+    private readonly Receipts _receipts;
+    private readonly ReceiptLog _found;
+    private readonly Dictionary<string, BillingReceivable> _bills;
+
+    public ReceiptChecks(VoucherIndex index, FindingLog log, GrantChecks grants, Receipts receipts)
+    {
+        _index = index;
+        _log = log;
+        _grants = grants;
+        _receipts = receipts;
+        _found = new ReceiptLog(index, log);
+        _bills = (index.Records.Receivables ?? []).GroupBy(b => b.BillingId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+    }
+
+    /// <summary>One learner under one programme: what is billed, and what came in for it.</summary>
+    private sealed class Claim(LearnerCase learner, string programme, Receipts receipts)
+    {
+        public LearnerCase Learner { get; } = learner;
+
+        public string Programme { get; } = programme;
+
+        public IReadOnlyList<VoucherBillingLine> Lines { get; } = learner.LinesOf(programme);
+
+        public IReadOnlyList<SubsidyPayment> Account { get; } = receipts.OnAccount(learner.LearnerId, programme);
+
+        public List<VoucherBillingLine> Paid => [.. Lines.Where(l => l.Status == BillingLineStatus.Paid)];
+
+        public List<VoucherBillingLine> Sent => [.. Lines.Where(l => l.Status == BillingLineStatus.Sent)];
+
+        public Centavos OnAccount => Total(Account.Select(p => p.Amount));
+
+        /// <summary>What came in beyond the lines marked paid.</summary>
+        public Centavos Beyond => Account.Count > 0
+            ? OnAccount - Total(Paid.Select(l => l.Amount))
+            : Total(Lines.Except(Paid).Select(l => l.ReceivedAmount ?? Centavos.Zero));
+
+        public string Describe(IReadOnlyList<VoucherBillingLine> lines, bool isOnAccounts)
+        {
+            string onLines = lines.All(l => l.ReceivedAmount is null) ? "The line(s) name no amount received" : $"The line(s) say PHP {Total(lines.Select(l => l.ReceivedAmount ?? Centavos.Zero))} was received";
+            string onAccount = Account.Count > 0 ? $", and the account shows PHP {OnAccount} from the programme" : isOnAccounts ? ", and the account shows no payment from the programme" : string.Empty;
+            return $"Line(s) {Text.Lines(lines)} bill PHP {Total(lines.Select(l => l.Amount))}. {onLines}{onAccount}.";
+        }
+    }
+
+    public void AgainstTheLines()
+    {
+        foreach ((LearnerCase learner, string programme) in _grants.Claims().Where(c =>
+            c.Learner is { BilledTwice: false, AmountReported: false, TwoProgrammesReported: false } && !_receipts.IsReported(c.Learner.LearnerId, c.Programme)))
+        {
+            Claim claim = new(learner, programme, _receipts);
+            bool isOrderReported = ReportCancelled(claim) || ReportTooMuch(claim) || ReportNotMarked(claim) || ReportPaidLines(claim);
+            if (!isOrderReported)
+            {
+                CheckDates(claim);
+            }
+        }
+
+        BillsMarkedPaid();
+        _found.Finish(_receipts);
+    }
+
+    private bool ReportCancelled(Claim claim)
+    {
+        List<VoucherBillingLine> cancelled =
+        [
+            .. _receipts.OnCancelledLines(claim.Learner.LearnerId, claim.Programme).Where(c => !claim.Paid.Any(l => l.Instalment == c.Instalment && l.ReceivedAmount == c.ReceivedAmount && l.ReceivedOn == c.ReceivedOn)),
+        ];
+        Centavos kept = claim.Account.Count > 0 ? claim.Beyond : Total(cancelled.Select(l => l.ReceivedAmount!.Value));
+        if (cancelled.Count == 0 || kept <= Centavos.Zero)
+        {
+            return false;
+        }
+
+        _receipts.Report([(claim.Learner.LearnerId, claim.Programme)]);
+        List<VoucherBillingLine> again = [.. claim.Lines.Where(l => cancelled.Any(c => c.Instalment is null || l.Instalment is null || c.Instalment == l.Instalment))];
+        _log.Add(
+            VoucherCodes.PaidLineCancelled,
+            again.Count > 0 ? FindingSeverity.Error : FindingSeverity.Warning,
+            [.. Ref.Lines(cancelled), .. Ref.Case(claim.Learner), .. Ref.Payments(claim.Account)],
+            again.Count > 0
+                ? $"The programme already paid for learner {claim.Learner.LearnerId}, and the same part of the year is billed again."
+                : $"The programme paid for a line of learner {claim.Learner.LearnerId} that is now cancelled.",
+            $"Line(s) {Text.Lines(cancelled)} were cancelled, and PHP {kept} paid for them is still here."
+            + (again.Count > 0 ? $" Line(s) {Text.Lines(again)} bill it again." : string.Empty),
+            again.Count > 0
+                ? "If the new line only replaces the old one, mark it paid with the same amount and day. If not, take it off the billing. The programme must not be asked twice."
+                : $"If the line was rightly cancelled, the money goes back: PHP {kept}. Post the return with its day.");
+        return true;
+    }
+
+    private bool ReportTooMuch(Claim claim)
+    {
+        List<VoucherBillingLine> billed = [.. claim.Paid, .. claim.Sent];
+        Centavos onLines = Total(billed.Where(l => l.ReceivedAmount > l.Amount).Select(l => l.ReceivedAmount!.Value - l.Amount));
+        Centavos onAccount = billed.Count == 0 ? Centavos.Zero : claim.OnAccount - Total(billed.Select(l => l.Amount));
+        Centavos extra = onLines > onAccount ? onLines : onAccount;
+        if (extra <= Centavos.Zero)
+        {
+            return false;
+        }
+
+        _found.Add(new Receipt(
+            VoucherCodes.PaidTooMuch,
+            FindingSeverity.Error,
+            claim.Learner,
+            billed,
+            claim.Account,
+            extra,
+            $"More was received from the programme than was billed for learner {claim.Learner.LearnerId}.",
+            $"{claim.Describe(billed, isOnAccounts: false)} That is PHP {extra} too much.",
+            amount => $"Look at the bank record. If the programme paid too much, the money goes back: PHP {amount}. If a payment was entered twice, void one."));
+        return true;
+    }
+
+    private bool ReportNotMarked(Claim claim)
+    {
+        if (claim.Beyond <= Centavos.Zero)
+        {
+            return false;
+        }
+
+        List<VoucherBillingLine> sent = claim.Sent;
+        if (sent.Count > 0)
+        {
+            _found.Add(new Receipt(
+                VoucherCodes.NotMarkedPaid,
+                FindingSeverity.Warning,
+                claim.Learner,
+                sent,
+                claim.Account,
+                claim.Beyond,
+                $"Money came in for learner {claim.Learner.LearnerId}, and the billing line is not marked paid.",
+                $"Line(s) {Text.Lines(sent)} bill PHP {Total(sent.Select(l => l.Amount))}, and PHP {claim.Beyond} was received that no paid line accounts for.",
+                _ => "Mark the line paid with the amount and the day it was received. If the money was for something else, correct the entry."));
+            return true;
+        }
+
+        if (claim.Paid.Count > 0)
+        {
+            return false;
+        }
+
+        _found.Add(new Receipt(
+            VoucherCodes.PaidBeforeBilled,
+            FindingSeverity.Warning,
+            claim.Learner,
+            claim.Lines,
+            claim.Account,
+            claim.Beyond,
+            $"Money from the programme is recorded for learner {claim.Learner.LearnerId}, whose bill was never sent.",
+            $"PHP {claim.Beyond} was received, and line(s) {Text.Lines(claim.Lines)} are still a draft.",
+            _ => "Mark the bill as sent if it went out. If it did not, find out what the money was for."));
+        return true;
+    }
+
+    private bool ReportPaidLines(Claim claim)
+    {
+        List<VoucherBillingLine> paid = claim.Paid;
+        if (paid.Count == 0)
+        {
+            return false;
+        }
+
+        bool isOnAccounts = _receipts.AreOnAccounts(claim.Programme);
+        List<VoucherBillingLine> without = [.. paid.Where(l => l.ReceivedAmount is null)];
+        Centavos billed = Total(paid.Select(l => l.Amount));
+        Centavos received = Total(paid.Select(l => l.ReceivedAmount ?? Centavos.Zero));
+        string id = claim.Learner.LearnerId;
+        if (without.Count > 0)
+        {
+            _found.Add(new Receipt(
+                VoucherCodes.PaymentIncomplete, FindingSeverity.Warning, claim.Learner, without, claim.Account, Total(without.Select(l => l.Amount)),
+                $"The billing line of learner {id} is marked paid with no amount received.",
+                claim.Describe(without, isOnAccounts),
+                _ => "Enter the amount and the day from the bank record, then check again."));
+            return true;
+        }
+
+        if (isOnAccounts && claim.OnAccount != received)
+        {
+            Centavos apart = claim.OnAccount > received ? claim.OnAccount - received : received - claim.OnAccount;
+            _found.Add(new Receipt(
+                VoucherCodes.PaymentDiffers, FindingSeverity.Warning, claim.Learner, paid, claim.Account, apart,
+                $"The bill and the account of learner {id} do not show the same payment from the programme.",
+                $"{claim.Describe(paid, isOnAccounts)} They are PHP {apart} apart.",
+                _ => "Look at the bank record and correct the one that is wrong. If the money was sent back, the line should not say paid."));
+            return true;
+        }
+
+        if (received < billed)
+        {
+            _found.Add(new Receipt(
+                VoucherCodes.PaidShort, FindingSeverity.Warning, claim.Learner, paid, claim.Account, billed - received,
+                $"The programme paid less than was billed for learner {id}.",
+                $"{claim.Describe(paid, isOnAccounts)} PHP {billed - received} is missing.",
+                amount => $"Ask the programme office why, and ask for the PHP {amount} if it is still owed. The family is not billed for it until that is known."));
+            return true;
+        }
+
+        return false;
+    }
+
+    private void CheckDates(Claim claim)
+    {
+        List<VoucherBillingLine> undated = [.. claim.Paid.Where(l => l.ReceivedOn is null)];
+        if (undated.Count > 0)
+        {
+            _found.Add(new Receipt(
+                VoucherCodes.PaymentIncomplete, FindingSeverity.Warning, claim.Learner, undated, claim.Account, Total(undated.Select(l => l.Amount)),
+                $"The billing line of learner {claim.Learner.LearnerId} is marked paid with no day received.",
+                $"Line(s) {Text.Lines(undated)} say PHP {Total(undated.Select(l => l.ReceivedAmount!.Value))} was received and not when.",
+                _ => "Enter the day from the bank record, then check again."));
+            return;
+        }
+
+        HashSet<string> takenBack = [.. claim.Account.Select(p => p.TakesBackId).OfType<string>()];
+        List<(DateOnly On, DateOnly? Billed)> days =
+        [
+            .. claim.Paid.Where(l => !IsTheBillsOwnDay(l.BillingId, l.ReceivedOn!.Value)).Select(l => (l.ReceivedOn!.Value, BilledOn(l))),
+            .. claim.Account
+                .Where(p => !p.Amount.IsNegative && !takenBack.Contains(p.Id) && !claim.Paid.Any(l => IsTheBillsOwnDay(l.BillingId, p.ReceivedOn)))
+                .Select(p => (p.ReceivedOn, claim.Paid.Select(BilledOn).Min())),
+        ];
+        if (_index.Records.AsOf is { } today && days.Any(d => d.On > today))
+        {
+            _found.Add(new Receipt(
+                VoucherCodes.DateNotPossible, FindingSeverity.Warning, claim.Learner, claim.Paid, claim.Account, Centavos.Zero,
+                $"A payment for learner {claim.Learner.LearnerId} is dated after the day of this check.",
+                $"It says {Text.Day(days.Max(d => d.On))}, and today is {Text.Day(today)}.",
+                _ => "Correct the day from the bank record."));
+        }
+        else if (days.Any(d => d.On < d.Billed))
+        {
+            (DateOnly on, DateOnly? billed) = days.Where(d => d.On < d.Billed).Min();
+            _found.Add(new Receipt(
+                VoucherCodes.PaidBeforeBilled, FindingSeverity.Warning, claim.Learner, claim.Paid, claim.Account, Centavos.Zero,
+                $"The payment for learner {claim.Learner.LearnerId} is dated before the bill.",
+                $"It says {Text.Day(on)}, and the bill was made on {Text.Day(billed!.Value)}. The billing line(s) are {Text.Lines(claim.Paid)}.",
+                _ => "Correct the day of the payment or of the bill. If both are right, find out what the money was for."));
+        }
+    }
+
+    private DateOnly? BilledOn(VoucherBillingLine line) => _bills.GetValueOrDefault(line.BillingId)?.BilledOn;
+
+    /// <summary>A day that is wrong on the bill itself is one mistake, however many lines repeat it.</summary>
+    private bool IsTheBillsOwnDay(string billingId, DateOnly day) =>
+        _bills.TryGetValue(billingId, out BillingReceivable? bill) && bill.PaidOn == day && (bill.PaidOn < bill.BilledOn || bill.PaidOn > _index.Records.AsOf);
+
+    private void BillsMarkedPaid()
+    {
+        ILookup<string, VoucherBillingLine> lines = _index.OpenCases.SelectMany(c => c.Lines).ToLookup(l => l.BillingId, StringComparer.Ordinal);
+        foreach (BillingReceivable bill in _bills.Values.OrderBy(b => b.BillingId, StringComparer.Ordinal))
+        {
+            CheckBillDays(bill, wasSent: lines[bill.BillingId].Any(l => l.Status != BillingLineStatus.Draft));
+            List<VoucherBillingLine> open = [.. lines[bill.BillingId].Where(l => l.Status != BillingLineStatus.Paid && !_receipts.IsReported(l.LearnerId, l.ProgrammeId))];
+            if (bill.PaidOn is not { } paidOn || open.Count == 0)
+            {
+                continue;
+            }
+
+            _found.CoverNotMarked(open);
+            _log.Add(
+                VoucherCodes.NotMarkedPaid,
+                FindingSeverity.Warning,
+                [Ref.Billing(bill.BillingId), .. Ref.Lines(open), .. open.Select(l => Ref.Learner(l.LearnerId))],
+                $"Bill {bill.BillingId} is marked paid and {open.Count} of its {lines[bill.BillingId].Count()} line(s) are not.",
+                $"It was paid on {Text.Day(paidOn)}. Line(s) {Text.Lines(open)} come to PHP {Total(open.Select(l => l.Amount))}.",
+                "Mark each line paid with the amount and the day it was received. If the programme left a learner out, ask why and keep the answer.");
+        }
+    }
+
+    private void CheckBillDays(BillingReceivable bill, bool wasSent)
+    {
+        DateOnly? today = _index.Records.AsOf;
+        bool isPaidAhead = bill.PaidOn > today;
+        if (isPaidAhead || (wasSent && bill.BilledOn > today))
+        {
+            _log.Add(
+                VoucherCodes.DateNotPossible,
+                FindingSeverity.Warning,
+                [Ref.Billing(bill.BillingId)],
+                $"Bill {bill.BillingId} has a date after the day of this check.",
+                $"It was {(isPaidAhead ? $"paid on {Text.Day(bill.PaidOn!.Value)}" : $"made on {Text.Day(bill.BilledOn!.Value)}")}, it says, and today is {Text.Day(today!.Value)}.",
+                "Correct the date.");
+        }
+        else if (bill.PaidOn < bill.BilledOn)
+        {
+            _log.Add(
+                VoucherCodes.PaidBeforeBilled,
+                FindingSeverity.Warning,
+                [Ref.Billing(bill.BillingId)],
+                $"Bill {bill.BillingId} was paid before it was made.",
+                $"It was made on {Text.Day(bill.BilledOn!.Value)} and paid on {Text.Day(bill.PaidOn!.Value)}.",
+                "Correct the date that is wrong.");
+        }
+    }
+
+    /// <summary>Lines marked paid while no account of the programme shows a payment. Some schools keep it only on the bill.</summary>
+    public void NotOnTheAccounts()
+    {
+        if (_index.Records.SubsidyPayments is null)
+        {
+            return;
+        }
+
+        foreach (IGrouping<string, VoucherBillingLine> programme in _index.LiveLines
+            .Where(l => l.Status == BillingLineStatus.Paid && !_receipts.AreOnAccounts(l.ProgrammeId))
+            .GroupBy(l => l.ProgrammeId, StringComparer.Ordinal)
+            .OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            _log.Add(
+                VoucherCodes.PaymentNotPosted,
+                FindingSeverity.Info,
+                [Ref.Programme(programme.Key), .. Ref.Lines(programme)],
+                $"No account shows a payment from {programme.Key}, and {programme.Count()} line(s) are marked paid.",
+                "What the programme paid was compared with the bill, and not with the learners' accounts.",
+                "Post the payments to the accounts if the school keeps them there.");
+        }
+    }
+
+    private static Centavos Total(IEnumerable<Centavos> amounts) => amounts.Aggregate(Centavos.Zero, (sum, amount) => sum + amount);
+}

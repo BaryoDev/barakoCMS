@@ -145,6 +145,7 @@ public class MoneyCheckTests
         Centavos all = _school.Grants.Single(g => g.LearnerId == _senior).Amount;
         TestSchool.Remove(_school.Lines, l => l.LearnerId == _senior && l.Instalment == 2);
         _school.EditLines(_senior, l => l with { Instalment = null, Amount = all });
+        _school.Pay(_senior);
         _school.Summarise();
 
         Codes().Should().BeEmpty();
