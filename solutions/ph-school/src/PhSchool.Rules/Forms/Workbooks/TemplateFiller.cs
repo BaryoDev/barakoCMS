@@ -105,10 +105,7 @@ public static class TemplateFiller
             }
         }
 
-        if (options.ClearFormulaResults)
-        {
-            ClearFormulaResults(package, map, sheets);
-        }
+        bool mayHaveFormulas = !options.ClearFormulaResults || ClearFormulaResults(package, map, sheets);
 
         foreach ((string part, TemplateSheet sheet) in sheets)
         {
@@ -120,21 +117,31 @@ public static class TemplateFiller
             DropCalculationChain(package, map);
         }
 
-        AskForRecalculation(package, map);
+        if (mayHaveFormulas)
+        {
+            AskForRecalculation(package, map);
+        }
+
         return new FilledTemplate(package.ToBytes(), met);
     }
 
-    private static void ClearFormulaResults(WorkbookPackage package, WorkbookMap map, Dictionary<string, TemplateSheet> sheets)
+    /// <summary>True when any sheet has a formula.</summary>
+    private static bool ClearFormulaResults(WorkbookPackage package, WorkbookMap map, Dictionary<string, TemplateSheet> sheets)
     {
+        bool any = false;
         foreach (SheetEntry entry in map.Sheets)
         {
             bool open = sheets.TryGetValue(entry.Part, out TemplateSheet? sheet);
             sheet ??= new TemplateSheet(entry.Name, package.ReadXml(entry.Part));
-            if (sheet.ClearFormulaResults() && !open)
+            bool hasFormulas = sheet.ClearFormulaResults();
+            any |= hasFormulas;
+            if (hasFormulas && !open)
             {
                 sheets.Add(entry.Part, sheet);
             }
         }
+
+        return any;
     }
 
     private static (SheetEntry Sheet, CellRange Target) Locate(WorkbookMap map, CellFill fill)

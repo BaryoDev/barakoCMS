@@ -24,7 +24,8 @@ public abstract record FormData
 
     /// <summary>
     /// Follows a dotted path such as <c>school.name</c> or <c>days.0.mark</c>. Null means the path does
-    /// not exist, which is a mistake in a layout and not the same as a value that is blank.
+    /// not exist, which is a mistake in a layout and not the same as a value that is blank. An item past the
+    /// end of a list is blank, because a form has more rows than most lists fill.
     /// </summary>
     public FormData? Find(string path)
     {
@@ -34,8 +35,8 @@ public abstract record FormData
             here = here switch
             {
                 FormObject o => o.Fields.GetValueOrDefault(step),
-                FormList list when int.TryParse(step, NumberStyles.None, CultureInfo.InvariantCulture, out int index)
-                    && index < list.Items.Count => list.Items[index],
+                FormList list when int.TryParse(step, NumberStyles.None, CultureInfo.InvariantCulture, out int index) =>
+                    index < list.Items.Count ? list.Items[index] : Blank,
                 FormBlank => here,
                 _ => null,
             };

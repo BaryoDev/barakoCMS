@@ -14,6 +14,10 @@ public sealed record WorkbookContents(IReadOnlyList<SheetContents> Sheets)
         return new WorkbookContents([.. map.Sheets.Select(sheet => SheetReader.Read(sheet.Name, package.ReadXml(sheet.Part), strings))]);
     }
 
+    /// <summary>The sheet of that name, or null.</summary>
+    public SheetContents? Sheet(string name) =>
+        Sheets.FirstOrDefault(sheet => string.Equals(sheet.Name, name, StringComparison.OrdinalIgnoreCase));
+
     private static List<string> ReadStrings(XDocument document) =>
         [.. WorkbookMap.Children(document.Root, "si").Select(SheetReader.RichText)];
 }

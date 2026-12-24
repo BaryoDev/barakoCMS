@@ -185,7 +185,15 @@ internal sealed class TemplateSheet
         }
 
         // spans says which columns the row uses. It is optional, and wrong once a cell is added outside it.
-        row.SetAttributeValue("spans", null);
+        string[] spans = ((string?)row.Attribute("spans"))?.Split(':') ?? [];
+        bool inside = spans.Length == 2
+            && int.TryParse(spans[0], NumberStyles.None, CultureInfo.InvariantCulture, out int first) && first <= at.Column
+            && int.TryParse(spans[1], NumberStyles.None, CultureInfo.InvariantCulture, out int last) && at.Column <= last;
+        if (!inside)
+        {
+            row.SetAttributeValue("spans", null);
+        }
+
         cells[at.Column] = cell;
         WidenDimension(at);
         return cell;

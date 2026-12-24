@@ -33,6 +33,9 @@ public enum DrawProblemKind
 
     /// <summary>Text is longer than a cell holds, so its end is not shown.</summary>
     TooLong,
+
+    /// <summary>The value is written, but the cell is too narrow to show all of it in print.</summary>
+    DoesNotFit,
 }
 
 /// <summary>It names places and paths, never a value, so it is safe to log.</summary>

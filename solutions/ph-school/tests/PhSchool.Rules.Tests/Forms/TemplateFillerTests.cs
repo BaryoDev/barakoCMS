@@ -257,4 +257,26 @@ public class TemplateFillerTests
 
         TemplateFiller.Fill(blank, [Put("B3", "x")]).File.Should().Equal(TemplateFiller.Fill(blank, [Put("B3", "x")]).File);
     }
+
+    [Theory]
+    [InlineData("E3", "1:6")]
+    [InlineData("H3", null)]
+    public void A_row_keeps_its_column_span_unless_a_cell_is_added_outside_it(string at, string? expected)
+    {
+        byte[] filled = TemplateFiller.Fill(FakeOfficialBlank.Build(), [CellFill.At("Form 1", CellAddress.Parse(at), CellContent.Number(1))]).File;
+
+        XElement row = XDocument.Parse(WorkbookFiles.PartText(filled, "xl/worksheets/sheet1.xml").Trim())
+            .Descendants().Single(element => element.Name.LocalName == "row" && (string?)element.Attribute("r") == "3");
+        ((string?)row.Attribute("spans")).Should().Be(expected);
+    }
+
+    [Fact]
+    public void A_workbook_without_a_formula_is_not_asked_to_recalculate()
+    {
+        byte[] blank = FakeOfficialBlank.Build(parts => parts["xl/worksheets/sheet1.xml"] = parts["xl/worksheets/sheet2.xml"]);
+
+        byte[] filled = TemplateFiller.Fill(blank, [CellFill.At("Back", CellAddress.Parse("A1"), CellContent.Number(5))]).File;
+
+        WorkbookFiles.Parts(filled)["xl/workbook.xml"].Should().Equal(WorkbookFiles.Parts(blank)["xl/workbook.xml"]);
+    }
 }

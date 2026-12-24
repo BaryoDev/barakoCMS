@@ -38,6 +38,23 @@ internal sealed class CellEvaluator(
             return CellContent.Empty;
         }
 
+        CellContent content = EvaluateContent(cell, across, scope, page);
+        int length = content switch
+        {
+            TextContent text => text.Value.Length,
+            NumberContent number => CellStyle.Plain.Format(number.Value).Length,
+            _ => 0,
+        };
+        if (length > (cell.Fits ?? int.MaxValue))
+        {
+            report(new DrawProblem(DrawProblemKind.DoesNotFit, sheet.Name, cell.At, cell.Bind ?? cell.Template ?? ""));
+        }
+
+        return content;
+    }
+
+    private CellContent EvaluateContent(CellLayout cell, int across, ItemScope? scope, PageContext page)
+    {
         if (cell.Bind is string path)
         {
             return ToContent(cell, Resolve(cell, path, across, scope, page));

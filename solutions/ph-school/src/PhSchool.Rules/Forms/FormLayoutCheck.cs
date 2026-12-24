@@ -149,7 +149,15 @@ internal sealed class FormLayoutCheck(FormLayout layout)
                 continue;
             }
 
-            CheckPlace(at, at, sheet, block, cell.At);
+            if (block is null && FormLayoutGeometry.BlockAt(sheet, at.Row) is { KeepEmptyRows: true } beside)
+            {
+                CheckBeside(cell, at, beside);
+            }
+            else
+            {
+                CheckPlace(at, at, sheet, block, cell.At);
+            }
+
             CheckContent(cell, sheet);
             CheckStyleNames(cell.Style, cell.At);
             bool fits = cell.Across >= 1 && at.Column + (long)cell.Across - 1 <= CellAddress.MaxColumn;
@@ -224,6 +232,21 @@ internal sealed class FormLayoutCheck(FormLayout layout)
             $"{what} is in the rows of a block, so it belongs in the block");
         Require(to.Row <= FormLayoutGeometry.PageRows(sheet), $"{what} is below the last row of the page");
     }
+
+    /// <summary>A block whose rows always stay may have fixed cells next to it, such as a summary beside a list of learners.</summary>
+    private void CheckBeside(CellLayout cell, CellAddress at, BlockLayout block)
+    {
+        CellAddress inFirstItem = at.Offset(0, block.FirstRow + ((at.Row - block.FirstRow) % block.RowsPerItem) - at.Row);
+        IEnumerable<CellRange> taken = block.Cells
+            .Where(other => CellAddress.TryParse(other.At, out _))
+            .Select(other => Wide(CellAddress.Parse(other.At), other.Across))
+            .Concat(block.Merges.Where(merge => CellRange.TryParse(merge, out _)).Select(CellRange.Parse));
+        CellRange place = Wide(inFirstItem, cell.Across);
+        Require(!taken.Any(place.Intersects), $"{cell.At} is where block '{block.Name}' puts its items");
+    }
+
+    private static CellRange Wide(CellAddress first, int across) =>
+        new(first, new CellAddress((int)Math.Clamp(first.Column + (long)across - 1, first.Column, CellAddress.MaxColumn), first.Row));
 
     private void CheckRanges(IReadOnlyList<string> merges, IReadOnlyList<StyledRange> styled, SheetLayout sheet, BlockLayout? block)
     {

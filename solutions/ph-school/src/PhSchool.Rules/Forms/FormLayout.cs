@@ -102,6 +102,7 @@ public sealed record StyledRange(string Range, string Style);
 /// <param name="Template">Text with paths in braces: <c>Page {#page} of {#pages}</c>. A doubled brace is a brace.</param>
 /// <param name="Style">Style names separated by spaces. A later one wins.</param>
 /// <param name="DateFormat">How a date is written, <c>yyyy-MM-dd</c> when left out. A date becomes text.</param>
+/// <param name="Fits">How many characters show when the form is printed. A longer value is written and reported.</param>
 /// <param name="Across">Repeats the cell to the right, with <c>*</c> in a path counting 0, 1, 2 and so on.</param>
 public sealed record CellLayout(
     string At,
@@ -112,7 +113,8 @@ public sealed record CellLayout(
     string? Style = null,
     string? DateFormat = null,
     int Across = 1,
-    PagePart On = PagePart.Every);
+    PagePart On = PagePart.Every,
+    int? Fits = null);
 
 /// <summary>A sum or a count over the items of one or more blocks.</summary>
 /// <param name="Field">The path in each item to add up. Left out for a count of the items.</param>
@@ -187,4 +189,5 @@ public sealed class FormLayoutException(IReadOnlyList<string> problems)
     UseStringEnumConverter = true,
     WriteIndented = true)]
 [JsonSerializable(typeof(FormLayout))]
+[JsonSerializable(typeof(Blanks.BlankMap))]
 internal sealed partial class FormLayoutJson : JsonSerializerContext;
