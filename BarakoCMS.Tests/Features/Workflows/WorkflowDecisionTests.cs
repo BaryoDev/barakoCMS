@@ -921,21 +921,24 @@ public class WorkflowDecisionTests(IntegrationTestFixture fixture)
             services.GetRequiredService<IConfiguration>(),
             services.GetRequiredService<WorkflowMetrics>());
 
-        await runner.RunOnceAsync(Ct);
-        (await _harness.LoadRunAsync(parked.Run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked, "not due, so a restart leaves it alone");
-
-        (await AnswerAsync(member.Client, parked.TaskId, Approve)).StatusCode.Should().Be(HttpStatusCode.OK);
-        while (await runner.RunOnceAsync(Ct))
+        await _harness.WithHostedRunnerPausedAsync(async () =>
         {
-        }
+            await runner.RunOnceAsync(Ct);
+            (await _harness.LoadRunAsync(parked.Run.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked, "not due, so a restart leaves it alone");
 
-        var done = await _harness.LoadRunAsync(parked.Run.Id);
-        done.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, done.Actions[0].Error);
-        // Each host has a mail service of its own, and either host's runner may have run the branch.
-        var sent = fixture.Email.Messages.Count(m => m.To == address)
-            + restarted.Services.GetRequiredService<RecordingEmailService>().Messages.Count(m => m.To == address);
-        sent.Should().Be(1, "the branch ran once, on whichever host");
-        WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1);
+            (await AnswerAsync(member.Client, parked.TaskId, Approve)).StatusCode.Should().Be(HttpStatusCode.OK);
+            while (await runner.RunOnceAsync(Ct))
+            {
+            }
+
+            var done = await _harness.LoadRunAsync(parked.Run.Id);
+            done.Actions[0].Status.Should().Be(AttemptStatus.Succeeded, done.Actions[0].Error);
+            // Each host has a mail service of its own, and either host's runner may have run the branch.
+            var sent = fixture.Email.Messages.Count(m => m.To == address)
+                + restarted.Services.GetRequiredService<RecordingEmailService>().Messages.Count(m => m.To == address);
+            sent.Should().Be(1, "the branch ran once, on whichever host");
+            WorkflowStopHarness.TimesRun(done.Actions[1]).Should().Be(1);
+        });
     }
 
     [Fact]
