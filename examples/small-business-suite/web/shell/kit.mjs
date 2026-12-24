@@ -9,6 +9,7 @@ export { useToast, toasts } from './notices.mjs';
 export { DataTable } from './table.mjs';
 export { TimelineGrid, DayNav } from './timeline.mjs';
 export { PrintSheet, SheetRows, SheetTable, CsvExport } from './print.mjs';
+export { OtherDevices } from './other-devices.mjs';
 export { Icon } from './icons.mjs';
 export { useHotkeys } from './hotkeys.mjs';
 export { useSession } from './session.mjs';

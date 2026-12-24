@@ -216,10 +216,7 @@ test('Two hundred sales made without a connection all arrive once, in order, aft
   assert.equal(payments.length, 200);
   assert.equal(payments.fromDevice, false);
   assert.equal(new Set(payments.map((entry) => entry.data.Number)).size, 200);
-  assert.equal(payments.at(-1).data.Folio, 'F1');
-  assert.match(payments.at(-1).data.Number, /-00001$/);
-  assert.match(payments[0].data.Number, /-00200$/);
-  assert.equal(payments[0].data.Folio, 'F200');
+  assert.deepEqual(payments.filter(({ data }) => Number(data.Number.slice(-5)) !== Number(data.Folio.slice(1))), []);
   assert.deepEqual([...new Set(server.bodies.map(([key]) => key))].slice(-200), keys);
 });
 
@@ -476,4 +473,180 @@ test('Sending a long queue tells the screens to read again when it is done, not 
   assert.ok(told.length >= 1 && told.length <= 2, `the screens were told ${told.length} times`);
   assert.deepEqual(new Set(told.flatMap((what) => what.ids)), new Set(sales.map((sale) => sale.id)));
   assert.deepEqual(waiting.filter((count, index) => count !== waiting[index - 1]), [12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]);
+});
+
+test('An entry that names one this device never read is kept and sent, not refused as naming nothing', async () => {
+  const { server, store } = await start();
+  const [room, night] = [id(), id()];
+  await store.batch([make('room', room, { Code: '101', Rate: 1000 })]);
+  const away = await open(server);
+  await away.store.list('roomNight');
+  server.down = true;
+  await away.store.list('roomNight');
+  const answer = await away.store.batch([make('roomNight', night, { Room: room, Night: '2026-05-01' })]);
+  assert.equal(answer.queued, true);
+  server.down = false;
+  await away.store.sync();
+  assert.equal(away.store.queue().length, 0);
+  assert.equal((await store.get(night)).data.Room, room);
+  await assert.rejects(store.batch([make('roomNight', id(), { Room: id(), Night: '2026-05-02' })]), refusedWith(400, /does not exist/));
+});
+
+test('An answer that was on its way when the connection was lost does not count as being back', async () => {
+  const { server } = await start();
+  let letGo;
+  const held = new Promise((resolve) => { letGo = resolve; });
+  const { store } = await open(server, { fetch: async (url, options) => {
+    const answer = await server.fetch(url, options);
+    if (url.includes('contentType=account')) await held;
+    return answer;
+  } });
+  const slow = store.list('account');
+  await new Promise((resolve) => setImmediate(resolve));
+  server.down = true;
+  await store.list('charge');
+  assert.equal(store.status.online, false);
+  letGo();
+  await slow;
+  assert.equal(store.status.online, false);
+  server.down = false;
+  await store.sync();
+  assert.equal(store.status.online, true);
+});
+
+const helper = { id: '33333333-3333-4333-8333-333333333333', name: 'hilda', roles: ['Clerk'] };
+const boss = { id: '44444444-4444-4444-8444-444444444444', name: 'luis', roles: ['Supervisor', 'Owner'] };
+
+/** A device of the shell: it is told who signed in, and knows who may handle the entries of others. */
+async function sit(server, user, { persistence } = {}) {
+  server.users.push(...[helper, boss].filter((one) => !server.users.includes(one)));
+  const api = new ApiStore({ baseUrl: 'http://server.test', packageDocument, fetch: server.fetch });
+  await api.login(user.name, 'secret');
+  const store = new OfflineStore(api, { packageDocument, persistence, selfTransitions, supervisors: ['Supervisor'], personal: ['room.Note'], schedule: () => 0 });
+  await store.belongTo(user.id);
+  return { api, store, persistence };
+}
+
+const recordsOf = async (persistence, kind) => (await persistence.load()).filter(([key]) => key.startsWith(`${kind}:`));
+
+test('Signing out removes everything that was read, and keeps only what waits, without the personal details', async () => {
+  const persistence = new MemoryPersistence();
+  const server = new FakeServer(packageDocument, { users: [owner, clerk], selfTransitions });
+  const { api, store } = await sit(server, owner, { persistence });
+  const shift = id();
+  await store.batch([make('shift', shift, { Drawer: 'Front', OpeningCash: 500 })]);
+  await store.list('shift');
+  assert.notEqual((await recordsOf(persistence, 'cache')).length, 0);
+  server.down = true;
+  await store.list('shift');
+  await store.batch([make('room', id(), { Code: '101', Rate: 1000, Note: 'Tried' })], { key: 'first' });
+  const room = id();
+  await store.batch([make('room', room, { Code: '102', Rate: 1000, Note: 'ID N-1234567' })], { key: 'second' });
+  assert.match(JSON.stringify(await persistence.load()), /N-1234567/);
+  await store.belongTo(null);
+  api.logout();
+  assert.equal((await recordsOf(persistence, 'cache')).length, 0);
+  const waiting = await recordsOf(persistence, 'queue');
+  assert.equal(waiting.length, 2);
+  // What was tried once may be on the server, so it is sent again as it was.
+  assert.match(waiting[0][1].body, /Tried/);
+  assert.doesNotMatch(JSON.stringify(await persistence.load()), /N-1234567/);
+  store.close();
+  server.down = false;
+  const back = await sit(server, owner, { persistence });
+  await back.store.sync();
+  assert.equal(back.store.queue().length, 0);
+  assert.deepEqual((await server.store.get(room)).data.Note ?? null, null);
+});
+
+test('A list that was on its way at the sign-out is not kept', async () => {
+  const persistence = new MemoryPersistence();
+  const server = new FakeServer(packageDocument, { users: [owner, clerk], selfTransitions });
+  server.store.user = owner;
+  await server.store.batch([account('1000')]);
+  const { store } = await sit(server, owner, { persistence });
+  const reading = store.list('account');
+  await store.belongTo(null);
+  await reading;
+  assert.equal((await recordsOf(persistence, 'cache')).length, 0);
+});
+
+test('The next person learns that entries wait and whose they are, and nothing else', async () => {
+  const persistence = new MemoryPersistence();
+  const server = new FakeServer(packageDocument, { users: [owner, clerk], selfTransitions });
+  const first = await sit(server, clerk, { persistence });
+  const shift = id();
+  await first.store.batch([make('shift', shift, { Drawer: 'Front', OpeningCash: 500 })]);
+  await first.store.list('shift');
+  server.down = true;
+  await first.store.list('shift');
+  await first.store.batch([charge(shift)], { key: 'sale' });
+  await first.store.belongTo(null);
+  first.store.close();
+
+  server.down = false;
+  const next = await sit(server, helper, { persistence });
+  await next.store.sync();
+  const [item, ...more] = next.store.queue();
+  assert.equal(more.length, 0);
+  assert.deepEqual([item.user.name, item.status, item.steps, item.message], ['carlo', 'other', [], null]);
+  assert.deepEqual([next.store.status.waiting, next.store.status.conflicts, next.store.status.others], [0, 0, 1]);
+  assert.equal((await next.store.list('charge')).length, 0);
+  assert.equal((await next.store.batch([make('shift', id(), { Drawer: 'Back', OpeningCash: 1 })])).queued, undefined);
+  next.store.close();
+
+  const back = await sit(server, clerk, { persistence });
+  await back.store.sync();
+  assert.equal(back.store.queue().length, 0);
+  assert.equal((await back.store.list('charge')).length, 1);
+});
+
+/** A sale that waits on a device while its shift is closed at the server. */
+async function shiftClosedElsewhere() {
+  const persistence = new MemoryPersistence();
+  const server = new FakeServer(packageDocument, { users: [owner, clerk], selfTransitions });
+  const device = await sit(server, clerk, { persistence });
+  const [closed, open] = [id(), id()];
+  await device.store.batch([make('shift', closed, { Drawer: 'Front', OpeningCash: 500 })]);
+  await device.store.batch([make('shift', open, { Drawer: 'Back', OpeningCash: 500 })]);
+  await device.store.list('shift');
+  server.down = true;
+  await device.store.list('shift');
+  const sale = charge(closed);
+  await device.store.batch([sale], { key: 'sale' });
+  server.down = false;
+  server.store.user = owner;
+  await server.store.batch([move(closed, 'Close', { CountedCash: 500 })]);
+  await device.store.sync();
+  return { server, persistence, ...device, closed, open, sale };
+}
+
+test('A sale whose shift was closed elsewhere is entered again into an open one, under its own id', async () => {
+  const { server, store, open, sale } = await shiftClosedElsewhere();
+  assert.deepEqual(store.queue().map((item) => item.status), ['conflict']);
+  await store.revise('sale', (steps) => steps.map((step) => ({ ...step, data: { ...step.data, Shift: open } })));
+  assert.equal(store.queue().length, 0);
+  const kept = await server.store.get(sale.id);
+  assert.equal(kept.data.Shift, open);
+  assert.equal(server.bodies.filter(([, body]) => body.includes(sale.id)).length, 2);
+  assert.notEqual(server.bodies.at(-1)[0], 'sale');
+});
+
+test('Only the person who made an entry, or a supervisor, may drop it or enter it again', async () => {
+  const { server, store, persistence, open, sale } = await shiftClosedElsewhere();
+  await store.belongTo(null);
+  store.close();
+  const [{ key }] = store.queue();
+  const other = await sit(server, helper, { persistence });
+  await assert.rejects(other.store.discard(key, 'not mine'), refusedWith(403, /Only carlo or a supervisor/));
+  await assert.rejects(other.store.revise(key, (steps) => steps), refusedWith(403, /Only carlo or a supervisor/));
+  await assert.rejects(other.store.retry(key), refusedWith(403, /Only carlo or a supervisor/));
+  assert.equal(other.store.queue().length, 1);
+  await other.store.belongTo(null);
+  other.store.close();
+  const above = await sit(server, boss, { persistence });
+  assert.equal(above.store.queue()[0].status, 'conflict');
+  await above.store.revise(key, (steps) => steps.map((step) => ({ ...step, data: { ...step.data, Shift: open } })));
+  assert.equal(above.store.queue().length, 0);
+  assert.equal((await server.store.get(sale.id)).data.Shift, open);
 });

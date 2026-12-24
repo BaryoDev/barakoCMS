@@ -1,14 +1,27 @@
 // Money out by voucher and money moved to the bank. Each is one paper and one journal entry, posted together.
 import { CODES, MEANS } from '../chart.mjs';
-import { ZERO, amountAboveZero, command, create, dated, fail, find, moneyFrom, needText, openDate, textOf, transition } from './common.mjs';
+import { ZERO, amountAboveZero, command, create, dated, dec, fail, find, moneyFrom, needText, openDate, textOf, transition } from './common.mjs';
 import { checkCodes, journalStep, reversal } from './entries.mjs';
+import { staffOf } from '../../hotel/commands/rooms.mjs';
+import { approvalFor } from '../../shared/approval.mjs';
+
+const NO_APPROVAL_NEEDED = ['Owner', 'Supervisor', 'Bookkeeper'];
+const USUAL_LIMIT = 1000;
+
+/** The most this person may pay out without an approval, or null when there is no limit. The server holds the same rule. */
+export async function voucherLimit(store, ctx) {
+  const staff = await staffOf(store, ctx);
+  if (NO_APPROVAL_NEEDED.includes(staff?.Position)) return null;
+  const [business] = await store.list('business');
+  return dec(business?.data.VoucherLimit || USUAL_LIMIT);
+}
 
 const sourceOf = (value, field) => {
   const code = MEANS[value] ?? textOf(value);
   return code || fail('Choose where the money comes from.', field);
 };
 
-/** { date, payee, purpose, paidFrom: 'Cash' or an account code, reference, lines: [{ account, amount, memo, project, fund }] or account and amount, inputVat, approvedBy } */
+/** { date, payee, purpose, paidFrom: 'Cash' or an account code, reference, lines: [{ account, amount, memo, project, fund }] or account and amount, inputVat, approvedBy, approvalReason }: a clerk names who approved a large amount, and why. */
 export async function payVoucher(store, input, ctx) {
   const date = await openDate(store, input, ctx);
   const payee = needText(input.payee, 'Write who is paid.', 'payee');
@@ -22,16 +35,26 @@ export async function payVoucher(store, input, ctx) {
   if (lines.some((line) => line.Account === paidFrom)) fail('The money cannot go to the account it comes from.', 'lines');
 
   const amount = lines.reduce((sum, line) => sum.add(line.Amount), ZERO);
+  const approval = await approvalOf(store, input, ctx, { date, payee, purpose, amount });
   const [id, journal] = [ctx.id(), ctx.id()];
   const kept = lines.map((line) => JSON.parse(JSON.stringify({ ...line, Amount: line.Amount.toNumber() })));
   const steps = [
-    create('cashVoucher', id, { ...dated(date), Payee: payee, Purpose: purpose, PaidFrom: paidFrom, Reference: input.reference, Lines: kept, Amount: amount.toNumber(), Shift: ctx.shift, ApprovedBy: input.approvedBy }),
+    ...(approval ? [approval] : []),
+    create('cashVoucher', id, { ...dated(date), Payee: payee, Purpose: purpose, PaidFrom: paidFrom, Reference: input.reference, Lines: kept, Amount: amount.toNumber(), Shift: ctx.shift, Approval: approval?.id, ApprovedBy: approval?.data.ApprovedBy }),
     journalStep(journal, {
       date, key: `voucher:${id}`, origin: 'Cash', sourceId: id, description: `${payee}: ${purpose}`,
       lines: [...lines.map(({ Account, Amount, Memo, Project, Fund }) => ({ Account, Debit: Amount, Credit: 0, Memo, Project, Fund, Party: payee })), ...paidByFund(lines, paidFrom)],
     }),
   ];
   return command(ctx, input, steps, { id, journal, amount: amount.toNumber(), date });
+}
+
+async function approvalOf(store, input, ctx, { date, payee, purpose, amount }) {
+  const limit = await voucherLimit(store, ctx);
+  if (!limit || amount.cmp(limit) <= 0) return null;
+  if (date !== ctx.businessDate) fail('An amount that needs an approval is paid with the date of today.', 'date');
+  const { approve } = await approvalFor(store, input, ctx, `Paying out more than PHP ${limit.toFixed(2)}`);
+  return approve({ action: 'Voucher', subject: payee, amount, reason: textOf(input.approvalReason) || purpose });
 }
 
 /** The money leaves the fund that bears the cost, so each fund stays in balance. */
@@ -70,9 +93,13 @@ export const voidVoucher = (store, input, ctx) => voidPaper(store, input, ctx, {
 /** { deposit, reason, date } */
 export const voidDeposit = (store, input, ctx) => voidPaper(store, input, ctx, { type: 'bankDeposit', id: input.deposit, field: 'deposit', what: 'deposit' });
 
+/** Whether what was paid in this shift is in a report that was signed already. */
+export const isFinal = async (store, shift) => Boolean(shift) && (await store.get(shift))?.state === 'Closed';
+
 async function voidPaper(store, input, ctx, { type, id, field, what }) {
   const paper = await find(store, type, id, `Choose the ${what} to void.`, field);
   if (paper.state !== 'Posted') fail(`This ${what} is already void.`, field);
+  if (await isFinal(store, paper.data.Shift)) fail(`The shift of this ${what} is closed, so its report is final. Correct it with a new journal entry dated today.`, field);
   const reason = needText(input.reason, 'Write the reason.', 'reason');
   const date = await openDate(store, input, ctx);
   const [entry] = await store.list('journal', { where: { SourceId: paper.id } });

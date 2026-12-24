@@ -34,7 +34,7 @@ test('The day report adds up: what was sold equals what was received, put on acc
   assert.deepEqual([day.sold, day.returned, day.total, day.vat, day.net, day.cost, day.profit], [804, 112, 692, 12, 680, 516, 164]);
   assert.deepEqual(day.vatSummary, { vatable: 100, vat: 12, zeroRated: 0, exempt: 580, lessVat: 12, statutoryDiscount: 20, otherDiscount: 0, total: 692 });
   assert.deepEqual([day.money, day.account.added, day.account.collected, day.check], [492, 300, 100, 0]);
-  assert.deepEqual(day.counts, { sales: 3, returns: 1, voided: 0, parked: 0 });
+  assert.deepEqual(day.counts, { sales: 3, customers: 3, returns: 1, voided: 0, parked: 0 });
   assert.equal(day.drawers.length, 1);
   assert.deepEqual([day.drawers[0].opening, day.drawers[0].cashIn, day.drawers[0].cashOut, day.drawers[0].expected], [1000, 524, 112, 1412]);
 });

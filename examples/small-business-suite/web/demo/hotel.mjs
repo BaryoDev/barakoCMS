@@ -76,16 +76,24 @@ function idMaker(seed) {
 }
 
 /** Adds the sample hotel to a store. Gives the open shift and business date for the screens to start with. */
-export async function buildHotel(store, { today = todayInManila() } = {}) {
-  const desk = new Desk(store, today);
-  await desk.setUp();
-  for (let day = -14; day <= 0; day++) await desk.day(day);
+export async function buildHotel(store, { today = todayInManila(), users = [] } = {}) {
+  const desk = new Desk(store, today, users);
+  const { clock } = store;
+  // Each sample day is written at its own time, as the store checks that a shift is opened for its day.
+  if (clock) store.clock = () => desk.ctx.now;
+  try {
+    await desk.setUp();
+    for (let day = -14; day <= 0; day++) await desk.day(day);
+  } finally {
+    if (clock) store.clock = clock;
+  }
   return { shift: desk.ctx.shift, businessDate: today, bookings: Object.fromEntries(desk.keyed) };
 }
 
 class Desk {
-  constructor(store, today) {
+  constructor(store, today, users) {
     this.store = store;
+    this.users = users;
     this.today = today;
     this.stays = STAYS.map((stay) => ({ ...stay }));
     this.keyed = new Map();
@@ -121,7 +129,7 @@ class Desk {
     if ((await this.store.list('business')).length === 0) await this.fill('business', 'Name', [BUSINESS]);
     await this.fill('taxSetting', 'EffectiveFrom', [TAX]);
     await this.fill('account', 'Code', ACCOUNTS.map((account) => ({ ...account })));
-    this.staff = await this.fill('staff', 'Name', STAFF.map(([Name, Position], i) => ({ Name, Position, ...(i === 0 && this.store.user?.id ? { UserId: this.store.user.id } : {}) })));
+    this.staff = await this.fill('staff', 'Name', STAFF.map(([Name, Position], i) => ({ Name, Position, UserId: this.signInOf(Position, i) })));
     this.methods = await this.fill('payMethod', 'Name', METHODS.map(([Name, Kind, NeedsReference = false], Sort) => ({ Name, Kind, Sort, NeedsReference })));
     this.types = await this.fill('roomType', 'Name', TYPES.map(([Name, Use, Capacity, Description], Sort) => ({ Name, Use, Capacity, Sort, Description })));
     this.rooms = await this.fill('room', 'Code', ROOMS.map(([Code, type], Sort) => ({ Code, RoomType: this.types.get(type), Floor: Code === 'HALL' ? 'Ground' : `Floor ${Code[0]}`, Sort, Inactive: false })));
@@ -130,6 +138,27 @@ class Desk {
     this.agents = await this.fill('agent', 'Name', [{ Name: 'Loboc River Tours', Percent: 10, Amount: 0, Phone: '038 555 0177' }, { Name: 'Island Van Hire', Percent: 5, Amount: 100, Phone: '038 555 0181' }]);
     this.packages = await this.fill('hotelPackage', 'Name', [{ Name: 'Reunion lunch', Price: 25000, GuestsIncluded: 50, ExtraGuestPrice: 350, Inclusions: 'Hall for a day, lunch, sound system', Inactive: false }]);
     await this.fillRates();
+  }
+
+  /** The first of each position is the practice user of that role, and the owner is whoever fills in the sample. */
+  signInOf(position, i) {
+    if (i === 0 && this.store.user?.id) return this.store.user.id;
+    const first = STAFF.findIndex(([, other]) => other === position) === i;
+    return (first && this.users.find((user) => user.role === position)?.id) || this.ctx.id();
+  }
+
+  /** A shift is opened by its cashier, so that one step is made under their sign-in. */
+  async openAs(cashier, input) {
+    const [{ user }, { user: desk }] = [this.store, this.ctx];
+    const id = this.staff.get(cashier);
+    this.store.user = { id: (await this.store.get(id)).data.UserId, name: cashier, roles: ['Front desk'] };
+    this.ctx.user = this.store.user;
+    try {
+      return await this.run(openShift, { ...input, cashier: id });
+    } finally {
+      this.store.user = user;
+      this.ctx.user = desk;
+    }
   }
 
   async fillRates() {
@@ -146,8 +175,7 @@ class Desk {
   async day(offset) {
     this.at(offset, '07:00');
     this.ctx.businessDate = this.date(offset);
-    const cashier = this.staff.get(offset % 2 === 0 ? 'Carla Dizon' : 'Jun Abella');
-    const { shift } = await this.run(openShift, { drawer: 'Front desk', openingCount: { 1000: 2, 500: 2, 100: 15, 50: 6, 20: 10 }, cashier });
+    const { shift } = await this.openAs(offset % 2 === 0 ? 'Carla Dizon' : 'Jun Abella', { drawer: 'Front desk', openingCount: { 1000: 2, 500: 2, 100: 15, 50: 6, 20: 10 } });
     this.ctx.shift = shift;
 
     this.at(offset, '08:30');

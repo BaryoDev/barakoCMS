@@ -1,5 +1,5 @@
 import { html, Button, Dialog, Form, MoneyInput, QuantityInput, Row, Stack, TextInput, checkMoney, checkQuantity, dec, money, useForm, useState } from '../../../shell/kit.mjs';
-import { ApprovalFields, approve, noApproval } from './approve.mjs';
+import { ApprovalFields, agreeOn, noApproval } from './approve.mjs';
 import { changeLine, isChanged } from './ticket.mjs';
 
 export function LineDialog(props) {
@@ -19,18 +19,18 @@ function QuantityForm({ line, change, onPrice, onTakeOff, onClose }) {
   <//><//><//>`;
 }
 
-function PriceForm({ store, ctx, staff, line, change, onClose }) {
+function PriceForm({ store, ctx, staff, ticket, line, change, onClose }) {
   const first = line.keptPrice ?? line.first;
   const form = useForm({
     initial: { price: '', priceReason: '', ...noApproval },
     check: (v) => ({ price: checkMoney(v.price, { required: true, min: 0 }) }),
     submit: async (v) => {
-      const who = await approve(v, { store, ctx, staff });
-      change((now) => ({ ...changeLine(now, line.key, { price: v.price, priceReason: v.priceReason.trim(), approver: who.name }), approvedBy: who.approvedBy }));
+      const changed = changeLine(ticket, line.key, { price: v.price, priceReason: v.priceReason.trim() });
+      change({ ...changed, ...await agreeOn({ ...ticket, ...changed }, v, { store, ctx, staff }) });
       onClose();
     },
   });
-  const back = () => { change((now) => changeLine(now, line.key, { price: undefined, priceReason: undefined, approver: undefined })); onClose(); };
+  const back = () => { change((now) => changeLine(now, line.key, { price: undefined, priceReason: undefined })); onClose(); };
   return html`<${Dialog} open size="small" title=${`Price of ${line.name}`} onClose=${onClose}><${Form} form=${form} submitLabel="Use this price" onCancel=${onClose} cancelLabel="Go back"
     more=${isChanged(line) && html`<${Button} onClick=${back}>Back to ${money(first)}<//>`}><${Stack}>
     <${MoneyInput} label=${`New price for one ${line.unitName}`} hint=${`The price in the list is ${money(first)}. It stays on record.`} required min="0" autoFocus ...${form.field('price')} />

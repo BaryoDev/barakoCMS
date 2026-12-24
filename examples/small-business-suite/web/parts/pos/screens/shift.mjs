@@ -1,4 +1,4 @@
-import { html, Button, Columns, DataTable, Dialog, Form, KeyFigure, KeyFigures, Loading, MoneyInput, Notice, Panel, Screen, Select, SheetRows, Stack, TextInput, dec, money, qty, showDate, showTime, useForm, useList, useLoad, useState } from '../../../shell/kit.mjs';
+import { html, Button, Columns, DataTable, Dialog, Facts, Form, KeyFigure, KeyFigures, Loading, MoneyInput, Notice, OtherDevices, Panel, Screen, SheetRows, Stack, TextInput, dec, money, qty, showDate, showTime, useForm, useList, useLoad, useState } from '../../../shell/kit.mjs';
 import { openShift } from '../commands.mjs';
 import { CashCount, countGiven, countTotal } from '../../hotel/screens/cash-count.mjs';
 import { ListTable } from '../../hotel/screens/list-table.mjs';
@@ -8,7 +8,6 @@ import { ReportPrint } from '../../hotel/screens/report-kit.mjs';
 import { Signatures } from '../../hotel/screens/signatures.mjs';
 import { ShiftNotice, above, flat, plural, said, useTill, useWaiting } from './common.mjs';
 import { closeNoted } from './noted.mjs';
-import { isManager } from './approve.mjs';
 import { cashRows, meansRows, overShortWords, paymentColumns, readShift, salesRows } from './shift-data.mjs';
 
 export function Shift({ store, ctx, run, navigate, params }) {
@@ -32,10 +31,10 @@ const lastOf = (past, drawer) => past.filter((s) => s.Drawer === drawer).sort((a
 function OpenShift({ ctx, run, till, past, navigate }) {
   const latest = [...past].sort((a, b) => (a.ClosedAt < b.ClosedAt ? 1 : -1))[0];
   const form = useForm({
-    draft: 'pos-open-shift', initial: { drawer: latest?.Drawer ?? 'Store', cashier: till.me?.id ?? '', count: {} },
+    draft: 'pos-open-shift', initial: { drawer: latest?.Drawer ?? 'Store', count: {} },
     submit: async (v) => {
       const cash = countTotal(v.count);
-      const done = await run(openShift, { drawer: v.drawer.trim(), cashier: v.cashier, openingCash: cash.toFixed(2), openingCount: countGiven(v.count) }, { saved: said('The shift is open', `It starts with ${money(cash, { currency: true })} in the drawer.`) });
+      const done = await run(openShift, { drawer: v.drawer.trim(), cashier: till.me?.id, openingCash: cash.toFixed(2), openingCount: countGiven(v.count) }, { saved: said('The shift is open', `It starts with ${money(cash, { currency: true })} in the drawer.`) });
       ctx.update({ shift: done.result.id, businessDate: done.result.businessDate });
       navigate('pos-sell');
       return done;
@@ -44,12 +43,12 @@ function OpenShift({ ctx, run, till, past, navigate }) {
   const counted = countTotal(form.values.count);
   const before = lastOf(past, form.values.drawer.trim());
   const diff = before && counted.sub(dec(before.CountedCash ?? 0));
-  const cashiers = till.me && !isManager(ctx) ? [till.me] : till.staff.filter((p) => !p.Inactive);
   return html`<${Screen} title="Open a shift" sub=${showDate(ctx.businessDate)}>
     ${till.open.length > 0 && html`<${ShiftNotice} ...${{ till, ctx, navigate }} />`}
+    ${!till.me && html`<${Notice} tone="wait" title="Your sign-in is not in the staff list">A shift is opened by the person who works in it. Ask the owner to add your sign-in to your name in Setup, Staff.<//>`}
     <${Form} form=${form} big submitLabel="Open the shift"><${Stack}>
       <p>Count the cash in the drawer before the first sale. Type how many pieces there are of each.</p>
-      <${Columns} min=${220}><${Select} label="Cashier" required options=${cashiers.map((s) => ({ value: s.id, label: s.Name }))} ...${form.field('cashier')} /><${TextInput} label="Drawer" required ...${form.field('drawer')} /><//>
+      <${Columns} min=${220}><${Facts} items=${[['Cashier', till.me?.Name ?? ctx.user.name]]} /><${TextInput} label="Drawer" required ...${form.field('drawer')} /><//>
       <${CashCount} ...${form.field('count')} />
       ${before && html`<${Notice} tone=${counted.isZero() || diff.isZero() ? 'info' : 'wait'} title=${counted.isZero() ? `This drawer closed with ${money(before.CountedCash, { currency: true })}` : diff.isZero() ? 'The same as when this drawer was closed' : `${money(diff.abs(), { currency: true })} ${above(diff) ? 'more' : 'less'} than when this drawer was closed`}>
         ${counted.isZero() || diff.isZero() ? `Shift ${before.Number}, ${showTime(before.ClosedAt)}.` : 'Find out why before you open, or carry on if cash was moved on purpose.'}<//>`}
@@ -91,7 +90,7 @@ const OTHERS = [['card', 'Card slips', ['Card']], ['cheque', 'Cheques', ['Cheque
 
 function CloseShift({ store, ctx, run, till, report: r, onBack, onClosed }) {
   const { shift, expected } = r;
-  const { items } = useWaiting(store);
+  const items = useWaiting(store).items.filter((item) => item.status !== 'other');
   const asked = OTHERS.filter(([, , kinds]) => r.byMeans.some((m) => kinds.includes(m.means)));
   const form = useForm({
     draft: `pos-close-shift-${shift.id}`, initial: { count: {}, card: '', cheque: '', other: '', note: '' },
@@ -118,6 +117,7 @@ function CloseShift({ store, ctx, run, till, report: r, onBack, onClosed }) {
   return html`<${Screen} title=${`Close shift ${shift.Number}`} sub="Count the drawer, then compare.">
     ${items.length > 0 && html`<${Notice} tone="wait" title=${`${plural(items.length, 'entry', 'entries')} not sent yet`}>They are counted here already. Leave this device on until they are sent.<//>`}
     <${Form} form=${form} big submitLabel="Close the shift" onCancel=${onBack} cancelLabel="Not yet"><${Stack}>
+      <${OtherDevices} store=${store} />
       <${Panel} title="1. Count the cash"><${CashCount} ...${form.field('count')} />${form.errors.count && html`<p class="error">${form.errors.count}</p>`}<//>
       ${asked.length > 0 && html`<${Panel} title="2. Add up the slips"><${Columns} min=${200}>${asked.map(([key, label]) => html`<${MoneyInput} key=${key} label=${label} required min="0" hint=${`The sales say ${money(expected[key])}.`} ...${form.field(key)} />`)}<//><//>`}
       <${Panel} title=${`${asked.length > 0 ? 3 : 2}. Compare`}>

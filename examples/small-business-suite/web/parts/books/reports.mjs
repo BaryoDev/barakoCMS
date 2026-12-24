@@ -181,7 +181,7 @@ async function papers(store, type, { from, to, all }, more) {
   const held = await store.list(type);
   const rows = held
     .filter(({ data, state }) => (!from || data.BusinessDate >= from) && (!to || data.BusinessDate <= to) && (all || state === 'Posted'))
-    .map((entry) => ({ id: entry.id, number: entry.data.Number ?? '', date: entry.data.BusinessDate, amount: entry.data.Amount, voided: entry.state === 'Voided', voidReason: entry.data.VoidReason ?? '', ...more(entry) }))
+    .map((entry) => ({ id: entry.id, number: entry.data.Number ?? '', date: entry.data.BusinessDate, amount: entry.data.Amount, voided: entry.state === 'Voided', voidReason: entry.data.VoidReason ?? '', shift: entry.data.Shift ?? '', ...more(entry) }))
     .sort((a, b) => compare(a.date, b.date) || compare(a.number, b.number));
   return { from: from ?? null, to: to ?? null, rows, total: money(total(rows.filter((row) => !row.voided).map((row) => row.amount))), capped: Boolean(held.capped) };
 }

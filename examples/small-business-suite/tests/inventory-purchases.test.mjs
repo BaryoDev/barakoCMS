@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import * as stock from '../web/parts/inventory/commands.mjs';
 import { payables, purchaseOrders, purchasesByItem, purchasesBySupplier, reorder, supplierStatement } from '../web/parts/inventory/reports.mjs';
 import { addDays } from '../web/shell/dates.mjs';
-import { DAY, booksOf, openShop, refuses } from './pos-helper.mjs';
+import { transition } from '../web/parts/inventory/commands/common.mjs';
+import * as till from '../web/parts/pos/commands.mjs';
+import { DAY, PEOPLE, booksOf, openShop, refuses } from './pos-helper.mjs';
 
 const GOODS = { oil: { price: 160, cost: 100, opening: 1 }, rice: { price: 60, cost: 50, opening: 10, exempt: true } };
 
@@ -92,6 +94,32 @@ test('Payments are taken off the oldest bill, payables are aged, and the stateme
   assert.deepEqual([statement.opening, statement.closing], [300, 400]);
   assert.deepEqual(statement.rows.map((r) => [r.what, r.amount, r.balance]), [['Receipt', 200, 500], ['Payment', -100, 400]]);
   assert.equal((await payables(shop.store, { date: DAY })).totals.total, 300);
+});
+
+test('A payment to a supplier is voided by the owner or a supervisor, their own too, with a reason and only while its day is open', async () => {
+  const shop = await withSupplier();
+  await shop.run(stock.receiveDelivery, { supplier: shop.supplier, lines: [shop.line('oil', 20, { unitCost: 100 })] });
+  const pay = (who, more = {}) => shop.as(who).run(stock.paySupplier, { supplier: shop.supplier, ...shop.pay('Cash', 100), ...more });
+  const undo = (who, payment, reason = 'Wrong supplier') => shop.as(who).run(stock.voidSupplierPayment, { payment: payment.id, reason });
+  const own = await pay('owner');
+  await refuses(undo('owner', own, ' '), /reason/i);
+  shop.store.user = PEOPLE.owner;
+  await assert.rejects(shop.store.batch([transition(own.id, 'Void', {})]), { status: 400 });
+  await undo('owner', own);
+  assert.deepEqual([(await shop.entry(own.id)).state, (await shop.entry(own.id)).VoidReason], ['Voided', 'Wrong supplier']);
+  assert.equal((await payables(shop.store, { date: shop.day })).totals.total, 2000);
+
+  const byBookkeeper = await pay('bookkeeper');
+  for (const who of ['bookkeeper', 'clerk', 'cashier']) for (const payment of [byBookkeeper, await pay('supervisor')]) await assert.rejects(undo(who, payment), { status: 403 });
+  await undo('supervisor', byBookkeeper);
+
+  const [fromDrawer, byHand, later] = [await pay('owner', { fromDrawer: true }), await pay('owner'), await pay('owner')];
+  await shop.run(till.closeShift, { counted: { cash: 900 } });
+  await refuses(shop.store.batch([transition(fromDrawer.id, 'Void', { VoidReason: 'Late' })]), /The shift that paid this is closed/);
+  await undo('owner', byHand);
+  shop.goTo(addDays(DAY, 1), 1);
+  await refuses(shop.store.batch([transition(later.id, 'Void', { VoidReason: 'Late' })]), /That day is finished/);
+  await refuses(undo('owner', later), /That day is finished/);
 });
 
 test('A bill paid from two desks at the same moment is paid once', async () => {

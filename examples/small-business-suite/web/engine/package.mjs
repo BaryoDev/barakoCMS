@@ -4,6 +4,7 @@
 //   view.type(name)                a content type, its name matched ignoring case, or undefined
 //   view.compute(type, data)       the data with its computed fields, computed numbers as Dec
 //   view.allows(user, action, type, { transition, entry })
+//   view.withheld(user, type)      the names of the fields these roles neither see nor write
 
 import { Dec, dec } from './decimal.mjs';
 import { compile, toStored } from './expression.mjs';
@@ -101,6 +102,12 @@ export class PackageView {
     });
   }
 
+  withheld(user, type) {
+    const roles = rolesOf(user);
+    if (type.limited.length === 0 || roles.includes('SuperAdmin')) return [];
+    return type.limited.filter((field) => !field.visibleToRoles.some((role) => roles.includes(role))).map((field) => field.name);
+  }
+
   #readPermissions(rules, problems) {
     for (const [key, rule] of Object.entries(rules)) {
       const at = key.lastIndexOf('/');
@@ -140,6 +147,7 @@ function readType(name, definition, numbering, problems) {
     name,
     definition,
     fields,
+    limited: fields.filter((field) => field.visibleToRoles?.length),
     byName: new Map(fields.map((field) => [lower(field.name), field])),
     computed: computedOrder(fields, say),
     label: definition.displayName || name,
@@ -155,8 +163,8 @@ function checkField(field, say) {
   if (!FIELD_TYPES.has(field.type)) say(`has the field '${field.name}' of type '${field.type}'`);
   for (const feature of FIELD_FEATURES) if (field[feature]) say(`has the field '${field.name}' with ${feature}`);
   if (field.currency && field.currency !== 'PHP' && field.scale === undefined) say(`has the field '${field.name}' in ${field.currency} without a scale`);
-  if (field.sensitivity && !same(field.sensitivity, 'Public')) say(`has the field '${field.name}', which is ${field.sensitivity}`);
-  if (field.visibleToRoles?.length) say(`has the field '${field.name}', which only some roles see`);
+  const limited = Boolean(field.sensitivity) && !same(field.sensitivity, 'Public');
+  if (limited && !(field.visibleToRoles?.length && same(field.mask, 'Remove'))) say(`has the field '${field.name}', which is ${field.sensitivity} without the roles that see it and the mask Remove`);
 }
 
 function checkNumbering(rule, say) {

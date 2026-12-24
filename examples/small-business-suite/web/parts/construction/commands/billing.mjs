@@ -22,11 +22,13 @@ function entryStep(ctx, { project, entries, date }, data) {
 /** { project, amount, date, description }: without an amount, the contract's advance rate times the contract. */
 export async function billAdvance(store, input, ctx) {
   const at = await open(store, input, ctx, ['Ongoing']);
-  const { contract, advance } = at.position;
+  const { contract, advance, advanceLeft, billed } = at.position;
   const agreed = contract.mul(amount(at.project.data.AdvanceRate)).round(2).sub(advance);
   const asked = input.amount === undefined ? agreed : amountAboveZero(input.amount);
   if (asked.cmp(ZERO) <= 0) fail('The contract has no advance payment left to bill.', 'amount');
   if (advance.add(asked).cmp(contract) > 0) fail(`The advance would be above the contract, ${contract.toFixed(2)}.`, 'amount');
+  const room = contract.sub(billed).sub(advanceLeft);
+  if (asked.cmp(room) > 0) fail(`Only ${room.max(ZERO).toFixed(2)} of the work is still to bill, and an advance is taken back from that.`, 'amount');
   const step = entryStep(ctx, at, { Kind: 'Advance', Description: textOf(input.description) || 'Advance payment', Advance: asked.toNumber() });
   return command(ctx, input, [step], { id: step.id, netBilled: asked.toNumber() });
 }
@@ -43,7 +45,7 @@ export async function draftProgress(store, input, { project, entries, position }
     const percent = typed.get(id) ?? was;
     if (percent.cmp(ZERO) < 0 || percent.cmp(HUNDRED) > 0) fail(`${data.Description}: the percent done must be from 0 to 100.`, 'percents');
     if (percent.cmp(was) < 0) fail(`${data.Description} was already billed at ${was} percent. Cancel that billing first.`, 'percents');
-    return { Item: id, Percent: percent.toNumber(), Base: data.Amount, Amount: amount(data.Amount).mul(percent).div(HUNDRED).round(2).toNumber() };
+    return { Item: id, Estimate: data.Estimate, Percent: percent.toNumber(), Base: data.Amount, Amount: amount(data.Amount).mul(percent).div(HUNDRED).round(2).toNumber() };
   }).filter((line) => line.Percent > 0);
   const toDate = lines.reduce((sum, line) => sum.add(amount(line.Amount)), ZERO);
   const { RetentionRate, VatRate } = project.data;

@@ -14,12 +14,15 @@ const isRows = (value) => Array.isArray(value) && value.some((row) => row !== nu
 const plain = (value) => JSON.stringify(isRows(value) ? value.map((row) => JSON.stringify(Object.entries(row).sort())).sort() : value);
 const same = (a, b) => plain(a) === plain(b);
 
+/** The fields where the two differ, or where the suite has no figure. */
+export const differing = ({ earlier, suite }) => Object.keys(suite).filter((field) => isMissing(suite[field]) || !same(earlier[field], suite[field]));
+
 /**
  * `suite` is only copied here, never filled in from `earlier`. A field the suite gives no figure for becomes null.
- * `why` is { field: reasonId }, and `why.all` stands for every field it does not name.
+ * `why` is { field: reasonId }, and `why.all` stands for every field it does not name. A field without either is left unexplained, not given a guess.
  */
 export function compared(earlier, suite, why) {
-  const answer = Object.fromEntries([...new Set([...Object.keys(earlier), ...Object.keys(suite)])].map((field) => [field, suite[field] ?? null]));
-  const differing = Object.keys(answer).filter((field) => isMissing(answer[field]) || !same(earlier[field], answer[field]));
-  return { earlier, suite: answer, reasons: Object.fromEntries(differing.map((field) => [field, why[field] ?? why.all ?? 'perCharge'])) };
+  const answer = { earlier, suite: Object.fromEntries([...new Set([...Object.keys(earlier), ...Object.keys(suite)])].map((field) => [field, suite[field] ?? null])) };
+  const reasons = differing(answer).map((field) => [field, why[field] ?? why.all]).filter(([, id]) => id);
+  return { ...answer, reasons: Object.fromEntries(reasons) };
 }

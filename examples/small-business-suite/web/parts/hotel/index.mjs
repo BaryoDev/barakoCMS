@@ -16,7 +16,9 @@ import { GuestLedger, GuestLists } from './screens/report-guests.mjs';
 import { Customers } from './screens/customers.mjs';
 import { SetupRooms } from './screens/setup-rooms.mjs';
 import { SetupAgents, SetupPackages, SetupRates } from './screens/setup-prices.mjs';
-import { SetupBusiness, SetupPayMethods, SetupStaff, SetupTax } from './screens/setup-shared.mjs';
+import { SetupBusiness, SetupPayMethods, SetupTax } from './screens/setup-shared.mjs';
+import { SetupStaff } from './screens/setup-staff.mjs';
+import { MyAccount } from './screens/my-account.mjs';
 import { SetupItems } from './screens/setup-items.mjs';
 
 registerPart({
@@ -65,6 +67,7 @@ registerPart({
     onlyHotel('packages', 'Packages', SetupPackages, 24),
     onlyHotel('agents', 'Agents', SetupAgents, 26),
     setUp('items', 'Items', SetupItems, 30),
+    setUp('my-account', 'My account', MyAccount, 70, null),
     setUp('pay-methods', 'Ways to pay', SetupPayMethods, 40),
   ],
 });

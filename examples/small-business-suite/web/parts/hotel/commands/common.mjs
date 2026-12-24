@@ -45,6 +45,8 @@ export function countFrom(value, field, name) {
 
 export const flat = (entry) => ({ ...entry.data, id: entry.id, state: entry.state, createdAt: entry.createdAt });
 export const today = (ctx) => ctx.businessDate ?? dayOf(ctx.now);
+/** After midnight the clock is a day ahead of a shift that is still open, and that night has been slept. */
+export const clockDay = (ctx) => later(today(ctx), dayOf(ctx.now));
 export const nowText = (ctx) => new Date(ctx.now).toISOString();
 export const reasonOf = (input, what) => String(input.reason ?? input.note ?? '').trim() || fail(`Write the reason for ${what}.`, 'reason');
 export const later = (a, b) => (a > b ? a : b);

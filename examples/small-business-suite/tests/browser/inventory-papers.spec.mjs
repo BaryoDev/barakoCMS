@@ -66,7 +66,7 @@ await check('free', 'goods without an order, then some sent back', async (shop) 
 });
 
 await check('pay', 'a supplier is paid in part, and the payment is voided', async (shop) => {
-  const { box, button, closed, dialog, go, keep, main, page, sees } = shop;
+  const { as, box, button, closed, dialog, go, keep, main, page, sees } = shop;
   await go('#inventory-suppliers');
   await main.getByText('San Roque Farm Produce').first().click();
   await sees('Bills to pay');
@@ -80,6 +80,13 @@ await check('pay', 'a supplier is paid in part, and the payment is voided', asyn
   await sees(/PHP 1,000\.00 paid to San Roque Farm Produce/, page.locator('body'));
   await closed();
   await sees('1,433.40');
+  await page.getByRole('tab', { name: /Payments/ }).click();
+  await as('Bookkeeper');
+  await page.getByRole('tab', { name: /Payments/ }).click();
+  await sees('Only the owner or a supervisor can void a payment, on the day it was made.');
+  assert.equal(await main.getByRole('button', { name: 'Void' }).count(), 0);
+  await keep('payments-bookkeeper');
+  await as('Owner');
   await page.getByRole('tab', { name: /Payments/ }).click();
   await button('Void', main).click();
   await box('Why?', dialog).fill('Wrong supplier');
@@ -129,6 +136,7 @@ await check('lists', 'the printed lists, a new item, a new place and a count fro
   await sheet(shop, 'stock-list', /Counted.*Bath soap 90 g.*Counted by/);
   await button('New item').click();
   await box('Name', dialog).fill('Dried mango 100 g');
+  await box('Code', dialog).fill('SNA-90');
   await keep('new-item');
   await go('#inventory-reorder');
   await closed();

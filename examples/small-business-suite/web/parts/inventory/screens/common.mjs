@@ -15,7 +15,7 @@ export const REASONS = [
 export const reasonText = (value) => REASONS.find((r) => r.value === value)?.label ?? value ?? '';
 export const MOVES = {
   Opening: 'Opening stock', Adjust: 'Adjustment', Count: 'Count', TransferOut: 'Moved out', TransferIn: 'Moved in', Issue: 'Taken for use', IssueBack: 'Put back', SaleVoid: 'Voided sale',
-  Sale: 'Sold', SaleReturn: 'Returned by a customer', Receipt: 'Delivered', SupplierReturn: 'Back to the supplier',
+  Sale: 'Sold', SaleReturn: 'Returned by a customer', Receipt: 'Delivered', SupplierReturn: 'Back to the supplier', ConvertOut: 'Taken to open or fill a pack', ConvertIn: 'Came from a pack or its pieces',
 };
 const ORDER_STATUS = {
   Draft: ['wait', 'Waits for approval'], Approved: ['info', 'Approved'], Part: ['wait', 'Partly received'], Received: ['good', 'Received'], Closed: ['neutral', 'Closed'], Cancelled: ['neutral', 'Cancelled'],

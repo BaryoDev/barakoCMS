@@ -89,12 +89,46 @@ docker compose --env-file settings.txt cp db-backup:/backups /media/usb/suite-ba
 To put one back, `./restore.sh` lists them and `./restore.sh <name or file>` restores one, after asking. Everything entered since that
 backup is lost, except what still waits on a device. Try it once before you rely on it.
 
+### A newer version
+
+Choose a quiet hour. Nobody can work from step 2 to step 6, so the new screens never meet the old server. Keep this order.
+
+1. On every device, send what waits. Each must show Connected, everything is sent.
+2. Close the door, take a backup, and copy it away as described above. `git rev-parse HEAD` tells which edition you have now: write it down.
+
+   ```bash
+   docker compose --env-file settings.txt stop caddy
+   docker compose --env-file settings.txt exec db-backup sh /tmp/backup_job.sh
+   ```
+
+3. Bring this repository up to date.
+4. Start the new server. The door stays closed.
+
+   ```bash
+   docker compose --env-file settings.txt up -d --build --wait app
+   ```
+
+5. Renew the package. It tries every change before it makes one. The questions are the same as the first time.
+
+   ```bash
+   node ../tools/setup-business.mjs --upgrade
+   ```
+
+6. When it says Ready, open the door: `docker compose --env-file settings.txt up -d --wait`.
+
+If step 5 says Stopped, it also says what it found and that nothing was changed, or that it was put back. Bring the repository back to the edition
+you wrote down (`git checkout` and that number), then do step 4 and step 6. If it says that something could not be put back, restore the
+backup of step 2 before step 6.
+
 ### When something is wrong
 
 | What you see | What to do |
 | :--- | :--- |
 | "No internet" on every device | `docker compose --env-file settings.txt ps` shows what is not running; `up -d` starts it again |
 | "Not accepted" with a number | Press it. Each entry says why the server refused it: correct the cause and send again, or take it out |
+| "This shift is closed" | The shift was closed on another device while this one had no internet. Press Enter in an open shift: the entries keep their day, or carry it in a note. The closed shift shows that money as over, the other one as short |
+| "Waits for that person" | Somebody else made it on this device. It goes when they sign in here, or a supervisor sends it in their own name |
+| A warning about the clock | The device's time is wrong, so entries would get the wrong time. Set date and time to automatic on that device |
 | "Sign in again" | The session ended. Sign in with the same name, and what waited is sent |
 | The address changed | Put the new one in `settings.txt`, run `up -d` again, and open the new address on each device |
 
@@ -108,5 +142,8 @@ Send what waits on a device before its address changes: the browser keeps entrie
 | `package/` | The barakoCMS package: `parts/` is written by hand, `dist/` by `tools/build-package.mjs` |
 | `deploy/`, `tools/` | What the installation above uses |
 | `tests/` | `node --test tests/*.test.mjs`, and `tests/browser/` with Playwright |
+
+Raise `VERSION` in `tools/build-package.mjs` with every change to the package that reaches a business: a server upgrades only to a higher one.
+`tools/upgrade-package.mjs` changes what an install refuses to: the steps, the uniqueness rules and who may read a field of a type.
 
 `tests/browser/offline-live.spec.mjs` tries lost internet, reloads and refused entries on a server prepared as above.

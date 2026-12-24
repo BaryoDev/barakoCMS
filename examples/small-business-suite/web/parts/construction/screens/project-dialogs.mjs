@@ -43,7 +43,7 @@ export function CompleteDialog({ ctx, run, project, onClose }) {
   const form = useForm({
     initial: { date: ctx.businessDate },
     submit: async ({ date }) => {
-      await run(completeProject, { project: project.id, date }, { saved: ({ result }) => ({ title: `${project.name}: the work is finished`, detail: [...result.warnings, 'The retention can be released now.'].join(' ') }) });
+      await run(completeProject, { project: project.id, date }, { saved: ({ result }) => ({ title: `${project.name}: the work is finished`, detail: result.warnings.length > 0 ? result.warnings.join(' ') : 'The retention can be released now.' }) });
       onClose();
     },
   });

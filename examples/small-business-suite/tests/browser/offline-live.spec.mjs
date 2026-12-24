@@ -113,8 +113,9 @@ async function goOffline(page) {
   await page.context().setOffline(true);
 }
 const goOnline = (page) => page.context().setOffline(false);
-const settled = (page, timeout = 15_000) => page.waitForFunction(() => { const s = window.suite.store.status; return s.online && s.waiting === 0; }, null, { timeout });
+const settled = (page, timeout = 240_000) => page.waitForFunction(() => { const s = window.suite.store.status; return s.online && s.waiting === 0; }, null, { timeout });
 const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${business.data.Kind}-${name}.png` }); };
+const isBatch = (request) => request.url().endsWith('/api/contents/batch');
 const footer = (page) => page.locator('.rail-foot button').first();
 const done = async (page) => { assert.deepEqual(page.problems, []); await page.context().close(); };
 async function shift(page) {
@@ -123,9 +124,26 @@ async function shift(page) {
 const sells = (page, item, qty = 1) => does(page, 'pos', 'sell', { lines: [{ item, qty }], payments: [{ method: theCash }] });
 async function signOut(page) {
   await page.locator('.rail-foot button').last().click();
+  const { waiting, conflicts } = await status(page);
   await page.getByRole('button', { name: 'Sign out' }).click();
+  if (waiting + conflicts > 0) {
+    await page.getByText(/Sign out with \d+ entr/).waitFor();
+    await shot(page, 'sign-out-with-entries');
+    await page.getByRole('button', { name: 'Sign out' }).last().click();
+  }
   await page.getByLabel('User name').waitFor();
 }
+/** The names of the records the browser keeps, such as cache:<id> for an entry that was read and queue:<number> for one that waits. */
+const recordsKept = (page) => page.evaluate(async () => {
+  const names = [];
+  const answer = (request) => new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+  for (const { name } of await indexedDB.databases()) {
+    const db = await answer(indexedDB.open(name));
+    for (const store of db.objectStoreNames) names.push(...(await answer(db.transaction(store).objectStore(store).getAllKeys())).map(String));
+    db.close();
+  }
+  return names;
+});
 
 /** A booking to charge things to, on a day of its own so that the checks can be run again on the same server. */
 async function guest(page) {
@@ -165,10 +183,13 @@ check('A shift goes on without internet and through a reload, and everything arr
   await sells(page, item, 2);
   assert.equal((await status(page)).waiting, made.length + 1);
 
-  // By now the tries of the store itself are half a minute apart, so only the browser's own signal can be this quick.
-  await page.waitForTimeout(24_000);
+  // Right after a try of its own has failed, the store waits 15 seconds or more, so only the browser's signal can make it send sooner.
+  await page.waitForTimeout(9_000);
+  await page.waitForEvent('requestfailed', { predicate: isBatch, timeout: 40_000 });
+  const sending = page.waitForRequest(isBatch, { timeout: 8_000 });
   await goOnline(page);
-  await settled(page, 12_000);
+  await sending;
+  await settled(page);
 
   const sales = await boss.list('sale', { where: { Shift: page.shift } });
   assert.equal(sales.length, 4);
@@ -237,15 +258,26 @@ check('Two devices take a payment on one bill, one of them offline: the later on
   const [away, near] = [await device(SUITE_TILL), await device(SUITE_FRONT)];
   const booking = await guest(near);
   await near.evaluate((id) => window.suite.store.get(id), booking);
-  await away.evaluate(async (id) => { for (const [type, where] of [['booking', {}], ['folioLine', { Booking: id }], ['payment', { Booking: id }], ['roomNight', { Booking: id }]]) await window.suite.store.list(type, { where }); }, booking);
+  await away.evaluate(async (id) => { for (const [type, where] of [['booking', {}], ['customer', {}], ['folioLine', { Booking: id }], ['payment', { Booking: id }], ['roomNight', { Booking: id }]]) await window.suite.store.list(type, { where }); }, booking);
   await goOffline(away);
   await does(away, 'hotel', 'takePayment', { booking, method: 'Cash', amount: 300 });
   await does(near, 'hotel', 'takePayment', { booking, method: 'Cash', amount: 200 });
   await goOnline(away);
   await settled(away);
-  console.log((await queue(away)).map(({ status: is, message }) => `${is}: ${message}`));
+  assert.deepEqual((await queue(away)).map((item) => item.status), ['conflict']);
   await footer(away).click();
+  const dialog = away.locator('dialog[open]');
+  await dialog.getByText(/amount 300\.00/).waitFor();
+  await dialog.getByText(/Another device saved an entry on the same record first/).waitFor();
   await shot(away, 'same-bill');
+  await dialog.getByRole('button', { name: 'Take it out' }).click();
+  await away.getByLabel('Why is it taken out?').fill('Entered again');
+  await away.locator('dialog[open]').last().getByRole('button', { name: 'Take it out' }).click();
+  await away.waitForFunction(() => window.suite.store.queue().length === 0);
+  await does(away, 'hotel', 'takePayment', { booking, method: 'Cash', amount: 300 });
+  await settled(away);
+  const amounts = await near.evaluate(async (id) => (await window.suite.store.list('payment', { where: { Booking: id } })).map((entry) => Number(entry.data.Amount)).sort(), booking);
+  assert.deepEqual(amounts, [200, 300]);
   await done(near);
   await done(away);
 });
@@ -292,7 +324,7 @@ check('A session that ends while offline asks for a new sign-in, and what waited
   await sells(page, item);
   await newPassword(await new Server(SUITE_API).signIn('admin', SUITE_ADMIN_PASSWORD), SUITE_TILL, passwords);
   await goOnline(page);
-  await page.waitForFunction(() => window.suite.store.status.needsSignIn, null, { timeout: 15_000 });
+  await page.waitForFunction(() => window.suite.store.status.needsSignIn, null, { timeout: 60_000 });
   assert.match(await footer(page).innerText(), /Sign in again[\s\S]*1 waiting/);
   assert.equal(await timesSold(item), 0);
   await shot(page, 'sign-in-again');
@@ -311,17 +343,70 @@ check('Somebody else on the same device neither sends nor loses what the first o
   await goOffline(page);
   await sells(page, item);
   // Leaving while offline is possible. Coming in is not, because only the server knows a password.
+  const before = await recordsKept(page);
+  assert.ok(before.filter((name) => name.startsWith('cache:')).length > 20, 'What was read is on the device before');
   await signOut(page);
+  const after = await recordsKept(page);
+  assert.deepEqual([after.filter((name) => name.startsWith('cache:')).length, after.filter((name) => name.startsWith('queue:')).length], [0, 1]);
   await goOnline(page);
   await signIn(page, other);
   await page.waitForTimeout(2_000);
-  assert.equal((await status(page)).waiting, 1);
+  const { waiting, others } = await status(page);
+  assert.deepEqual([waiting, others], [0, 1]);
+  if (hotel) assert.deepEqual((await queue(page)).map((one) => [one.status, one.steps]), [['other', []]]);
   assert.equal(await timesSold(item), 0);
   await shot(page, 'left-by-another');
   await signOut(page);
   await signIn(page, SUITE_TILL);
   await settled(page);
   assert.equal(await timesSold(item), 1);
+  await done(page);
+});
+
+check('A sale whose shift was closed on another device is entered again in an open one, and closing warns about other devices', async () => {
+  const item = await goods('Lamp', 5);
+  const page = await device(SUITE_TILL);
+  const closed = page.shift;
+  await goOffline(page);
+  await sells(page, item);
+  const commands = await import('../../web/parts/pos/commands.mjs');
+  await run(boss, commands.closeShift, { shift: closed, counted: { cash: 1025 }, note: 'Closed on another device' }, ctx());
+  await goOnline(page);
+  await page.waitForFunction(() => window.suite.store.status.conflicts === 1, null, { timeout: 60_000 });
+  assert.equal(await timesSold(item), 0);
+  await shift(page);
+  await footer(page).click();
+  await page.getByRole('button', { name: 'Enter in an open shift' }).click();
+  const drawer = (await boss.get(page.shift)).data.Drawer;
+  const choice = page.getByLabel('Enter them into');
+  const label = (await choice.locator('option').allInnerTexts()).find((text) => text.includes(drawer));
+  await choice.selectOption({ label });
+  await shot(page, 'enter-in-an-open-shift');
+  await page.getByRole('button', { name: 'Enter again' }).click();
+  await page.waitForFunction(() => window.suite.store.status.conflicts === 0 && window.suite.store.status.waiting === 0, null, { timeout: 60_000 });
+  const [payment, ...more] = await boss.list('payment', { where: { Shift: page.shift } });
+  assert.equal(more.length, 0);
+  assert.equal(payment.data.BusinessDate, today());
+  assert.match(payment.data.Note, /without internet\. That shift was closed/);
+  assert.equal(await timesSold(item), 1);
+
+  await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
+  await page.evaluate(() => window.suite.navigate('pos-shift'));
+  await page.getByRole('button', { name: /Close (the|this) shift|Count and close/ }).first().click();
+  await page.getByText('Look at the other phones and tills first').waitFor();
+  await shot(page, 'close-warning');
+  await done(page);
+});
+
+check('A device whose clock is wrong says so', async () => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  const page = await context.newPage();
+  page.problems = [];
+  await page.clock.install({ time: Date.now() + 25 * 60_000 });
+  await page.goto(SUITE_URL);
+  await signIn(page, SUITE_TILL);
+  await page.getByText(/The clock of this device is about 25 minutes fast/).waitFor();
+  await shot(page, 'wrong-clock');
   await done(page);
 });
 

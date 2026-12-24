@@ -1,7 +1,8 @@
 // A long quotation is copied into its new version in several steps. The draft itself says what it is a copy of, so anyone can go on with it on any device.
 import { fail } from './common.mjs';
 
-export const AT_ONCE = 80;
+// Every item is checked and priced again by the server, so a step stays small enough to be answered in time by a slow one.
+export const AT_ONCE = 40;
 
 const NOTE = /^Copy of ([0-9a-f-]{36}): (\d+) work items(, at the unit costs of today)?\.$/i;
 export const copyNote = ({ source, count, refresh }) => `Copy of ${source}: ${count} work items${refresh ? ', at the unit costs of today' : ''}.`;

@@ -1,6 +1,6 @@
 // The same rules on a running barakoCMS, with many people posting at once. Skipped unless a server is named:
 //   SUITE_SERVER=http://127.0.0.1:5102 SUITE_USER=admin SUITE_PASSWORD=... node --test tests/construction-server.test.mjs
-// The server needs the construction package installed and the settings in package/dist/self-transitions.example.txt.
+// The server needs the construction package installed, no shift that is still open, and the settings in package/dist/self-transitions.example.txt.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiStore } from '../web/engine/api-store.mjs';
@@ -25,6 +25,8 @@ const start = () => (started ??= (async () => {
   const year = Number(held.slice(0, 4)) + 1;
   const business = driver(store, { date: `${year}-03-10`, user: store.user });
   if ((await store.list('account')).length === 0) await business.do(setUpChart, {});
+  // Large vouchers go by the position in the staff list, and the administrator of a server is not in it.
+  if ((await store.list('staff', { where: { UserId: store.user.id } })).length === 0) await store.batch([{ op: 'create', contentType: 'staff', id: crypto.randomUUID(), data: { Name: 'Server administrator', Position: 'Owner', UserId: store.user.id } }], { key: crypto.randomUUID() });
   return { business, store, year, date: `${year}-03-10` };
 })());
 
@@ -38,14 +40,14 @@ async function together(store, makeSteps) {
 
 test('Billings, advances and collections posted at once never pass their limits', live, async () => {
   const { business, store, date } = await start();
-  const { project, items: [a, b] } = await signedProject(business);
+  const { project, estimate, items: [a, b] } = await signedProject(business);
   const totals = async () => (await reports.contractLedger(store, { project })).totals;
 
   assert.equal(await together(store, () => [rawEntry(project, 2, { Kind: 'Advance', Advance: 20000 }, date)]), 1);
   // Every one of these would fit alone: 70 percent of the contract each
-  assert.equal(await together(store, () => [rawProgress(project, 3, [[a, 112000, 70], [b, 112000, 70]], 0, date0(date, { Recovery: 15000 }))]), 1);
+  assert.equal(await together(store, () => [rawProgress(project, 3, estimate, [[a, 112000, 70], [b, 112000, 70]], 0, date0(date, { Recovery: 15000 }))]), 1);
   // Places further on do not help while the figures they build on have moved
-  assert.equal(await together(store, (index) => [rawProgress(project, 4 + index, [[a, 112000, 100], [b, 112000, 100]], 156800, date0(date, { Recovery: 5000 }))]), 1);
+  assert.equal(await together(store, (index) => [rawProgress(project, 4 + index, estimate, [[a, 112000, 100], [b, 112000, 100]], 156800, date0(date, { Recovery: 5000 }))]), 1);
   // Billed net 20,000 + 224,000 - 22,400 - 20,000 = 201,600.00: one collection of 150,000.00 fits
   assert.equal(await together(store, (index) => [rawEntry(project, 5 + (index % 2), { Kind: 'Collection', Collected: 150000, MethodKind: 'Cash' }, date)]), 1);
   await business.do(commands.completeProject, { project });

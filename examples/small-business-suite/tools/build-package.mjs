@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const PART_NAMES = ['shared', 'hotel', 'pos', 'inventory', 'construction', 'books'];
 
 export const PACKAGES = {

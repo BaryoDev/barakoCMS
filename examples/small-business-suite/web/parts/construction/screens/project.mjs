@@ -22,9 +22,18 @@ function nextStep({ data, navigate, show, steps, store }) {
   if (!isMine(store, 'projectEntry')) return ['Ongoing', 'Completed'].includes(summary.state) && { label: 'Post costs', go: () => navigate('construction-costs', { id: summary.id }) };
   if (summary.state === 'Ongoing') return { label: 'Bill the work done', go: () => navigate('construction-bill', { id: summary.id }) };
   if (summary.state !== 'Completed') return null;
+  // Releasing the retention ends the billing, and a project does not close with an advance still to be taken back.
+  if (summary.position.advanceLeft > 0 && summary.position.released === 0) return { label: 'Bill the rest of the work', go: () => navigate('construction-bill', { id: summary.id }) };
   if (summary.position.retentionHeld > 0) return { label: 'Release the retention', go: steps.release(summary.position.retentionHeld) };
   if (summary.position.owed > 0) return { label: 'Record a payment', go: () => show('collect') };
-  return store.can('transition', 'project', 'Close') && { label: 'Close the project', go: steps.close };
+  return summary.position.advanceLeft === 0 && store.can('transition', 'project', 'Close') && { label: 'Close the project', go: steps.close };
+}
+
+/** Why a finished project cannot be closed yet, when part of the advance was never taken back. */
+function AdvanceNotice({ summary: { state, position } }) {
+  if (state !== 'Completed' || !(position.advanceLeft > 0)) return null;
+  const how = position.released === 0 ? 'Bill the rest of the work: the last billing takes it back. If less work was done than agreed, go on with the work and write a variation order that takes it off.' : 'Cancel the release of the retention in the list of billings, then bill the rest of the work.';
+  return html`<${Notice} tone="wait" title=${`${money(position.advanceLeft, { currency: true })} of the advance is not taken back yet`}>${how}<//>`;
 }
 
 function OtherSteps({ data, next, navigate, show, steps, store }) {
@@ -129,6 +138,7 @@ function ProjectPage({ store, ctx, run, navigate, data, first }) {
   return html`<${Screen} title=${summary.name} sub=${html`${[summary.number, summary.client].filter(Boolean).join(', ')} <${ProjectTag} state=${summary.state} />`}
     main=${next && html`<${Button} main big busy=${act.busy} onClick=${next.go}>${next.label}<//>`} more=${html`<${OtherSteps} ...${{ data, next, navigate, show, steps, store }} />`}>
     ${data.ledger.capped && html`<${Notice} tone="wait">This project has more entries than can be read at once, so the figures are not complete.<//>`}
+    <${AdvanceNotice} summary=${summary} />
     ${!['Bidding', 'Lost'].includes(summary.state) && html`<${KeyFigures} label="The project in short">
       <${KeyFigure} label="Contract" type="money" value=${position.contract} /><${KeyFigure} label="Billed" type="money" value=${position.billed} note=${`${qty(summary.percentBilled)}% of the contract`} />
       <${KeyFigure} label="Collected" type="money" value=${position.collected} /><${KeyFigure} label="The client owes" type="money" value=${position.owed} tone=${position.owed > 0 ? 'wait' : undefined} />

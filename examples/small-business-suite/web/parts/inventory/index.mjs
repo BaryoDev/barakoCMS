@@ -9,6 +9,7 @@ import { Receive } from './screens/receive.mjs';
 import { Receipts } from './screens/receipts.mjs';
 import { Receipt } from './screens/receipt.mjs';
 import { Transfer } from './screens/transfer.mjs';
+import { Packs } from './screens/packs.mjs';
 import { Count } from './screens/count.mjs';
 import { Adjust } from './screens/adjust.mjs';
 import { Adjustments } from './screens/adjustments.mjs';
@@ -25,6 +26,7 @@ registerPart({
     { id: 'receive', title: 'Receive a delivery', roles: KEEPERS, component: Receive, order: 40 },
     { id: 'receipts', title: 'Deliveries', roles: READERS, component: Receipts, order: 50 },
     { id: 'transfer', title: 'Move stock', roles: KEEPERS, component: Transfer, order: 60 },
+    { id: 'packs', title: 'Open a pack', roles: KEEPERS, component: Packs, order: 65 },
     { id: 'count', title: 'Count stock', roles: KEEPERS, component: Count, order: 70 },
     { id: 'adjust', title: 'Correct the stock', roles: KEEPERS, component: Adjust, order: 80 },
     { id: 'adjustments', title: 'Past counts and corrections', roles: READERS, component: Adjustments, order: 85 },

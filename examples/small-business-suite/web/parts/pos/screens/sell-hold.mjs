@@ -1,6 +1,6 @@
 import { html, Button, Dialog, Empty, Form, Notice, Row, Stack, TextInput, money, showDate, showTime, useForm } from '../../../shell/kit.mjs';
 import { dropNoted, parkNoted } from './noted.mjs';
-import { useAsking } from './approve.mjs';
+import { useAsking, withApproval } from './approve.mjs';
 import { plural } from './common.mjs';
 import { toInput } from './ticket.mjs';
 
@@ -25,7 +25,7 @@ export function HeldDialog({ store, ctx, run, staff, me, rows, ticket, onTake, o
   const busy = ticket.lines.length > 0;
   const drop = (sale) => ask({
     title: `Drop ${sale.Label}?`, submitLabel: 'Drop it', body: 'The goods were not sold. The entry stays in the sales list as dropped.',
-    onYes: ({ reason, name }) => run(dropNoted, { ticket: sale.id, reason, by: me?.id, log: { action: 'Held sale dropped', subject: `Held sale ${sale.Label}`, reason, approver: name, detail: money(sale.Basket?.total ?? 0, { currency: true }) } }, { saved: { title: `${sale.Label} dropped`, detail: 'The reason is kept.' } }),
+    onYes: ({ reason, approvedBy, as }) => run(withApproval(dropNoted, as), { ticket: sale.id, reason, by: me?.id, log: { action: 'Held sale dropped', subject: `Held sale ${sale.Label}`, reason, approvedBy, detail: money(sale.Basket?.total ?? 0, { currency: true }) } }, { saved: { title: `${sale.Label} dropped`, detail: 'The reason is kept.' } }),
   });
   return html`<${Dialog} open title="Sales on hold" onClose=${onClose}><${Stack} tight>
     ${busy && rows.length > 0 && html`<${Notice} tone="wait" title="Finish the sale on the screen first">Pay it, hold it or cancel it. Then take up another one.<//>`}

@@ -1,7 +1,7 @@
 // The sale being rung up, before it is saved: plain data and functions, so that it can be kept as a draft and tested without a page.
 import { dec, matchOptions, checkQuantity, qty as showQty } from '../../../shell/kit.mjs';
 
-export const EMPTY = { lines: [], current: '', discount: null, customer: '', ticket: '', heldFor: '', label: '', approvedBy: '', approver: '' };
+export const EMPTY = { lines: [], current: '', discount: null, customer: '', ticket: '', heldFor: '', label: '', sale: '', approval: '', approved: '' };
 
 const same = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
 
@@ -61,22 +61,29 @@ export function stepLine(ticket, by) {
 
 export const isChanged = (line) => line.price !== undefined && !dec(line.price).eq(dec(line.keptPrice ?? line.first));
 
+/** Whether what is taken off (`cut`) still has to be agreed to. A held sale that lost its customer is saved as a new sale, which its approval is not for. */
+export function needsApproval(ticket, cut) {
+  if (dec(cut || 0).isZero()) return false;
+  const isNewSale = Boolean(ticket.ticket && ticket.heldFor && !ticket.customer);
+  return isNewSale || !ticket.approval || dec(cut).cmp(dec(ticket.approved || 0)) > 0;
+}
+
 /** What the commands take. "None" is said outright: a held sale would otherwise fall back on the discount it was held with. */
 export const toInput = (ticket, cashier) => ({
   lines: ticket.lines.map(({ item, unit, qty, price, keptPrice, priceReason }) => ({ item, unit, qty, price, keptPrice, priceReason })),
-  discount: ticket.discount ?? { kind: 'None' }, approvedBy: ticket.approvedBy || undefined, customer: ticket.customer || undefined, cashier: cashier || undefined,
+  discount: ticket.discount ?? { kind: 'None' }, id: (!ticket.ticket && ticket.sale) || undefined, approval: ticket.approval || undefined, customer: ticket.customer || undefined, cashier: cashier || undefined,
 });
 
 /** A held sale back on the screen, at the prices first given. */
 export function fromHeld(sale, options) {
-  const { lines, discount, approvedBy } = sale.Basket;
+  const { lines, discount, approval } = sale.Basket;
   const shown = lines.map((line, index) => {
     const option = options.find((o) => o.item === line.item && (o.unit ?? '') === (line.unit ?? ''));
     const isFirst = dec(line.price).eq(dec(line.keptPrice));
     return { key: `held-${index}`, item: line.item, unit: line.unit, name: option?.name ?? 'Item', unitName: option?.unitName ?? '', first: line.keptPrice, keptPrice: line.keptPrice, price: isFirst ? undefined : line.price, priceReason: line.priceReason, qty: String(line.qty) };
   });
   return {
-    ...EMPTY, lines: shown, current: shown.at(-1)?.key ?? '', discount: discount && discount.kind !== 'None' ? discount : null, approvedBy: approvedBy ?? '',
+    ...EMPTY, lines: shown, current: shown.at(-1)?.key ?? '', discount: discount && discount.kind !== 'None' ? discount : null, approval: approval?.id ?? '', approved: String(approval?.amount ?? ''),
     customer: sale.Customer ?? '', heldFor: sale.Customer ?? '', ticket: sale.id, label: sale.Label ?? '',
   };
 }

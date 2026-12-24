@@ -23,7 +23,7 @@ export function PaySupplier({ store, ctx, run, supplier, methods, bill, onClose 
         supplier: supplier.id, method: v.method, amount: v.amount, receipt: bill?.id, reference: Kind === 'Cash' || Kind === 'Cheque' ? undefined : text(v.reference), bank: Kind === 'Cheque' ? text(v.bank) : undefined, chequeNumber: Kind === 'Cheque' ? text(v.chequeNumber) : undefined,
         fromDrawer: Kind === 'Cash' && v.drawer, advance: more(v) && v.ahead, note: text(v.note),
       }, (number, r) => ({
-        title: `${money(v.amount, { currency: true })} paid to ${supplier.Name}, ${number}`, detail: `${above(r.result.balance) ? `${money(r.result.balance, { currency: true })} is left to pay${bill ? ' on this bill' : ''}.` : 'Nothing is left to pay on it.'} A mistake can be voided today, under Payments.`,
+        title: `${money(v.amount, { currency: true })} paid to ${supplier.Name}, ${number}`, detail: `${above(r.result.balance) ? `${money(r.result.balance, { currency: true })} is left to pay${bill ? ' on this bill' : ''}.` : 'Nothing is left to pay on it.'} A supervisor or the owner can void a mistake today, under Payments.`,
       }));
       onClose();
     },

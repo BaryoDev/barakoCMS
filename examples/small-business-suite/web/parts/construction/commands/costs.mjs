@@ -44,36 +44,52 @@ export async function addLabourDay(store, input, ctx) {
   if (!SOURCES.includes(paidFrom) || paidFrom === 'Stock') fail('Choose how the wages are paid.', 'paidFrom');
   const rows = (input.rows ?? []).filter((row) => row.worker);
   if (rows.length === 0) fail('Add at least one worker.', 'rows');
-  const worked = await daysWorked(store, date);
+  const times = new Times(store);
   const steps = [];
   for (const row of rows) {
     const worker = await find(store, 'worker', row.worker, 'Choose a worker.', 'rows');
     await checkWorkItem(store, project, row.workItem);
     const days = numberFrom(row.days ?? 1, 'rows', 'The days');
     if (!days || days.cmp(ZERO) <= 0) fail(`Write the days of ${worker.data.Name}.`, 'rows');
-    if (!row.overtime) {
-      const sum = (worked.get(worker.id) ?? ZERO).add(days);
-      if (sum.cmp(dec(1)) > 0) fail(`${worker.data.Name} would have more than one day on ${date}. Mark the extra time as overtime.`, 'rows');
-      worked.set(worker.id, sum);
-    }
+    const place = await times.add(worker, { date, days, project: project.id, overtime: Boolean(row.overtime) });
     const rate = numberFrom(row.rate, 'rows', 'The day rate') ?? await rateOn(store, worker, date);
     const work = [worker.data.Name, worker.data.Trade].filter(Boolean).join(', ');
     steps.push(create('projectCost', ctx.id(), {
       Project: project.id, WorkItem: row.workItem, Kind: 'Labour', ...dated(date), Description: row.overtime ? `Overtime: ${work}` : work,
-      Party: worker.data.Name, Worker: worker.id, Overtime: row.overtime ? true : undefined, Qty: days.toNumber(), Unit: 'day', Rate: rate.toNumber(), PaidFrom: paidFrom,
+      Party: worker.data.Name, Worker: worker.id, Overtime: row.overtime ? true : undefined, ...place, Qty: days.toNumber(), Unit: 'day', Rate: rate.toNumber(), PaidFrom: paidFrom,
     }));
   }
   const cost = steps.reduce((sum, step) => sum.add(amount(store.preview('projectCost', step.data).Cost)), ZERO);
   return command(ctx, input, steps, { ids: steps.map((step) => step.id), cost: cost.toNumber() });
 }
 
-async function daysWorked(store, date) {
-  const costs = await store.list('projectCost', { where: { BusinessDate: date, Kind: 'Labour' } });
-  const days = new Map();
-  for (const { data } of costs) {
-    if (!data.Overtime) days.set(data.Worker, (days.get(data.Worker) ?? ZERO).add(amount(data.Qty)));
+/** The time already written for each worker, day and kind of time. Every row takes the next place in it, so two people cannot write the same day. */
+class Times {
+  #rows = new Map();
+
+  constructor(store) {
+    this.store = store;
   }
-  return days;
+
+  async #of(key) {
+    if (!this.#rows.has(key)) this.#rows.set(key, (await this.store.list('projectCost', { where: { TimeKey: key } })).map(({ data }) => data));
+    return this.#rows.get(key);
+  }
+
+  async add({ id, data: { Name } }, { date, days, project, overtime }) {
+    const TimeKey = `${id}|${date}|${overtime ? 'Overtime' : 'Day'}`;
+    const rows = await this.#of(TimeKey);
+    const sum = (list) => list.reduce((total, row) => total.add(amount(row.Qty)), ZERO);
+    if (!overtime && sum(rows).add(days).cmp(dec(1)) > 0) fail(`${Name} would have more than one day on ${date}. Mark the extra time as overtime.`, 'rows');
+    if (overtime && sum(rows.filter((row) => row.Project === project)).cmp(ZERO) > 0) fail(`The overtime of ${Name} on ${date} is already written for this project. Take it back first to change it.`, 'rows');
+    rows.push({ Project: project, Qty: days.toNumber() });
+    return { TimeKey, Place: rows.length };
+  }
+
+  /** The place of a row that takes time back. */
+  async next(TimeKey) {
+    return TimeKey ? { TimeKey, Place: (await this.#of(TimeKey)).length + 1 } : {};
+  }
 }
 
 async function rateOn(store, worker, date) {
@@ -93,7 +109,7 @@ export async function reverseCost(store, input, ctx) {
   const reversal = ctx.id();
   const { Amount, InputVat, Cost, Paid, SourceKey, ...kept } = data;
   const step = create('projectCost', reversal, {
-    ...kept, ...dated(date), Qty: dec(data.Qty).neg().toNumber(), Reverses: id,
+    ...kept, ...await new Times(store).next(data.TimeKey), ...dated(date), Qty: dec(data.Qty).neg().toNumber(), Reverses: id,
     Description: `Reversal of ${data.Description}: ${reason}`,
   });
   return command(ctx, input, [step], { id: reversal });

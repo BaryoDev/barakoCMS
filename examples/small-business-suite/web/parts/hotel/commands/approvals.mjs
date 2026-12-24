@@ -1,21 +1,10 @@
 // Who may take money off a bill, and the note every such change leaves in the activity log, saved together with the change itself.
-import { create, fail, getOne, isBlank, mayApprove, nowText, peso } from './common.mjs';
+import { approvalFor, mayGive } from '../../shared/approval.mjs';
+import { create, mayApprove, nowText, peso } from './common.mjs';
 import { staffOf } from './rooms.mjs';
 
-const mayGive = (staff) => ['owner', 'supervisor'].includes(String(staff.Position ?? '').trim().toLowerCase());
-
-/**
- * An owner or supervisor who is signed in approves with their own name; for anyone else `approvedBy` names one from the staff list.
- * The server checks the same, by the position on the staff list. Gives { staff, approver } for the note.
- */
-export async function approval(store, input, ctx, what) {
-  const [staff, named] = await Promise.all([staffOf(store, ctx), isBlank(input.approvedBy) ? null : getOne(store, 'staff', input.approvedBy, 'Choose who approves this.', 'approvedBy')]);
-  if (named && !mayGive(named)) fail(`${named.Name} cannot approve this. Choose the owner or a supervisor.`, 'approvedBy');
-  if (named) return { staff, approver: named };
-  if (!mayApprove(store, ctx)) fail(`${what} needs the approval of the owner or a supervisor.`, 'approvedBy');
-  if (!staff || !mayGive(staff)) fail(`${what} is kept with the name of who approved it. Your name must be on the staff list with the position Owner or Supervisor.`, 'approvedBy');
-  return { staff, approver: staff };
-}
+/** Who approves, and approve() for the entry the store asks for: see web/parts/shared/APPROVAL.md. */
+export const approval = approvalFor;
 
 /** The staff id of whoever is signed in when they may approve themselves, for a command that only needs the name. */
 export async function ownApproval(store, ctx) {
@@ -25,16 +14,10 @@ export async function ownApproval(store, ctx) {
 
 const APPROVED = 'Approved by ';
 
-export function note(ctx, { action, subject, id, detail, reason }, { staff, approver }) {
+export function note(ctx, { action, subject, id, detail, reason }, { staff, approver, approval: given }) {
   return create('auditNote', ctx.id(), {
-    At: nowText(ctx), Staff: staff?.id, Action: action, Subject: subject, SubjectId: id, Detail: detail, Reason: String(reason ?? '').trim() || null, ApprovedBy: approver?.id,
+    At: nowText(ctx), Staff: staff?.id, Action: action, Subject: subject, SubjectId: id, Detail: detail, Reason: String(reason ?? '').trim() || null, ApprovedBy: approver?.id, Approval: given?.id,
   });
-}
-
-/** Writes the approver that the notes name on the new charges too, where the server looks for it. */
-export function withApprover(steps) {
-  const by = steps.find((s) => s.contentType === 'auditNote' && s.data.ApprovedBy)?.data.ApprovedBy;
-  return by ? steps.map((s) => (s.op === 'create' && s.contentType === 'folioLine' ? { ...s, data: { ...s.data, ApprovedBy: s.data.ApprovedBy ?? by } } : s)) : steps;
 }
 
 /** For notes that hold who approved as a last line of text. */

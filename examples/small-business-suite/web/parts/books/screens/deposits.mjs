@@ -5,6 +5,7 @@ import { CODES } from '../chart.mjs';
 import { depositToBank, voidDeposit } from '../commands.mjs';
 import { depositList } from '../reports.mjs';
 import { useBalances, useChart } from './common.mjs';
+import { FinalPaper, useFinal } from './final.mjs';
 import { ReportPage } from './report.mjs';
 import { VoidTag, plainName } from './vouchers.mjs';
 
@@ -29,7 +30,7 @@ function OnHand({ chart, balances }) {
   return html`<${KeyFigures} label="Not in the bank yet">${held.map(([code, value]) => html`<${KeyFigure} key=${code} label=${chart.nameOf(code)} type="money" value=${value} note="by the books, now" />`)}<//>`;
 }
 
-export function DepositsScreen({ store, ctx, run }) {
+export function DepositsScreen({ store, ctx, run, navigate }) {
   const chart = useChart(store);
   const balances = useBalances(store);
   const [shown, setShown] = useState(null);
@@ -39,7 +40,7 @@ export function DepositsScreen({ store, ctx, run }) {
     load=${(range) => depositList(store, { ...range, all: true })} columns=${({ rows }) => columns(chart.nameOf, rows)} sort="-number" onOpen=${(row) => setShown(row)}
     filters=${html`<${OnHand} ...${{ chart, balances }} />`} empty=${{ title: 'No deposits on these days', body: 'Choose other days, or write a deposit.' }} />
     ${adding && html`<${DepositDialog} ...${{ store, ctx, run, chart, balances }} onClose=${() => setAdding(false)} />`}
-    ${shown && html`<${ShowDeposit} ...${{ store, run }} deposit=${shown} nameOf=${chart.nameOf} onClose=${() => setShown(null)} />`}`;
+    ${shown && html`<${ShowDeposit} ...${{ store, run, navigate }} deposit=${shown} nameOf=${chart.nameOf} onClose=${() => setShown(null)} />`}`;
 }
 
 function DepositDialog({ ctx, run, chart, balances, onClose }) {
@@ -68,16 +69,18 @@ function DepositDialog({ ctx, run, chart, balances, onClose }) {
   <//>`;
 }
 
-function ShowDeposit({ store, run, deposit, nameOf, onClose }) {
+function ShowDeposit({ store, run, navigate, deposit, nameOf, onClose }) {
   const ask = useConfirm();
   const act = useAction();
+  const final = useFinal(store, deposit);
   const cancel = async () => {
     const yes = await ask({ title: `Void ${deposit.number}?`, body: `${php(deposit.amount)} goes back to ${nameOf(deposit.fromAccount)}, dated today.`, confirmLabel: 'Void the deposit', danger: true, reason: 'Why is it voided?' });
     if (yes) await act.go(async () => { await run(voidDeposit, { deposit: deposit.id, reason: yes.reason }, { saved: { title: `${deposit.number} is void`, detail: 'The books hold the deposit and its opposite.' } }); onClose(); });
   };
-  return html`<${Dialog} open title=${`Deposit ${deposit.number}`} onClose=${onClose} footer=${!deposit.voided && store.can('transition', 'bankDeposit', 'Void') && html`<${Button} danger busy=${act.busy} onClick=${cancel}>Void it<//>`}>
+  return html`<${Dialog} open title=${`Deposit ${deposit.number}`} onClose=${onClose} footer=${!deposit.voided && final === false && store.can('transition', 'bankDeposit', 'Void') && html`<${Button} danger busy=${act.busy} onClick=${cancel}>Void it<//>`}>
     <${Stack}>
       ${deposit.voided && html`<${Notice} tone="bad" title="This deposit is void">${deposit.voidReason}<//>`}
+      ${final && !deposit.voided && html`<${FinalPaper} ...${{ store, navigate }} what="deposit" />`}
       <${Facts} items=${[['Date', showDate(deposit.date)], ['Amount', php(deposit.amount)], ['Bank charge', php(deposit.fee)], ['From', nameOf(deposit.fromAccount)], ['To', nameOf(deposit.bankAccount)], ['Bank', deposit.bank], ['Slip number', deposit.reference]]} />
     <//>
   <//>`;

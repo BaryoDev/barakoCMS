@@ -2,6 +2,12 @@
 import assert from 'node:assert/strict';
 import { check } from './construction-browser.mjs';
 
+/** No column is out of sight on a desk screen. */
+async function allInSight({ main, width }) {
+  const cut = await main.locator('table').evaluateAll((tables) => tables.filter((table) => table.scrollWidth > table.parentElement.clientWidth + 1).length);
+  assert.ok(width < 700 || cut === 0);
+}
+
 const number = (text) => Number(text.replaceAll(',', ''));
 
 /** Opens the first account that owes, pays a part of it, and looks at what is left and at the papers. */
@@ -12,6 +18,7 @@ const steps = ({ method, shift }) => async (at) => {
   await sees('Owed to the business');
   const all = number(await figure('Owed to the business'));
   assert.ok(all > 0);
+  await allInSight(at);
   await keep('list');
   await button('Print', main).click();
   await sees('Owed at the end of', dialog);
@@ -24,6 +31,7 @@ const steps = ({ method, shift }) => async (at) => {
   await sees('Not paid yet');
   const owed = number(await figure('Owed now'));
   assert.ok(owed > 100);
+  await allInSight(at);
   await keep('account');
   await button('Receive a payment').click();
   await box('Amount to pay').fill('0');

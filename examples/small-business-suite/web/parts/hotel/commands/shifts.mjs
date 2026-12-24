@@ -1,5 +1,6 @@
 import { ZERO, amountFrom, command, create, dayFrom, dec, fail, getOne, isBlank, listAll, nowText, numberFrom, peso, stored, today, transition } from './common.mjs';
 import { note } from './approvals.mjs';
+import { mayGive } from '../../shared/approval.mjs';
 import { drawerFigures } from '../../shared/drawer.mjs';
 import { staffOf } from './rooms.mjs';
 
@@ -28,13 +29,15 @@ export async function openShift(store, input, ctx) {
   const openingCash = cashCounted(input.openingCash, input.openingCount, 'openingCash', 'The opening cash');
   if (openingCash.cmp(0) < 0) fail('The opening cash cannot be below zero.', 'openingCash');
   const cashier = input.cashier ? await getOne(store, 'staff', input.cashier, 'Choose the cashier.', 'cashier') : await staffOf(store, ctx);
+  const me = await staffOf(store, ctx);
+  if (cashier && me && cashier.id !== me.id) fail(`A shift is opened by the person who works in it. Ask ${cashier.Name} to sign in.`, 'cashier');
   if (!cashier) fail('This user is not in the staff list. Add them in Settings, or choose the cashier.', 'cashier');
   const [same] = await listAll(store, 'shift', { where: { Drawer: drawer }, state: 'Open' });
   if (same) fail(`Drawer ${drawer} already has an open shift, ${same.Number}. Close it first.`, 'drawer');
   const businessDate = isBlank(input.businessDate) ? today(ctx) : dayFrom(input.businessDate, 'businessDate', 'business');
   const id = ctx.id();
   const step = create('shift', id, {
-    Cashier: cashier.id, Drawer: drawer, BusinessDate: businessDate, OpenedAt: nowText(ctx), OpeningCash: stored(openingCash), OpeningCount: hasPieces(input.openingCount) ? input.openingCount : null,
+    Key: id, Cashier: cashier.id, Drawer: drawer, BusinessDate: businessDate, OpenedAt: nowText(ctx), OpeningCash: stored(openingCash), OpeningCount: hasPieces(input.openingCount) ? input.openingCount : null,
   });
   return command(ctx, [step], { id, shift: id, businessDate, openingCash: stored(openingCash) });
 }
@@ -43,6 +46,8 @@ export async function openShift(store, input, ctx) {
 export async function closeShift(store, input, ctx) {
   const shift = await getOne(store, 'shift', input.shift ?? ctx.shift, 'Choose the shift to close.', 'shift');
   if (shift.state !== 'Open') fail(`Shift ${shift.Number} is already closed.`, 'shift');
+  const me = await staffOf(store, ctx);
+  if (me && me.id !== shift.Cashier && !mayGive(me)) fail('This is the shift of somebody else. Ask them to close it, or the owner or a supervisor.', 'shift');
   const { payments, capped, ...figures } = await drawerFigures(store, shift);
   if (capped) fail('This shift has too many payments to add up here. Ask the owner for help.', 'shift');
   const counted = { cash: cashCounted(input.counted?.cash, input.count, 'cash', 'The cash counted') };
@@ -56,14 +61,14 @@ export async function closeShift(store, input, ctx) {
   if (overShort !== 0 && isBlank(String(input.note ?? '').trim())) fail(`The cash is ${overShort < 0 ? 'short' : 'over'} by ${peso(Math.abs(overShort))}. Count again, or write a note.`, 'note');
   const report = { businessDate: shift.BusinessDate, drawer: shift.Drawer, payments: payments.length, ...figures, counted: amounts, differences, overShort };
   const step = transition(shift.id, 'Close', {
-    ClosedAt: nowText(ctx), CountedCash: amounts.cash, CountedCard: amounts.card, CountedCheque: amounts.cheque, CountedOther: amounts.other,
+    Key: shift.id, ClosedAt: nowText(ctx), CountedCash: amounts.cash, CountedCard: amounts.card, CountedCheque: amounts.cheque, CountedOther: amounts.other,
     ClosingCount: hasPieces(input.count) ? input.count : null, ExpectedCash: expected.cash, ExpectedOther: stored(dec(expected.card).add(expected.cheque).add(expected.other)),
     OverShort: overShort, Report: report, CloseNote: input.note,
   });
   const steps = [step];
   if (overShort !== 0) {
     const detail = `${overShort < 0 ? 'Short' : 'Over'} by ${peso(Math.abs(overShort))}`;
-    steps.push(note(ctx, { action: 'Shift closed over or short', subject: `Shift ${shift.Number ?? ''}`.trim(), id: shift.id, detail, reason: input.note }, { staff: await staffOf(store, ctx) }));
+    steps.push(note(ctx, { action: 'Shift closed over or short', subject: `Shift ${shift.Number ?? ''}`.trim(), id: shift.id, detail, reason: input.note }, { staff: me }));
   }
   return command(ctx, steps, { id: shift.id, shift: shift.id, businessDate: shift.BusinessDate, expected, counted: amounts, differences, overShort });
 }

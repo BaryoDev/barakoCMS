@@ -21,6 +21,8 @@ const QUESTIONS = [
 
 async function asked(store, mark) {
   const steps = guests.map((data, i) => ({ op: 'create', contentType: 'customer', id: crypto.randomUUID(), data: { ...data, FirstName: mark, ...(i < 2 && { BirthDate: ['1989-12-31', '1995-06-01'][i] }) } }));
+  // Only somebody who is on the staff list as the owner may write a credit limit.
+  steps.unshift({ op: 'create', contentType: 'staff', id: crypto.randomUUID(), data: { Name: `Owner ${mark}`, Position: 'Owner', UserId: store.user.id } });
   await store.batch(steps, { key: crypto.randomUUID() });
   for (const [where, names] of QUESTIONS) {
     const found = await store.list('customer', { where: { FirstName: mark, ...where } });

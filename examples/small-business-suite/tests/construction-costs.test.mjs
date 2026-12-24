@@ -20,7 +20,10 @@ test('Materials bought with VAT cost the project the price without it', async ()
   // issued from stock at 12.3456 each, no VAT: 10 x 12.3456 = 123.46
   const issued = await business.do(commands.addCost, { project, kind: 'Material', description: 'Nails', qty: 10, unit: 'kg', rate: 12.3456, paidFrom: 'Stock', sourceKey: 'issue-1' });
   assert.equal(issued.cost, 123.46);
-  await assert.rejects(() => business.do(commands.addCost, { project, kind: 'Material', description: 'Nails', qty: 10, unit: 'kg', rate: 12.3456, paidFrom: 'Stock', sourceKey: 'issue-1' }), /PostedOnce/);
+  await assert.rejects(() => business.do(commands.addCost, { project, kind: 'Material', description: 'Nails', qty: 10, unit: 'kg', rate: 12.3456, paidFrom: 'Stock', sourceKey: 'issue-1' }), /already posted/);
+  const held = await business.store.list('projectCost', { where: { SourceKey: 'issue-1' } });
+  assert.equal(held.length, 1);
+  await refusedByStore(business.store, [{ op: 'create', contentType: 'projectCost', id: crypto.randomUUID(), data: { Project: project, Kind: 'Material', BusinessDate: '2026-03-10', Period: '2026-03', Description: 'Nails', Unit: 'kg', Qty: 1, Rate: 1, PaidFrom: 'Stock', SourceKey: 'issue-1' } }], 409, /PostedOnce/);
 });
 
 test('A day of labour uses the rate in force that day, and no one works two days in one', async () => {

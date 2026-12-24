@@ -1,6 +1,7 @@
 // The same as hotel.mjs for whole pieces of work: each case is done with the suite's own commands in a small hotel made for it.
 import { dec } from '../engine/decimal.mjs';
 import { LocalStore } from '../engine/local-store.mjs';
+import { run } from '../engine/run.mjs';
 import { packageDocument, selfTransitions } from '../package/suite.mjs';
 import { ACCOUNTS } from '../parts/books/chart.mjs';
 import * as commands from '../parts/hotel/commands.mjs';
@@ -46,10 +47,9 @@ class Desk {
     await this.store.batch(steps, { key: crypto.randomUUID() });
   }
 
+  /** The owner is signed in, so what needs an approval gets it from the owner, by the same helper as on the screens. */
   async do(name, input) {
-    const { steps, key, result } = await commands[name](this.store, input, this.ctx);
-    if (steps.length > 0) await this.store.batch(steps, { key });
-    return result;
+    return (await run(this.store, commands[name], input, this.ctx)).result;
   }
 
   async book(room, arrival, departure, more = {}) {

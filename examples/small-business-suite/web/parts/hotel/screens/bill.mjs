@@ -1,4 +1,4 @@
-import { html, Screen, Panel, Row, Stack, Button, Notice, Loading, KeyFigures, KeyFigure, Facts, DataTable, StatusTag, useLoad, useState, money, sum, showDate, showTime, dec } from '../../../shell/kit.mjs';
+import { html, Screen, Panel, Row, Stack, Button, Notice, Loading, KeyFigures, KeyFigure, Facts, DataTable, StatusTag, useEffect, useLoad, useRef, useState, money, sum, showDate, showTime, dec } from '../../../shell/kit.mjs';
 import { bill } from '../reports.mjs';
 import { BookingTag, GIVEN_BACK, NoShift, PAYMENT_KINDS, SOURCES, above, below, guestName, paidBy, plural, stayText, useLists, useShift } from './common.mjs';
 import { Sums } from './sums.mjs';
@@ -28,16 +28,42 @@ async function readBill(store, id, ctx) {
   return { ...data, lines: [...data.lines].sort(inOrder), booking: { ...data.booking, rooms } };
 }
 
+const PATIENCE = 15000;
+
+/**
+ * The bill, and a run that ends only when the bill on screen shows what was saved. Without that, somebody quick could open Check out
+ * on the figures from before the payment.
+ */
+function useBill(store, ctx, run, id) {
+  const reads = useRef(0);
+  const waiting = useRef([]);
+  const read = useLoad(async () => {
+    const turn = ++reads.current;
+    return id ? { ...await readBill(store, id, ctx), turn } : null;
+  }, [store, id]);
+  useEffect(() => {
+    const isDone = (w) => read.error || read.value?.turn >= w.turn;
+    waiting.current.filter(isDone).forEach((w) => w.done());
+    waiting.current = waiting.current.filter((w) => !isDone(w));
+  }, [read.value, read.error]);
+  const saveAndRead = async (...args) => {
+    const result = await run(...args);
+    await new Promise((done) => { waiting.current.push({ turn: reads.current + 1, done }); read.reload(); setTimeout(done, PATIENCE); });
+    return result;
+  };
+  return [read, saveAndRead];
+}
+
 export function Bill({ store, ctx, run, navigate, params }) {
   const lists = useLists(store, ['payMethod', 'item', 'hotelPackage', 'staff', 'room', 'roomType', 'roomRate', 'business']);
-  const read = useLoad(() => (params.id ? readBill(store, params.id, ctx) : null), [store, params.id]);
+  const [read, saveAndRead] = useBill(store, ctx, run, params.id);
   const { shift } = useShift(store, ctx);
   const [dialog, setDialog] = useState(params.add ? { name: 'addRoom', subject: { room: params.add, from: params.from, to: params.to } } : null);
   const close = () => { setDialog(null); if (params.add) navigate('hotel-bill', { id: params.id }); };
   if (!params.id) return html`<${Screen} title="Bill"><${Notice} tone="info" title="No bill chosen" action=${html`<${Button} onClick=${() => navigate('hotel-desk')}>Go to the front desk<//>`}>Open a guest from the front desk or the room calendar.<//><//>`;
   if (!read.value || !lists.value) return html`<${Screen} title="Bill"><${Loading} of=${read.error ? read : lists.error ? lists : { loading: true, value: null }}>${() => null}<//><//>`;
 
-  const shared = { store, ctx, run, navigate, data: read.value, lists: lists.value, shift, open: (name, extra) => setDialog({ name, ...extra }), onClose: close };
+  const shared = { store, ctx, run: saveAndRead, navigate, data: read.value, lists: lists.value, shift, open: (name, extra) => setDialog({ name, ...extra }), onClose: close };
   const Open = dialog && DIALOGS[dialog.name];
   return html`<${Opened} ...${shared} />${Open && html`<${Open} key=${dialog.name} ...${shared} mode=${dialog.name} subject=${dialog.subject} />`}`;
 }

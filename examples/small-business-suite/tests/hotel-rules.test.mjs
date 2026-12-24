@@ -1,91 +1,234 @@
 // What the store itself refuses a clerk, whatever program sends it: these steps are written by hand and never pass through a command.
-// The same on a running server, as somebody of the role Front desk:
-//   SUITE_SERVER=http://127.0.0.1:5141 SUITE_CLERK=dan@staff.invalid SUITE_CLERK_PASSWORD=... node --test tests/hotel-rules.test.mjs
-// The server needs a hotel with a room, a room price, an item with a price, and staff in the positions Supervisor and Front desk.
+// The same on a running server, as somebody of the role Front desk and a supervisor:
+//   SUITE_SERVER=http://127.0.0.1:5141 SUITE_CLERK=dan@staff.invalid SUITE_SUPERVISOR=sol@staff.invalid SUITE_STAFF_PASSWORD=... node --test tests/hotel-rules.test.mjs
+// The server needs a hotel with a room, a room price, an item with a price, and both of them on the staff list with their sign-in.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiStore } from '../web/engine/api-store.mjs';
+import { run } from '../web/engine/run.mjs';
 import * as commands from '../web/parts/hotel/commands.mjs';
 import { mirrorId } from '../web/parts/hotel/commands/lines.mjs';
-import { CLERK, Hotel, day, packageDocument } from './hotel-helper.mjs';
+import { inTurn } from '../web/parts/shared/turns.mjs';
+import { CLERK, Hotel, SUPERVISOR, day, packageDocument } from './hotel-helper.mjs';
 
-const { SUITE_SERVER, SUITE_CLERK, SUITE_CLERK_PASSWORD } = process.env;
-const live = { skip: SUITE_SERVER && SUITE_CLERK ? false : 'SUITE_SERVER and SUITE_CLERK are not set' };
+const { SUITE_SERVER, SUITE_CLERK, SUITE_SUPERVISOR, SUITE_STAFF_PASSWORD } = process.env;
+const live = { skip: SUITE_SERVER && SUITE_CLERK && SUITE_SUPERVISOR ? false : 'SUITE_SERVER, SUITE_CLERK and SUITE_SUPERVISOR are not set' };
 
-const rows = async (store, type, options) => (await store.list(type, options)).map((e) => ({ ...e.data, id: e.id }));
+const rows = async (store, type, options) => (await store.list(type, options)).map((e) => ({ ...e.data, state: e.state, id: e.id }));
 
-/** A guest in a room with breakfast and an extra bed, and what the hand-written steps refer to. */
-async function stay(store, ctx) {
-  const go = async (name, input) => {
-    const { steps, key, result } = await commands[name](store, input, ctx);
-    await store.batch(steps, { key });
-    return result;
-  };
-  if (!ctx.shift) ctx.shift = (await go('openShift', { drawer: `Test ${ctx.id().slice(0, 8)}`, openingCash: 0 })).shift;
-  const [rates, rooms, staff, items, methods] = await Promise.all(['roomRate', 'room', 'staff', 'item', 'payMethod'].map((type) => rows(store, type)));
-  const rate = rates.find((r) => r.WithBreakfast && r.ExtraBed && r.ExtraBreakfast);
-  const room = rooms.find((r) => r.RoomType === rate.RoomType);
-  const from = ctx.arrival;
-  const { booking, customer } = await go('book', {
-    customer: { LastName: 'Rules' }, rooms: [{ room: room.id, rate: rate.id, breakfast: true, extraBeds: 1, extraBreakfasts: 1 }], arrival: from, departure: ctx.departure,
-  });
-  const cash = methods.find((m) => m.Kind === 'Cash');
-  const { payment } = await go('takePayment', { booking, method: cash.id, amount: 100 });
-  const lines = await rows(store, 'folioLine', { where: { Booking: booking } });
-  assert.equal(lines.length, 3);
-  const by = (position) => staff.find((s) => s.Position === position).id;
-  return { go, booking, customer, cash, payment, rate, room, item: items.find((i) => i.Price > 1), main: lines.find((l) => l.Kind === 'Room'), supervisor: by('Supervisor'), clerk: by('Front desk') };
-}
-
-async function clerkCannot(store, ctx) {
-  const s = await stay(store, ctx);
-  const line = (data) => ({ op: 'create', contentType: 'folioLine', id: ctx.id(), data: { Booking: s.booking, BusinessDate: ctx.businessDate, Description: 'By hand', Qty: 1, DiscountKind: 'None', PriceIncludesVat: true, VatRate: 0.12, ...data } });
-  const night = { Room: s.room.id, RoomNight: s.main.RoomNight, Night: s.main.Night };
-  const low = (price) => Number(price) - 1;
-  const refund = {
-    op: 'create', contentType: 'payment', id: ctx.id(),
-    data: { Kind: 'Refund', Method: s.cash.id, MethodKind: 'Cash', Amount: 10, Booking: s.booking, Customer: s.customer, Shift: ctx.shift, BusinessDate: ctx.businessDate, PaidAt: new Date(ctx.now).toISOString(), Seq: 50, RefundOf: s.payment },
-  };
-  const needsApproval = {
-    refund,
-    deduction: line({ Kind: 'Deduction', UnitPrice: -50 }),
-    'manual discount': line({ Kind: 'Other', UnitPrice: 100, DiscountKind: 'Manual', PercentOff: 10 }),
-    'room price': line({ Kind: 'Room', ...night, UnitPrice: low(s.rate.WithBreakfast) }),
-    'extra bed': line({ Kind: 'ExtraBed', ...night, UnitPrice: low(s.rate.ExtraBed) }),
-    'extra breakfast': line({ Kind: 'ExtraBreakfast', ...night, UnitPrice: low(s.rate.ExtraBreakfast) }),
-    item: line({ Kind: 'Item', Item: s.item.id, UnitPrice: low(s.item.Price) }),
-  };
-  const send = (step, more = {}) => store.batch([{ ...step, id: ctx.id(), data: { ...step.data, ...more } }], { key: ctx.id() });
-  const names = Object.keys(needsApproval);
-  assert.equal(names.length, 7);
-  for (const name of names) {
-    const refusedBy = async (more) => assert.rejects(send(needsApproval[name], more), (error) => {
-      assert.equal(error.status, 422, `${name}: ${error.status} ${error.message}`);
-      assert.match(error.message, /owner or a supervisor/i, name);
-      return true;
-    }, name);
-    await refusedBy({});
-    await refusedBy({ ApprovedBy: s.clerk });
+/** Steps as somebody could write them by hand, and what they refer to: a guest in a room with breakfast and an extra bed. */
+class ByHand {
+  static async open(store, ctx, supervisor) {
+    const own = Object.assign(new ByHand(), { store, ctx, supervisor });
+    if (!ctx.shift) ctx.shift = (await own.go('openShift', { drawer: `Test ${ctx.id().slice(0, 8)}`, openingCash: 0 })).shift;
+    const [rates, rooms, staff, items, methods, taxes] = await Promise.all(['roomRate', 'room', 'staff', 'item', 'payMethod', 'taxSetting'].map((type) => rows(store, type)));
+    own.rate = rates.find((r) => r.WithBreakfast && r.ExtraBed && r.ExtraBreakfast);
+    own.otherRate = rates.find((r) => r.RoomType !== own.rate.RoomType);
+    own.room = rooms.find((r) => r.RoomType === own.rate.RoomType);
+    own.item = items.find((i) => i.Price > 1);
+    own.cash = methods.find((m) => m.Kind === 'Cash');
+    own.tax = taxes.sort((a, b) => (a.EffectiveFrom < b.EffectiveFrom ? 1 : -1)).find((t) => t.EffectiveFrom <= ctx.businessDate);
+    [own.boss, own.clerk] = ['Supervisor', 'Front desk'].map((position) => staff.find((s) => s.Position === position && s.UserId).id);
+    return own.stay();
   }
-  const refusedFor = (step, message) => assert.rejects(store.batch([step], { key: ctx.id() }), (error) => error.status === 422 && message.test(error.message));
-  await refusedFor(line({ Kind: 'Other', UnitPrice: 100, Qty: -1 }), /must take back a charge/);
-  await refusedFor(line({ Kind: 'Room', ...night, UnitPrice: s.main.UnitPrice, Qty: -2, BasedOn: s.main.id }), /must take back a charge/);
-  await refusedFor(line({ Kind: 'Room', UnitPrice: 99999 }), /belongs to a night/);
-  assert.equal((await rows(store, 'folioLine', { where: { Booking: s.booking } })).length, 3);
 
-  for (const name of names) await send(needsApproval[name], { ApprovedBy: s.supervisor });
-  // A line that takes a charge back, and one in its place at the same price, need nobody.
-  const { RoomNight, Night, Room, Kind, UnitPrice } = s.main;
-  await store.batch([
-    { ...line({ Kind, Room, RoomNight, Night, UnitPrice, Qty: -1, BasedOn: s.main.id }), id: mirrorId(s.main.id) }, line({ Kind, Room, RoomNight, Night, UnitPrice, BasedOn: s.main.id }),
-  ], { key: ctx.id() });
-  assert.equal((await rows(store, 'folioLine', { where: { Booking: s.booking } })).length, 3 + 6 + 2);
+  async stay() {
+    const { booking, customer } = await this.go('book', {
+      customer: { LastName: 'Rules' }, rooms: [{ room: this.room.id, rate: this.rate.id, breakfast: true, extraBeds: 1, extraBreakfasts: 1 }], arrival: this.ctx.arrival, departure: this.ctx.departure,
+    });
+    Object.assign(this, { booking, customer });
+    const lines = await this.lines();
+    assert.equal(lines.length, 3);
+    this.main = lines.find((l) => l.Kind === 'Room');
+    this.night = { Room: this.room.id, RoomNight: this.main.RoomNight, Night: this.main.Night };
+    return this;
+  }
+
+  go = async (name, input) => (await run(this.store, commands[name], input, this.ctx)).result;
+  lines = () => rows(this.store, 'folioLine', { where: { Booking: this.booking } });
+  send = (...steps) => this.store.batch(inTurn(this.ctx, { bills: [this.booking] }, steps), { key: this.ctx.id() });
+
+  line(data, id = this.ctx.id()) {
+    const { VatRegistered, VatRate = 0, ServiceRate = 0, PricesIncludeVat } = this.tax;
+    const rates = { TaxSetting: this.tax.id, PriceIncludesVat: PricesIncludeVat, VatRate: VatRegistered ? VatRate : 0, ServiceRate };
+    return { op: 'create', contentType: 'folioLine', id, data: { Key: id, Booking: this.booking, BusinessDate: this.ctx.businessDate, MadeOn: this.ctx.businessDate, Description: 'By hand', Qty: 1, DiscountKind: 'None', ...rates, ...data } };
+  }
+
+  /** The line that takes the room charge back, exactly. */
+  back(more = {}, id) {
+    const { Kind, UnitPrice } = this.main;
+    return this.line({ Kind, ...this.night, UnitPrice, Qty: -1, TakesBack: this.main.id, ...more }, id);
+  }
+
+  refund = () => ({
+    op: 'create', contentType: 'payment', id: this.ctx.id(),
+    data: { Kind: 'Refund', Method: this.cash.id, MethodKind: 'Cash', Amount: 10, Booking: this.booking, Customer: this.customer, Shift: this.ctx.shift, BusinessDate: this.ctx.businessDate, PaidAt: new Date(this.ctx.now).toISOString(), Seq: 50 },
+  });
+
+  void = (line, more = {}) => ({ op: 'transition', id: line, transition: 'Void', data: { VoidReason: 'By hand', EndedOn: this.ctx.businessDate, ...more } });
+
+  approval = (more = {}) => ({
+    op: 'create', contentType: 'approval', id: this.ctx.id(),
+    data: { Action: 'Bill', Subject: this.booking, Amount: 100000, ApprovedBy: this.boss, RequestedBy: this.clerk, Reason: 'Agreed', BusinessDate: this.ctx.businessDate, ...more },
+  });
+
+  /** An approval given by the supervisor with their own sign-in. */
+  async agreed(more) {
+    const step = this.approval(more);
+    await this.supervisor([step], { key: this.ctx.id() });
+    return step.id;
+  }
+
+  async refuses(steps, message, what, status = 422) {
+    await assert.rejects(this.send(...[steps].flat()), (error) => {
+      assert.equal(error.status, status, `${what}: ${error.status} ${error.message}`);
+      assert.match(error.message, message, what);
+      return true;
+    }, what);
+  }
 }
 
-test('The store refuses a clerk without approval, also when no command is used', async () => {
+const NEEDS = /owner or (a|the) supervisor/i;
+
+async function moneyOffNeedsApproval(desk) {
+  const { night, rate, item } = desk;
+  const low = (price) => Number(price) - 1;
+  const cases = {
+    deduction: { Kind: 'Deduction', UnitPrice: -50 },
+    'manual discount': { Kind: 'Other', UnitPrice: 100, DiscountKind: 'Manual', PercentOff: 10 },
+    promo: { Kind: 'Other', UnitPrice: 100, DiscountKind: 'Promo', PercentOff: 100 },
+    'discount of no kind': { Kind: 'Other', UnitPrice: 100, AmountOff: 5 },
+    'senior rate above the law': { Kind: 'Other', UnitPrice: 100, DiscountKind: 'Senior', DiscountRate: 0.5, RemovesVat: true, People: 1, Entitled: 1, DiscountIds: 'OSCA-1', DiscountNames: 'Ana Sample' },
+    'room price': { Kind: 'Room', ...night, UnitPrice: low(rate.WithBreakfast) },
+    'extra bed': { Kind: 'ExtraBed', ...night, UnitPrice: low(rate.ExtraBed) },
+    'extra breakfast': { Kind: 'ExtraBreakfast', ...night, UnitPrice: low(rate.ExtraBreakfast) },
+    'room charge without a night': { Kind: 'Room', UnitPrice: 99999 },
+    item: { Kind: 'Item', Item: item.id, UnitPrice: low(item.Price) },
+  };
+  assert.equal(Object.keys(cases).length, 10);
+  const wrongOnes = [];
+  for (const more of [{ Action: 'Refund' }, { Amount: 0 }, { Subject: crypto.randomUUID() }, { BusinessDate: '2020-01-01' }]) wrongOnes.push(await desk.agreed(more));
+  const most = { TakenOff: 100000, ApprovedBy: desk.boss };
+  for (const [name, data] of Object.entries(cases)) {
+    await desk.refuses(desk.line(data), NEEDS, name);
+    await desk.refuses(desk.line({ ...data, ApprovedBy: desk.boss }), /approval/i, `${name}, with only a name`);
+    for (const Approval of wrongOnes) await desk.refuses(desk.line({ ...data, ...most, Approval }), NEEDS, `${name}, with another approval`);
+  }
+  await assert.rejects(desk.store.batch([desk.approval()], { key: desk.ctx.id() }), { status: 403 });
+  assert.equal((await desk.lines()).length, 3);
+
+  const Approval = await desk.agreed({ Amount: 300000 });
+  for (const [name, data] of Object.entries(cases)) {
+    await desk.refuses(desk.line({ ...data, TakenOff: 0, ApprovedBy: desk.boss, Approval }), NEEDS, `${name}, with a wrong amount`);
+    await desk.send(desk.line({ ...data, TakenOff: name === 'room charge without a night' ? 99999 : 1500, ApprovedBy: desk.boss, Approval }));
+  }
+  assert.equal((await desk.lines()).length, 13);
+  // One approval covers several lines, but not more than its amount together.
+  const small = await desk.agreed({ Amount: 80 });
+  const off = () => desk.line({ Kind: 'Deduction', UnitPrice: -50, TakenOff: 50, ApprovedBy: desk.boss, Approval: small });
+  await desk.send(off());
+  await desk.refuses(off(), NEEDS, 'a second deduction on the same approval');
+}
+
+async function takenOffOnce(desk) {
+  const { main, night } = desk;
+  const [gross, Approval] = [main.Gross, await desk.agreed()];
+  const taken = { Approval, ApprovedBy: desk.boss, TakenOff: gross };
+  const wrong = /must take back a charge/;
+  await desk.refuses(desk.void(main.id), NEEDS, 'a void');
+  await desk.refuses(desk.back(), NEEDS, 'taking back');
+  await desk.refuses(desk.line({ Kind: 'Other', UnitPrice: 100, Qty: -1 }), wrong, 'a line below zero for nothing');
+  await desk.refuses(desk.back({ ...taken, Qty: -2 }), wrong, 'twice as many');
+  await desk.refuses(desk.back({ ...taken, UnitPrice: main.UnitPrice + 1 }), wrong, 'a higher price');
+  await desk.refuses(desk.back({ ...taken, Booking: crypto.randomUUID() }), /turn on it first/, 'on another bill');
+
+  await desk.send(desk.back(taken));
+  await desk.refuses(desk.back(taken), /TakenBackOnce/, 'a second time', 409);
+  await desk.refuses(desk.void(main.id, { VoidApproval: Approval, VoidTakenOff: gross }), /already taken back/, 'a void after it');
+  // A charge at the same price in its place needs nobody.
+  const { Kind, UnitPrice } = main;
+  const again = desk.line({ Kind, ...night, UnitPrice, BasedOn: main.id });
+  await desk.send(again);
+  await desk.send(desk.line({ Kind, ...night, UnitPrice, Replaces: again.id }), desk.void(again.id));
+  const bed = (await desk.lines()).find((l) => l.Kind === 'ExtraBed' && l.state === 'Posted');
+  await desk.send(desk.void(bed.id, { VoidApproval: Approval, VoidTakenOff: bed.Gross }));
+  await desk.refuses(desk.line({ Kind: 'ExtraBed', ...night, UnitPrice: bed.UnitPrice, Qty: -1, TakesBack: bed.id, ...taken }), /was voided/, 'taking back what was voided');
+}
+
+async function pricesFromTheLists(desk) {
+  const { night, rate, item, ctx } = desk;
+  const rates = /are those of the tax setting/;
+  const plain = { Kind: 'Item', Item: item.id, UnitPrice: item.Price };
+  await desk.refuses(desk.line({ ...plain, VatRate: 0 }), rates, 'no VAT');
+  await desk.refuses(desk.line({ ...plain, ServiceRate: 0.07 }), rates, 'another service charge');
+  await desk.refuses(desk.line({ ...plain, PriceIncludesVat: !desk.tax.PricesIncludeVat }), rates, 'VAT on top');
+  await desk.refuses(desk.line({ ...plain, TaxSetting: null }), rates, 'no tax setting');
+  await desk.refuses(desk.line({ ...plain, Item: null }), /Choose the item/, 'no item');
+  const held = (data) => ({ op: 'create', contentType: 'roomNight', id: ctx.id(), data: { Room: desk.room.id, Booking: desk.booking, Hold: 'Guest', Night: `2${ctx.departure.slice(1, 3)}9${ctx.departure.slice(4)}`, MadeOn: ctx.businessDate, ...data } });
+  await desk.refuses(held({}), /price of this night from the list/, 'a night without a price');
+  await desk.refuses(held({ Rate: desk.otherRate.id }), NEEDS, 'the price of another room type');
+  await desk.send(held({ Rate: rate.id }), desk.line(plain), desk.line({ Kind: 'Room', ...night, UnitPrice: rate.WithBreakfast }));
+}
+
+async function inTurnOnly(desk) {
+  const { item, store, ctx } = desk;
+  const line = () => desk.line({ Kind: 'Item', Item: item.id, UnitPrice: item.Price });
+  await assert.rejects(store.batch([line()], { key: ctx.id() }), (error) => error.status === 422 && /Take a turn on it first/.test(error.message));
+  // Two saves of what was read at the same moment: the later one is told to look again.
+  const seen = new Map([[desk.booking, (await store.list('turn', { where: { Bill: desk.booking } })).length]]);
+  const both = await Promise.allSettled([1, 2].map(() => store.batch(inTurn(ctx, { bills: [desk.booking] }, [line()], seen), { key: ctx.id() })));
+  assert.deepEqual(both.map((b) => b.status).sort(), ['fulfilled', 'rejected']);
+  assert.match(both.find((b) => b.reason).reason.message, /Somebody else changed this at the same moment/);
+}
+
+/** A guest who came in today, checked out by hand. */
+async function leavingIsSettled(desk) {
+  const { store, ctx, item } = desk;
+  const { booking, rooms } = await desk.go('book', { customer: { LastName: 'Leaving' }, rooms: [{ room: ctx.free }], arrival: ctx.businessDate, departure: ctx.tomorrow, checkInNow: true });
+  assert.equal(rooms?.length ?? 1, 1);
+  desk.booking = booking;
+  const [charge] = await desk.lines();
+  const out = (more = {}) => ({ op: 'transition', id: booking, transition: 'CheckOut', data: { ActualOut: new Date(ctx.now).toISOString(), Staying: false, ...more } });
+  await desk.refuses(out(), /not settled/, 'leaving with money owed');
+  await desk.refuses(out({ BalanceNote: 'Pays later' }), NEEDS, 'with only a note');
+  await desk.refuses(out({ BalanceNote: 'Pays later', Approval: await desk.agreed({ Action: 'CheckOut', Amount: 1 }) }), NEEDS, 'approved for less');
+  await desk.refuses(out({ BalanceNote: 'Pays later', Approval: await desk.agreed() }), NEEDS, 'approved for something else');
+  await desk.go('takePayment', { booking, method: desk.cash.id, amount: charge.LineTotal });
+  await desk.go('checkOut', { booking });
+  await desk.refuses(desk.line({ Kind: 'Item', Item: item.id, UnitPrice: item.Price }), /has checked out/, 'a charge after leaving');
+  assert.equal((await store.get(booking)).state, 'CheckedOut');
+}
+
+/** Rooms and days no other test uses, and a store in which the supervisor signs in for themselves. */
+const CHECKS = {
+  'Money off a bill needs an approval the store checks, not a name': moneyOffNeedsApproval,
+  'A charge is taken off once, with approval, and not both ways': takenOffOnce,
+  'VAT, service charge and price are those of the lists': pricesFromTheLists,
+  'A bill is changed by one person at a time': inTurnOnly,
+  'A guest leaves with a settled bill or with an approval, and then the bill is closed': leavingIsSettled,
+};
+
+for (const [name, check] of Object.entries(CHECKS)) {
+  test(name, async () => {
+    const hotel = await Hotel.open();
+    hotel.as(CLERK);
+    const supervisor = async (...batch) => {
+      hotel.store.user = SUPERVISOR;
+      try { return await hotel.store.batch(...batch); } finally { hotel.store.user = CLERK; }
+    };
+    const ctx = Object.assign(hotel.ctx, { arrival: day(3), departure: day(4), tomorrow: day(1), free: hotel.ids['102'] });
+    await check(await ByHand.open(hotel.store, ctx, supervisor));
+  });
+}
+
+test('A refund by hand needs an approval as well', async () => {
   const hotel = await Hotel.open();
   hotel.as(CLERK);
-  await clerkCannot(hotel.store, Object.assign(hotel.ctx, { arrival: day(3), departure: day(4) }));
+  const desk = await ByHand.open(hotel.store, Object.assign(hotel.ctx, { arrival: day(3), departure: day(4) }));
+  const { payment } = await desk.go('takePayment', { booking: desk.booking, method: desk.cash.id, amount: 100 });
+  const step = desk.refund();
+  step.data.RefundOf = payment;
+  await assert.rejects(hotel.store.batch(inTurn(hotel.ctx, { bills: [desk.booking], shift: hotel.ctx.shift }, [step]), { key: 'refund' }), NEEDS);
 });
 
 test('A package below its price needs approval, and its extra guests at their own price do not', async () => {
@@ -95,8 +238,10 @@ test('A package below its price needs approval, and its extra guests at their ow
   const booking = await hotel.book({ rooms: ['HALL'] });
   hotel.as(CLERK);
   await hotel.do('addCharge', { booking, kind: 'Package', package: pack, guests: 60 });
-  const data = { Booking: booking, Kind: 'Package', Package: pack, BusinessDate: day(0), Description: 'By hand', Qty: 1, UnitPrice: 19000, DiscountKind: 'None', PriceIncludesVat: true, VatRate: 0.12 };
-  await assert.rejects(hotel.store.batch([{ op: 'create', contentType: 'folioLine', id: crypto.randomUUID(), data }], { key: 'low' }), /owner or a supervisor/);
+  const id = crypto.randomUUID();
+  const data = { Key: id, Booking: booking, Kind: 'Package', Package: pack, BusinessDate: day(0), MadeOn: day(0), Description: 'By hand', Qty: 1, UnitPrice: 300, DiscountKind: 'None', TaxSetting: hotel.ids.tax, PriceIncludesVat: true, VatRate: 0.12, ServiceRate: 0 };
+  const low = (UnitPrice) => hotel.store.batch(inTurn(hotel.ctx, { bills: [booking] }, [{ op: 'create', contentType: 'folioLine', id, data: { ...data, UnitPrice } }]), { key: `low ${UnitPrice}` });
+  await assert.rejects(low(300), NEEDS);
   assert.equal((await hotel.totals(booking)).charges, 5600 + 20000 + 3500);
 });
 
@@ -122,13 +267,32 @@ test('A finished day with every kind of approved line is taken back in full by t
   assert.equal((await hotel.totals(booking)).charges, 2 * 810);
 });
 
-test('On a running server a clerk is refused by the server itself', live, async () => {
-  const store = new ApiStore({ baseUrl: SUITE_SERVER, packageDocument });
-  await store.login(SUITE_CLERK, SUITE_CLERK_PASSWORD);
-  const now = new Date();
-  const today = now.toISOString().slice(0, 10);
-  // Far enough ahead, and never the same night twice, so that the test can run again.
-  const start = Date.now() + (400 + Math.floor(Math.random() * 3000)) * 86400000;
-  const [arrival, departure] = [0, 1].map((n) => new Date(start + n * 86400000).toISOString().slice(0, 10));
-  await clerkCannot(store, { now, businessDate: today, user: store.user, settings: {}, id: () => crypto.randomUUID(), arrival, departure });
+test('On a running server a clerk is refused by the server itself', live, async (t) => {
+  const signIn = async (name) => {
+    const store = new ApiStore({ baseUrl: SUITE_SERVER, packageDocument });
+    await store.login(name, SUITE_STAFF_PASSWORD);
+    return store;
+  };
+  const [store, supervisor] = await Promise.all([SUITE_CLERK, SUITE_SUPERVISOR].map(signIn));
+  const manila = (time) => new Date(time + 8 * 3600000).toISOString().slice(0, 10);
+  const names = Object.entries(CHECKS);
+  assert.equal(names.length, 5);
+  let shift = null;
+  for (const [name, check] of names) {
+    await t.test(name, async () => {
+      // Far enough ahead, and never the same night twice, so that the test can run again.
+      const start = Date.now() + (400 + Math.floor(Math.random() * 3000)) * 86400000;
+      const states = await rows(store, 'roomUse', { state: 'In' });
+      const rates = await rows(store, 'roomRate');
+      const today = manila(Date.now());
+      const [held, last] = [await rows(store, 'roomNight', { where: { Night: today } }), await rows(store, 'roomState')];
+      const free = (await rows(store, 'room')).find((r) => rates.some((p) => p.DefaultFor === r.RoomType) && ![...states, ...held].some((s) => s.Room === r.id) && !last.some((s) => s.Room === r.id));
+      const ctx = {
+        now: new Date(), businessDate: today, user: { ...store.user, role: 'Front desk' }, shift, settings: {}, id: () => crypto.randomUUID(),
+        arrival: manila(start), departure: manila(start + 86400000), tomorrow: manila(Date.now() + 86400000), free: free.id,
+      };
+      await check(await ByHand.open(store, ctx, (...batch) => supervisor.batch(...batch)));
+      shift = ctx.shift;
+    });
+  }
 });

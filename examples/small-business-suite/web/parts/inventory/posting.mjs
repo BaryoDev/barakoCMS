@@ -104,10 +104,12 @@ const AGAINST = {
   IssueBack: () => POSTS_TO.supplies,
 };
 
+const IN_PAIRS = new Set(['TransferOut', 'TransferIn', 'ConvertOut', 'ConvertIn']);
+
 function postMove(entry, move) {
-  // Both sides of a transfer are here on the same day, so only a cost correction on the arriving side can remain.
-  if (move.Kind === 'TransferOut' || move.Kind === 'TransferIn') entry.add(POSTS_TO.inventory, dec(move.StockValue)).add(POSTS_TO.costOfSales, dec(move.StockValue).neg());
+  // Both sides of a transfer or of an opened pack are here on the same day, so only a cost correction on the arriving side can remain.
+  if (IN_PAIRS.has(move.Kind)) entry.add(POSTS_TO.inventory, dec(move.StockValue)).add(POSTS_TO.costOfSales, dec(move.StockValue).neg());
   const against = AGAINST[move.Kind]?.(move);
   if (against) entry.add(POSTS_TO.inventory, dec(move.StockValue)).add(against, dec(move.StockValue).neg());
-  if (against || move.Kind.startsWith('Transfer')) entry.add(POSTS_TO.inventory, orZero(move.CostFix)).add(POSTS_TO.costOfSales, orZero(move.CostFix).neg());
+  if (against || IN_PAIRS.has(move.Kind)) entry.add(POSTS_TO.inventory, orZero(move.CostFix)).add(POSTS_TO.costOfSales, orZero(move.CostFix).neg());
 }

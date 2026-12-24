@@ -91,7 +91,7 @@ export function Supplier({ store, ctx, run, navigate, params }) {
   const tabs = [...(seesMoney ? [{ id: 'bills', title: 'Bills to pay', count: supplier.bills.length }] : []), { id: 'orders', title: 'Orders', count: orders.length }, { id: 'receipts', title: 'Deliveries', count: receipts.length }, ...(seesMoney ? [{ id: 'payments', title: 'Payments', count: payments.length }, { id: 'statement', title: 'Statement' }] : [])];
   const chosen = tab || tabs[0].id;
   const pay = (bill) => setDialog({ pay: bill ?? 'all' });
-  return html`<${Page} title=${supplier.Name} sub=${[supplier.Contact, supplier.Phone].filter(Boolean).join(', ')} main=${mayPay && html`<${Button} main icon="money" onClick=${() => pay()}>Pay the supplier<//>`}
+  return html`<${Page} title=${supplier.Name} sub=${[supplier.Contact, supplier.Phone].filter(Boolean).join(', ')} main=${mayPay && html`<${Button} main onClick=${() => pay()}>Pay the supplier<//>`}
     more=${html`${back}${store.can('update', 'supplier') && html`<${Button} icon="edit" onClick=${() => setDialog({ edit: true })}>Change<//>`}${store.can('create', 'purchaseOrder') && !supplier.Inactive && html`<${Button} icon="plus" onClick=${() => navigate('inventory-order', { copy: { from: supplier.id, supplier: supplier.id, terms: supplier.TermsDays ?? 0, lines: [] } })}>New order<//>`}`}>
     <${Stack}>
       <${KeyFigures} label="Money and goods">${seesMoney && html`<${KeyFigure} label=${below(supplier.owed) ? 'Paid ahead' : 'We owe'} type="money" value=${below(supplier.owed) ? -supplier.owed : supplier.owed} note="For what was received" /><${KeyFigure} label="Of that late" type="money" value=${supplier.late} tone=${above(supplier.late) ? 'bad' : undefined} />`}<${KeyFigure} label="Goods still to come" type="money" value=${supplier.toCome} note="Ordered, not owed yet" /><//>
@@ -123,11 +123,13 @@ function Payments({ store, ctx, run, payments }) {
   const ask = useConfirm();
   const undo = async (p) => {
     const yes = await ask({ title: `Void payment ${p.Number}?`, body: `${money(p.Amount, { currency: true })} is owed again. The payment stays in the list as void.`, confirmLabel: 'Void the payment', danger: true, reason: 'Why?' });
-    if (yes) await go(() => run(voidSupplierPayment, { payment: p.id, reason: yes.reason }, { saved: `Payment ${p.Number} is void` }));
+    if (!yes) return;
+    await go(() => run(voidSupplierPayment, { payment: p.id, reason: yes.reason }, { saved: `Payment ${p.Number} is void` }));
   };
   const may = store.can('transition', 'supplierPayment', 'Void');
-  const canUndo = (p) => may && p.state === 'Posted' && p.BusinessDate === ctx.businessDate;
-  return html`<${ShortTable} caption="Payments" rows=${payments} sort="-Number" empty=${{ title: 'Nothing was paid yet', body: 'Payments to this supplier are listed here.' }}
+  const isOfToday = (p) => p.state === 'Posted' && p.BusinessDate === ctx.businessDate;
+  const canUndo = (p) => may && isOfToday(p);
+  return html`${!may && payments.some(isOfToday) && html`<p class="hint">Only the owner or a supervisor can void a payment, on the day it was made.</p>`}<${ShortTable} caption="Payments" rows=${payments} sort="-Number" empty=${{ title: 'Nothing was paid yet', body: 'Payments to this supplier are listed here.' }}
     columns=${[{ key: 'Number', title: 'Payment' }, { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'state', title: 'Status', value: (p) => (p.state === 'Posted' ? 'Paid' : 'Void'), render: (p) => html`<${StatusTag} tone=${p.state === 'Posted' ? 'good' : 'neutral'}>${p.state === 'Posted' ? 'Paid' : 'Void'}<//>` }, { key: 'how', title: 'Paid by' }, { key: 'mark', title: 'Reference' }, { key: 'forBill', title: 'For delivery' }, { key: 'Note', title: 'Note', value: (p) => p.VoidReason || p.Note || '', wrap: true }, { key: 'Amount', title: 'Amount', type: 'money' },
       payments.some(canUndo) && { key: 'do', title: 'Correct', sort: false, value: () => '', render: (p) => canUndo(p) && html`<${Button} danger busy=${busy} onClick=${() => undo(p)}>Void<//>` }].filter(Boolean)} />`;
 }

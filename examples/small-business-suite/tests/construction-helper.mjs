@@ -27,9 +27,9 @@ export const rawEntry = (project, seq, data, date = '2026-03-10') => ({
   data: { Project: project, Seq: seq, BusinessDate: date, Period: date.slice(0, 7), Description: 'Raw', ...data },
 });
 
-/** A progress billing of whole items: [[item, contract amount, percent]]. */
-export function rawProgress(project, seq, lines, previous, more = {}) {
-  const progress = lines.map(([Item, Base, Percent]) => ({ Item, Percent, Base, Amount: (Base * Percent) / 100 }));
+/** A progress billing of whole items of one estimate: [[item, contract amount, percent]]. */
+export function rawProgress(project, seq, estimate, lines, previous, more = {}) {
+  const progress = lines.map(([Item, Base, Percent]) => ({ Item, Estimate: estimate, Percent, Base, Amount: (Base * Percent) / 100 }));
   const toDate = progress.reduce((sum, line) => sum + line.Amount, 0);
   return rawEntry(project, seq, { Kind: 'Progress', Progress: progress, GrossToDate: toDate, PreviousGross: previous, RetentionRate: 0.1, VatRate: 0.12, Recovery: 0, ...more });
 }

@@ -2,9 +2,9 @@
 import { html, Button, DataTable, Facts, Loading, Notice, Panel, Row, Screen, Stack, Columns, dec, money, qty, showDate, showTime, sum, useLoad, useState, useToast } from '../../../shell/kit.mjs';
 import { run as submit } from '../../../engine/run.mjs';
 import { Sums } from '../../hotel/screens/sums.mjs';
-import { loadSale, positionOf } from '../commands/money.mjs';
+import { isMoneyBack, loadSale, positionOf } from '../commands/money.mjs';
 import { discountOf } from '../commands/pricing.mjs';
-import { DISCOUNT_KINDS, PAYMENT_KINDS, SaleTag, ShiftNotice, above, customerName, isPractice, useLists, useTill } from './common.mjs';
+import { DISCOUNT_KINDS, PAYMENT_KINDS, SaleTag, ShiftNotice, above, customerName, useLists, useTill } from './common.mjs';
 import { ApproveDialog, actAs, isManager } from './approve.mjs';
 import { CollectDialog } from './collect.mjs';
 import { ReturnDialog } from './sale-return.mjs';
@@ -22,14 +22,14 @@ async function readSale(store, id) {
 const filled = (columns, rows, always) => columns.filter((c) => always.includes(c.key) || rows.some((row) => { const x = c.value ? c.value(row) : row[c.key]; return x && !(c.type === 'money' && dec(x).isZero()); }));
 
 const lineColumns = [
-  { key: 'Description', title: 'Item', wrap: true }, { key: 'Qty', title: 'Quantity', type: 'qty' }, { key: 'Unit', title: 'Unit' }, { key: 'UnitPrice', title: 'Price', type: 'money' },
+  { key: 'Description', title: 'Item', wrap: true }, { key: 'Qty', title: 'Quantity', type: 'qty' }, { key: 'Unit', title: 'Unit' }, { key: 'UnitPrice', title: 'Price', type: 'money' }, { key: 'LineTotal', title: 'Amount', type: 'money', total: true },
   { key: 'less', title: 'Less', type: 'money', value: (l) => dec(l.LessVat || 0).add(discountOf(l)), render: (l) => { const less = dec(l.LessVat || 0).add(discountOf(l)); return less.isZero() ? '' : `${money(less)} ${DISCOUNT_KINDS[l.DiscountKind] ?? ''}`; } },
-  { key: 'LineTotal', title: 'Amount', type: 'money', total: true }, { key: 'PriceReason', title: 'Why', wrap: true },
+  { key: 'PriceReason', title: 'Why', wrap: true },
 ];
 const paymentColumns = (methods) => [
   { key: 'Number', title: 'Payment', value: (p) => p.Number ?? 'Not sent yet' }, { key: 'PaidAt', title: 'Time', type: 'datetime' }, { key: 'Kind', title: 'What', value: (p) => PAYMENT_KINDS[p.Kind] ?? p.Kind },
-  { key: 'Method', title: 'Paid by', value: (p) => methods.find((m) => m.id === p.Method)?.Name ?? p.MethodKind }, { key: 'Tendered', title: 'Received', type: 'money' }, { key: 'Change', title: 'Change', type: 'money' },
-  { key: 'Amount', title: 'Amount', type: 'money', value: (p) => (p.Kind === 'Refund' ? dec(p.Amount).neg() : p.Amount) }, { key: 'Reference', title: 'Reference', value: (p) => [p.Reference, p.ChequeNumber, p.Bank, p.Note].filter(Boolean).join(', ') },
+  { key: 'Method', title: 'Paid by', value: (p) => methods.find((m) => m.id === p.Method)?.Name ?? p.MethodKind },
+  { key: 'Amount', title: 'Amount', type: 'money', value: (p) => (isMoneyBack(p) ? dec(p.Amount).neg() : p.Amount) }, { key: 'Tendered', title: 'Received', type: 'money' }, { key: 'Change', title: 'Change', type: 'money' }, { key: 'Reference', title: 'Reference', value: (p) => [p.Reference, p.ChequeNumber, p.Bank, p.Note].filter(Boolean).join(', ') },
 ];
 
 /** Why a button is not there, so that nobody has to guess. */
@@ -53,11 +53,10 @@ export function Sale({ store, ctx, run, navigate, params }) {
   const finished = sale?.state === 'Completed' && sale.Kind !== 'Return';
   const noVoid = finished ? whyNoVoid(data) : '';
   const ownEntry = isManager(ctx) && data?.by === ctx.user.id;
-  const voidIt = async ({ reason, approvedBy, name, as }) => {
-    const input = { sale: sale.id, reason, voidedBy: approvedBy, by: till.me?.id, log: { action: 'Sale voided', subject: `Sale ${sale.Number}`, id: sale.id, reason, approver: name, detail: money(sale.Total, { currency: true }) } };
-    // The sample sales were all saved under one person, who could then never approve a void in the practice copy.
-    const acting = as && isPractice(store) && as.id === data.by ? { ...as, id: `${as.id}-approver` } : as;
-    await actAs(store, acting, (other) => submit(other, voidNoted, input, ctx));
+  // The one who agrees voids it themselves, so the note is in their name.
+  const voidIt = async ({ reason, approvedBy, as }) => {
+    const input = { sale: sale.id, reason, voidedBy: approvedBy, by: approvedBy, log: { action: 'Sale voided', subject: `Sale ${sale.Number}`, id: sale.id, reason, approvedBy, detail: money(sale.Total, { currency: true }) } };
+    await actAs(store, as, (other) => submit(other, voidNoted, input, ctx));
     toast.good({ title: `Sale ${sale.Number} is voided`, detail: 'The goods are back in stock and the money is out of the drawer figures.' });
     read.reload();
     setOpen('void-slip');

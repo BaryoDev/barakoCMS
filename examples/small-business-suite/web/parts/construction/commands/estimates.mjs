@@ -8,7 +8,6 @@ import {
 
 const RATES = [['overheadRate', 'OverheadRate', 'Indirect cost'], ['contingencyRate', 'ContingencyRate', 'Contingency'], ['profitRate', 'ProfitRate', 'Profit'], ['vatRate', 'VatRate', 'VAT']];
 const TOO_MANY = 'One step takes about ninety work items. Save the first ones, then add the rest.';
-const MOST_ITEMS = 90;
 
 const ratesOf = (data) => ({ ...Object.fromEntries(RATES.map(([, name]) => [name, data[name]])), Stacked: Boolean(data.Stacked) });
 
@@ -123,7 +122,7 @@ export async function reviseEstimate(store, input, ctx) {
   await needWhole(store, old);
   const all = await listedItems(store, old.id);
   const refresh = Boolean(input.refreshCosts);
-  const first = all.length > MOST_ITEMS ? all.slice(0, AT_ONCE) : all;
+  const first = all.slice(0, AT_ONCE);
   const left = all.length - first.length;
   const made = await createEstimate(store, { ...given, items: await copied(store, first, refresh), ...(left > 0 && { copyNote: copyNote({ source: old.id, count: all.length, refresh }) }) }, ctx);
   return { ...made, result: { ...made.result, left } };

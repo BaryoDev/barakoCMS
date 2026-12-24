@@ -11,6 +11,7 @@ export async function taxTable(store) {
 }
 
 export const taxFields = (setting) => ({
+  TaxSetting: setting.id,
   PriceIncludesVat: Boolean(setting.PricesIncludeVat),
   VatRate: setting.VatRegistered ? setting.VatRate : 0,
   ServiceRate: setting.ServiceRate,

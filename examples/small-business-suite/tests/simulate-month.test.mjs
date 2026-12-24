@@ -1,12 +1,12 @@
 // One made-up month in a forty-room hotel, checked every evening against a record of its own. tools/simulate-year.mjs runs longer.
-// What is known to be wrong is left out of the month by name and has a test of its own below, marked todo until it is put right.
+// Whatever a longer run found has a small test of its own below. What is still wrong is marked todo there and left out of the month by name.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { simulate } from '../tools/simulate-year.mjs';
 import { dayReport } from '../web/parts/hotel/reports.mjs';
 import { CLERK, Hotel, OWNER, day } from './hotel-helper.mjs';
 
-const KNOWN = ['late-arrival', 'overstay', 'late-extension', 'check-room-is-empty', 'breakfast-by-hand', 'change-after-kept-price', 'old-arrivals'];
+const KNOWN = [];
 
 test('A month at the desk comes out the same in the bills, the reports and the books', async () => {
   const month = await simulate({ seed: 5, days: 31, pace: 0.4, lookBack: 0, ledgerEvery: 7, skip: KNOWN });
@@ -27,7 +27,7 @@ const lists = async (hotel, date) => {
   return { occupied: rooms.occupied, arrivals: arrivals.length, departures: departures.length, inHouse: inHouse.length };
 };
 
-test('A guest who comes a day late does not change the report of the finished day', { todo: true }, async () => {
+test('A guest who comes a day late does not change the report of the finished day', async () => {
   const hotel = await Hotel.open();
   const booking = await hotel.book({ nights: 2, checkInNow: false });
   const before = await lists(hotel, day(0));
@@ -36,7 +36,7 @@ test('A guest who comes a day late does not change the report of the finished da
   assert.deepEqual(await lists(hotel, day(0)), before);
 });
 
-test('A no show marked the next morning stays in the arrivals of the finished day', { todo: true }, async () => {
+test('A no show marked the next morning stays in the arrivals of the finished day', async () => {
   const hotel = await Hotel.open();
   const booking = await hotel.book({ nights: 2, checkInNow: false });
   const before = await lists(hotel, day(0));
@@ -45,7 +45,7 @@ test('A no show marked the next morning stays in the arrivals of the finished da
   assert.deepEqual(await lists(hotel, day(0)), before);
 });
 
-test('A stay made longer a day late does not change the occupancy of the finished day', { todo: true }, async () => {
+test('A stay made longer a day late does not change the occupancy of the finished day', async () => {
   const hotel = await Hotel.open();
   const booking = await hotel.book({ nights: 1 });
   await hotel.nextDay(1);
@@ -55,7 +55,7 @@ test('A stay made longer a day late does not change the occupancy of the finishe
   assert.deepEqual(await lists(hotel, day(1)), before);
 });
 
-test('A guest who overstayed is among the departures of the day they left', { todo: true }, async () => {
+test('A guest who overstayed is among the departures of the day they left', async () => {
   const hotel = await Hotel.open();
   const booking = await hotel.book({ nights: 1 });
   await hotel.pay(booking, 1120);
@@ -65,14 +65,14 @@ test('A guest who overstayed is among the departures of the day they left', { to
   assert.equal((await lists(hotel, day(2))).departures, 1);
 });
 
-test('A guest cannot check in to a room whose guest has not left', { todo: true }, async () => {
+test('A guest cannot check in to a room whose guest has not left', async () => {
   const hotel = await Hotel.open();
   await hotel.book({ nights: 1 });
   await hotel.nextDay(1);
   await assert.rejects(hotel.book({ from: 1, nights: 1, checkInNow: true }), { name: 'CommandError' });
 });
 
-test('A night that was slept is still charged when the stay is made shorter after midnight', { todo: true }, async () => {
+test('A night that was slept is still charged when the stay is made shorter after midnight', async () => {
   const hotel = await Hotel.open();
   const booking = await hotel.book({ nights: 3 });
   await hotel.nextDay(1);
@@ -81,7 +81,7 @@ test('A night that was slept is still charged when the stay is made shorter afte
   assert.ok((await hotel.totals(booking)).charges >= 2240, 'the night from day 1 to day 2 was given away');
 });
 
-test('A longer stay is charged also when the night before it is on another bill', { todo: true }, async () => {
+test('A longer stay is charged also when the night before it is on another bill', async () => {
   const hotel = await Hotel.open();
   const [booking, other] = [await hotel.book({ nights: 1 }), await hotel.book({ rooms: ['102'], nights: 2 })];
   await hotel.nextDay(1);
@@ -91,7 +91,7 @@ test('A longer stay is charged also when the night before it is on another bill'
   assert.equal((await hotel.totals(booking)).charges, 1120);
 });
 
-test('The price can be changed after a move to a better room at the old price', { todo: true }, async () => {
+test('The price can be changed after a move to a better room at the old price', async () => {
   const hotel = await Hotel.open();
   const booking = await hotel.book({ nights: 2 });
   await hotel.do('moveRoom', { booking, fromRoom: hotel.ids['101'], toRoom: hotel.ids['201'], keepPrice: true });
@@ -99,14 +99,14 @@ test('The price can be changed after a move to a better room at the old price', 
   assert.equal((await hotel.totals(booking)).charges, 3000);
 });
 
-test('A breakfast can be charged at the desk', { todo: true }, async () => {
+test('A breakfast can be charged at the desk', async () => {
   const hotel = await Hotel.open();
   const booking = await hotel.book();
   await hotel.do('addCharge', { booking, kind: 'ExtraBreakfast', unitPrice: 180 });
   assert.equal((await hotel.totals(booking)).charges, 1300);
 });
 
-test('A night added after the senior rate changed has the new rate', { todo: true }, async () => {
+test('A night added after the senior rate changed has the new rate', async () => {
   const hotel = await Hotel.open();
   const discount = { kind: 'Senior', people: 1, entitled: 1, ids: ['OSCA-1'], names: ['Ana Sample'] };
   const booking = await hotel.book({ nights: 1, discount });
@@ -115,4 +115,14 @@ test('A night added after the senior rate changed has the new rate', { todo: tru
   await hotel.as(CLERK).do('extendStay', { booking, departure: day(2) });
   // 1,120.00 less VAT is 1,000.00: 800.00 on the first night, 700.00 on the second
   assert.equal((await hotel.totals(booking)).charges, 1500);
+});
+
+test('A charge that ends on half a centavo can be taken back the next day', { todo: 'the package refuses the line that takes it back' }, async () => {
+  const hotel = await Hotel.open();
+  const booking = await hotel.book({ nights: 2 });
+  // 0.5 of 100.01 is 50.005, kept as 50.01
+  const { line } = await hotel.do('addCharge', { booking, kind: 'Other', description: 'Laundry', qty: 0.5, unitPrice: 100.01 });
+  await hotel.nextDay(1);
+  await hotel.as(OWNER).do('voidCharge', { line, reason: 'Wrong guest' });
+  assert.equal((await hotel.totals(booking)).charges, 2240);
 });

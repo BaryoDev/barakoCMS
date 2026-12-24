@@ -2,10 +2,11 @@
 import assert from 'node:assert/strict';
 import { buildPackages, readParts } from '../tools/build-package.mjs';
 import { LocalStore } from '../web/engine/local-store.mjs';
-import { dice, manila, setUpShop, submit } from '../web/demo/shop.mjs';
+import { dice, manila, setUpShop, submit, workAs } from '../web/demo/shop.mjs';
 import { create, listAll } from '../web/parts/inventory/commands/common.mjs';
 import * as stock from '../web/parts/inventory/commands.mjs';
 import * as till from '../web/parts/pos/commands.mjs';
+import { withApproval } from '../web/parts/shared/approval.mjs';
 
 const { files } = buildPackages(readParts(new URL('../package/parts', import.meta.url).pathname));
 export const packageDocument = (name) => JSON.parse(files[`${name}.json`]);
@@ -14,7 +15,7 @@ export const DAY = '2026-07-06';
 
 export const PEOPLE = {
   owner: { id: 'u-nena', name: 'Nena', roles: ['Owner'] }, supervisor: { id: 'u-luis', name: 'Luis', roles: ['Supervisor'] },
-  cashier: { id: 'u-joy', name: 'Joy', roles: ['Cashier'] }, clerk: { id: 'u-ramil', name: 'Ramil', roles: ['Stock clerk'] },
+  cashier: { id: 'u-joy', name: 'Joy', roles: ['Cashier'] }, clerk: { id: 'u-ramil', name: 'Ramil', roles: ['Stock clerk'] }, bookkeeper: { id: 'u-fe', name: 'Fe', roles: ['Bookkeeper'] },
 };
 
 /** goods: { key: { price, cost, opening, basic, medicine, exempt, service, reorder } }. Every price includes VAT. */
@@ -22,7 +23,7 @@ export async function openShop({ goods, packageName = 'shop', vat = true, belowZ
   const clock = { now: manila(DAY, 9) };
   const luck = dice(7);
   const store = new LocalStore(packageDocument(packageName), { user: { id: 'u-setup', name: 'Setup', roles: ['SuperAdmin'] }, clock: () => clock.now, selfTransitions, timeZone: 'Asia/Manila' });
-  const places = await setUpShop(store, { day: DAY, id: luck.id, vat, belowZero });
+  const places = await setUpShop(store, { day: DAY, id: luck.id, vat, belowZero, users: Object.values(PEOPLE) });
   const shop = {
     ...places, store, place: places.store, clock, luck, day: DAY, shift: null, items: {},
     as: (who) => Object.assign(shop, { user: PEOPLE[who] }),
@@ -31,11 +32,16 @@ export async function openShop({ goods, packageName = 'shop', vat = true, belowZ
     async run(command, input) {
       clock.now = new Date(clock.now.getTime() + 60000);
       store.user = shop.user;
-      return submit(store, command, input, shop.ctx());
+      return submit(store, withApproval(command, shop), input, shop.ctx());
+    },
+    /** Sends approvals under the sign-in of the person they name, as the approval dialog does. */
+    async give(steps) {
+      const { UserId } = (await store.get(steps[0].data.ApprovedBy)).data;
+      await workAs(store, Object.values(PEOPLE).find((person) => person.id === UserId), () => store.batch(steps));
     },
     async add(type, data) {
       const step = create(type, luck.id(), data);
-      store.user = { id: 'u-setup', roles: ['SuperAdmin'] };
+      store.user = PEOPLE.owner;
       await store.batch([step]);
       return step.id;
     },

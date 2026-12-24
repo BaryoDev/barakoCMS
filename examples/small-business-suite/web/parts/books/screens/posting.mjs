@@ -21,7 +21,7 @@ export const sourcesOf = (store, { tenant }) => SOURCES.filter(({ part, reads })
 export async function draftDay(store, date, ctx, sources = sourcesOf(store, ctx)) {
   const found = [];
   for (const { part, title, load } of sources) {
-    const { steps } = await (await load()).postDay(store, { date }, ctx);
+    const { steps } = await (await load()).postDay(store, { date, look: true }, ctx);
     for (const { data } of steps) found.push({ part, title, lines: data.Lines, total: data.Lines.reduce((sum, line) => sum.add(dec(line.Debit)), dec(0)).toNumber() });
   }
   return found;
@@ -40,17 +40,17 @@ export async function postWholeDay(store, { date }, ctx) {
   return { steps, key: ctx.id(), result: { date, parts, entries: steps.length } };
 }
 
-/** The days from one date to another that are not fully in the books, oldest first. Closed months take no entry, so they are left out. */
+/** The days from one date to another that are not fully in the books, oldest first. A day with `closed` is in a closed month, which has to be reopened before it can be posted. */
 export async function daysLeft(store, { from, to }, ctx) {
   const closed = new Set((await store.list('periodClose', { state: 'Closed' })).map(({ data }) => data.Period));
   const last = to < ctx.businessDate ? to : ctx.businessDate;
-  const days = eachDay(from, last).filter((day) => !closed.has(monthOf(day)));
+  const days = eachDay(from, last);
   const sources = await Promise.all(sourcesOf(store, ctx).map(async (source) => ({ ...source, only: source.days && new Set(await source.days(store, last)) })));
   const rows = [];
   for (let at = 0; at < days.length; at += AT_ONCE) {
     rows.push(...await Promise.all(days.slice(at, at + AT_ONCE).map(async (date) => {
       const found = await draftDay(store, date, ctx, sources.filter((source) => !source.only || source.only.has(date)));
-      return { date, parts: found.map((entry) => entry.title), total: found.reduce((sum, entry) => sum.add(dec(entry.total)), dec(0)).toNumber() };
+      return { date, closed: closed.has(monthOf(date)), parts: found.map((entry) => entry.title), total: found.reduce((sum, entry) => sum.add(dec(entry.total)), dec(0)).toNumber() };
     })));
   }
   return rows.filter((row) => row.parts.length > 0);

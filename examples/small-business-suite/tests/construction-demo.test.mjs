@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { buildConstruction } from '../web/demo/construction.mjs';
 import { LocalStore } from '../web/engine/local-store.mjs';
 import { CODES } from '../web/parts/books/chart.mjs';
+import { voucherLimit } from '../web/parts/books/commands.mjs';
 import * as books from '../web/parts/books/reports.mjs';
 import * as reports from '../web/parts/construction/reports.mjs';
 import { addDays } from '../web/shell/dates.mjs';
@@ -72,6 +73,16 @@ test('Every month that is over by more than ten days is closed, and the year wit
   const lastYear = (await books.trialBalance(store, { to: '2025-12-31' })).rows.filter((row) => ['Income', 'Expense'].includes(row.kind));
   assert.ok(lastYear.length >= 6);
   assert.ok(lastYear.every((row) => row.debit === 0 && row.credit === 0));
+});
+
+test('Each practice user is somebody in the staff list, so the bookkeeper pays without an approval', async () => {
+  const store = new LocalStore(packageDocument, { user: { id: 'boss', name: 'Boss', roles: ['Owner'] }, selfTransitions, timeZone: 'Asia/Manila', clock: () => new Date(`${TODAY}T04:00:00Z`) });
+  const users = [{ id: 'keeper', role: 'Bookkeeper' }, { id: 'site', role: 'Site engineer' }];
+  await buildConstruction(store, { today: TODAY, users });
+  const staff = Object.fromEntries((await store.list('staff')).map(({ data }) => [data.Position, data.UserId]));
+  assert.deepEqual([staff.Owner, staff.Bookkeeper, staff['Site engineer']], ['boss', 'keeper', 'site']);
+  const user = { id: 'keeper', name: 'Keeper', roles: ['Bookkeeper'] };
+  assert.equal(await voucherLimit(store, { user }), null);
 });
 
 test('Two builds for the same day are the same, and other days build too', async () => {

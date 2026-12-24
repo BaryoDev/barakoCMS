@@ -12,7 +12,7 @@ async function periodsOf(store) {
   return { closes, closed: new Set(closes.map((entry) => entry.data.Period)), used: [...new Set(entries.map((entry) => entry.data.Period))].sort(compare) };
 }
 
-/** { period: 'YYYY-MM', note }: after this the month takes no entry. */
+/** { period: 'YYYY-MM', note }: after this the month takes no entry. An open shift could still sell into it, so there may be none. */
 export async function closeMonth(store, input, ctx) {
   const { period } = input;
   if (!MONTH.test(period ?? '')) fail('Choose the month to close.', 'period');
@@ -21,6 +21,8 @@ export async function closeMonth(store, input, ctx) {
   if (closed.has(period)) fail(`The month ${period} is already closed.`, 'period');
   const earlier = used.find((month) => month < period && !closed.has(month));
   if (earlier) fail(`Close ${earlier} first.`, 'period');
+  const [open] = (await store.list('shift', { state: 'Open' })).filter(({ data }) => monthOf(data.BusinessDate) === period);
+  if (open) fail(`The shift ${open.data.Number ?? ''} of ${open.data.BusinessDate} at ${open.data.Drawer} is still open. Close it first.`, 'period');
   const id = ctx.id();
   return command(ctx, input, [create('periodClose', id, { Period: period, ClosedBy: ctx.user?.name, Note: input.note })], { id, period });
 }

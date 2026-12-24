@@ -88,7 +88,7 @@ async function vatFor(store, tax, supplier, items) {
 
 /**
  * { supplier or order, location, supplierInvoice, termsDays, receivedBy, note, includesVat,
- *   lines: [{ orderLine, or item and unit, qty, unitCost, amountOff, overReason }] }.
+ *   lines: [{ orderLine, or item and unit, qty, unitCost, amountOff, overReason, free }] }. `free` says that a line without a cost came free.
  * Costs are taken as written on the supplier's paper, VAT included unless includesVat is false.
  */
 export async function receiveDelivery(store, input, ctx) {
@@ -136,6 +136,7 @@ async function deliveryLine({ store, ctx, supplier, place, items, levels, includ
   });
   const shown = store.preview('receiptLine', step.data);
   if (dec(shown.Billed).cmp(0) < 0) fail(`The discount on ${item.Name} is more than its cost.`, 'amountOff');
+  if (item.TrackStock && dec(shown.NetCost).isZero() && !line.free) fail(`Write what ${item.Name} cost, or mark it as free goods.`, 'unitCost');
   const steps = item.TrackStock ? bringIn(levels, item, place.id, qty.mul(unit.factor), dec(shown.NetCost), step) : [step];
   return { steps, shown };
 }

@@ -5,23 +5,26 @@ import { Dialog, ConfirmHost, askConfirm } from './dialog.mjs';
 import { ToastList, toasts } from './notices.mjs';
 import { Choice, Select, TextInput } from './fields.mjs';
 import { StatusTag, Facts } from './layout.mjs';
-import { useForm, Form, useAction } from './form.mjs';
+import { useForm, Form, useAction, useLoad, Loading } from './form.mjs';
 import { visibleParts, findScreen, mayOpen } from './registry.mjs';
 import { makeHash } from './router.mjs';
 import { useSession } from './session.mjs';
 import { errorText } from './errors.mjs';
 import { showTime } from './dates.mjs';
+import { clockWords } from './clock.mjs';
+import { businessDayOf, closedShiftOf } from './closed-shift.mjs';
 import { themeNow, setTheme } from './theme.mjs';
 
 const ON_PHONE = 4;
 
-export function statusWords({ mode, online, needsSignIn, waiting, refused, lasting }) {
+export function statusWords({ mode, online, needsSignIn, waiting, refused, others = 0, lasting }) {
   if (refused > 0) return { icon: 'warn', tone: 'bad', title: `${refused} not accepted`, sub: 'Needs a look', count: refused };
   if (mode === 'demo') return { icon: 'online', tone: 'good', title: 'Practice copy', sub: lasting ? 'Kept on this device' : 'Lost when this page closes' };
   if (needsSignIn) return { icon: 'lock', tone: 'wait', title: 'Sign in again', sub: `${waiting} waiting to send`, count: waiting };
   const things = `${waiting} waiting to send`;
   if (!online) return { icon: 'offline', tone: 'wait', title: 'No internet', sub: waiting ? things : 'You can keep working', count: waiting };
   if (waiting) return { icon: 'clock', tone: 'wait', title: 'Sending', sub: things, count: waiting };
+  if (others) return { icon: 'clock', tone: 'wait', title: 'Connected', sub: `${others} of somebody else ${others === 1 ? 'waits' : 'wait'}`, count: others };
   return { icon: 'online', tone: 'good', title: 'Connected', sub: 'Everything is sent' };
 }
 
@@ -44,7 +47,7 @@ function StatusDialog({ open, onClose, status, connection }) {
   };
   return html`<${Dialog} open=${open} title=${words.title} onClose=${onClose}
     footer=${connection.startOver ? html`<${Button} danger busy=${busy} onClick=${startOver}>Start over<//>`
-      : status.needsSignIn ? html`<${Button} main onClick=${connection.signOut}>Sign in<//>`
+      : status.needsSignIn ? html`<${Button} main onClick=${() => connection.signOut({ keepTyping: true })}>Sign in<//>`
       : status.waiting > 0 && html`<${Button} main busy=${busy} onClick=${() => go(connection.sendNow)}>Send now<//>`}>
     ${status.mode === 'demo'
       ? html`<p>This is a practice copy with a made-up business. Nothing you do here reaches a real one. ${status.lasting ? 'What you enter is kept on this device only.' : 'This page may not keep anything on this device, so your entries are gone when it closes.'}</p>`
@@ -55,10 +58,40 @@ function StatusDialog({ open, onClose, status, connection }) {
   <//>`;
 }
 
-const QUEUE_TAGS = { waiting: ['wait', 'Waiting to send'], blocked: ['wait', 'Waits for an earlier entry'], conflict: ['bad', 'Not accepted'] };
+function MoveDialog({ item, from, connection, onClose }) {
+  const day = businessDayOf(item.steps);
+  const places = useLoad(() => connection.placesFor(day), [connection, day]);
+  const form = useForm({
+    initial: { shift: '', reason: '' },
+    submit: async ({ shift, reason }) => {
+      const count = await connection.moveToShift(from, places.value.find((place) => place.value === shift) ?? places.value[0], { day, reason: reason.trim() });
+      onClose();
+      toasts.good(`${count} ${count === 1 ? 'entry was' : 'entries were'} entered again`);
+    },
+  });
+  return html`<${Dialog} open title="Enter in an open shift" onClose=${onClose}><${Loading} of=${places}>${({ value: open }) => (open.length === 0
+    ? html`<${Notice} tone="wait" title="No shift is open">Open a shift, then come back here.<//>`
+    : html`<${Form} form=${form} submitLabel="Enter again" onCancel=${onClose}><${Stack}>
+      <p>The shift of ${item.title.toLowerCase()} was closed on another device. Everything here from that shift is entered into the shift you choose, with a note of what happened.</p>
+      <p>If the money was already counted when that shift was closed, that shift shows it as over and this one will show the same amount as short.</p>
+      <${Select} label="Enter them into" options=${open} ...${form.field('shift')} value=${form.values.shift || open[0].value} />
+      <${TextInput} label="Anything to add to the note" ...${form.field('reason')} />
+    <//><//>`)}<//><//>`;
+}
+
+const QUEUE_TAGS = { other: ['wait', 'Waits for that person'], waiting: ['wait', 'Waiting to send'], blocked: ['wait', 'Waits for an earlier entry'], conflict: ['bad', 'Not accepted'] };
 
 function QueueItem({ item, connection, busy, go }) {
   const [tone, words] = QUEUE_TAGS[item.status];
+  const [lines, setLines] = useState([]);
+  const [moving, setMoving] = useState(false);
+  const closed = closedShiftOf(item);
+  useEffect(() => { if (item.status === 'conflict') connection.linesOf(item.steps).then(setLines, () => {}); }, [item.key, item.status]);
+  const { user: { id: me } } = useSession();
+  // It is sent only when its person signs in here again, and they may not come back.
+  const sendAsMe = async () => {
+    if (await askConfirm({ title: `Send ${item.title.toLowerCase()} in your name?`, body: `${item.user.name} made it, and it waits until they sign in here again. If they can, let them send it themselves.`, confirmLabel: 'Send it' })) await go(() => connection.retry(item.key));
+  };
   const takeOut = async () => {
     const yes = await askConfirm({ title: `Take out: ${item.title}?`, body: 'It will not be sent. A note of it, with your name and reason, stays on this device.', confirmLabel: 'Take it out', danger: true, reason: 'Why is it taken out?' });
     if (yes) await go(() => connection.discard(item.key, yes.reason));
@@ -66,8 +99,11 @@ function QueueItem({ item, connection, busy, go }) {
   return html`<li>
     <div class="queue-head"><strong>${item.title}</strong><${StatusTag} tone=${tone}>${words}<//></div>
     <small>${item.user.name}, ${showTime(item.at)}</small>
+    ${lines.map((line, i) => html`<p key=${i}>${line}</p>`)}
     ${item.message && html`<p class=${item.status === 'conflict' ? 'error' : 'hint'}>${item.message}</p>`}
-    ${item.status === 'conflict' && html`<div class="row"><${Button} busy=${busy} onClick=${() => go(() => connection.retry(item.key))}>Send again<//><${Button} danger busy=${busy} onClick=${takeOut}>Take it out<//></div>`}
+    ${item.status === 'conflict' && html`<div class="row">${closed ? html`<${Button} main busy=${busy} onClick=${() => setMoving(true)}>Enter in an open shift<//>` : html`<${Button} busy=${busy} onClick=${() => go(() => connection.retry(item.key))}>Send again<//>`}<${Button} danger busy=${busy} onClick=${takeOut}>Take it out<//></div>`}
+    ${item.status === 'waiting' && item.user.id !== me && html`<div class="row"><${Button} busy=${busy} onClick=${sendAsMe}>Send in your name<//><${Button} danger busy=${busy} onClick=${takeOut}>Take it out<//></div>`}
+    ${moving && html`<${MoveDialog} ...${{ item, from: closed, connection }} onClose=${() => setMoving(false)} />`}
   </li>`;
 }
 
@@ -90,8 +126,16 @@ function AccountDialog({ open, onClose, connection }) {
   const { user, tenant } = useSession();
   const { users, businesses, pickUser, pickBusiness, signOut } = connection;
   const { busy, go } = useAction();
+  const leave = async () => {
+    const { waiting, refused } = connection.status();
+    const left = waiting + refused;
+    if (left === 0 || await askConfirm({
+      title: `Sign out with ${left} ${left === 1 ? 'entry' : 'entries'} not sent?`, confirmLabel: 'Sign out', danger: true,
+      body: 'They stay on this device and are sent when you sign in here again. Nobody else can send them, and a guest\'s ID number and birth date that wait with them are removed. If you can, go where there is internet and send them first.',
+    })) await signOut();
+  };
   return html`<${Dialog} open=${open} title=${user.name || 'You'} onClose=${onClose}
-    footer=${signOut && html`<${Button} onClick=${signOut}>Sign out<//>`}>
+    footer=${signOut && html`<${Button} onClick=${leave}>Sign out<//>`}>
     <${Stack}>
       <${Facts} items=${[['Role', user.role], ['Business', tenant.name]]} />
       ${users?.length > 1 && html`<${Choice} label="Work as" hint="In a real business each person signs in. Here you can look at the suite through any role." value=${user.id} onValue=${pickUser}
@@ -146,6 +190,7 @@ export function App({ router, connection, run, ctx }) {
   const screen = findScreen(route);
   const part = parts.find((p) => p.id === screen?.part);
   const spare = parts.length > ON_PHONE + 1;
+  const wrongClock = clockWords(status.clockAhead);
   useFocusOnMove(route, at.params.id);
 
   const body = !screen
@@ -178,6 +223,7 @@ export function App({ router, connection, run, ctx }) {
       ${part?.screens.length > 1 && html`<div class="chooser"><${Button} quiet icon="menu" onClick=${() => show('part')}>All ${part.title} screens<//></div>`}
       <div class="content">
         ${(connection.notes ?? []).map((note) => html`<${Notice} tone="bad" title=${note.title}>${note.body}<//>`)}
+        ${wrongClock && html`<${Notice} tone="bad" title=${wrongClock.title}>${wrongClock.body}<//>`}
         ${body}
       </div>
       <${ToastList} reserve />

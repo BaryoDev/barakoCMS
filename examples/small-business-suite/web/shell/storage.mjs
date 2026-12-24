@@ -51,6 +51,8 @@ export function makeDrafts(store = storage, scope = () => 'device', now = () => 
     },
     save: (id, values) => store.set(keyOf(id), { at: now(), values }),
     clear: (id) => store.remove(keyOf(id)),
+    /** The keys of everything this person left half typed here. */
+    mine: () => store.keys(keyOf('')),
     prune() {
       for (const key of store.keys('draft:')) {
         const kept = store.get(key);

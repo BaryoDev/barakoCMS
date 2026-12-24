@@ -3,12 +3,13 @@ import { dec, sum } from '../../../shell/kit.mjs';
 import { between, byId, listAll } from '../../inventory/commands/common.mjs';
 import { discountOf } from '../commands/pricing.mjs';
 import { customerName, itemsIn, stateOf } from './common.mjs';
+import { isMoneyBack } from '../commands/money.mjs';
 
 export const COUNTED = ['Completed', 'Returned'];
 export const isCounted = (sale) => COUNTED.includes(sale.state);
 
 /** Money given back counts below zero, and money collected on an account later belongs to the day it came, not to the sale. */
-const signed = (p) => (p.Kind === 'Refund' ? dec(p.Amount).neg() : dec(p.Amount));
+const signed = (p) => (isMoneyBack(p) ? dec(p.Amount).neg() : dec(p.Amount));
 const atTheSale = (sale) => (p) => p.Kind !== 'Payment' || sale.Tenders === undefined || p.Seq <= sale.Tenders;
 
 const groupBy = (rows, field) => rows.reduce((all, row) => all.set(row[field], [...(all.get(row[field]) ?? []), row]), new Map());

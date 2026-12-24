@@ -7,7 +7,9 @@
 //     --state DIR     keep the state there and go on from it, so that a year fits in several short runs
 //     --seconds 50    stop at the end of a day after this long (needs --state)
 //     --skip a,b      leave out events, by the names given to wants() below
-//     --profile       say where the time went
+//     --pace 0.4      fewer guests; --start 2026-01-01, the first day; --change-after 160, the day VAT and prices change
+//     --ledger-every 5, --look-back 2     check the guest ledger every fifth day, and two finished days each evening
+//     --profile       say where the time went; --full, the differences without cutting them short
 //
 // Every difference is printed once with its seed, day and input, and counted after that.
 
@@ -22,6 +24,7 @@ import { ACCOUNTS, CODES } from '../web/parts/books/chart.mjs';
 import * as commands from '../web/parts/hotel/commands.mjs';
 import { mirrorId } from '../web/parts/hotel/commands/lines.mjs';
 import * as reports from '../web/parts/hotel/reports.mjs';
+import { withApproval } from '../web/parts/shared/approval.mjs';
 
 const readJson = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
 export const packageDocument = readJson('../package/dist/hotel.json');
@@ -127,6 +130,8 @@ const STAFF = [['Ona Reyes', 'Owner'], ['Sol Cruz', 'Supervisor'], ['Dan Lim', '
 const NAMES = ['Abad', 'Bello', 'Cinco', 'Dizon', 'Estrada', 'Flores', 'Garcia', 'Hizon', 'Ignacio', 'Jimenez', 'Katigbak', 'Lazaro', 'Manalo', 'Navarro', 'Ocampo', 'Pineda'];
 const FIRST = ['Ana', 'Ben', 'Carla', 'Dante', 'Elena', 'Felix', 'Grace', 'Hector', 'Ines', 'Jose', 'Karen', 'Leo'];
 
+// Rules only the store can hold answer in their own sentence
+const IN_WORDS = /^A shift is closed by its own cashier/;
 const PAID_OUT = new Set(['Refund', 'DepositReturn']);
 const isMoney = (payment) => !['OnCredit', 'FromDeposit'].includes(payment.means);
 const signed = (payment) => (PAID_OUT.has(payment.kind) ? -payment.amount : payment.amount);
@@ -197,8 +202,13 @@ class Record {
   }
 
   /** The booking whose guest is in the room now, whether or not their nights are over. */
-  guestIn(room) {
-    return [...this.bookings.values()].find((booking) => booking.state === 'InHouse' && booking.rooms.includes(room)) ?? null;
+  /** A guest with several rooms whose nights in this one are over, and go on in another, has left it. */
+  guestIn(room, today) {
+    return [...this.bookings.values()].find((booking) => {
+      if (booking.state !== 'InHouse' || !booking.rooms.includes(room)) return false;
+      const last = (nights) => nights.map((night) => night.night).filter((night) => night <= today).sort().at(-1);
+      return last(booking.nights.filter((night) => night.room === room)) === last(booking.nights);
+    }) ?? null;
   }
 }
 
@@ -337,7 +347,7 @@ export class Simulation {
     let built;
     try {
       built = await this.timed(name, async () => {
-        const made = await commands[name](this.store, input, this.ctx);
+        const made = await this.#asked(name, input);
         await this.store.batch(made.steps, { key: made.key });
         return made;
       });
@@ -349,6 +359,33 @@ export class Simulation {
     this.record.counts[name] = (this.record.counts[name] ?? 0) + 1;
     await this.#hold(name, input, built, plan);
     return built.result;
+  }
+
+  /** The approver sends the approval with their own sign-in, before the clerk sends the rest. */
+  #command(name, ctx = this.ctx) {
+    return (input) => withApproval(commands[name], { give: (steps) => this.#give(steps) })(this.store, input, ctx);
+  }
+
+  async #give(steps) {
+    const [before, changes] = [this.store.user, this.changes];
+    this.store.user = this.users.find((user) => this.ids[user.name] === steps[0].data.ApprovedBy);
+    try {
+      await this.store.batch(steps, { key: this.chance.id() });
+    } finally {
+      this.store.user = before;
+      this.changes = changes;
+    }
+  }
+
+  /** A clerk who is told that something needs an approval goes and asks for it. How often that happens is counted. */
+  async #asked(name, input) {
+    try {
+      return await this.#command(name)(input);
+    } catch (error) {
+      if (!(error instanceof CommandError) || input.approvedBy || !/needs the approval/.test(error.message)) throw error;
+      this.record.counts[`${name}, approval asked`] = (this.record.counts[`${name}, approval asked`] ?? 0) + 1;
+      return this.#command(name)({ ...this.approved, ...input, ...(input.reason === undefined && { reason: this.approved.reason }) });
+    }
   }
 
   async #hold(name, input, { steps, result }, plan) {
@@ -437,16 +474,43 @@ export class Simulation {
   async mistake(what, name, input, { ctx = this.ctx } = {}) {
     const before = this.changes;
     try {
-      const { steps, key } = await commands[name](this.store, input, ctx);
+      const { steps, key } = await this.#command(name, ctx)(input);
       await this.store.batch(steps, { key });
     } catch (error) {
-      if (!(error instanceof CommandError)) this.differs(`mistake "${what}" is refused without words for the clerk`, `${error.name} ${error.status ?? ''}: ${error.message}`, { input });
+      if (!(error instanceof CommandError) && !IN_WORDS.test(error.message)) this.differs(`mistake "${what}" is refused without words for the clerk`, `${error.name} ${error.status ?? ''}: ${error.message}`, { input });
       if (this.changes !== before) this.differs(`mistake "${what}" changed something`, error.message, { input });
       this.record.counts.refused = (this.record.counts.refused ?? 0) + 1;
       return;
     }
     this.differs(`mistake "${what}" was accepted`, name, { input });
     throw new Stop(`"${what}" was accepted, so the record no longer fits.`);
+  }
+
+  /** Sent past the commands, as a changed page could: the store itself must refuse it. */
+  async forged(what, steps) {
+    const before = this.changes;
+    try {
+      await this.store.batch(steps, { key: this.chance.id() });
+    } catch (error) {
+      if (![403, 409, 422].includes(error.status)) this.differs(`forged "${what}" stopped with something else`, `${error.name}: ${error.message}`);
+      if (this.changes !== before) this.differs(`forged "${what}" changed something`, error.message);
+      this.record.counts.forged = (this.record.counts.forged ?? 0) + 1;
+      return;
+    }
+    this.differs(`forged "${what}" was accepted`, JSON.stringify(steps[0].data).slice(0, 300));
+    throw new Stop(`"${what}" was accepted, so the record no longer fits.`);
+  }
+
+  /** What a clerk could try without the owner or a supervisor. */
+  async forgeries(payment) {
+    const { ids, chance } = this;
+    const { data } = await this.store.get(payment.id);
+    const { Number: _, Tendered, Change, Approval, ApprovedBy, ...paid } = data;
+    const refund = (more) => ({ op: 'create', contentType: 'payment', id: chance.id(), data: { ...paid, Kind: 'Refund', RefundOf: payment.id, Shift: this.ctx.shift, BusinessDate: this.today, PaidAt: this.ctx.now.toISOString(), Seq: 900, Amount: 0.01, ...more } });
+    const approval = { op: 'create', contentType: 'approval', id: chance.id(), data: { Action: 'Refund', Subject: payment.booking, Amount: 0.01, RequestedBy: ids[this.ctx.user.name], ApprovedBy: ids['Sol Cruz'], Reason: 'x', BusinessDate: this.today } };
+    await this.forged('a refund without an approval', [refund()]);
+    await this.forged('a refund that only names the supervisor', [refund({ ApprovedBy: ids['Sol Cruz'] })]);
+    await this.forged('an approval a clerk writes for the supervisor', [approval, refund({ Approval: approval.id })]);
   }
 
   // Lines of the record
@@ -515,7 +579,7 @@ export class Simulation {
 
   async returnDeposit(booking, amount = this.record.owed(booking).deposit) {
     const last = this.record.paymentsOf(booking).filter((payment) => payment.kind === 'Deposit').at(-1);
-    return this.act('returnDeposit', { booking: booking.id, amount: pesos(amount), reference: 'REF-R', reason: 'Not needed' }, { then: (r) => this.keepPayment(r, booking, 'DepositReturn', last.means, amount) });
+    return this.act('returnDeposit', { booking: booking.id, amount: pesos(amount), reference: 'REF-R', ...this.approved, reason: 'Not needed' }, { then: (r) => this.keepPayment(r, booking, 'DepositReturn', last.means, amount) });
   }
 
   async refund(payment, amount) {
@@ -554,7 +618,7 @@ export class Simulation {
     const opening = 500000 + this.chance.from(0, 40) * 2525;
     const result = await this.act('openShift', { drawer, openingCash: pesos(opening) });
     if (!result) throw new Stop('No shift could be opened.');
-    this.record.shifts.set(result.shift, { id: result.shift, date: this.today, drawer, opening, payments: [], open: true });
+    this.record.shifts.set(result.shift, { id: result.shift, date: this.today, drawer, opening, payments: [], open: true, cashier: this.users.indexOf(this.ctx.user) });
     this.ctx.shift = result.shift;
     return result.shift;
   }
@@ -566,7 +630,13 @@ export class Simulation {
     const expected = { cash: record.cashIn(shift), card: slips('Card'), cheque: slips('Cheque'), other: slips('EWallet', 'BankTransfer') };
     // Money given back can pass what is in the drawer; then nothing is left to count.
     shift.counted = Math.max(0, expected.cash + (chance.is(0.15) ? chance.from(-200, 200) * 25 : 0));
-    const result = await this.act('closeShift', { shift: id, counted: { cash: pesos(shift.counted), card: pesos(Math.max(0, expected.card)) }, note: shift.counted === expected.cash ? '' : 'Counted twice' });
+    const input = { shift: id, counted: { cash: pesos(shift.counted), card: pesos(Math.max(0, expected.card)) }, note: shift.counted === expected.cash ? '' : 'Counted twice' };
+    if (chance.is(0.05)) {
+      this.as(2 + ((shift.cashier - 1) % 3));
+      await this.mistake('closing the shift of another clerk', 'closeShift', input);
+    }
+    this.as(chance.is(0.1) ? 1 : shift.cashier);
+    const result = await this.act('closeShift', input);
     if (!result) throw new Stop('The shift could not be closed.');
     this.same('closeShift: expected amounts', expected, Object.fromEntries(Object.keys(expected).map((key) => [key, cents(result.expected[key])])), { shift: id });
     this.same('closeShift: over or short', shift.counted - expected.cash, cents(result.overShort), { shift: id });
@@ -591,7 +661,7 @@ export class Simulation {
   async book({ arrival, count, now, source }) {
     const { chance, record } = this;
     const nights = nightsFrom(arrival, count);
-    const ready = (id) => !now || (record.rooms.get(id).state === 'Clean' && !record.guestIn(id));
+    const ready = (id) => !now || (record.rooms.get(id).state === 'Clean' && !record.guestIn(id, this.today));
     const rooms = this.freeRooms(nights).filter(ready).slice(0, chance.weighted([[1, 88], [2, 9], [3, 3]])).slice(0, count > 12 ? 1 : 3);
     if (rooms.length === 0) return null;
     const wanted = rooms.map((room) => {
@@ -650,7 +720,7 @@ export class Simulation {
     const { record } = this;
     const rooms = [...new Set(booking.nights.filter((night) => night.night === later(this.today, firstNight(booking))).map((night) => night.room))];
     for (const room of rooms) {
-      const inside = record.guestIn(room);
+      const inside = record.guestIn(room, this.today);
       if (inside) {
         if (this.wants('check-room-is-empty')) await this.wouldRefuse('a second guest checks in to a room whose guest has not left', 'checkIn', { booking: booking.id });
         return false;
@@ -701,7 +771,7 @@ export class Simulation {
       const [newest] = await this.store.list('roomState', { where: { Room: id }, limit: 1 });
       const room = this.record.rooms.get(id);
       const isDirty = newest?.data.State === 'Dirty';
-      const inside = this.record.guestIn(id);
+      const inside = this.record.guestIn(id, this.today);
       if (isDirty && room.state !== 'Dirty' && inside && inside !== booking) this.differs('a room goes to housekeeping while another guest is in it', room.code, { booking: booking.id, inside: inside.id });
       room.state = isDirty ? 'Dirty' : 'Clean';
     }
@@ -778,7 +848,7 @@ export class Simulation {
     const moving = booking.nights.filter((night) => night.room === room && night.night >= from);
     if (moving.length === 0) return;
     const inHouse = booking.state === 'InHouse';
-    const to = this.freeRooms(moving.map((night) => night.night)).find((id) => !inHouse || (record.rooms.get(id).state === 'Clean' && !record.guestIn(id)));
+    const to = this.freeRooms(moving.map((night) => night.night)).find((id) => !inHouse || (record.rooms.get(id).state === 'Clean' && !record.guestIn(id, this.today)));
     if (!to) return;
     const keepPrice = chance.is(0.5);
     const prices = this.prices[record.rooms.get(to).type];
@@ -851,7 +921,7 @@ export class Simulation {
     const { chance, record } = this;
     const nights = nightsFrom(later(this.today, firstNight(booking)), 60).filter((night) => night <= lastNight(booking)).slice(0, 10);
     const inHouse = booking.state === 'InHouse';
-    const room = this.freeRooms(nights).find((id) => !inHouse || (record.rooms.get(id).state === 'Clean' && !record.guestIn(id)));
+    const room = this.freeRooms(nights).find((id) => !inHouse || (record.rooms.get(id).state === 'Clean' && !record.guestIn(id, this.today)));
     if (!room || nights.length === 0) return;
     const prices = this.prices[record.rooms.get(room).type];
     const plan = { nights: [], lines: [] };
@@ -957,7 +1027,7 @@ export class Simulation {
     const { chance, record } = this;
     const from = plus(this.today, chance.from(0, 10));
     const nights = nightsFrom(from, chance.from(1, 5));
-    const [room] = this.freeRooms(nights).filter((id) => from > this.today || !record.guestIn(id));
+    const [room] = this.freeRooms(nights).filter((id) => from > this.today || !record.guestIn(id, this.today));
     if (!room) return;
     await this.act('blockRoom', { room, from, to: plus(from, nights.length), note: 'Repairs' }, { nights: nights.map((night) => ({ room, night })) });
     if (!chance.is(0.4)) return;
@@ -1036,11 +1106,12 @@ export class Simulation {
       ['cancelling a guest who is here', 'cancelBooking', { booking: booking.id, reason: 'No' }], ['checking in twice', 'checkIn', { booking: booking.id }], ['no quantity', 'addCharge', { booking: booking.id, kind: 'Item', item: ids.WATER, qty: 0 }],
       ['a price below zero', 'addCharge', { booking: booking.id, kind: 'Restaurant', unitPrice: -10 }], ['a second shift on the drawer', 'openShift', { drawer: 'Front', openingCash: 0 }],
       ['a room that is not there', 'setRoomState', { room: ids.tax, state: 'Clean' }], ['a room taken for repairs', 'blockRoom', { room, from: this.today, to: plus(this.today, 60) }],
-      ['a deduction nobody approved', 'addCharge', { booking: booking.id, kind: 'Deduction', description: 'Sorry', unitPrice: 100 }], old && ['a refund nobody approved', 'refundPayment', { payment: old.id, amount: 0.01, reason: 'x' }],
+      deposit > 0 && ['a deposit given back that nobody approved', 'returnDeposit', { booking: booking.id, amount: 0.01, reference: 'x' }], ['a deduction nobody approved', 'addCharge', { booking: booking.id, kind: 'Deduction', description: 'Sorry', unitPrice: 100 }], old && ['a refund nobody approved', 'refundPayment', { payment: old.id, amount: 0.01, reason: 'x' }],
       ['a low price nobody approved', 'addCharge', { booking: booking.id, kind: 'Item', item: ids.WATER, unitPrice: 1 }], ['an approval by a clerk', 'addCharge', { booking: booking.id, kind: 'Deduction', description: 'Sorry', unitPrice: 100, approvedBy: ids['Dan Lim'] }],
       gone && ['a charge voided twice', 'voidCharge', { line: gone.id, ...this.approved }], old && ['a payment of a closed shift', 'voidPayment', { payment: old.id, reason: 'Late' }],
       old && ['more than was paid', 'refundPayment', { payment: old.id, amount: pesos(old.amount + 1), ...this.approved }], reserved && ['leaving before checking in', 'checkOut', { booking: reserved.id }],
     ].filter(Boolean);
+    if (old && this.ctx.user.role === 'Front desk' && chance.is(0.2)) await this.forgeries(old);
     for (const [what, name, input] of chance.shuffled(all).slice(0, 5)) {
       if (what === 'a room taken for repairs' && record.isFree(room, nightsFrom(this.today, 60))) continue;
       if (this.wants(what)) await this.mistake(what, name, input);

@@ -3,8 +3,8 @@ import { addRoom, removeRoom } from '../commands.mjs';
 import { plural, said, stayText } from './common.mjs';
 import { Change, useChange } from './bill-change.mjs';
 import { PickedRoom, pickOf, roomLabel, toRoom, useRooms } from './room-picker.mjs';
-import { anyApprover } from './approver.mjs';
-import { OwnPrice, belowList } from './own-price.mjs';
+import { AgreedBox, Approver, noApproval, runAgreed } from './approver.mjs';
+import { belowList } from './own-price.mjs';
 
 /** One place for everything about the rooms of a booking, so that the bill itself keeps few buttons. */
 export function RoomsMenu({ data, open, onClose }) {
@@ -25,25 +25,25 @@ export function AddRoomDialog({ store, ctx, run, data, lists, subject, onClose }
   const first = booking.Arrival > ctx.businessDate ? booking.Arrival : ctx.businessDate;
   const last = booking.Departure > first ? booking.Departure : addDays(first, 1);
   const form = useForm({
-    initial: { dates: subject ? { from: subject.from, to: subject.to } : { from: first, to: last }, pick: subject ? pickOf({ id: subject.room, rates: [] }) : null, reason: '', approvedBy: '' },
+    initial: { dates: subject ? { from: subject.from, to: subject.to } : { from: first, to: last }, pick: subject ? pickOf({ id: subject.room, rates: [] }) : null, reason: '', ...noApproval },
     check: (v) => ({ dates: !(v.dates.from < v.dates.to) && 'Choose both dates.', room: !v.pick && 'Choose a room.' }),
     submit: async (v) => {
-      await run(addRoom, toInput(v), { saved: said(`Room ${codeOf(v.pick.room)} added to bill ${booking.Number}`, `${stayText(v.dates.from, v.dates.to)}.`) });
+      await runAgreed({ store, ctx, run, staff: lists.staff }, addRoom, toInput(v), v, belowList(v.pick, room) || change?.asks, { saved: said(`Room ${codeOf(v.pick.room)} added to bill ${booking.Number}`, `${stayText(v.dates.from, v.dates.to)}.`) });
       onClose();
     },
   });
   const v = form.values;
   const rooms = useRooms(store, v.dates.from, v.dates.to);
   const codeOf = (id) => lists.room.find((r) => r.id === id).Code;
-  const toInput = (x, draft) => ({ booking: booking.id, ...toRoom(x.pick), from: x.dates.from, to: x.dates.to, reason: x.reason.trim() || (draft ? 'Preview' : ''), approvedBy: x.approvedBy || (draft ? anyApprover(lists.staff) : null) });
+  const toInput = (x, draft) => ({ booking: booking.id, ...toRoom(x.pick), from: x.dates.from, to: x.dates.to, reason: x.reason.trim() || (draft ? 'Preview' : '') });
   const free = (rooms.value ?? []).filter((r) => r.free && r.rates[0]);
   const room = free.find((r) => r.id === v.pick?.room);
-  const change = useChange(store, ctx, addRoom, room ? toInput(v, true) : null, data.lines);
+  const change = useChange(store, ctx, addRoom, room ? toInput(v, true) : null, data.lines, lists.staff);
   return html`<${Dialog} open size="large" title="Add another room" onClose=${onClose}><${Form} form=${form} submitLabel="Add the room" onCancel=${onClose}><${Stack}>
     <${DateRange} nights label="For these days" ...${form.field('dates')} />
     <${Loading} of=${rooms}>${() => (free.length === 0 ? html`<${Notice} tone="wait" title="No room is free on all of these days">Try fewer days.<//>`
       : html`<${Select} label="Room" name="room" required placeholder="Choose a free room" value=${v.pick?.room ?? ''} error=${form.errors.room} options=${free.map((r) => ({ value: r.id, label: roomLabel(r) }))} onValue=${(id) => form.set({ pick: id ? pickOf(free.find((r) => r.id === id)) : null })} />`)}<//>
-    ${room && html`<${PickedRoom} room=${room} pick=${v.pick} onValue=${(pick) => form.set({ pick })} /><${OwnPrice} form=${form} ctx=${ctx} staff=${lists.staff} show=${belowList(v.pick, room)} />`}
+    ${room && html`<${PickedRoom} room=${room} pick=${v.pick} onValue=${(pick) => form.set({ pick })} /><${AgreedBox} ...${{ store, ctx, form, staff: lists.staff }} when=${belowList(v.pick, room) || change?.asks} reasonLabel="Why is the price lower?" />`}
     <${Change} change=${change} />
   <//><//><//>`;
 }
@@ -53,21 +53,22 @@ export function RemoveRoomDialog({ store, ctx, run, data, lists, onClose }) {
   const nights = data.nights.filter((n) => n.Night >= ctx.businessDate);
   const mine = lists.room.filter((r) => nights.some((n) => n.Room === r.id));
   const form = useForm({
-    initial: { room: mine.length === 1 ? mine[0].id : '', which: 'all', nights: [], reason: '' },
+    initial: { room: mine.length === 1 ? mine[0].id : '', which: 'all', nights: [], reason: '', ...noApproval },
     check: (v) => ({ which: v.which === 'some' && v.nights.length === 0 && 'Tick at least one day.' }),
     submit: async (v) => {
-      await run(removeRoom, toInput(v), { saved: said(`Room ${mine.find((r) => r.id === v.room).Code} taken off bill ${booking.Number}`, v.which === 'all' ? 'All its days to come are free again.' : `${plural(v.nights.length, 'day')} free again.`) });
+      await runAgreed({ store, ctx, run, staff: lists.staff }, removeRoom, toInput(v), v, change?.asks, { saved: said(`Room ${mine.find((r) => r.id === v.room).Code} taken off bill ${booking.Number}`, v.which === 'all' ? 'All its days to come are free again.' : `${plural(v.nights.length, 'day')} free again.`) });
       onClose();
     },
   });
   const v = form.values;
   const toInput = (x, draft) => ({ booking: booking.id, room: x.room, reason: x.reason.trim() || (draft ? 'Preview' : ''), ...(x.which === 'some' ? { nights: x.nights } : {}) });
-  const change = useChange(store, ctx, removeRoom, v.room && (v.which === 'all' || v.nights.length) ? toInput(v, true) : null, data.lines);
+  const change = useChange(store, ctx, removeRoom, v.room && (v.which === 'all' || v.nights.length) ? toInput(v, true) : null, data.lines, lists.staff);
   if (mine.length === 0) return html`<${Dialog} open title="Take a room off" onClose=${onClose}><${Notice} tone="info" title="No day is left to take off">The days before today stay on the bill.<//><//>`;
   return html`<${Dialog} open title="Take a room or a day off" onClose=${onClose}><${Form} form=${form} submitLabel="Take it off" onCancel=${onClose}><${Stack}>
     <${Select} label="Room" required options=${mine.map((r) => ({ value: r.id, label: r.Code }))} ...${form.field('room')} onValue=${(room) => form.set({ room, nights: [] })} />
     <${NightChoice} form=${form} nights=${nights.filter((n) => n.Room === v.room)} />
     <${TextInput} label="Why?" required ...${form.field('reason')} />
+    <${Approver} ...${{ store, ctx, form, staff: lists.staff }} when=${change?.asks} />
     <${Change} change=${change} />
   <//><//><//>`;
 }

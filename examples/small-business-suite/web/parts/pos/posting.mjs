@@ -4,6 +4,7 @@ import { ZERO, between, byId, dec, fail, has, isDay, listAll, orZero, sumOf } fr
 import { Entry, POSTS_TO, postDifference } from '../inventory/posting.mjs';
 import { STATUTORY, discountOf } from './commands/pricing.mjs';
 import { drawerFigures } from './reports/shift.mjs';
+import { isMoneyBack } from './commands/money.mjs';
 
 const nameOf = (customer) => customer?.Company || [customer?.LastName, customer?.FirstName].filter(Boolean).join(', ') || 'Customer';
 
@@ -25,11 +26,11 @@ function postCost(entry, { StockValue, CostFix }) {
 }
 
 function postPayment(entry, payment, sale, party) {
-  const amount = payment.Kind === 'Refund' ? dec(payment.Amount).neg() : dec(payment.Amount);
+  const amount = isMoneyBack(payment) ? dec(payment.Amount).neg() : dec(payment.Amount);
   if (payment.MethodKind === 'OnCredit') entry.add(POSTS_TO.receivable, amount, party);
   else entry.add(MEANS[payment.MethodKind], amount);
   if (payment.Kind === 'Deposit') entry.add(POSTS_TO.customerDeposits, amount.neg(), party);
-  else if (payment.Kind === 'Refund' && sale.Kind !== 'Return') entry.add(POSTS_TO.customerDeposits, amount.neg(), party);
+  else if (isMoneyBack(payment) && sale.Kind !== 'Return') entry.add(POSTS_TO.customerDeposits, amount.neg(), party);
   else if (payment.Kind === 'Payment' && payment.Seq > orZero(sale.Tenders).toNumber()) entry.add(POSTS_TO.receivable, amount.neg(), party);
 }
 

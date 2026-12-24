@@ -2,6 +2,7 @@
 // returned that day. Voided sales are left out and shown on their own.
 import { between, byId, cmp, dec, listAll, orZero, stored, sumOf } from '../../inventory/commands/common.mjs';
 import { STATUTORY, discountOf } from '../commands/pricing.mjs';
+import { isMoneyBack } from '../commands/money.mjs';
 
 const FINISHED = new Set(['Completed', 'Returned']);
 const MANILA_HOURS = 8;
@@ -35,13 +36,20 @@ export function group(rows, keyOf) {
   return [...groups];
 }
 
-const tickets = (lines) => new Set(lines.filter((line) => line.sale.Kind !== 'Return').map((line) => line.Sale)).size;
+/** Customers served: someone named on several sales counts once, and each sale without a name is one customer. */
+export const customersOf = (sales) => new Set(sales.filter((sale) => sale.Kind !== 'Return').map((sale) => sale.Customer ?? sale.id)).size;
+
+function visits(lines) {
+  const sales = [...new Map(lines.map((line) => [line.Sale, line.sale])).values()];
+  return { sales: sales.filter((sale) => sale.Kind !== 'Return').length, customers: customersOf(sales) };
+}
+
 const byTotal = (a, b) => b.total - a.total || cmp(a.name, b.name);
 
 async function salesBy(store, range, keyOf, describe, order = byTotal) {
   const { lines, capped } = await soldIn(store, range);
-  const rows = group(lines, keyOf).map(([key, list]) => ({ ...describe(key, list), sales: tickets(list), ...figures(list) }));
-  return { rows: rows.sort(order), total: { sales: tickets(lines), ...figures(lines) }, capped };
+  const rows = group(lines, keyOf).map(([key, list]) => ({ ...describe(key, list), ...visits(list), ...figures(list) }));
+  return { rows: rows.sort(order), total: { ...visits(lines), ...figures(lines) }, capped };
 }
 
 export const salesByDay = (store, range) => salesBy(store, range, (line) => line.BusinessDate, (date) => ({ date, name: date }), (a, b) => cmp(a.date, b.date));
@@ -56,14 +64,18 @@ export async function salesByCashier(store, range) {
   return salesBy(store, range, (line) => line.sale.Cashier, (id) => ({ cashier: id, name: named.get(id)?.Name ?? '' }));
 }
 
-/** Items with quantity in the item's own unit. Sorted by sales. */
-export async function salesByItem(store, range) {
+/**
+ * Items with quantity in the item's own unit. Sorted by sales. With { byPrice: true } an item has a row for each price it was sold at, with that `price`
+ * and the unit it is for; discounts are not taken off it.
+ */
+export async function salesByItem(store, { byPrice = false, ...range }) {
   const named = byId(await listAll(store, 'item'));
-  const describe = (id, list) => {
+  const describe = (key, list) => {
+    const [{ Item: id, Unit, UnitPrice }] = list;
     const item = named.get(id);
-    return { item: id, code: item?.Code ?? '', name: item?.Name ?? list[0].Description, unit: item?.Unit ?? '', qty: sumOf(list, (line) => dec(line.Qty).mul(line.Factor)).toNumber() };
+    return { item: id, code: item?.Code ?? '', name: item?.Name ?? list[0].Description, unit: item?.Unit ?? '', qty: sumOf(list, (line) => dec(line.Qty).mul(line.Factor)).toNumber(), ...(byPrice && { price: UnitPrice, priceUnit: Unit }) };
   };
-  return salesBy(store, range, (line) => line.Item, describe);
+  return salesBy(store, range, (line) => (byPrice ? `${line.Item}|${line.Unit}|${line.UnitPrice}` : line.Item), describe);
 }
 
 /** The same figures with the highest profit first, for seeing what earns. */
@@ -96,7 +108,7 @@ export async function salesByMeans(store, range) {
   const named = byId(methods);
   const own = payments.filter((p) => p.Sale && p.state === 'Posted');
   const rows = group(own, (p) => p.Method ?? p.MethodKind).map(([id, list]) => {
-    const [out, received] = [list.filter((p) => p.Kind === 'Refund'), list.filter((p) => p.Kind !== 'Refund')];
+    const [out, received] = [list.filter(isMoneyBack), list.filter((p) => !isMoneyBack(p))];
     const [taken, back] = [sumOf(received, 'Amount'), sumOf(out, 'Amount')];
     return { method: id, name: named.get(id)?.Name ?? id, means: list[0].MethodKind, count: list.length, received: stored(taken), refunded: stored(back), net: stored(taken.sub(back)), isMoney: list[0].MethodKind !== 'OnCredit' };
   }).sort((a, b) => b.net - a.net || cmp(a.name, b.name));

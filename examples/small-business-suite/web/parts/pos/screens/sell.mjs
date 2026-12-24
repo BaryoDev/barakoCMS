@@ -7,7 +7,7 @@ import { justNote, dropNoted, sellNoted } from './noted.mjs';
 import { addLine, currentLine, EMPTY, findItems, fromHeld, isChanged, isNearlyFull, stepLine, takeOffLine, toInput } from './ticket.mjs';
 import { describe, quick, useCatalog } from './catalog.mjs';
 import { ShiftNotice, flat, itemsIn, plural, useTill, useWaiting } from './common.mjs';
-import { useAsking } from './approve.mjs';
+import { useAsking, withApproval } from './approve.mjs';
 import { LastSale, Lines, TotalPanel, useAccount } from './sell-parts.mjs';
 import { LineDialog } from './sell-line.mjs';
 import { DiscountDialog } from './sell-discount.mjs';
@@ -106,6 +106,41 @@ function WaitingNotice({ store }) {
   return html`<${Notice} tone="wait" title="No internet. You can keep selling">${sales > 0 ? `${plural(sales, 'sale')} kept on this device, not sent yet. ` : 'Sales are kept on this device. '}They are sent by themselves when the internet is back, and get their numbers then.<//>`;
 }
 
+/** What ends or shortens a sale. Each is saved with a line in the activity log. */
+function useSaving({ store, run, me, ticket, latest, change, clear, sums, account, goods, ask, setLast, close }) {
+  const finish = async (payments, more = {}) => {
+    if (!sums.ready || !sums.value) throw new CommandError('The total is still being worked out. Try once more.');
+    const sold = latest.current;
+    const total = money(sums.value.totals.total, { currency: true });
+    const done = await run(withApproval(sellNoted, more.as ?? null), {
+      ...toInput(sold, me), ticket: sold.ticket || undefined, withoutCustomer: Boolean(sold.ticket && sold.heldFor && !sold.customer), payments, by: me, dueDate: more.dueDate, approvedBy: more.approvedBy, log: [...logOf(sold, total), ...(more.log ?? [])],
+    });
+    const entry = await store.get(done.result.id).catch(() => null);
+    setLast({ ...done.result, number: entry?.data.Number, queued: done.queued, customer: account.name });
+    clear();
+    goods.afterSale(sold.lines.map((l) => l.item));
+    close();
+  };
+  const cancel = () => ask({
+    title: 'Cancel this sale?', submitLabel: 'Cancel the sale', body: `${plural(ticket.lines.length, 'line')} for ${money(sums.value?.totals.total ?? 0, { currency: true })}. Nothing was paid yet.`,
+    onYes: async ({ reason, approvedBy, as }) => {
+      const log = { action: 'Sale cancelled before payment', subject: ticket.label ? `Held sale ${ticket.label}` : 'Sale', reason, approvedBy, detail: linesText(ticket) };
+      if (ticket.ticket) await run(withApproval(dropNoted, as), { ticket: ticket.ticket, reason, by: me, log });
+      else await run(withApproval(justNote, as), { by: me, log }, { saved: { title: 'Sale cancelled', detail: 'Nothing was sold. The reason is kept in the activity log.' } });
+      clear();
+    },
+  });
+  const takeOff = (key) => ask({
+    title: 'Take this line off?', submitLabel: 'Take it off', body: linesText({ lines: ticket.lines.filter((l) => l.key === key) }),
+    onYes: async ({ reason, approvedBy, as }) => {
+      const [gone] = latest.current.lines.filter((l) => l.key === key);
+      await run(withApproval(justNote, as), { by: me, log: { action: 'Line taken off a sale', subject: gone.name, reason, approvedBy, detail: linesText({ lines: [gone] }) } });
+      change((now) => takeOffLine(now, key));
+    },
+  });
+  return { finish, cancel, takeOff };
+}
+
 export function Sell({ store, ctx, run, navigate }) {
   const till = useTill(store, ctx);
   const goods = useCatalog(store);
@@ -149,37 +184,7 @@ function Till({ store, ctx, run, navigate, till, goods }) {
 
   useFastScan(box, options, pick);
 
-  const finish = async (payments, more = {}) => {
-    if (!sums.ready || !sums.value) throw new CommandError('The total is still being worked out. Try once more.');
-    const sold = latest.current;
-    const total = money(sums.value.totals.total, { currency: true });
-    const me = till.me?.id;
-    const done = await run(sellNoted, {
-      ...toInput(sold, me), ticket: sold.ticket || undefined, withoutCustomer: Boolean(sold.ticket && sold.heldFor && !sold.customer), payments, by: me, dueDate: more.dueDate, approvedBy: more.approvedBy ?? (sold.approvedBy || undefined), log: [...logOf(sold, total), ...(more.log ?? [])],
-    });
-    const entry = await store.get(done.result.id).catch(() => null);
-    setLast({ ...done.result, number: entry?.data.Number, queued: done.queued, customer: account.name });
-    clear();
-    goods.afterSale(sold.lines.map((l) => l.item));
-    close();
-  };
-  const cancel = () => ask({
-    title: 'Cancel this sale?', submitLabel: 'Cancel the sale', body: `${plural(ticket.lines.length, 'line')} for ${money(sums.value?.totals.total ?? 0, { currency: true })}. Nothing was paid yet.`,
-    onYes: async ({ reason, name }) => {
-      const log = { action: 'Sale cancelled before payment', subject: ticket.label ? `Held sale ${ticket.label}` : 'Sale', reason, approver: name, detail: linesText(ticket) };
-      if (ticket.ticket) await run(dropNoted, { ticket: ticket.ticket, reason, by: till.me?.id, log });
-      else await run(justNote, { by: till.me?.id, log }, { saved: { title: 'Sale cancelled', detail: 'Nothing was sold. The reason is kept in the activity log.' } });
-      clear();
-    },
-  });
-  const takeOff = (key) => ask({
-    title: 'Take this line off?', submitLabel: 'Take it off', body: linesText({ lines: ticket.lines.filter((l) => l.key === key) }),
-    onYes: async ({ reason, name }) => {
-      const [gone] = latest.current.lines.filter((l) => l.key === key);
-      await run(justNote, { by: till.me?.id, log: { action: 'Line taken off a sale', subject: gone.name, reason, approver: name, detail: linesText({ lines: [gone] }) } });
-      change((now) => takeOffLine(now, key));
-    },
-  });
+  const { finish, cancel, takeOff } = useSaving({ store, run, me: till.me?.id, ticket, latest, change, clear, sums, account, goods, ask, setLast, close });
 
   useHotkeys({
     F2: () => box.current?.focus(), F3: any ? () => setOpen('line') : null,
@@ -187,7 +192,10 @@ function Till({ store, ctx, run, navigate, till, goods }) {
   });
   const total = sums.value?.totals.total ?? 0;
   const canPay = any && sums.ready && sums.value !== null && Boolean(till.shift);
-  const pay = html`<${Button} main big disabled=${!canPay} hotkey="F9" onClick=${() => setOpen('pay')}>Pay<//>`;
+  // Pay pressed right after the last scan waits for the total, so the key is never lost.
+  const mayAsk = canPay || (any && !sums.ready && Boolean(till.shift));
+  useEffect(() => { if (open === 'pay' && !mayAsk) close(); }, [open, mayAsk]);
+  const pay = html`<${Button} main big disabled=${!mayAsk} hotkey="F9" onClick=${() => setOpen('pay')}>Pay<//>`;
   const actions = {
     onCustomer: () => setOpen('customer'), onDiscount: () => setOpen('discount'), onHold: () => setOpen('hold'), onHeld: () => setOpen('held'), onCancel: cancel, held: waiting.length,
   };
@@ -216,7 +224,7 @@ function Till({ store, ctx, run, navigate, till, goods }) {
     ${open === 'customer' && html`<${CustomerDialog} ...${dialog} />`}
     ${open === 'hold' && html`<${HoldDialog} ...${dialog} onHeld=${() => { clear(); close(); }} />`}
     ${open === 'held' && html`<${HeldDialog} ...${dialog} rows=${waiting} onTake=${(sale) => { setLast(null); clear(fromHeld(sale, catalog.options)); close(); }} />`}
-    ${open === 'pay' && html`<${PayDialog} ...${dialog} onFinish=${finish} onCustomer=${() => setOpen('customer')} />`}
+    ${open === 'pay' && canPay && html`<${PayDialog} ...${dialog} onFinish=${finish} onCustomer=${() => setOpen('customer')} />`}
     ${askBox}
     ${printing && html`<${SlipPrint} store=${store} ctx=${ctx} sale=${printing.id} onClose=${() => { setPrinting(null); ready(); }} />`}
   <//>`;
@@ -226,10 +234,10 @@ const linesText = ({ lines }) => lines.map((l) => `${qty(l.qty)} ${l.unitName} $
 
 /** What a supervisor agreed to while the sale was open, written down when it is saved. */
 function logOf(ticket, total) {
-  const prices = ticket.lines.filter((l) => isChanged(l) && l.approver).map((l) => ({
-    action: 'Price changed at the till', subject: l.name, reason: l.priceReason, approver: l.approver, detail: `${qty(l.qty)} ${l.unitName}: ${money(l.price)} in place of ${money(l.keptPrice ?? l.first)}`,
+  const prices = ticket.lines.filter(isChanged).map((l) => ({
+    action: 'Price changed at the till', subject: l.name, reason: l.priceReason, approved: 'Discount', detail: `${qty(l.qty)} ${l.unitName}: ${money(l.price)} in place of ${money(l.keptPrice ?? l.first)}`,
   }));
   const { discount } = ticket;
-  const promo = discount?.reason && { action: 'Discount given at the till', subject: `Sale of ${total}`, reason: discount.reason, approver: ticket.approver, detail: discount.percentOff ? `${qty(discount.percentOff)}% off` : `${money(discount.amountOff)} off` };
+  const promo = discount?.reason && { action: 'Discount given at the till', subject: `Sale of ${total}`, reason: discount.reason, approved: 'Discount', detail: discount.percentOff ? `${qty(discount.percentOff)}% off` : `${money(discount.amountOff)} off` };
   return [...prices, promo].filter(Boolean);
 }

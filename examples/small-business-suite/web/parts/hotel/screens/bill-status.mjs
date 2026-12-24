@@ -1,6 +1,6 @@
 import { html, Dialog, Form, Stack, Facts, Notice, TextInput, Button, useForm, addDays, money, dec, showDate } from '../../../shell/kit.mjs';
 import { checkIn, checkOut, cancelBooking, markNoShow, reopenBooking } from '../commands.mjs';
-import { Approver } from './approver.mjs';
+import { Approver, noApproval, runAgreed } from './approver.mjs';
 import { LateCharge } from './bill-late.mjs';
 import { above, below, nightsText, said, stayText } from './common.mjs';
 
@@ -30,9 +30,9 @@ export function CheckOutDialog({ store, ctx, run, data, lists, open, shift, onCl
   const early = booking.Departure > slept;
   const settled = dec(totals.balance).isZero() && dec(totals.depositHeld).isZero();
   const form = useForm({
-    initial: { balanceNote: '', approvedBy: '' },
+    initial: { balanceNote: '', ...noApproval },
     submit: async (v) => {
-      await run(checkOut, { booking: booking.id, ...(v.balanceNote.trim() ? { balanceNote: v.balanceNote.trim(), approvedBy: v.approvedBy || null } : {}) }, { saved: said(`${booking.GuestName} is checked out`, `Room ${booking.rooms.join(', ')} is now on the list to clean.`) });
+      await runAgreed({ store, ctx, run, staff: lists.staff }, checkOut, { booking: booking.id, ...(v.balanceNote.trim() && { balanceNote: v.balanceNote.trim() }) }, v, !settled, { saved: said(`${booking.GuestName} is checked out`, `Room ${booking.rooms.join(', ')} is now on the list to clean.`) });
       onClose();
     },
   });
@@ -48,18 +48,18 @@ export function CheckOutDialog({ store, ctx, run, data, lists, open, shift, onCl
       <${Facts} items=${[['Room', booking.rooms.join(', ')], ['Stay', stayText(booking.Arrival, booking.Departure)], ['Charges', money(totals.charges, { currency: true })], ['Paid', money(totals.paid, { currency: true })]]} />
       <${LateCharge} ...${{ store, ctx, run, data, lists }} />
       ${settled ? html`<${Notice} tone="good" title="Nothing is left to pay">Ask for the room key before saving.<//>` : html`<${Notice} tone="wait" title=${why} action=${shift && above(totals.balance) && html`<${Button} onClick=${() => open('pay')}>Take payment<//>`}>${above(totals.balance) ? 'Take the payment first.' : 'Give the money back first: open the payment on the bill.'} If the guest may leave like this, write why. It is kept on the bill.<//>
-        <${TextInput} label="Why may the guest leave with this unsettled?" required multiline ...${form.field('balanceNote')} /><${Approver} ctx=${ctx} staff=${lists.staff} ...${form.field('approvedBy')} />`}
+        <${TextInput} label="Why may the guest leave with this unsettled?" required multiline ...${form.field('balanceNote')} /><${Approver} ...${{ store, ctx, form, staff: lists.staff }} />`}
     <//><//>
   <//>`;
 }
 
-export function EndDialog({ mode, run, data, onClose }) {
+export function EndDialog({ store, ctx, mode, run, data, lists, onClose }) {
   const { booking, totals } = data;
   const absent = mode === 'noShow';
   const form = useForm({
-    initial: { reason: '' },
+    initial: { reason: '', ...noApproval },
     submit: async (v) => {
-      await run(absent ? markNoShow : cancelBooking, { booking: booking.id, reason: v.reason.trim() }, { saved: said(absent ? `${booking.GuestName} is marked as a no show` : `Booking ${booking.Number} is cancelled`, `Room ${booking.rooms.join(', ')} is free again.`) });
+      await runAgreed({ store, ctx, run, staff: lists.staff }, absent ? markNoShow : cancelBooking, { booking: booking.id, reason: v.reason.trim() }, v, false, { saved: said(absent ? `${booking.GuestName} is marked as a no show` : `Booking ${booking.Number} is cancelled`, `Room ${booking.rooms.join(', ')} is free again.`) });
       onClose();
     },
   });
@@ -68,6 +68,7 @@ export function EndDialog({ mode, run, data, onClose }) {
       <p>The rooms held for ${booking.GuestName}, ${stayText(booking.Arrival, booking.Departure)}, become free again and the night charges come off the bill. The booking stays in the record.</p>
       ${above(totals.depositHeld) && html`<${Notice} tone="wait" title=${`A deposit of ${money(totals.depositHeld, { currency: true })} is held`}>It stays on the bill. Return it, or keep it by adding a charge.<//>`}
       <${TextInput} label=${absent ? 'What happened?' : 'Why is it cancelled?'} required placeholder=${absent ? 'Did not arrive, phone not answered' : 'Guest changed plans'} ...${form.field('reason')} />
+      <${Approver} ...${{ store, ctx, form, staff: lists.staff }} when=${false} />
     <//><//>
   <//>`;
 }

@@ -50,6 +50,9 @@
   "roomNight": [
     "Release"
   ],
+  "roomUse": [
+    "Leave"
+  ],
   "sale": [
     "Cancel",
     "Complete",
@@ -66,7 +69,17 @@
     "Arrive",
     "Issue",
     "Receive",
-    "Settle"
+    "Repack",
+    "Settle",
+    "Undo",
+    "Unpack"
+  ],
+  "supplierPayment": [
+    "Void"
+  ],
+  "turn": [
+    "Done",
+    "Take"
   ],
   "unitCost": [
     "Supersede"

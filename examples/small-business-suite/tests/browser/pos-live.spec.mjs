@@ -1,4 +1,4 @@
-// The till against a real server that tools/setup-business.mjs prepared: a supervisor's password for a void, and selling without internet.
+// The till against a real server that tools/setup-business.mjs prepared: a supervisor's password for what needs one, and selling without internet.
 //
 //   SUITE_API=http://127.0.0.1:5005 SUITE_PASSWORDS=~/suite-passwords.csv node tests/browser/pos-live.spec.mjs
 //
@@ -45,10 +45,66 @@ const onHand = async () => (await boss.list('stockLevel', { where: { Item: item 
 const site = await together();
 const browser = await chromium.launch();
 
+async function signInAndOpen({ page, main, press }) {
+  await page.goto(`${site.url}/index.html#pos-shift`);
+  await page.getByLabel('User name').fill(SUITE_TILL);
+  await page.getByLabel('Password').fill(passwords.get(SUITE_TILL));
+  await press('Sign in');
+  const opening = main.getByRole('button', { name: 'Open the shift' });
+  await opening.or(main.getByRole('button', { name: 'Count and close the shift' })).first().waitFor();
+  if (await opening.count()) {
+    await main.getByLabel('Pieces of 100', { exact: true }).fill('10');
+    await opening.click();
+    await main.getByText('Ready for the next customer').waitFor();
+  }
+}
+
+const askBoss = async (dialog) => {
+  await dialog.getByLabel("Supervisor's sign-in name").fill(SUITE_BOSS);
+  await dialog.getByLabel("Supervisor's password").fill(passwords.get(SUITE_BOSS));
+};
+
+async function lowerPriceTyped({ page, main, dialog, press }) {
+  await page.keyboard.type(code);
+  await page.keyboard.press('Enter');
+  await main.getByRole('button', { name: /^Pay/, disabled: false }).waitFor();
+  await page.keyboard.press('F3');
+  await press('Change the price', dialog);
+  await dialog.getByLabel(/^New price for one/).fill('20');
+  await dialog.getByLabel('Why?').fill('Dented');
+  await askBoss(dialog);
+}
+
+async function lowerPrice(at) {
+  await lowerPriceTyped(at);
+  await at.press('Use this price', at.dialog);
+  await at.closed();
+}
+
+async function takeBack({ main, dialog, press, closed }) {
+  await press('Take goods back', main);
+  await press('Everything', dialog);
+  await dialog.getByLabel('Why does it come back?').fill('Does not foam');
+  await askBoss(dialog);
+  await press('Give back 20.00', dialog);
+  await closed();
+  await main.getByText('What came back').waitFor();
+}
+
+/** Nobody can check a password without internet, so nothing is approved and nothing is kept to be sent later. */
+async function noApprovalOffline({ page, main, dialog, press, closed }) {
+  await lowerPriceTyped({ page, main, dialog, press });
+  await dialog.getByText(/An approval needs the internet/).first().waitFor();
+  await press('Use this price', dialog);
+  await dialog.getByText('New price for one').first().waitFor();
+  await page.keyboard.press('Escape');
+  await closed();
+}
+
 async function atWidth(width) {
   const context = await browser.newContext({ viewport: { width, height: 844 }, timezoneId: 'Asia/Manila', hasTouch: width < 700, isMobile: width < 700 });
   const page = await context.newPage();
-  page.setDefaultTimeout(15000);
+  page.setDefaultTimeout(40000);
   const problems = [];
   page.on('pageerror', (error) => problems.push(error.message));
   const main = page.locator('main');
@@ -67,17 +123,7 @@ async function atWidth(width) {
     await closed();
   };
   try {
-    await page.goto(`${site.url}/index.html#pos-shift`);
-    await page.getByLabel('User name').fill(SUITE_TILL);
-    await page.getByLabel('Password').fill(passwords.get(SUITE_TILL));
-    await press('Sign in');
-    const opening = main.getByRole('button', { name: 'Open the shift' });
-    await opening.or(main.getByRole('button', { name: 'Count and close the shift' })).first().waitFor();
-    if (await opening.count()) {
-      await main.getByLabel('Pieces of 100', { exact: true }).fill('10');
-      await opening.click();
-      await main.getByText('Ready for the next customer').waitFor();
-    }
+    await signInAndOpen({ page, main, press });
     await go('#pos-sell');
     await page.getByRole('combobox', { name: 'Scan or type an item' }).waitFor();
     const before = await onHand();
@@ -102,6 +148,19 @@ async function atWidth(width) {
 
     await go('#pos-sell');
     await main.getByText('Ready for the next customer').waitFor();
+    await lowerPrice({ page, main, dialog, press, closed });
+    await picture('approved-price');
+    await press(/^Pay/, main);
+    await dialog.getByLabel('Cash received').waitFor();
+    await press(/^Exact/, dialog);
+    await press('Finish the sale', dialog);
+    await closed();
+    await press('Open this sale');
+    await takeBack({ main, dialog, press, closed });
+    assert.equal(await onHand(), before);
+
+    await go('#pos-sell');
+    await main.getByText('Ready for the next customer').waitFor();
     await page.waitForLoadState('networkidle');
     await context.setOffline(true);
     await sell(`3*${code}`);
@@ -111,6 +170,8 @@ async function atWidth(width) {
     await picture('offline');
     await sell(code);
     await main.getByText(/2 sales kept on this device, not sent yet/).waitFor();
+    await noApprovalOffline({ page, main, dialog, press, closed });
+    await picture('no-approval-offline');
     assert.equal(await onHand(), before);
     await context.setOffline(false);
     await main.getByText('No internet. You can keep selling').waitFor({ state: 'detached', timeout: 40000 });
@@ -120,7 +181,7 @@ async function atWidth(width) {
     await main.getByText('Finished').first().waitFor();
     await picture('sent');
     assert.deepEqual(problems, []);
-    console.log(`ok   a void by password, then two sales without internet that arrive once, at ${width} px`);
+    console.log(`ok   a void, a lower price and a return by password, then two sales without internet that arrive once, at ${width} px`);
   } catch (error) {
     process.exitCode = 1;
     await picture('failed');

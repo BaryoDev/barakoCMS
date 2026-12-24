@@ -16,9 +16,9 @@ export async function saveEntry(store, ctx, type, entry, data) {
  * One list in Setup: a table, a search box, and a dialog to add or change a row.
  * toForm(row or null, lists) gives the boxes, toData(values) what is stored, fields(form, lists, entry) the boxes on screen.
  * view({ row, close, change, reload }) shows an entry first, before it is changed. query narrows what is listed.
- * save({ entry, values, lists }) replaces the plain save of one entry, saved runs after it. print is the id of the paper, more adds buttons above the list.
+ * save({ entry, values, lists }) replaces the plain save of one entry, saved runs after it. print is the id of the paper, more adds buttons above the list, after is what stands below it.
  */
-export function SetupList({ store, ctx, type, title, intro, one, columns, lists: needed = [], toForm, toData, check, fields, sort, note, canEdit = true, embedded, save, saved, size, print, printColumns, more, query, view }) {
+export function SetupList({ store, ctx, type, title, intro, one, columns, lists: needed = [], toForm, toData, check, fields, sort, note, canEdit = true, embedded, save, saved, size, print, printColumns, more, query, view, after }) {
   const read = useLoad(async () => {
     const [entries, ...others] = await Promise.all([[type, query], ...needed.map((t) => [t])].map(([t, only]) => store.list(t, only)));
     return { entries, lists: Object.fromEntries(needed.map((t, i) => [t, others[i].map(flat)])) };
@@ -45,6 +45,7 @@ export function SetupList({ store, ctx, type, title, intro, one, columns, lists:
       <${DataTable} caption=${title} columns=${table} rows=${found} capped=${read.value.entries.capped} sort=${sort} onOpen=${view ? (row) => setViewing(row.id) : may ? change : undefined} openLabel=${view ? 'Open' : 'Change'}
         empty=${{ title: find ? 'Nothing matches' : 'Nothing here yet', body: find ? 'Type less, or check the spelling.' : `Add the first ${one} to start.` }} />
     <//>`}<//>
+    ${after}
     ${seen && view({ row: seen, close: () => setViewing(null), change: may && (() => change(seen)), reload: read.reload })}
     ${editing && html`<${Editor} key=${editing.entry?.id ?? 'new'} ...${{ store, ctx, type, one, toForm, toData, check, fields, save, saved, size, lists: read.value.lists, all, entry: editing.entry, onClose: () => setEditing(null) }} />`}
     ${printing && html`<${PrintSheet} name=${print} store=${store} ctx=${ctx} title=${title} onClose=${() => setPrinting(false)}>${() => html`<${PaperTable} columns=${printColumns?.(read.value.lists) ?? table} rows=${sortRows(found, table, sort)} />`}<//>`}

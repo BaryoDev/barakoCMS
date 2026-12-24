@@ -26,7 +26,7 @@ function totalRows({ totals, lines, returnOf }) {
   ];
 }
 
-const paidName = (p) => ({ OnAccount: 'On account', Refund: `Given back, ${p.name}` })[p.kind] ?? p.name ?? METHOD_KINDS[p.kind];
+const paidName = (p) => ({ OnAccount: 'On account', Refund: `Given back, ${p.name}`, DepositReturn: `Given back, ${p.name}` })[p.kind] ?? p.name ?? METHOD_KINDS[p.kind];
 
 export function SaleSlip({ slip, first }) {
   const isReturn = slip.returnOf !== null;

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PasswordFile, SetupError, lifecycleSettings, makePassword, readRooms, readStaff, setUpBusiness } from '../tools/setup-business.mjs';
+import { UpgradeStopped } from '../tools/upgrade-package.mjs';
 import { FakeServer } from './fixtures/fake-server.mjs';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -12,16 +13,46 @@ const packageOf = (kind) => JSON.parse(read(`package/dist/${kind}.json`));
 const ROLES = Object.keys(packageOf('hotel').roles);
 const stops = (message) => (error) => error instanceof SetupError && message.test(error.message);
 
+const storedTypes = ({ contentTypes }) => Object.entries(structuredClone(contentTypes)).map(([name, type]) => ({ ...type, name: name.toLowerCase(), version: 1 }));
+
+/** As the server does it: a transition may name only fields the type has, and a save names the version it changes. */
+function changeType(seen, [, name, part], { body, headers }, json) {
+  const type = seen.types.find((one) => one.name === name.toLowerCase());
+  const { dryRun, lifecycle, fieldName, ...field } = JSON.parse(body);
+  if (part === 'fields') {
+    if (!dryRun) type.fields.push({ ...field, name: fieldName });
+  } else {
+    const known = new Set(type.fields.map((one) => one.name));
+    const unknown = lifecycle.transitions.flatMap((move) => [...move.requiredFields, ...move.optionalFields]).filter((one) => !known.has(one));
+    if (unknown.length > 0) return json({ errors: [{ reason: `The type has no field ${unknown[0]}.` }] }, 400);
+    if (dryRun) return json({ blockers: seen.blockers });
+    assert.equal(headers['If-Match'], `"${type.version}"`);
+    type.lifecycle = lifecycle;
+  }
+  if (!dryRun) type.version++;
+  seen.changes.push(`${dryRun ? 'try' : 'save'} ${part} ${type.name}`);
+  return json({});
+}
+
 /** The routes only the administrator uses, in front of the server the other tests know. */
 function fakeServer(kind) {
   const admin = { id: '99999999-9999-4999-8999-999999999999', name: 'admin', roles: ['Owner'] };
   const packageDocument = packageOf(kind);
   const server = new FakeServer(packageDocument, { users: [admin], selfTransitions: {} });
-  const seen = { installed: null, members: new Map(), passwords: new Map(), names: new Map(), writes: 0 };
+  const seen = { types: storedTypes(packageDocument), blockers: [], changes: [], refuseInstall: false, state: null, installed: null, members: new Map(), passwords: new Map(), names: new Map(), writes: 0 };
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
   const routes = {
-    'POST /api/config/packages/plan': ({ document }) => json({ package: { hash: 'h1', state: seen.installed === null ? 'none' : seen.installed === document.package.name ? 'same' : 'other-package' } }),
-    'POST /api/config/packages/install': ({ document, expectHash }) => { assert.equal(expectHash, 'h1'); seen.installed = document.package.name; seen.writes++; return json({}); },
+    'POST /api/config/packages/plan': ({ document }) => json({
+      package: { hash: 'h1', state: seen.state ?? (seen.installed === null ? 'none' : seen.installed === document.package.name ? 'same' : 'other-package') },
+      ...(seen.state === 'other-version' && { upgrade: { direction: 'upgrade', fromVersion: '0.0.9', token: 't1', items: [] } }),
+    }),
+    'POST /api/config/packages/install': ({ document, expectHash, upgrade }) => {
+      assert.equal(expectHash, 'h1');
+      if (seen.refuseInstall) return json({ plan: { sections: [{ errors: ['The formula is refused.'] }] } }, 400);
+      Object.assign(seen, { installed: document.package.name, state: null, upgrade, writes: seen.writes + 1 });
+      return json({});
+    },
+    'GET /api/content-types': () => json({ items: structuredClone(seen.types), hasNextPage: false }),
     'GET /api/tenants/members/roles': () => json({ items: Object.keys(packageDocument.roles).map((name) => ({ id: `role-${name}`, name })) }),
     'POST /api/tenants/members': ({ email, roleIds }) => {
       seen.writes++;
@@ -36,6 +67,8 @@ function fakeServer(kind) {
     const url = new URL(address);
     const route = routes[`${options.method} ${url.pathname}`];
     if (route) return route(options.body && JSON.parse(options.body));
+    const change = /^\/api\/content-types\/([^/]+)\/(lifecycle|fields)$/.exec(url.pathname);
+    if (change) return changeType(seen, change, options, json);
     if (/^\/api\/users\/[^/]+\/password$/.test(url.pathname)) {
       seen.writes++;
       seen.passwords.set(url.pathname.split('/')[3], JSON.parse(options.body).newPassword);
@@ -124,6 +157,55 @@ test('A server with another package is left alone, and a shop has no rooms', () 
   seen.installed = 'something-else';
   await assert.rejects(setUpBusiness({ ...plan, staff }, tell), stops(/another package/));
   assert.equal(server.posted, 0);
+  assert.equal(seen.writes, 0);
+}));
+
+test('A server with an older edition still gets its new people, and the package itself changes only when that is asked for', () => withServer('shop', async ({ seen, server, plan, told, tell }) => {
+  const staff = 'Name,Position\nNena Bautista,Owner\n';
+  Object.assign(seen, { installed: 'small-business-shop', state: 'other-version' });
+  await setUpBusiness({ ...plan, staff, rooms: null }, tell);
+  assert.equal((await server.store.list('staff')).length, 1);
+  assert.equal(seen.writes, 0);
+  assert.match(told.find(([what]) => what === 'differs')[1], /runs small-business-shop 0\.0\.9.*backup.*--upgrade/);
+  await setUpBusiness({ ...plan, staff, rooms: null, upgrade: true }, tell);
+  assert.deepEqual(seen.upgrade, { expectPlan: 't1', allowDestructive: false });
+  assert.equal(seen.writes, 1);
+}));
+
+/** A server from before a shift could be closed only with its report, and before a drawer had a name. */
+function olderShift(seen) {
+  Object.assign(seen, { installed: 'small-business-shop', state: 'other-version' });
+  const shift = seen.types.find((type) => type.name === 'shift');
+  shift.fields = shift.fields.filter((field) => field.name !== 'Report');
+  shift.lifecycle.transitions[0].requiredFields = shift.lifecycle.transitions[0].requiredFields.filter((field) => field !== 'Report');
+  return { shift, before: structuredClone(shift.lifecycle) };
+}
+const upgraded = (plan) => ({ ...plan, staff: 'Name,Position\nNena Bautista,Owner\n', rooms: null, upgrade: true });
+
+test('An upgrade changes the steps of a type first, after trying everything', () => withServer('shop', async ({ seen, plan, tell }) => {
+  const { shift } = olderShift(seen);
+  await setUpBusiness(upgraded(plan), tell);
+  assert.deepEqual(seen.changes, ['try fields shift', 'save fields shift', 'save lifecycle shift']);
+  assert.ok(shift.lifecycle.transitions[0].requiredFields.includes('Report'));
+  assert.equal(seen.upgrade.expectPlan, 't1');
+}));
+
+test('An upgrade that entries stand in the way of stops before anything changes', () => withServer('shop', async ({ seen, plan, tell }) => {
+  const { shift, before } = olderShift(seen);
+  seen.blockers = [{ message: '3 entries are in the state Paused.' }];
+  await assert.rejects(setUpBusiness(upgraded(plan), tell), (error) => error instanceof UpgradeStopped && /3 entries are in the state Paused.*Nothing was changed/.test(error.message));
+  assert.deepEqual(seen.changes, ['try fields shift']);
+  assert.deepEqual(shift.lifecycle, before);
+  assert.equal(seen.writes, 0);
+}));
+
+test('An upgrade the server refuses at the end puts the steps back and says so', () => withServer('shop', async ({ seen, plan, tell }) => {
+  const { before } = olderShift(seen);
+  seen.refuseInstall = true;
+  await assert.rejects(setUpBusiness(upgraded(plan), tell), (error) => error instanceof UpgradeStopped && /The formula is refused.*put back/.test(error.message));
+  const shift = seen.types.find((type) => type.name === 'shift');
+  assert.deepEqual(shift.lifecycle.transitions[0].requiredFields, before.transitions[0].requiredFields);
+  assert.equal(seen.changes.filter((change) => change === 'save lifecycle shift').length, 2);
   assert.equal(seen.writes, 0);
 }));
 

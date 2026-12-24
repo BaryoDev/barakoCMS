@@ -15,6 +15,8 @@ const DAY = '2026-03-05';
 const MEANS = { cash: 'Cash', credit_card: 'Card', credit: 'OnCredit' };
 
 export const number = (value) => dec(value).toNumber();
+/** The price list takes whole centavos. */
+export const listPrice = (value) => (dec(value).eq(dec(value).round(2)) ? number(value) : undefined);
 export const payTypeOf = (means) => Object.keys(MEANS).find((type) => MEANS[type] === means);
 
 /** What the suite refuses has no figures. Any other failure is a fault here and is passed on. */
@@ -29,6 +31,7 @@ export async function attempt(work) {
 
 export class Shop {
   #count = 0;
+  #till = OWNER;
 
   static async open({ day = DAY, vatRate = '0.12', seniorRate = '0.20' } = {}) {
     const shop = new Shop();
@@ -36,7 +39,8 @@ export class Shop {
     shop.at(day);
     shop.staff = new Map();
     shop.shifts = new Map();
-    shop.owner = await shop.add('staff', { Name: OWNER.name, Position: 'Owner' });
+    shop.staff.set(OWNER.name, { id: await shop.add('staff', { Name: OWNER.name, Position: 'Owner', UserId: OWNER.id }), user: OWNER });
+    shop.second = await shop.add('staff', { Name: SECOND.name, Position: 'Supervisor', UserId: SECOND.id });
     shop.place = await shop.add('location', { Name: 'Store', Kind: 'Store' });
     shop.supplier = await shop.add('supplier', { Name: 'Sample supplier' });
     await shop.add('taxSetting', {
@@ -76,12 +80,17 @@ export class Shop {
     })).id;
   }
 
-  /** The shift of this cashier on the day the shop is at. */
+  /** The shift of this cashier on the day the shop is at. Each works in a shift opened with their own sign-in. */
   async openShift(cashier = OWNER.name) {
     const key = `${this.day}|${cashier}`;
-    if (!this.staff.has(cashier)) this.staff.set(cashier, await this.add('staff', { Name: cashier, Position: 'Cashier' }));
+    if (!this.staff.has(cashier)) {
+      const user = { ...OWNER, id: crypto.randomUUID(), name: cashier };
+      this.staff.set(cashier, { id: await this.add('staff', { Name: cashier, Position: 'Cashier', UserId: user.id }), user });
+    }
+    const { id, user } = this.staff.get(cashier);
+    this.#till = user;
     if (!this.shifts.has(key)) {
-      const { shift } = await this.do(till.openShift, { drawer: key, cashier: this.staff.get(cashier), openingCash: 0 });
+      const { shift } = await this.do(till.openShift, { drawer: key, cashier: id, openingCash: 0 }, user);
       this.shifts.set(key, { shift, day: this.day, cashier });
     }
     this.shift = this.shifts.get(key).shift;
@@ -92,15 +101,15 @@ export class Shop {
   }
 
   sell(lines, { payType = 'cash', customer, ...more } = {}) {
-    return this.do(till.sell, { lines, customer, approvedBy: this.owner, payments: [{ method: MEANS[payType] ?? MEANS.cash }], ...more });
+    return this.do(till.sell, { lines, customer, payments: [{ method: MEANS[payType] ?? MEANS.cash }], ...more }, this.#till);
   }
 
   voidSale(sale) {
-    return this.do(till.voidSale, { sale, reason: 'Sample', voidedBy: this.owner }, SECOND);
+    return this.do(till.voidSale, { sale, reason: 'Sample', voidedBy: this.second }, SECOND);
   }
 
   order(lines, supplier = this.supplier) {
-    return this.do(stock.createOrder, { supplier, location: this.place, lines, approvedBy: this.owner });
+    return this.do(stock.createOrder, { supplier, location: this.place, lines, approvedBy: this.staff.get(OWNER.name).id });
   }
 
   receive(lines, more = {}) {
@@ -122,10 +131,27 @@ export class Shop {
     if (!left.isZero() || waiting.length === 0) await this.receive([{ item, qty: left.toNumber() }]);
   }
 
+  /** What a pack holds: { item, holds, factor }. */
+  async addPack(pack) {
+    return (await this.do(stock.addPack, pack)).id;
+  }
+
+  /** The price that a cost and a mark-up give, saved on the item: { price } as shown and { saved } as kept. */
+  async priceFromMarkup(item, markup) {
+    const { price, update } = await this.do(stock.setPrice, { item, markup });
+    await this.store.update(update.id, update.data);
+    return { price, saved: (await this.store.get(item)).data.Price };
+  }
+
   /** A count sheet with one item, posted at once. */
   async countAs(item, quantity) {
     const { id } = await this.do(stock.recordCount, { location: this.place, lines: [{ item, counted: quantity }] });
     await this.do(stock.postCount, { count: id });
+  }
+
+  /** Stock to begin with. Below zero it is sold before it came in. */
+  async setStock(item, quantity) {
+    await (dec(quantity).cmp(0) < 0 ? this.sell([{ item, qty: dec(quantity).neg().toNumber() }]) : this.countAs(item, quantity));
   }
 
   /** What the stock card of an item ends with: { qty, value }. */

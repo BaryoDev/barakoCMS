@@ -16,7 +16,13 @@ import { ApiStore } from '../web/engine/api-store.mjs';
 import { CommandError } from '../web/engine/errors.mjs';
 import { run } from '../web/engine/run.mjs';
 import * as commands from '../web/parts/hotel/commands.mjs';
-import { bill, shiftReport } from '../web/parts/hotel/reports.mjs';
+import { ACCOUNTS, CODES } from '../web/parts/books/chart.mjs';
+import { trialBalance } from '../web/parts/books/reports.mjs';
+import { bill, guestLedger, shiftReport } from '../web/parts/hotel/reports.mjs';
+import { withApproval } from '../web/parts/shared/approval.mjs';
+import * as stock from '../web/parts/inventory/commands.mjs';
+import { checkStock, valuation } from '../web/parts/inventory/reports.mjs';
+import * as till from '../web/parts/pos/commands.mjs';
 import { prepareServer } from './compare-with-server.mjs';
 
 const packageDocument = JSON.parse(readFileSync(new URL('../package/dist/hotel.json', import.meta.url), 'utf8'));
@@ -42,8 +48,8 @@ export class Rush {
   reports = [];
   requests = 0;
 
-  constructor({ baseUrl, password, username = 'admin', as = 'clerk', seed = 1, clerks = 200, crowd = 50 }) {
-    Object.assign(this, { baseUrl, password, username, as, clerks, crowd, pick: chance(seed), today: dateOf(Date.now()), mark: randomUUID().slice(0, 6), ids: {} });
+  constructor({ baseUrl, password, username = 'admin', as = 'clerk', seed = 1, clerks = 200, crowd = 50, roomCount = 40 }) {
+    Object.assign(this, { roomCount, baseUrl, password, username, as, clerks, crowd, pick: chance(seed), today: dateOf(Date.now()), mark: randomUUID().slice(0, 6), ids: {} });
   }
 
   // Set-up
@@ -73,14 +79,15 @@ export class Rush {
       else add(kind, 'payMethod', { Name: kind, Kind: kind });
     }
     add('Supervisor', 'staff', { Name: `Sol ${mark}`, Position: 'Supervisor', UserId: this.supervisor.user.id });
-    add('Front desk', 'staff', { Name: `Dan ${mark}`, Position: 'Front desk', UserId: this.crew.user.id });
+    add('Front desk', 'staff', { Name: `Dan ${mark}`, Position: this.as === 'clerk' ? 'Front desk' : 'Owner', UserId: this.crew.user.id });
+    if (this.as !== 'owner') add('Owner', 'staff', { Name: `Ona ${mark}`, Position: 'Owner', UserId: owner.user.id });
     add('type', 'roomType', { Name: `Standard ${mark}`, Use: 'Guest', Capacity: 2 });
     add('rate', 'roomRate', { RoomType: ids.type, Name: 'Normal', RoomOnly: PRICE / 100, WithBreakfast: PRICE / 100 + 200, DefaultFor: ids.type });
-    this.rooms = Array.from({ length: 40 }, (_, i) => {
+    this.rooms = Array.from({ length: this.roomCount }, (_, i) => {
       add(`room${i}`, 'room', { Code: `${mark}-${i + 1}`, RoomType: ids.type });
       return ids[`room${i}`];
     });
-    await owner.batch(steps, { key: randomUUID() });
+    for (let from = 0; from < steps.length; from += 100) await owner.batch(steps.slice(from, from + 100), { key: randomUUID() });
   }
 
   /** Each clerk works on a device of their own: another store object on the same sign-in. */
@@ -99,8 +106,13 @@ export class Rush {
     return { now: new Date(), businessDate: this.today, user: { ...store.user, role }, shift, settings: {}, id: randomUUID };
   }
 
+  /** The supervisor types a password at the clerk's desk: the approval goes out with a sign-in of their own. */
+  command(name, input) {
+    return withApproval(commands[name], input.approvedBy ? this.device(this.supervisor) : null);
+  }
+
   async do(name, input, { store = this.owner, shift = this.shift } = {}) {
-    return (await run(store, commands[name], input, this.ctx(store, shift))).result;
+    return (await run(store, this.command(name, input), input, this.ctx(store, shift))).result;
   }
 
   guest(rooms, nights, more = {}) {
@@ -127,7 +139,7 @@ export class Rush {
   async alone() {
     const at = Date.now();
     this.requests = 0;
-    await this.do('book', this.guest([this.rooms[9]], 1, { input: { arrival: plus(this.today, 60), departure: plus(this.today, 61), checkInNow: false } }), { store: this.device() });
+    await this.do('book', this.guest([this.rooms[16]], 1, { input: { arrival: plus(this.today, 60), departure: plus(this.today, 61), checkInNow: false } }), { store: this.device() });
     this.reports.push({ scene: 'one booking with nobody else', count: 1, passed: 1, seconds: (Date.now() - at) / 1000, slowest: (Date.now() - at) / 1000, messages: {}, note: `${this.requests} requests` });
   }
 
@@ -169,7 +181,7 @@ export class Rush {
       alone: () => this.alone(),
       book: () => this.bookTheSameRooms(), pay: () => this.payOnce(), split: () => this.payInParts(), deposit: () => this.returnOnce(), refund: () => this.refundOnce(),
       leave: () => this.leaveOnce(), move: () => this.moveToOneRoom(), shift: () => this.oneDrawer(), charge: () => this.chargeWhileLeaving(),
-      close: () => this.payWhileClosing(), pairs: () => this.pairs(), end: () => this.arriveOrCancel(), post: () => this.postOnce(), numbers: () => this.numbers(),
+      close: () => this.payWhileClosing(), pairs: () => this.pairs(), end: () => this.arriveOrCancel(), sell: () => this.sellTheSameStock(), post: () => this.postOnce(), ledgers: () => this.ledgers(), numbers: () => this.numbers(),
     };
     for (const [name, scene] of Object.entries(all)) {
       if (only && !only.includes(name)) continue;
@@ -243,7 +255,7 @@ export class Rush {
   async returnOnce() {
     const scene = 'return the same deposit';
     const booking = await this.booking([this.rooms[12]], 1, { input: { deposit: { method: this.ids.Cash, amount: 500 } } });
-    const answers = await this.together(scene, this.crowd, (_, store) => this.do('returnDeposit', { booking }, { store }));
+    const answers = await this.together(scene, this.crowd, (_, store) => this.do('returnDeposit', { booking, reason: 'Not needed', approvedBy: this.ids.Supervisor }, { store }));
     this.same(scene, 'returns that got through', 1, this.wins(answers).length);
     this.same(scene, 'deposit held', 0, (await bill(this.owner, { booking })).totals.depositHeld);
   }
@@ -365,13 +377,73 @@ export class Rush {
 
   async postOnce() {
     const scene = 'post the same day';
-    if ((await this.owner.list('account', { limit: 1 })).length === 0) {
-      const { ACCOUNTS } = await import('../web/parts/books/chart.mjs');
-      await this.owner.batch(ACCOUNTS.map((data) => ({ op: 'create', contentType: 'account', id: randomUUID(), data: { ...data } })), { key: randomUUID() });
-    }
+    await this.accounts();
     await this.together(scene, this.crowd, (_, store) => this.do('postDay', { date: this.today }, { store }));
     const again = await run(this.owner, commands.postDay, { date: this.today }, this.ctx(this.owner, this.shift));
     this.same(scene, 'posting once more', true, again.nothing === true);
+  }
+
+  async accounts() {
+    if ((await this.owner.list('account', { limit: 1 })).length > 0) return;
+    await this.owner.batch(ACCOUNTS.map((data) => ({ op: 'create', contentType: 'account', id: randomUUID(), data: { ...data } })), { key: randomUUID() });
+  }
+
+  /** 30 pieces are there and everybody sells one: 30 sales are kept, or the shop has sold what it does not have. */
+  async sellTheSameStock() {
+    const scene = 'sell the same stock';
+    const pieces = 30;
+    const settings = await this.owner.list('stockSetting');
+    const places = await this.owner.list('location');
+    const place = places[0]?.id ?? randomUUID();
+    const steps = places.length > 0 ? [] : [{ op: 'create', contentType: 'location', id: place, data: { Name: 'Store', Kind: 'Store' } }];
+    if (settings.length === 0) steps.push({ op: 'create', contentType: 'stockSetting', id: randomUUID(), data: { BelowZero: 'Refuse', Location: place } });
+    if (steps.length > 0) await this.owner.batch(steps, { key: randomUUID() });
+    const { id: item } = (await run(this.owner, stock.addItem, { code: `RUSH-${this.mark}`, name: 'Bottled water', unit: 'piece', price: 25, cost: 7.33, opening: { qty: pieces } }, this.ctx(this.owner, this.shift))).result;
+    const answers = await this.together(scene, this.crowd, async (_, store) => (await run(store, till.sell, { lines: [{ item, qty: 1 }], payments: [{ method: this.ids.Cash }] }, this.ctx(store, this.shift))).result);
+    const sold = this.wins(answers).length;
+    const [lines, levels] = [await this.owner.list('saleLine', { where: { Item: item } }), await this.owner.list('stockLevel', { where: { Item: item } })];
+    if (sold > pieces || sold === 0) this.differs(scene, 'sales that got through', `${sold} of ${pieces} pieces`);
+    this.same(scene, 'sales kept and pieces left', [sold, pieces - sold], [lines.length, levels[0].data.Balance]);
+  }
+
+  /** After the rush every day is posted, and the books are compared with sums over the entries themselves. */
+  async ledgers() {
+    const scene = 'the books after the rush';
+    const { owner, today } = this;
+    await this.accounts();
+    const all = {};
+    for (const type of ['booking', 'folioLine', 'payment', 'stockMove', 'sale']) all[type] = await owner.list(type);
+    const days = [...new Set(Object.values(all).flat().map((entry) => entry.data.BusinessDate).filter((day) => day && day <= today))].sort();
+    for (const date of days) for (const post of [commands.postDay, till.postDay, stock.postDay]) await run(owner, post, { date }, this.ctx(owner, this.shift));
+
+    const books = await trialBalance(owner, { to: today });
+    const balanceOf = (code) => cents(books.rows.filter((row) => row.code === code).reduce((total, row) => total + row.debit - row.credit, 0));
+    this.same(scene, 'the trial balance is equal and whole', [true, false], [books.balanced && books.totals.debits > 0, Boolean(books.capped)]);
+    const uneven = (await owner.list('journal')).filter(({ data }) => sum(data.Lines, (line) => cents(line.Debit ?? 0)) !== sum(data.Lines, (line) => cents(line.Credit ?? 0)));
+    this.same(scene, 'journals whose sides differ', 0, uneven.length);
+
+    const posted = (type) => all[type].filter((entry) => entry.state === 'Posted').map((entry) => entry.data);
+    const by = (rows) => Map.groupBy(rows, (row) => row.Booking);
+    const [charges, payments] = [by(posted('folioLine')), by(posted('payment'))];
+    const signed = ({ Kind, Amount }) => ({ Payment: 1, DepositUse: 1, Refund: -1 }[Kind] ?? 0) * cents(Amount);
+    const inHand = ({ Kind, Amount }) => ({ Deposit: 1, DepositReturn: -1, DepositUse: -1 }[Kind] ?? 0) * cents(Amount);
+    let [owed, held] = [0, 0];
+    for (const { id } of all.booking) {
+      const [lines, money] = [charges.get(id) ?? [], payments.get(id) ?? []];
+      const charged = sum(lines, (line) => cents(line.LineTotal));
+      const { totals } = await bill(owner, { booking: id });
+      this.same(scene, 'a bill is its payments and what is owed', [charged - sum(money, signed), sum(money, inHand)], [cents(totals.balance), cents(totals.depositHeld)]);
+      owed += sum(lines.filter((line) => line.BusinessDate <= today), (line) => cents(line.LineTotal)) - sum(money, signed);
+      held += sum(money, inHand);
+    }
+    const report = await guestLedger(owner, { date: today }, this.ctx(owner, this.shift));
+    this.same(scene, 'owed by guests: entries, report and account', [owed, owed], [cents(report.totals.balance), balanceOf(CODES.guestLedger)]);
+    this.same(scene, 'deposits held: entries, report and account', [held, held], [cents(report.totals.depositHeld), -balanceOf(CODES.depositsHeld)]);
+
+    const [value, check] = [await valuation(owner), await checkStock(owner)];
+    this.same(scene, 'the stock value is its account', cents(value.total), balanceOf(CODES.inventory));
+    this.same(scene, 'stock levels that are not the sum of their moves', 0, check.rows.length);
+    console.log(`the books: ${days.length} days posted, ${all.booking.length} bills, debits ${books.totals.debits} and credits ${books.totals.credits}, owed ${owed / 100}, deposits ${held / 100}, stock ${value.total} in ${check.movements} moves`);
   }
 
   /** Numbers run without a gap, whatever was refused in between. */

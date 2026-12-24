@@ -1,14 +1,18 @@
+import { packageDocument } from '../web/package/suite.mjs';
+import { ApiStore } from '../web/engine/api-store.mjs';
+import { clockWords } from '../web/shell/clock.mjs';
+import { closedShiftOf, moveToShift } from '../web/shell/closed-shift.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { addDays, datePresets, dayOf, daysBetween, eachDay, isDay, isWeekend, showDate, showTime } from '../web/shell/dates.mjs';
 import { checkMoney, checkQuantity, money, parseMoney, parseQuantity, qty, sum } from '../web/shell/numbers.mjs';
 import { csvCell, toCsv } from '../web/shell/csv.mjs';
-import { errorText, isUncertain } from '../web/shell/errors.mjs';
+import { errorText, isUncertain, refusalWords } from '../web/shell/errors.mjs';
 import { makeDrafts, makeStorage } from '../web/shell/storage.mjs';
 import { makeRegistry, mayOpen } from '../web/shell/registry.mjs';
 import { makeHash, makeRouter, parseHash } from '../web/shell/router.mjs';
 import { makeRunner } from '../web/shell/runner.mjs';
-import { watchQueue } from '../web/shell/connect-server.mjs';
+import { watchQueue, linesOf } from '../web/shell/connect-server.mjs';
 import { makeSession, newId } from '../web/shell/session.mjs';
 import { makeToasts } from '../web/shell/notices.mjs';
 import { matchOptions } from '../web/shell/picker.mjs';
@@ -237,6 +241,28 @@ test('A save that waits for the internet says so', async () => {
   assert.equal(said[1].detail, 'Marked now.');
 });
 
+test('A refusal of a value that is taken names the field, and a place in a list says what to do', () => {
+  const taken = (rule, type) => `The rule '${rule}' on '${type}' allows one entry per value, and another entry already holds this one.`;
+  const definitionOf = () => ({ fields: [{ name: 'Room' }, { name: 'Night', displayName: 'Night of' }], uniqueness: [{ name: 'OnePlace', fields: ['Booking', 'Seq'] }, { name: 'OneGuest', fields: ['Room', 'Night'] }] });
+  assert.match(refusalWords(taken('OnePlace', 'payment'), definitionOf), /^Another device saved an entry on the same record first\./);
+  assert.match(refusalWords(taken('OneGuest', 'roomNight'), definitionOf), /^Another entry already has the same room and night of\./);
+  assert.match(errorText({ status: 409, message: taken('OneGuest', 'roomNight') }).detail, /^Another entry already has the same value\./);
+  assert.equal(refusalWords('Only 0 left.'), 'Only 0 left.');
+  assert.equal(refusalWords(null), null);
+});
+
+test('What was refused is told in words, with names in place of ids', async () => {
+  const definition = (name) => ({ payment: { displayName: 'Payment', fields: [{ name: 'Booking', type: 'reference' }, { name: 'Method', type: 'reference' }, { name: 'Amount', type: 'money' }] } })[name];
+  const entries = { b1: { data: { GuestName: 'Ana Reyes', Number: 'B-1' } }, m1: { data: { Name: 'Cash' } } };
+  const store = { definition, get: async (id) => entries[id] ?? Promise.reject(new Error('not here')) };
+  const pay = (Booking, Amount) => ({ op: 'create', contentType: 'payment', id: `p${Amount}`, data: { Booking, Method: 'm1', Amount, Seq: 2 } });
+  assert.deepEqual(await linesOf(store, [pay('b1', 1300), { op: 'transition', id: 'b1', to: 'In' }]), ['Payment: Ana Reyes, Cash, amount 1,300.00']);
+  assert.deepEqual(await linesOf(store, [pay('unknown', 5)]), ['Payment: Cash, amount 5.00']);
+  const many = await linesOf(store, Array.from({ length: 9 }, (_, i) => pay('b1', i + 1)));
+  assert.equal(many.length, 7);
+  assert.equal(many.at(-1), 'and 3 more');
+});
+
 test('The status line shows the queue, and stays calm while a save is on its way', () => {
   const tell = {};
   const steps = [{ op: 'create', contentType: 'payment' }, { op: 'create', contentType: 'folioLine' }];
@@ -365,4 +391,65 @@ test('A shortcut works on the top layer only, once for a held key, and not while
 
 test('The browser has the same package as the server', () => {
   assert.equal(copyIsCurrent(), true, 'run node tools/copy-package-to-web.mjs');
+});
+
+test('A device clock is compared with the server, and a few minutes are let go', async () => {
+  const heard = [];
+  let off = 0;
+  const fetch = async () => new Response('{}', { headers: { date: new Date(Date.now() - off).toUTCString() } });
+  const api = new ApiStore({ baseUrl: 'http://server.test', packageDocument, fetch, onClock: (ms) => heard.push(ms) });
+  assert.equal(api.clockAhead, null);
+  await api.probe();
+  assert.equal(clockWords(api.clockAhead), null);
+  off = 2 * 3600_000;
+  await api.probe();
+  assert.match(clockWords(api.clockAhead).title, /about 2 hours fast/);
+  assert.equal(heard.length, 2);
+  await api.probe();
+  assert.equal(heard.length, 2);
+  assert.match(clockWords(-5 * 60_000).title, /about 5 minutes slow/);
+  assert.match(clockWords(-26 * 3600_000).title, /about 1 day slow/);
+  assert.equal(clockWords(2 * 60_000), null);
+  assert.equal(clockWords(null), null);
+});
+
+test('An answer without a date, or a slow one, says nothing about the clock', async () => {
+  const api = new ApiStore({ baseUrl: 'http://server.test', packageDocument, fetch: async () => new Response('{}') });
+  await api.probe();
+  assert.equal(api.clockAhead, null);
+});
+
+test('Entries of a closed shift move to an open one with their own date and a note, and so does what builds on them', async () => {
+  const closed = { status: 'conflict', message: 'This shift is closed. Open a shift first.' };
+  const sale = { op: 'create', id: 's', contentType: 'sale', data: { Shift: 'old', BusinessDate: '2026-07-06', Note: 'No bag.' } };
+  const line = { op: 'create', id: 'l', contentType: 'saleLine', data: { Sale: 's' } };
+  const done = { op: 'transition', id: 's', transition: 'Complete', data: { Shift: 'old', BusinessDate: '2026-07-06' } };
+  const pay = { op: 'create', id: 'p', contentType: 'payment', data: { Shift: 'old', BusinessDate: '2026-07-06' } };
+  const at = '2026-07-06T04:00:00Z';
+  const user = { name: 'Joy' };
+  const items = [
+    { key: 'a', at, user, ...closed, steps: [sale, line, done] },
+    { key: 'b', at, user, status: 'blocked', message: null, steps: [pay] },
+    { key: 'c', at, user, ...closed, steps: [{ ...pay, id: 'q', data: { Shift: 'another' } }] },
+  ];
+  const sent = [];
+  const store = {
+    definition: (type) => ({ fields: type === 'saleLine' ? [] : [{ name: 'Note' }] }),
+    queue: () => items,
+    revise: async (key, change) => {
+      const [item] = items.splice(items.findIndex((one) => one.key === key), 1);
+      sent.push(change(item.steps));
+      Object.assign(items.find((one) => one.key === 'b') ?? {}, closed);
+    },
+  };
+  assert.equal(closedShiftOf(items[0]), 'old');
+  assert.equal(closedShiftOf(items[1]), null);
+  assert.equal(await moveToShift(store, { from: 'old', to: 'new', reason: 'Counted late.' }), 2);
+  assert.equal(items.length, 1);
+  const [[newSale, newLine, newDone], [newPay]] = sent;
+  assert.deepEqual([newSale.data.Shift, newDone.data.Shift, newPay.data.Shift], ['new', 'new', 'new']);
+  assert.deepEqual([newSale.data.BusinessDate, newPay.data.BusinessDate], ['2026-07-06', '2026-07-06']);
+  assert.match(newSale.data.Note, /^No bag\. Entered by Joy on .*12:00 PM without internet\. That shift was closed before it was sent\. Counted late\.$/);
+  assert.match(newPay.data.Note, /^Entered by Joy/);
+  assert.deepEqual([newLine.data, newDone.data.Note], [{ Sale: 's' }, undefined]);
 });

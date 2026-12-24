@@ -1,6 +1,7 @@
 import { html, Dialog, Form, Stack, Checkbox, TextInput, Panel, Notice, useForm, useEffect, useState, sum, money, showDate } from '../../../shell/kit.mjs';
 import { applyDiscount } from '../commands.mjs';
-import { DiscountFields, checkDiscount, noDiscount, toDiscount } from './discount.mjs';
+import { Approver, anyApprover, noApproval, runAgreed } from './approver.mjs';
+import { DiscountFields, checkDiscount, isByHand, noDiscount, toDiscount } from './discount.mjs';
 import { knownDiscount, withKnown } from './bill-charge.mjs';
 import { priceOf } from './price.mjs';
 import { Sums } from './sums.mjs';
@@ -21,14 +22,14 @@ export function DiscountDialog({ store, ctx, run, data, lists, onClose }) {
   const discounted = lines.some((l) => (l.DiscountKind ?? 'None') !== 'None');
   const people = String((booking.Adults || 1) + (booking.Children || 0));
   const form = useForm({
-    initial: { discount: { ...noDiscount, people }, lines: lines.map((l) => l.id), reason: '' },
-    check: (v) => ({ discount: v.discount.kind === 'None' && !discounted ? 'Choose a discount.' : checkDiscount(v.discount, ctx), lines: v.lines.length ? '' : 'Tick at least one charge.' }),
+    initial: { discount: { ...noDiscount, people }, lines: lines.map((l) => l.id), reason: '', ...noApproval },
+    check: (v) => ({ discount: v.discount.kind === 'None' && !discounted ? 'Choose a discount.' : checkDiscount(v.discount), lines: v.lines.length ? '' : 'Tick at least one charge.' }),
     submit: async (v) => {
-      await run(applyDiscount, toInput(v, false), { saved: { title: v.discount.kind === 'None' ? `Discount taken off bill ${booking.Number}` : `Discount given on bill ${booking.Number}`, detail: 'The earlier charges stay in the record.' } });
+      await runAgreed({ store, ctx, run, staff: lists.staff }, applyDiscount, toInput(v, false), v, isByHand(v.discount), { saved: { title: v.discount.kind === 'None' ? `Discount taken off bill ${booking.Number}` : `Discount given on bill ${booking.Number}`, detail: 'The earlier charges stay in the record.' } });
       onClose();
     },
   });
-  const toInput = (v, draft) => ({ booking: booking.id, discount: toDiscount(v.discount, { draft, staff: lists.staff }), lines: v.lines.length === lines.length ? 'all' : v.lines, reason: v.reason.trim() || (draft ? 'Discount' : '') });
+  const toInput = (v, draft) => ({ booking: booking.id, discount: toDiscount(v.discount, { draft }), lines: v.lines.length === lines.length ? 'all' : v.lines, reason: v.reason.trim() || (draft ? 'Discount' : ''), ...(draft && { approvedBy: anyApprover(lists.staff) }) });
   const v = form.values;
   const [price, setPrice] = useState(null);
   const key = JSON.stringify([v.discount, v.lines]);
@@ -42,12 +43,13 @@ export function DiscountDialog({ store, ctx, run, data, lists, onClose }) {
   return html`<${Dialog} open title="Give a discount" onClose=${onClose}>
     ${lines.length === 0 ? html`<${Notice} tone="info" title="There is no charge to discount" />` : html`
     <${Form} form=${form} submitLabel="Save the discount" onCancel=${onClose}><${Stack}>
-      <${DiscountFields} ctx=${ctx} staff=${lists.staff} ...${discount} onValue=${(next) => discount.onValue(withKnown(known)(next))} />
+      <${DiscountFields} ...${discount} onValue=${(next) => discount.onValue(withKnown(known)(next))} />
       <fieldset><legend><strong>Which charges?</strong></legend>
         ${lines.map((l) => html`<${Checkbox} key=${l.id} name="lines" label=${`${l.Description}, ${showDate(l.BusinessDate, 'short')}, ${money(l.Gross)}`} value=${v.lines.includes(l.id)} onValue=${(on) => tick(l.id, on)} />`)}
         ${form.errors.lines && html`<p class="error">${form.errors.lines}</p>`}
       </fieldset>
       <${TextInput} label="Reason" required placeholder="Senior ID shown at check-in" ...${form.field('reason')} />
+      <${Approver} ...${{ store, ctx, form, staff: lists.staff }} when=${isByHand(v.discount)} />
       ${price && (v.discount.kind !== 'None' || discounted) && html`<${Panel} title="The bill">${price.error ? html`<p class="hint">${price.error}</p>` : html`<${Sums} rows=${[['Charges now', price.now], ['After the discount', price.next, 'total'], ['Difference', price.next.sub(price.now), 'note']]} />`}<//>`}
     <//><//>`}
   <//>`;

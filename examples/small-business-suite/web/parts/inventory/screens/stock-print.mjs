@@ -6,7 +6,7 @@ const amounts = [
   { key: 'code', title: 'Code' }, { key: 'name', title: 'Item' }, { key: 'unit', title: 'Unit' }, { key: 'here', title: 'On hand', type: 'qty' }, { key: 'cost', title: 'Cost', type: 'money' },
   { key: 'value', title: 'Value at cost', type: 'money', total: true }, { key: 'price', title: 'Price', type: 'money' }, { key: 'priceValue', title: 'Value at price', type: 'money', total: true },
 ];
-const line = { display: 'inline-block', width: '28mm', borderBottom: '1px solid #000', height: '7mm' };
+const line = { display: 'inline-block', width: '28mm', borderBottom: '1px solid currentColor', height: '7mm' };
 
 /** The sheet to count with. It leaves out what the program expects, so that people count and do not copy. */
 export function CountSheet({ store, ctx, rows, placeName, onClose }) {

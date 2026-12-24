@@ -1,11 +1,28 @@
 // The hotel's commands. Each reads what it needs, checks it, and gives back one batch: (store, input, ctx) => { steps, key, result }.
-export { book } from './commands/booking.mjs';
-export { checkIn, checkOut, cancelBooking, markNoShow, reopenBooking, extendStay, shortenStay, moveRoom } from './commands/stay.mjs';
-export { addRoom, removeRoom, setBreakfast, changeRate, setExtras } from './commands/changes.mjs';
-export { addCharge, voidCharge, correctCharge, applyDiscount, splitBill, transferCharge } from './commands/charges.mjs';
-export { takePayment, collectAccount, takeDeposit, useDeposit, returnDeposit, refundPayment, voidPayment } from './commands/payments.mjs';
+import * as booking from './commands/booking.mjs';
+import * as stay from './commands/stay.mjs';
+import * as changes from './commands/changes.mjs';
+import * as charges from './commands/charges.mjs';
+import * as payments from './commands/payments.mjs';
+import * as shifts from './commands/shifts.mjs';
+import { onBill } from './commands/save.mjs';
+
+export const book = onBill(booking.book);
+export const [checkIn, checkOut, cancelBooking, markNoShow, reopenBooking, extendStay, shortenStay, moveRoom] = [
+  stay.checkIn, stay.checkOut, stay.cancelBooking, stay.markNoShow, stay.reopenBooking, stay.extendStay, stay.shortenStay, stay.moveRoom,
+].map(onBill);
+export const [addRoom, removeRoom, setBreakfast, changeRate, setExtras] = [
+  changes.addRoom, changes.removeRoom, changes.setBreakfast, changes.changeRate, changes.setExtras,
+].map(onBill);
+export const [addCharge, voidCharge, correctCharge, applyDiscount, transferCharge] = [
+  charges.addCharge, charges.voidCharge, charges.correctCharge, charges.applyDiscount, charges.transferCharge,
+].map(onBill);
+export const splitBill = transferCharge;
+export const [takePayment, collectAccount, takeDeposit, useDeposit, returnDeposit, refundPayment, voidPayment, closeShift] = [
+  payments.takePayment, payments.collectAccount, payments.takeDeposit, payments.useDeposit, payments.returnDeposit, payments.refundPayment, payments.voidPayment, shifts.closeShift,
+].map(onBill);
 export { mergeCustomers } from './commands/customers.mjs';
-export { openShift, closeShift } from './commands/shifts.mjs';
+export { openShift } from './commands/shifts.mjs';
 export { setRoomState, blockRoom, unblockRoom } from './commands/rooms.mjs';
 export { postDay } from './commands/posting.mjs';
 export { betterDiscount } from './commands/discounts.mjs';

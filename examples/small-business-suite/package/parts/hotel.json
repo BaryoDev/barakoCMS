@@ -159,6 +159,95 @@
     {"name":"OneName","fields":["Name"]}
    ]
   },
+  "turn": {
+   "displayName": "Turn",
+   "fields": [
+    {
+     "name": "Bill",
+     "displayName": "Id of the bill or sale",
+     "type": "string"
+    },
+    {
+     "name": "Shift",
+     "displayName": "Id of the shift",
+     "type": "string"
+    },
+    {
+     "name": "After",
+     "displayName": "Turns on the bill seen before it",
+     "type": "int"
+    }
+   ],
+   "lifecycle": {
+    "states": [
+     "Asked",
+     "Held",
+     "Done"
+    ],
+    "initialState": "Asked",
+    "transitions": [
+     {
+      "name": "Take",
+      "from": "Asked",
+      "to": "Held"
+     },
+     {
+      "name": "Done",
+      "from": "Held",
+      "to": "Done"
+     }
+    ]
+   },
+   "uniqueness": [
+    {
+     "name": "OneTurnPerBill",
+     "fields": [
+      "Bill"
+     ],
+     "whenState": "Asked"
+    },
+    {
+     "name": "OneTurnPerShift",
+     "fields": [
+      "Shift"
+     ],
+     "whenState": "Asked"
+    }
+   ],
+   "rules": [
+    {
+     "name": "nothing-since-it-was-read",
+     "when": "Transition",
+     "transition": "Take",
+     "if": [
+      {
+       "kind": "field",
+       "field": "After",
+       "op": "notEmpty",
+       "value": ""
+      }
+     ],
+     "let": [
+      {
+       "kind": "count",
+       "contentType": "turn",
+       "where": "Bill={{Bill}}",
+       "state": "Done",
+       "as": "since"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "let.since",
+       "op": "lte",
+       "value": "{{After}}"
+      }
+     ],
+     "message": "Somebody else changed this at the same moment. Look at it again."
+    }
+   ]
+  },
   "booking": {
    "displayName": "Booking",
    "fields": [
@@ -205,6 +294,9 @@
     {"name":"ActualIn","displayName":"Checked in at","type":"datetime"},
     {"name":"ActualOut","displayName":"Checked out at","type":"datetime"},
     {"name":"Staying","displayName":"Staying now","type":"bool"},
+    {"name":"RoomTaken","displayName":"Room taken","type":"reference","referenceType":"roomUse"},
+    {"name":"History","displayName":"History","type":"json"},
+    {"name":"Approval","displayName":"Approval of leaving with money open","type":"reference","referenceType":"approval"},
     {"name":"IdShown","displayName":"Id shown","type":"string"},
     {"name":"EndReason","displayName":"End reason","type":"text"},
     {"name":"BalanceNote","displayName":"Balance note","type":"text"}
@@ -219,11 +311,11 @@
     ],
     "initialState": "Reserved",
     "transitions": [
-     {"name":"CheckIn","from":"Reserved","to":"InHouse","requiredFields":["ActualIn","Staying"],"optionalFields":["IdShown"]},
-     {"name":"CheckOut","from":"InHouse","to":"CheckedOut","requiredFields":["ActualOut","Staying"],"optionalFields":["BalanceNote"]},
-     {"name":"Cancel","from":"Reserved","to":"Cancelled","requiredFields":["EndReason"]},
-     {"name":"MarkNoShow","from":"Reserved","to":"NoShow","requiredFields":["EndReason"]},
-     {"name":"Reopen","from":"CheckedOut","to":"InHouse","requiredFields":["BalanceNote","Staying"]}
+     {"name":"CheckIn","from":"Reserved","to":"InHouse","requiredFields":["ActualIn","Staying","RoomTaken"],"optionalFields":["IdShown","History"]},
+     {"name":"CheckOut","from":"InHouse","to":"CheckedOut","requiredFields":["ActualOut","Staying"],"optionalFields":["BalanceNote","History","Approval"]},
+     {"name":"Cancel","from":"Reserved","to":"Cancelled","requiredFields":["EndReason"],"optionalFields":["History"]},
+     {"name":"MarkNoShow","from":"Reserved","to":"NoShow","requiredFields":["EndReason"],"optionalFields":["History"]},
+     {"name":"Reopen","from":"CheckedOut","to":"InHouse","requiredFields":["BalanceNote","Staying"],"optionalFields":["History"]}
     ]
    },
    "rules": [
@@ -263,6 +355,64 @@
      "message": "A guest who is checked in must be written down as staying."
     },
     {
+     "name": "room-taken-at-check-in",
+     "when": "Transition",
+     "transition": "CheckIn",
+     "all": [
+      {"kind":"state","ref":"{{RoomTaken}}","contentType":"roomUse","op":"eq","value":"In"}
+     ],
+     "message": "A guest who is checked in must take a room that nobody else is in."
+    },
+    {
+     "name": "room-taken-is-kept",
+     "when": "Save",
+     "if": [
+      {"kind": "state", "op": "notEmpty", "value": ""}
+     ],
+     "all": [
+      {"kind": "changed", "field": "RoomTaken", "negate": true}
+     ],
+     "message": "The room a guest checked in to is not edited."
+    },
+    {
+     "name": "room-taken-by-this-booking",
+     "when": "Transition",
+     "transition": "CheckIn",
+     "let": [
+      {"kind": "field", "ref": "{{RoomTaken}}", "contentType": "roomUse", "field": "Booking", "as": "taker"}
+     ],
+     "all": [
+      {"kind": "field", "ref": "{{let.taker}}", "contentType": "booking", "field": "Number", "op": "eq", "value": "{{Number}}"}
+     ],
+     "message": "The room must be taken for this booking."
+    },
+    {
+     "name": "settled-at-check-out",
+     "when": "Transition",
+     "transition": "CheckOut",
+     "let": [
+      {"kind": "field", "ref": "{{RoomTaken}}", "contentType": "roomUse", "field": "Booking", "as": "me"},
+      {"kind": "sum", "contentType": "folioLine", "where": "Booking={{let.me}}", "state": "Posted", "sum": "LineTotal", "as": "charges"},
+      {"kind": "sum", "contentType": "payment", "where": "Booking={{let.me}};Kind=Payment", "state": "Posted", "sum": "Amount", "as": "paid"},
+      {"kind": "sum", "contentType": "payment", "where": "Booking={{let.me}};Kind=DepositUse", "state": "Posted", "sum": "Amount", "as": "used"},
+      {"kind": "sum", "contentType": "payment", "where": "Booking={{let.me}};Kind=Refund", "state": "Posted", "sum": "Amount", "as": "refunded"},
+      {"kind": "sum", "contentType": "payment", "where": "Booking={{let.me}};Kind=Deposit", "state": "Posted", "sum": "Amount", "as": "deposits"},
+      {"kind": "sum", "contentType": "payment", "where": "Booking={{let.me}};Kind=DepositReturn", "state": "Posted", "sum": "Amount", "as": "returned"},
+      {"kind": "value", "value": "{{= round(let.charges - let.paid - let.used + let.refunded, 2) }}", "as": "balance"},
+      {"kind": "value", "value": "{{= round(let.deposits - let.used - let.returned, 2) }}", "as": "held"},
+      {"kind": "value", "value": "{{= max(let.balance, 0 - let.balance) + max(let.held, 0 - let.held) }}", "as": "open"}
+     ],
+     "all": [
+      {"kind": "count", "contentType": "turn", "where": "Bill={{let.me}}", "state": "Held", "op": "gt", "value": "0", "message": "Somebody else may be changing this bill. Take a turn on it first, in the same step."},
+      {"kind": "field", "field": "BalanceNote", "op": "notEmpty", "value": "", "if": [{"kind": "field", "field": "let.open", "op": "gt", "value": "0"}], "message": "This bill is not settled: {{let.balance}} is owed and {{let.held}} of the deposit is held. Settle it, or write why it stays open."},
+      {"kind": "field", "ref": "{{Approval}}", "contentType": "approval", "field": "Action", "op": "eq", "value": "CheckOut", "if": [{"kind": "field", "field": "let.open", "op": "gt", "value": "0"}]},
+      {"kind": "field", "ref": "{{Approval}}", "contentType": "approval", "field": "Subject", "op": "eq", "value": "{{let.me}}", "if": [{"kind": "field", "field": "let.open", "op": "gt", "value": "0"}]},
+      {"kind": "field", "ref": "{{Approval}}", "contentType": "approval", "field": "Amount", "op": "gte", "value": "{{= max(0, let.balance) }}", "if": [{"kind": "field", "field": "let.open", "op": "gt", "value": "0"}]},
+      {"kind": "changed", "field": "Approval", "if": [{"kind": "field", "field": "let.open", "op": "gt", "value": "0"}]}
+     ],
+     "message": "This bill is not settled: {{let.balance}} is owed and {{let.held}} of the deposit is held. The owner or a supervisor must approve it with their own sign-in."
+    },
+    {
      "name": "staying-when-opened-again",
      "when": "Transition",
      "transition": "Reopen",
@@ -286,6 +436,11 @@
    "displayName": "Room night",
    "fields": [
     {"name":"Room","displayName":"Room","type":"reference","referenceType":"room","isRequired":true},
+    {"name":"RateFrom","displayName":"Price kept from","type":"reference","referenceType":"roomNight"},
+    {"name":"Approval","displayName":"Approval of the price","type":"reference","referenceType":"approval"},
+    {"name":"ReleaseApproval","displayName":"Approval of giving it up","type":"reference","referenceType":"approval"},
+    {"name":"MadeOn","displayName":"Written on","type":"string"},
+    {"name":"EndedOn","displayName":"Taken off on","type":"string"},
     {"name":"Night","displayName":"Night","type":"string","isRequired":true},
     {"name":"Booking","displayName":"Booking","type":"reference","referenceType":"booking"},
     {
@@ -310,13 +465,75 @@
     ],
     "initialState": "Held",
     "transitions": [
-     {"name":"Release","from":"Held","to":"Released"}
+     {"name":"Release","from":"Held","to":"Released","optionalFields":["EndedOn","ReleaseApproval"]}
     ]
    },
    "uniqueness": [
     {"name":"OneGuestPerRoomNight","fields":["Room","Night"],"whenState":"Held"}
    ],
    "rules": [
+    {
+     "name": "for-a-guest-who-stays",
+     "when": "Save",
+     "if": [
+      {"kind": "field", "field": "Booking", "op": "notEmpty", "value": ""}
+     ],
+     "all": [
+      {"kind": "state", "ref": "{{Booking}}", "contentType": "booking", "op": "in", "value": "Reserved,InHouse"},
+      {"kind": "count", "contentType": "turn", "where": "Bill={{Booking}}", "state": "Held", "op": "gt", "value": "0", "message": "Somebody else may be changing this bill. Take a turn on it first, in the same step."}
+     ],
+     "message": "This guest has checked out. Open the booking again first."
+    },
+    {
+     "name": "given-up-in-turn",
+     "when": "Transition",
+     "transition": "Release",
+     "if": [
+      {"kind": "field", "field": "Booking", "op": "notEmpty", "value": ""}
+     ],
+     "all": [
+      {"kind": "count", "contentType": "turn", "where": "Bill={{Booking}}", "state": "Held", "op": "gt", "value": "0", "message": "Somebody else may be changing this bill. Take a turn on it first, in the same step."}
+     ],
+     "message": "This guest has checked out. Open the booking again first."
+    },
+    {
+     "name": "priced-from-the-list",
+     "when": "Save",
+     "if": [
+      {"kind": "field", "field": "Hold", "op": "eq", "value": "Guest"}
+     ],
+     "let": [
+      {"kind": "field", "ref": "{{Room}}", "contentType": "room", "field": "RoomType", "as": "type"},
+      {"kind": "field", "ref": "{{Rate}}", "contentType": "roomRate", "field": "RoomType", "as": "rateType"},
+      {"kind": "field", "ref": "{{RateFrom}}", "contentType": "roomNight", "field": "Rate", "as": "oldRate"},
+      {"kind": "field", "ref": "{{RateFrom}}", "contentType": "roomNight", "field": "Booking", "as": "oldBooking"},
+      {"kind": "field", "ref": "{{RateFrom}}", "contentType": "roomNight", "field": "Room", "as": "oldRoom"},
+      {"kind": "field", "ref": "{{let.oldRoom}}", "contentType": "room", "field": "RoomType", "as": "oldType"},
+      {"kind": "value", "value": "{{= ifeq(let.type, let.rateType, 1, ifeq(let.oldRate, Rate, ifeq(let.oldBooking, Booking, ifeq(let.oldType, let.type, 1, 0), 0), 0)) }}", "as": "kept"}
+     ],
+     "all": [
+      {"kind": "related", "ref": "{{Rate}}", "contentType": "roomRate", "message": "Choose the price of this night from the list."},
+      {"kind": "field", "ref": "{{Approval}}", "contentType": "approval", "field": "Action", "op": "eq", "value": "Bill", "if": [{"kind": "field", "field": "let.kept", "op": "eq", "value": "0"}]},
+      {"kind": "field", "ref": "{{Approval}}", "contentType": "approval", "field": "Subject", "op": "eq", "value": "{{Booking}}", "if": [{"kind": "field", "field": "let.kept", "op": "eq", "value": "0"}]},
+      {"kind": "field", "ref": "{{Approval}}", "contentType": "approval", "field": "BusinessDate", "op": "eq", "value": "{{MadeOn}}", "if": [{"kind": "field", "field": "let.kept", "op": "eq", "value": "0"}]}
+     ],
+     "message": "This price belongs to another type of room. The owner or a supervisor must approve it with their own sign-in."
+    },
+    {
+     "name": "slept-night-released-with-approval",
+     "when": "Transition",
+     "transition": "Release",
+     "if": [
+      {"kind": "field", "field": "Booking", "op": "notEmpty", "value": ""},
+      {"kind": "state", "ref": "{{Booking}}", "contentType": "booking", "op": "in", "value": "InHouse,CheckedOut"}
+     ],
+     "all": [
+      {"kind": "field", "ref": "{{ReleaseApproval}}", "contentType": "approval", "field": "Action", "op": "eq", "value": "Bill", "if": [{"kind": "field", "field": "Night", "op": "lt", "value": "$NOW-22h"}]},
+      {"kind": "field", "ref": "{{ReleaseApproval}}", "contentType": "approval", "field": "Subject", "op": "eq", "value": "{{Booking}}", "if": [{"kind": "field", "field": "Night", "op": "lt", "value": "$NOW-22h"}]},
+      {"kind": "field", "ref": "{{ReleaseApproval}}", "contentType": "approval", "field": "BusinessDate", "op": "eq", "value": "{{EndedOn}}", "if": [{"kind": "field", "field": "Night", "op": "lt", "value": "$NOW-22h"}]}
+     ],
+     "message": "This night is over, and the guest was checked in. The owner or a supervisor must approve it with their own sign-in."
+    },
     {
      "name": "dates",
      "when": "Save",
@@ -337,6 +554,49 @@
       {"kind":"state","op":"empty"}
      ],
      "message": "A night is never edited. Release it and hold another."
+    }
+   ]
+  },
+  "roomUse": {
+   "displayName": "Room in use",
+   "fields": [
+    {"name":"Room","displayName":"Room","type":"reference","referenceType":"room","isRequired":true},
+    {"name":"Booking","displayName":"Booking","type":"reference","referenceType":"booking","isRequired":true},
+    {"name":"RoomNight","displayName":"Room night","type":"reference","referenceType":"roomNight","isRequired":true},
+    {"name":"EnteredOn","displayName":"Entered on","type":"string"},
+    {"name":"LeftOn","displayName":"Left on","type":"string"}
+   ],
+   "lifecycle": {
+    "states": [
+     "In",
+     "Left"
+    ],
+    "initialState": "In",
+    "transitions": [
+     {"name":"Leave","from":"In","to":"Left","optionalFields":["LeftOn"]}
+    ]
+   },
+   "uniqueness": [
+    {"name":"OneGuestPerRoom","fields":["Room"],"whenState":"In"}
+   ],
+   "rules": [
+    {
+     "name": "night-of-this-booking",
+     "when": "Save",
+     "all": [
+      {"kind":"state","ref":"{{RoomNight}}","contentType":"roomNight","op":"eq","value":"Held"},
+      {"kind":"field","ref":"{{RoomNight}}","contentType":"roomNight","field":"Room","op":"eq","value":"{{Room}}"},
+      {"kind":"field","ref":"{{RoomNight}}","contentType":"roomNight","field":"Booking","op":"eq","value":"{{Booking}}"}
+     ],
+     "message": "A guest can only take a room that is held for them."
+    },
+    {
+     "name": "written-once",
+     "when": "Save",
+     "all": [
+      {"kind":"state","op":"empty"}
+     ],
+     "message": "A room in use is never edited. The guest leaves it and takes another."
     }
    ]
   },
@@ -367,6 +627,8 @@
     },
     {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true},
     {"name":"Description","displayName":"Description","type":"string","isRequired":true},
+    {"name":"MadeOn","displayName":"Written on","type":"string"},
+    {"name":"EndedOn","displayName":"Taken off on","type":"string"},
     {"name":"Room","displayName":"Room","type":"reference","referenceType":"room"},
     {"name":"RoomNight","displayName":"Room night","type":"reference","referenceType":"roomNight"},
     {"name":"Item","displayName":"Item","type":"reference","referenceType":"item"},
@@ -376,6 +638,14 @@
     {"name":"DiscountIds","displayName":"Discount ID numbers","type":"text"},
     {"name":"DiscountNames","displayName":"Names on the IDs","type":"text"},
     {"name":"ApprovedBy","displayName":"Approved by","type":"reference","referenceType":"staff"},
+    {"name":"Key","displayName":"Own id","type":"string","isRequired":true},
+    {"name":"TaxSetting","displayName":"Tax setting","type":"reference","referenceType":"taxSetting"},
+    {"name":"Replaces","displayName":"In place of","type":"reference","referenceType":"folioLine"},
+    {"name":"TakesBack","displayName":"Takes back","type":"reference","referenceType":"folioLine"},
+    {"name":"Approval","displayName":"Approval","type":"reference","referenceType":"approval"},
+    {"name":"TakenOff","displayName":"Approved amount","type":"money","currency":"PHP"},
+    {"name":"VoidApproval","displayName":"Approval of the void","type":"reference","referenceType":"approval"},
+    {"name":"VoidTakenOff","displayName":"Approved amount of the void","type":"money","currency":"PHP"},
     {"name":"BasedOn","displayName":"Takes the place of, or takes back","type":"reference","referenceType":"folioLine"},
     {"name":"VoidReason","displayName":"Void reason","type":"text"}
    ],
@@ -386,9 +656,13 @@
     ],
     "initialState": "Posted",
     "transitions": [
-     {"name":"Void","from":"Posted","to":"Voided","requiredFields":["VoidReason"]}
+     {"name":"Void","from":"Posted","to":"Voided","requiredFields":["VoidReason"],"optionalFields":["EndedOn","VoidApproval","VoidTakenOff"]}
     ]
    },
+   "uniqueness": [
+    {"name":"OwnKey","fields":["Key"]},
+    {"name":"TakenBackOnce","fields":["TakesBack"]}
+   ],
    "rules": [
     {
      "name": "entitled-within-people",
@@ -489,259 +763,191 @@
      "message": "A charge is never edited. Void it or correct it with a new line."
     },
     {
+     "name": "approver-comes-from-the-approval",
+     "when": "Save",
+     "if": [
+      {"kind": "field", "field": "ApprovedBy", "op": "notEmpty", "value": ""}
+     ],
+     "all": [
+      {"kind": "field", "field": "Approval", "op": "notEmpty", "value": ""}
+     ],
+     "message": "The name of who approved comes with an approval."
+    },
+    {
+     "name": "bill-open",
+     "when": "Save",
+     "all": [
+      {"kind": "state", "ref": "{{Booking}}", "contentType": "booking", "op": "ne", "value": "CheckedOut", "message": "This guest has checked out. Open the booking again first."},
+      {"kind": "count", "contentType": "turn", "where": "Bill={{Booking}}", "state": "Held", "op": "gt", "value": "0", "message": "Somebody else may be changing this bill. Take a turn on it first, in the same step."},
+      {"kind": "state", "ref": "{{Booking}}", "contentType": "booking", "op": "in", "value": "Reserved,InHouse", "if": [{"kind": "field", "field": "Qty", "op": "gt", "value": "0"}, {"kind": "field", "field": "Kind", "op": "ne", "value": "Other"}], "message": "This booking is over. Only a fee can still be charged on it."}
+     ],
+     "message": "Check the booking."
+    },
+    {
+     "name": "void-on-open-bill",
+     "when": "Transition",
+     "transition": "Void",
+     "all": [
+      {"kind": "state", "ref": "{{Booking}}", "contentType": "booking", "op": "ne", "value": "CheckedOut", "message": "This guest has checked out. Open the booking again first."},
+      {"kind": "count", "contentType": "turn", "where": "Bill={{Booking}}", "state": "Held", "op": "gt", "value": "0", "message": "Somebody else may be changing this bill. Take a turn on it first, in the same step."}
+     ],
+     "message": "Check the booking."
+    },
+    {
+     "name": "what-is-charged",
+     "when": "Save",
+     "all": [
+      {"kind": "field", "field": "Item", "op": "notEmpty", "value": "", "if": [{"kind": "field", "field": "Kind", "op": "eq", "value": "Item"}]},
+      {"kind": "field", "field": "Package", "op": "notEmpty", "value": "", "if": [{"kind": "field", "field": "Kind", "op": "eq", "value": "Package"}]}
+     ],
+     "message": "Choose the item or package from the list."
+    },
+    {
+     "name": "rates-of-the-setting",
+     "when": "Save",
+     "if": [
+      {"kind": "field", "field": "Qty", "op": "gt", "value": "0"}
+     ],
+     "let": [
+      {"kind": "field", "ref": "{{TaxSetting}}", "contentType": "taxSetting", "field": "VatRegistered", "as": "registered"},
+      {"kind": "field", "ref": "{{TaxSetting}}", "contentType": "taxSetting", "field": "VatRate", "as": "vatRate"},
+      {"kind": "field", "ref": "{{TaxSetting}}", "contentType": "taxSetting", "field": "ServiceRate", "as": "serviceRate"},
+      {"kind": "field", "ref": "{{TaxSetting}}", "contentType": "taxSetting", "field": "PricesIncludeVat", "as": "included"},
+      {"kind": "value", "value": "{{= max(VatRate - ifeq(let.registered, 'true', let.vatRate, 0), ifeq(let.registered, 'true', let.vatRate, 0) - VatRate) }}", "as": "vat"},
+      {"kind": "value", "value": "{{= max(ServiceRate - let.serviceRate, let.serviceRate - ServiceRate) }}", "as": "service"}
+     ],
+     "all": [
+      {"kind": "field", "ref": "{{TaxSetting}}", "contentType": "taxSetting", "field": "EffectiveFrom", "op": "lte", "value": "{{BusinessDate}}"},
+      {"kind": "field", "field": "PriceIncludesVat", "op": "eq", "value": "{{let.included}}"},
+      {"kind": "field", "field": "let.vat", "op": "lte", "value": "0"},
+      {"kind": "field", "field": "let.service", "op": "lte", "value": "0"}
+     ],
+     "message": "The VAT and service charge of a line are those of the tax setting it names."
+    },
+    {
      "name": "taken-back-once-charged",
      "when": "Save",
      "if": [
-      {"kind":"field","field":"Qty","op":"lt","value":"0"}
+      {"kind": "field", "field": "Qty", "op": "lt", "value": "0"}
      ],
      "let": [
-      {"kind":"field","ref":"{{BasedOn}}","contentType":"folioLine","field":"Qty","as":"qty"},
-      {"kind":"field","ref":"{{BasedOn}}","contentType":"folioLine","field":"UnitPrice","as":"price"},
-      {"kind":"value","value":"{{= let.price * let.qty + Qty * UnitPrice }}","as":"left"}
+      {"kind": "field", "ref": "{{TakesBack}}", "contentType": "folioLine", "field": "Gross", "as": "gross"},
+      {"kind": "field", "ref": "{{TakesBack}}", "contentType": "folioLine", "field": "OtherDiscount", "as": "promo"},
+      {"kind": "value", "value": "{{= round(let.gross - let.promo - round(0 - Qty * UnitPrice, 2), 2) }}", "as": "left"}
      ],
      "all": [
-      {"kind":"field","ref":"{{BasedOn}}","contentType":"folioLine","field":"Booking","op":"eq","value":"{{Booking}}"},
-      {"kind":"field","ref":"{{BasedOn}}","contentType":"folioLine","field":"Kind","op":"eq","value":"{{Kind}}"},
-      {"kind":"field","field":"let.qty","op":"gt","value":"0"},
-      {"kind":"field","field":"let.left","op":"gte","value":"0"}
+      {"kind": "field", "ref": "{{TakesBack}}", "contentType": "folioLine", "field": "Key", "op": "eq", "value": "{{TakesBack}}"},
+      {"kind": "state", "ref": "{{TakesBack}}", "contentType": "folioLine", "op": "eq", "value": "Posted", "if": [{"kind": "field", "field": "TakesBack", "op": "notEmpty", "value": ""}], "message": "That charge was voided, so there is nothing to take back."},
+      {"kind": "field", "ref": "{{TakesBack}}", "contentType": "folioLine", "field": "Qty", "op": "gt", "value": "0"},
+      {"kind": "field", "ref": "{{TakesBack}}", "contentType": "folioLine", "field": "PriceIncludesVat", "op": "eq", "value": "{{PriceIncludesVat}}"},
+      {"kind": "field", "ref": "{{TakesBack}}", "contentType": "folioLine", "field": "VatRate", "op": "eq", "value": "{{VatRate}}"},
+      {"kind": "field", "ref": "{{TakesBack}}", "contentType": "folioLine", "field": "ServiceRate", "op": "eq", "value": "{{ServiceRate}}"},
+      {"kind": "field", "ref": "{{TakesBack}}", "contentType": "folioLine", "field": "RoomNight", "op": "eq", "value": "{{RoomNight}}"},
+      {"kind": "field", "ref": "{{TakesBack}}", "contentType": "folioLine", "field": "Kind", "op": "eq", "value": "{{Kind}}"},
+      {"kind": "field", "ref": "{{TakesBack}}", "contentType": "folioLine", "field": "Booking", "op": "eq", "value": "{{Booking}}"},
+      {"kind": "field", "ref": "{{TakesBack}}", "contentType": "folioLine", "field": "DiscountRate", "op": "eq", "value": "{{DiscountRate}}"},
+      {"kind": "field", "ref": "{{TakesBack}}", "contentType": "folioLine", "field": "RemovesVat", "op": "eq", "value": "{{RemovesVat}}"},
+      {"kind": "field", "ref": "{{TakesBack}}", "contentType": "folioLine", "field": "People", "op": "eq", "value": "{{People}}"},
+      {"kind": "field", "ref": "{{TakesBack}}", "contentType": "folioLine", "field": "Entitled", "op": "eq", "value": "{{Entitled}}"},
+      {"kind": "field", "field": "PercentOff", "op": "empty", "value": ""},
+      {"kind": "field", "field": "AmountOff", "op": "empty", "value": ""},
+      {"kind": "field", "field": "let.left", "op": "gte", "value": "0"},
+      {"kind": "field", "field": "let.left", "op": "lte", "value": "0"}
      ],
-     "message": "A line below zero must take back a charge of this bill, and no more than it."
+     "message": "A line below zero must take back a charge of this bill, and exactly that charge."
     },
     {
-     "name": "night-of-the-charge",
+     "name": "taken-back-approved",
      "when": "Save",
      "if": [
-      {"kind":"field","field":"Kind","op":"in","value":"Room,Function,ExtraBed,ExtraBreakfast"}
-     ],
-     "all": [
-      {"kind":"related","ref":"{{RoomNight}}","contentType":"roomNight"}
-     ],
-     "message": "A room charge belongs to a night that is held."
-    },
-    {
-     "name": "deduction-approved",
-     "when": "Save",
-     "if": [
-      {"kind":"field","field":"Kind","op":"eq","value":"Deduction"}
-     ],
-     "all": [
-      {"kind":"field","field":"ApprovedBy","op":"notEmpty","value":""},
-      {
-       "kind": "field",
-       "ref": "{{ApprovedBy}}",
-       "contentType": "staff",
-       "field": "Position",
-       "op": "in",
-       "value": "Owner,Supervisor"
-      }
-     ],
-     "message": "A deduction takes money off a bill. The owner or a supervisor must approve it."
-    },
-    {
-     "name": "manual-discount-approved",
-     "when": "Save",
-     "if": [
-      {"kind":"field","field":"DiscountKind","op":"eq","value":"Manual"}
-     ],
-     "all": [
-      {"kind":"field","field":"ApprovedBy","op":"notEmpty","value":""},
-      {
-       "kind": "field",
-       "ref": "{{ApprovedBy}}",
-       "contentType": "staff",
-       "field": "Position",
-       "op": "in",
-       "value": "Owner,Supervisor"
-      }
-     ],
-     "message": "This discount is not in the price list. The owner or a supervisor must approve it."
-    },
-    {
-     "name": "item-price-approved",
-     "when": "Save",
-     "if": [
-      {"kind":"field","field":"Item","op":"notEmpty","value":""},
-      {"kind":"field","field":"Qty","op":"gt","value":"0"},
-      {"kind":"field","ref":"{{Item}}","contentType":"item","field":"Price","op":"gt","value":"{{UnitPrice}}"},
-      {"kind":"field","ref":"{{BasedOn}}","contentType":"folioLine","field":"UnitPrice","op":"lte","value":"{{UnitPrice}}","negate":true}
-     ],
-     "all": [
-      {"kind":"field","field":"ApprovedBy","op":"notEmpty","value":""},
-      {
-       "kind": "field",
-       "ref": "{{ApprovedBy}}",
-       "contentType": "staff",
-       "field": "Position",
-       "op": "in",
-       "value": "Owner,Supervisor"
-      }
-     ],
-     "message": "This price is below the price list. The owner or a supervisor must approve it."
-    },
-    {
-     "name": "package-price-approved",
-     "when": "Save",
-     "if": [
-      {"kind":"field","field":"Package","op":"notEmpty","value":""},
-      {"kind":"field","field":"Qty","op":"gt","value":"0"},
-      {"kind":"field","ref":"{{Package}}","contentType":"hotelPackage","field":"Price","op":"gt","value":"{{UnitPrice}}"},
-      {"kind":"field","ref":"{{Package}}","contentType":"hotelPackage","field":"ExtraGuestPrice","op":"ne","value":"{{UnitPrice}}"},
-      {"kind":"field","ref":"{{BasedOn}}","contentType":"folioLine","field":"UnitPrice","op":"lte","value":"{{UnitPrice}}","negate":true}
-     ],
-     "all": [
-      {"kind":"field","field":"ApprovedBy","op":"notEmpty","value":""},
-      {
-       "kind": "field",
-       "ref": "{{ApprovedBy}}",
-       "contentType": "staff",
-       "field": "Position",
-       "op": "in",
-       "value": "Owner,Supervisor"
-      }
-     ],
-     "message": "This price is below the package price. The owner or a supervisor must approve it."
-    },
-    {
-     "name": "room-price-approved",
-     "when": "Save",
-     "if": [
-      {"kind":"field","field":"Kind","op":"in","value":"Room,Function"},
-      {"kind":"field","field":"Qty","op":"gt","value":"0"},
-      {"kind":"field","ref":"{{RoomNight}}","contentType":"roomNight","field":"Breakfast","op":"eq","value":"true","negate":true},
-      {"kind":"field","ref":"{{BasedOn}}","contentType":"folioLine","field":"UnitPrice","op":"lte","value":"{{UnitPrice}}","negate":true}
+      {"kind": "field", "field": "Qty", "op": "lt", "value": "0"}
      ],
      "let": [
-      {"kind":"field","ref":"{{RoomNight}}","contentType":"roomNight","field":"Rate","as":"rate"}
+      {"kind": "field", "ref": "{{TakesBack}}", "contentType": "folioLine", "field": "Gross", "as": "gross"},
+      {"kind": "sum", "contentType": "folioLine", "where": "Replaces={{TakesBack}}", "state": "Posted", "sum": "Gross", "as": "again"},
+      {"kind": "sum", "contentType": "folioLine", "where": "Approval={{= ifeq(Approval, '', 'none', Approval) }}", "sum": "TakenOff", "as": "off"},
+      {"kind": "sum", "contentType": "folioLine", "where": "VoidApproval={{= ifeq(Approval, '', 'none', Approval) }}", "sum": "VoidTakenOff", "as": "voided"},
+      {"kind": "value", "value": "{{= max(0, let.gross - let.again) }}", "as": "need"}
      ],
      "all": [
-      {
-       "kind": "field",
-       "field": "ApprovedBy",
-       "op": "notEmpty",
-       "value": "",
-       "if": [
-        {"kind":"field","ref":"{{let.rate}}","contentType":"roomRate","field":"RoomOnly","op":"gt","value":"{{UnitPrice}}"}
-       ]
-      },
-      {
-       "kind": "field",
-       "ref": "{{ApprovedBy}}",
-       "contentType": "staff",
-       "field": "Position",
-       "op": "in",
-       "value": "Owner,Supervisor",
-       "if": [
-        {"kind":"field","ref":"{{let.rate}}","contentType":"roomRate","field":"RoomOnly","op":"gt","value":"{{UnitPrice}}"}
-       ]
-      }
+      {"kind": "field", "ref": "{{Approval}}", "contentType": "approval", "field": "Action", "op": "eq", "value": "Bill", "if": [{"kind": "field", "field": "let.need", "op": "gt", "value": "0"}, {"kind": "state", "ref": "{{RoomNight}}", "contentType": "roomNight", "op": "ne", "value": "Released"}]},
+      {"kind": "field", "ref": "{{Approval}}", "contentType": "approval", "field": "Subject", "op": "eq", "value": "{{Booking}}", "if": [{"kind": "field", "field": "let.need", "op": "gt", "value": "0"}, {"kind": "state", "ref": "{{RoomNight}}", "contentType": "roomNight", "op": "ne", "value": "Released"}]},
+      {"kind": "field", "ref": "{{Approval}}", "contentType": "approval", "field": "BusinessDate", "op": "eq", "value": "{{MadeOn}}", "if": [{"kind": "field", "field": "let.need", "op": "gt", "value": "0"}, {"kind": "state", "ref": "{{RoomNight}}", "contentType": "roomNight", "op": "ne", "value": "Released"}]},
+      {"kind": "field", "ref": "{{Approval}}", "contentType": "approval", "field": "ApprovedBy", "op": "eq", "value": "{{ApprovedBy}}", "if": [{"kind": "field", "field": "let.need", "op": "gt", "value": "0"}, {"kind": "state", "ref": "{{RoomNight}}", "contentType": "roomNight", "op": "ne", "value": "Released"}]},
+      {"kind": "field", "field": "TakenOff", "op": "gte", "value": "{{let.need}}", "if": [{"kind": "field", "field": "let.need", "op": "gt", "value": "0"}, {"kind": "state", "ref": "{{RoomNight}}", "contentType": "roomNight", "op": "ne", "value": "Released"}]},
+      {"kind": "field", "ref": "{{Approval}}", "contentType": "approval", "field": "Amount", "op": "gte", "value": "{{= let.off + let.voided + TakenOff }}", "if": [{"kind": "field", "field": "let.need", "op": "gt", "value": "0"}, {"kind": "state", "ref": "{{RoomNight}}", "contentType": "roomNight", "op": "ne", "value": "Released"}]}
      ],
-     "message": "This price is below the price list. The owner or a supervisor must approve it."
+     "message": "Taking a charge off a bill needs approval. The owner or a supervisor must approve it with their own sign-in."
     },
     {
-     "name": "room-with-breakfast-price-approved",
-     "when": "Save",
-     "if": [
-      {"kind":"field","field":"Kind","op":"in","value":"Room,Function"},
-      {"kind":"field","field":"Qty","op":"gt","value":"0"},
-      {"kind":"field","ref":"{{RoomNight}}","contentType":"roomNight","field":"Breakfast","op":"eq","value":"true"},
-      {"kind":"field","ref":"{{BasedOn}}","contentType":"folioLine","field":"UnitPrice","op":"lte","value":"{{UnitPrice}}","negate":true}
-     ],
+     "name": "void-approved",
+     "when": "Transition",
+     "transition": "Void",
      "let": [
-      {"kind":"field","ref":"{{RoomNight}}","contentType":"roomNight","field":"Rate","as":"rate"}
+      {"kind": "sum", "contentType": "folioLine", "where": "Replaces={{Key}}", "state": "Posted", "sum": "Gross", "as": "again"},
+      {"kind": "sum", "contentType": "folioLine", "where": "Approval={{= ifeq(VoidApproval, '', 'none', VoidApproval) }}", "sum": "TakenOff", "as": "off"},
+      {"kind": "sum", "contentType": "folioLine", "where": "VoidApproval={{= ifeq(VoidApproval, '', 'none', VoidApproval) }}", "sum": "VoidTakenOff", "as": "voided"},
+      {"kind": "value", "value": "{{= max(0, Gross - let.again) }}", "as": "need"}
      ],
      "all": [
-      {
-       "kind": "field",
-       "field": "ApprovedBy",
-       "op": "notEmpty",
-       "value": "",
-       "if": [
-        {"kind":"field","ref":"{{let.rate}}","contentType":"roomRate","field":"WithBreakfast","op":"gt","value":"{{UnitPrice}}"}
-       ]
-      },
-      {
-       "kind": "field",
-       "ref": "{{ApprovedBy}}",
-       "contentType": "staff",
-       "field": "Position",
-       "op": "in",
-       "value": "Owner,Supervisor",
-       "if": [
-        {"kind":"field","ref":"{{let.rate}}","contentType":"roomRate","field":"WithBreakfast","op":"gt","value":"{{UnitPrice}}"}
-       ]
-      }
+      {"kind": "count", "contentType": "folioLine", "where": "TakesBack={{Key}}", "state": "Posted", "op": "eq", "value": "0", "message": "This charge was already taken back."},
+      {"kind": "field", "ref": "{{VoidApproval}}", "contentType": "approval", "field": "Action", "op": "eq", "value": "Bill", "if": [{"kind": "field", "field": "let.need", "op": "gt", "value": "0"}, {"kind": "state", "ref": "{{RoomNight}}", "contentType": "roomNight", "op": "ne", "value": "Released"}]},
+      {"kind": "field", "ref": "{{VoidApproval}}", "contentType": "approval", "field": "Subject", "op": "eq", "value": "{{Booking}}", "if": [{"kind": "field", "field": "let.need", "op": "gt", "value": "0"}, {"kind": "state", "ref": "{{RoomNight}}", "contentType": "roomNight", "op": "ne", "value": "Released"}]},
+      {"kind": "field", "ref": "{{VoidApproval}}", "contentType": "approval", "field": "BusinessDate", "op": "eq", "value": "{{EndedOn}}", "if": [{"kind": "field", "field": "let.need", "op": "gt", "value": "0"}, {"kind": "state", "ref": "{{RoomNight}}", "contentType": "roomNight", "op": "ne", "value": "Released"}]},
+      {"kind": "field", "field": "VoidTakenOff", "op": "gte", "value": "{{let.need}}", "if": [{"kind": "field", "field": "let.need", "op": "gt", "value": "0"}, {"kind": "state", "ref": "{{RoomNight}}", "contentType": "roomNight", "op": "ne", "value": "Released"}]},
+      {"kind": "field", "ref": "{{VoidApproval}}", "contentType": "approval", "field": "Amount", "op": "gte", "value": "{{= let.off + let.voided + VoidTakenOff }}", "if": [{"kind": "field", "field": "let.need", "op": "gt", "value": "0"}, {"kind": "state", "ref": "{{RoomNight}}", "contentType": "roomNight", "op": "ne", "value": "Released"}]}
      ],
-     "message": "This price is below the price list. The owner or a supervisor must approve it."
+     "message": "Taking a charge off a bill needs approval. The owner or a supervisor must approve it with their own sign-in."
     },
     {
-     "name": "extra-bed-price-approved",
+     "name": "money-off-approved",
      "when": "Save",
      "if": [
-      {"kind":"field","field":"Kind","op":"eq","value":"ExtraBed"},
-      {"kind":"field","field":"Qty","op":"gt","value":"0"},
-      {"kind":"field","ref":"{{BasedOn}}","contentType":"folioLine","field":"UnitPrice","op":"lte","value":"{{UnitPrice}}","negate":true}
+      {"kind": "field", "field": "Qty", "op": "gt", "value": "0"}
      ],
      "let": [
-      {"kind":"field","ref":"{{RoomNight}}","contentType":"roomNight","field":"Rate","as":"rate"}
+      {"kind": "field", "ref": "{{RoomNight}}", "contentType": "roomNight", "field": "Rate", "as": "rate"},
+      {"kind": "field", "ref": "{{RoomNight}}", "contentType": "roomNight", "field": "Breakfast", "as": "breakfast"},
+      {"kind": "field", "ref": "{{let.rate}}", "contentType": "roomRate", "field": "RoomOnly", "as": "roomOnly"},
+      {"kind": "field", "ref": "{{let.rate}}", "contentType": "roomRate", "field": "WithBreakfast", "as": "withBreakfast"},
+      {"kind": "field", "ref": "{{let.rate}}", "contentType": "roomRate", "field": "ExtraBed", "as": "extraBed"},
+      {"kind": "field", "ref": "{{let.rate}}", "contentType": "roomRate", "field": "ExtraBreakfast", "as": "extraBreakfast"},
+      {"kind": "field", "ref": "{{Item}}", "contentType": "item", "field": "Price", "as": "item"},
+      {"kind": "field", "ref": "{{Package}}", "contentType": "hotelPackage", "field": "Price", "as": "package"},
+      {"kind": "field", "ref": "{{Package}}", "contentType": "hotelPackage", "field": "ExtraGuestPrice", "as": "guest"},
+      {"kind": "count", "contentType": "folioLine", "where": "Booking={{Booking}};Package={{= ifeq(Package, '', 'none', Package) }}", "state": "Posted", "as": "packages"},
+      {"kind": "value", "value": "{{= ifeq(let.packages, 0, let.package, min(let.package, ifeq(let.guest, '', let.package, let.guest))) }}", "as": "packagePrice"},
+      {"kind": "value", "value": "{{= ifeq(let.breakfast, 'true', let.withBreakfast, let.roomOnly) }}", "as": "room"},
+      {"kind": "value", "value": "{{= ifeq(Kind, 'Item', let.item, ifeq(Kind, 'Package', let.packagePrice, ifeq(Kind, 'Room', let.room, ifeq(Kind, 'Function', let.room, ifeq(Kind, 'ExtraBed', let.extraBed, ifeq(Kind, 'ExtraBreakfast', let.extraBreakfast, 0)))))) }}", "as": "listed"},
+      {"kind": "field", "ref": "{{BasedOn}}", "contentType": "folioLine", "field": "Booking", "as": "oldBooking"},
+      {"kind": "field", "ref": "{{BasedOn}}", "contentType": "folioLine", "field": "Kind", "as": "oldKind"},
+      {"kind": "field", "ref": "{{BasedOn}}", "contentType": "folioLine", "field": "Item", "as": "oldItem"},
+      {"kind": "field", "ref": "{{BasedOn}}", "contentType": "folioLine", "field": "Package", "as": "oldPackage"},
+      {"kind": "value", "value": "{{= ifeq(let.oldBooking, Booking, ifeq(let.oldKind, Kind, ifeq(let.oldItem, Item, ifeq(let.oldPackage, Package, 1, 0), 0), 0), 0) }}", "as": "same"},
+      {"kind": "field", "ref": "{{BasedOn}}", "contentType": "folioLine", "field": "UnitPrice", "as": "oldPrice"},
+      {"kind": "field", "ref": "{{BasedOn}}", "contentType": "folioLine", "field": "PercentOff", "as": "oldPercent"},
+      {"kind": "field", "ref": "{{BasedOn}}", "contentType": "folioLine", "field": "AmountOff", "as": "oldAmount"},
+      {"kind": "field", "ref": "{{BasedOn}}", "contentType": "folioLine", "field": "DiscountRate", "as": "oldRate"},
+      {"kind": "value", "value": "{{= ifeq(let.same, 1, min(let.listed, let.oldPrice), let.listed) }}", "as": "lowest"},
+      {"kind": "value", "value": "{{= max(0, Qty * UnitPrice) }}", "as": "gross"},
+      {"kind": "field", "ref": "{{TaxSetting}}", "contentType": "taxSetting", "field": "SeniorRate", "as": "seniorRate"},
+      {"kind": "field", "ref": "{{TaxSetting}}", "contentType": "taxSetting", "field": "PwdRate", "as": "pwdRate"},
+      {"kind": "value", "value": "{{= ifeq(DiscountKind, 'PWD', let.pwdRate, ifeq(DiscountKind, 'Senior', let.seniorRate, ifeq(DiscountKind, 'Athlete', let.seniorRate, ifeq(DiscountKind, 'SoloParent', let.seniorRate, 0)))) }}", "as": "byLaw"},
+      {"kind": "value", "value": "{{= max(0, PercentOff - ifeq(let.same, 1, let.oldPercent, 0)) / 100 + max(0, DiscountRate - max(let.byLaw, ifeq(let.same, 1, let.oldRate, 0))) + ifeq(RemovesVat, 'true', ifeq(DiscountKind, 'Senior', 0, ifeq(DiscountKind, 'PWD', 0, VatRate)), 0) }}", "as": "share"},
+      {"kind": "value", "value": "{{= ifeq(RoomNight, '', ifeq(let.same, 1, 0, ifeq(Kind, 'Room', 1, ifeq(Kind, 'Function', 1, 0))), 0) }}", "as": "noNight"},
+      {"kind": "value", "value": "{{= round(Qty * max(0, let.lowest - UnitPrice) + min(let.gross, let.gross * let.share + max(0, AmountOff - ifeq(let.same, 1, let.oldAmount, 0))) + let.noNight * max(1, let.gross), 2) }}", "as": "need"},
+      {"kind": "sum", "contentType": "folioLine", "where": "Approval={{= ifeq(Approval, '', 'none', Approval) }}", "sum": "TakenOff", "as": "off"},
+      {"kind": "sum", "contentType": "folioLine", "where": "VoidApproval={{= ifeq(Approval, '', 'none', Approval) }}", "sum": "VoidTakenOff", "as": "voided"}
      ],
      "all": [
-      {
-       "kind": "field",
-       "field": "ApprovedBy",
-       "op": "notEmpty",
-       "value": "",
-       "if": [
-        {"kind":"field","ref":"{{let.rate}}","contentType":"roomRate","field":"ExtraBed","op":"gt","value":"{{UnitPrice}}"}
-       ]
-      },
-      {
-       "kind": "field",
-       "ref": "{{ApprovedBy}}",
-       "contentType": "staff",
-       "field": "Position",
-       "op": "in",
-       "value": "Owner,Supervisor",
-       "if": [
-        {"kind":"field","ref":"{{let.rate}}","contentType":"roomRate","field":"ExtraBed","op":"gt","value":"{{UnitPrice}}"}
-       ]
-      }
+      {"kind": "field", "ref": "{{Approval}}", "contentType": "approval", "field": "Action", "op": "eq", "value": "Bill", "if": [{"kind": "field", "field": "let.need", "op": "gt", "value": "0"}]},
+      {"kind": "field", "ref": "{{Approval}}", "contentType": "approval", "field": "Subject", "op": "eq", "value": "{{Booking}}", "if": [{"kind": "field", "field": "let.need", "op": "gt", "value": "0"}]},
+      {"kind": "field", "ref": "{{Approval}}", "contentType": "approval", "field": "BusinessDate", "op": "eq", "value": "{{MadeOn}}", "if": [{"kind": "field", "field": "let.need", "op": "gt", "value": "0"}]},
+      {"kind": "field", "ref": "{{Approval}}", "contentType": "approval", "field": "ApprovedBy", "op": "eq", "value": "{{ApprovedBy}}", "if": [{"kind": "field", "field": "let.need", "op": "gt", "value": "0"}]},
+      {"kind": "field", "field": "TakenOff", "op": "gte", "value": "{{let.need}}", "if": [{"kind": "field", "field": "let.need", "op": "gt", "value": "0"}]},
+      {"kind": "field", "ref": "{{Approval}}", "contentType": "approval", "field": "Amount", "op": "gte", "value": "{{= let.off + let.voided + TakenOff }}", "if": [{"kind": "field", "field": "let.need", "op": "gt", "value": "0"}]}
      ],
-     "message": "This price is below the price list. The owner or a supervisor must approve it."
-    },
-    {
-     "name": "extra-breakfast-price-approved",
-     "when": "Save",
-     "if": [
-      {"kind":"field","field":"Kind","op":"eq","value":"ExtraBreakfast"},
-      {"kind":"field","field":"Qty","op":"gt","value":"0"},
-      {"kind":"field","ref":"{{BasedOn}}","contentType":"folioLine","field":"UnitPrice","op":"lte","value":"{{UnitPrice}}","negate":true}
-     ],
-     "let": [
-      {"kind":"field","ref":"{{RoomNight}}","contentType":"roomNight","field":"Rate","as":"rate"}
-     ],
-     "all": [
-      {
-       "kind": "field",
-       "field": "ApprovedBy",
-       "op": "notEmpty",
-       "value": "",
-       "if": [
-        {"kind":"field","ref":"{{let.rate}}","contentType":"roomRate","field":"ExtraBreakfast","op":"gt","value":"{{UnitPrice}}"}
-       ]
-      },
-      {
-       "kind": "field",
-       "ref": "{{ApprovedBy}}",
-       "contentType": "staff",
-       "field": "Position",
-       "op": "in",
-       "value": "Owner,Supervisor",
-       "if": [
-        {"kind":"field","ref":"{{let.rate}}","contentType":"roomRate","field":"ExtraBreakfast","op":"gt","value":"{{UnitPrice}}"}
-       ]
-      }
-     ],
-     "message": "This price is below the price list. The owner or a supervisor must approve it."
+     "message": "A deduction, a discount that is not set by law, a price below the list and a room charge without a night need approval. The owner or a supervisor must approve it with their own sign-in."
     }
    ]
   },
@@ -953,6 +1159,31 @@
     "enabled": true
    }
   },
+  "Owner/turn": {
+   "create": {"enabled": true},
+   "read": {"enabled": true},
+   "transitions": {"Take": {"enabled": true}, "Done": {"enabled": true}}
+  },
+  "Supervisor/turn": {
+   "create": {"enabled": true},
+   "read": {"enabled": true},
+   "transitions": {"Take": {"enabled": true}, "Done": {"enabled": true}}
+  },
+  "Front desk/turn": {
+   "create": {"enabled": true},
+   "read": {"enabled": true},
+   "transitions": {"Take": {"enabled": true}, "Done": {"enabled": true}}
+  },
+  "Cashier/turn": {
+   "create": {"enabled": true},
+   "read": {"enabled": true},
+   "transitions": {"Take": {"enabled": true}, "Done": {"enabled": true}}
+  },
+  "Bookkeeper/turn": {
+   "create": {"enabled": true},
+   "read": {"enabled": true},
+   "transitions": {"Take": {"enabled": true}, "Done": {"enabled": true}}
+  },
   "Owner/booking": {
    "create": {
     "enabled": true
@@ -1103,6 +1334,60 @@
     "enabled": true
    }
   },
+  "Owner/roomUse": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Leave": {
+     "enabled": true
+    }
+   }
+  },
+  "Supervisor/roomUse": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Leave": {
+     "enabled": true
+    }
+   }
+  },
+  "Front desk/roomUse": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Leave": {
+     "enabled": true
+    }
+   }
+  },
+  "Cashier/roomUse": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Housekeeping/roomUse": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/roomUse": {
+   "read": {
+    "enabled": true
+   }
+  },
   "Owner/folioLine": {
    "create": {
     "enabled": true
@@ -1194,6 +1479,10 @@
   }
  },
  "selfTransitions": {
+  "turn": [
+   "Take",
+   "Done"
+  ],
   "booking": [
    "CheckIn",
    "CheckOut",
@@ -1203,6 +1492,9 @@
   ],
   "roomNight": [
    "Release"
+  ],
+  "roomUse": [
+   "Leave"
   ],
   "folioLine": [
    "Void"

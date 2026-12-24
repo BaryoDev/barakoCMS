@@ -77,6 +77,7 @@ await check('bill', 'a booking from the calendar, changed and settled', async (h
   await button('Move to another room', dialog).click();
   await box('Move into room', dialog).selectOption({ index: 2 });
   await sees('Charges after', dialog);
+  await box('Approved by', dialog).selectOption({ index: 1 });
   await keep('move');
   await save('Move the guest');
   await sees(/Room 201/);

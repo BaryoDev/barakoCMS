@@ -14,11 +14,11 @@ await run('keyboard', 'ten items by keyboard only, faster than a queue forms', a
     await keys.type(barcode(index));
     await keys.press('Enter');
   }
-  await linesOf(main).nth(9).waitFor();
   const scanned = Date.now() - start;
-  assert.equal(await linesOf(main).count(), 10);
+  // At once, while the total is still being worked out.
   await keys.press('F9');
   await dialog.getByText('To pay', { exact: true }).waitFor();
+  assert.equal(await linesOf(main).count(), 10);
   await keys.type('1000');
   await keys.press('Enter');
   await closed();
@@ -63,14 +63,22 @@ await run('hold', 'hold, take up, change a price, void, and nothing left for the
   await button('Change the price', dialog).click();
   await box(/^New price for one/, dialog).fill('40');
   await box('Why?', dialog).fill('Dented');
-  await box('Approved by', dialog).selectOption({ index: 1 });
+  await box('Approved by', dialog).selectOption({ label: 'Nena Bautista' });
   await keep('price');
   await button('Use this price', dialog).click();
   await closed();
   await sees('80.00');
+  await page.keyboard.press('F3');
+  await box('Quantity', dialog).fill('3');
+  await button('Save the quantity', dialog).click();
+  await closed();
+  await sees('120.00');
   await page.keyboard.press('F9');
   await box('Cash received', dialog).waitFor();
-  await page.keyboard.press('F8');
+  await sees('The lower price needs an approval', dialog);
+  await box('Approved by', dialog).selectOption({ label: 'Nena Bautista' });
+  await keep('approve-more');
+  await button(/^Exact/, dialog).click();
   await page.keyboard.press('Enter');
   await closed();
   await sees('No change to give');
@@ -81,12 +89,12 @@ await run('hold', 'hold, take up, change a price, void, and nothing left for the
   await sees('Dented');
   await button('Void', main).click();
   await box('Why?', dialog).fill('Wrong customer');
-  await box('Approved by', dialog).selectOption({ index: 1 });
+  await box('Approved by', dialog).selectOption({ label: 'Nena Bautista' });
   await keep('void');
   await button('Void the sale', dialog).click();
   await page.locator('[data-print="void-slip"]').waitFor();
   const slip = await text(page.locator('[data-print="void-slip"]'));
-  for (const said of ['VOID', 'Wrong customer', 'Approved by: Nena Bautista', '-80.00']) assert.ok(slip.includes(said), `the void slip should say ${said}: ${slip}`);
+  for (const said of ['VOID', 'Wrong customer', 'Approved by: Nena Bautista', '-120.00']) assert.ok(slip.includes(said), `the void slip should say ${said}: ${slip}`);
   await page.keyboard.press('Escape');
   await closed();
   await sees(/^Voided .* by Nena Bautista$/);

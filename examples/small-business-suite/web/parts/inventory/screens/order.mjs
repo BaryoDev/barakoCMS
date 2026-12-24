@@ -57,7 +57,7 @@ function OneOrder({ store, ctx, run, navigate, params }) {
   <//>`;
 }
 
-export const Signatures = ({ who }) => html`<div style=${{ display: 'grid', gridTemplateColumns: `repeat(${who.length}, 1fr)`, gap: '10mm', marginTop: '14mm' }}>${who.map(([label, name]) => html`<div key=${label} style=${{ borderTop: '1px solid #000', paddingTop: '2mm' }}>${name && html`<strong>${name}</strong>`}<div>${label}</div></div>`)}</div>`;
+export const Signatures = ({ who }) => html`<div style=${{ display: 'grid', gridTemplateColumns: `repeat(${who.length}, 1fr)`, gap: '10mm', marginTop: '14mm' }}>${who.map(([label, name]) => html`<div key=${label} style=${{ borderTop: '1px solid currentColor', paddingTop: '2mm' }}>${name && html`<strong>${name}</strong>`}<div>${label}</div></div>`)}</div>`;
 
 function OrderPrint({ store, ctx, order, lists, onClose }) {
   const supplier = lists.suppliers.find((s) => s.id === order.Supplier) ?? {};

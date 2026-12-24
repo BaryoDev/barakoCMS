@@ -42,9 +42,9 @@ async function moneyOf(store, shifts) {
   };
 }
 
-/** Occupied counts rooms whose guest did arrive, so a no show never makes a finished day look fuller. */
+/** Occupied counts rooms whose guest did arrive that day, so a no show never makes a finished day look fuller. */
 function roomsOn({ guest, tonight, bookings, isRoom }) {
   const held = tonight.filter((n) => isRoom.has(n.Room));
-  const occupied = held.filter((n) => n.Hold === 'Guest' && bookings.get(n.Booking)?.ActualIn).length;
+  const occupied = held.filter((n) => n.Hold === 'Guest' && ['InHouse', 'CheckedOut'].includes(bookings.get(n.Booking)?.state)).length;
   return { total: guest.length, blocked: held.filter((n) => n.Hold === 'Maintenance').length, occupied, occupancy: share(occupied, guest.length) };
 }

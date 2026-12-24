@@ -32,6 +32,7 @@ export function makeRunner({ submit, ctx, toasts }) {
       shift: ctx.shift,
       settings: ctx.settings,
       update: ctx.update,
+      again: () => { attempt.ids = []; taken = 0; },
       id: () => (attempt.ids[taken] ?? (attempt.ids[taken] = ctx.id()), attempt.ids[taken++]),
     };
     let result;

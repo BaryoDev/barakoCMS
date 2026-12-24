@@ -1,8 +1,9 @@
 // Taking the money. One way to pay is one line of typing; for several, each is added until nothing is left.
 import { html, Button, Choice, Columns, DateInput, Dialog, Form, MoneyInput, Notice, Row, Stack, TextInput, addDays, checkMoney, dec, money, sum, useForm, useRef, useState } from '../../../shell/kit.mjs';
-import { ApprovalFields, approve, noApproval } from './approve.mjs';
+import { ApprovalFields, approve, isManager, noApproval } from './approve.mjs';
 import { above } from './common.mjs';
 import { creditText } from './sell-parts.mjs';
+import { needsApproval } from './ticket.mjs';
 
 const readable = (text) => Boolean(text) && !checkMoney(text, { min: 0 });
 const isWholeCard = (text) => text.replace(/\D/g, '').length >= 12;
@@ -50,13 +51,14 @@ function toPayment(method, v, { amount }) {
 }
 
 export function PayDialog(props) {
-  const { store, ctx, staff, catalog, sums, account, onFinish, onCustomer, onClose } = props;
+  const { store, ctx, staff, ticket, catalog, sums, account, onFinish, onCustomer, onClose } = props;
   const methods = catalog.methods.filter((m) => m.Kind !== 'FromDeposit');
   const cash = methods.find((m) => m.Kind === 'Cash') ?? methods[0];
   const [paid, setPaid] = useState([]);
   const total = dec(sums.value?.totals.total ?? 0);
   const left = total.sub(sum(paid.map((p) => p.amount)));
   const cashBox = useRef(null);
+  const asks = !isManager(ctx) && needsApproval(ticket, sums.value?.cut);
   const nameOf = (id) => methods.find((m) => m.id === id)?.Name ?? '';
   const form = useForm({
     initial: { method: cash?.id ?? '', ...blankEntry, dueDate: addDays(ctx.businessDate, Number(catalog.settings.CreditDays ?? 0)), ...noApproval },
@@ -71,14 +73,16 @@ export function PayDialog(props) {
         form.set({ ...blankEntry, method: method.Kind === 'Cash' ? methods.find((m) => m.Kind !== 'Cash')?.id : cash?.id });
         return;
       }
-      await onFinish(next, method.Kind === 'OnCredit' ? await creditTerms(v, entry) : {});
+      await onFinish(next, await terms(v, method, entry));
     },
   });
-  const creditTerms = async (v, entry) => {
-    const over = overBy(account, entry.amount);
-    if (!over) return { dueDate: v.dueDate };
-    const who = await approve(v, { store, ctx, staff });
-    return { dueDate: v.dueDate, approvedBy: who.approvedBy, log: [{ action: 'Sold over the credit limit', subject: account.name, approver: who.name, detail: `${money(over, { currency: true })} over the limit of ${money(account.limit)}` }] };
+  const terms = async (v, { Kind }, entry) => {
+    const over = Kind === 'OnCredit' ? overBy(account, entry.amount) : null;
+    const { approvedBy, as } = over || asks ? await approve(v, { store, ctx, staff }) : {};
+    return {
+      approvedBy, as, dueDate: Kind === 'OnCredit' ? v.dueDate : undefined,
+      log: over ? [{ action: 'Sold over the credit limit', subject: account.name, approved: 'Credit', detail: `${money(over, { currency: true })} over the limit of ${money(account.limit)}` }] : [],
+    };
   };
   const v = form.values;
   const method = methods.find((m) => m.id === v.method);
@@ -93,13 +97,14 @@ export function PayDialog(props) {
     <${Choice} label="Paid by" options=${methods.map((m) => ({ value: m.id, label: m.Name }))} ...${form.field('method')} />
     ${method?.Kind === 'Cash' ? html`<div><${MoneyInput} key=${paid.length} label="Cash received" big autoFocus inputRef=${cashBox} min="0" ...${form.field('tendered')} form=${undefined} />
       <div style=${{ marginTop: 'var(--gap)' }}><${Row}><${Button} hotkey="F8" onClick=${exact}>Exact<//>${likelyNotes(left).map((x) => html`<${Button} key=${x} onClick=${() => { form.set({ tendered: x }); cashBox.current?.focus(); }}>${money(x).replace('.00', '')}<//>`)}<//></div></div>`
-      : html`<${OtherMeans} ...${{ store, ctx, staff, form, method, left, account, onCustomer, amount: now.amount }} />`}
+      : html`<${OtherMeans} ...${{ store, ctx, staff, form, method, left, account, onCustomer, asks, amount: now.amount }} />`}
+    ${asks && html`<${Notice} tone="wait" title="The lower price needs an approval">${money(sums.value.cut, { currency: true })} is taken off this sale. A supervisor has to agree.<//><${ApprovalFields} ...${{ store, ctx, staff, form }} />`}
     ${method?.Kind === 'Cash' && above(v.tendered) && html`<div role="status" style=${{ background: 'var(--sunk)', borderRadius: 'var(--radius)', padding: '12px 16px' }}><span class="hint">${partly ? 'Still to pay after this' : 'Change'}</span>
       <strong style=${{ display: 'block', fontSize: '2.5rem', lineHeight: 1.05, fontVariantNumeric: 'tabular-nums' }}>${money(partly ? now.left : now.change)}</strong></div>`}
   <//><//><//>`;
 }
 
-function OtherMeans({ store, ctx, staff, form, method, left, account, amount, onCustomer }) {
+function OtherMeans({ store, ctx, staff, form, method, left, account, amount, asks, onCustomer }) {
   const kind = method?.Kind;
   const over = kind === 'OnCredit' ? overBy(account, amount) : null;
   const label = { Card: 'Approval code on the slip', EWallet: 'Reference number', BankTransfer: 'Reference number' }[kind];
@@ -110,7 +115,7 @@ function OtherMeans({ store, ctx, staff, form, method, left, account, amount, on
       ${kind === 'Card' && html`<${TextInput} label="Last four digits" required autoComplete="off" placeholder="1234" ...${form.field('last4')} />`}<//>`}
     ${kind === 'Cheque' && html`<${Columns} min=${170}><${TextInput} label="Bank" ...${form.field('bank')} /><${TextInput} label="Cheque number" required ...${form.field('chequeNumber')} /><//>`}
     ${kind === 'OnCredit' && account.id && html`<${DateInput} label="To be paid by" required min=${ctx.businessDate} ...${form.field('dueDate')} />`}
-    ${over && html`<${Notice} tone="wait" title=${`${money(over, { currency: true })} over the credit limit`}>A supervisor has to agree.<//><${ApprovalFields} ...${{ store, ctx, staff, form }} />`}
+    ${over && html`<${Notice} tone="wait" title=${`${money(over, { currency: true })} over the credit limit`}>A supervisor has to agree.<//>${!asks && html`<${ApprovalFields} ...${{ store, ctx, staff, form }} />`}`}
   <//>`;
 }
 

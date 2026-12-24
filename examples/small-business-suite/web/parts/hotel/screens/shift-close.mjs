@@ -1,4 +1,4 @@
-import { html, Screen, Panel, Stack, Columns, MoneyInput, TextInput, Form, Notice, useForm, dec, money } from '../../../shell/kit.mjs';
+import { html, Screen, Panel, Stack, Columns, MoneyInput, TextInput, Form, Notice, OtherDevices, useForm, dec, money } from '../../../shell/kit.mjs';
 import { closeShift } from '../commands.mjs';
 import { said } from './common.mjs';
 import { CashCount, countGiven, countTotal } from './cash-count.mjs';
@@ -7,7 +7,7 @@ import { Sums } from './sums.mjs';
 
 const OTHERS = [['card', 'Card slips', ['Card']], ['cheque', 'Cheques', ['Cheque']], ['other', 'E-wallet and bank transfers', ['EWallet', 'BankTransfer']]];
 
-export function CloseShift({ ctx, run, report, onBack, onClosed }) {
+export function CloseShift({ store, ctx, run, report, onBack, onClosed }) {
   const { shift } = report;
   const { expected } = report;
   const asked = OTHERS.filter(([, , kinds]) => report.byMeans.some((m) => kinds.includes(m.means)));
@@ -29,6 +29,7 @@ export function CloseShift({ ctx, run, report, onBack, onClosed }) {
   const words = overShortWords(diff);
   return html`<${Screen} title=${`Close shift ${shift.Number}`} sub="Count the drawer, then compare.">
     <${Form} form=${form} big submitLabel="Close the shift" hotkey="F9" onCancel=${onBack} cancelLabel="Not yet"><${Stack}>
+      <${OtherDevices} store=${store} />
       <${Panel} title="1. Count the cash"><${CashCount} ...${form.field('count')} /><//>
       ${asked.length > 0 && html`<${Panel} title="2. Add up the slips"><${Columns} min=${200}>${asked.map(([key, label]) => html`<${MoneyInput} key=${key} label=${label} required min="0" hint=${`The payments add up to ${money(expected[key])}.`} ...${form.field(key)} />`)}<//><//>`}
       <${Panel} title=${`${asked.length > 0 ? 3 : 2}. Compare`}>

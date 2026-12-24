@@ -1,16 +1,16 @@
 import { html, Screen, Panel, Stack, Columns, Choice, DateRange, QuantityInput, Select, TextInput, MoneyInput, Form, Loading, useForm, useMemo, addDays, checkMoney } from '../../../shell/kit.mjs';
 import { book } from '../commands.mjs';
 import { SOURCES, NoShift, above, inUse, nightsText, said, useLists, useShift } from './common.mjs';
-import { DiscountFields, checkDiscount, isByLaw, noDiscount, toDiscount } from './discount.mjs';
+import { DiscountFields, checkDiscount, isByHand, isByLaw, noDiscount, toDiscount } from './discount.mjs';
 import { GuestFields, checkGuest, noGuest, toCustomer, useGuests } from './guest-fields.mjs';
 import { RoomPicker, pickOf, toRoom, useRooms } from './room-picker.mjs';
-import { anyApprover } from './approver.mjs';
-import { OwnPrice, belowList } from './own-price.mjs';
+import { AgreedBox, anyApprover, noApproval, runAgreed, useSecret } from './approver.mjs';
+import { belowList } from './own-price.mjs';
 import { PricePreview, usePrice } from './price.mjs';
 
 const start = (day) => ({
   kind: 'now', dates: { from: day, to: addDays(day, 1) }, rooms: [], guest: noGuest, adults: '1', children: '0', source: 'WalkIn', agent: '', notes: '', idShown: '',
-  discount: noDiscount, depositMethod: '', deposit: '', depositReference: '', eventName: '', reason: '', approvedBy: '',
+  discount: noDiscount, depositMethod: '', deposit: '', depositReference: '', eventName: '', reason: '', ...noApproval,
 });
 
 function toInput(v, { draft = false, staff } = {}) {
@@ -19,19 +19,19 @@ function toInput(v, { draft = false, staff } = {}) {
     customer: draft ? { LastName: 'Guest' } : toCustomer(v.guest),
     rooms: v.rooms.map(toRoom), arrival: v.dates.from, departure: v.dates.to, adults: Number(v.adults) || 1, children: Number(v.children) || 0,
     source: now ? 'WalkIn' : v.source, agent: !now && v.source === 'Agent' && v.agent ? v.agent : null, notes: v.notes.trim(),
-    discount: toDiscount(v.discount, { draft, staff }),
-    eventName: v.eventName.trim(), reason: v.reason.trim() || (draft ? 'Preview' : ''), approvedBy: v.approvedBy || (draft ? anyApprover(staff) : null),
+    discount: toDiscount(v.discount, { draft }),
+    eventName: v.eventName.trim(), reason: v.reason.trim() || (draft ? 'Preview' : ''), ...(draft && { approvedBy: anyApprover(staff) }),
     deposit: !draft && above(readable(v.deposit)) ? { method: v.depositMethod, amount: v.deposit, reference: v.depositReference.trim() } : null,
     checkInNow: now, idShown: now ? v.idShown.trim() : '',
   };
 }
 const readable = (text) => (checkMoney(text) ? '0' : text || '0');
 
-const check = (day, methods, ctx) => (v) => ({
+const check = (day, methods) => (v) => ({
   dates: !(v.dates.from < v.dates.to) ? 'Choose both dates.' : v.kind === 'now' && v.dates.from !== day ? 'A walk-in arrives today. Choose Coming later for another day.' : '',
   rooms: v.rooms.length ? '' : 'Choose at least one room.',
   guest: checkGuest(v.guest),
-  discount: checkDiscount(v.discount, ctx),
+  discount: checkDiscount(v.discount),
   agent: v.kind !== 'now' && v.source === 'Agent' && !v.agent && 'Choose the agent.',
   depositMethod: above(readable(v.deposit)) && !v.depositMethod && 'Choose how the deposit is paid.',
   depositReference: above(readable(v.deposit)) && methods.find((m) => m.id === v.depositMethod)?.NeedsReference && !v.depositReference.trim() && 'Type the reference number.',
@@ -51,18 +51,20 @@ function Filled({ store, ctx, run, navigate, params, lists }) {
   const form = useForm({
     draft: params.room ? null : 'hotel-booking',
     initial: { ...start(day), ...picked },
-    check: check(day, methods, ctx),
+    check: check(day, methods),
     submit: async (v) => {
-      const done = await run(book, toInput(v), {
+      const done = await runAgreed({ store, ctx, run, staff: lists.staff }, book, toInput(v), asking.typed.current, isAgreed(v), {
         saved: said(v.kind === 'now' ? 'Booking saved and guest checked in' : 'Booking saved', v.kind === 'now' ? 'Take the payment here when the guest is ready.' : 'The rooms are held for these nights.'),
       });
       navigate('hotel-bill', { id: done.result.id });
       return done;
     },
   });
+  const asking = useSecret(form);
   const v = form.values;
   const rooms = useRooms(store, v.dates.from, v.dates.to);
   const chosen = (rooms.value ?? []).filter((r) => v.rooms.some((p) => p.room === r.id));
+  const isAgreed = (x) => isByHand(x.discount) || x.rooms.some((p) => belowList(p, chosen.find((r) => r.id === p.room)));
   const priced = v.rooms.length > 0 && v.dates.from < v.dates.to && chosen.every((r) => r.free);
   const draft = useMemo(() => (priced ? toInput(v, { draft: true, staff: lists.staff }) : null), [JSON.stringify(v), priced]);
   const price = usePrice(store, ctx, book, draft);
@@ -81,8 +83,7 @@ function Filled({ store, ctx, run, navigate, params, lists }) {
         <${Choice} label="The guest is" value=${v.kind} onValue=${setKind} options=${[{ value: 'now', label: 'Here now, walk in' }, { value: 'later', label: 'Coming later' }]} />
         <${DateRange} nights label="Stay" ...${form.field('dates')} />
       <//><//>
-      <${Panel} title="2. Room"><${RoomPicker} entering=${v.kind === 'now'} run=${run} rooms=${rooms} picks=${v.rooms} onValue=${field.onValue} error=${field.error} />
-        <${OwnPrice} form=${form} ctx=${ctx} staff=${lists.staff} show=${v.rooms.some((p) => belowList(p, chosen.find((r) => r.id === p.room)))} /><//>
+      <${Panel} title="2. Room"><${RoomPicker} entering=${v.kind === 'now'} run=${run} rooms=${rooms} picks=${v.rooms} onValue=${field.onValue} error=${field.error} /><//>
       <${Panel} title="3. Guest"><${Stack}>
         <${GuestFields} guests=${guests} ...${form.field('guest')} />
         <${Columns} min=${200}>
@@ -95,8 +96,9 @@ function Filled({ store, ctx, run, navigate, params, lists }) {
         ${chosen.some((r) => r.type?.Use === 'Function') && html`<${TextInput} label="Name of the event" placeholder="Family reunion" ...${form.field('eventName')} />`}
         <${TextInput} label="Notes" ...${form.field('notes')} />
       <//><//>
-      <${Panel} title="4. Discount"><${DiscountFields} ctx=${ctx} label="Does a discount apply?" staff=${lists.staff} each="night" ...${form.field('discount')} />
-        ${isByLaw(v.discount.kind) && v.rooms.length > 1 && html`<p class="hint">With more than one room, the same head count is used in each room. For different rooms, save without a discount and give it on the bill.</p>`}<//>
+      <${Panel} title="4. Discount"><${Stack}><${DiscountFields} label="Does a discount apply?" each="night" ...${form.field('discount')} />
+        ${isByLaw(v.discount.kind) && v.rooms.length > 1 && html`<p class="hint">With more than one room, the same head count is used in each room. For different rooms, save without a discount and give it on the bill.</p>`}
+        <${AgreedBox} ...${{ store, ctx, form: asking, staff: lists.staff }} when=${isAgreed(v)} reasonLabel="Why is the price lower?" /><//><//>
       <${Panel} title="5. Price"><${PricePreview} price=${price} both=${v.discount.promo} paid=${readable(v.deposit)} waiting="Choose the dates and a room to see the price." /><//>
       <${Panel} title="6. Deposit, if any"><${Stack}>
         ${shift ? html`<${Columns} min=${200}>

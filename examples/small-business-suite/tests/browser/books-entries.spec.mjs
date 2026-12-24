@@ -149,4 +149,13 @@ await check('books-voucher', 'money paid out and money brought to the bank', asy
   await sees('30,000.00');
   await main.getByText('5,000.00', { exact: true }).first().waitFor();
   await keep('deposits');
+  await main.locator('tbody tr').first().getByRole('button').first().click();
+  await button('Void it', dialog).click();
+  await because('Counted twice');
+  await button('Void the deposit').click();
+  await page.getByText(/is void$/).last().waitFor();
+  await closed();
+  await main.getByText('void', { exact: true }).first().or(main.getByText('Void', { exact: true }).first()).first().waitFor();
+  await sees('35,000.00');
+  await keep('deposit-void');
 });

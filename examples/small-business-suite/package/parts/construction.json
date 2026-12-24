@@ -1128,6 +1128,9 @@
          "type": "string",
          "minLength": 1
         },
+        "Estimate": {
+         "type": "string"
+        },
         "Percent": {
          "type": "number",
          "minimum": 0,
@@ -1340,7 +1343,7 @@
        "value": "{{let.next}}"
       }
      ],
-     "message": "Another entry was posted to this project at the same time. Try again."
+     "message": "Somebody else changed this at the same moment. Look at the project again."
     },
     {
      "name": "fields-of-the-kind",
@@ -1619,6 +1622,31 @@
          "message": "A work item on this billing is not of this project."
         },
         {
+         "kind": "state",
+         "ref": "{{Item}}",
+         "contentType": "estimateItem",
+         "op": "eq",
+         "value": "Listed",
+         "message": "A work item on this billing is not in the signed contract."
+        },
+        {
+         "kind": "field",
+         "ref": "{{Item}}",
+         "contentType": "estimateItem",
+         "field": "Estimate",
+         "op": "eq",
+         "value": "{{Estimate}}",
+         "message": "A work item on this billing is not in the signed contract."
+        },
+        {
+         "kind": "state",
+         "ref": "{{Estimate}}",
+         "contentType": "estimate",
+         "op": "eq",
+         "value": "Accepted",
+         "message": "A work item on this billing is not in the signed contract."
+        },
+        {
          "kind": "field",
          "field": "Amount",
          "op": "gte",
@@ -1821,7 +1849,15 @@
        "kind": "value",
        "value": "{{= GrossToDate - PreviousGross - round((GrossToDate - PreviousGross) * RetentionRate, 2) - Recovery }}",
        "as": "net"
-      }
+      },
+      {
+       "kind": "sum",
+       "contentType": "projectEntry",
+       "where": "Project={{Project}}",
+       "sum": "Gross",
+       "as": "billed"
+      },
+      {"kind":"value","value":"{{= let.contract - let.billed }}","as":"room"}
      ],
      "all": [
       {
@@ -1837,6 +1873,16 @@
        "op": "lte",
        "value": "{{let.contract}}",
        "message": "The advance would be above the contract, {{let.contract}}."
+      },
+      {
+       "kind": "field",
+       "field": "let.left",
+       "op": "lte",
+       "value": "{{let.room}}",
+       "if": [
+        {"kind":"field","field":"Kind","op":"eq","value":"Advance"}
+       ],
+       "message": "The advance not yet taken back would be above the work still to bill, {{let.room}}."
       },
       {
        "kind": "field",
@@ -2077,6 +2123,8 @@
     {"name":"Party","displayName":"Supplier or subcontractor","type":"string"},
     {"name":"Worker","displayName":"Worker","type":"reference","referenceType":"worker"},
     {"name":"Overtime","displayName":"Overtime","type":"bool"},
+    {"name":"TimeKey","displayName":"Worker, day and kind of time","type":"string"},
+    {"name":"Place","displayName":"Place in that time","type":"int","validationRules":{"min":1}},
     {"name":"Item","displayName":"Item","type":"reference","referenceType":"item"},
     {"name":"Qty","displayName":"Quantity","type":"decimal","isRequired":true},
     {"name":"Unit","displayName":"Unit","type":"string","isRequired":true},
@@ -2157,7 +2205,8 @@
    ],
    "uniqueness": [
     {"name":"ReversedOnce","fields":["Reverses"]},
-    {"name":"PostedOnce","fields":["SourceKey"]}
+    {"name":"PostedOnce","fields":["SourceKey"]},
+    {"name":"OnePlaceInTheDay","fields":["TimeKey","Place"]}
    ],
    "rules": [
     {
@@ -2403,6 +2452,66 @@
       {"kind":"field","field":"let.reverses","op":"empty","value":""}
      ],
      "message": "A reversal must carry the exact opposite of the entry it reverses."
+    },
+    {
+     "name": "one-day-a-worker",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Labour"},
+      {"kind":"field","field":"Worker","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"value","value":"{{Worker}}|{{BusinessDate}}|{{= ifeq(Overtime, 'true', 'Overtime', 'Day') }}","as":"own"},
+      {"kind":"field","ref":"{{Reverses}}","contentType":"projectCost","field":"TimeKey","as":"of"},
+      {"kind":"count","contentType":"projectCost","where":"TimeKey={{TimeKey}}","as":"held"},
+      {"kind":"sum","contentType":"projectCost","where":"TimeKey={{TimeKey}}","sum":"Qty","as":"worked"},
+      {"kind":"sum","contentType":"projectCost","where":"TimeKey={{TimeKey}};Project={{Project}}","sum":"Qty","as":"here"},
+      {
+       "kind": "value",
+       "value": "{{= let.held + 1 }}",
+       "as": "next"
+      },
+      {"kind":"value","value":"{{= let.worked + Qty }}","as":"after"}
+     ],
+     "all": [
+      {"kind":"field","field":"TimeKey","op":"eq","value":"{{let.own}}","if":[{"kind":"field","field":"Reverses","op":"empty","value":""}]},
+      {"kind":"field","field":"TimeKey","op":"eq","value":"{{let.of}}","if":[{"kind":"field","field":"Reverses","op":"notEmpty","value":""}]},
+      {
+       "kind": "field",
+       "field": "let.after",
+       "op": "lte",
+       "value": "1",
+       "if": [
+        {"kind":"field","field":"Reverses","op":"empty","value":""},
+        {"kind":"field","field":"Overtime","op":"ne","value":"true"}
+       ],
+       "message": "This worker would have more than one day on {{BusinessDate}}. Mark the extra time as overtime."
+      },
+      {
+       "kind": "field",
+       "field": "let.here",
+       "op": "lte",
+       "value": "0",
+       "if": [
+        {"kind":"field","field":"Reverses","op":"empty","value":""},
+        {"kind":"field","field":"Overtime","op":"eq","value":"true"}
+       ],
+       "message": "The overtime of this worker on {{BusinessDate}} is already written for this project."
+      },
+      {"kind":"field","field":"Place","op":"gte","value":"{{let.next}}"},
+      {"kind":"field","field":"Place","op":"lte","value":"{{let.next}}"}
+     ],
+     "message": "Somebody else changed this at the same moment. Look at the day of this worker again."
+    },
+    {
+     "name": "time-of-labour-only",
+     "when": "Save",
+     "all": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Labour","if":[{"kind":"field","field":"TimeKey","op":"notEmpty","value":""}]},
+      {"kind":"field","field":"Worker","op":"notEmpty","value":"","if":[{"kind":"field","field":"TimeKey","op":"notEmpty","value":""}]},
+      {"kind":"field","field":"Kind","op":"eq","value":"Labour","if":[{"kind":"field","field":"Worker","op":"notEmpty","value":""}]}
+     ],
+     "message": "Only labour is the time of a worker."
     },
     {
      "name": "written-once",

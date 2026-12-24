@@ -1,6 +1,7 @@
 // A small hotel in memory, made for one comparison and worked with the same commands and reports the screens use.
 import { dec } from '../../engine/decimal.mjs';
 import { LocalStore } from '../../engine/local-store.mjs';
+import { run } from '../../engine/run.mjs';
 import { packageDocument, selfTransitions } from '../../package/suite.mjs';
 import { ACCOUNTS } from '../../parts/books/chart.mjs';
 import * as commands from '../../parts/hotel/commands.mjs';
@@ -80,10 +81,9 @@ export class Desk {
     return (await this.addAll([[contentType, data]]))[0];
   }
 
+  /** The owner is signed in, so what needs an approval gets it from the owner, by the same helper as on the screens. */
   async do(name, input) {
-    const { steps, key, result } = await commands[name](this.store, input, this.ctx);
-    if (steps.length > 0) await this.store.batch(steps, { key });
-    return result;
+    return (await run(this.store, commands[name], input, this.ctx)).result;
   }
 
   /** Whether the suite would do this, without doing it. */
@@ -189,23 +189,14 @@ export class Desk {
     return isAbove(amount) ? this.do('takeDeposit', { booking, method: 'Cash', amount: String(amount) }) : null;
   }
 
-  senior(booking, share) {
-    return this.do('applyDiscount', seniorOf(booking, share));
-  }
-
-  /** What the store would be asked to write for this discount, without writing it. */
-  async planSenior(booking, share) {
-    return (await commands.applyDiscount(this.store, seniorOf(booking, share), this.ctx)).steps;
+  senior(booking, { entitled = 1, people = 1, lines } = {}) {
+    const ids = Array.from({ length: entitled }, (_, i) => `sample ${i + 1}`);
+    return this.do('applyDiscount', { booking, lines, discount: { kind: 'Senior', people, entitled, ids, names: ids } });
   }
 
   promo(booking, { percent, amount, lines }) {
     return this.do('applyDiscount', { booking, lines, discount: { kind: 'Promo', percentOff: percent, amountOff: amount } });
   }
-}
-
-function seniorOf(booking, { entitled = 1, people = 1, lines } = {}) {
-  const ids = Array.from({ length: entitled }, (_, i) => `sample ${i + 1}`);
-  return { booking, lines, discount: { kind: 'Senior', people, entitled, ids, names: ids } };
 }
 
 /** What a discount is meant to take off, by its kind: { percent, amount }, or null for nothing. */

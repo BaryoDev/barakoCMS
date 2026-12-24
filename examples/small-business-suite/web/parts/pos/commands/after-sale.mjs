@@ -2,7 +2,7 @@
 import {
   ZERO, amountFrom, command, create, dec, fail, isBlank, itemsFor, listAll, nowText, orZero, peso, qtyFrom, reasonOf, shareOf, stored, sumOf, transition, unitFor,
 } from '../../inventory/commands/common.mjs';
-import { ownApproval } from '../../hotel/commands/approvals.mjs';
+import { approvalFor } from '../../shared/approval.mjs';
 import { bringIn, openLevels } from '../../inventory/commands/stock.mjs';
 import { loadSale, methodIn, openAccounts, paymentStep, positionOf, refundSteps, refundable, settle } from './money.mjs';
 import { discountOf } from './pricing.mjs';
@@ -18,8 +18,8 @@ export async function returnGoods(store, input, ctx) {
   const loaded = await loadSale(store, input.sale);
   const { sale } = loaded;
   if (sale.Kind === 'Return' || sale.state !== 'Completed') fail('Only a finished sale can have goods returned.', 'sale');
-  const approvedBy = input.approvedBy ?? await ownApproval(store, at);
-  if (!approvedBy) fail('A return needs someone who approves it.', 'approvedBy');
+  const reason = reasonOf(input, 'this return');
+  const { approve } = await approvalFor(store, input, at, 'A return');
   const chosen = chooseLines(loaded, input.lines);
   const items = await itemsFor(store, chosen.map(({ line }) => line.Item));
   const levels = await openLevels(store, chosen.filter(({ line }) => line.Level).map(({ line }) => ({ item: items.get(line.Item), location: line.Location })));
@@ -27,11 +27,13 @@ export async function returnGoods(store, input, ctx) {
   const id = at.id();
   const head = create('sale', id, {
     Key: id, Kind: 'Return', ReturnOf: sale.id, Customer: sale.Customer, CustomerName: sale.CustomerName, Shift: shift.id, Cashier: input.cashier ?? shift.Cashier, Location: sale.Location,
-    BusinessDate: shift.BusinessDate, OpenedAt: nowText(at), Reason: reasonOf(input, 'this return'), ApprovedBy: approvedBy,
+    BusinessDate: shift.BusinessDate, OpenedAt: nowText(at), Reason: reason,
   });
   const made = chosen.map((one, index) => ({ ...one, data: returnedLine(at, id, index + 1, one) }));
   const total = sumOf(made, ({ data }) => store.preview('saleLine', data).LineTotal).neg();
-  const money = await giveBack(store, at, shift, loaded, { id, total, refunds: input.refunds, approvedBy });
+  const agreed = approve({ action: 'Return', subject: sale.id, amount: total, reason });
+  head.data.Approval = agreed.id;
+  const money = await giveBack(store, at, shift, loaded, { id, total, refunds: input.refunds, approve: (amount) => approve({ action: 'Refund', subject: id, amount, reason }) });
   const lines = made.flatMap(({ line, data, qty, before, damaged }) => {
     const step = create('saleLine', at.id(), data);
     if (!line.Level || damaged) return [step];
@@ -39,7 +41,7 @@ export async function returnGoods(store, input, ctx) {
   });
   const finish = transition(id, 'Complete', { Total: stored(total.neg()), CompletedAt: nowText(at), Tenders: money.steps.length, Shift: shift.id, Cashier: input.cashier ?? shift.Cashier, BusinessDate: shift.BusinessDate });
   const all = loaded.lines.every((line) => made.filter((one) => one.line.id === line.id).reduce((left, one) => left.sub(one.qty), leftOf(loaded, line)).isZero());
-  const steps = [head, ...await basicGoodsBack(store, at, sale, id, made), ...money.steps, ...lines, finish, ...(all ? [transition(sale.id, 'MarkReturned')] : [])];
+  const steps = [agreed, ...money.approvals, head, ...await basicGoodsBack(store, at, sale, id, made), ...money.steps, ...lines, finish, ...(all ? [transition(sale.id, 'MarkReturned')] : [])];
   return command(at, steps, { id, sale: id, total: stored(total), refunded: stored(money.refunded), offAccount: stored(money.offAccount), warnings: levels.warnings }, TOO_MANY);
 }
 
@@ -63,22 +65,24 @@ function chooseLines(loaded, wanted) {
 
 /** The line that takes back part of a sold line: its share of what was paid, with the VAT that was in it and the discount that was given. */
 function returnedLine(at, sale, number, { line, qty, before, damaged }) {
+  const part = (amount) => stored(shareOf(amount, line.Qty, before, qty).neg());
   return {
     Sale: sale, LineNo: number, ReturnOf: line.id, Item: line.Item, Description: line.Description, Category: line.Category, Unit: line.Unit, Factor: line.Factor, Location: line.Location,
-    BusinessDate: at.businessDate, VatClass: line.VatClass, Qty: qty.neg().toNumber(), UnitPrice: unitFor(shareOf(line.LineTotal, line.Qty, before, qty), qty), PriceIncludesVat: true,
+    BusinessDate: at.businessDate, VatClass: line.VatClass, Qty: qty.neg().toNumber(), VatBack: part(line.VatAmount), ExemptBack: part(line.ExemptSales), UnitPrice: unitFor(shareOf(line.LineTotal, line.Qty, before, qty), qty), PriceIncludesVat: true,
     VatRate: line.RemovesVat ? 0 : line.VatRate, DiscountKind: line.DiscountKind, DiscountIds: line.DiscountIds, DiscountNames: line.DiscountNames,
     DiscountBack: stored(shareOf(discountOf(line), line.Qty, before, qty)), UnitCost: damaged ? 0 : line.UnitCost,
   };
 }
 
-async function giveBack(store, at, shift, loaded, { id, total, refunds, approvedBy }) {
+async function giveBack(store, at, shift, loaded, { id, total, refunds, approve }) {
   const methods = await listAll(store, 'payMethod');
   const sources = refundable(loaded);
   const account = sources.filter((p) => p.Kind === 'OnAccount');
   const owed = positionOf(loaded).owed;
   const offAccount = account.length === 0 || owed.cmp(0) <= 0 ? ZERO : (owed.cmp(total) < 0 ? owed : total);
   const refunded = total.sub(offAccount);
-  const to = { sale: id, customer: loaded.sale.Customer, approvedBy };
+  const approvals = [];
+  const to = { sale: id, customer: loaded.sale.Customer, approve: keptIn(approvals, approve) };
   const steps = offAccount.isZero() ? [] : refundSteps(at, shift, account, { ...to, method: methodIn(methods, 'OnCredit'), amount: offAccount, seq: 1 });
   if (!refunded.isZero()) {
     if (!refunds?.length) fail(`Choose how ${peso(refunded)} is given back.`, 'method');
@@ -88,8 +92,13 @@ async function giveBack(store, at, shift, loaded, { id, total, refunds, approved
       steps.push(...refundSteps(at, shift, money, { ...to, method, amount, payment, seq: steps.length + 1 }));
     }
   }
-  return { steps, refunded, offAccount };
+  return { steps, approvals, refunded, offAccount };
 }
+
+const keptIn = (approvals, approve) => (amount) => {
+  approvals.push(approve(amount));
+  return approvals.at(-1).id;
+};
 
 /** Basic goods brought back in no longer count for the weekly amount. */
 async function basicGoodsBack(store, at, sale, id, made) {
@@ -106,19 +115,21 @@ export async function cancelLayaway(store, input, ctx) {
   const { sale, payments } = loaded;
   if (sale.Kind !== 'Layaway' || sale.state !== 'Open') fail('This is not an open layaway.', 'sale');
   const held = positionOf(loaded).deposit;
+  const approvals = [];
   const steps = [];
+  const reason = reasonOf(input, 'cancelling the layaway');
   const last = payments.reduce((top, p) => Math.max(top, p.Seq ?? 0), 0);
   if (!held.isZero()) {
-    const approvedBy = input.approvedBy ?? await ownApproval(store, at);
-    if (!approvedBy) fail('Giving a deposit back needs someone who approves it.', 'approvedBy');
+    const { approve } = await approvalFor(store, input, at, 'Giving a deposit back');
+    const agreed = keptIn(approvals, (amount) => approve({ action: 'DepositReturn', subject: sale.id, amount, reason }));
     if (!input.refunds?.length) fail(`Choose how the deposit of ${peso(held)} is given back.`, 'method');
     const sources = refundable(loaded);
     for (const { method, amount, payment } of settle(await listAll(store, 'payMethod'), input.refunds, held)) {
       if (method.Kind === 'OnCredit') fail('A deposit is given back in money.', 'method');
-      steps.push(...refundSteps(at, shift, sources, { sale: sale.id, customer: sale.Customer, approvedBy, method, amount, payment, seq: last + steps.length + 1 }));
+      steps.push(...refundSteps(at, shift, sources, { kind: 'DepositReturn', sale: sale.id, customer: sale.Customer, approve: agreed, method, amount, payment, seq: last + steps.length + 1 }));
     }
   }
-  return command(at, [...steps, transition(sale.id, 'Cancel', { EndReason: reasonOf(input, 'cancelling the layaway') })], { id: sale.id, refunded: stored(held) });
+  return command(at, [...approvals, ...steps, transition(sale.id, 'Cancel', { EndReason: reason })], { id: sale.id, refunded: stored(held) });
 }
 
 /**

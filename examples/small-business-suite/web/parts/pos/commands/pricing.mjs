@@ -13,9 +13,10 @@ export const shopSettings = async (store) => (await first(store, 'shopSetting'))
 export const weekOf = (day) => addDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
 
 /**
- * input: { lines: [{ item, unit, qty, price, priceReason, percentOff, amountOff }], approvedBy,
+ * input: { lines: [{ item, unit, qty, price, priceReason, percentOff, amountOff }],
  *          discount: { kind: 'Senior'|'PWD'|'Athlete', id, name, usedElsewhere } or { kind: 'Promo'|'Manual', percentOff, amountOff, reason } }
- * gives { lines: [{ data, item, shown }], total, basic: { id, week, amount } or null, warnings }.
+ * gives { lines: [{ data, item, shown }], total, cut, basic: { id, week, amount } or null, warnings }. `cut` is what is taken off without the law
+ * asking for it, and the least an approval must allow.
  */
 export async function priceTicket(store, input, ctx) {
   if (!input.lines?.length) fail('Add at least one item.', 'lines');
@@ -29,12 +30,12 @@ export async function priceTicket(store, input, ctx) {
   const discount = checkedDiscount(context);
   const basic = discount ? await applyDiscount(context, priced, discount) : null;
   const lines = priced.map(({ data, item }) => ({ data, item, shown: store.preview('saleLine', data) }));
-  return { lines, total: sumOf(lines.map((line) => line.shown), 'LineTotal'), basic, warnings: context.warnings };
+  return { lines, total: sumOf(lines.map((line) => line.shown), 'LineTotal'), cut: sumOf(lines.map((line) => line.shown), 'Reduced'), basic, warnings: context.warnings };
 }
 
-async function plainLine({ store, input, tax, items, terms, day }, line) {
+async function plainLine({ store, tax, items, terms, day }, line) {
   const item = items.get(line.item);
-  if (item.Inactive) fail(`${item.Name} is no longer sold.`, 'lines');
+  if (item.Inactive && isBlank(line.keptPrice)) fail(`${item.Name} is no longer sold.`, 'lines');
   const found = await unitOf(store, item, line.unit);
   const unit = isBlank(line.keptPrice) ? found : { ...found, price: line.keptPrice };
   const price = isBlank(line.price) ? unit.price : numberFrom(line.price, 'price', 'The price')?.toNumber();
@@ -44,10 +45,9 @@ async function plainLine({ store, input, tax, items, terms, day }, line) {
   const lowered = !isBlank(unit.price) && dec(price).cmp(unit.price) < 0;
   const own = !isBlank(line.percentOff) || !isBlank(line.amountOff);
   if (lowered && isBlank(line.priceReason)) fail(`Say why ${item.Name} is sold below its price of ${peso(unit.price)}.`, 'priceReason');
-  if ((lowered || own) && !input.approvedBy) fail('A lower price needs someone who approves it.', 'approvedBy');
   const data = {
     Item: item.id, Description: item.Name, Category: item.Category, Unit: unit.name, Factor: unit.factor, BusinessDate: day, Qty: qtyFrom(line.qty).toNumber(),
-    UnitPrice: price, ListPrice: unit.price, PriceReason: line.priceReason, ApprovedBy: lowered || own ? input.approvedBy : undefined, VatClass: vatClass,
+    UnitPrice: price, ListPrice: unit.price, PriceReason: line.priceReason, VatClass: vatClass,
     PriceIncludesVat: tax.PricesIncludeVat, VatRate: tax.VatRegistered && vatClass === 'Vatable' ? tax.VatRate : 0, DiscountKind: own ? 'Promo' : 'None',
     PercentOff: line.percentOff, AmountOff: line.amountOff, UnitCost: item.TrackStock ? undefined : orZero(item.Cost).toNumber(),
   };
@@ -63,16 +63,15 @@ function checkedDiscount({ input }) {
   }
   if (!['Promo', 'Manual'].includes(discount.kind)) fail('This discount is not set up for the till.', 'discount');
   if (isBlank(discount.percentOff) === isBlank(discount.amountOff)) fail('Write a percent or an amount, not both.', 'discount');
-  if (!input.approvedBy) fail('This discount needs someone who approves it.', 'approvedBy');
   if (isBlank(discount.reason)) fail('Write the reason for the discount.', 'reason');
   return discount;
 }
 
 const applyDiscount = (context, priced, discount) => (isStatutory(discount.kind) ? statutory(context, priced, discount) : wholeTicket(context, priced, discount));
 
-function wholeTicket({ store, input }, priced, { kind, percentOff, amountOff, reason }) {
+function wholeTicket({ store }, priced, { kind, percentOff, amountOff, reason }) {
   if (priced.some(({ data }) => data.DiscountKind !== 'None')) fail('Give a discount on the lines or on the whole ticket, not both.', 'discount');
-  const common = { DiscountKind: kind, PriceReason: reason, ApprovedBy: input.approvedBy };
+  const common = { DiscountKind: kind, PriceReason: reason };
   if (!isBlank(percentOff)) {
     for (const { data } of priced) Object.assign(data, common, { PercentOff: percentOff });
     return null;
@@ -126,7 +125,7 @@ async function statutory(context, priced, discount) {
 }
 
 function withoutPromo(data) {
-  const { PercentOff, AmountOff, PriceReason, ApprovedBy, ...rest } = data;
+  const { PercentOff, AmountOff, PriceReason, ...rest } = data;
   return { ...rest, UnitPrice: data.ListPrice ?? data.UnitPrice };
 }
 
@@ -144,13 +143,13 @@ async function basicLeft(store, settings, discount, week) {
   return left.cmp(0) > 0 ? left : ZERO;
 }
 
-/** The ticket worked out for the screen, with nothing saved: { lines, totals, warnings }. */
+/** The ticket worked out for the screen, with nothing saved: { lines, totals, cut, warnings }. */
 export async function quote(store, input, ctx) {
   const priced = await priceTicket(store, input, ctx);
   const shown = priced.lines.map(({ shown: line }) => line);
   const total = (field) => stored(sumOf(shown, field));
   return {
-    lines: shown, warnings: priced.warnings,
+    lines: shown, warnings: priced.warnings, cut: stored(priced.cut),
     totals: {
       gross: total('Gross'), statutoryDiscount: stored(sumOf(shown.filter((line) => isStatutory(line.DiscountKind)), discountOf)),
       otherDiscount: stored(sumOf(shown.filter((line) => !isStatutory(line.DiscountKind)), discountOf)), lessVat: total('LessVat'), vat: total('VatAmount'), total: stored(priced.total),

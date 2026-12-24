@@ -3,10 +3,13 @@ import {
   useAction, useConfirm, useForm, useLoad, useState, checkMoney, money, showDate, sum,
 } from '../../../shell/kit.mjs';
 import { CODES } from '../chart.mjs';
-import { payVoucher, voidVoucher } from '../commands.mjs';
+import { payVoucher, voidVoucher, voucherLimit } from '../commands.mjs';
+import { CommandError } from '../../../engine/errors.mjs';
+import { ApproveDialog, withApproval } from '../../shared/approval-dialog.mjs';
 import { voucherList } from '../reports.mjs';
 import { typed, useChart, useShown } from './common.mjs';
 import { Paper, ReportPage, Signatures } from './report.mjs';
+import { FinalPaper, useFinal } from './final.mjs';
 
 export const VoidTag = ({ voided }) => voided && html` <${StatusTag} tone="bad">Void<//>`;
 export const withVoid = (key) => (row) => (row.voided ? `${row[key]} (void)` : row[key]);
@@ -26,15 +29,16 @@ export function VouchersScreen({ store, ctx, run, navigate, params }) {
     main=${html`<${Button} main icon="plus" onClick=${() => navigate('books-voucher')}>Pay money out<//>`}
     load=${(range) => voucherList(store, { ...range, all: true })} columns=${() => listColumns(nameOf)} sort="-number" onOpen=${(row) => setShown(row.id)}
     empty=${{ title: 'No money was paid out on these days', body: 'Choose other days, or write a voucher.' }} />
-    ${shown && html`<${VoucherDialog} ...${{ store, ctx, run, nameOf }} id=${shown} onClose=${() => setShown('')} />`}`;
+    ${shown && html`<${VoucherDialog} ...${{ store, ctx, run, navigate, nameOf }} id=${shown} onClose=${() => setShown('')} />`}`;
 }
 
-function VoucherDialog({ store, ctx, run, nameOf, id, onClose }) {
+function VoucherDialog({ store, ctx, run, navigate, nameOf, id, onClose }) {
   const read = useLoad(async () => (await voucherList(store, { all: true })).rows.find((row) => row.id === id) ?? null, [store, id]);
   const [printing, setPrinting] = useState(false);
   const ask = useConfirm();
   const act = useAction();
   const voucher = read.value;
+  const final = useFinal(store, voucher);
   const columns = [
     { key: 'account', title: 'Account', value: (line) => nameOf(line.Account), wrap: true }, { key: 'Memo', title: 'Note', wrap: true }, { key: 'Amount', title: 'Amount', type: 'money', total: true },
   ];
@@ -50,10 +54,11 @@ function VoucherDialog({ store, ctx, run, nameOf, id, onClose }) {
       <${Signatures} names=${['Prepared by', 'Approved by', 'Received by']} />
     <//>`;
   }
-  const footer = voucher && html`${!voucher.voided && store.can('transition', 'cashVoucher', 'Void') && html`<${Button} danger busy=${act.busy} onClick=${cancel}>Void it<//>`}<${Button} main icon="print" onClick=${() => setPrinting(true)}>Print<//>`;
+  const footer = voucher && html`${!voucher.voided && final === false && store.can('transition', 'cashVoucher', 'Void') && html`<${Button} danger busy=${act.busy} onClick=${cancel}>Void it<//>`}<${Button} main icon="print" onClick=${() => setPrinting(true)}>Print<//>`;
   return html`<${Dialog} open title=${voucher ? `Voucher ${voucher.number}` : 'Voucher'} onClose=${onClose} footer=${footer}>
     <${Loading} of=${read}>${() => (voucher ? html`<${Stack}>
       ${voucher.voided && html`<${Notice} tone="bad" title="This voucher is void">${voucher.voidReason}<//>`}
+      ${final && !voucher.voided && html`<${FinalPaper} ...${{ store, navigate }} what="voucher" />`}
       <${Facts} items=${facts} /><${DataTable} caption="What it paid" columns=${columns} rows=${voucher.lines} rowKey=${(line) => voucher.lines.indexOf(line)} phone="cards" />
     <//>` : html`<${Notice} tone="wait">This voucher is no longer there.<//>`)}<//>
   <//>`;
@@ -87,16 +92,33 @@ function CostLines({ form, ctx, options }) {
   <//>`;
 }
 
+/** A clerk's large amount waits here for the owner or a supervisor. What was typed stays in the form behind it. */
+function useLargeAmount({ store, ctx }) {
+  const read = useLoad(async () => ({ limit: await voucherLimit(store, ctx), staff: (await store.list('staff')).map(({ id, data }) => ({ id, ...data })) }), [store]);
+  const [asked, setAsked] = useState(null);
+  const { limit = null, staff = [] } = read.value ?? {};
+  const isLarge = (total) => Boolean(limit) && total.cmp(limit) > 0;
+  const ask = (question) => new Promise((resolve, reject) => { setAsked({ ...question, resolve, reject }); });
+  const stop = () => { asked.reject(new CommandError('Nothing was paid. This amount needs the approval of the owner or a supervisor.')); setAsked(null); };
+  const box = asked && html`<${ApproveDialog} ...${{ store, ctx, staff }} title=${asked.title} submitLabel="Approve and pay" onYes=${async (who) => asked.resolve(await asked.onYes(who))} onClose=${stop}>
+    <p>Above ${money(limit, { currency: true })} a voucher needs the owner or a supervisor.</p><//>`;
+  return { box, ask, isLarge, limit };
+}
+
 /** Money out: who, what for, from where. The journal entry is made with it. */
 export function VoucherForm({ store, ctx, run, navigate }) {
   const chart = useChart(store);
+  const large = useLargeAmount({ store, ctx });
   const form = useForm({
     draft: 'books-voucher', initial: { date: ctx.businessDate, payee: '', purpose: '', paidFrom: CODES.cash, reference: '', inputVat: '', fund: '', lines: [oneLine('1')] },
     check: checkVoucher,
     submit: async ({ lines, fund, inputVat, ...values }) => {
       const input = { ...values, inputVat: inputVat || undefined, lines: lines.map(({ id, ...line }) => ({ ...line, fund: fund || undefined })) };
-      const total = money(sum([...lines.map((line) => typed(line.amount)), typed(inputVat)]), { currency: true });
-      const { result } = await run(payVoucher, input, { saved: { title: `${total} paid to ${values.payee.trim()}`, detail: 'The voucher and its journal entry are saved. If it was a mistake, void it.' } });
+      const paid = sum([...lines.map((line) => typed(line.amount)), typed(inputVat)]);
+      const total = money(paid, { currency: true });
+      const pay = ({ approvedBy, reason, as = null } = {}) => run(withApproval(payVoucher, as), { ...input, approvedBy, approvalReason: reason }, { saved: { title: `${total} paid to ${values.payee.trim()}`, detail: 'The voucher and its journal entry are saved. If it was a mistake, void it.' } });
+      if (large.isLarge(paid) && input.date !== ctx.businessDate) throw new CommandError('An amount that needs an approval is paid with the date of today.', { field: 'date' });
+      const { result } = await (large.isLarge(paid) ? large.ask({ title: `Pay ${total} to ${values.payee.trim()}?`, onYes: pay }) : pay());
       navigate('books-vouchers', { id: result.id });
     },
   });
@@ -110,7 +132,9 @@ export function VoucherForm({ store, ctx, run, navigate }) {
       <${MoneyInput} label="VAT you can claim" hint="Only if the supplier's bill shows VAT. Write the amounts above without it; it is added here." ...${form.field('inputVat')} />
       <${Select} label="Paid from" required options=${chart.cash} ...${form.field('paidFrom')} />
       <${TextInput} label="Cheque or reference number" ...${form.field('reference')} />
+      ${large.isLarge(total) && html`<p class="hint">Above ${money(large.limit, { currency: true })} the owner or a supervisor is asked to approve.</p>`}
       ${chart.funds.length > 0 && html`<${Select} label="Fund" options=${[{ value: '', label: 'None' }, ...chart.funds]} ...${form.field('fund')} />`}
     <//>`}<//>
+    ${large.box}
   <//>`;
 }

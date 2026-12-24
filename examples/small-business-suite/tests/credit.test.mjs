@@ -17,9 +17,9 @@ async function both() {
   const customer = await shop.add('customer', { LastName: 'Digal', CreditLimit: 1500, DaysToPay: 7 });
   shop.as('owner');
   const { booking } = await shop.run(hotel.book, { customer: { id: customer }, rooms: [{ room, rate }], arrival: DAY, departure: TOMORROW });
-  const owner = await shop.add('staff', { Name: 'Nena', Position: 'Owner', UserId: 'u-nena' });
+  shop.as('cashier');
   return {
-    shop, customer, booking, owner,
+    shop, customer, booking, owner: shop.staff.Owner,
     charge: (more = {}) => shop.run(hotel.takePayment, { booking, method: shop.pay('OnCredit').method, amount: 1000, ...more }),
     buy: (qty, more = {}) => shop.sell([shop.line('sack', qty)], { customer, payments: [shop.pay('OnCredit')], ...more }),
   };
@@ -47,7 +47,9 @@ test('What a merged entry owes counts for the one that stays', async () => {
   const { shop, customer, buy } = await both();
   const old = await shop.add('customer', { LastName: 'Digal' });
   await shop.run(till.sell, { customer: old, lines: [shop.line('sack', 8)], payments: [shop.pay('OnCredit')] });
+  shop.as('owner');
   await shop.run(hotel.mergeCustomers, { keep: customer, merge: old, reason: 'Same person' });
+  shop.as('cashier');
   assert.equal((await customerCredit(shop.store, { customer })).owed, 1200);
   await assert.rejects(buy(3), /PHP 150\.00 over the credit limit/);
 });
@@ -56,7 +58,7 @@ test('The owner takes goods back without naming anyone else, and a cashier canno
   const { shop, owner } = await both();
   const back = async () => shop.run(till.returnGoods, { sale: (await shop.sell([shop.line('sack', 1)])).id, reason: 'Torn', lines: 'all', refunds: [shop.pay('Cash')] });
   shop.as('cashier');
-  await assert.rejects(back(), /needs someone who approves it/);
+  await assert.rejects(back(), /needs the approval of the owner or a supervisor/);
   shop.as('owner');
   const { id } = await back();
   const [refund] = await shop.rows('payment', { Kind: 'Refund' });

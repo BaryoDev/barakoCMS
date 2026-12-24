@@ -2,7 +2,7 @@ import { html, Button, Dialog, DataTable, Facts, Notice, Loading, Select, SheetR
 import { reverseEntry } from '../commands.mjs';
 import { journalList } from '../reports.mjs';
 import { ORIGINS, originOptions, plural, useProjectNames, useShown } from './common.mjs';
-import { Paper, ReportPage, Signatures } from './report.mjs';
+import { Paper as PrintSheet, ReportPage, Signatures } from './report.mjs';
 import { daysLeft } from './posting.mjs';
 
 const REVERSIBLE = ['Manual', 'Opening', 'Closing'];
@@ -15,7 +15,7 @@ const lineColumns = (projects) => [
 ];
 
 export function EntryPaper({ store, ctx, entry, columns, onClose }) {
-  return html`<${Paper} ...${{ store, ctx, onClose }} name="journal-entry" title="Journal entry" number=${entry.number}>
+  return html`<${PrintSheet} name="journal-entry" ...${{ store, ctx, onClose }} title="Journal entry" number=${entry.number}>
     <${SheetRows} rows=${[['Date', showDate(entry.date)], ['For', entry.description], ['Posted from', ORIGINS[entry.origin] ?? entry.origin]]} />
     <${SheetTable} columns=${columns} rows=${entry.lines} />
     <${Signatures} names=${['Prepared by', 'Checked by']} />

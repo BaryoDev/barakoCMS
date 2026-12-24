@@ -1,9 +1,11 @@
 import {
-  amountFrom, command, countFrom, create, dayFrom, dayOf, dayText, dec, fail, getOne, isBlank, listAll, nowText, stored, sumOf, today, transition,
+  amountFrom, command, countFrom, create, dayFrom, dayOf, dayText, dec, fail, getOne, isBlank, listAll, nowText, stored, sumOf, today,
 } from './common.mjs';
-import { approval, billOf, lowerPrice, manualIn, note, withApprover } from './approvals.mjs';
+import { approval, billOf, lowerPrice, manualIn, note } from './approvals.mjs';
 import { CUSTOMER_FIELDS, currentCustomer, nameOf } from './customers.mjs';
 import { choiceOf, chooseDiscount, discountsOf, isByLaw } from './discounts.mjs';
+import { changeState, holdNight } from './history.mjs';
+import { enterRooms } from './keys.mjs';
 import { newLine, withRates } from './lines.mjs';
 import { depositStep } from './payments.mjs';
 import { MOST_NIGHTS, getRoom, mustBeFree, mustBeReady, nightsOf, priceOn, rateFor } from './rooms.mjs';
@@ -32,10 +34,14 @@ export async function book(store, input, ctx) {
   const about = { id: booking, GuestName: guest.name };
   for (const wanted of rooms) steps.push(...await typedPrice(store, input, ctx, wanted, about));
   steps.push(...await agreedDiscount(store, input, ctx, about));
-  if (input.checkInNow) steps.push(transition(booking, 'CheckIn', { ActualIn: nowText(ctx), Staying: true, IdShown: input.idShown }));
+  if (input.checkInNow) {
+    const entering = nights.filter((s) => s.contentType === 'roomNight' && s.data.Night === stay.arrival).map((s) => ({ ...s.data, id: s.id }));
+    const { steps: keys, first } = await enterRooms(store, ctx, { booking, nights: entering });
+    steps.push(...keys, changeState(ctx, { id: booking }, 'CheckIn', 'InHouse', { ActualIn: nowText(ctx), Staying: true, RoomTaken: first, IdShown: input.idShown }));
+  }
 
   const total = await priceAll(store, nights);
-  return command(ctx, withApprover(steps), {
+  return command(ctx, steps, {
     id: booking, booking, customer: guest.id, nights: stay.days.length * rooms.length, total, choice: choiceOf(chosen),
     warnings: [...capacityWarnings(rooms, people.all), ...await otherBookings(store, guest)],
   }, 'This booking is too long to save at once. Split the stay into two bookings.');
@@ -144,7 +150,7 @@ export async function nightSteps(store, { rooms, days, booking, discounts }, ctx
   for (const night of days) {
     for (const { room, rate, type, price, extraBeds, extraBreakfasts, breakfast } of rooms) {
       const held = ctx.id();
-      steps.push(create('roomNight', held, { Room: room.id, Night: night, Booking: booking, Hold: 'Guest', Rate: rate.id, RateName: rate.Name, Breakfast: breakfast }));
+      steps.push(holdNight(ctx, held, { Room: room.id, Night: night, Booking: booking, Hold: 'Guest', Rate: rate.id, RateName: rate.Name, Breakfast: breakfast }));
       const base = withRates({ Booking: booking, Room: room.id, RoomNight: held, Night: night, BusinessDate: night, Qty: 1 }, tax);
       const kind = type.Use === 'Function' ? 'Function' : 'Room';
       const line = { ...base, Kind: kind, Description: roomLineText(room, rate.Name, breakfast), UnitPrice: price.toNumber() };

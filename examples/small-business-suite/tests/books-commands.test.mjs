@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import { ACCOUNTS, CODES } from '../web/parts/books/chart.mjs';
 import * as books from '../web/parts/books/commands.mjs';
 import * as reports from '../web/parts/books/reports.mjs';
+import { daysLeft } from '../web/parts/books/screens/posting.mjs';
+import { addCost } from '../web/parts/construction/commands.mjs';
+import { withApproval } from '../web/parts/shared/approval.mjs';
 import { journalOf, newBusiness, refusedByStore } from './books-helper.mjs';
+import { signedProject } from './construction-helper.mjs';
 
 const balances = async (store, options) => Object.fromEntries((await reports.trialBalance(store, options)).rows.map((row) => [row.code, row.debit - row.credit]));
 
@@ -47,7 +51,7 @@ test('The store holds the ledger rules even when no command is used', async () =
   const wrongMonth = journalOf([[CODES.cash, 100, 0], [CODES.otherIncome, 0, 100]]);
   wrongMonth.data.Period = '2026-04';
   await refusedByStore(store, [wrongMonth], 422, /2026-04 does not hold the date 2026-03-10/);
-  const twice = () => journalOf([[CODES.cash, 100, 0], [CODES.otherIncome, 0, 100]], { key: 'once' });
+  const twice = () => journalOf([[CODES.cash, 100, 0], [CODES.otherIncome, 0, 100]], { key: 'manual:once' });
   await store.batch([twice()]);
   await refusedByStore(store, [twice()], 409, /PostedOnce/);
 });
@@ -67,7 +71,7 @@ test('A reversal is the exact opposite, happens once, and leaves the entries of 
   assert.equal(stored.data.BusinessDate, '2026-03-12');
   await assert.rejects(() => business.do(books.reverseEntry, { entry: id, reason: 'Again' }), /already reversed/);
   await assert.rejects(() => business.do(books.reverseEntry, { entry: reversal.id, reason: 'Again' }), /itself a reversal/);
-  const step = journalOf([[CODES.guestLedger, 100, 0], [CODES.roomIncome, 0, 100]], { origin: 'Hotel' });
+  const step = journalOf([[CODES.guestLedger, 100, 0], [CODES.roomIncome, 0, 100]], { origin: 'Hotel', key: 'hotel:2026-03-10:1' });
   await business.store.batch([step]);
   await assert.rejects(() => business.do(books.reverseEntry, { entry: step.id, reason: 'No' }), /posted by the hotel part/);
 });
@@ -169,4 +173,68 @@ test('1,000 random entries keep the trial balance equal and the balance sheet ba
   assert.ok(results.length > 30);
   assert.ok(results.every((row) => row.debit === 0 && row.credit === 0));
   assert.equal(closed.balanced, true);
+});
+
+const openShift = async (business, date, OpeningCash = 1000) => {
+  const [staff] = await business.store.list('staff');
+  const shift = crypto.randomUUID();
+  const At = `${date}T04:00:00Z`;
+  await business.store.batch([{ op: 'create', contentType: 'shift', id: shift, data: { Key: shift, Cashier: staff.id, Drawer: 'Till 1', BusinessDate: date, OpenedAt: At, OpeningCash } }]);
+  return { shift, close: (cash) => business.store.batch([{ op: 'transition', id: shift, transition: 'Close', data: { Key: shift, ClosedAt: At, CountedCash: cash, ExpectedCash: cash, OverShort: 0, Report: {} } }]) };
+};
+
+test('A voucher and a deposit are voided only while their shift is open', async () => {
+  const business = await newBusiness();
+  const { shift, close } = await openShift(business, '2026-03-10', 5000);
+  business.ctx.shift = shift;
+  const voucher = await business.do(books.payVoucher, { payee: 'Corner store', purpose: 'Water', account: CODES.supplies, amount: 100 });
+  const deposit = await business.do(books.depositToBank, { from: 'Cash', amount: 900 });
+  assert.equal(await books.isFinal(business.store, shift), false);
+  await close(4000);
+  business.ctx.shift = null;
+  assert.equal(await books.isFinal(business.store, shift), true);
+  await assert.rejects(() => business.do(books.voidVoucher, { voucher: voucher.id, reason: 'Wrong payee' }), /report is final.*dated today/);
+  await assert.rejects(() => business.do(books.voidDeposit, { deposit: deposit.id, reason: 'Wrong bank' }), /report is final.*dated today/);
+});
+
+test('A month with an open shift stays open, and says which shift it is', async () => {
+  const business = await newBusiness({ date: '2026-01-31' });
+  const { close } = await openShift(business, '2026-01-31');
+  const later = business.at('2026-02-03');
+  await assert.rejects(() => later.do(books.closeMonth, { period: '2026-01' }), /2026-01-31 at Till 1 is still open/);
+  await close(1000);
+  await later.do(books.closeMonth, { period: '2026-01' });
+});
+
+test('A clerk pays out a large amount only with the approval of a supervisor, which the supervisor gives', async () => {
+  const business = await newBusiness();
+  const boss = business.store.user;
+  const [staff] = await business.store.list('staff');
+  const clerk = { id: crypto.randomUUID(), name: 'Clerk', roles: ['Cashier'] };
+  await business.store.batch([{ op: 'create', contentType: 'staff', id: crypto.randomUUID(), data: { Name: clerk.name, Position: 'Cashier', UserId: clerk.id } }]);
+  business.store.user = clerk;
+  business.ctx.user = clerk;
+  const voucher = { payee: 'Plumber', purpose: 'Repairs', account: CODES.supplies, amount: 1000.01 };
+  assert.equal((await books.voucherLimit(business.store, business.ctx)).toNumber(), 1000);
+  await business.do(books.payVoucher, { ...voucher, amount: 1000 });
+  await assert.rejects(() => business.do(books.payVoucher, voucher), /needs the approval/);
+  const as = { give: async (steps) => { business.store.user = boss; await business.store.batch(steps); business.store.user = clerk; } };
+  const { id } = await business.do(withApproval(books.payVoucher, as), { ...voucher, approvedBy: staff.id, approvalReason: 'Water on the floor' });
+  const { data } = await business.store.get(id);
+  assert.equal(data.ApprovedBy, staff.id);
+  const approval = (await business.store.get(data.Approval)).data;
+  assert.deepEqual([approval.Amount, approval.Reason, approval.Subject], [1000.01, 'Water on the floor', 'Plumber']);
+  business.store.user = boss;
+  assert.equal(await books.voucherLimit(business.store, { ...business.ctx, user: boss }), null);
+});
+
+test('Days of a closed month that are not in the books are listed, marked as closed', async () => {
+  const business = await newBusiness({ date: '2026-02-03' });
+  await business.store.batch([journalOf([[CODES.cash, 5, 0], [CODES.otherIncome, 0, 5]], { date: '2026-01-05' })]);
+  const { project } = await signedProject(business);
+  await business.do(addCost, { project, kind: 'Material', description: 'Cement', qty: 1, rate: 500, paidFrom: 'Cash', date: '2026-01-20' });
+  await business.do(books.closeMonth, { period: '2026-01' });
+  await business.do(addCost, { project, kind: 'Material', description: 'Sand', qty: 1, rate: 200, paidFrom: 'Cash' });
+  const rows = await daysLeft(business.store, { from: '2026-01-01', to: '2026-02-28' }, { ...business.ctx, tenant: null });
+  assert.deepEqual(rows, [{ date: '2026-01-20', closed: true, parts: ['Projects'], total: 500 }, { date: '2026-02-03', closed: false, parts: ['Projects'], total: 200 }]);
 });

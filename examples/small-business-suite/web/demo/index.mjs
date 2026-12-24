@@ -1,5 +1,5 @@
 // The sample businesses offered by the practice copy. Each is built on an empty store the first time it is opened.
-const inTurn = (load, name) => async (store, { today }) => (await load())[name](store, { today });
+const inTurn = (load, name) => async (store, { today, users }) => (await load())[name](store, { today, users });
 
 export const businesses = [
   { id: 'hotel', name: 'Sampaguita Street Inn', place: 'Hotel, Tagbilaran City', parts: ['hotel', 'books'], seed: inTurn(() => import('./hotel.mjs'), 'buildHotel') },

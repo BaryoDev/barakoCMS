@@ -1,4 +1,4 @@
-import { html, Button, Checkbox, Choice, Form, Loading, Panel, Stack, StatusTag, TextInput, useForm, useLoad, useToast } from '../../../shell/kit.mjs';
+import { html, Checkbox, Choice, Form, Loading, Panel, Stack, StatusTag, TextInput, useForm, useLoad, useToast } from '../../../shell/kit.mjs';
 import { SetupList, saveEntry } from '../../hotel/screens/setup-list.mjs';
 import { PlaceSelect, flat, inUse } from './common.mjs';
 

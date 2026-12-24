@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { withApproval } from '../web/parts/shared/approval.mjs';
 import * as till from '../web/parts/pos/commands.mjs';
 import { customerCredit, customerStatement, layaways, receivables, returnsAndVoids, salesByDay } from '../web/parts/pos/reports.mjs';
 import { stockOnHand } from '../web/parts/inventory/reports.mjs';
@@ -28,7 +29,7 @@ test('No more than what was sold can come back, by the program or straight to th
   const sale = await shop.sell([shop.line('mug', 2)]);
   const [line] = await lines(shop, sale.id);
   await refuses(back(shop, sale.id, [{ line: line.id, qty: 3 }]), /Only 2 of mug/);
-  const { steps } = await till.returnGoods(shop.store, { sale: sale.id, reason: 'x', approvedBy: shop.staff.Owner, lines: [{ line: line.id, qty: 2 }], refunds: shop.cash() }, shop.ctx());
+  const { steps } = await withApproval(till.returnGoods, shop)(shop.store, { sale: sale.id, reason: 'x', approvedBy: shop.staff.Owner, lines: [{ line: line.id, qty: 2 }], refunds: shop.cash() }, shop.ctx());
   await back(shop, sale.id, [{ line: line.id, qty: 1 }]);
   await assert.rejects(shop.store.batch(steps), { status: 422 });
   assert.equal((await shop.onHand('mug')).qty, 9);
@@ -71,7 +72,7 @@ test('A credit sale is owed until it is collected, oldest first, and the money c
   const credit = (qty, more) => shop.sell([shop.line('rice', qty)], { customer, payments: [shop.pay('OnCredit')], ...more });
   const first = await credit(6, { dueDate: '2026-05-31' });
   await credit(8);
-  await refuses(credit(7), /PHP 50\.00 over the credit limit.*approve/);
+  await refuses(credit(7), /PHP 50\.00 over the credit limit.*needs the approval/);
 
   const owed = await receivables(shop.store, { date: DAY });
   assert.equal(owed.rows.length, 1);
@@ -144,7 +145,7 @@ test('A cancelled layaway gives every deposit back', async () => {
   const shop = await openShop({ goods: { fan: { price: 1290, cost: 980, opening: 3 } } });
   const customer = await shop.add('customer', { LastName: 'Pacatang' });
   const held = await shop.run(till.startLayaway, { customer, lines: [shop.line('fan', 1)], deposit: shop.pay('Cash', 500) });
-  await refuses(shop.run(till.cancelLayaway, { sale: held.id, reason: 'No longer needed', refunds: shop.cash() }), /needs someone who approves it/);
+  await refuses(shop.run(till.cancelLayaway, { sale: held.id, reason: 'No longer needed', refunds: shop.cash() }), /approval of the owner or a supervisor/);
   await refuses(shop.run(till.cancelLayaway, { sale: held.id, reason: 'No longer needed', approvedBy: shop.staff.Owner }), /deposit of PHP 500\.00/);
   assert.equal((await shop.run(till.cancelLayaway, { sale: held.id, reason: 'No longer needed', approvedBy: shop.staff.Owner, refunds: shop.cash() })).refunded, 500);
   assert.equal((await shop.entry(held.id)).state, 'Cancelled');

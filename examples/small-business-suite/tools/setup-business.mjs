@@ -16,6 +16,8 @@
 //   --passwords   CSV outside this repository: SignIn, Password. New passwords are added to it.
 //   --admin       the administrator's sign-in name, admin when left out. The password is asked for, or read from
 //                 the variable SUITE_ADMIN_PASSWORD. It is never taken from the command line, printed or stored.
+//   --upgrade     bring the package on the server to the edition in this folder. It never removes anything. Take a backup first.
+//   --replace     with --upgrade: put the new edition also in the place of what was changed by hand on the server
 //   --yes         ask nothing: stop when something is missing
 
 import { randomInt, randomUUID } from 'node:crypto';
@@ -28,6 +30,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { ApiStore } from '../web/engine/api-store.mjs';
 import { ACCOUNTS } from '../web/parts/books/chart.mjs';
+import { UpgradeStopped, upgradePackage } from './upgrade-package.mjs';
 import { readCsv } from '../web/parts/hotel/screens/csv-read.mjs';
 
 const REPOSITORY = fileURLToPath(new URL('../../../', import.meta.url));
@@ -159,11 +162,11 @@ export class Server {
     this.#token = token;
   }
 
-  async call(method, path, body) {
+  async call(method, path, body, headers = {}) {
     let response;
     try {
       response = await fetch(this.#baseUrl + path, {
-        method, body: body && JSON.stringify(body), headers: { accept: 'application/json', ...(body && { 'content-type': 'application/json' }), ...(this.#token && { authorization: `Bearer ${this.#token}` }) },
+        method, body: body && JSON.stringify(body), headers: { accept: 'application/json', ...headers, ...(body && { 'content-type': 'application/json' }), ...(this.#token && { authorization: `Bearer ${this.#token}` }) },
       });
     } catch (cause) {
       throw new SetupError(`${this.#baseUrl} did not answer (${cause.cause?.code ?? cause.message}). Is the server running?`);
@@ -183,20 +186,28 @@ export class Server {
 function reason(text) {
   try {
     const problem = JSON.parse(text);
-    return (problem.errors ?? []).map((error) => error.reason).filter(Boolean).join(' ') || problem.detail || problem.title || '';
+    const { plan } = problem;
+    const planned = plan ? [plan, ...(plan.sections ?? [])].flatMap((part) => [part.errors, part.refusals, part.conflicts]).flat().filter(Boolean) : [];
+    return [...(problem.errors ?? []).map((error) => error.reason ?? error), ...planned].filter(Boolean).join(' ') || problem.detail || problem.title || '';
   } catch {
     return text.slice(0, 200);
   }
 }
 
-async function installPackage(server, packageDocument, tell) {
+async function installPackage(server, packageDocument, { upgrade, replace }, tell) {
   const { name, version, title } = packageDocument.package;
   const plan = await server.call('POST', '/api/config/packages/plan', { document: packageDocument });
   const { state, hash } = plan.package;
   if (state === 'same') return tell('kept', `The package ${name} ${version}`);
-  if (state !== 'none') throw new SetupError(`The server already runs ${state === 'other-package' ? 'another package' : `another edition of ${name}`}. This tool only makes a first installation, and changed nothing.`);
-  await server.call('POST', '/api/config/packages/install', { document: packageDocument, expectHash: hash });
-  tell('added', `The package ${name} ${version}: ${title}`);
+  if (state === 'other-package') throw new SetupError('The server already runs another package. Nothing was changed.');
+  if (state === 'none') {
+    await server.call('POST', '/api/config/packages/install', { document: packageDocument, expectHash: hash });
+    return tell('added', `The package ${name} ${version}: ${title}`);
+  }
+  const newer = state === 'other-version' && plan.upgrade?.direction === 'upgrade';
+  if (!upgrade || !newer) return tell('differs', newer ? `The server runs ${name} ${plan.upgrade.fromVersion}, and this folder has ${version}. Take a backup, then run this again with --upgrade.` : `The server runs another edition of ${name} than this folder has, and it cannot be upgraded to this one.`);
+  await upgradePackage(server, packageDocument, plan, { replace, tell: (text) => tell('added', text) });
+  tell('added', `The package ${name} ${version}, in place of ${plan.upgrade.fromVersion}`);
 }
 
 /** Adds the rows whose key is not there yet, and gives the ids by key. What is there is left as people changed it. */
@@ -285,7 +296,7 @@ export function lifecycleSettings(packageDocument) {
   return lines.filter((line) => packageDocument.contentTypes[line.split('__')[2]]);
 }
 
-/** Does all of it. tell(what, text) hears what was added and what was kept. */
+/** Does all of it. tell(what, text) hears what was added, what was kept, and when the package of the server differs from the one here. */
 export async function setUpBusiness(plan, tell) {
   const packageDocument = packageFor(plan.kind);
   const staff = plan.staff ? readStaff(plan.staff, Object.keys(packageDocument.roles)) : [];
@@ -294,7 +305,7 @@ export async function setUpBusiness(plan, tell) {
   if (rooms && !has('room')) throw new SetupError(`A ${plan.kind} has no rooms. Leave the rooms file out.`);
 
   const server = await new Server(plan.server).signIn(plan.admin, plan.password);
-  await installPackage(server, packageDocument, tell);
+  await installPackage(server, packageDocument, plan, tell);
   const store = new ApiStore({ baseUrl: plan.server, packageDocument });
   await store.login(plan.admin, plan.password);
   await starterData(store, has, { ...plan, rooms }, tell);
@@ -338,7 +349,7 @@ async function gather(values, questions) {
   };
 
   const server = new URL(await need('server', 'Address of the server', 'http://127.0.0.1:5005')).href.replace(/\/$/, '');
-  const plan = { server, admin: values.admin ?? 'admin' };
+  const plan = { server, admin: values.admin ?? 'admin', upgrade: values.upgrade, replace: values.replace };
   if (values['new-password'] === undefined) Object.assign(plan, await gatherBusiness({ need, may, oneOf }));
   const path = values.passwords ?? join(homedir(), 'suite-passwords.csv');
   let passwords;
@@ -367,7 +378,7 @@ async function gatherBusiness({ need, may, oneOf }) {
 }
 
 async function main() {
-  const { values: flags } = parseArgs({ options: { ...OPTIONS, yes: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
+  const { values: flags } = parseArgs({ options: { ...OPTIONS, yes: { type: 'boolean' }, upgrade: { type: 'boolean' }, replace: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
   if (flags.help) {
     const text = readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1);
     console.log(text.slice(0, text.findIndex((line) => !line.startsWith('//'))).map((line) => line.slice(3)).join('\n'));
@@ -390,12 +401,15 @@ async function main() {
 async function report(plan) {
   const added = [];
   const kept = [];
+  let differs = '';
   const packageDocument = await setUpBusiness(plan, (what, text) => {
-    (what === 'added' ? added : kept).push(text);
+    if (what === 'differs') differs = text;
+    else (what === 'added' ? added : kept).push(text);
     if (what === 'added') console.log(`  added  ${text}`);
   });
   if (kept.length > 0) console.log(`  kept   ${kept.length} things that were there already`);
   console.log(added.length === 0 ? '\nNothing was changed.' : `\nReady. ${added.length} things were added.`);
+  if (differs) console.log(`\nLOOK AT THIS: ${differs}`);
   if (existsSync(plan.passwords().path) && plan.staff) console.log(`\nThe staff passwords are in ${plan.passwords().path}\nHand each one out, then move that file to a safe place.`);
   console.log('\nThe tax settings are not confirmed. Have your accountant check them in Setup, Tax, and enter their name there.');
   console.log('\nThe server needs these settings, or nobody can void or close what they wrote themselves.\ndeploy/compose.yml sets them. On any other server, set them and start it again:\n');
@@ -404,7 +418,7 @@ async function report(plan) {
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch((error) => {
-    console.error(error instanceof SetupError || error?.name === 'StoreError' ? `\nStopped: ${error.message}` : error);
+    console.error(error instanceof SetupError || error instanceof UpgradeStopped || error?.name === 'StoreError' ? `\nStopped: ${error.message}` : error);
     process.exitCode = 1;
   });
 }

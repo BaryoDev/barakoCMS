@@ -5,6 +5,7 @@ import { EventPaper } from './paper-event.mjs';
 import { RegistrationPaper } from './paper-registration.mjs';
 import { Signatures } from './signatures.mjs';
 import { groupLines } from './price.mjs';
+import { useCopyMark, withCopy } from './printed.mjs';
 
 const some = (x) => !dec(x || 0).isZero();
 const shownIf = (label, value, look) => (some(value) ? [label, money(value), look] : null);
@@ -50,6 +51,7 @@ const PAPERS = [{ value: 'A4', label: 'Bill, full page' }, { value: '80mm', labe
 export function PrintDialog({ store, ctx, data, lists, onClose }) {
   const [paper, setPaper] = useState('');
   const business = lists.business[0];
+  const mark = useCopyMark(ctx, 'guest-bill', { id: data.booking.id, stamp: [data.booking.state, data.booking.GuestName, data.lines, data.payments].map((x) => (Array.isArray(x) ? x.map((r) => [r.id, r.LineTotal ?? r.Amount]) : x)) });
   const head = { name: business?.Name ?? ctx.tenant.name, address: business?.Address ?? ctx.tenant.address };
   if (!paper) {
     return html`<${Dialog} open title="What do you want to print?" size="small" onClose=${onClose}><${Stack} tight>
@@ -57,7 +59,7 @@ export function PrintDialog({ store, ctx, data, lists, onClose }) {
     <//><//>`;
   }
   if (paper === 'card' || paper === 'event') return html`<${Agreement} key=${paper} ...${{ store, ctx, data, head, paper, onClose }} />`;
-  return html`<${PrintSheet} name="guest-bill" open onClose=${onClose} size=${paper} title="Guest bill" number=${data.booking.Number} business=${head}>
+  return html`<${PrintSheet} name="guest-bill" open onClose=${onClose} size=${paper} title="Guest bill" number=${withCopy(data.booking.Number, mark)} business=${head}>
     ${paper === 'A4' ? html`<${Wide} data=${data} />` : html`<${Narrow} data=${data} />`}
     ${business?.PrintFooter && html`<p style=${{ textAlign: 'center', marginTop: '10px' }}>${business.PrintFooter}</p>`}
   <//>`;
@@ -67,8 +69,10 @@ const isEvent = ({ booking, lines }) => Boolean(booking.EventName) || lines.some
 
 function Agreement({ store, ctx, data, head, paper, onClose }) {
   const read = useLoad(() => (paper === 'card' ? registrationCard : eventContract)(store, { booking: data.booking.id }, ctx), [store, data.booking.id]);
+  const name = paper === 'card' ? 'registration-card' : 'event-contract';
+  const mark = useCopyMark(ctx, name, read.value && { id: data.booking.id, stamp: [read.value.rooms ?? [], read.value.packages ?? [], read.value.functionRooms ?? [], read.value.payments?.length, read.value.total, read.value.totals, read.value.terms] });
   if (!read.value) return html`<${Dialog} open title="Getting it ready" size="small" onClose=${onClose}><${Loading} of=${read}>${() => null}<//><//>`;
-  return html`<${PrintSheet} name=${paper === 'card' ? 'registration-card' : 'event-contract'} open onClose=${onClose} size="A4" title=${paper === 'card' ? 'Guest registration card' : 'Event contract'} number=${data.booking.Number} business=${head}>
+  return html`<${PrintSheet} name=${paper === 'card' ? 'registration-card' : 'event-contract'} open onClose=${onClose} size="A4" title=${paper === 'card' ? 'Guest registration card' : 'Event contract'} number=${withCopy(data.booking.Number, mark)} business=${head}>
     ${paper === 'card' ? html`<${RegistrationPaper} card=${read.value} />` : html`<${EventPaper} paper=${read.value} />`}
   <//>`;
 }

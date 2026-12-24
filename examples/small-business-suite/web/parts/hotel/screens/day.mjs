@@ -53,7 +53,7 @@ export function DayReport({ store, ctx, navigate }) {
       <${Tables} r=${r} see=${see} />
     <//>`}<//>
     ${entries && html`<${Entries} ...${entries} navigate=${navigate} onClose=${() => setEntries(null)} />`}
-    ${printing && html`<${PrintSheet} name="hotel-day" store=${store} ctx=${ctx} title="Daily cash report" sizes onClose=${() => setPrinting(false)}>${(size) => html`<${MoneySheet} report=${{ ...r, shift: shift ? r.shift : null }} title=${dayTitle(day)} small=${size === '80mm'} extra=${[['Rooms and guests', undefined, 'strong'], ...roomRows(r)]} />`}<//>`}
+    ${printing && html`<${PrintSheet} name="hotel-day" store=${store} ctx=${ctx} title="Daily cash report" copyOf=${{ id: `${day}:${shift}`, stamp: [r.byMeans, r.vat, r.countedCash] }} sizes onClose=${() => setPrinting(false)}>${(size) => html`<${MoneySheet} report=${{ ...r, shift: shift ? r.shift : null }} title=${dayTitle(day)} small=${size === '80mm'} extra=${[['Rooms and guests', undefined, 'strong'], ...roomRows(r)]} />`}<//>`}
   <//>`;
 }
 

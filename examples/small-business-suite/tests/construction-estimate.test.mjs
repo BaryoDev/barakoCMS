@@ -176,14 +176,14 @@ test('A new version of 400 work items comes in over several steps and cannot be 
   const { total } = await business.do(commands.sendEstimate, { estimate: id });
   await business.do(commands.saveUnitCost, { ...CONCRETE, labour: [{ name: 'Mason', unit: 'day', qty: 1, rate: 1200 }] });
   const made = await business.do(commands.reviseEstimate, { estimate: id, refreshCosts: true });
-  assert.equal(made.left, 320);
+  assert.equal(made.left, 360);
   const part = await business.do(commands.copyItems, { estimate: made.id });
-  assert.deepEqual([part.count, part.left], [400, 240]);
+  assert.deepEqual([part.count, part.left], [400, 320]);
   const [one] = await business.store.list('estimateItem', { where: { Estimate: made.id } });
   for (const [command, input] of [[commands.sendEstimate, { estimate: made.id }], [commands.addItems, { estimate: made.id, items: [{ division: 'A', description: 'B', unit: 'lot', qty: 1, material: 1 }] }], [commands.removeItem, { item: one.id }], [commands.reviseEstimate, { estimate: made.id }]]) {
-    await assert.rejects(() => business.do(command, input), /Only 160 of the 400 work items are in this quotation/);
+    await assert.rejects(() => business.do(command, input), /Only 80 of the 400 work items are in this quotation/);
   }
-  for (let left = 240; left > 0;) ({ left } = await business.do(commands.copyItems, { estimate: made.id }));
+  for (let left = 320; left > 0;) ({ left } = await business.do(commands.copyItems, { estimate: made.id }));
   const [before, after] = [await listed(business, id), await listed(business, made.id)];
   assert.equal(after.length, 400);
   const plain = (row) => [row.Sort, row.ItemNo, row.Division, row.Description, row.Qty, row.UnitMaterial];
@@ -198,7 +198,7 @@ test('A new version of 400 work items comes in over several steps and cannot be 
 test('The percentages of 400 work items change in several steps, from the draft that was set aside', async () => {
   const { business, id } = await longQuotation(400);
   const made = await business.do(changeRates, { estimate: id, profitRate: 0.25 });
-  assert.equal(made.left, 320);
+  assert.equal(made.left, 360);
   assert.equal((await business.store.get(id)).state, 'Superseded');
   for (let { left } = made; left > 0;) ({ left } = await business.do(commands.copyItems, { estimate: made.id }));
   const rows = await listed(business, made.id);
@@ -214,9 +214,9 @@ test('Two people who copy the same draft at once put no work item in twice', asy
   await business.do(commands.sendEstimate, { estimate: id });
   const made = await business.do(commands.reviseEstimate, { estimate: id });
   const { steps } = await commands.copyItems(business.store, { estimate: made.id }, business.ctx);
-  assert.equal(steps.length, 80);
+  assert.equal(steps.length, 40);
   await business.do(commands.copyItems, { estimate: made.id });
   await refusedByStore(business.store, steps, 409, /already in use/);
-  await business.do(commands.copyItems, { estimate: made.id });
+  for (let left = 120; left > 0;) ({ left } = await business.do(commands.copyItems, { estimate: made.id }));
   assert.deepEqual((await listed(business, made.id)).map((row) => row.Sort), Array.from({ length: 200 }, (_, index) => index + 1));
 });

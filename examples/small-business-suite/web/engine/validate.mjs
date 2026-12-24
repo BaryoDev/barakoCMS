@@ -2,7 +2,7 @@
 //
 //   validateEntry(type, data, { sentType, existing, typeOf }) -> texts, empty when the data is good
 //
-// typeOf(id) answers the content type of a stored entry, or null. existing is the stored data, or null on a create.
+// typeOf(id) answers the content type of a stored entry, null when there is none, or undefined when only the server can tell. existing is the stored data, or null on a create.
 
 import { Dec, dec, DecimalError } from './decimal.mjs';
 import { toRegExp } from './rules.mjs';
@@ -149,6 +149,7 @@ const canonicalId = (text) => lower(text).replace(/[{}()-]/g, '').replace(/^(.{8
 function referenceError(field, value, typeOf) {
   const id = canonicalId(value);
   const actual = typeOf(id);
+  if (actual === undefined) return null;
   if (actual === null) return `Field '${field.label}' references ${id}, which does not exist.`;
   return same(actual, field.referenceType) ? null : `Field '${field.label}' references a '${actual}' but is declared to point at '${field.referenceType}'.`;
 }
@@ -159,7 +160,7 @@ function referenceListError(field, value, typeOf) {
   if (new Set(value).size !== value.length) return `Field '${field.label}' lists the same reference more than once.`;
   const missing = value.filter((id) => typeOf(id) === null);
   if (missing.length > 0) return `Field '${field.label}' references ${missing.join(', ')}, which ${missing.length === 1 ? 'does' : 'do'} not exist.`;
-  const wrong = value.filter((id) => !same(typeOf(id), field.referenceType));
+  const wrong = value.filter((id) => typeOf(id) !== undefined && !same(typeOf(id), field.referenceType));
   return wrong.length === 0 ? null : `Field '${field.label}' points at '${field.referenceType}', and ${wrong.join(', ')} ${wrong.length === 1 ? 'is' : 'are'} not one.`;
 }
 

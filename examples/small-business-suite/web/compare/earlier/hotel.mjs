@@ -82,33 +82,40 @@ const listTotal = (charges) => chargesOf(charges, KINDS.filter((kind) => kind !=
 /** The kind of the discount is not looked at, so a percent and an amount are both taken. Not rounded. */
 const wholeBillDiscount = (total, discount) => num(discount?.percent).mul(total).div(100).add(num(discount?.amount));
 
-/** VAT stays in the bill, and the general discount is not taken off first. Null when the guest count is zero: the division fails. */
-function wholeBillSenior(total, { senior_or_pwd_ids, guests, vat_rate, senior_pwd_rate }) {
-  const ids = num(senior_or_pwd_ids);
-  if (ids.isZero()) return ZERO;
-  if (num(guests).isZero()) return null;
-  return total.mul(ids).mul(num(orUsual(senior_pwd_rate, '0.20'))).div(num(orUsual(vat_rate, '0.12')).add(1).mul(num(guests))).round(2);
+/** VAT stays in the bill. */
+const wholeBillSenior = (base, guests, { senior_or_pwd_ids, vat_rate, senior_pwd_rate }) => (
+  base.mul(num(senior_or_pwd_ids)).mul(num(orUsual(senior_pwd_rate, '0.20'))).div(num(orUsual(vat_rate, '0.12')).add(1).mul(guests)).round(2)
+);
+
+/** The booking screen does not take the general discount off first. Null when it fails: on a booking just made, and on a guest count of zero. */
+function seniorOnScreen(total, input) {
+  const guests = num(input.guests);
+  if (!input.booking_already_saved) return null;
+  if (guests.isZero()) return num(input.senior_or_pwd_ids).isZero() ? ZERO : null;
+  return wholeBillSenior(total, guests, input);
 }
 
 export function billScreen(input) {
   const total = chargesOf(input.charges, KINDS);
   const paid = add(input.payments);
   const discount = wholeBillDiscount(total, input.whole_bill_discount);
-  const senior = input.booking_already_saved ? wholeBillSenior(total, input) : null;
+  const senior = seniorOnScreen(total, input);
   // When the senior part cannot be worked out, the fallback takes the general discount off a second time.
   const balance = total.sub(paid).sub(discount).sub(senior ?? discount);
   return { total_charges: money(total), total_paid: money(paid), discount: money(discount), senior_pwd_discount: money(senior), balance: money(balance) };
 }
 
+/** The figures that are worked out once more when the window closes start from the discount as it was stored. */
 export function billSaved(input) {
   const total = chargesOf(input.charges, KINDS);
   const paid = add(input.payments);
-  const discount = wholeBillDiscount(total, input.whole_bill_discount);
-  const senior = wholeBillSenior(total, input) ?? ZERO;
+  const discount = cut(wholeBillDiscount(total, input.whole_bill_discount));
   const base = total.sub(discount);
+  const guests = num(input.guests);
+  const senior = wholeBillSenior(base, guests.cmp(0) > 0 ? guests : dec(1), input);
   return {
-    total_charges: money(total), discount: money(cut(discount)), vat: money(base.sub(base.div(num(orUsual(input.vat_rate, '0.12')).add(1))).round(2)),
-    senior_pwd_discount: money(senior), final_charge: money(cut(base.sub(senior))), total_paid: money(paid),
+    total_charges: money(total), discount: money(discount), vat: money(base.sub(base.div(num(orUsual(input.vat_rate, '0.12')).add(1))).round(2)),
+    senior_pwd_discount: money(senior), final_charge: money(base.sub(senior)), total_paid: money(paid),
     folio_balance: money(total.sub(senior).sub(paid)), settle_allowed: yes(listTotal(input.charges).cmp(paid) <= 0),
   };
 }

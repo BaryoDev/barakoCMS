@@ -44,18 +44,18 @@ export function settle(methods, payments, due) {
 
 const typed = ({ reference, bank, chequeNumber, note }) => ({ Reference: reference, Bank: bank, ChequeNumber: chequeNumber, Note: note });
 
-export function paymentStep(ctx, shift, { kind, method, amount, sale, customer, seq, given, change, payment = {}, refundOf, approvedBy }) {
+export function paymentStep(ctx, shift, { kind, method, amount, sale, customer, seq, given, change, payment = {}, refundOf, approval }) {
   return create('payment', ctx.id(), {
     Kind: kind, Method: method.id, MethodKind: method.Kind, Amount: stored(amount), Sale: sale, Customer: customer, Shift: shift.id, BusinessDate: shift.BusinessDate,
-    PaidAt: nowText(ctx), Seq: seq, RefundOf: refundOf, ApprovedBy: approvedBy, ...typed(payment), ...(given && { Tendered: stored(given), Change: stored(change) }),
+    PaidAt: nowText(ctx), Seq: seq, RefundOf: refundOf, Approval: approval, ...typed(payment), ...(given && { Tendered: stored(given), Change: stored(change) }),
   });
 }
 
 /**
  * Gives `amount` back against the payments it came from, one refund for each, because a payment can never be refunded twice.
- * `sources` are the payments still to draw on, with `left`, and they are used up as this goes.
+ * `sources` are the payments still to draw on, with `left`, and they are used up as this goes. `approve(amount)` gives the id of the approval of each.
  */
-export function refundSteps(ctx, shift, sources, { method, amount, sale, customer, seq, payment, approvedBy }) {
+export function refundSteps(ctx, shift, sources, { kind = 'Refund', method, amount, sale, customer, seq, payment, approve }) {
   const steps = [];
   let left = amount;
   for (const source of sources) {
@@ -63,16 +63,18 @@ export function refundSteps(ctx, shift, sources, { method, amount, sale, custome
     if (part.cmp(0) <= 0) continue;
     source.left = source.left.sub(part);
     left = left.sub(part);
-    steps.push(paymentStep(ctx, shift, { kind: 'Refund', method, amount: part, sale, customer, seq: seq + steps.length, payment, refundOf: source.id, approvedBy }));
+    steps.push(paymentStep(ctx, shift, { kind, method, amount: part, sale, customer, seq: seq + steps.length, payment, refundOf: source.id, approval: approve(part) }));
   }
   if (!left.isZero()) fail(`Only ${peso(amount.sub(left))} was received and can be given back.`, 'amount');
   return steps;
 }
 
+export const isMoneyBack = (payment) => ['Refund', 'DepositReturn'].includes(payment.Kind);
+
 /** What can still be given back of each posted payment of a sale and its returns. */
 export function refundable({ payments, returns }) {
-  const refunds = [...payments, ...returns.flatMap((row) => row.payments)].filter((p) => p.state === 'Posted' && p.Kind === 'Refund');
-  return payments.filter((p) => p.state === 'Posted' && p.Kind !== 'Refund').map((p) => ({ ...p, left: dec(p.Amount).sub(sumOf(refunds.filter((r) => r.RefundOf === p.id), 'Amount')) }));
+  const refunds = [...payments, ...returns.flatMap((row) => row.payments)].filter((p) => p.state === 'Posted' && isMoneyBack(p));
+  return payments.filter((p) => p.state === 'Posted' && !isMoneyBack(p)).map((p) => ({ ...p, left: dec(p.Amount).sub(sumOf(refunds.filter((r) => r.RefundOf === p.id), 'Amount')) }));
 }
 
 /** The till payments of a ticket, numbered from `seq`. */
@@ -81,7 +83,7 @@ export function tenderSteps(ctx, shift, paid, { sale, customer, seq }) {
 }
 
 /** Money received less money given back. A sale on account is not money, and neither is taking goods off an account. */
-export const moneyIn = (payments) => sumOf(payments.filter((p) => p.state === 'Posted' && p.MethodKind !== 'OnCredit'), (p) => (p.Kind === 'Refund' ? dec(p.Amount).neg() : p.Amount));
+export const moneyIn = (payments) => sumOf(payments.filter((p) => p.state === 'Posted' && p.MethodKind !== 'OnCredit'), (p) => (isMoneyBack(p) ? dec(p.Amount).neg() : p.Amount));
 
 /**
  * A sale with everything that belongs to it, its returns included: { sale, lines, payments, returns: [{ sale, lines, payments }] }.
@@ -124,12 +126,13 @@ export async function openAccounts(store, { customer, date } = {}) {
 /** What a customer may still buy on account, or null when there is no limit. It is below zero when more is owed than the limit. */
 export const creditLeft = (customer, owed) => (isBlank(customer.CreditLimit) ? null : dec(customer.CreditLimit).sub(owed));
 
-export function withinCredit({ settings, customer, owed, more, approvedBy }) {
+/** How much of `more` goes over the limit and needs an approval, { amount, text }, or null. Refused outright where the shop does not allow it. */
+export function withinCredit({ settings, customer, owed, more }) {
   const left = creditLeft(customer, owed);
-  if (!left) return;
+  if (!left) return null;
   const over = more.sub(left);
-  if (over.cmp(0) <= 0) return;
+  if (over.cmp(0) <= 0) return null;
   const text = `This is ${peso(over)} over the credit limit of ${peso(customer.CreditLimit)}.`;
   if (settings.OverCredit !== 'Approve') fail(text, 'method');
-  if (!approvedBy) fail(`${text} Someone must approve it.`, 'approvedBy');
+  return { amount: over, text };
 }

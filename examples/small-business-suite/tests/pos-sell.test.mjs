@@ -94,7 +94,7 @@ test('A promo and a senior discount are never added together; the customer gets 
 test('An amount off the whole ticket is spread over its lines to the last centavo', async () => {
   const shop = await openShop({ goods: { a: { price: 33.33, cost: 20, opening: 9 }, b: { price: 33.33, cost: 20, opening: 9 }, c: { price: 33.34, cost: 20, opening: 9 } } });
   const lines = ['a', 'b', 'c'].map((key) => shop.line(key, 1));
-  await refuses(shop.sell(lines, { discount: { kind: 'Manual', amountOff: 10, reason: 'Regular' } }), /approves/);
+  await refuses(shop.sell(lines, { discount: { kind: 'Manual', amountOff: 10, reason: 'Regular' } }), /approval of the owner or a supervisor/);
   const sale = await shop.sell(lines, { discount: { kind: 'Manual', amountOff: 10, reason: 'Regular' }, approvedBy: shop.staff.Owner });
   assert.equal(sale.total, 90);
   const saved = await lineOf(shop, sale.id);
@@ -104,7 +104,7 @@ test('An amount off the whole ticket is spread over its lines to the last centav
 test('A price below the list price needs a reason and someone who approves it', async () => {
   const shop = await openShop({ goods: { fan: { price: 1000, cost: 800, opening: 2 } } });
   await refuses(shop.sell([shop.line('fan', 1, { price: 900 })]), /Say why/);
-  await refuses(shop.sell([shop.line('fan', 1, { price: 900, priceReason: 'Scratched' })]), /approves/);
+  await refuses(shop.sell([shop.line('fan', 1, { price: 900, priceReason: 'Scratched' })]), /approval of the owner or a supervisor/);
   assert.equal((await shop.sell([shop.line('fan', 1, { price: 900, priceReason: 'Scratched' })], { approvedBy: shop.staff.Owner })).total, 900);
 });
 

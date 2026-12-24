@@ -2,8 +2,8 @@
 // stock card, and their sum must be what the stock level says.
 import { ZERO, addDays, between, byId, cmp, dec, has, listAll, orZero, sumOf } from './commands/common.mjs';
 
-/** Movements that belong to a numbered entry: a transfer, a count or a voided sale. */
-const NUMBERED = new Set(['TransferOut', 'TransferIn', 'Count', 'SaleVoid']);
+/** Movements that belong to a numbered entry: a transfer, a pack opened or made, a count or a voided sale. */
+const NUMBERED = new Set(['TransferOut', 'TransferIn', 'ConvertOut', 'ConvertIn', 'Count', 'SaleVoid']);
 const SOURCES = [
   { type: 'stockMove', at: (row) => row.At, kind: (row) => row.Kind, parent: (row) => (NUMBERED.has(row.Kind) ? row.SourceId : null) },
   { type: 'saleLine', at: (row) => row.createdAt, kind: (row) => (row.ReturnOf ? 'SaleReturn' : 'Sale'), parent: (row) => row.Sale },

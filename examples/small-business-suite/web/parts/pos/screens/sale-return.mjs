@@ -3,7 +3,7 @@ import { returnGoods } from '../commands.mjs';
 import { leftOf } from '../commands/after-sale.mjs';
 import { Sums } from '../../hotel/screens/sums.mjs';
 import { anyApprover } from '../../hotel/screens/approver.mjs';
-import { ApprovalFields, approve, noApproval } from './approve.mjs';
+import { ApprovalFields, approve, noApproval, withApproval } from './approve.mjs';
 import { SlipFields, checkSlip, moneyMethods } from './collect.mjs';
 import { above } from './common.mjs';
 import { returnNoted } from './noted.mjs';
@@ -17,7 +17,7 @@ function useRefund({ store, ctx, staff }, sale, lines, method) {
   useEffect(() => {
     if (lines.length === 0) { setState({ result: null, error: '' }); return undefined; }
     let on = true;
-    returnGoods(store, { sale, lines, reason: 'To see the amount', approvedBy: anyApprover(staff) ?? 'none', refunds: [{ method: method?.id, reference: '-' }] }, ctx)
+    returnGoods(store, { sale, lines, reason: 'To see the amount', approvedBy: anyApprover(staff), refunds: [{ method: method?.id, reference: '-' }] }, ctx)
       .then(({ result }) => on && setState({ result, error: '' }), (error) => on && setState({ result: null, error: error.message }));
     return () => { on = false; };
   }, [key]);
@@ -42,9 +42,9 @@ export function ReturnDialog({ store, ctx, run, staff, me, methods, data, onDone
       const lines = wantedLines(v);
       const reason = v.reason.trim();
       const names = lines.map(({ line, qty: many }) => `${qty(many)} ${data.lines.find((l) => l.id === line).Description}`).join(', ');
-      const done = await run(returnNoted, {
+      const done = await run(withApproval(returnNoted, who.as), {
         sale: sale.id, reason, approvedBy: who.approvedBy, cashier: me?.id, by: me?.id, lines, refunds: [{ method: v.method, reference: v.reference.trim(), bank: v.bank.trim(), chequeNumber: v.chequeNumber.trim() }],
-        log: { action: 'Goods taken back', subject: `Sale ${sale.Number}`, reason, approver: who.name, detail: names },
+        log: { action: 'Goods taken back', subject: `Sale ${sale.Number}`, reason, approved: 'Return', detail: names },
       }, { saved: ({ result: r }) => ({ title: above(r.refunded) ? `Give back ${money(r.refunded, { currency: true })}` : 'Goods taken back', detail: [names, above(r.offAccount) && `${money(r.offAccount, { currency: true })} is taken off what the customer owes`].filter(Boolean).join('. ') + '.' }) });
       onDone(done.result.id);
     },

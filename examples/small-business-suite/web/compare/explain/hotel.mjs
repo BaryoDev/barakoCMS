@@ -6,9 +6,10 @@ import { sumOf } from '../../parts/hotel/commands/common.mjs';
 import { moneyBy } from '../../parts/hotel/commands/money.mjs';
 import { addDays } from '../../shell/dates.mjs';
 import * as before from '../earlier/hotel.mjs';
-import { Desk, attempt, figure, hasFigureOutOfBounds, isAbove, isBelow, isZero, number, sizeOf } from './hotel-desk.mjs';
+import { Desk, attempt, figure, hasFigureOutOfBounds, isAbove, isBelow, number, sizeOf } from './hotel-desk.mjs';
 import { accountingEntriesReport, cashSummaryReport, dailyCashReport } from './hotel-shifts.mjs';
-import { compared, count, dateOf, money, timeOf } from './hotel-answer.mjs';
+import { compared, count, dateOf, differing, money, timeOf } from './hotel-answer.mjs';
+import { hasAllFacts, whyOf } from './hotel-causes.mjs';
 
 export { HOTEL_REASONS } from './hotel-reasons.mjs';
 
@@ -65,9 +66,7 @@ async function roomSeniorRate(input) {
 
   const totals = await cardTotals(desk, booking, rooms);
   const suite = { rate_after_discount: (await desk.roomLines(booking, rooms)).map((line) => money(line.LineTotal)), night_totals: totals.each, rooms_total: totals.all };
-  const both = input.nights.some((night) => night.senior_or_pwd && night.general_discount_already);
-  const total = both ? 'better' : 'lawExtras';
-  return compared(before.roomSeniorRate(input), suite, { rate_after_discount: both ? 'better' : 'perCharge', night_totals: total, rooms_total: total });
+  return compared(before.roomSeniorRate(input), suite, whyOf('hotel_room_senior_rate', input));
 }
 
 async function roomGeneralDiscount(input) {
@@ -81,7 +80,7 @@ async function roomGeneralDiscount(input) {
   const [after] = await desk.roomLines(booking, rooms);
   const given = (await discountRegister(desk.store, { from: desk.day, to: desk.day })).rows.find((row) => row.id === after.id);
   const suite = { rate_after_discount: money(after.LineTotal), discount_given: money(given?.discount ?? after.OtherDiscount), night_total: (await cardTotals(desk, booking, rooms)).all };
-  return compared(before.roomGeneralDiscount(input), suite, { all: input.senior_discount_already ? 'better' : 'floor' });
+  return compared(before.roomGeneralDiscount(input), suite, whyOf('hotel_room_general_discount', input));
 }
 
 /** The line that stands for this charge now. A discount puts a new line in place of the old one. */
@@ -101,14 +100,9 @@ async function discountedItem({ unit_price, discounts_in_order }, qty) {
 
 async function amenityDiscount(input) {
   const [one, all] = [await discountedItem(input, 1), isAbove(input.quantity) ? await discountedItem(input, number(input.quantity)) : null];
-  const sizes = input.discounts_in_order.map(sizeOf).filter(Boolean);
-  const why = sizes.length > 1 ? 'lastDiscount' : sizes.some((size) => size.amount) ? 'amountPerCharge' : 'roundedOnce';
   // A price below zero is no item for the suite.
   if (!one) return compared(before.amenityDiscount(input), {}, { all: 'notTaken' });
-  const isFree = isZero(one.LineTotal);
-  return compared(before.amenityDiscount(input), { price_after_discount: money(one.LineTotal), line_total: all && money(all.LineTotal) }, {
-    price_after_discount: sizes.length > 1 ? 'lastDiscount' : 'floor', line_total: !all ? 'qtyAboveZero' : isFree && sizes.length < 2 ? 'floor' : why,
-  });
+  return compared(before.amenityDiscount(input), { price_after_discount: money(one.LineTotal), line_total: all && money(all.LineTotal) }, whyOf('hotel_amenity_discount', input));
 }
 
 // Packages and other charges
@@ -131,15 +125,13 @@ async function addOthers(desk, booking, charges) {
   return totals;
 }
 
-const whyRefused = (charges) => (charges.every(({ quantity }) => isAbove(quantity)) ? 'twoDecimals' : 'qtyAboveZero');
-
 async function otherCharges(input) {
   const desk = await Desk.open();
   const { booking } = await desk.book([]);
   const totals = await addOthers(desk, booking, input.charges);
   return compared(before.otherCharges(input), {
     charge_totals: totals.includes(null) ? null : totals, charges_total: money((await desk.bill(booking)).totals.charges),
-  }, { all: whyRefused(input.charges) });
+  }, whyOf('hotel_other_charges', input));
 }
 
 // The bill
@@ -180,57 +172,26 @@ async function promoOnBill(desk, booking, { percent, amount }) {
   }
 }
 
-const NOT_BY_LAW = ['function_rooms', 'packages', 'other_charges'];
-
-/** Why a senior or a general discount comes out differently on this bill. */
-function whyDiscounts(input) {
-  const { kind = 'none', percent, amount } = input.whole_bill_discount ?? {};
-  const [ids, guests] = [number(input.senior_or_pwd_ids), number(input.guests)];
-  const extraFigure = (isAbove(percent) && !kind.startsWith('percent')) || (isAbove(amount) && !['amount', 'percent_then_amount'].includes(kind));
-  const general = isAbove(percent) || isAbove(amount);
-  const isGiven = ids > 0 && ids <= Math.max(1, guests);
-  const hasDeduction = Object.values(input.charges).flat().some((price) => isBelow(price));
-  const charged = Object.values(input.charges).flat().reduce((sum, price) => sum.add(isAbove(price) ? price : 0), dec(0));
-  const isMoreThanBill = isAbove(amount) && dec(amount).cmp(charged) > 0;
-  const discount = general && isGiven ? 'better' : isMoreThanBill ? 'floor'
-    : extraFigure ? 'discountKind' : hasDeduction && isAbove(percent) ? 'notOnDeduction' : 'perCharge';
-  const senior = !isGiven && ids > 0 ? 'tooManySeniors' : guests < 1 ? 'noGuests' : general ? 'better' : NOT_BY_LAW.some((name) => input.charges[name]?.length > 0) ? 'lawCovers' : hasDeduction ? 'notOnDeduction' : 'perCharge';
-  return { discount, senior, general, balance: ids > 0 ? (isGiven ? 'vatOut' : 'tooManySeniors') : discount };
-}
-
 async function billScreen(input) {
   const { totals } = await billOf(input);
-  const why = whyDiscounts(input);
-  const isNew = !input.booking_already_saved;
   return compared(before.billScreen(input), {
     total_charges: money(totals.gross), total_paid: money(totals.paid), discount: money(totals.otherDiscount), senior_pwd_discount: money(totals.statutoryDiscount), balance: money(totals.balance),
-  }, { all: 'perCharge', discount: why.discount, senior_pwd_discount: isNew ? 'seniorAtOnce' : why.senior, balance: isNew && why.general && why.balance !== 'vatOut' ? 'discountOnce' : why.balance });
+  }, whyOf('hotel_bill_screen', input));
 }
-
-const isCentavo = (a, b) => dec(a).sub(b).abs().cmp('0.01') <= 0;
 
 async function billSaved(input) {
   const { totals, mayLeave } = await billOf(input);
-  const why = whyDiscounts(input);
-  const earlier = before.billSaved(input);
-  const suite = {
+  return compared(before.billSaved(input), {
     total_charges: money(totals.gross), discount: money(totals.otherDiscount), vat: money(totals.vat), senior_pwd_discount: money(totals.statutoryDiscount), final_charge: money(totals.charges),
     total_paid: money(totals.paid), folio_balance: money(totals.balance), settle_allowed: yes(mayLeave),
-  };
-  const cut = (field, other) => (isCentavo(earlier[field], suite[field]) ? 'rounding' : other);
-  const hasSenior = isAbove(input.senior_or_pwd_ids);
-  return compared(earlier, suite, {
-    all: 'perCharge', discount: cut('discount', why.discount), vat: hasSenior ? 'vatOfSenior' : why.discount, senior_pwd_discount: why.senior, final_charge: cut('final_charge', why.balance),
-    folio_balance: hasSenior ? why.balance : 'afterDiscounts', settle_allowed: 'settleRule',
-  });
+  }, whyOf('hotel_bill_saved', input));
 }
 
 async function openBalance(input) {
   const { totals, mayLeave } = await billOf(input);
-  const why = input.charges.restaurant?.length > 0 ? 'wholeBill' : 'afterDiscounts';
   return compared(before.openBalance(input), {
     total_charge: money(totals.charges), amount_paid: money(totals.paid), balance: money(totals.balance), check_out_allowed: yes(mayLeave),
-  }, { all: why, check_out_allowed: 'settleRule' });
+  }, whyOf('hotel_open_balance', input));
 }
 
 async function agentShare(input) {
@@ -264,8 +225,13 @@ async function paymentSpread(input) {
   const isCash = input.pay_type === 'cash';
   const paid = await attempt(() => desk.pay(booking, input.amount_paid, given)) ?? (isCash && await attempt(() => desk.pay(booking, balance, { ...given, tendered: input.amount_paid }))) ?? null;
   const outcome = paid ? { change: money(paid.change ?? 0) } : { deposit_available: money(depositHeld) };
-  return compared(before.paymentSpread(input), { accepted: yes(paid), amount_needed: money(balance), payment_per_line: null, paid_so_far_per_line: null, ...outcome }, {
-    accepted: 'noMoreThanBill', payment_per_line: 'perBill', paid_so_far_per_line: 'perBill', change: paid ? 'changeOfTotal' : 'noMoreThanBill', deposit_available: input.pay_type === 'from_deposit' ? 'depositEnough' : 'noMoreThanBill',
+  const earlier = before.paymentSpread(input);
+  const refused = isAbove(input.amount_paid) ? 'noMoreThanBill' : 'nothingIsNoEntry';
+  // Without more of the deposit used than there was, both find the same amount left of it.
+  const accepted = earlier.accepted === 'no' ? 'depositEnough' : refused;
+  const isSame = earlier.accepted === yes(paid);
+  return compared(earlier, { accepted: yes(paid), amount_needed: money(balance), payment_per_line: null, paid_so_far_per_line: null, ...outcome }, {
+    accepted, payment_per_line: 'perBill', paid_so_far_per_line: 'perBill', change: isSame ? 'changeOfTotal' : accepted, deposit_available: isSame ? 'depositEnough' : accepted,
   });
 }
 
@@ -292,10 +258,9 @@ async function depositBalance(input) {
 
   const shift = await shiftReport(desk.store, { shift: desk.ctx.shift });
   const { payments, totals } = await desk.bill(booking);
-  const why = input.events.some((event) => event.what === 'refund_a_payment') ? 'refundIsNotDeposit' : 'depositOnce';
   return compared(before.depositBalance(input), {
     deposit: money(shift.deposits.taken), remaining_deposit: money(totals.depositHeld), refund_total: money(shift.cashOut), each_refund: payments.filter((p) => p.paidOut).map((p) => money(p.Amount)),
-  }, { all: 'depositOnce', remaining_deposit: why });
+  }, whyOf('hotel_deposit_balance', input));
 }
 
 /** Payments of one guest with the charges they were for, then the money received later on the account. */
@@ -331,7 +296,7 @@ async function statementOfAccount(input) {
   return compared(before.statementOfAccount(input), {
     rows_shown: count(statement.rows.length), debits: money(shift.byKind.find((row) => row.kind === 'OnAccount')?.amount ?? 0),
     credits: money(shift.byMeans.find((row) => row.means === 'OnCredit')?.received ?? 0), balance: owedAsMinus(statement.closing),
-  }, { all: 'creditSales', debits: 'onlyWhatIsOnAccount' });
+  }, whyOf('hotel_statement_of_account', input));
 }
 
 // Printed papers
@@ -342,7 +307,7 @@ async function registration(input) {
   const card = await registrationCard(desk.store, { booking }, desk.ctx);
   return compared(before.registrationCard(input), {
     rooms: card.rooms.map((row) => ({ room: row.code, from: row.from, to: row.to, nights: count(row.nights), rate: row.price === null ? 'blank' : money(row.price), total: money(row.total) })), grand_total: money(card.total),
-  }, { all: 'cardTrue' });
+  }, whyOf('hotel_registration_card', input));
 }
 
 async function contract(input) {
@@ -358,12 +323,10 @@ async function contract(input) {
   const paper = await eventContract(desk.store, { booking }, desk.ctx);
   const { rows } = await salesByKind(desk.store, { from: desk.day, to: desk.day });
   const ofKind = (...kinds) => money(sumOf(rows.filter((row) => kinds.includes(row.kind)), 'total'));
-  const isWider = input.payments.some((p) => ['room_night', 'amenity'].includes(p.for));
-  const why = isWider ? 'contractWhole' : whyRefused(input.other_charges);
   return compared(before.eventContract(input), {
     packages: ofKind('Package'), function_rooms: ofKind('Function'), other_charges: ofKind('Other', 'Deduction'), total: money(paper.totals.charges), paid: money(paper.totals.paid), balance: money(paper.totals.balance),
     paid_per_reference: paper.payments.map((p) => ({ reference_number: p.Reference ?? 'NA', amount: money(p.Amount) })),
-  }, { all: why, paid_per_reference: isWider ? 'contractWhole' : 'paymentsOneByOne' });
+  }, whyOf('hotel_event_contract', input));
 }
 
 // Shifts and periods
@@ -401,7 +364,7 @@ async function shiftClose(input) {
     beginning: money(report.openingCash), payments_received: money(moneyBy(report.payments, (p) => p.Kind === 'Payment').received), deposits: money(report.deposits.taken), refunds: money(report.refunds),
     expected_on_hand: money(report.expected.cash), actual_count: money(report.counted.cash), overage: money(over > 0 ? over : 0), deficit: money(over < 0 ? Math.abs(over) : 0),
     saved_card_total: money(report.counted.card), saved_check_total: money(report.counted.cheque),
-  }, { all: 'cashApart', saved_check_total: 'chequeAmount' });
+  }, { ...whyOf('hotel_shift_close', input), saved_check_total: 'chequeAmount' });
 }
 
 const leftOn = (booking) => (booking.checked_out ? dateOf(booking.checked_out) : null);
@@ -424,19 +387,22 @@ async function roomRevenueReport(input) {
   const nights = placeNights(input);
   const desk = await Desk.open({ day: [input.from_date, ...nights.flat().map((night) => night.date)].sort()[0] });
   for (const own of nights.filter((list) => list.length > 0)) await desk.book(own);
+  const dated = nights.flatMap((own, i) => own.map((night) => ({ ...night, status: input.bookings[i].status, left: leftOn(input.bookings[i]) })));
   const report = await roomRevenue(desk.store, { from: input.from_date, to: input.to_date });
   return compared(before.roomRevenueReport(input), {
     rooms: report.byRoom.filter((row) => row.nightsSold > 0).map((row) => ({ room: row.room, nights: count(row.nightsSold), revenue: money(row.revenue) })), total_revenue: money(report.revenue),
-  }, { all: 'revenueByNight' });
+  }, whyOf('hotel_room_revenue_report', input, { nights: dated, from: input.from_date, to: input.to_date }));
 }
 
+/** The report has no rooms in it, so every booking gets rooms of its own. The dates of the nights are not known, and two guests could be put in one room. */
+const withOwnRooms = (bookings) => bookings.map((b, i) => ({ ...b, room_nights: b.room_nights.map((night) => ({ ...night, room: `${night.room} of booking ${i + 1}` })) }));
+
 async function salesByTransaction(input) {
-  const nights = placeNights(input);
+  const nights = placeNights({ ...input, bookings: withOwnRooms(input.bookings) });
   const desk = await Desk.open({ day: addDays([input.from_date, ...nights.flat().map((night) => night.date), ...input.bookings.map(leftOn).filter(Boolean)].sort()[0], -1) });
   await desk.openShift();
   const stays = [];
   for (const [i, facts] of input.bookings.entries()) stays.push(await reserve(desk, facts, nights[i]));
-  // In order of time, because a room has to be cleaned after one guest before the next one comes.
   const visits = stays.flatMap(({ arrival, left, work }) => [{ at: `${arrival} 14:00`, run: work.arrive }, ...(left ? [{ at: left, run: work.leave }] : [])]);
   for (const { at, run } of visits.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))) {
     desk.at(dateOf(at), timeOf(at));
@@ -444,77 +410,49 @@ async function salesByTransaction(input) {
   }
 
   const report = await salesByBooking(desk.store, { from: input.from_date, to: input.to_date });
+  const facts = new Map(stays.map(({ booking }, i) => [booking, input.bookings[i]]));
+  const rows = report.rows.map((row) => {
+    const known = hasAllFacts(facts.get(row.id));
+    return {
+      booking: facts.get(row.id).booking, day_count: count(row.nights), paid: known.paid ? money(row.paid) : null, vat: known.vat ? money(row.vat) : null,
+      senior_pwd_discount: known.senior ? money(row.statutoryDiscount) : null, discount: known.discount ? money(row.otherDiscount) : null,
+    };
+  });
   const { totals } = report;
-  const earlier = before.salesByTransactionReport(input);
-  const isSameList = earlier.rows.length === report.rows.length;
-  const named = new Map(stays.map(({ booking }, i) => [booking, input.bookings[i].booking]));
-  return compared(earlier, {
-    rows: report.rows.map((row) => ({
-      booking: named.get(row.id), day_count: count(row.nights), paid: money(row.paid), vat: money(row.vat), senior_pwd_discount: money(row.statutoryDiscount), discount: money(row.otherDiscount),
-    })),
-    total_paid: money(totals.paid), total_vat: money(totals.vat), total_senior_pwd_discount: money(totals.statutoryDiscount), total_discount: money(totals.otherDiscount),
-  }, { all: 'salesOnce', total_vat: isSameList ? 'vatOfSale' : 'salesOnce', total_senior_pwd_discount: 'lawByCharge', total_discount: isSameList && input.bookings.some((b) => isAbove(b.discount) && isAbove(b.senior_pwd_discount)) ? 'better' : 'salesOnce' });
+  const total = (name, value) => (rows.some((row) => row[name] === null) ? null : money(value));
+  return compared(before.salesByTransactionReport(input), {
+    rows, total_paid: total('paid', totals.paid), total_vat: total('vat', totals.vat),
+    total_senior_pwd_discount: total('senior_pwd_discount', totals.statutoryDiscount), total_discount: total('discount', totals.otherDiscount),
+  }, whyOf('hotel_sales_by_transaction_report', input));
 }
 
 /** A stay booked ahead, with what is done when the guest comes and leaves. */
 async function reserve(desk, facts, nights) {
   const left = facts.status === 'open' ? null : facts.checked_out;
   const arrival = nights.map((night) => night.date).sort()[0] ?? (left ? addDays(dateOf(left), -1) : desk.day);
-  const { booking, rooms } = await desk.book(nights.length > 0 ? nights : [{ isHall: true, price: 0, date: arrival }]);
+  const { booking } = await desk.book(nights.length > 0 ? nights : [{ isHall: true, price: 0, date: arrival }]);
   return {
     booking, arrival, left,
     work: {
       async arrive() {
-        for (const { room } of rooms) await desk.do('setRoomState', { room, state: 'Clean' });
         await desk.do('checkIn', { booking });
-        await settle(desk, booking, facts);
+        // Nothing else is known to be on the bill, so more than that cannot be taken.
+        await attempt(() => desk.payMade(booking, facts.total_paid));
       },
       leave: () => desk.do('checkOut', { booking, balanceNote: 'As in the facts given' }),
     },
   };
 }
 
-async function settle(desk, booking, facts) {
-  // Charges that are not listed one by one are the rest of what was paid and discounted.
-  const { gross } = (await desk.bill(booking)).totals;
-  const rest = [facts.total_paid, facts.discount, facts.senior_pwd_discount].reduce((sum, part) => sum.add(figure(part)), dec(0)).sub(gross);
-  if (isAbove(rest)) await desk.charge(booking, { kind: isAbove(facts.senior_pwd_discount) ? 'Item' : 'Other', price: rest.toFixed(2) });
-  if (isAbove(facts.discount)) await promoOnBill(desk, booking, { amount: String(facts.discount) });
-  if (isAbove(facts.senior_pwd_discount)) await seniorFor(desk, booking, facts.senior_pwd_discount);
-  await desk.payMade(booking, facts.total_paid);
-}
-
-const MOST_GUESTS = 10;
-const SHARES = Array.from({ length: MOST_GUESTS }, (_, i) => i + 1).flatMap((people) => Array.from({ length: people }, (_, i) => ({ entitled: i + 1, people }))).sort((a, b) => a.entitled * b.people - b.entitled * a.people || a.people - b.people);
-
 /**
- * The facts say how much was taken off for seniors and not how many there were. The discount grows with their share of the guests, so the desk
- * tries the shares from small to large and gives the one whose discount, as the suite works it out, comes nearest to what was given.
+ * Facts with a figure the suite does not take, such as a price below zero, have no answer there, or one without that figure. Any other refusal is a
+ * fault here.
  */
-async function seniorFor(desk, booking, given) {
-  const discountAt = async (share) => {
-    const steps = await attempt(() => desk.planSenior(booking, share));
-    // Refused when no charge here takes it, or when every charge has a better discount already.
-    if (!steps) return dec(0);
-    const lines = steps.filter((step) => step.op === 'create' && step.contentType === 'folioLine');
-    return sumOf(await Promise.all(lines.map((step) => desk.store.preview('folioLine', step.data))), 'StatutoryDiscount');
-  };
-  let [low, high] = [0, SHARES.length - 1];
-  while (low < high) {
-    const middle = Math.floor((low + high) / 2);
-    if ((await discountAt(SHARES[middle])).cmp(given) < 0) low = middle + 1;
-    else high = middle;
-  }
-  const near = [SHARES[Math.max(0, low - 1)], SHARES[low]];
-  const [below, above] = await Promise.all(near.map(discountAt));
-  const share = below.sub(given).abs().cmp(above.sub(given).abs()) < 0 ? near[0] : near[1];
-  await attempt(() => desk.senior(booking, share));
-}
-
-/** Facts with a figure the suite does not take, such as a price below zero, have no answer there. Any other refusal is a fault here. */
 const answered = (work, earlier) => async (input) => {
   try {
-    return await work(input);
+    const answer = await work(input);
+    if (!hasFigureOutOfBounds(input)) return answer;
+    return { ...answer, reasons: { ...Object.fromEntries(differing(answer).map((field) => [field, 'notTaken'])), ...answer.reasons } };
   } catch (error) {
     if (!['CommandError', 'StoreError'].includes(error.name) || !hasFigureOutOfBounds(input)) throw error;
     return compared(earlier(input), {}, { all: 'notTaken' });

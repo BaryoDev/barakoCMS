@@ -28,6 +28,9 @@ function DayPreview({ read, nameOf }) {
   <//>`)}<//>`;
 }
 
+const ClosedDays = ({ days }) => html`<${Notice} tone="bad" title=${`${plural(days.length, 'day')} in a closed month cannot be posted`}>
+  ${days.map((row) => `${showDate(row.date)}, ${php(row.total)}`).join('; ')}. The owner reopens the month in Close a month, then they can be posted.<//>`;
+
 /** The end of a day: everything the parts recorded goes to the books with one button. */
 export function PostScreen({ store, ctx, run }) {
   const [day, setDay] = useState(ctx.businessDate);
@@ -38,7 +41,8 @@ export function PostScreen({ store, ctx, run }) {
   const from = monthStart(addDays(monthStart(ctx.businessDate), -1));
   const left = useLoad(() => daysLeft(store, { from, to: ctx.businessDate }, ctx), [store, ctx.businessDate]);
   const draft = useLoad(() => (isDay(day) ? draftDay(store, day, ctx) : []), [store, day]);
-  const days = left.value ?? [];
+  const days = (left.value ?? []).filter((row) => !row.closed);
+  const late = (left.value ?? []).filter((row) => row.closed);
   return html`<${Screen} title="Post the day" sub="Puts the day's sales, payments, billings and costs in the books. Pressing it again posts only what is new."
     main=${html`<${Button} main big busy=${one.busy} disabled=${!isDay(day) || all.busy} onClick=${() => one.go(() => postDays(run, toast, [day]))}>Post the day<//>`}>
     <${Columns} min=${360}>
@@ -48,9 +52,10 @@ export function PostScreen({ store, ctx, run }) {
       <//><//>
       <${Panel} title="Days not in the books yet"><${Loading} of=${left}>${() => html`<${Stack}>
         ${days.length > 1 && html`<${Row}><${Button} busy=${all.busy} disabled=${one.busy} onClick=${() => all.go(() => postDays(run, toast, days.map((row) => row.date)))}>Post all ${days.length} days<//><//>`}
-        ${days.length === 0 ? html`<${Notice} tone="good" title="Every day is posted">Checked from ${showDate(from)}. A change made later brings its day back here.<//>`
+        ${days.length === 0 ? html`<${Notice} tone="good" title=${late.length ? 'Every day of the open months is posted' : 'Every day is posted'}>Checked from ${showDate(from)}. A change made later brings its day back here.<//>`
           : html`<${DataTable} caption="Days not in the books yet" columns=${leftColumns} rows=${days} rowKey=${(row) => row.date} onOpen=${(row) => { setDay(row.date); window.scrollTo(0, 0); }} openLabel="Look at" />
             <p class="hint">${plural(days.length, 'day')}, ${php(sum(days.map((row) => row.total)))} in all. Checked from ${showDate(from)}.</p>`}
+        ${late.length > 0 && html`<${ClosedDays} days=${late} />`}
       <//>`}<//><//>
     <//>
   <//>`;

@@ -28,7 +28,7 @@ export async function closeShift(store, input, ctx) {
   const differences = Object.fromEntries(Object.entries(counted).map(([means, amount]) => [means, isBlank(amount) ? null : stored(dec(amount).sub(expected[means]))]));
   const Report = { businessDate: shift.BusinessDate, drawer: shift.Drawer, payments: payments.length, ...figures, counted, differences, overShort: differences.cash };
   const step = transition(shift.id, 'Close', {
-    ClosedAt: nowText(ctx), CountedCash: counted.cash, CountedCard: counted.card, CountedCheque: counted.cheque, CountedOther: counted.other,
+    Key: shift.id, ClosedAt: nowText(ctx), CountedCash: counted.cash, CountedCard: counted.card, CountedCheque: counted.cheque, CountedOther: counted.other,
     ClosingCount: Object.keys(input.count ?? {}).length > 0 ? input.count : undefined, ExpectedCash: expected.cash,
     ExpectedOther: stored(dec(expected.card).add(expected.cheque).add(expected.other)), OverShort: differences.cash, Report, CloseNote: input.note,
   });

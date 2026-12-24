@@ -15,6 +15,15 @@ async function readMonths(store, ctx) {
   return { rows: [...rows].reverse(), next, left, last: rows.findLast((row) => row.closed)?.period ?? null, years: [...new Set(rows.map((row) => row.period.slice(0, 4)))].filter((year) => year < now.slice(0, 4)).reverse(), now, capped };
 }
 
+/** A day of the last closed month that was sold or changed after it was closed. The reports of that month are short of it. */
+function ClosedWithout({ store, ctx, last }) {
+  const { value } = useLoad(() => (last ? daysLeft(store, { from: `${last}-01`, to: lastDayOf(last) }, ctx) : []), [store, last]);
+  if (!value?.length) return null;
+  const name = monthName(last);
+  return html`<${Notice} tone="bad" title=${`${plural(value.length, 'day')} of ${name} not in the books, and ${name} is closed`}>
+    ${value.map((day) => `${showDate(day.date)}, from ${day.parts.join(' and ')}`).join('; ')}. The owner reopens ${name}, the days are posted, and it is closed again.<//>`;
+}
+
 const LeftList = ({ days, onOpen }) => html`<ul>${days.map((day) => html`<li key=${day.date}><${Button} quiet onClick=${() => onOpen(day.date)}>${showDate(day.date)}, from ${day.parts.join(' and ')}<//></li>`)}</ul>`;
 
 function NextMonth({ value, act, post, close, navigate }) {
@@ -71,6 +80,7 @@ export function MonthsScreen({ store, ctx, run, navigate }) {
   return html`<${Screen} title="Close a month" sub="A closed month takes no more entries, so the reports you gave out stay true."
     more=${read.value?.years.length > 0 && html`<${Button} onClick=${() => setClosingYear(true)}>Close a year<//>`}>
     <${Loading} of=${read}>${(({ value }) => (value.rows.length === 0 ? html`<${Empty} title="The books are still empty" body="Months appear here once there are entries." />` : html`<${Stack}>
+      <${ClosedWithout} ...${{ store, ctx }} last=${value.last} />
       <${NextMonth} ...${{ value, act, close, navigate }} post=${(days) => act.go(() => postDays(run, toast, days))} />
       <${Panel} title="Months"><${DataTable} caption="Months" columns=${columns(value)} rows=${value.rows} rowKey=${(row) => row.period} capped=${value.capped} /><//>
     <//>`))}<//>

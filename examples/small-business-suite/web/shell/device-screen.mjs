@@ -48,7 +48,7 @@ export function DeviceScreen() {
     <//>
     <${Panel} title="Look"><${ThemeChoice} /><//>
     <${Panel} title="Unfinished forms">
-      <p>A form you leave halfway is kept here, for you and this business, for 14 days.</p>
+      <p>A form you leave halfway is kept here, for you and this business, for 14 days or until you sign out.</p>
       <div><${Button} danger icon="trash" disabled=${kept().length === 0} onClick=${() => setAsking(true)}>Clear unfinished forms<//></div>
     <//>
     <${ConfirmDialog} open=${asking} danger title="Clear all unfinished forms?" body="What was typed but not saved is lost, for every person who uses this device. Saved entries are not touched."

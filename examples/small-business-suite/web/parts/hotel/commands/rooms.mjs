@@ -1,7 +1,8 @@
 // Rooms: which are free, what they cost, how they stand, and closing one for repairs.
 import {
-  addDays, command, create, dayFrom, dayText, dec, eachDay, fail, getOne, isBlank, listAll, later, nowText, today, transition,
+  addDays, command, create, dayFrom, dayText, dec, eachDay, fail, getOne, isBlank, listAll, later, nowText, today,
 } from './common.mjs';
+import { holdNight, releaseNight } from './history.mjs';
 
 export const MOST_NIGHTS = 45;
 const NIGHTS_LIMIT = 20_000;
@@ -73,6 +74,9 @@ export async function rateFor(store, room, rateId) {
   return rate;
 }
 
+/** The price a night was sold at. After a move at the old price it belongs to another type of room, which is right. */
+export const rateOfNight = (store, night) => getOne(store, 'roomRate', night.Rate, 'The price of this night was not found. Choose one again.', 'nights');
+
 export function priceOn(rate, breakfast) {
   if (!breakfast) return dec(rate.RoomOnly);
   return isBlank(rate.WithBreakfast) ? fail(`The price ${rate.Name} has no breakfast in it.`, 'rooms') : dec(rate.WithBreakfast);
@@ -104,7 +108,7 @@ export async function blockRoom(store, input, ctx) {
   if (days.length === 0) fail('The day it opens again must be after the first day.', 'to');
   if (days.length > 90) fail('Close a room for at most 90 days at a time.', 'to');
   await mustBeFree(store, [room], days, 'from');
-  const steps = days.map((Night) => create('roomNight', ctx.id(), { Room: room.id, Night, Hold: 'Maintenance', Note: input.note }));
+  const steps = days.map((Night) => holdNight(ctx, ctx.id(), { Room: room.id, Night, Hold: 'Maintenance', Note: input.note }));
   return command(ctx, steps, { id: steps[0].id, room: room.id, nights: days.length });
 }
 
@@ -114,5 +118,5 @@ export async function unblockRoom(store, input, ctx) {
   const held = await listAll(store, 'roomNight', { where: { Room: room.id, Hold: 'Maintenance' }, state: 'Held' });
   const nights = held.filter((n) => n.Night >= from && (isBlank(input.to) || n.Night < input.to));
   if (nights.length === 0) fail(`Room ${room.Code} is not closed on those days.`, 'from');
-  return command(ctx, nights.map((n) => transition(n.id, 'Release')), { id: room.id, room: room.id, nights: nights.length });
+  return command(ctx, nights.map((n) => releaseNight(ctx, n)), { id: room.id, room: room.id, nights: nights.length });
 }

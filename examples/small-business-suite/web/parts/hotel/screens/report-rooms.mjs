@@ -6,7 +6,7 @@ import { ReportPrint as PrintSheet, ReportScreen } from './report-kit.mjs';
 
 const sold = (first, available) => (v) => [
   ...first, { key: 'nightsSold', title: 'Nights sold', type: 'number', total: v.nightsSold }, { key: 'available', title: 'Nights to sell', type: 'number', value: (r) => available(r, v), total: true },
-  { key: 'occupancy', title: 'Occupancy', value: (r) => percent(r.occupancy), total: percent(v.occupancy) }, { key: 'revenue', title: 'Room revenue', type: 'money', total: v.revenue }, { key: 'netRevenue', title: 'Without VAT', type: 'money', total: v.netRevenue },
+  { key: 'occupancy', title: 'Occupancy', value: (r) => percent(r.occupancy), total: percent(v.occupancy) }, { key: 'revenue', title: 'Room revenue', type: 'money', total: v.revenue }, ...(v.extras === undefined ? [] : [{ key: 'extras', title: 'Extras', type: 'money', total: v.extras }]), { key: 'netRevenue', title: 'Without VAT', type: 'money', total: v.netRevenue },
   { key: 'averageRate', title: 'Average price', type: 'money', total: v.averageRate }];
 
 export const RoomRevenue = ({ store, ctx }) => html`<${ReportScreen} ...${{ store, ctx }} title="Room revenue" name="room-revenue" load=${roomRevenue} intro="What the rooms earned, counted on the night they were slept in."

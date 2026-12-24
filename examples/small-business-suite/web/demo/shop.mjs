@@ -7,6 +7,7 @@ import * as inventory from '../parts/inventory/commands.mjs';
 import { create, has, listAll } from '../parts/inventory/commands/common.mjs';
 import { balanceDue, supplierBills } from '../parts/inventory/payables.mjs';
 import { drawerFigures } from '../parts/pos/reports/shift.mjs';
+import { withApproval } from '../parts/shared/approval.mjs';
 
 const SHOP_DAYS = 14;
 
@@ -127,14 +128,23 @@ export async function submit(store, command, input, ctx) {
   return result;
 }
 
+/** Does work under the sign-in of `user`. Many of the rules look at who is asking. */
+export async function workAs(store, user, work) {
+  const before = store.user;
+  store.user = user;
+  try { return await work(); } finally { store.user = before; }
+}
+
 async function createAll(store, steps) {
   for (let from = 0; from < steps.length; from += 100) await store.batch(steps.slice(from, from + 100));
 }
 
 export const manila = (day, hour, minute = 0) => new Date(`${day}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00+08:00`);
 
-/** What a shop needs before its first sale: settings, tax rates, ways to pay, staff, places and accounts. Gives the ids by name. */
-export async function setUpShop(store, { day, id, vat = true, belowZero = 'Warn' }) {
+const signInOf = (users, position) => users.find((user) => [user.role, ...(user.roles ?? [])].includes(position))?.id;
+
+/** What a shop needs before its first sale: settings, tax rates, ways to pay, staff, places and accounts. Gives the ids by name. `users` are the sign-ins to link to the staff, by their role. */
+export async function setUpShop(store, { day, id, vat = true, belowZero = 'Warn', users = [] }) {
   const steps = [];
   const add = (type, data) => {
     steps.push(create(type, id(), data));
@@ -150,7 +160,8 @@ export async function setUpShop(store, { day, id, vat = true, belowZero = 'Warn'
   const methods = Object.fromEntries((await listAll(store, 'payMethod')).map((m) => [m.Kind, m.id]));
   const ways = [['Cash', 'Cash'], ['GCash', 'EWallet', true], ['Card', 'Card', true], ['Cheque', 'Cheque'], ['Bank transfer', 'BankTransfer', true], ['On account', 'OnCredit']];
   ways.forEach(([Name, Kind, NeedsReference = false], index) => { methods[Kind] ??= add('payMethod', { Name, Kind, Sort: index + 1, NeedsReference }); });
-  const staff = Object.fromEntries([['Nena Bautista', 'Owner'], ['Joy Salcedo', 'Cashier'], ['Ramil Ocampo', 'Stock clerk']].map(([Name, Position]) => [Position, add('staff', { Name, Position })]));
+  const staff = Object.fromEntries([['Nena Bautista', 'Owner'], ['Luis Amper', 'Supervisor'], ['Joy Salcedo', 'Cashier'], ['Ramil Ocampo', 'Stock clerk']]
+    .map(([Name, Position]) => [Position, add('staff', { Name, Position, UserId: signInOf(users, Position) })]));
   const store1 = add('location', { Name: 'Store', Kind: 'Store', Address: '14 Mabini Street' });
   const warehouse = add('location', { Name: 'Stock room', Kind: 'Warehouse', Address: 'Behind the store' });
   add('stockSetting', { BelowZero: belowZero, Location: store1 });
@@ -188,17 +199,24 @@ async function addGoods(store, { id, places }) {
 
 /** Everything a day of the demo needs at hand. */
 class Shop {
-  constructor(store, known, luck) {
-    Object.assign(this, { store, known, luck, sales: [], shift: null });
+  constructor(store, known, luck, people) {
+    Object.assign(this, { store, known, luck, people, sales: [], shift: null });
   }
 
   at(day, hour, minute) {
-    this.ctx = { now: manila(day, hour, minute), businessDate: day, user: this.store.user, shift: this.shift, settings: {}, id: this.luck.id };
+    this.ctx = { now: manila(day, hour, minute), businessDate: day, shift: this.shift, settings: {}, id: this.luck.id };
     return this;
   }
 
-  run(command, input) {
-    return submit(this.store, command, input, this.ctx);
+  /** What needs an approval gets it from the owner. */
+  run(command, input, role = 'Cashier') {
+    const user = this.people[role];
+    const owner = { give: (steps) => workAs(this.store, this.people.Owner, () => this.store.batch(steps)) };
+    return workAs(this.store, user, () => submit(this.store, withApproval(command, role === 'Owner' ? null : owner), input, { ...this.ctx, user }));
+  }
+
+  manage(command, input) {
+    return this.run(command, input, 'Owner');
   }
 
   line(code, qty, more = {}) {
@@ -211,18 +229,6 @@ class Shop {
 
   get boss() {
     return this.known.staff.Owner;
-  }
-}
-
-/** Voiding is a second person's job, so in the demo another person does it. A store that is a real server keeps its own user. */
-async function asSupervisor(shop, work) {
-  const { store } = shop;
-  const cashier = store.user;
-  store.user = { ...cashier, id: `${cashier?.id ?? 'demo'}-supervisor`, name: 'Nena Bautista' };
-  try {
-    return await work();
-  } finally {
-    store.user = cashier;
   }
 }
 
@@ -262,7 +268,7 @@ const SPECIAL_DAYS = {
     const lines = [shop.line('RIC-01', 5), shop.line('CAN-01', 6), shop.line('CAN-02', 4), shop.line('NOO-01', 10), shop.line('HOU-01', 2)];
     await sellOne(shop, lines, { discount: { kind: 'Senior', id: 'OSCA-10874', name: 'Pedro Amora' } });
     const wrong = await sellOne(shop, [shop.line('DRI-01', 3)]);
-    await asSupervisor(shop, () => shop.run(pos.voidSale, { sale: wrong.id, reason: 'Rang up the wrong size.', voidedBy: shop.boss }));
+    await shop.manage(pos.voidSale, { sale: wrong.id, reason: 'Rang up the wrong size.', voidedBy: shop.boss });
   },
   4: async (shop) => {
     const sale = await sellOne(shop, [shop.line('HOU-05', 2), shop.line('PER-02', 1)]);
@@ -297,7 +303,7 @@ async function order(shop) {
   const orders = [];
   for (const key of new Set(short.map((item) => item.supplier))) {
     const lines = short.filter((item) => item.supplier === key).slice(0, 20).map((item) => ({ item: item.id, qty: missing(item) }));
-    orders.push((await shop.run(inventory.createOrder, { supplier: shop.known.suppliers.get(key), location: shop.known.store, lines, orderedBy: shop.known.staff['Stock clerk'], approvedBy: shop.boss })).id);
+    orders.push((await shop.manage(inventory.createOrder, { supplier: shop.known.suppliers.get(key), location: shop.known.store, lines, orderedBy: shop.known.staff['Stock clerk'], approvedBy: shop.boss })).id);
   }
   return orders;
 }
@@ -309,7 +315,7 @@ async function receive(shop, orders, { partly }) {
     const received = (await listAll(shop.store, 'receiptLine')).filter((row) => lines.some((line) => line.id === row.OrderLine));
     const left = lines.map((line) => ({ orderLine: line.id, qty: line.Qty - received.filter((row) => row.OrderLine === line.id).reduce((sum, row) => sum + row.Qty, 0) }));
     const now = partly && index === 0 ? left.map((line) => ({ ...line, qty: Math.floor(line.qty / 2) })) : left;
-    const done = await shop.run(inventory.receiveDelivery, { order: id, lines: now, supplierInvoice: `DR-${shop.luck.whole(1000, 9999)}-${shop.ctx.businessDate.slice(8)}`, receivedBy: shop.known.staff['Stock clerk'] });
+    const done = await shop.manage(inventory.receiveDelivery, { order: id, lines: now, supplierInvoice: `DR-${shop.luck.whole(1000, 9999)}-${shop.ctx.businessDate.slice(8)}`, receivedBy: shop.known.staff['Stock clerk'] });
     if (!done.orderComplete) waiting.push(id);
     shop.receipts.push(done.id);
   }
@@ -321,29 +327,29 @@ const STOCK_DAYS = {
   3: async (shop) => { shop.waiting = await receive(shop, shop.waiting, { partly: true }); },
   4: async (shop) => { shop.waiting = await receive(shop, shop.waiting, { partly: false }); },
   5: async (shop) => {
-    await shop.run(inventory.adjustStock, { location: shop.known.store, reason: 'Expired', lines: [shop.line('SNA-03', -3), shop.line('DAI-02', -2)] });
-    await shop.run(inventory.transferStock, { from: shop.known.warehouse, to: shop.known.store, lines: [shop.line('RIC-01', 50)], staff: shop.known.staff['Stock clerk'] });
+    await shop.manage(inventory.adjustStock, { location: shop.known.store, reason: 'Expired', lines: [shop.line('SNA-03', -3), shop.line('DAI-02', -2)] });
+    await shop.manage(inventory.transferStock, { from: shop.known.warehouse, to: shop.known.store, lines: [shop.line('RIC-01', 50)], staff: shop.known.staff['Stock clerk'] });
   },
   7: async (shop) => { shop.waiting = await order(shop); },
   8: async (shop) => {
     shop.waiting = await receive(shop, shop.waiting, { partly: false });
     const supplier = shop.known.suppliers.get('grains');
     const balance = balanceDue(await supplierBills(shop.store, { supplier }));
-    await shop.run(inventory.paySupplier, { supplier, ...shop.pay('Cheque', balance.toNumber(), { bank: 'Loboc Rural Bank', chequeNumber: '100231' }) });
+    await shop.manage(inventory.paySupplier, { supplier, ...shop.pay('Cheque', balance.toNumber(), { bank: 'Loboc Rural Bank', chequeNumber: '100231' }) });
   },
   9: async (shop) => {
     const supplier = shop.known.suppliers.get('grocer');
     const line = (await listAll(shop.store, 'receiptLine', { where: { Supplier: supplier } })).find((row) => row.Qty >= 10);
-    await shop.run(inventory.returnToSupplier, { receipt: line.Receipt, reason: 'Dented on arrival.', lines: [{ line: line.id, qty: 2 }] });
-    await shop.run(inventory.paySupplier, { supplier, ...shop.pay('Cash', 1000), fromDrawer: true, note: 'Part payment to the driver' });
+    await shop.manage(inventory.returnToSupplier, { receipt: line.Receipt, reason: 'Dented on arrival.', lines: [{ line: line.id, qty: 2 }] });
+    await shop.manage(inventory.paySupplier, { supplier, ...shop.pay('Cash', 1000), fromDrawer: true, note: 'Part payment to the driver' });
   },
   11: async (shop) => {
     const codes = ['CAN-01', 'CAN-02', 'NOO-01', 'NOO-02', 'DRI-01', 'DRI-02', 'SNA-01', 'SNA-02', 'HOU-01', 'PER-01'];
     const levels = new Map((await listAll(shop.store, 'stockLevel', { where: { Location: shop.known.store } })).map((row) => [row.Item, row.Balance]));
     const off = { 'CAN-02': -1, 'SNA-01': -3, 'DRI-02': 1 };
     const lines = codes.map((code) => ({ item: shop.known.items.get(code).id, counted: Math.max(0, levels.get(shop.known.items.get(code).id) + (off[code] ?? 0)) }));
-    const count = await shop.run(inventory.recordCount, { location: shop.known.store, countedBy: shop.known.staff['Stock clerk'], note: 'Front shelves', lines });
-    await shop.run(inventory.postCount, { count: count.id });
+    const count = await shop.manage(inventory.recordCount, { location: shop.known.store, countedBy: shop.known.staff['Stock clerk'], note: 'Front shelves', lines });
+    await shop.manage(inventory.postCount, { count: count.id });
     shop.waiting = await order(shop);
   },
   12: async (shop) => { shop.waiting = await receive(shop, shop.waiting, { partly: false }); },
@@ -370,23 +376,33 @@ async function oneDay(shop, day, number, { last }) {
   const off = { 3: -5, 9: 20 }[number] ?? 0;
   await shop.at(day, 19, 30).run(pos.closeShift, { shift: shop.shift, counted: { ...expected, cash: Math.round((expected.cash + off) * 100) / 100 } });
   if (has(shop.store, 'journal')) {
-    await shop.run(pos.postDay, { date: day });
-    await shop.run(inventory.postDay, { date: day });
+    await shop.manage(pos.postDay, { date: day });
+    await shop.manage(inventory.postDay, { date: day });
   }
 }
 
 /** Fills an empty store with two weeks of business that ends today, with today's shift still open. */
-export async function buildShop(store, { today }) {
+export async function buildShop(store, { today, users = [] }) {
   const luck = dice(20260704);
+  const people = Object.fromEntries(['Owner', 'Cashier'].map((role) => [role, users.find((user) => user.role === role) ?? { id: `sample-${role.toLowerCase()}`, name: role, role, roles: [role] }]));
   const start = addDays(today, 1 - SHOP_DAYS);
-  const known = await addGoods(store, { id: luck.id, places: await setUpShop(store, { day: start, id: luck.id }) });
-  const shop = Object.assign(new Shop(store, known, luck), { receipts: [], waiting: [] });
+  const places = await setUpShop(store, { day: start, id: luck.id, users: [...Object.values(people), ...users] });
+  const known = await workAs(store, people.Owner, () => addGoods(store, { id: luck.id, places }));
+  const shop = Object.assign(new Shop(store, known, luck, people), { receipts: [], waiting: [] });
+  const { clock } = store;
+  // Each sample day is written at its own time, as a shift is opened only for the day it is.
+  store.clock = () => shop.ctx.now;
+  try { return await fillDays(shop, start); } finally { store.clock = clock; }
+}
+
+async function fillDays(shop, start) {
+  const { known } = shop;
   shop.at(start, 6);
   const stocked = [...known.items.values()].filter((item) => item.opening);
   for (let from = 0; from < stocked.length; from += 25) {
-    await shop.run(inventory.enterOpeningStock, { location: known.store, lines: stocked.slice(from, from + 25).map((item) => ({ item: item.id, qty: item.opening, unitCost: item.cost })) });
+    await shop.manage(inventory.enterOpeningStock, { location: known.store, lines: stocked.slice(from, from + 25).map((item) => ({ item: item.id, qty: item.opening, unitCost: item.cost })) });
   }
-  await shop.run(inventory.enterOpeningStock, { location: known.warehouse, lines: [shop.line('RIC-01', 100, { unitCost: 44 }), shop.line('HOU-08', 2, { unitCost: 980 })] });
+  await shop.manage(inventory.enterOpeningStock, { location: known.warehouse, lines: [shop.line('RIC-01', 100, { unitCost: 44 }), shop.line('HOU-08', 2, { unitCost: 980 })] });
   for (let number = 0; number < SHOP_DAYS; number++) await oneDay(shop, addDays(start, number), number, { last: number === SHOP_DAYS - 1 });
   return { ...known, shift: shop.shift, sales: shop.sales.length };
 }

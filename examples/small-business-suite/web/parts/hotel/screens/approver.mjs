@@ -1,24 +1,66 @@
-import { html, Dialog, Form, Stack, Select, TextInput, useForm } from '../../../shell/kit.mjs';
-import { isManager } from './common.mjs';
+import { html, Columns, Dialog, Form, Stack, TextInput, useForm, useRef, useState } from '../../../shell/kit.mjs';
+import { mayGive } from '../../shared/approval.mjs';
+import { ApprovalFields, approve, mayApprove, noApproval, withApproval } from '../../shared/approval-dialog.mjs';
 
-const mayGive = (person) => ['owner', 'supervisor'].includes(String(person.Position ?? '').trim().toLowerCase());
+export { noApproval };
 export const approversIn = (staff) => (staff ?? []).filter((p) => mayGive(p) && !p.Inactive);
-
-/** Who agreed. Nobody is asked when the owner or a supervisor is signed in, because the record then holds their own name. */
-export function Approver({ ctx, staff, value, onValue, error, form, name = 'approvedBy' }) {
-  if (isManager(ctx)) return null;
-  const people = approversIn(staff);
-  return html`<${Select} label="Approved by" name=${name} form=${form} required value=${value} onValue=${onValue} error=${error} placeholder="Choose who agreed" options=${people.map((p) => ({ value: p.id, label: p.Name }))}
-    hint=${people.length ? 'Ask the owner or a supervisor first. Their name is kept in the record with yours.' : 'Nobody in the staff list has the position Owner or Supervisor. Ask the owner to correct it in Setup, Staff.'} />`;
-}
-
-/** For a preview only: somebody who may approve, so that the price shows before the real name is chosen. */
+/** For a preview only: somebody who may approve, so that the price shows before the real person has agreed. */
 export const anyApprover = (staff) => approversIn(staff)[0]?.id ?? null;
 
-/** Asks why, and who agreed, before something is taken off the record. onYes({ reason, approvedBy }) saves it. */
-export function VoidDialog({ ctx, staff, title, body, ask, submitLabel, onYes, onClose }) {
-  const form = useForm({ initial: { reason: '', approvedBy: '' }, submit: (v) => onYes({ reason: v.reason.trim(), approvedBy: v.approvedBy || null }) });
+const isAsked = (form, when) => Boolean(when || form.errors.approver || form.field('approver').value);
+
+/** The box where the owner or a supervisor agrees with their own name and password. It also shows once a command says that it is needed. */
+export function Approver({ store, ctx, staff, form, when = true }) {
+  return isAsked(form, when) && html`<${ApprovalFields} ...${{ store, ctx, staff, form }} />`;
+}
+
+/** The same with a reason in front, for a form that has no reason of its own. */
+export function AgreedBox({ form, when, reasonLabel, ...given }) {
+  return isAsked(form, when) && html`<${Stack}><${Columns} min=${220}><${TextInput} label=${reasonLabel} required ...${form.field('reason')} /><//><${Approver} form=${form} when=${when} ...${given} /><//>`;
+}
+
+// run() knows a second try after a lost answer by the command itself, so each command is wrapped once and not at every save.
+const wrapped = new WeakMap();
+function inNameOf(command) {
+  if (!wrapped.has(command)) {
+    const one = { as: null };
+    one.command = (...args) => withApproval(command, one.as)(...args);
+    wrapped.set(command, one);
+  }
+  return wrapped.get(command);
+}
+
+/** Saves with the approval typed in the form. needed says whether one is asked for; typed is { approver, password }. */
+export async function runAgreed({ store, ctx, run, staff }, command, input, typed, needed, options) {
+  const who = needed || typed.approver ? await approve(typed, { store, ctx, staff }) : { approvedBy: null, as: null };
+  const one = inNameOf(command);
+  one.as = who.as;
+  try {
+    return await run(one.command, { ...input, approvedBy: who.approvedBy }, options);
+  } catch (error) {
+    if (error?.field === 'approvedBy') error.field = mayApprove(ctx.user) ? null : 'approver';
+    throw error;
+  } finally {
+    one.as = null;
+  }
+}
+
+/** For a form that keeps a draft on the device: the name and password typed here stay out of it. */
+export function useSecret(form) {
+  const [secret, setSecret] = useState(noApproval);
+  const typed = useRef(secret);
+  const field = (name) => (Object.hasOwn(noApproval, name)
+    ? { ...form.field(name), value: secret[name], onValue: (next) => { typed.current = { ...typed.current, [name]: next }; setSecret(typed.current); } } : form.field(name));
+  return { ...form, field, typed };
+}
+
+/** Asks why, and who agreed, before something is taken off the record. */
+export function VoidDialog({ store, ctx, run, staff, title, body, ask, submitLabel, command, input, saved, onClose }) {
+  const form = useForm({
+    initial: { reason: '', ...noApproval },
+    submit: async (v) => { await runAgreed({ store, ctx, run, staff }, command, { ...input, reason: v.reason.trim() }, v, true, { saved }); onClose(); },
+  });
   return html`<${Dialog} open title=${title} onClose=${onClose}><${Form} form=${form} submitLabel=${submitLabel} onCancel=${onClose} cancelLabel="Go back"><${Stack}>
-    <p>${body}</p><${TextInput} label=${ask} required autoFocus ...${form.field('reason')} /><${Approver} ctx=${ctx} staff=${staff} ...${form.field('approvedBy')} />
+    <p>${body}</p><${TextInput} label=${ask} required autoFocus ...${form.field('reason')} /><${Approver} ...${{ store, ctx, staff, form }} />
   <//><//><//>`;
 }

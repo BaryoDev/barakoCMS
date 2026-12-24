@@ -68,6 +68,44 @@
       }
      ],
      "message": "Check the month."
+    },
+    {
+     "name": "no-open-shift",
+     "when": "Save",
+     "all": [
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-01","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-02","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-03","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-04","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-05","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-06","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-07","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-08","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-09","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-10","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-11","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-12","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-13","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-14","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-15","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-16","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-17","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-18","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-19","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-20","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-21","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-22","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-23","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-24","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-25","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-26","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-27","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-28","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-29","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-30","state":"Open","negate":true},
+      {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-31","state":"Open","negate":true}
+     ],
+     "message": "There is an open shift in {{Period}}. Close it first."
     }
    ]
   },
@@ -250,6 +288,315 @@
      "message": "A fund on this entry is not on the list of funds."
     },
     {
+     "name": "centavos",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "each",
+       "field": "Lines",
+       "each": [
+        {"kind":"field","field":"Debit","op":"gte","value":"{{= round(Debit, 2) }}"},
+        {"kind":"field","field":"Debit","op":"lte","value":"{{= round(Debit, 2) }}"},
+        {"kind":"field","field":"Credit","op":"gte","value":"{{= round(Credit, 2) }}"},
+        {"kind":"field","field":"Credit","op":"lte","value":"{{= round(Credit, 2) }}"},
+        {
+         "kind": "field",
+         "field": "Debit",
+         "op": "lte",
+         "value": "0",
+         "if": [
+          {"kind":"field","field":"Credit","op":"gt","value":"0"}
+         ],
+         "message": "A line has a debit or a credit, not both."
+        }
+       ]
+      }
+     ],
+     "message": "An amount has parts of a centavo."
+    },
+    {
+     "name": "key-by-hand",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Origin","op":"in","value":"Manual,Opening,Closing,Purchase"},
+      {"kind":"field","field":"Reverses","op":"empty","value":""}
+     ],
+     "all": [
+      {"kind":"pattern","field":"Key","value":"^manual:.","if":[{"kind":"field","field":"Origin","op":"eq","value":"Manual"}]},
+      {"kind":"pattern","field":"Key","value":"^opening:.","if":[{"kind":"field","field":"Origin","op":"eq","value":"Opening"}]},
+      {"kind":"pattern","field":"Key","value":"^yearend:.","if":[{"kind":"field","field":"Origin","op":"eq","value":"Closing"}]},
+      {"kind":"pattern","field":"Key","value":"^purchase:.","if":[{"kind":"field","field":"Origin","op":"eq","value":"Purchase"}]}
+     ],
+     "message": "The key {{Key}} is not one for this entry."
+    },
+    {
+     "name": "key-of-day",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Origin","op":"in","value":"Hotel,Till,Stock,Project"}
+     ],
+     "let": [
+      {"kind":"count","contentType":"journal","where":"Origin={{Origin}};BusinessDate={{BusinessDate}}","as":"held"},
+      {"kind":"value","value":"{{= ifeq(Origin, 'Hotel', 'hotel', ifeq(Origin, 'Project', 'construction', Origin)) }}:{{BusinessDate}}","as":"day"},
+      {"kind":"value","value":"{{let.day}}:{{= let.held + 1 }}","as":"next"}
+     ],
+     "all": [
+      {"kind":"pattern","field":"Key","value":"^(hotel|Till|Stock|construction):","message":"The key {{Key}} is not one for this entry."},
+      {
+       "kind": "field",
+       "field": "SourceId",
+       "op": "eq",
+       "value": "{{let.day}}",
+       "if": [
+        {"kind":"field","field":"Origin","op":"ne","value":"Hotel"}
+       ],
+       "message": "The key {{Key}} is not one for this entry."
+      },
+      {"kind":"pattern","field":"SourceId","value":"^(hotel|Till|Stock|construction):","message":"The key {{Key}} is not one for this entry."},
+      {"kind":"field","field":"Reverses","op":"empty","value":""},
+      {"kind":"field","field":"Key","op":"eq","value":"{{let.next}}"}
+     ],
+     "message": "Somebody else changed this at the same moment. The next entry of this day has the key {{let.next}}."
+    },
+    {
+     "name": "accounts-of-hotel",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Origin","op":"eq","value":"Hotel"}
+     ],
+     "all": [
+      {"kind":"member","field":"Lines.Account","of":"let.none","also":"1010,1020,1030,1040,1050,1110,1120,2110,2210,2230,4010,4020,4030,4910,6910"}
+     ],
+     "message": "An account on this entry is not one that a day of this kind is posted to."
+    },
+    {
+     "name": "accounts-of-till",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Origin","op":"eq","value":"Till"}
+     ],
+     "all": [
+      {"kind":"member","field":"Lines.Account","of":"let.none","also":"1010,1020,1030,1040,1050,1120,1210,2110,2210,4110,4120,4910,4920,5010,6910"}
+     ],
+     "message": "An account on this entry is not one that a day of this kind is posted to."
+    },
+    {
+     "name": "accounts-of-stock",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Origin","op":"eq","value":"Stock"}
+     ],
+     "all": [
+      {"kind":"member","field":"Lines.Account","of":"let.none","also":"1010,1020,1030,1040,1050,1210,1310,2010,3010,5010,5020,6050"}
+     ],
+     "message": "An account on this entry is not one that a day of this kind is posted to."
+    },
+    {
+     "name": "accounts-of-project",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Origin","op":"eq","value":"Project"}
+     ],
+     "all": [
+      {
+       "kind": "member",
+       "field": "Lines.Account",
+       "of": "let.none",
+       "also": "1010,1020,1030,1040,1050,1120,1130,1210,1310,1320,2010,2030,2120,2210,4210,5200,5210,5220,5230,5240"
+      }
+     ],
+     "message": "An account on this entry is not one that a day of this kind is posted to."
+    },
+    {
+     "name": "voucher-or-deposit",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Origin","op":"eq","value":"Cash"},
+      {"kind":"field","field":"Reverses","op":"empty","value":""}
+     ],
+     "all": [
+      {"kind":"field","field":"Key","op":"in","value":"voucher:{{SourceId}},deposit:{{SourceId}}"},
+      {"kind":"pattern","field":"Key","value":"^(voucher|deposit):."}
+     ],
+     "message": "This entry must name the voucher or the deposit it is for."
+    },
+    {
+     "name": "as-the-voucher",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Origin","op":"eq","value":"Cash"},
+      {"kind":"field","field":"Reverses","op":"empty","value":""},
+      {"kind":"pattern","field":"Key","value":"^voucher:"}
+     ],
+     "let": [
+      {
+       "kind": "value",
+       "value": "{{= round(sum(Lines.Debit), 2) }}",
+       "as": "debit"
+      }
+     ],
+     "all": [
+      {"kind":"state","ref":"{{SourceId}}","contentType":"cashVoucher","op":"eq","value":"Posted"},
+      {"kind":"field","ref":"{{SourceId}}","contentType":"cashVoucher","field":"BusinessDate","op":"eq","value":"{{BusinessDate}}"},
+      {"kind":"field","ref":"{{SourceId}}","contentType":"cashVoucher","field":"Amount","op":"gte","value":"{{let.debit}}"},
+      {"kind":"field","ref":"{{SourceId}}","contentType":"cashVoucher","field":"Amount","op":"lte","value":"{{let.debit}}"},
+      {
+       "kind": "each",
+       "field": "Lines",
+       "each": [
+        {
+         "kind": "field",
+         "ref": "{{parent.SourceId}}",
+         "contentType": "cashVoucher",
+         "field": "PaidFrom",
+         "op": "eq",
+         "value": "{{Account}}",
+         "if": [
+          {"kind":"field","field":"Credit","op":"gt","value":"0"}
+         ]
+        },
+        {
+         "kind": "member",
+         "value": "{{Account}}",
+         "ref": "{{parent.SourceId}}",
+         "contentType": "cashVoucher",
+         "of": "Lines.Account",
+         "if": [
+          {"kind":"field","field":"Debit","op":"gt","value":"0"}
+         ]
+        }
+       ]
+      }
+     ],
+     "message": "This entry does not say what its voucher says."
+    },
+    {
+     "name": "as-the-deposit",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Origin","op":"eq","value":"Cash"},
+      {"kind":"field","field":"Reverses","op":"empty","value":""},
+      {"kind":"pattern","field":"Key","value":"^deposit:"}
+     ],
+     "let": [
+      {
+       "kind": "value",
+       "value": "{{= round(sum(Lines.Debit), 2) }}",
+       "as": "debit"
+      }
+     ],
+     "all": [
+      {"kind":"state","ref":"{{SourceId}}","contentType":"bankDeposit","op":"eq","value":"Posted"},
+      {"kind":"field","ref":"{{SourceId}}","contentType":"bankDeposit","field":"BusinessDate","op":"eq","value":"{{BusinessDate}}"},
+      {"kind":"field","ref":"{{SourceId}}","contentType":"bankDeposit","field":"Amount","op":"gte","value":"{{let.debit}}"},
+      {"kind":"field","ref":"{{SourceId}}","contentType":"bankDeposit","field":"Amount","op":"lte","value":"{{let.debit}}"},
+      {
+       "kind": "each",
+       "field": "Lines",
+       "each": [
+        {
+         "kind": "field",
+         "ref": "{{parent.SourceId}}",
+         "contentType": "bankDeposit",
+         "field": "FromAccount",
+         "op": "eq",
+         "value": "{{Account}}",
+         "if": [
+          {"kind":"field","field":"Credit","op":"gt","value":"0"}
+         ]
+        },
+        {
+         "kind": "field",
+         "ref": "{{parent.SourceId}}",
+         "contentType": "bankDeposit",
+         "field": "BankAccount",
+         "op": "eq",
+         "value": "{{Account}}",
+         "if": [
+          {"kind":"field","field":"Debit","op":"gt","value":"0"},
+          {"kind":"field","field":"Account","op":"ne","value":"6090"}
+         ]
+        },
+        {
+         "kind": "field",
+         "ref": "{{parent.SourceId}}",
+         "contentType": "bankDeposit",
+         "field": "Fee",
+         "op": "gte",
+         "value": "{{Debit}}",
+         "if": [
+          {"kind":"field","field":"Debit","op":"gt","value":"0"},
+          {"kind":"field","field":"Account","op":"eq","value":"6090"}
+         ]
+        }
+       ]
+      }
+     ],
+     "message": "This entry does not say what its deposit says."
+    },
+    {
+     "name": "exact-reversal",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Reverses","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {
+       "kind": "value",
+       "value": "{{= round(sum(Lines.Debit), 2) }}",
+       "as": "debit"
+      },
+      {"kind":"sum","ref":"{{Reverses}}","contentType":"journal","sum":"Lines.Debit","as":"was"},
+      {"kind":"field","ref":"{{Reverses}}","contentType":"journal","field":"Reverses","as":"again"},
+      {"kind":"field","ref":"{{Reverses}}","contentType":"journal","field":"SourceId","as":"source"}
+     ],
+     "all": [
+      {"kind":"field","field":"Key","op":"eq","value":"reverse:{{Reverses}}"},
+      {"kind":"pattern","field":"Key","value":"^reverse:"},
+      {"kind":"field","ref":"{{Reverses}}","contentType":"journal","field":"Origin","op":"eq","value":"{{Origin}}"},
+      {"kind":"field","field":"let.source","op":"eq","value":"{{SourceId}}"},
+      {"kind":"field","field":"let.again","op":"empty","value":""},
+      {"kind":"field","field":"let.debit","op":"gte","value":"{{let.was}}"},
+      {"kind":"field","field":"let.debit","op":"lte","value":"{{let.was}}"},
+      {"kind":"member","field":"Lines.Account","ref":"{{Reverses}}","contentType":"journal","of":"Lines.Account"}
+     ],
+     "message": "A reversal must be the exact opposite of the entry it reverses."
+    },
+    {
+     "name": "reversal-of-void-paper",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Origin","op":"eq","value":"Cash"},
+      {"kind":"field","field":"Reverses","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{SourceId}}","contentType":"cashVoucher","field":"Amount","as":"voucher"}
+     ],
+     "all": [
+      {
+       "kind": "state",
+       "ref": "{{SourceId}}",
+       "contentType": "cashVoucher",
+       "op": "eq",
+       "value": "Voided",
+       "if": [
+        {"kind":"field","field":"let.voucher","op":"notEmpty","value":""}
+       ]
+      },
+      {
+       "kind": "state",
+       "ref": "{{SourceId}}",
+       "contentType": "bankDeposit",
+       "op": "eq",
+       "value": "Voided",
+       "if": [
+        {"kind":"field","field":"let.voucher","op":"empty","value":""}
+       ]
+      }
+     ],
+     "message": "Its voucher or deposit is not void."
+    },
+    {
      "name": "written-once",
      "when": "Save",
      "all": [
@@ -342,6 +689,7 @@
     },
     {"name":"Shift","displayName":"Shift","type":"reference","referenceType":"shift"},
     {"name":"ApprovedBy","displayName":"Approved by","type":"reference","referenceType":"staff"},
+    {"name":"Approval","displayName":"Approval","type":"reference","referenceType":"approval"},
     {"name":"VoidReason","displayName":"Void reason","type":"text"}
    ],
    "lifecycle": {
@@ -444,13 +792,101 @@
      "message": "An account on this entry is not in the chart of accounts."
     },
     {
+     "name": "two-sides",
+     "when": "Save",
+     "all": [
+      {"kind":"each","field":"Lines","each":[{"kind":"field","field":"Account","op":"ne","value":"{{parent.PaidFrom}}"}]}
+     ],
+     "message": "The money cannot go to the account it comes from."
+    },
+    {
+     "name": "shift-open",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Shift","op":"notEmpty","value":""}
+     ],
+     "all": [
+      {"kind":"state","ref":"{{Shift}}","contentType":"shift","op":"eq","value":"Open"}
+     ],
+     "message": "This shift is closed, so its report is final. Open a shift first."
+    },
+    {
+     "name": "approval-fits",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Approval","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"Action","as":"action"},
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"Subject","as":"subject"},
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"Amount","as":"most"},
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"BusinessDate","as":"day"},
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"ApprovedBy","as":"by"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.action","op":"eq","value":"Voucher"},
+      {"kind":"field","field":"let.subject","op":"eq","value":"{{Payee}}"},
+      {"kind":"field","field":"let.most","op":"gte","value":"{{Amount}}"},
+      {"kind":"field","field":"let.day","op":"eq","value":"{{BusinessDate}}"}
+     ],
+     "set": {
+      "ApprovedBy": "{{let.by}}"
+     },
+     "message": "The approval must be for this person paid, this day and at least this amount."
+    },
+    {
+     "name": "no-name-without-approval",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Approval","op":"empty","value":""}
+     ],
+     "all": [
+      {"kind":"field","field":"ApprovedBy","op":"empty","value":""}
+     ],
+     "message": "Who approved is written only with an approval."
+    },
+    {
+     "name": "large-amount-approved",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Approval","op":"empty","value":""}
+     ],
+     "let": [
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Owner","as":"owner"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Supervisor","as":"supervisor"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Bookkeeper","as":"bookkeeper"},
+      {"kind":"value","value":"{{= let.owner + let.supervisor + let.bookkeeper }}","as":"keeper"},
+      {"kind":"sum","contentType":"business","sum":"VoucherLimit","as":"set"},
+      {"kind":"value","value":"{{= ifeq(let.set, 0, 1000, let.set) }}","as":"limit"}
+     ],
+     "all": [
+      {"kind":"field","field":"Amount","op":"lte","value":"{{let.limit}}","if":[{"kind":"field","field":"let.keeper","op":"lt","value":"1"}]}
+     ],
+     "message": "Above PHP {{let.limit}} a voucher needs the approval of the owner or a supervisor."
+    },
+    {
      "name": "written-once",
      "when": "Save",
      "all": [
       {"kind":"state","op":"empty"}
      ],
      "message": "A voucher is never edited. Void it and enter it again."
+    },
+    {
+     "name": "void-in-open-shift",
+     "when": "Transition",
+     "transition": "Void",
+     "if": [
+      {"kind":"field","field":"Shift","op":"notEmpty","value":""}
+     ],
+     "all": [
+      {"kind":"state","ref":"{{Shift}}","contentType":"shift","op":"eq","value":"Open"}
+     ],
+     "message": "The shift of this voucher is closed, so its report is final. Correct it with a new journal entry dated today."
     }
+   ],
+   "uniqueness": [
+    {"name":"OneUsePerApproval","fields":["Approval"]}
    ]
   },
   "bankDeposit": {
@@ -596,12 +1032,35 @@
      "message": "An account on this entry is not in the chart of accounts."
     },
     {
+     "name": "shift-open",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Shift","op":"notEmpty","value":""}
+     ],
+     "all": [
+      {"kind":"state","ref":"{{Shift}}","contentType":"shift","op":"eq","value":"Open"}
+     ],
+     "message": "This shift is closed, so its report is final. Open a shift first."
+    },
+    {
      "name": "written-once",
      "when": "Save",
      "all": [
       {"kind":"state","op":"empty"}
      ],
      "message": "A deposit is never edited. Void it and enter it again."
+    },
+    {
+     "name": "void-in-open-shift",
+     "when": "Transition",
+     "transition": "Void",
+     "if": [
+      {"kind":"field","field":"Shift","op":"notEmpty","value":""}
+     ],
+     "all": [
+      {"kind":"state","ref":"{{Shift}}","contentType":"shift","op":"eq","value":"Open"}
+     ],
+     "message": "The shift of this deposit is closed, so its report is final. Correct it with a new journal entry dated today."
     }
    ]
   }
@@ -734,7 +1193,12 @@
   },
   "Front desk/journal": {
    "create": {
-    "enabled": true
+    "enabled": true,
+    "conditions": {
+     "Origin": {
+      "_in": ["Hotel","Till","Stock","Cash"]
+     }
+    }
    },
    "read": {
     "enabled": true
@@ -742,7 +1206,12 @@
   },
   "Cashier/journal": {
    "create": {
-    "enabled": true
+    "enabled": true,
+    "conditions": {
+     "Origin": {
+      "_in": ["Hotel","Till","Stock","Cash"]
+     }
+    }
    },
    "read": {
     "enabled": true

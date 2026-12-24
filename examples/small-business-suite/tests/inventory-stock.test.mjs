@@ -68,7 +68,8 @@ test('Stock on hand cannot be typed over or moved without a line that says why',
   shop.store.user = { id: 'u-any', roles: ['SuperAdmin'] };
   await assert.rejects(shop.store.update(level.id, { Item: level.Item, Location: level.Location }), { status: 403 });
   await assert.rejects(shop.store.batch([{ op: 'create', contentType: 'stockLevel', id: crypto.randomUUID(), data: { Item: level.Item, Location: shop.warehouse, Before: 50 } }]), { status: 422 });
-  await shop.store.batch([move('Issue', { MoveQty: 1 }), move('Settle')]);
+  await assert.rejects(shop.store.batch([move('Issue', { MoveQty: 1 }), move('Settle')]), { status: 400 });
+  await shop.store.batch([move('Issue', { MoveQty: 1 })]);
   assert.equal((await checkStock(shop.store)).rows.length, 1); // the check finds a level that was moved outside the program
 });
 

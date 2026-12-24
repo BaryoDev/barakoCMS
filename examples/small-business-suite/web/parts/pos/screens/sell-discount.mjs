@@ -1,9 +1,8 @@
 // A discount in two steps: which one, then the ID with the sum written out, so that the cashier can explain it to the customer.
 import { html, Button, Checkbox, Choice, Columns, Dialog, Form, MoneyInput, Notice, Panel, QuantityInput, Stack, Stepper, TextInput, checkMoney, checkQuantity, dec, money, qty, sum, useEffect, useForm, useState } from '../../../shell/kit.mjs';
 import { STATUTORY, quote } from '../commands/pricing.mjs';
-import { anyApprover } from '../../hotel/screens/approver.mjs';
 import { Sums } from '../../hotel/screens/sums.mjs';
-import { ApprovalFields, approve, noApproval } from './approve.mjs';
+import { ApprovalFields, agreeOn, noApproval } from './approve.mjs';
 import { quick } from './catalog.mjs';
 import { DISCOUNT_KINDS, above, below } from './common.mjs';
 import { toInput } from './ticket.mjs';
@@ -37,14 +36,14 @@ function checks(kind, v) {
   return { usedElsewhere: v.elsewhere && checkMoney(v.usedElsewhere, { required: true, min: 0 }) };
 }
 
-function useSum({ store, ctx, staff, ticket, kind }, v) {
+function useSum({ store, ctx, ticket, kind }, v) {
   const [state, setState] = useState({ lines: null, error: '' });
   const wrong = Object.values(checks(kind, v)).some(Boolean);
   const discount = toDiscount(kind, v, true);
   useEffect(() => {
     if (wrong) { setState({ lines: null, error: '' }); return undefined; }
     let on = true;
-    quote(quick(store), { ...toInput({ ...ticket, discount }), approvedBy: ticket.approvedBy || anyApprover(staff) }, ctx)
+    quote(quick(store), toInput({ ...ticket, discount }), ctx)
       .then((q) => on && setState({ lines: q.lines, warnings: q.warnings, error: '' }), (e) => on && setState({ lines: null, error: e.message }));
     return () => { on = false; };
   }, [JSON.stringify(discount), wrong]);
@@ -59,8 +58,8 @@ function CardStep(props) {
     initial: { id: kept?.id ?? '', name: kept?.name ?? '', elsewhere: Boolean(kept?.usedElsewhere), usedElsewhere: kept?.usedElsewhere ?? '', way: kept?.amountOff ? 'amount' : 'percent', percentOff: kept?.percentOff ?? '', amountOff: kept?.amountOff ?? '', reason: kept?.reason ?? '', ...noApproval },
     check: (v) => checks(kind, v),
     submit: async (v) => {
-      const who = law ? null : await approve(v, { store, ctx, staff });
-      change({ discount: toDiscount(kind, v), ...(who && { approvedBy: who.approvedBy, approver: who.name }) });
+      const discount = toDiscount(kind, v);
+      change({ discount, ...(law ? {} : await agreeOn({ ...ticket, discount }, v, { store, ctx, staff })) });
       onClose();
     },
   });

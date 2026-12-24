@@ -54,7 +54,7 @@ export function leftToPost(wanted, journals) {
   });
 }
 
-/** { date }. When nothing is left to post, `steps` is empty and `result.posted` is false. */
+/** { date, look }: `look` also works out a day of a closed month, which can no longer be saved. When nothing is left to post, `steps` is empty and `result.posted` is false. */
 export async function postDay(store, input, ctx) {
   const date = input.date ?? ctx.businessDate;
   if (!isDay(date)) fail('Choose the date.', 'date');
@@ -63,7 +63,7 @@ export async function postDay(store, input, ctx) {
   ]);
   const lines = leftToPost(dayAmounts(entries, costs), journals);
   if (lines.length === 0) return { steps: [], key: input.key ?? ctx.id(), result: { id: null, posted: false, date, warnings: [] } };
-  await openDate(store, { date }, ctx);
+  if (!input.look) await openDate(store, { date }, ctx);
   const id = ctx.id();
   const step = journalStep(id, { date, key: `${sourceOf(date)}:${journals.length + 1}`, origin: 'Project', sourceId: sourceOf(date), description: `Projects, ${date}`, lines });
   return { steps: [step], key: input.key ?? ctx.id(), result: { id, posted: true, date, warnings: [] } };

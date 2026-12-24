@@ -15,6 +15,7 @@ const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 async function openShop(browser, site, { name, width, role, first }) {
   const context = await browser.newContext({ viewport: { width, height: width < 700 ? 844 : 900 }, timezoneId: 'Asia/Manila', hasTouch: width < 700 });
   await context.addInitScript((id) => {
+    if (localStorage.getItem('suite:demo-user')) return;
     localStorage.setItem('suite:demo-business', JSON.stringify('shop'));
     localStorage.setItem('suite:demo-user', JSON.stringify(id));
   }, personId(role));
@@ -45,13 +46,19 @@ async function openShop(browser, site, { name, width, role, first }) {
     go: (hash) => page.evaluate((h) => { location.hash = h; }, hash),
     sees: (what, scope = main) => scope.getByText(what).first().waitFor(),
     closed: () => dialog.waitFor({ state: 'detached' }),
+    /** Hands the device to a person with another role. */
+    as: async (other) => {
+      await page.evaluate((id) => localStorage.setItem('suite:demo-user', JSON.stringify(id)), personId(other));
+      await page.reload();
+      await main.getByRole('heading').first().waitFor({ timeout: 30000 });
+    },
     /** Finds an item in a search box by part of its name and takes it. */
     pick: async (label, find) => {
       const search = page.getByRole('combobox', { name: label }).first();
       await search.fill(find);
       await page.locator('[role="option"]').first().click();
     },
-    /** The figure next to a label in the line of one item, on a desk or on a phone. */
+    /** The line of one item in a form, on a desk or on a phone. */
     line: (item) => page.locator('[data-line]').filter({ hasText: item }).first(),
   };
 }

@@ -76,16 +76,16 @@ function idMaker(day) {
 }
 
 /** Adds the sample contractor to an empty store. Gives the two projects for the screens to start with. */
-export async function buildConstruction(store, { today = todayInManila() } = {}) {
-  const site = new Site(store, today);
+export async function buildConstruction(store, { today = todayInManila(), users = [] } = {}) {
+  const site = new Site(store, today, users);
   await site.setUp();
   for (let day = FIRST_DAY; day <= 0; day++) await site.day(day);
   return { businessDate: today, finished: site.house.project, running: site.court.project, pendingVariation: site.court.pending };
 }
 
 class Site {
-  constructor(store, today) {
-    Object.assign(this, { store, today, house: { crew: [], work: HOUSE_WORK }, court: { crew: [], work: COURT_WORK }, bills: [], wages: 0 });
+  constructor(store, today, users) {
+    Object.assign(this, { store, today, users, house: { crew: [], work: HOUSE_WORK }, court: { crew: [], work: COURT_WORK }, bills: [], wages: 0 });
     this.ctx = { id: idMaker(today), user: { id: store.user?.id ?? 'demo', name: 'Rogelio Tampus', role: 'Owner' }, shift: null, settings: {} };
     this.setDay(FIRST_DAY);
   }
@@ -104,7 +104,7 @@ class Site {
 
   async setUp() {
     const create = (contentType, data) => ({ op: 'create', contentType, id: this.ctx.id(), data });
-    const steps = [create('taxSetting', TAX), ...STAFF.map(([Name, Position], i) => create('staff', { Name, Position, ...(i === 0 && this.store.user?.id ? { UserId: this.store.user.id } : {}) }))];
+    const steps = [create('taxSetting', TAX), ...STAFF.map(([Name, Position], i) => create('staff', { Name, Position, UserId: this.signInOf(Position, i) }))];
     if ((await this.store.list('business')).length === 0) steps.unshift(create('business', BUSINESS));
     await this.store.batch(steps, { key: this.ctx.id() });
     await this.run(setUpChart);
@@ -112,6 +112,11 @@ class Site {
     this.buildUps = new Map();
     for (const buildUp of BUILD_UPS) this.buildUps.set(buildUp.code, { ...buildUp, id: (await this.run(saveUnitCost, buildUp)).id });
     for (const [job, crew] of [[this.house, CREW_A], [this.court, CREW_B]]) for (const [name, trade, dayRate] of crew) job.crew.push((await this.run(addWorker, { name, trade, dayRate })).id);
+  }
+
+  /** What the server lets a person do goes by their staff entry, so each one is linked to the practice user of that position. */
+  signInOf(position, i) {
+    return (i === 0 && this.store.user?.id) || this.users.find((user) => user.role === position)?.id;
   }
 
   items(list) {

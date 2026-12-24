@@ -44,7 +44,7 @@ export const RoomTag = ({ state }) => tag(ROOM_STATE, state);
 
 export const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 export const nightsText = (from, to) => plural(daysBetween(from, to), 'night');
-export const stayText = (from, to) => `${showDate(from, 'short')} to ${showDate(to, 'short')}, ${nightsText(from, to)}`;
+export const stayText = (from, to) => (from === to ? `${showDate(from, 'short')}, left the same day` : `${showDate(from, 'short')} to ${showDate(to, 'short')}, ${nightsText(from, to)}`);
 export const above = (x) => dec(x || 0).cmp(0) > 0;
 export const below = (x) => dec(x || 0).cmp(0) < 0;
 export const isManager = (ctx) => ['owner', 'admin', 'supervisor'].includes(String(ctx.user.role ?? '').toLowerCase());

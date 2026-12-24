@@ -68,6 +68,12 @@ export function discountFields(discount, kind, setting) {
   };
 }
 
+/** A discount by law of one day, at the rate of the day the line is for. A percent someone wrote by hand stays. */
+export function atRateOf(tax, was, line) {
+  const field = { Senior: 'SeniorRate', PWD: 'PwdRate' }[line.DiscountKind];
+  return field && dec(line.DiscountRate).eq(tax.on(was)[field]) ? { ...line, DiscountRate: tax.on(line.Night)[field] } : line;
+}
+
 export const discountWord = (kind) => WORDS[kind] ?? kind;
 export const plainLine = (line) => Object.fromEntries(Object.entries(line).filter(([name]) => !DISCOUNT_FIELDS.includes(name)));
 

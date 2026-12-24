@@ -1,9 +1,9 @@
 // The day at the till on one page, and the printed ticket.
 import { between, byId, dec, flat, getOne, listAll, orZero, stored, sumOf } from '../../inventory/commands/common.mjs';
 import { byKind, byMeans } from '../../hotel/reports/shift.mjs';
-import { loadSale, moneyIn } from '../commands/money.mjs';
+import { isMoneyBack, loadSale, moneyIn } from '../commands/money.mjs';
 import { discountOf } from '../commands/pricing.mjs';
-import { customerName, figures, soldIn, vatSummary } from './sales.mjs';
+import { customerName, customersOf, figures, soldIn, vatSummary } from './sales.mjs';
 import { drawerFigures } from './shift.mjs';
 
 /**
@@ -17,8 +17,8 @@ export async function dayReport(store, { date }) {
   const known = byId(all);
   const isLater = (p) => p.Kind === 'Payment' && p.Seq > orZero(known.get(p.Sale)?.Tenders).toNumber();
   const collected = sumOf(own.filter(isLater), 'Amount');
-  const onAccount = sumOf(own.filter((p) => p.MethodKind === 'OnCredit'), (p) => (p.Kind === 'Refund' ? dec(p.Amount).neg() : p.Amount));
-  const deposits = moneyIn(own.filter((p) => p.Kind === 'Deposit' || (p.Kind === 'Refund' && known.get(p.Sale)?.Kind !== 'Return')));
+  const onAccount = sumOf(own.filter((p) => p.MethodKind === 'OnCredit'), (p) => (isMoneyBack(p) ? dec(p.Amount).neg() : p.Amount));
+  const deposits = moneyIn(own.filter((p) => p.Kind === 'Deposit' || (isMoneyBack(p) && known.get(p.Sale)?.Kind !== 'Return')));
   const released = await releasedDeposits(store, sales);
   const figure = figures(lines);
   const named = byId(staff);
@@ -32,7 +32,9 @@ export async function dayReport(store, { date }) {
   const count = (wanted) => all.filter(wanted).length;
   return {
     date,
-    counts: { sales: sales.filter((s) => s.Kind !== 'Return').length, returns: sales.filter((s) => s.Kind === 'Return').length, voided: count((s) => s.state === 'Voided'), parked: count((s) => s.state === 'Open' && s.Kind === 'Sale') },
+    counts: {
+      sales: sales.filter((s) => s.Kind !== 'Return').length, customers: customersOf(sales), returns: sales.filter((s) => s.Kind === 'Return').length, voided: count((s) => s.state === 'Voided'), parked: count((s) => s.state === 'Open' && s.Kind === 'Sale'),
+    },
     ...figure, vatSummary: vatSummary(lines), byMeans: byMeans(own), byKind: byKind(own), money: stored(moneyIn(own)),
     account: { added: stored(onAccount), collected: stored(collected) }, deposits: { net: stored(deposits), released: stored(released) }, drawers,
     check: stored(dec(figure.total).sub(moneyIn(own)).add(collected).add(deposits).sub(onAccount).sub(released)), capped: Boolean(capped || payments.capped),

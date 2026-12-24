@@ -2,6 +2,7 @@ import { html, Screen, Stack, Loading, DateRange, DateInput, Button, Tabs, Print
 import { PaperTable } from './paper-table.mjs';
 import { flat } from './common.mjs';
 import { ListTable } from './list-table.mjs';
+import { useCopyMark, withCopy } from './printed.mjs';
 
 // The dates last looked at, so that going from one report to the next keeps them.
 const kept = { range: null, day: null };
@@ -15,17 +16,18 @@ export function useDay(ctx, first) {
   return [day, (next) => { kept.day = next; setDay(next); }];
 }
 
-/** The paper for any report. With `sizes` the size is asked first; children is a function of it. */
-export function ReportPrint({ store, ctx, name, title, number, sizes, onClose, children }) {
+/** The paper for any report. With `sizes` the size is asked first; children is a function of it. copyOf { id, stamp } is for a paper that says COPY the second time. */
+export function ReportPrint({ store, ctx, name, title, number, sizes, copyOf = null, onClose, children }) {
   const [size, setSize] = useState(sizes ? '' : 'A4');
   const { value: business } = useLoad(async () => (await store.list('business')).map(flat)[0] ?? null, [store]);
+  const mark = useCopyMark(ctx, name, copyOf);
   if (!size) {
     return html`<${Dialog} open title="Which paper?" size="small" onClose=${onClose}><${Stack} tight>
       <${Button} big icon="print" onClick=${() => setSize('A4')}>Full page<//><${Button} big icon="print" onClick=${() => setSize('80mm')}>Small roll<//>
     <//><//>`;
   }
   const head = { name: business?.Name ?? ctx.tenant.name, address: business?.Address ?? ctx.tenant.address };
-  return html`<${PrintSheet} name=${name} open onClose=${onClose} size=${size} title=${title} number=${number} business=${head}>${children(size)}<p style=${{ textAlign: 'right' }}>Printed by ${ctx.user.name}</p><//>`;
+  return html`<${PrintSheet} name=${name} open onClose=${onClose} size=${size} title=${title} number=${withCopy(number, mark)} business=${head}>${children(size)}<p style=${{ textAlign: 'right' }}>Printed by ${ctx.user.name}</p><//>`;
 }
 
 /**

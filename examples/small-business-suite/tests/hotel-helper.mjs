@@ -4,9 +4,11 @@ import { fileURLToPath } from 'node:url';
 import { buildPackages, readParts } from '../tools/build-package.mjs';
 import { LocalStore } from '../web/engine/local-store.mjs';
 import { CommandError } from '../web/engine/errors.mjs';
+import { run } from '../web/engine/run.mjs';
 import { ACCOUNTS } from '../web/parts/books/chart.mjs';
 import * as commands from '../web/parts/hotel/commands.mjs';
 import { activityLog, bill, guestLedger, shiftReport } from '../web/parts/hotel/reports.mjs';
+import { withApproval } from '../web/parts/shared/approval.mjs';
 import { addDays } from '../web/shell/dates.mjs';
 
 const { files } = buildPackages(readParts(fileURLToPath(new URL('../package/parts', import.meta.url))));
@@ -71,9 +73,15 @@ export class Hotel {
   }
 
   async do(name, input = {}) {
-    const { steps, key, result } = await commands[name](this.store, input, this.ctx);
-    if (steps.length > 0) await this.store.batch(steps, { key });
-    return result;
+    return (await run(this.store, withApproval(commands[name], { give: (given) => this.approve(given) }), input, this.ctx)).result;
+  }
+
+  /** Sends approvals under the sign-in of the person they name, as the approval dialog does. */
+  async approve(steps) {
+    const { UserId } = (await this.store.get(steps[0].data.ApprovedBy)).data;
+    const before = this.store.user;
+    this.store.user = [OWNER, SUPERVISOR, CLERK].find((user) => user.id === UserId);
+    try { await this.store.batch(steps, { key: crypto.randomUUID() }); } finally { this.store.user = before; }
   }
 
   async openShift(openingCash = 1000) {

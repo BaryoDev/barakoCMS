@@ -1,4 +1,5 @@
 // A page on the practice contractor, short ways to find things, and a picture of each step. SHOTS=<folder> keeps the pictures.
+// With `server` the same is done on a running barakoCMS by one person of the staff.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -11,11 +12,25 @@ const PEOPLE = ['Owner', 'Supervisor', 'Front desk', 'Cashier', 'Housekeeping', 
 const personId = (role) => `00000000-0000-4000-8000-${String(PEOPLE.indexOf(role) + 1).padStart(12, '0')}`;
 const escaped = (text) => text.replace(/[?.()%]/g, '\\$&');
 
-async function openPage(browser, site, { name, width, role, start, business }) {
+/** Lets the page speak to a real server as if it came from there, and signs a person in. */
+async function signIn(page, site, { api, person, password }) {
+  await page.route(`${site.url}/{api,health}{/**,}`, async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    const failed = (error) => { if (!page.isClosed()) throw error; };
+    await route.fetch({ url: `${api}${pathname}${search}`, timeout: 0 }).then((response) => route.fulfill({ response })).catch(failed);
+  });
+  await page.goto(`${site.url}/index.html`);
+  await page.getByLabel('User name').fill(person);
+  await page.getByLabel('Password').fill(password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.locator('main').getByRole('heading', { level: 1 }).waitFor({ timeout: 60000 });
+}
+
+async function openPage(browser, site, { name, width, role, start, business, server }) {
   const context = await browser.newContext({ viewport: { width, height: width < 700 ? 844 : 900 }, timezoneId: 'Asia/Manila', hasTouch: width < 700 });
   await context.addInitScript(([id, sample]) => { localStorage.setItem('suite:demo-user', JSON.stringify(id)); localStorage.setItem('suite:demo-business', JSON.stringify(sample)); }, [personId(role), business]);
   const page = await context.newPage();
-  page.setDefaultTimeout(12000);
+  page.setDefaultTimeout(server ? 60000 : 12000);
   const problems = [];
   page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/404/.test(m.text())) problems.push(m.text()); });
   page.on('pageerror', (e) => problems.push(e.stack));
@@ -23,6 +38,7 @@ async function openPage(browser, site, { name, width, role, start, business }) {
   const dialog = page.getByRole('dialog');
   let step = 0;
   const picture = (label) => process.env.SHOTS && dialog.count().then((open) => page.screenshot({ path: `${process.env.SHOTS}/${name}-${width}-${label}.png`, fullPage: !open }));
+  if (server) await signIn(page, site, server);
   await page.goto(`${site.url}/index.html#${start}`);
   await main.getByRole('heading', { level: 1 }).waitFor({ timeout: 60000 });
   const box = (label, scope = page) => scope.getByLabel(label instanceof RegExp ? label : new RegExp(`^${escaped(label)}( optional)?$`)).and(page.locator('input, textarea, select')).first();
@@ -39,8 +55,8 @@ async function openPage(browser, site, { name, width, role, start, business }) {
     sees: (text, scope = main) => scope.getByText(text).first().waitFor(),
     closed: () => dialog.waitFor({ state: 'detached' }),
     async pick(label, text, scope = page) { await box(label, scope).click(); await box(label, scope).fill(text); await page.getByRole('option', { name: new RegExp(escaped(text), 'i') }).first().click(); },
-    /** A reason is typed once its box has the focus, as a person would. */
-    async because(text) { const reason = dialog.last().locator('input'); await reason.and(page.locator(':focus')).waitFor(); await reason.fill(text); },
+    /** A reason is typed once its box has the focus and the screen was drawn, as a person would. */
+    async because(text) { const reason = dialog.last().locator('input'); await reason.and(page.locator(':focus')).waitFor(); await page.evaluate(() => new Promise((done) => { requestAnimationFrame(() => setTimeout(done, 50)); })); await reason.fill(text); },
     text: async (scope = main) => (await scope.innerText()).replace(/\s+/g, ' '),
     /** The amount shown as a key figure or beside its label, as the text of a number. */
     async figure(label, scope = main) { return (await scope.innerText()).replace(/\s+/g, ' ').match(new RegExp(`${escaped(label)}[^0-9-]*(-?[0-9,]+\\.[0-9]{2})`, 'i'))?.[1] ?? null; },
@@ -60,11 +76,13 @@ export const sampleWith = (seed) => ({
 });
 
 /** Runs the steps on the practice contractor, once on a desk screen and once on a phone. The page must report no fault of its own. */
-export async function check(name, title, steps, { role = 'Owner', start = 'construction-projects', business = 'construction', extra = {} } = {}) {
-  const site = await serve({ roots: [WEB], extra });
+export async function check(name, title, steps, { role = 'Owner', start = 'construction-projects', business = 'construction', extra = {}, server = null } = {}) {
+  const answers = { ...extra };
+  const site = await serve({ roots: [WEB], extra: answers });
+  if (server) answers['/config.json'] = JSON.stringify({ baseUrl: site.url, staffDomain: server.staffDomain });
   const browser = await chromium.launch();
   await Promise.all([1280, 390].map(async (width) => {
-    const at = await openPage(browser, site, { name, width, role, start, business });
+    const at = await openPage(browser, site, { name, width, role, start, business, server });
     try {
       await steps(at);
       assert.deepEqual(at.problems, []);

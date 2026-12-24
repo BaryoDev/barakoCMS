@@ -2,6 +2,7 @@
 import {
   ZERO, amountFrom, command, create, fail, getOne, isBlank, listAll, loadFolio, nowText, peso, reasonOf, stored, sumOf, transition,
 } from './common.mjs';
+import { isApproval } from '../../shared/approval.mjs';
 import { owedOnAccount } from '../../shared/credit.mjs';
 import { overLimit, stayAccounts } from './accounts.mjs';
 import { approval, billOf, note } from './approvals.mjs';
@@ -81,7 +82,7 @@ export async function takePayment(store, input, ctx) {
   return done(ctx, step, folio, { change: change.Change ?? 0, balance: stored(balance.sub(amount)) }, notes);
 }
 
-const done = (ctx, step, folio, result, notes = []) => command(ctx, [step, ...notes], { id: step.id, payment: step.id, booking: folio.booking.id, amount: step.data.Amount, ...result });
+const done = (ctx, step, folio, result, notes = []) => command(ctx, [...notes.filter(isApproval), step, ...notes.filter((n) => !isApproval(n))], { id: step.id, payment: step.id, booking: folio.booking.id, amount: step.data.Amount, ...result });
 
 /** Above the credit limit someone has to approve, and what is owed at the till counts too. A customer without a limit written down has none. */
 async function withinLimit(store, input, ctx, booking, amount) {
@@ -89,7 +90,9 @@ async function withinLimit(store, input, ctx, booking, amount) {
   const over = overLimit(customer, (await owedOnAccount(store, customer.id)).owed, amount);
   if (!over || over.cmp(0) <= 0) return [];
   const text = `${peso(over)} over the credit limit of ${peso(customer.CreditLimit)}`;
-  return [note(ctx, { action: 'Over the credit limit', ...billOf(booking), detail: text }, await approval(store, input, ctx, `This is ${text}. It`))];
+  const who = await approval(store, input, ctx, `This is ${text}. It`);
+  const agreed = who.approve({ action: 'CreditLimit', subject: booking.id, amount: over, reason: input.reason ?? text });
+  return [agreed, note(ctx, { action: 'Over the credit limit', ...billOf(booking), detail: text }, { ...who, approval: agreed })];
 }
 
 /**
@@ -155,8 +158,12 @@ export async function returnDeposit(store, input, ctx) {
   const taken = folio.payments.findLast((p) => p.Kind === 'Deposit');
   const method = await methodOf(store, input.method ?? taken.Method ?? taken.MethodKind);
   notADeposit(method);
-  const step = await moneyStep(store, ctx, { shift, folio, method, kind: 'DepositReturn', amount, ...typed(input), Note: input.reason ?? input.note });
-  return done(ctx, step, folio, { depositHeld: stored(depositHeld.sub(amount)) });
+  const who = await approval(store, input, ctx, 'Giving back a deposit');
+  const reason = String(input.reason ?? input.note ?? '').trim() || 'Deposit given back';
+  const agreed = who.approve({ action: 'DepositReturn', subject: folio.booking.id, amount, reason });
+  const step = await moneyStep(store, ctx, { shift, folio, method, kind: 'DepositReturn', amount, ...typed(input), Approval: agreed.id, ApprovedBy: who.approver.id, Note: input.reason ?? input.note });
+  const kept = note(ctx, { action: 'Deposit given back', ...billOf(folio.booking), detail: `${peso(amount)} by ${method.Name ?? method.Kind}`, reason }, { ...who, approval: agreed });
+  return done(ctx, step, folio, { depositHeld: stored(depositHeld.sub(amount)) }, [agreed, kept]);
 }
 
 const CANNOT_REFUND = {
@@ -179,9 +186,10 @@ export async function refundPayment(store, input, ctx) {
   if (method.Kind === 'FromDeposit') fail('Choose how the money is given back.', 'method');
   // Credit was never money, so it is taken off what the guest owes and nothing leaves the drawer.
   if ((method.Kind === 'OnCredit') !== (paid.MethodKind === 'OnCredit')) fail('A charge on credit is given back on credit, and money is given back as money.', 'method');
-  const step = await moneyStep(store, ctx, { shift, folio, method, kind: 'Refund', amount, RefundOf: paid.id, ApprovedBy: who.approver.id, Reference: input.reference, Note: reason });
-  const kept = note(ctx, { action: 'Refund', ...billOf(folio.booking), detail: `${peso(amount)} by ${method.Name ?? method.Kind}, payment ${paid.Number ?? ''}`.trim(), reason }, who);
-  return done(ctx, step, folio, { balance: stored(owedOn(folio.lines, folio.payments).balance.add(amount)), left: stored(left.sub(amount)) }, [kept]);
+  const agreed = who.approve({ action: 'Refund', subject: folio.booking.id, amount, reason });
+  const step = await moneyStep(store, ctx, { shift, folio, method, kind: 'Refund', amount, RefundOf: paid.id, Approval: agreed.id, ApprovedBy: who.approver.id, Reference: input.reference, Note: reason });
+  const kept = note(ctx, { action: 'Refund', ...billOf(folio.booking), detail: `${peso(amount)} by ${method.Name ?? method.Kind}, payment ${paid.Number ?? ''}`.trim(), reason }, { ...who, approval: agreed });
+  return done(ctx, step, folio, { balance: stored(owedOn(folio.lines, folio.payments).balance.add(amount)), left: stored(left.sub(amount)) }, [agreed, kept]);
 }
 
 export const leftOf = (payments, paid) => (['Payment', 'DepositUse'].includes(paid.Kind) ? amountFrom(paid.Amount).sub(refundsOf(payments, paid.id)) : ZERO);
@@ -197,7 +205,7 @@ export async function voidPayment(store, input, ctx) {
   const folio = payment.Booking ? await loadFolio(store, payment.Booking) : null;
   if (folio) mustStillAddUp(folio, payment);
   const about = folio ? billOf(folio.booking) : { subject: `Payment ${payment.Number ?? ''}`.trim(), id: payment.id };
-  const kept = note(ctx, { action: 'Payment voided', ...about, detail: `${peso(payment.Amount)}, payment ${payment.Number ?? ''}`.trim(), reason }, await approval(store, input, ctx, 'Voiding a payment'));
+  const kept = note(ctx, { action: 'Payment voided', ...about, detail: `${peso(payment.Amount)}, payment ${payment.Number ?? ''}`.trim(), reason }, await approval(store, {}, ctx, 'Voiding a payment'));
   return command(ctx, [transition(payment.id, 'Void', { VoidReason: reason }), kept], { id: payment.id, payment: payment.id, booking: payment.Booking });
 }
 

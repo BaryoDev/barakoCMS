@@ -8,7 +8,8 @@
 //   selfTransitions   { type: [Transition] } a person may make on an entry they created (package/dist/self-transitions.json).
 //                     Without it such a transition is refused with 403, as on a server without the setting.
 //   timeZone          the zone $TODAY uses in a rule that names none
-//   withholdNumbers   leave numbered fields empty, for a copy of a server that will number the entry itself
+//   isCopy            this store holds a part of what a server has: numbered fields stay empty for the server to fill, and an entry that is
+//                     named and is not here is not refused, since the server may well have it
 //
 // An answer of batch is { steps: [{ index, op, id, state }] }. A refused batch changes nothing and throws StoreError.
 
@@ -36,18 +37,18 @@ export class LocalStore {
   #clock;
   #selfTransitions;
   #timeZone;
-  #withholdNumbers;
+  #isCopy;
   #listeners = new Set();
   #state = new State();
   #turn;
 
-  constructor(packageDocument, { persistence = new MemoryPersistence(), clock = () => new Date(), user, selfTransitions = {}, timeZone = 'UTC', withholdNumbers = false } = {}) {
+  constructor(packageDocument, { persistence = new MemoryPersistence(), clock = () => new Date(), user, selfTransitions = {}, timeZone = 'UTC', isCopy = false } = {}) {
     this.#view = packageDocument instanceof PackageView ? packageDocument : new PackageView(packageDocument);
     this.#persistence = persistence;
     this.#clock = clock;
     this.#selfTransitions = new Set(Object.entries(selfTransitions).flatMap(([type, names]) => names.map((name) => lower(`${type}/${name}`))));
     this.#timeZone = timeZone;
-    this.#withholdNumbers = withholdNumbers;
+    this.#isCopy = isCopy;
     this.user = user;
     this.#follow(persistence.load().then((records) => this.#state.load(records)));
   }
@@ -63,6 +64,15 @@ export class LocalStore {
       if (key) work.remember(this.user.id, key, body, answer, now);
       return answer;
     });
+  }
+
+  /** Sets the time this store goes by: () => Date. A sample business that fills in past days needs it. */
+  set clock(clock) {
+    this.#clock = clock;
+  }
+
+  get clock() {
+    return this.#clock;
   }
 
   /** Replaces the data of an entry of a type kept up to date in place: a room, a price, a customer. */
@@ -90,7 +100,7 @@ export class LocalStore {
       if (!meets(entry.data, wanted)) continue;
       if (!this.#view.allows(this.user, 'read', type.name, { entry })) continue;
       total++;
-      if (found.length < limit) found.push(publicEntry(entry));
+      if (found.length < limit) found.push(this.#shown(entry));
     }
     return withTotals(found, total);
   }
@@ -100,7 +110,13 @@ export class LocalStore {
     const entry = this.#state.entry(lower(id));
     if (!entry) return null;
     if (!this.#view.allows(this.user, 'read', entry.type, { entry })) throw new StoreError(403, FORBIDDEN);
-    return publicEntry(entry);
+    return this.#shown(entry);
+  }
+
+  #shown(entry) {
+    const shown = publicEntry(entry);
+    for (const name of this.#view.withheld(this.user, this.#view.type(entry.type))) delete shown.data[name];
+    return shown;
   }
 
   preview(typeName, data) {
@@ -207,7 +223,7 @@ export class LocalStore {
 
   #context(work, now) {
     return {
-      work, now, view: this.#view, user: this.user, timeZone: this.#timeZone, withholdNumbers: this.#withholdNumbers,
+      work, now, view: this.#view, user: this.user, timeZone: this.#timeZone, isCopy: this.#isCopy,
       mayMoveOwn: (type, transition) => this.#selfTransitions.has(lower(`${type}/${transition}`)),
     };
   }
@@ -278,7 +294,7 @@ class Batch {
     const at = this.now.toISOString();
     const by = this.user.id;
     const entry = {
-      id, type: type.name, data: withDefaults(type, step.data ?? {}), state: type.lifecycle?.initialState ?? null, status: titled(step.status ?? 'Draft'),
+      id, type: type.name, data: withDefaults(type, this.writable(type, step.data ?? {})), state: type.lifecycle?.initialState ?? null, status: titled(step.status ?? 'Draft'),
       createdAt: at, createdBy: by, updatedAt: at, lastModifiedBy: by, version: 1,
     };
     this.permit('create', type, entry);
@@ -330,7 +346,7 @@ class Batch {
     const type = this.view.type(stored.type);
     refuseAppendOnly(this.view, type.name);
     this.permit('update', type, stored);
-    const entry = { ...stored, data };
+    const entry = { ...stored, data: this.writable(type, data, stored.data) };
     this.permit('update', type, entry);
     entry.data = this.derive('Save', type, entry, { existing: stored });
     this.permit('update', type, entry);
@@ -342,6 +358,15 @@ class Batch {
     entry.data = this.view.compute(type, entry.data);
     this.keep(type, this.stamp(entry), stored);
     return publicEntry(entry);
+  }
+
+  /** A field this person does not see is not theirs to write: what was sent is dropped and what is stored stays. */
+  writable(type, sent, stored = {}) {
+    const withheld = this.view.withheld(this.user, type);
+    if (withheld.length === 0) return sent;
+    const data = Object.fromEntries(Object.entries(sent).filter(([key]) => !withheld.some((name) => same(name, key))));
+    for (const name of withheld) if (Object.hasOwn(stored, name)) data[name] = stored[name];
+    return data;
   }
 
   permit(action, type, entry) {
@@ -399,14 +424,14 @@ class Batch {
   }
 
   validate(type, entry, existing, sentType) {
-    const errors = validateEntry(type, entry.data, { sentType, existing, typeOf: (id) => this.work.entry(id)?.type ?? null });
+    const errors = validateEntry(type, entry.data, { sentType, existing, typeOf: (id) => this.work.entry(id)?.type ?? (this.isCopy ? undefined : null) });
     if (errors.length > 0) this.refuse(400, errors.join(' '));
   }
 
   /** The next number of the series, whatever the caller sent. A refused batch gives it back. */
   number(type, entry) {
     const rule = type.numbering;
-    if (!rule || this.withholdNumbers) return;
+    if (!rule || this.isCopy) return;
     const local = wallClock(this.now, rule.timeZoneId ?? 'UTC').toISOString();
     const period = local.slice(0, { never: 0, yearly: 4, monthly: 7, daily: 10 }[lower(rule.reset ?? 'never')]);
     const value = this.work.next(`type.${lower(type.name)}|${period}`);

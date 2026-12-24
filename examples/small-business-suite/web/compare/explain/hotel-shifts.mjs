@@ -8,6 +8,7 @@ import { addDays, eachDay } from '../../shell/dates.mjs';
 import * as before from '../earlier/hotel.mjs';
 import { Desk, figure, isAbove, number } from './hotel-desk.mjs';
 import { compared, dateOf, money, timeOf } from './hotel-answer.mjs';
+import { whyOf } from './hotel-causes.mjs';
 
 const ANY_DAY = '2026-03-05';
 const UNDATED = { amenities: 'Item', packages: 'Package', other_charges: 'Other' };
@@ -140,7 +141,7 @@ export async function dailyCashReport(input) {
     account_collections: money(report.byKind.find((row) => row.kind === 'OnAccount')?.amount ?? 0), running_total: money(report.expectedCash), closing_total: money(report.countedCash),
     // The suite counts less what was expected, and the answer asked for is the other way round.
     deficit_or_overage: money(dec(report.overShort).neg()),
-  }, { all: 'perBill', total_sales: 'salesByDay', running_total: 'cashApart', closing_total: 'cashApart', deficit_or_overage: 'cashApart' });
+  }, { all: 'perBill', total_sales: 'salesByDay', ...whyOf('hotel_daily_cash_report', input) });
 }
 
 function chosenOf({ from_shift, to_shift }, shifts) {
@@ -162,7 +163,7 @@ export async function cashSummaryReport(input) {
   return compared(earlier, {
     room_senior_discount: given('Senior'), room_general_discount: given('Promo'), total_deposits: money(totals.deposits), total_refunds: money(totals.refunds),
     deficit: money(sumOf(rows.filter((row) => row.overShort < 0), 'overShort').abs()), overage: money(sumOf(rows.filter((row) => row.overShort > 0), 'overShort')), total_cash: money(totals.cash),
-  }, { all: 'perBill', room_senior_discount: 'oncePerNight', room_general_discount: 'oncePerNight', deficit: 'countedAgain', overage: 'countedAgain', total_cash: 'cashDrawer' });
+  }, { all: 'perBill', deficit: 'countedAgain', overage: 'countedAgain', ...whyOf('hotel_cash_summary_report', input, periodOf(chosen)) });
 }
 
 export async function accountingEntriesReport(input) {
@@ -182,7 +183,8 @@ export async function accountingEntriesReport(input) {
     deficit: on([CODES.overShort], 'debits'), overage: on([CODES.overShort], 'credits'), room_revenue: on([CODES.roomIncome], 'credits'), function_revenue: on([CODES.otherIncome], 'credits'),
     output_vat: on([CODES.outputVat], 'credits'), total_debit: money(totals.debits), total_credit: money(totals.credits),
   }, {
-    cash_on_hand: 'cashReceived', cash_equivalents: 'slipsReceived', guest_ledger: 'creditOfDay', promo_discount: 'promoInPrice', senior_discount: 'seniorEntry', deficit: 'countedAgain', overage: 'countedAgain',
+    cash_equivalents: 'slipsReceived', guest_ledger: 'creditOfDay', promo_discount: 'promoInPrice', deficit: 'countedAgain', overage: 'countedAgain',
     room_revenue: 'incomeByCharge', function_revenue: 'incomeByCharge', output_vat: 'vatByCharge', total_debit: 'entryBalances', total_credit: 'entryBalances',
+    ...whyOf('hotel_accounting_entries_report', input, { ...period, shifts }),
   });
 }

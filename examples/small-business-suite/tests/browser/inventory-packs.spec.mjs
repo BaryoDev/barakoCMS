@@ -1,0 +1,65 @@
+// A pack is set up, opened and packed again, and a price is set from a mark-up and typed.
+import assert from 'node:assert/strict';
+import { check } from './inventory-browser.mjs';
+
+await check('packs', 'a pack is set up, opened, and the pieces packed again', async (shop) => {
+  const { box, button, closed, dialog, go, keep, main, page, pick, sees, text } = shop;
+  await go('#inventory-packs');
+  await sees('No packs yet');
+  await button('Add a pack').click();
+  await button('Save the pack', dialog).click();
+  await sees('Find the item that is the pack.', dialog);
+  await pick('The pack', 'ketchup');
+  await pick('What is inside', 'bleach');
+  await box('How many are inside', dialog).fill('6');
+  await keep('add');
+  await button('Save the pack', dialog).click();
+  await closed();
+  await sees('Banana ketchup 320 g');
+  const before = await text(main.locator('table, [role="table"]').first());
+  await button(/^Open Banana ketchup/).click();
+  await box('How many packs', dialog).fill('5000');
+  await button('Open it', dialog).click();
+  await sees(/Only .* on hand/, dialog);
+  await box('How many packs', dialog).fill('2');
+  assert.match(await text(dialog), /This gives 12 bottle of Bleach 500 ml/);
+  await keep('open');
+  await button('Open it', dialog).click();
+  await sees(/2 packs opened, PK-/, page.locator('body'));
+  await closed();
+  await sees(/PK-\d+-00001/);
+  await page.waitForTimeout(300);
+  assert.notEqual(await text(main.locator('table, [role="table"]').first()), before);
+  await button('Pack it again').click();
+  await sees(/2 packs packed again, PK-/, page.locator('body'));
+  await sees(/PK-\d+-00002/);
+  await page.waitForTimeout(300);
+  assert.equal(await text(main.locator('table, [role="table"]').first()), before);
+  await keep('history');
+});
+
+await check('price', 'a price is worked out from a mark-up, and a typed one shows its true mark-up', async (shop) => {
+  const { box, button, closed, dialog, go, keep, main, page, sees, text } = shop;
+  await go('#inventory-stock');
+  await main.getByText('Bleach 500 ml').first().click();
+  await button('Set the price').click();
+  await box('Cost', dialog).fill('33.33');
+  await box('Mark-up', dialog).fill('15');
+  assert.match(await text(dialog), /Price PHP 38\.33, mark-up 15%/);
+  await keep('markup');
+  await dialog.getByRole('radio', { name: 'I type the price' }).check();
+  await box('Price', dialog).fill('40');
+  assert.match(await text(dialog), /Price PHP 40\.00, mark-up 20\.01%/);
+  await keep('typed');
+  await button('Save the price', dialog).click();
+  await sees(/now costs PHP 40\.00 for one bottle/, page.locator('body'));
+  await closed();
+  await sees('Prices set before');
+  await sees('20.01%');
+  await button('Change the item').click();
+  await box('Price', dialog).fill('41');
+  await button('Save the item', dialog).click();
+  await closed();
+  await sees('23.01%');
+  await keep('card');
+});

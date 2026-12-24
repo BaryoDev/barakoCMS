@@ -1,6 +1,6 @@
 import { html, Dialog, Button, Facts, Stack, Row, Notice, Form, TextInput, MoneyInput, QuantityInput, Columns, SearchPicker, Loading, useForm, useState, useList, checkMoney, checkQuantity, dec, money, showDate, showTime } from '../../../shell/kit.mjs';
 import { voidCharge, correctCharge, transferCharge } from '../commands.mjs';
-import { Approver, VoidDialog } from './approver.mjs';
+import { Approver, VoidDialog, noApproval, runAgreed } from './approver.mjs';
 import { DISCOUNT_KINDS, flat, stayText } from './common.mjs';
 import { Sums } from './sums.mjs';
 
@@ -41,27 +41,27 @@ function Show({ line, onClose, go, lists }) {
   <//><//>`;
 }
 
-function VoidLine({ ctx, lists, data, run, line, onClose }) {
+function VoidLine({ store, ctx, lists, data, run, line, onClose }) {
   const amount = money(line.LineTotal, { currency: true });
-  return html`<${VoidDialog} ctx=${ctx} staff=${lists.staff} title=${`Void ${line.Description}?`} body=${`${amount} comes off the bill. The charge stays in the record, crossed out.`} ask="Why is it voided?" submitLabel="Void the charge" onClose=${onClose}
-    onYes=${async (why) => { await run(voidCharge, { booking: data.booking.id, line: line.id, ...why }, { saved: { title: `${line.Description} voided`, detail: `${amount} was taken off bill ${data.booking.Number}.` } }); onClose(); }} />`;
+  return html`<${VoidDialog} ...${{ store, ctx, run }} staff=${lists.staff} title=${`Void ${line.Description}?`} body=${`${amount} comes off the bill. The charge stays in the record, crossed out.`} ask="Why is it voided?" submitLabel="Void the charge" onClose=${onClose}
+    command=${voidCharge} input=${{ booking: data.booking.id, line: line.id }} saved=${{ title: `${line.Description} voided`, detail: `${amount} was taken off bill ${data.booking.Number}.` }} />`;
 }
 
-function Correct({ ctx, data, run, line, lists, onClose }) {
+function Correct({ store, ctx, data, run, line, lists, onClose }) {
   const pack = line.Package && !line.Description.endsWith('extra guests') && lists.hotelPackage.find((p) => p.id === line.Package);
   const extra = pack && data.lines.find((l) => l.Package === line.Package && l.id !== line.id && !l.isReversal && !l.isReversed);
   const guests = pack ? String((pack.GuestsIncluded ?? 0) + (extra?.Qty ?? 0)) : '';
   const nightly = Boolean(line.RoomNight);
+  const isLower = (x) => Boolean(!checkMoney(x.unitPrice) && !checkQuantity(x.qty) && x.unitPrice && x.qty && dec(x.qty).mul(dec(x.unitPrice)).cmp(dec(line.Qty).mul(dec(line.UnitPrice))) < 0);
   const form = useForm({
-    initial: { qty: String(line.Qty), unitPrice: dec(line.UnitPrice).toFixed(2), description: line.Description, reason: '', guests, approvedBy: '' },
+    initial: { qty: String(line.Qty), unitPrice: dec(line.UnitPrice).toFixed(2), description: line.Description, reason: '', guests, ...noApproval },
     submit: async (v) => {
-      await run(correctCharge, { booking: data.booking.id, line: line.id, reason: v.reason.trim(), approvedBy: v.approvedBy || null, change: { ...(pack && v.guests !== guests ? { guests: v.guests } : {}), ...(nightly ? {} : { qty: v.qty }), unitPrice: v.unitPrice, description: v.description.trim() } },
+      await runAgreed({ store, ctx, run, staff: lists.staff }, correctCharge, { booking: data.booking.id, line: line.id, reason: v.reason.trim(), change: { ...(pack && v.guests !== guests ? { guests: v.guests } : {}), ...(nightly ? {} : { qty: v.qty }), unitPrice: v.unitPrice, description: v.description.trim() } }, v, isLower(v),
         { saved: { title: `${v.description.trim()} corrected on bill ${data.booking.Number}`, detail: 'The earlier charge stays in the record.' } });
       onClose();
     },
   });
   const v = form.values;
-  const lower = !checkMoney(v.unitPrice) && !checkQuantity(v.qty) && v.unitPrice && v.qty && dec(v.qty).mul(dec(v.unitPrice)).cmp(dec(line.Qty).mul(dec(line.UnitPrice))) < 0;
   return html`<${Dialog} open title=${`Correct ${line.Description}`} onClose=${onClose}>
     <${Form} form=${form} submitLabel="Save the correction" onCancel=${onClose}><${Stack}>
       <${Columns} min=${170}>
@@ -71,20 +71,20 @@ function Correct({ ctx, data, run, line, lists, onClose }) {
       <//>
       <${TextInput} label="Words on the bill" required ...${form.field('description')} />
       <${TextInput} label="Why is it corrected?" required ...${form.field('reason')} />
-      ${lower && html`<${Approver} ctx=${ctx} staff=${lists.staff} ...${form.field('approvedBy')} />`}
+      <${Approver} ...${{ store, ctx, form, staff: lists.staff }} when=${isLower(v)} />
     <//><//>
   <//>`;
 }
 
-function Transfer({ store, data, run, line, onClose }) {
+function Transfer({ store, ctx, data, run, lists, line, onClose }) {
   const open = useList(store, 'booking', { state: 'InHouse' });
   const reserved = useList(store, 'booking', { state: 'Reserved' });
   const options = [...open.rows, ...reserved.rows].map(flat).filter((b) => b.id !== data.booking.id).map((b) => ({ id: b.id, title: b.GuestName, code: b.Number, sub: `${b.Number}, ${stayText(b.Arrival, b.Departure)}` }));
   const form = useForm({
-    initial: { to: '', reason: '' },
+    initial: { to: '', reason: '', ...noApproval },
     submit: async (v) => {
       const other = options.find((o) => o.id === v.to);
-      await run(transferCharge, { line: line.id, toBooking: v.to, reason: v.reason.trim() }, { saved: { title: `${line.Description} moved to ${other.title}`, detail: `It is now on bill ${other.code}.` } });
+      await runAgreed({ store, ctx, run, staff: lists.staff }, transferCharge, { line: line.id, toBooking: v.to, reason: v.reason.trim() }, v, false, { saved: { title: `${line.Description} moved to ${other.title}`, detail: `It is now on bill ${other.code}.` } });
       onClose();
     },
   });
@@ -92,6 +92,7 @@ function Transfer({ store, data, run, line, onClose }) {
     <${Form} form=${form} submitLabel="Move the charge" onCancel=${onClose}><${Stack}>
       <${SearchPicker} label="To the bill of" required options=${options} placeholder="Type a name or bill number" ...${form.field('to')} />
       <${TextInput} label="Why?" required placeholder="Company pays the laundry" ...${form.field('reason')} />
+      <${Approver} ...${{ store, ctx, form, staff: lists.staff }} when=${false} />
     <//><//>`}<//>
   <//>`;
 }

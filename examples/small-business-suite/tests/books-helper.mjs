@@ -15,6 +15,7 @@ export async function newBusiness({ date = '2026-03-10', roles = ['Owner'], char
   const user = { id: crypto.randomUUID(), name: 'Tester', roles };
   const store = new LocalStore(packageDocument, { user, selfTransitions, timeZone: 'Asia/Manila', clock: () => new Date(`${business.ctx.businessDate}T04:00:00Z`) });
   const business = driver(store, { date, user });
+  await store.batch([{ op: 'create', contentType: 'staff', id: crypto.randomUUID(), data: { Name: user.name, Position: roles[0], UserId: user.id } }]);
   if (chart) await business.do(setUpChart, {});
   return business;
 }
@@ -28,10 +29,9 @@ export function driver(store, { date, user }) {
       ctx.now = new Date(`${day}T04:00:00Z`);
       return this;
     },
-    /** What the command answers. A command with nothing to post is not sent: the engine refuses an empty batch. */
+    /** What the command answers, sent the way the screens send it. */
     async do(command, input = {}) {
-      const built = await command(store, input, ctx);
-      return built.steps.length === 0 ? built.result : (await run(store, () => built, input, ctx)).result;
+      return (await run(store, command, input, ctx)).result;
     },
   };
 }
@@ -45,7 +45,7 @@ export async function refusedByStore(store, steps, status, message) {
   });
 }
 
-export const journalOf = (lines, { date = '2026-03-10', key = crypto.randomUUID(), origin = 'Manual' } = {}) => ({
+export const journalOf = (lines, { date = '2026-03-10', key = `manual:${crypto.randomUUID()}`, origin = 'Manual' } = {}) => ({
   op: 'create', contentType: 'journal', id: crypto.randomUUID(),
   data: { BusinessDate: date, Period: date.slice(0, 7), Key: key, Origin: origin, Description: 'Test', Lines: lines.map(([Account, Debit, Credit, more]) => ({ Account, Debit, Credit, ...more })) },
 });

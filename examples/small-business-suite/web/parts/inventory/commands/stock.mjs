@@ -1,12 +1,12 @@
 // Moving stock. Every movement is three steps on one stock level: the level moves, the line that tells why is written and takes its
-// value and the new balance from the level, and the level settles. The server works out the average cost and the balance
-// inside the save, so two tills that sell the last piece cannot both have it.
+// value and the new balance from the level, and the level settles by naming that line. The server works out the average cost and
+// the balance inside the save, so two tills that sell the last piece cannot both have it.
 //
 // Average cost: goods come in at what they cost. Goods go out at value on hand / quantity on hand, rounded to the
 // centavo for the whole movement, and the last piece takes all the value that is left. Goods sold before they were
 // received go out at the last average, and the delivery that covers them carries the difference as CostFix.
 import {
-  ZERO, byId, cost4, create, dec, fail, first, isBlank, itemsFor, levelId, orZero, qtyText, stored, transition,
+  ZERO, byId, cost4, create, dec, fail, first, isBlank, itemsFor, levelId, listAll, orZero, qtyText, stored, transition,
 } from './common.mjs';
 
 async function stockSettings(store) {
@@ -25,14 +25,29 @@ export async function openLevels(store, need) {
   const { BelowZero } = await stockSettings(store);
   const ids = new Map(need.map(({ item, location }) => [levelId(item.id, location), { item, location }]));
   const found = byId((await Promise.all([...ids.keys()].map((id) => store.get(id)))).filter(Boolean));
-  const levels = new Map([...ids].map(([id, { item, location }]) => {
-    const data = found.get(id)?.data;
-    return [id, { id, item, location, made: Boolean(data), balance: orZero(data?.Balance), average: orZero(data ? data.AverageCost : item.Cost) }];
-  }));
+  const levels = new Map(await Promise.all([...ids].map(async ([id, { item, location }]) => {
+    const { data, state } = found.get(id) ?? {};
+    const left = state === 'Moving' ? await leftMoving(store, id, data) : {};
+    return [id, { id, item, location, made: Boolean(data), balance: orZero(data?.Balance), average: orZero(data ? data.AverageCost : item.Cost), ...left }];
+  })));
   return { of: (item, location) => levels.get(levelId(item.id, location)), refuses: BelowZero === 'Refuse', warnings: [] };
 }
 
+/** A movement somebody started at the server and never finished: it is settled when its line is there, and undone when nothing tells why. */
+async function leftMoving(store, id, { Seq, Before, CostBefore }) {
+  const types = ['stockMove', 'saleLine', 'receiptLine'].filter((type) => store.definition(type) && store.can('read', type));
+  // A rule wrote the number of the movement on the line as text, which a server does not find by a number, so the lines are read and compared here.
+  const lines = (await Promise.all(types.map((type) => listAll(store, type, { where: { Level: id } })))).flat();
+  const line = lines.find((row) => String(row.StockSeq) === String(Seq));
+  return line ? { heal: settle(id, line.id) } : { heal: transition(id, 'Undo'), balance: orZero(Before), average: orZero(CostBefore) };
+}
+
+const settle = (level, line) => transition(level, 'Settle', { Line: line });
+
 const makeLevel = (level) => {
+  const { heal } = level;
+  delete level.heal;
+  if (heal) return [heal];
   if (level.made) return [];
   level.made = true;
   return [create('stockLevel', level.id, { Item: level.item.id, Location: level.location, CostBefore: cost4(level.average) })];
@@ -50,26 +65,37 @@ export function takeOut(levels, item, location, qty, line) {
     levels.warnings.push(text);
   }
   level.balance = left;
-  return [...makeLevel(level), transition(level.id, 'Issue', { MoveQty: qty.toNumber() }), withStock(line, level, qty.neg()), transition(level.id, 'Settle')];
+  return [...makeLevel(level), transition(level.id, 'Issue', { MoveQty: qty.toNumber() }), withStock(line, level, qty.neg()), settle(level.id, line.id)];
 }
 
-/** Stock comes in with a value: what it cost, or what it left with. */
+/**
+ * Stock comes in with a value: what it cost, or what it left with. Goods worth nothing spoil the average cost, so they come in only as free goods. A
+ * delivery asks the person; a correction says it in a warning.
+ */
 export function bringIn(levels, item, location, qty, value, line) {
   const level = levels.of(item, location);
   level.balance = level.balance.add(qty);
-  return [...makeLevel(level), transition(level.id, 'Receive', { MoveQty: qty.toNumber(), GivenValue: stored(value) }), withStock(line, level, qty), transition(level.id, 'Settle')];
+  return [...makeLevel(level), transition(level.id, 'Receive', { MoveQty: qty.toNumber(), GivenValue: stored(value), ...(dec(stored(value)).isZero() && { FreeGoods: true }) }), withStock(line, level, qty), settle(level.id, line.id)];
 }
 
 /** From one place to another at the same value, which the server copies across. */
 export function carry(levels, item, from, to, qty, outLine, inLine) {
-  const source = levels.of(item, from);
-  const target = levels.of(item, to);
-  const out = takeOut(levels, item, from, qty, outLine);
-  target.balance = target.balance.add(qty);
+  return across(levels, levels.of(item, from), levels.of(item, to), { out: qty, made: qty, transition: 'Arrive' }, outLine, inLine);
+}
+
+/** Packs into the pieces they hold, or pieces into packs, in one place and at the same value. */
+export function convert(levels, { from, to, location, out, made, pack, transition }, outLine, inLine) {
+  return across(levels, levels.of(from, location), levels.of(to, location), { out, made, transition, with: { Pack: pack } }, outLine, inLine);
+}
+
+/** What leaves one level comes into the other at the value it left with. The level it left settles only after that value was read. */
+function across(levels, source, target, { out, made, transition: name, with: more }, outLine, inLine) {
+  const left = takeOut(levels, source.item, source.location, out, outLine);
+  target.balance = target.balance.add(made);
   return [
-    ...makeLevel(target), ...out.slice(0, -1),
-    transition(target.id, 'Arrive', { MoveQty: qty.toNumber(), FromLevel: source.id }), withStock(inLine, target, qty),
-    out.at(-1), transition(target.id, 'Settle'),
+    ...makeLevel(target), ...left.slice(0, -1),
+    transition(target.id, name, { MoveQty: made.toNumber(), FromLevel: source.id, ...more }), withStock(inLine, target, made),
+    left.at(-1), settle(target.id, inLine.id),
   ];
 }
 

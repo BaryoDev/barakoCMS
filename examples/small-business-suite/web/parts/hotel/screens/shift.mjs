@@ -17,6 +17,7 @@ export function Shift({ store, ctx, run, navigate, params }) {
   const lists = useLists(store, ['staff']);
   const [ready, setReady] = useState(false);
   useEffect(() => { if (!loading && !past.loading && lists.value) setReady(true); }, [loading, past.loading, lists.value]);
+  if (!shown && lists.error) return html`<${Screen} title="Shift"><${Loading} of=${lists}>${() => null}<//><//>`;
   if (!shown && !ready) return html`<${Screen} title="Shift"><p class="waiting" role="status">Getting the shift...</p><//>`;
   if (!shown) return html`<${OpenShift} ...${{ ctx, run, past: past.rows, staff: lists.value.staff, navigate }} />`;
   return html`<${OneShift} key=${shown} ...${{ store, ctx, run, navigate, id: shown, past: past.rows, current: shift }} />`;
@@ -85,7 +86,7 @@ function OneShift({ store, ctx, run, navigate, id, past, current }) {
   const r = read.value;
   const s = r?.shift;
   const open = s?.state === 'Open';
-  if (closing && open) return html`<${CloseShift} ...${{ ctx, run, report: r, onBack: () => setClosing(false), onClosed: () => { setClosing(false); navigate('hotel-shift', { id }); } }} />`;
+  if (closing && open) return html`<${CloseShift} ...${{ store, ctx, run, report: r, onBack: () => setClosing(false), onClosed: () => { setClosing(false); navigate('hotel-shift', { id }); } }} />`;
   return html`<${Screen} title=${s ? `Shift ${s.Number ?? ''}` : 'Shift'} sub=${s && `${s.Drawer}. Opened ${showTime(s.OpenedAt)}. ${open ? 'Open now' : `Closed ${showTime(s.ClosedAt)}`}`}
     more=${s && html`${open ? html`<${Button} main icon="lock" hotkey="F9" onClick=${() => setClosing(true)}>Count and close the shift<//>` : !current && html`<${Button} main onClick=${() => navigate('hotel-shift')}>Open a new shift<//>`}<${Button} icon="print" onClick=${() => setPrinting(true)}>Print the shift report<//>`}>
     <${Loading} of=${read}>${() => html`<${Stack}>
@@ -99,6 +100,6 @@ function OneShift({ store, ctx, run, navigate, id, past, current }) {
       <${Panel} title="Payments in this shift"><${ListTable} caption="Payments" file=${`shift-${s.Number}-payments`} columns=${paymentColumns} rows=${r.payments} onOpen=${(p) => p.Booking && navigate('hotel-bill', { id: p.Booking })} openLabel="Open the bill of payment" empty=${{ title: 'No payments yet' }} /><//>
     <//>`}<//>
     <${PastShifts} rows=${past.filter((x) => x.id !== id)} navigate=${navigate} />
-    ${printing && html`<${PrintSheet} store=${store} ctx=${ctx} name="shift-report" title="Shift report" sizes onClose=${() => setPrinting(false)}>${(size) => html`<${MoneySheet} report=${r} title=${showDate(s.BusinessDate)} small=${size === '80mm'} charges=${`Charges dated ${showDate(s.BusinessDate, 'short')}, all shifts`} />`}<//>`}
+    ${printing && html`<${PrintSheet} store=${store} ctx=${ctx} name="shift-report" title="Shift report" number=${s.Number} copyOf=${{ id: s.id, stamp: [s.state, r.byMeans, r.vat, r.overShort] }} sizes onClose=${() => setPrinting(false)}>${(size) => html`<${MoneySheet} report=${r} title=${showDate(s.BusinessDate)} small=${size === '80mm'} charges=${`Charges dated ${showDate(s.BusinessDate, 'short')}, all shifts`} />`}<//>`}
   <//>`;
 }

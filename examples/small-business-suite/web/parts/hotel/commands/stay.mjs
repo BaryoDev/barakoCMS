@@ -1,13 +1,16 @@
 // What happens to a booking after it is made: check in, check out, cancel, no show, longer, shorter, another room.
 import {
-  addDays, command, create, dayFrom, dayOf, dayText, daysBetween, dec, fail, getBooking, isBlank, later, loadFolio, mayApprove, mustBe, nowText, peso,
-  reasonOf, sleptIn, stayOf, stored, today, transition,
+  addDays, clockDay, command, dayFrom, dayOf, dayText, daysBetween, dec, fail, getBooking, isBlank, later, listAll, loadFolio, mayApprove, mustBe, nowText, peso,
+  reasonOf, sleptIn, stayOf, stored, today,
 } from './common.mjs';
 import { approval, billOf, note } from './approvals.mjs';
-import { lineFacts, newLine, postingDay, standing, undoLine, withRates } from './lines.mjs';
+import { atRateOf } from './discounts.mjs';
+import { changeState, holdNight, releaseNight } from './history.mjs';
+import { enterRooms, leaveRooms } from './keys.mjs';
+import { following, newLine, postingDay, standing, undoLine, withRates } from './lines.mjs';
 import { owedOn } from './money.mjs';
 import { roomLineText } from './booking.mjs';
-import { getRoom, heldOn, markRoom, mustBeFree, mustBeReady, nightsOf, priceOn, rateFor, roomState } from './rooms.mjs';
+import { getRoom, heldOn, markRoom, mustBeFree, mustBeReady, nightsOf, priceOn, rateFor, rateOfNight, roomState } from './rooms.mjs';
 import { taxTable } from './tax.mjs';
 
 const TOO_LONG = 'This changes too many nights at once. Shorten the stay first, then make it longer again.';
@@ -21,11 +24,10 @@ export async function checkIn(store, input, ctx) {
   if (departure <= today(ctx)) fail(`This booking ended on ${dayText(departure)}. Mark it as a no show and make a new one.`, 'booking');
   const rooms = await Promise.all(roomsOn(nights, later(arrival, today(ctx))).map((id) => getRoom(store, id)));
   await mustBeReady(store, rooms);
-  return command(ctx, [transition(booking.id, 'CheckIn', { ActualIn: nowText(ctx), Staying: true, IdShown: input.idShown })], { id: booking.id, booking: booking.id, rooms: rooms.map((r) => r.Code) });
+  const entering = [...new Map(nights.filter((n) => rooms.some((r) => r.id === n.Room) && n.Night === later(arrival, today(ctx))).map((n) => [n.Room, n])).values()];
+  const { steps, first } = await enterRooms(store, ctx, { booking: booking.id, nights: entering });
+  return command(ctx, [...steps, changeState(ctx, booking, 'CheckIn', 'InHouse', { ActualIn: nowText(ctx), Staying: true, RoomTaken: first, IdShown: input.idShown })], { id: booking.id, booking: booking.id, rooms: rooms.map((r) => r.Code) });
 }
-
-/** After midnight the clock is a day ahead of a shift that is still open, and that night has been slept. */
-export const clockDay = (ctx) => later(today(ctx), dayOf(ctx.now));
 
 const roomsOn = (nights, day) => [...new Set(nights.filter((n) => n.Night === day).map((n) => n.Room))];
 
@@ -33,7 +35,7 @@ const roomsOn = (nights, day) => [...new Set(nights.filter((n) => n.Night === da
 export function dropNights(folio, dropped, ctx, reason) {
   const ids = new Set(dropped.map((n) => n.id));
   const lines = standing(folio.lines).filter((line) => ids.has(line.RoomNight));
-  return { lines, steps: [...dropped.map((n) => transition(n.id, 'Release')), ...lines.flatMap((line) => undoLine(line, ctx, reason))] };
+  return { lines, steps: [...dropped.map((n) => releaseNight(ctx, n)), ...lines.flatMap((line) => undoLine(line, ctx, reason))] };
 }
 
 /** What is owed once these lines are gone. Voiding and taking back come to the same total. */
@@ -51,8 +53,15 @@ export async function checkOut(store, input, ctx) {
   const balanceNote = String(input.balanceNote ?? '').trim();
   const open = mustBeSettled(owed, balanceNote, mayApprove(store, ctx) || !isBlank(input.approvedBy));
 
-  const steps = [...dropped.steps, transition(booking.id, 'CheckOut', { ActualOut: nowText(ctx), Staying: false, BalanceNote: balanceNote || booking.BalanceNote })];
-  if (open) steps.push(note(ctx, { action: 'Checked out with an amount open', ...billOf(booking), detail: open, reason: balanceNote }, await approval(store, input, ctx, 'Checking out with an amount open')));
+  const out = { ActualOut: nowText(ctx), Staying: false, BalanceNote: balanceNote || booking.BalanceNote };
+  const steps = [...dropped.steps, ...await leaveRooms(store, ctx, booking.id)];
+  if (open) {
+    const who = await approval(store, input, ctx, 'Checking out with an amount open');
+    const agreed = who.approve({ action: 'CheckOut', subject: booking.id, amount: owed.balance.max(0), reason: balanceNote });
+    steps.push(agreed, note(ctx, { action: 'Checked out with an amount open', ...billOf(booking), detail: open, reason: balanceNote }, { ...who, approval: agreed }));
+    out.Approval = agreed.id;
+  }
+  steps.push(changeState(ctx, booking, 'CheckOut', 'CheckedOut', out, day));
   const toClean = await roomsToClean(store, booking, nights.filter((n) => !unused.includes(n)), day);
   steps.push(...toClean.map((room) => markRoom(ctx, room, 'Dirty', { Note: 'Guest checked out' })));
   return command(ctx, steps, { id: booking.id, booking: booking.id, nightsReleased: unused.length, balance: stored(owed.balance), depositHeld: stored(owed.depositHeld) }, TOO_LONG);
@@ -91,8 +100,8 @@ async function endBooking(store, input, ctx, name, what) {
   const reason = reasonOf(input, what);
   const lines = standing(folio.lines);
   const steps = [
-    ...nights.map((n) => transition(n.id, 'Release')), ...lines.flatMap((line) => undoLine(line, ctx, reason)),
-    transition(booking.id, name, { EndReason: reason }),
+    ...nights.map((n) => releaseNight(ctx, n)), ...lines.flatMap((line) => undoLine(line, ctx, reason)),
+    changeState(ctx, booking, name, name === 'Cancel' ? 'Cancelled' : 'NoShow', { EndReason: reason }),
   ];
   const owed = owedWithout(folio, lines);
   const warnings = [
@@ -110,8 +119,8 @@ export async function reopenBooking(store, input, ctx) {
   mustBe(booking, ['CheckedOut'], 'Only a booking that is checked out can be opened again.');
   if (!mayApprove(store, ctx)) fail('Only the owner or a supervisor can open a booking again.', 'booking');
   const reason = reasonOf(input, 'opening it again');
-  const kept = note(ctx, { action: 'Bill opened again', ...billOf(booking), reason }, await approval(store, input, ctx, 'Opening a booking again'));
-  return command(ctx, [transition(booking.id, 'Reopen', { BalanceNote: reason, Staying: true }), kept], { id: booking.id, booking: booking.id });
+  const kept = note(ctx, { action: 'Bill opened again', ...billOf(booking), reason }, await approval(store, {}, ctx, 'Opening a booking again'));
+  return command(ctx, [changeState(ctx, booking, 'Reopen', 'InHouse', { BalanceNote: reason, Staying: true }), kept], { id: booking.id, booking: booking.id });
 }
 
 /** Adds nights in the room of the last night, at that night's price and discount. */
@@ -129,16 +138,31 @@ export async function extendStay(store, input, ctx) {
   await mustBeFree(store, rooms, days, 'departure');
 
   const tax = await taxTable(store);
-  const current = standing(folio.lines);
+  const nightly = await nightlyCharges(store, last, rooms, ctx);
   const steps = days.flatMap((night) => last.flatMap((from) => {
     const held = ctx.id();
-    const lines = current.filter((line) => line.RoomNight === from.id && ['Room', 'Function', 'ExtraBed', 'ExtraBreakfast'].includes(line.Kind));
     return [
-      create('roomNight', held, { Room: from.Room, Night: night, Booking: folio.booking.id, Hold: 'Guest', Rate: from.Rate, RateName: from.RateName, Breakfast: from.Breakfast }),
-      ...lines.map((line) => newLine(ctx, withRates({ ...lineFacts(line), BasedOn: line.id, RoomNight: held, Night: night, BusinessDate: postingDay(night, ctx) }, tax))),
+      holdNight(ctx, held, { Room: from.Room, Night: night, Booking: folio.booking.id, Hold: 'Guest', Rate: from.Rate, RateName: from.RateName, RateFrom: from.id, Breakfast: from.Breakfast }),
+      ...nightly.get(from.id).map((facts) => newLine(ctx, atRateOf(tax, facts.Night, withRates({ ...facts, Booking: folio.booking.id, RoomNight: held, Night: night, BusinessDate: postingDay(night, ctx) }, tax)))),
     ];
   }));
   return command(ctx, steps, { id: folio.booking.id, booking: folio.booking.id, nights: days.length * last.length, departure }, TOO_LONG);
+}
+
+const BY_NIGHT = ['Room', 'Function', 'ExtraBed', 'ExtraBreakfast'];
+
+/** What each of these nights costs, wherever it was charged: someone else may be paying for it. A night without a room charge costs what the list says. */
+async function nightlyCharges(store, nights, rooms, ctx) {
+  const found = await Promise.all(nights.map(async (night, i) => {
+    const posted = await listAll(store, 'folioLine', { where: { RoomNight: night.id }, state: 'Posted' });
+    const lines = standing(posted).filter((line) => BY_NIGHT.includes(line.Kind));
+    const facts = lines.map((line) => following(line, ctx));
+    if (lines.some((line) => ['Room', 'Function'].includes(line.Kind))) return [night.id, facts];
+    const [rate, type] = await Promise.all([rateOfNight(store, night), store.get(rooms[i].RoomType)]);
+    const Kind = type.data.Use === 'Function' ? 'Function' : 'Room';
+    return [night.id, [{ Kind, Room: night.Room, Qty: 1, UnitPrice: priceOn(rate, night.Breakfast).toNumber(), Description: roomLineText(rooms[i], rate.Name, night.Breakfast) }, ...facts]];
+  }));
+  return new Map(found);
 }
 
 export async function shortenStay(store, input, ctx) {
@@ -148,7 +172,8 @@ export async function shortenStay(store, input, ctx) {
   const departure = dayFrom(input.departure, 'departure', 'new departure');
   if (departure >= stay.departure) fail(`The stay already ends on ${dayText(stay.departure)}. Choose an earlier day.`, 'departure');
   if (departure <= stay.arrival) fail('At least one night must stay. Cancel the booking instead.', 'departure');
-  if (departure < today(ctx)) fail('Nights that are over cannot be given up. Correct the charge instead.', 'departure');
+  const first = folio.booking.state === 'InHouse' ? clockDay(ctx) : today(ctx);
+  if (departure < first) fail(`Nights that are over cannot be given up. The earliest day to leave is ${dayText(first)}.`, 'departure');
   const hasRoom = folio.nights.some((n) => !n.isDay);
   const unused = folio.nights.filter((n) => (n.isDay && hasRoom ? n.Night > departure : n.Night >= departure));
   const dropped = dropNights(folio, unused, ctx, 'Stay made shorter');
@@ -174,6 +199,11 @@ export async function moveRoom(store, input, ctx) {
   const [tax, rate] = await Promise.all([taxTable(store), input.keepPrice ? null : rateFor(store, toRoom, input.rate)]);
   const current = standing(folio.lines);
   const steps = moving.flatMap((night) => moveNight({ night, toRoom, rate, tax, lines: current.filter((line) => line.RoomNight === night.id) }, ctx));
+  if (inHouseNow) {
+    const entered = steps.find((s) => s.contentType === 'roomNight');
+    const { steps: keys } = await enterRooms(store, ctx, { booking: folio.booking.id, nights: [{ ...entered.data, id: entered.id }] });
+    steps.push(...await leaveRooms(store, ctx, folio.booking.id, fromRoom.id), ...keys);
+  }
   if (inHouseNow) steps.push(markRoom(ctx, fromRoom.id, 'Dirty', { Note: `Guest moved to room ${toRoom.Code}` }));
   return command(ctx, steps, { id: folio.booking.id, booking: folio.booking.id, nights: moving.length, from: moving[0].Night }, TOO_LONG);
 }
@@ -183,11 +213,11 @@ function moveNight({ night, toRoom, rate, tax, lines }, ctx) {
   const reason = `Moved to room ${toRoom.Code}`;
   const name = rate?.Name ?? night.RateName;
   return [
-    transition(night.id, 'Release'),
-    create('roomNight', held, { Room: toRoom.id, Night: night.Night, Booking: night.Booking, Hold: 'Guest', Rate: rate?.id ?? night.Rate, RateName: name, Breakfast: night.Breakfast }),
+    releaseNight(ctx, night),
+    holdNight(ctx, held, { Room: toRoom.id, Night: night.Night, Booking: night.Booking, Hold: 'Guest', Rate: rate?.id ?? night.Rate, RateName: name, RateFrom: rate ? null : night.id, Breakfast: night.Breakfast }),
     ...lines.flatMap((line) => {
       const isRoom = ['Room', 'Function'].includes(line.Kind);
-      const facts = { ...lineFacts(line), BasedOn: line.id, Room: toRoom.id, RoomNight: held, BusinessDate: postingDay(line.BusinessDate, ctx) };
+      const facts = { ...following(line, ctx), Replaces: line.id, Room: toRoom.id, RoomNight: held, BusinessDate: postingDay(line.BusinessDate, ctx) };
       if (isRoom) facts.Description = roomLineText(toRoom, name, night.Breakfast);
       if (line.Kind === 'ExtraBed') facts.Description = `Extra bed, room ${toRoom.Code}`;
       if (rate && isRoom) facts.UnitPrice = priceOn(rate, night.Breakfast).toNumber();

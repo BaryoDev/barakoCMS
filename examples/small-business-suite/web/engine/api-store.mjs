@@ -1,10 +1,12 @@
 // The same store over HTTP. The server decides everything; this only asks, pages and turns refusals into StoreError.
 //
-//   const store = new ApiStore({ baseUrl, packageDocument, fetch, tenant, timeoutMs, onSession });
+//   const store = new ApiStore({ baseUrl, packageDocument, fetch, tenant, timeoutMs, onSession, onClock });
 //   await store.login(username, password)     -> { requiresMfa } when a second step is needed, else { user }
 //   store.resume(session)                     picks up a session kept by the page, without asking the server
 //   onSession(session)                        is called when the session changes, so the page can keep it; null when it ended
 //   await store.switchTenant(slug)
+//   store.clockAhead                          milliseconds this device is ahead of the server, null while it is not known;
+//                                             onClock(ms) is called when that changes
 //
 // An entry's createdBy is known only while nobody has changed the entry: the API answers with who changed it last.
 
@@ -18,6 +20,9 @@ const PAGE = 100;
 const LIST_CAP = 10_000;
 const MAX_FILTERS = 5;
 const PAGES_AT_ONCE = 6;
+// An answer that took longer says little about the time, and the server gives whole seconds only.
+const SLOW_MS = 20_000;
+const CLOCK_NEWS_MS = 30_000;
 const FORBIDDEN = 'Forbidden.';
 
 export class ApiStore {
@@ -26,15 +31,18 @@ export class ApiStore {
   #view;
   #timeoutMs;
   #onSession;
+  #onClock;
   #refreshing = null;
   #listeners = new Set();
 
-  constructor({ baseUrl = '', packageDocument, fetch = globalThis.fetch, tenant = null, timeoutMs = 30_000, onSession = () => {} }) {
+  constructor({ baseUrl = '', packageDocument, fetch = globalThis.fetch, tenant = null, timeoutMs = 30_000, onSession = () => {}, onClock = () => {} }) {
     this.#baseUrl = baseUrl.replace(/\/$/, '');
     this.#fetch = (...args) => fetch(...args);
     this.#view = packageDocument instanceof PackageView ? packageDocument : new PackageView(packageDocument);
     this.#timeoutMs = timeoutMs;
     this.#onSession = onSession;
+    this.#onClock = onClock;
+    this.clockAhead = null;
     this.tenant = tenant;
     this.user = null;
     this.session = null;
@@ -222,9 +230,20 @@ export class ApiStore {
     }
   }
 
+  /** Two clocks that differ put an entry on the wrong day, and only an answer of the server can tell. */
+  #compareClocks(date, began) {
+    const server = Date.parse(date ?? '');
+    const now = Date.now();
+    if (Number.isNaN(server) || now - began > SLOW_MS) return;
+    const before = this.clockAhead;
+    this.clockAhead = Math.round((began + now) / 2 - server);
+    if (before === null || Math.abs(this.clockAhead - before) > CLOCK_NEWS_MS) this.#onClock(this.clockAhead);
+  }
+
   async #attempt(method, path, { text, headers = {} }) {
     let response;
     let body;
+    const began = Date.now();
     try {
       response = await this.#fetch(this.#baseUrl + path, {
         method, body: text, signal: AbortSignal.timeout(this.#timeoutMs), headers: {
@@ -235,6 +254,7 @@ export class ApiStore {
         },
       });
       body = await response.text();
+      this.#compareClocks(response.headers.get('date'), began);
     } catch (cause) {
       throw new StoreError(0, 'The server could not be reached.', { offline: true, cause });
     }

@@ -1,0 +1,82 @@
+// Runs with plain node: node tests/browser/hotel-setup-more.spec.mjs
+// Terms for events and days to pay, the pages about sign-ins, and the word COPY on a paper that was printed before.
+import assert from 'node:assert/strict';
+import { check, openShift } from './hotel-browser.mjs';
+
+const TERMS = 'Half is due on booking.\nNothing is given back in the last week.';
+
+await check('more', 'terms for events, days to pay and sign-ins', async (hotel) => {
+  const { page, main, dialog, keep, button, box, go, sees, closed, text } = hotel;
+  await go('#setup-business');
+  await box('Terms for events, on the event contract').fill(TERMS);
+  await button('Save the details').click();
+  await sees('Business details saved', page);
+  await page.reload();
+  await main.getByLabel(/^Terms for events/).waitFor();
+  assert.equal(await main.getByLabel(/^Terms for events/).inputValue(), TERMS);
+
+  await go('#setup-customers');
+  await button('Add customer').click();
+  await box('Last name', dialog).fill('Abad');
+  await box('Days to pay', dialog).fill('45');
+  await keep('customer');
+  await button('Save', dialog).click();
+  await closed();
+  await main.getByRole('button', { name: /Abad/ }).first().click();
+  await sees('45 days', dialog);
+  await button('Change the details', dialog).click();
+  assert.equal(await box('Days to pay', dialog).inputValue(), '45');
+  await button('Cancel', dialog).click();
+  await closed();
+
+  await go('#setup-staff');
+  await sees('Who can sign in');
+  assert.equal(await main.locator('ol li').count(), 3, 'A step for each thing the administrator does.');
+  assert.match(await text(), /not from this page/);
+  await keep('staff');
+  await go('#setup-my-account');
+  await sees('The practice copy has no passwords');
+  await keep('my-account');
+}, { role: 'Owner' });
+
+await check('copy', 'a second print says COPY, and a changed bill does not', async (hotel) => {
+  const { page, main, dialog, keep, button, box, go, sees, closed } = hotel;
+  const paper = page.locator('.sheet-holder [data-print]');
+  const isCopy = async () => /COPY/.test(await paper.innerText());
+  const open = async (what) => { await button('Print bill').click(); await button(what, dialog).click(); await paper.waitFor(); };
+  const print = async () => { await button(/^Print/, dialog.last()).click(); await page.evaluate(() => window.dispatchEvent(new Event('afterprint'))); };
+  const close = async () => { await page.keyboard.press('Escape'); await closed(); };
+  await openShift(hotel);
+  await go('#hotel-new');
+  await button(/^101/, main).click();
+  await page.getByPlaceholder('Type a name or phone number').fill('Rosa Lim');
+  await page.getByText('Add new guest').first().click();
+  await button(/^Save and check in/).click();
+  await page.getByRole('heading', { name: 'Rosa Lim' }).waitFor();
+
+  await open('Bill, full page');
+  assert.equal(await isCopy(), false, 'The first one is not a copy.');
+  await close();
+  await open('Bill, full page');
+  assert.equal(await isCopy(), false, 'Looking at it is not printing it.');
+  await print();
+  await paper.getByText(/COPY/).waitFor();
+  await close();
+  await open('Bill, small roll');
+  assert.equal(await isCopy(), true, 'The same bill on other paper is a copy.');
+  await keep('copy');
+  await close();
+  await open('Registration card');
+  assert.equal(await isCopy(), false, 'Another paper has its own first print.');
+  await close();
+
+  await button(/^Add charge/).click();
+  await dialog.getByPlaceholder(/^Laundry/).fill('towel');
+  await page.getByRole('option', { name: /Extra towel/ }).first().click();
+  await button('Add to the bill', dialog).click();
+  await closed();
+  await main.getByRole('button', { name: /^Open Extra towel/ }).waitFor();
+  await open('Bill, full page');
+  assert.equal(await isCopy(), false, 'A bill with a new charge is a new paper.');
+  await close();
+});

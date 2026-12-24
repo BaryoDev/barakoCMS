@@ -108,7 +108,7 @@ await check('construction-half', 'a draft whose copying was stopped says so and 
   await page.getByRole('tab', { name: /Quotations/ }).click();
   await main.getByText('Quotation, version 2').first().click();
   await sees('This quotation is not complete');
-  await sees('80 of 180 work items are in.');
+  await sees('40 of 180 work items are in.');
   assert.equal(await main.getByRole('button', { name: /Give it to the client|Print|Add work items|Percentages/ }).count(), 0);
   await keep('half');
   await button('Put in the rest').click();

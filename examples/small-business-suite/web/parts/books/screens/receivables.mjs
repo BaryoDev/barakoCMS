@@ -2,25 +2,30 @@ import {
   html, Screen, Button, Checkbox, Choice, Columns, DataTable, DateInput, DateRange, Dialog, Empty, Form, KeyFigure, KeyFigures, Loading, MoneyInput, Notice, Panel, Row, SheetRows, SheetTable, Stack, TextInput,
   useEffect, useForm, useLoad, useState, checkMoney, dec, isDay, money, showDate, today,
 } from '../../../shell/kit.mjs';
+import { PaperTable } from '../../hotel/screens/paper-table.mjs';
 import { plural, typed } from './common.mjs';
 import { accountStatement, collectOwed, owedAccount, owedAccounts, partsOf, payable, shareOut } from './owed.mjs';
-import { ListTable, Paper, rangeText } from './report.mjs';
+import { ListTable, Paper as PrintSheet, rangeText } from './report.mjs';
 
 const php = (value) => money(value, { currency: true });
-const AGES = [['notDue', 'Not due'], ['days30', '1 to 30 days'], ['days60', '31 to 60'], ['days90', '61 to 90'], ['over90', 'Over 90']];
+const AGES = [['notDue', 'Not due'], ['days30', '1 to 30 days late'], ['days60', '31 to 60'], ['days90', '61 to 90'], ['over90', 'Over 90']];
 const SHOWN = { owing: 'Those who owe', late: 'Late only', all: 'Every customer' };
 const FITS = { owing: (row) => !dec(row.owed).isZero(), late: (row) => dec(row.late).cmp(dec(0)) > 0, all: () => true };
 
-const listColumns = (totals) => {
-  const amount = (key, title) => ({ key, title, type: 'money', total: totals?.[key] ?? true });
-  return [
-    { key: 'name', title: 'Customer', value: (row) => row.name, render: (row) => html`${row.name}<span class="hint" style=${{ display: 'block' }}>${[row.phone, row.limit !== null && `limit ${money(row.limit)}`].filter(Boolean).join(', ')}</span>` },
-    amount('charged', 'Charged'), amount('paid', 'Paid'), amount('owed', 'Owed'), { key: 'due', title: 'Oldest due', type: 'date' }, ...AGES.map(([key, title]) => amount(key, title)),
-  ];
-};
-const phoneAndLimit = [{ key: 'phone', title: 'Phone' }, { key: 'limit', title: 'Credit limit', type: 'money' }];
-const [, ...amountColumns] = listColumns();
-const paperColumns = [{ key: 'name', title: 'Customer' }, ...phoneAndLimit, ...amountColumns];
+const amountColumn = (totals) => (key, title) => ({ key, title, type: 'money', total: totals?.[key] ?? true });
+const more = (row) => [row.phone, row.due && `oldest due ${showDate(row.due, 'plain')}`].filter(Boolean).join(', ');
+const nameAndMore = (row) => html`${row.name}${more(row) && html`<span class="hint" style=${{ display: 'block' }}>${more(row)}</span>`}`;
+// Most ages are empty, and a zero in each would hide the few that count.
+const age = (amount) => ([key, title]) => ({ ...amount(key, title), value: (row) => row[key] || null });
+function listColumns(totals) {
+  const amount = amountColumn(totals);
+  return [{ key: 'name', title: 'Customer', wrap: true, value: (row) => row.name, render: nameAndMore }, amount('owed', 'Owed'), ...AGES.map(age(amount))];
+}
+/** The paper has room for what the list leaves to the page of each customer. */
+function paperColumns() {
+  const amount = amountColumn();
+  return [{ key: 'name', title: 'Customer', value: (row) => [row.name, row.phone].filter(Boolean).join(', ') }, { key: 'limit', title: 'Credit limit', type: 'money' }, amount('charged', 'Charged'), amount('paid', 'Paid'), amount('owed', 'Owed'), { key: 'due', title: 'Oldest due', type: 'date' }, ...AGES.map(age(amount))];
+}
 
 const NotSeen = ({ hidden }) => hidden.length > 0 && html`<${Notice} tone="wait" title="Not everything is in here">You may not see what is owed for: ${hidden.join(', ')}. Ask the owner.<//>`;
 
@@ -40,9 +45,9 @@ export function ReceivablesScreen({ store, ctx, navigate }) {
       <${KeyFigures} label="What is owed"><${KeyFigure} label="Owed to the business" type="money" value=${value.totals.owed} note=${plural(owing, 'customer')} /><${KeyFigure} label="Of that, late" type="money" value=${value.totals.late} tone=${dec(value.totals.late).isZero() ? undefined : 'wait'} /><//>
       <${ListTable} key=${show} caption="Customer accounts" file=${`customer-accounts-${date}`} columns=${listColumns(show === 'late' ? null : value.totals)} rows=${rows} capped=${value.capped} sort=${show === 'all' ? 'name' : '-owed'} onOpen=${(row) => navigate('books-receivable', { id: row.id })} empty=${none} />
     <//>`}<//>
-    ${printing && value && html`<${Paper} ...${{ store, ctx }} name="receivables" title="Customer accounts" onClose=${() => setPrinting(false)}>
+    ${printing && value && html`<${PrintSheet} name="receivables" ...${{ store, ctx }} title="Customer accounts" onClose=${() => setPrinting(false)}>
       <${SheetRows} rows=${[['Owed at the end of', showDate(date)], ['Shown', SHOWN[show]], ['Customers', String(rows.length)]]} /><${NotSeen} hidden=${value.hidden} />
-      <${SheetTable} columns=${paperColumns} rows=${rows} totals=${!value.capped} />
+      <${PaperTable} columns=${paperColumns()} rows=${rows} totals=${!value.capped} />
     <//>`}
   <//>`;
 }
@@ -131,7 +136,7 @@ function CollectDialog({ run, account, methods, drawer, onClose }) {
 }
 
 const itemColumns = [
-  { key: 'number', title: 'Number' }, { key: 'what', title: 'For', wrap: true }, { key: 'from', title: 'From' }, { key: 'date', title: 'Date', type: 'date' }, { key: 'due', title: 'Due', type: 'date' },
+  { key: 'number', title: 'Number' }, { key: 'what', title: 'For', wrap: true, value: (row) => [row.what, showDate(row.date, 'plain')].filter(Boolean).join(', ') }, { key: 'due', title: 'Due', type: 'date' },
   { key: 'charged', title: 'Charged', type: 'money', total: true }, { key: 'paid', title: 'Paid', type: 'money', total: true }, { key: 'owed', title: 'Owed', type: 'money', total: true },
 ];
 const statementColumns = [
@@ -140,10 +145,10 @@ const statementColumns = [
 ].map((column) => ({ ...column, sort: false }));
 
 function StatementPaper({ store, ctx, account, range, statement, onClose }) {
-  return html`<${Paper} ...${{ store, ctx, onClose }} name="statement" title="Statement of account">
+  return html`<${PrintSheet} name="statement" ...${{ store, ctx, onClose }} title="Statement of account">
     <${SheetRows} rows=${[['Customer', account.name, 'strong'], account.address && ['Address', account.address], ['Dates', rangeText(range)], ['Balance before', money(statement.opening)]].filter(Boolean)} />
     <${SheetTable} columns=${statementColumns} rows=${statement.rows} totals=${!statement.capped} />
-    <${SheetRows} rows=${[[`Amount owed on ${showDate(range.to)}`, php(statement.closing), 'strong'], ['Not an official receipt.', undefined, 'note']]} />
+    <${SheetRows} rows=${[[`Amount owed on ${showDate(range.to)}`, php(statement.closing), 'strong']]} />
   <//>`;
 }
 

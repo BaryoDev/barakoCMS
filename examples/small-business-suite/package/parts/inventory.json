@@ -89,6 +89,348 @@
     {"name":"OneBarcode","fields":["Barcode"]}
    ]
   },
+  "itemPack": {
+   "displayName": "Pack that can be opened",
+   "fields": [
+    {"name":"Item","displayName":"Pack","type":"reference","referenceType":"item","isRequired":true},
+    {"name":"Holds","displayName":"Item inside","type":"reference","referenceType":"item","isRequired":true},
+    {
+     "name": "Factor",
+     "displayName": "How many are inside",
+     "type": "decimal",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0.0001
+     }
+    },
+    {"name":"Inactive","displayName":"Inactive","type":"bool"}
+   ],
+   "uniqueness": [
+    {"name":"OneKindInside","fields":["Item"]}
+   ],
+   "rules": [
+    {
+     "name": "two-items",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "field",
+       "field": "Holds",
+       "op": "ne",
+       "value": "{{Item}}"
+      }
+     ],
+     "message": "A pack cannot hold itself. Choose the item that is inside."
+    }
+   ]
+  },
+  "stockConversion": {
+   "displayName": "Pack opened or made",
+   "fields": [
+    {"name":"Number","displayName":"Number","type":"string"},
+    {"name":"Pack","displayName":"Pack","type":"reference","referenceType":"itemPack","isRequired":true},
+    {
+     "name": "Way",
+     "displayName": "Way",
+     "type": "choice",
+     "options": [
+      {"value":"Open","label":"Pack opened"},
+      {"value":"Make","label":"Pack made"}
+     ],
+     "isRequired": true
+    },
+    {
+     "name": "Packs",
+     "displayName": "Packs",
+     "type": "int",
+     "isRequired": true,
+     "validationRules": {
+      "min": 1
+     }
+    },
+    {"name":"Factor","displayName":"How many are inside","type":"decimal"},
+    {
+     "name": "Pieces",
+     "displayName": "Pieces",
+     "type": "decimal",
+     "computed": {
+      "expression": "Packs * Factor"
+     }
+    },
+    {"name":"Location","displayName":"Location","type":"reference","referenceType":"location","isRequired":true},
+    {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true},
+    {"name":"At","displayName":"At","type":"datetime","isRequired":true},
+    {"name":"Staff","displayName":"Staff","type":"reference","referenceType":"staff"},
+    {"name":"Note","displayName":"Note","type":"text"}
+   ],
+   "rules": [
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "BusinessDate",
+       "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+       "message": "Business date must be a date written year-month-day."
+      }
+     ],
+     "message": "Check the date."
+    },
+    {
+     "name": "as-the-pack-holds",
+     "when": "Save",
+     "let": [
+      {
+       "kind": "field",
+       "ref": "{{Pack}}",
+       "contentType": "itemPack",
+       "field": "Factor",
+       "as": "factor"
+      }
+     ],
+     "all": [
+      {"kind":"field","field":"Pack","op":"notEmpty","value":""}
+     ],
+     "set": {
+      "Factor": "{{let.factor}}"
+     },
+     "message": "Choose the pack."
+    }
+   ]
+  },
+  "itemPrice": {
+   "displayName": "Price set for an item",
+   "fields": [
+    {"name":"Item","displayName":"Item","type":"reference","referenceType":"item","isRequired":true},
+    {"name":"Unit","displayName":"Other unit","type":"reference","referenceType":"itemUnit"},
+    {
+     "name": "Cost",
+     "displayName": "Cost",
+     "type": "money",
+     "currency": "PHP",
+     "isRequired": true,
+     "scale": 4,
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {
+     "name": "MarkupAsked",
+     "displayName": "Mark-up asked for, percent",
+     "type": "decimal",
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {
+     "name": "PriceTyped",
+     "displayName": "Price typed",
+     "type": "money",
+     "currency": "PHP",
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {
+     "name": "Price",
+     "displayName": "Price",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "coalesce(PriceTyped, round(Cost * (100 + MarkupAsked) / 100, 2))"
+     }
+    },
+    {
+     "name": "Markup",
+     "displayName": "Mark-up on cost, percent",
+     "type": "decimal",
+     "computed": {
+      "expression": "iif(Cost > 0, round((Price - Cost) * 100 / Cost, 2), 0)"
+     }
+    },
+    {"name":"PriceBefore","displayName":"Price before","type":"money","currency":"PHP"},
+    {"name":"CostBefore","displayName":"Cost before","type":"money","currency":"PHP","scale":4},
+    {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true},
+    {"name":"At","displayName":"At","type":"datetime","isRequired":true},
+    {"name":"Staff","displayName":"Staff","type":"reference","referenceType":"staff"},
+    {"name":"Reason","displayName":"Reason","type":"text"}
+   ],
+   "rules": [
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "BusinessDate",
+       "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+       "message": "Business date must be a date written year-month-day."
+      }
+     ],
+     "message": "Check the date."
+    },
+    {
+     "name": "mark-up-needs-cost",
+     "when": "Save",
+     "all": [
+      {"kind":"field","field":"Cost","op":"gt","value":"0"}
+     ],
+     "message": "Write the cost first. A mark-up is a percent of the cost.",
+     "if": [
+      {"kind":"field","field":"MarkupAsked","op":"notEmpty","value":""}
+     ]
+    },
+    {
+     "name": "one-way",
+     "when": "Save",
+     "all": [
+      {"kind":"field","field":"PriceTyped","op":"empty","value":""}
+     ],
+     "message": "Give the mark-up or the price, not both.",
+     "if": [
+      {"kind":"field","field":"MarkupAsked","op":"notEmpty","value":""}
+     ]
+    },
+    {
+     "name": "some-price",
+     "when": "Save",
+     "all": [
+      {"kind":"field","field":"PriceTyped","op":"notEmpty","value":""}
+     ],
+     "message": "Give the mark-up or the price.",
+     "if": [
+      {"kind":"field","field":"MarkupAsked","op":"empty","value":""}
+     ]
+    }
+   ]
+  },
+  "priceSuggestion": {
+   "displayName": "Suggested price",
+   "fields": [
+    {"name":"Item","displayName":"Item","type":"reference","referenceType":"item","isRequired":true},
+    {"name":"Unit","displayName":"Other unit","type":"reference","referenceType":"itemUnit"},
+    {
+     "name": "Cost",
+     "displayName": "Cost",
+     "type": "money",
+     "currency": "PHP",
+     "isRequired": true,
+     "scale": 4,
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {
+     "name": "MarkupAsked",
+     "displayName": "Mark-up asked for, percent",
+     "type": "decimal",
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {
+     "name": "PriceTyped",
+     "displayName": "Price typed",
+     "type": "money",
+     "currency": "PHP",
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {
+     "name": "Price",
+     "displayName": "Price",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "coalesce(PriceTyped, round(Cost * (100 + MarkupAsked) / 100, 2))"
+     }
+    },
+    {
+     "name": "Markup",
+     "displayName": "Mark-up on cost, percent",
+     "type": "decimal",
+     "computed": {
+      "expression": "iif(Cost > 0, round((Price - Cost) * 100 / Cost, 2), 0)"
+     }
+    },
+    {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true},
+    {"name":"At","displayName":"At","type":"datetime","isRequired":true},
+    {"name":"Staff","displayName":"Suggested by","type":"reference","referenceType":"staff"},
+    {"name":"Reason","displayName":"Reason","type":"text"},
+    {"name":"DecidedBy","displayName":"Decided by","type":"reference","referenceType":"staff"},
+    {"name":"EndReason","displayName":"End reason","type":"text"}
+   ],
+   "lifecycle": {
+    "states": [
+     "Open",
+     "Accepted",
+     "Declined"
+    ],
+    "initialState": "Open",
+    "transitions": [
+     {"name":"Accept","from":"Open","to":"Accepted","optionalFields":["DecidedBy"]},
+     {"name":"Decline","from":"Open","to":"Declined","optionalFields":["DecidedBy","EndReason"]}
+    ]
+   },
+   "rules": [
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "BusinessDate",
+       "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+       "message": "Business date must be a date written year-month-day."
+      }
+     ],
+     "message": "Check the date."
+    },
+    {
+     "name": "mark-up-needs-cost",
+     "when": "Save",
+     "all": [
+      {"kind":"field","field":"Cost","op":"gt","value":"0"}
+     ],
+     "message": "Write the cost first. A mark-up is a percent of the cost.",
+     "if": [
+      {"kind":"field","field":"MarkupAsked","op":"notEmpty","value":""}
+     ]
+    },
+    {
+     "name": "one-way",
+     "when": "Save",
+     "all": [
+      {"kind":"field","field":"PriceTyped","op":"empty","value":""}
+     ],
+     "message": "Give the mark-up or the price, not both.",
+     "if": [
+      {"kind":"field","field":"MarkupAsked","op":"notEmpty","value":""}
+     ]
+    },
+    {
+     "name": "some-price",
+     "when": "Save",
+     "all": [
+      {"kind":"field","field":"PriceTyped","op":"notEmpty","value":""}
+     ],
+     "message": "Give the mark-up or the price.",
+     "if": [
+      {"kind":"field","field":"MarkupAsked","op":"empty","value":""}
+     ]
+    },
+    {
+     "name": "written-once",
+     "when": "Save",
+     "all": [
+      {"kind":"state","op":"empty"}
+     ],
+     "message": "A suggestion is never edited. Make another one."
+    }
+   ]
+  },
   "supplier": {
    "displayName": "Supplier",
    "fields": [
@@ -128,6 +470,9 @@
     },
     {"name":"GivenValue","displayName":"Value received","type":"decimal"},
     {"name":"FromLevel","displayName":"Taken from","type":"reference","referenceType":"stockLevel"},
+    {"name":"Pack","displayName":"Pack opened or made","type":"reference","referenceType":"itemPack"},
+    {"name":"FreeGoods","displayName":"Came at no cost","type":"bool"},
+    {"name":"Line","displayName":"Line that tells why","type":"string"},
     {"name":"MoveSign","displayName":"In or out","type":"int"},
     {"name":"Before","displayName":"On hand before","type":"decimal"},
     {"name":"ValueBefore","displayName":"Value before","type":"decimal"},
@@ -195,9 +540,12 @@
     "initialState": "Ready",
     "transitions": [
      {"name":"Issue","from":"Ready","to":"Moving","requiredFields":["MoveQty"]},
-     {"name":"Receive","from":"Ready","to":"Moving","requiredFields":["MoveQty","GivenValue"]},
+     {"name":"Receive","from":"Ready","to":"Moving","requiredFields":["MoveQty","GivenValue"],"optionalFields":["FreeGoods"]},
      {"name":"Arrive","from":"Ready","to":"Moving","requiredFields":["MoveQty","FromLevel"]},
-     {"name":"Settle","from":"Moving","to":"Ready"}
+     {"name":"Unpack","from":"Ready","to":"Moving","requiredFields":["MoveQty","FromLevel","Pack"]},
+     {"name":"Repack","from":"Ready","to":"Moving","requiredFields":["MoveQty","FromLevel","Pack"]},
+     {"name":"Settle","from":"Moving","to":"Ready","requiredFields":["Line"]},
+     {"name":"Undo","from":"Moving","to":"Ready"}
     ]
    },
    "uniqueness": [
@@ -214,6 +562,9 @@
       {"kind":"field","field":"MoveQty","op":"empty","value":""},
       {"kind":"field","field":"GivenValue","op":"empty","value":""},
       {"kind":"field","field":"FromLevel","op":"empty","value":""},
+      {"kind":"field","field":"Pack","op":"empty","value":""},
+      {"kind":"field","field":"FreeGoods","op":"empty","value":""},
+      {"kind":"field","field":"Line","op":"empty","value":""},
       {"kind":"field","field":"MoveSign","op":"empty","value":""},
       {"kind":"field","field":"Before","op":"empty","value":""},
       {"kind":"field","field":"ValueBefore","op":"empty","value":""},
@@ -291,6 +642,18 @@
      "message": "The value of goods received cannot be below zero."
     },
     {
+     "name": "cost-or-free",
+     "when": "Transition",
+     "transition": "Receive",
+     "if": [
+      {"kind":"field","field":"GivenValue","op":"lte","value":"0"}
+     ],
+     "all": [
+      {"kind":"field","field":"FreeGoods","op":"eq","value":"true"}
+     ],
+     "message": "Write what the goods cost, or mark them as free goods."
+    },
+    {
      "name": "arrive",
      "when": "Transition",
      "transition": "Arrive",
@@ -361,6 +724,485 @@
       "GivenValue": "{{let.value}}"
      },
      "message": "What arrives must be what just left the other place."
+    },
+    {
+     "name": "unpack",
+     "when": "Transition",
+     "transition": "Unpack",
+     "let": [
+      {
+       "kind": "field",
+       "ref": "{{FromLevel}}",
+       "contentType": "stockLevel",
+       "field": "Item",
+       "as": "item"
+      },
+      {
+       "kind": "field",
+       "ref": "{{FromLevel}}",
+       "contentType": "stockLevel",
+       "field": "Location",
+       "as": "place"
+      },
+      {
+       "kind": "field",
+       "ref": "{{FromLevel}}",
+       "contentType": "stockLevel",
+       "field": "MoveSign",
+       "as": "sign"
+      },
+      {
+       "kind": "field",
+       "ref": "{{FromLevel}}",
+       "contentType": "stockLevel",
+       "field": "MoveQty",
+       "as": "qty"
+      },
+      {
+       "kind": "field",
+       "ref": "{{FromLevel}}",
+       "contentType": "stockLevel",
+       "field": "MoveValue",
+       "as": "value"
+      },
+      {
+       "kind": "field",
+       "ref": "{{FromLevel}}",
+       "contentType": "stockLevel",
+       "field": "Balance",
+       "as": "left"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Pack}}",
+       "contentType": "itemPack",
+       "field": "Item",
+       "as": "packItem"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Pack}}",
+       "contentType": "itemPack",
+       "field": "Holds",
+       "as": "holds"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Pack}}",
+       "contentType": "itemPack",
+       "field": "Factor",
+       "as": "factor"
+      },
+      {
+       "kind": "value",
+       "value": "{{= let.qty * let.factor }}",
+       "as": "made"
+      },
+      {
+       "kind": "value",
+       "value": "{{= round(let.qty, 0) - let.qty }}",
+       "as": "part"
+      }
+     ],
+     "all": [
+      {
+       "kind": "state",
+       "ref": "{{FromLevel}}",
+       "contentType": "stockLevel",
+       "op": "eq",
+       "value": "Moving"
+      },
+      {"kind":"field","field":"let.sign","op":"eq","value":"-1"},
+      {
+       "kind": "field",
+       "field": "let.place",
+       "op": "eq",
+       "value": "{{Location}}"
+      },
+      {
+       "kind": "field",
+       "field": "let.holds",
+       "op": "eq",
+       "value": "{{Item}}"
+      },
+      {
+       "kind": "field",
+       "field": "let.packItem",
+       "op": "eq",
+       "value": "{{let.item}}"
+      },
+      {
+       "kind": "field",
+       "field": "let.made",
+       "op": "gte",
+       "value": "{{MoveQty}}"
+      },
+      {
+       "kind": "field",
+       "field": "let.made",
+       "op": "lte",
+       "value": "{{MoveQty}}"
+      },
+      {"kind":"field","field":"let.part","op":"gte","value":"0"},
+      {"kind":"field","field":"let.part","op":"lte","value":"0"},
+      {"kind":"field","field":"let.left","op":"gte","value":"0","message":"That is more than there is on hand."}
+     ],
+     "set": {
+      "Before": "{{Balance}}",
+      "ValueBefore": "{{Value}}",
+      "CostBefore": "{{AverageCost}}",
+      "SeqBefore": "{{Seq}}",
+      "MoveSign": "1",
+      "GivenValue": "{{let.value}}"
+     },
+     "message": "What comes out must be what the packs just opened hold, and only whole packs are opened."
+    },
+    {
+     "name": "repack",
+     "when": "Transition",
+     "transition": "Repack",
+     "let": [
+      {
+       "kind": "field",
+       "ref": "{{FromLevel}}",
+       "contentType": "stockLevel",
+       "field": "Item",
+       "as": "item"
+      },
+      {
+       "kind": "field",
+       "ref": "{{FromLevel}}",
+       "contentType": "stockLevel",
+       "field": "Location",
+       "as": "place"
+      },
+      {
+       "kind": "field",
+       "ref": "{{FromLevel}}",
+       "contentType": "stockLevel",
+       "field": "MoveSign",
+       "as": "sign"
+      },
+      {
+       "kind": "field",
+       "ref": "{{FromLevel}}",
+       "contentType": "stockLevel",
+       "field": "MoveQty",
+       "as": "qty"
+      },
+      {
+       "kind": "field",
+       "ref": "{{FromLevel}}",
+       "contentType": "stockLevel",
+       "field": "MoveValue",
+       "as": "value"
+      },
+      {
+       "kind": "field",
+       "ref": "{{FromLevel}}",
+       "contentType": "stockLevel",
+       "field": "Balance",
+       "as": "left"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Pack}}",
+       "contentType": "itemPack",
+       "field": "Item",
+       "as": "packItem"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Pack}}",
+       "contentType": "itemPack",
+       "field": "Holds",
+       "as": "holds"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Pack}}",
+       "contentType": "itemPack",
+       "field": "Factor",
+       "as": "factor"
+      },
+      {
+       "kind": "value",
+       "value": "{{= MoveQty * let.factor }}",
+       "as": "made"
+      },
+      {
+       "kind": "value",
+       "value": "{{= round(MoveQty, 0) - MoveQty }}",
+       "as": "part"
+      }
+     ],
+     "all": [
+      {
+       "kind": "state",
+       "ref": "{{FromLevel}}",
+       "contentType": "stockLevel",
+       "op": "eq",
+       "value": "Moving"
+      },
+      {"kind":"field","field":"let.sign","op":"eq","value":"-1"},
+      {
+       "kind": "field",
+       "field": "let.place",
+       "op": "eq",
+       "value": "{{Location}}"
+      },
+      {
+       "kind": "field",
+       "field": "let.packItem",
+       "op": "eq",
+       "value": "{{Item}}"
+      },
+      {
+       "kind": "field",
+       "field": "let.holds",
+       "op": "eq",
+       "value": "{{let.item}}"
+      },
+      {
+       "kind": "field",
+       "field": "let.made",
+       "op": "gte",
+       "value": "{{let.qty}}"
+      },
+      {
+       "kind": "field",
+       "field": "let.made",
+       "op": "lte",
+       "value": "{{let.qty}}"
+      },
+      {"kind":"field","field":"let.part","op":"gte","value":"0"},
+      {"kind":"field","field":"let.part","op":"lte","value":"0"},
+      {"kind":"field","field":"let.left","op":"gte","value":"0","message":"That is more than there is on hand."}
+     ],
+     "set": {
+      "Before": "{{Balance}}",
+      "ValueBefore": "{{Value}}",
+      "CostBefore": "{{AverageCost}}",
+      "SeqBefore": "{{Seq}}",
+      "MoveSign": "1",
+      "GivenValue": "{{let.value}}"
+     },
+     "message": "Packs are made whole, from exactly the pieces that were just taken for them."
+    },
+    {
+     "name": "told-by-a-line",
+     "when": "Transition",
+     "transition": "Settle",
+     "let": [
+      {
+       "kind": "field",
+       "ref": "{{Line}}",
+       "contentType": "stockMove",
+       "field": "Item",
+       "as": "moveItem"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Line}}",
+       "contentType": "stockMove",
+       "field": "Location",
+       "as": "movePlace"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Line}}",
+       "contentType": "stockMove",
+       "field": "StockSeq",
+       "as": "moveSeq"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Line}}",
+       "contentType": "saleLine",
+       "field": "Item",
+       "as": "saleItem"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Line}}",
+       "contentType": "saleLine",
+       "field": "Location",
+       "as": "salePlace"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Line}}",
+       "contentType": "saleLine",
+       "field": "StockSeq",
+       "as": "saleSeq"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Line}}",
+       "contentType": "receiptLine",
+       "field": "Item",
+       "as": "receiptItem"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Line}}",
+       "contentType": "receiptLine",
+       "field": "Location",
+       "as": "receiptPlace"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Line}}",
+       "contentType": "receiptLine",
+       "field": "StockSeq",
+       "as": "receiptSeq"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Line}}",
+       "contentType": "saleLine",
+       "field": "Qty",
+       "as": "sold"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Line}}",
+       "contentType": "saleLine",
+       "field": "Factor",
+       "as": "soldFactor"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Line}}",
+       "contentType": "receiptLine",
+       "field": "Qty",
+       "as": "came"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Line}}",
+       "contentType": "receiptLine",
+       "field": "Factor",
+       "as": "cameFactor"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Line}}",
+       "contentType": "receiptLine",
+       "field": "NetCost",
+       "as": "cost"
+      },
+      {
+       "kind": "value",
+       "value": "{{= (let.came + 0) * (let.cameFactor + 0) - (let.sold + 0) * (let.soldFactor + 0) }}",
+       "as": "named"
+      },
+      {
+       "kind": "value",
+       "value": "{{= MoveSign * MoveQty }}",
+       "as": "moved"
+      },
+      {
+       "kind": "value",
+       "value": "{{= max(let.named - let.moved, let.moved - let.named) }}",
+       "as": "off"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "Item",
+       "op": "eq",
+       "value": "{{let.moveItem}}{{let.saleItem}}{{let.receiptItem}}",
+       "message": "Every movement of stock has a line that tells why. This one has none."
+      },
+      {
+       "kind": "field",
+       "field": "Location",
+       "op": "eq",
+       "value": "{{let.movePlace}}{{let.salePlace}}{{let.receiptPlace}}",
+       "message": "Every movement of stock has a line that tells why. This one has none."
+      },
+      {
+       "kind": "field",
+       "field": "Seq",
+       "op": "eq",
+       "value": "{{let.moveSeq}}{{let.saleSeq}}{{let.receiptSeq}}",
+       "message": "Every movement of stock has a line that tells why. This one has none."
+      },
+      {
+       "kind": "field",
+       "field": "let.off",
+       "op": "lte",
+       "value": "0.0001",
+       "if": [
+        {"kind":"field","field":"let.moveItem","op":"empty","value":""}
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "MoveValue",
+       "op": "gte",
+       "value": "{{let.cost}}",
+       "if": [
+        {"kind":"field","field":"let.receiptItem","op":"notEmpty","value":""},
+        {"kind":"field","field":"MoveSign","op":"eq","value":"1"}
+       ],
+       "message": "The stock takes the cost that is on the line of the delivery."
+      },
+      {
+       "kind": "field",
+       "field": "MoveValue",
+       "op": "lte",
+       "value": "{{let.cost}}",
+       "if": [
+        {"kind":"field","field":"let.receiptItem","op":"notEmpty","value":""},
+        {"kind":"field","field":"MoveSign","op":"eq","value":"1"}
+       ],
+       "message": "The stock takes the cost that is on the line of the delivery."
+      }
+     ],
+     "set": {
+      "FreeGoods": "false"
+     },
+     "message": "The line does not have the quantity that was moved."
+    },
+    {
+     "name": "nothing-told",
+     "when": "Transition",
+     "transition": "Undo",
+     "let": [
+      {
+       "kind": "count",
+       "contentType": "stockMove",
+       "where": "Item={{Item}};Location={{Location}};StockSeq={{Seq}}",
+       "as": "move"
+      },
+      {
+       "kind": "count",
+       "contentType": "saleLine",
+       "where": "Item={{Item}};Location={{Location}};StockSeq={{Seq}}",
+       "as": "sale"
+      },
+      {
+       "kind": "count",
+       "contentType": "receiptLine",
+       "where": "Item={{Item}};Location={{Location}};StockSeq={{Seq}}",
+       "as": "receipt"
+      }
+     ],
+     "all": [
+      {"kind":"field","field":"let.move","op":"lte","value":"0"},
+      {"kind":"field","field":"let.sale","op":"lte","value":"0"},
+      {"kind":"field","field":"let.receipt","op":"lte","value":"0"}
+     ],
+     "set": {
+      "MoveSign": "0",
+      "MoveQty": "0",
+      "GivenValue": "0",
+      "FreeGoods": "false"
+     },
+     "message": "This movement has its line, so it is finished and not undone."
     }
    ]
   },
@@ -380,6 +1222,8 @@
       {"value":"Count","label":"Count"},
       {"value":"TransferOut","label":"Transfer out"},
       {"value":"TransferIn","label":"Transfer in"},
+      {"value":"ConvertOut","label":"Changed into another item"},
+      {"value":"ConvertIn","label":"Made from another item"},
       {"value":"Issue","label":"Issue"},
       {"value":"IssueBack","label":"Issue back"},
       {"value":"SaleVoid","label":"Sale void"}
@@ -407,6 +1251,9 @@
     {"name":"Note","displayName":"Note","type":"text"},
     {"name":"Staff","displayName":"Staff","type":"reference","referenceType":"staff"},
     {"name":"SourceId","displayName":"Belongs to","type":"string"}
+   ],
+   "uniqueness": [
+    {"name":"OneLineForAMovement","fields":["Level","StockSeq"]}
    ],
    "rules": [
     {
@@ -829,6 +1676,9 @@
      }
     }
    ],
+   "uniqueness": [
+    {"name":"OneLineForAMovement","fields":["Level","StockSeq"]}
+   ],
    "rules": [
     {
      "name": "dates",
@@ -1170,6 +2020,63 @@
      "if": [
       {"kind":"field","field":"Shift","op":"notEmpty","value":""}
      ]
+    },
+    {
+     "name": "written-once",
+     "when": "Save",
+     "all": [
+      {"kind":"state","op":"empty"}
+     ],
+     "message": "A payment is never edited. Void it and enter it again."
+    },
+    {
+     "name": "void-in-open-shift",
+     "when": "Transition",
+     "transition": "Void",
+     "if": [
+      {"kind":"field","field":"Shift","op":"notEmpty","value":""}
+     ],
+     "all": [
+      {
+       "kind": "state",
+       "ref": "{{Shift}}",
+       "contentType": "shift",
+       "op": "eq",
+       "value": "Open"
+      }
+     ],
+     "message": "The shift that paid this is closed, so its report is final. Record the money that came back in the books instead."
+    },
+    {
+     "name": "void-on-its-day",
+     "when": "Transition",
+     "transition": "Void",
+     "timeZone": "Asia/Manila",
+     "let": [
+      {"kind":"value","value":"m$TODAY","as":"today"},
+      {
+       "kind": "value",
+       "value": "m{{BusinessDate}}",
+       "as": "paid"
+      }
+     ],
+     "all": [
+      {
+       "kind": "related",
+       "contentType": "shift",
+       "where": "BusinessDate={{BusinessDate}}",
+       "state": "Open",
+       "if": [
+        {
+         "kind": "field",
+         "field": "let.paid",
+         "op": "lt",
+         "value": "{{let.today}}"
+        }
+       ]
+      }
+     ],
+     "message": "That day is finished. Record the money that came back in the books instead."
     }
    ]
   },
@@ -1289,7 +2196,8 @@
   "receipt": {"field":"Number","prefix":"RR-","padding":5,"reset":"yearly","timeZoneId":"Asia/Manila","strategy":"gapless"},
   "supplierPayment": {"field":"Number","prefix":"SP-","padding":5,"reset":"yearly","timeZoneId":"Asia/Manila","strategy":"gapless"},
   "stockTransfer": {"field":"Number","prefix":"TR-","padding":5,"reset":"yearly","timeZoneId":"Asia/Manila","strategy":"gapless"},
-  "stockCount": {"field":"Number","prefix":"SC-","padding":5,"reset":"yearly","timeZoneId":"Asia/Manila","strategy":"gapless"}
+  "stockCount": {"field":"Number","prefix":"SC-","padding":5,"reset":"yearly","timeZoneId":"Asia/Manila","strategy":"gapless"},
+  "stockConversion": {"field":"Number","prefix":"PK-","padding":5,"reset":"yearly","timeZoneId":"Asia/Manila","strategy":"gapless"}
  },
  "roles": {
   "Stock clerk": {
@@ -1427,6 +2335,153 @@
     "enabled": true
    }
   },
+  "Owner/itemPack": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Supervisor/itemPack": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Front desk/itemPack": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/itemPack": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Housekeeping/itemPack": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/itemPack": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Stock clerk/itemPack": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/stockConversion": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Supervisor/stockConversion": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/stockConversion": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Stock clerk/stockConversion": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/itemPrice": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Supervisor/itemPrice": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/itemPrice": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Stock clerk/itemPrice": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/priceSuggestion": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Accept": {
+     "enabled": true
+    },
+    "Decline": {
+     "enabled": true
+    }
+   }
+  },
+  "Supervisor/priceSuggestion": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Accept": {
+     "enabled": true
+    },
+    "Decline": {
+     "enabled": true
+    }
+   }
+  },
+  "Bookkeeper/priceSuggestion": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Stock clerk/priceSuggestion": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
   "Owner/supplier": {
    "create": {
     "enabled": true
@@ -1485,7 +2540,16 @@
     "Arrive": {
      "enabled": true
     },
+    "Unpack": {
+     "enabled": true
+    },
+    "Repack": {
+     "enabled": true
+    },
     "Settle": {
+     "enabled": true
+    },
+    "Undo": {
      "enabled": true
     }
    }
@@ -1507,7 +2571,16 @@
     "Arrive": {
      "enabled": true
     },
+    "Unpack": {
+     "enabled": true
+    },
+    "Repack": {
+     "enabled": true
+    },
     "Settle": {
+     "enabled": true
+    },
+    "Undo": {
      "enabled": true
     }
    }
@@ -1528,6 +2601,9 @@
     },
     "Settle": {
      "enabled": true
+    },
+    "Undo": {
+     "enabled": true
     }
    }
   },
@@ -1546,6 +2622,9 @@
      "enabled": true
     },
     "Settle": {
+     "enabled": true
+    },
+    "Undo": {
      "enabled": true
     }
    }
@@ -1572,7 +2651,16 @@
     "Arrive": {
      "enabled": true
     },
+    "Unpack": {
+     "enabled": true
+    },
+    "Repack": {
+     "enabled": true
+    },
     "Settle": {
+     "enabled": true
+    },
+    "Undo": {
      "enabled": true
     }
    }
@@ -1594,17 +2682,11 @@
    }
   },
   "Front desk/stockMove": {
-   "create": {
-    "enabled": true
-   },
    "read": {
     "enabled": true
    }
   },
   "Cashier/stockMove": {
-   "create": {
-    "enabled": true
-   },
    "read": {
     "enabled": true
    }
@@ -1816,11 +2898,6 @@
    },
    "read": {
     "enabled": true
-   },
-   "transitions": {
-    "Void": {
-     "enabled": true
-    }
    }
   },
   "Owner/stockTransfer": {
@@ -1929,12 +3006,14 @@
   },
   "Stock clerk/item": {
    "create": {
-    "enabled": true
+    "enabled": true,
+    "conditions": {
+     "Price": {
+      "_eq": null
+     }
+    }
    },
    "read": {
-    "enabled": true
-   },
-   "update": {
     "enabled": true
    }
   },
@@ -1959,7 +3038,10 @@
    "Issue",
    "Receive",
    "Arrive",
-   "Settle"
+   "Unpack",
+   "Repack",
+   "Settle",
+   "Undo"
   ],
   "purchaseOrder": [
    "Approve",
@@ -1970,6 +3052,9 @@
   "stockCount": [
    "Post",
    "Cancel"
+  ],
+  "supplierPayment": [
+   "Void"
   ]
  }
 }

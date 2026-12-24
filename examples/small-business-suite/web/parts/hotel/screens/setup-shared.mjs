@@ -16,23 +16,14 @@ const methods = {
     <${QuantityInput} label="Order in lists" places=${0} ...${form.field('Sort')} /><//><${Checkbox} label="Ask for a reference number" ...${form.field('NeedsReference')} />
     <p class="hint">Payments already taken keep the kind they had.</p>`,
 };
-const staff = {
-  type: 'staff', title: 'Staff', one: 'a person', intro: 'The people whose names go on shifts, approvals and prints.', sort: 'Name',
-  columns: () => [{ key: 'Name', title: 'Name' }, { key: 'Position', title: 'Position' }, { key: 'UserId', title: 'Can sign in', value: (r) => (r.UserId ? 'Yes' : 'No') }],
-  toForm: (r) => ({ Name: r?.Name ?? '', Position: r?.Position ?? '' }),
-  toData: (v) => ({ Name: v.Name.trim(), Position: v.Position.trim() }),
-  check: (v, { all }) => ({ Name: all.some((r) => same(r.Name, v.Name)) && 'Another person has this name. Add a middle initial.' }),
-  fields: (form) => html`<${Columns} min=${200}><${TextInput} label="Name" required ...${form.field('Name')} /><${TextInput} label="Position" ...${form.field('Position')} /><//>`,
-};
 export const SetupPayMethods = (props) => html`<${SetupList} ...${props} ...${methods} />`;
-export const SetupStaff = (props) => html`<${SetupList} ...${props} ...${staff} />`;
 
 export function SetupBusiness({ store, ctx }) {
   const read = useLoad(async () => ({ entry: (await store.list('business'))[0] ?? null }), [store]);
   return html`<${Screen} title="Business" sub="These details go on every print."><${Loading} of=${read}>${() => html`<${BusinessForm} key=${read.value.entry?.id ?? 'new'} store=${store} ctx=${ctx} entry=${read.value.entry} />`}<//><//>`;
 }
 
-const BUSINESS = ['Name', 'Address', 'Phone', 'TaxId', 'PrintFooter', 'HouseRules', 'CheckInTime', 'CheckOutTime', 'LateUntil'];
+const BUSINESS = ['Name', 'Address', 'Phone', 'TaxId', 'PrintFooter', 'HouseRules', 'CheckInTime', 'CheckOutTime', 'LateUntil', 'EventTerms'];
 
 function BusinessForm({ store, ctx, entry }) {
   const toast = useToast();
@@ -50,7 +41,8 @@ function BusinessForm({ store, ctx, entry }) {
     <${Panel} title="Check-in and check-out"><${Columns} min=${200}>
       <${TextInput} label="Check-in time" type="time" ...${form.field('CheckInTime')} /><${TextInput} label="Check-out time" type="time" ...${form.field('CheckOutTime')} />
       <${QuantityInput} label="Late check-out costs" unit="% of a night" places=${2} max="100" ...${form.field('late')} /><${TextInput} label="After this time, a full night" type="time" ...${form.field('LateUntil')} /><//><//>
-    <${Panel} title="On paper"><${TextInput} label="Words at the foot of a bill" ...${form.field('PrintFooter')} /><${TextInput} label="House rules, on the registration card" multiline ...${form.field('HouseRules')} /><//>
+    <${Panel} title="On paper"><${TextInput} label="Words at the foot of a bill" ...${form.field('PrintFooter')} /><${TextInput} label="House rules, on the registration card" multiline ...${form.field('HouseRules')} />
+      <${TextInput} label="Terms for events, on the event contract" multiline placeholder="When the deposit is due, what happens when the event is cancelled"  ...${form.field('EventTerms')} /><//>
   <//><//>`;
 }
 

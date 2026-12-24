@@ -1,8 +1,28 @@
 {
  "fieldGroups": {
   "priceLine": [
-   {"name":"Qty","displayName":"Qty","type":"decimal","isRequired":true},
-   {"name":"UnitPrice","displayName":"Unit price","type":"money","currency":"PHP","isRequired":true,"scale":4},
+   {
+    "name": "Qty",
+    "displayName": "Qty",
+    "type": "decimal",
+    "isRequired": true,
+    "validationRules": {
+     "min": -1000000,
+     "max": 1000000
+    }
+   },
+   {
+    "name": "UnitPrice",
+    "displayName": "Unit price",
+    "type": "money",
+    "currency": "PHP",
+    "isRequired": true,
+    "scale": 4,
+    "validationRules": {
+     "min": -10000000,
+     "max": 10000000
+    }
+   },
    {"name":"PriceIncludesVat","displayName":"Price includes VAT","type":"bool","isRequired":true},
    {
     "name": "VatRate",
@@ -78,7 +98,28 @@
     "type": "money",
     "currency": "PHP",
     "validationRules": {
-     "min": 0
+     "min": 0,
+     "max": 10000000
+    }
+   },
+   {
+    "name": "VatBack",
+    "displayName": "VAT taken back",
+    "type": "money",
+    "currency": "PHP",
+    "validationRules": {
+     "min": -10000000,
+     "max": 0
+    }
+   },
+   {
+    "name": "ExemptBack",
+    "displayName": "Exempt sales taken back",
+    "type": "money",
+    "currency": "PHP",
+    "validationRules": {
+     "min": -10000000,
+     "max": 0
     }
    },
    {
@@ -150,7 +191,7 @@
     "type": "money",
     "currency": "PHP",
     "computed": {
-     "expression": "iif(coalesce(RemovesVat, false), EntitledDue, 0)"
+     "expression": "iif(coalesce(RemovesVat, false), EntitledDue, iif(Qty < 0, coalesce(ExemptBack, 0), 0))"
     }
    },
    {
@@ -168,7 +209,7 @@
     "type": "money",
     "currency": "PHP",
     "computed": {
-     "expression": "iif(PriceIncludesVat, round(TaxBase - TaxBase / (1 + VatRate), 2), round(TaxBase * VatRate, 2))"
+     "expression": "iif(Qty < 0 and coalesce(VatBack, 1) <= 0, VatBack, iif(PriceIncludesVat, round(TaxBase - TaxBase / (1 + VatRate), 2), round(TaxBase * VatRate, 2)))"
     }
    },
    {
@@ -257,12 +298,7 @@
      "name": "dates",
      "when": "Save",
      "all": [
-      {
-       "kind": "pattern",
-       "field": "EffectiveFrom",
-       "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
-       "message": "Effective from must be a date written year-month-day."
-      }
+      {"kind":"pattern","field":"EffectiveFrom","value":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$","message":"Effective from must be a date written year-month-day."}
      ],
      "message": "Check the date."
     }
@@ -289,16 +325,17 @@
     {"name":"Email","displayName":"Email","type":"string"},
     {"name":"Address","displayName":"Address","type":"text"},
     {"name":"Nationality","displayName":"Nationality","type":"string"},
-    {"name":"BirthDate","displayName":"Birth date","type":"string"},
+    {"name":"BirthDate","displayName":"Birth date","type":"string","sensitivity":"Sensitive","visibleToRoles":["Owner","Supervisor","Front desk"],"mask":"Remove"},
     {"name":"IdKind","displayName":"ID shown","type":"string"},
-    {"name":"IdNumber","displayName":"ID number","type":"string"},
+    {"name":"IdNumber","displayName":"ID number","type":"string","sensitivity":"Sensitive","visibleToRoles":["Owner","Supervisor","Front desk"],"mask":"Remove"},
     {
      "name": "CreditLimit",
      "displayName": "Credit limit",
      "type": "money",
      "currency": "PHP",
      "validationRules": {
-      "min": 0
+      "min": 0,
+      "max": 10000000
      }
     },
     {"name":"Notes","displayName":"Notes","type":"text"},
@@ -321,7 +358,25 @@
     "transitions": [
      {"name":"Merge","from":"Active","to":"Merged","requiredFields":["MergedInto"]}
     ]
-   }
+   },
+   "rules": [
+    {
+     "name": "credit-limit",
+     "when": "Save",
+     "if": [
+      {"kind":"changed","field":"CreditLimit"}
+     ],
+     "let": [
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Owner","as":"owner"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Supervisor","as":"supervisor"},
+      {"kind":"value","value":"{{= let.owner + let.supervisor }}","as":"may"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.may","op":"gt","value":"0"}
+     ],
+     "message": "Only the owner or a supervisor can change a credit limit."
+    }
+   ]
   },
   "itemCategory": {
    "displayName": "Item category",
@@ -358,7 +413,8 @@
      "type": "money",
      "currency": "PHP",
      "validationRules": {
-      "min": 0
+      "min": 0,
+      "max": 10000000
      }
     },
     {
@@ -368,7 +424,8 @@
      "currency": "PHP",
      "scale": 4,
      "validationRules": {
-      "min": 0
+      "min": 0,
+      "max": 10000000
      }
     },
     {"name":"TrackStock","displayName":"Track stock","type":"bool"},
@@ -411,6 +468,7 @@
    "displayName": "Shift",
    "fields": [
     {"name":"Number","displayName":"Number","type":"string"},
+    {"name":"Key","displayName":"Own id","type":"string"},
     {"name":"Cashier","displayName":"Cashier","type":"reference","referenceType":"staff","isRequired":true},
     {"name":"Drawer","displayName":"Drawer","type":"string","isRequired":true},
     {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true},
@@ -423,15 +481,52 @@
      "currency": "PHP",
      "isRequired": true,
      "validationRules": {
-      "min": 0
+      "min": 0,
+      "max": 10000000
      }
     },
     {"name":"ClosedAt","displayName":"Closed at","type":"datetime"},
     {"name":"ClosingCount","displayName":"Closing count","type":"json"},
-    {"name":"CountedCash","displayName":"Counted cash","type":"money","currency":"PHP"},
-    {"name":"CountedCard","displayName":"Counted card","type":"money","currency":"PHP"},
-    {"name":"CountedCheque","displayName":"Counted cheque","type":"money","currency":"PHP"},
-    {"name":"CountedOther","displayName":"Counted other","type":"money","currency":"PHP"},
+    {
+     "name": "CountedCash",
+     "displayName": "Counted cash",
+     "type": "money",
+     "currency": "PHP",
+     "validationRules": {
+      "min": 0,
+      "max": 100000000
+     }
+    },
+    {
+     "name": "CountedCard",
+     "displayName": "Counted card",
+     "type": "money",
+     "currency": "PHP",
+     "validationRules": {
+      "min": 0,
+      "max": 100000000
+     }
+    },
+    {
+     "name": "CountedCheque",
+     "displayName": "Counted cheque",
+     "type": "money",
+     "currency": "PHP",
+     "validationRules": {
+      "min": 0,
+      "max": 100000000
+     }
+    },
+    {
+     "name": "CountedOther",
+     "displayName": "Counted other",
+     "type": "money",
+     "currency": "PHP",
+     "validationRules": {
+      "min": 0,
+      "max": 100000000
+     }
+    },
     {"name":"ExpectedCash","displayName":"Expected cash","type":"money","currency":"PHP"},
     {"name":"ExpectedOther","displayName":"Expected other","type":"money","currency":"PHP"},
     {"name":"OverShort","displayName":"Over (short)","type":"money","currency":"PHP"},
@@ -445,26 +540,7 @@
     ],
     "initialState": "Open",
     "transitions": [
-     {
-      "name": "Close",
-      "from": "Open",
-      "to": "Closed",
-      "requiredFields": [
-       "ClosedAt",
-       "CountedCash",
-       "ExpectedCash",
-       "OverShort",
-       "Report"
-      ],
-      "optionalFields": [
-       "ClosingCount",
-       "CountedCard",
-       "CountedCheque",
-       "CountedOther",
-       "ExpectedOther",
-       "CloseNote"
-      ]
-     }
+     {"name":"Close","from":"Open","to":"Closed","requiredFields":["ClosedAt","CountedCash","ExpectedCash","OverShort","Report","Key"],"optionalFields":["ClosingCount","CountedCard","CountedCheque","CountedOther","ExpectedOther","CloseNote"]}
     ]
    },
    "uniqueness": [
@@ -475,14 +551,78 @@
      "name": "dates",
      "when": "Save",
      "all": [
-      {
-       "kind": "pattern",
-       "field": "BusinessDate",
-       "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
-       "message": "Business date must be a date written year-month-day."
-      }
+      {"kind":"pattern","field":"BusinessDate","value":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$","message":"Business date must be a date written year-month-day."}
      ],
      "message": "Check the date."
+    },
+    {
+     "name": "own-shift-today",
+     "when": "Save",
+     "timeZone": "Asia/Manila",
+     "if": [
+      {"kind":"state","op":"empty"}
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "ref": "{{Cashier}}",
+       "contentType": "staff",
+       "field": "UserId",
+       "op": "eq",
+       "value": "$CURRENT_USER",
+       "message": "A shift is opened by the person who works in it. Your sign-in must be linked to your name in the staff list."
+      },
+      {"kind":"field","field":"BusinessDate","op":"gte","value":"$TODAY-1d"},
+      {"kind":"field","field":"BusinessDate","op":"lte","value":"$TODAY+1d"}
+     ],
+     "message": "A shift is opened for today. Check the date of this device."
+    },
+    {
+     "name": "written-once",
+     "when": "Save",
+     "all": [
+      {"kind":"state","op":"empty"}
+     ],
+     "message": "A shift is never edited. Close it and open another."
+    },
+    {
+     "name": "drawer-adds-up",
+     "when": "Transition",
+     "transition": "Close",
+     "let": [
+      {"kind":"sum","contentType":"payment","where":"Shift={{Key}};MethodKind=Cash","state":"Posted","sum":"Amount","as":"all"},
+      {"kind":"sum","contentType":"payment","where":"Shift={{Key}};MethodKind=Cash;Kind=Refund","state":"Posted","sum":"Amount","as":"refunds"},
+      {"kind":"sum","contentType":"payment","where":"Shift={{Key}};MethodKind=Cash;Kind=DepositReturn","state":"Posted","sum":"Amount","as":"returned"},
+      {"kind":"sum","contentType":"supplierPayment","where":"Shift={{Key}};MethodKind=Cash","state":"Posted","sum":"Amount","as":"suppliers"},
+      {"kind":"sum","contentType":"cashVoucher","where":"Shift={{Key}};PaidFrom=1010","state":"Posted","sum":"Amount","as":"vouchers"},
+      {"kind":"sum","contentType":"bankDeposit","where":"Shift={{Key}};FromAccount=1010","state":"Posted","sum":"Amount","as":"banked"},
+      {"kind":"value","value":"{{= round(OpeningCash + let.all - 2 * let.refunds - 2 * let.returned - let.suppliers - let.vouchers - let.banked, 2) }}","as":"cash"},
+      {"kind":"value","value":"{{= round(CountedCash - ExpectedCash, 2) }}","as":"over"}
+     ],
+     "all": [
+      {"kind":"field","ref":"{{Key}}","contentType":"shift","field":"Number","op":"eq","value":"{{Number}}","message":"A shift is closed under its own id."},
+      {"kind":"field","field":"ExpectedCash","op":"gte","value":"{{let.cash}}"},
+      {"kind":"field","field":"ExpectedCash","op":"lte","value":"{{let.cash}}"},
+      {"kind":"field","field":"OverShort","op":"gte","value":"{{let.over}}","message":"Over or short is the cash counted less the cash expected."},
+      {"kind":"field","field":"OverShort","op":"lte","value":"{{let.over}}","message":"Over or short is the cash counted less the cash expected."}
+     ],
+     "message": "The drawer should hold {{let.cash}}, not {{ExpectedCash}}. Something was saved while you counted. Open the shift again."
+    },
+    {
+     "name": "closed-by-its-cashier",
+     "when": "Transition",
+     "transition": "Close",
+     "let": [
+      {"kind":"field","ref":"{{Cashier}}","contentType":"staff","field":"UserId","as":"cashier"},
+      {"kind":"value","value":"$CURRENT_USER","as":"me"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Owner","as":"owner"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Supervisor","as":"supervisor"},
+      {"kind":"value","value":"{{= ifeq(let.cashier, let.me, 1, 0) + let.owner + let.supervisor }}","as":"may"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.may","op":"gt","value":"0"}
+     ],
+     "message": "A shift is closed by its own cashier, a supervisor or the owner."
     }
    ]
   },
@@ -527,11 +667,30 @@
      "currency": "PHP",
      "isRequired": true,
      "validationRules": {
-      "min": 0.01
+      "min": 0.01,
+      "max": 10000000
      }
     },
-    {"name":"Tendered","displayName":"Tendered","type":"money","currency":"PHP"},
-    {"name":"Change","displayName":"Change","type":"money","currency":"PHP"},
+    {
+     "name": "Tendered",
+     "displayName": "Tendered",
+     "type": "money",
+     "currency": "PHP",
+     "validationRules": {
+      "min": 0,
+      "max": 10000000
+     }
+    },
+    {
+     "name": "Change",
+     "displayName": "Change",
+     "type": "money",
+     "currency": "PHP",
+     "validationRules": {
+      "min": 0,
+      "max": 10000000
+     }
+    },
     {"name":"Booking","displayName":"Booking","type":"reference","referenceType":"booking"},
     {"name":"Sale","displayName":"Sale","type":"reference","referenceType":"sale"},
     {"name":"Customer","displayName":"Customer","type":"reference","referenceType":"customer"},
@@ -545,7 +704,8 @@
     {"name":"RefundOf","displayName":"Refund of","type":"reference","referenceType":"payment"},
     {"name":"Note","displayName":"Note","type":"text"},
     {"name":"VoidReason","displayName":"Void reason","type":"text"},
-    {"name":"ApprovedBy","displayName":"Approved by","type":"reference","referenceType":"staff"}
+    {"name":"ApprovedBy","displayName":"Approved by","type":"reference","referenceType":"staff"},
+    {"name":"Approval","displayName":"Approval","type":"reference","referenceType":"approval"}
    ],
    "lifecycle": {
     "states": [
@@ -559,20 +719,15 @@
    },
    "uniqueness": [
     {"name":"OnePlaceInTheBill","fields":["Booking","Seq"]},
-    {"name":"OnePlaceInTheSale","fields":["Sale","Seq"]}
+    {"name":"OnePlaceInTheSale","fields":["Sale","Seq"]},
+    {"name":"OneUsePerApproval","fields":["Approval"]}
    ],
    "rules": [
     {
      "name": "shift-open",
      "when": "Save",
      "all": [
-      {
-       "kind": "state",
-       "ref": "{{Shift}}",
-       "contentType": "shift",
-       "op": "eq",
-       "value": "Open"
-      }
+      {"kind":"state","ref":"{{Shift}}","contentType":"shift","op":"eq","value":"Open"}
      ],
      "message": "This shift is closed. Open a shift first."
     },
@@ -580,12 +735,7 @@
      "name": "dates",
      "when": "Save",
      "all": [
-      {
-       "kind": "pattern",
-       "field": "BusinessDate",
-       "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
-       "message": "Business date must be a date written year-month-day."
-      }
+      {"kind":"pattern","field":"BusinessDate","value":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$","message":"Business date must be a date written year-month-day."}
      ],
      "message": "Check the date."
     },
@@ -594,46 +744,17 @@
      "when": "Save",
      "if": [
       {"kind":"field","field":"Kind","op":"in","value":"DepositUse,DepositReturn"},
+      {"kind":"field","field":"Booking","op":"notEmpty","value":""},
       {"kind":"state","op":"empty"}
      ],
      "let": [
-      {
-       "kind": "sum",
-       "contentType": "payment",
-       "where": "Booking={{Booking}};Kind=Deposit",
-       "state": "Posted",
-       "sum": "Amount",
-       "as": "taken"
-      },
-      {
-       "kind": "sum",
-       "contentType": "payment",
-       "where": "Booking={{Booking}};Kind=DepositUse",
-       "state": "Posted",
-       "sum": "Amount",
-       "as": "used"
-      },
-      {
-       "kind": "sum",
-       "contentType": "payment",
-       "where": "Booking={{Booking}};Kind=DepositReturn",
-       "state": "Posted",
-       "sum": "Amount",
-       "as": "returned"
-      },
-      {
-       "kind": "value",
-       "value": "{{= let.taken - let.used - let.returned }}",
-       "as": "left"
-      }
+      {"kind":"sum","contentType":"payment","where":"Booking={{Booking}};Kind=Deposit","state":"Posted","sum":"Amount","as":"taken"},
+      {"kind":"sum","contentType":"payment","where":"Booking={{Booking}};Kind=DepositUse","state":"Posted","sum":"Amount","as":"used"},
+      {"kind":"sum","contentType":"payment","where":"Booking={{Booking}};Kind=DepositReturn","state":"Posted","sum":"Amount","as":"returned"},
+      {"kind":"value","value":"{{= let.taken - let.used - let.returned }}","as":"left"}
      ],
      "all": [
-      {
-       "kind": "field",
-       "field": "let.left",
-       "op": "gte",
-       "value": "{{Amount}}"
-      }
+      {"kind":"field","field":"let.left","op":"gte","value":"{{Amount}}"}
      ],
      "message": "Only {{let.left}} of the deposit is left."
     },
@@ -641,41 +762,105 @@
      "name": "refund-within-payment",
      "when": "Save",
      "if": [
-      {"kind":"field","field":"Kind","op":"eq","value":"Refund"},
+      {"kind":"field","field":"Kind","op":"in","value":"Refund,DepositReturn"},
       {"kind":"state","op":"empty"}
      ],
      "let": [
-      {
-       "kind": "field",
-       "ref": "{{RefundOf}}",
-       "contentType": "payment",
-       "field": "Amount",
-       "as": "paid"
-      },
-      {
-       "kind": "sum",
-       "contentType": "payment",
-       "where": "RefundOf={{RefundOf}}",
-       "state": "Posted",
-       "sum": "Amount",
-       "as": "refunded"
-      },
-      {
-       "kind": "value",
-       "value": "{{= let.paid - let.refunded }}",
-       "as": "left"
-      }
+      {"kind":"field","ref":"{{RefundOf}}","contentType":"payment","field":"Amount","as":"paid"},
+      {"kind":"field","ref":"{{RefundOf}}","contentType":"payment","field":"Kind","as":"kind"},
+      {"kind":"field","ref":"{{RefundOf}}","contentType":"payment","field":"Booking","as":"booking"},
+      {"kind":"field","ref":"{{RefundOf}}","contentType":"payment","field":"Sale","as":"sale"},
+      {"kind":"sum","contentType":"payment","where":"RefundOf={{RefundOf}}","state":"Posted","sum":"Amount","as":"refunded"},
+      {"kind":"value","value":"{{= let.paid - let.refunded }}","as":"left"},
+      {"kind":"field","ref":"{{Sale}}","contentType":"sale","field":"ReturnOf","as":"from"}
      ],
      "all": [
-      {"kind":"field","field":"RefundOf","op":"notEmpty","value":""},
+      {
+       "kind": "field",
+       "field": "RefundOf",
+       "op": "notEmpty",
+       "value": "",
+       "message": "Say which payment is given back.",
+       "if": [
+        {"kind":"field","field":"Kind","op":"eq","value":"Refund"}
+       ]
+      },
       {
        "kind": "field",
        "field": "let.left",
        "op": "gte",
-       "value": "{{Amount}}"
+       "value": "{{Amount}}",
+       "if": [
+        {"kind":"field","field":"RefundOf","op":"notEmpty","value":""}
+       ]
+      },
+      {
+       "kind": "state",
+       "ref": "{{RefundOf}}",
+       "contentType": "payment",
+       "op": "eq",
+       "value": "Posted",
+       "message": "That payment was voided, so there is nothing to give back.",
+       "if": [
+        {"kind":"field","field":"RefundOf","op":"notEmpty","value":""}
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "let.kind",
+       "op": "eq",
+       "value": "Deposit",
+       "message": "Only a deposit is given back this way.",
+       "if": [
+        {"kind":"field","field":"Kind","op":"eq","value":"DepositReturn"},
+        {"kind":"field","field":"RefundOf","op":"notEmpty","value":""}
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "let.booking",
+       "op": "eq",
+       "value": "{{Booking}}",
+       "message": "That payment is on another bill.",
+       "if": [
+        {"kind":"field","field":"RefundOf","op":"notEmpty","value":""}
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "let.kind",
+       "op": "in",
+       "value": "Payment,DepositUse",
+       "message": "A deposit is given back as a deposit return, not as a refund.",
+       "if": [
+        {"kind":"field","field":"Kind","op":"eq","value":"Refund"},
+        {"kind":"field","field":"Booking","op":"notEmpty","value":""}
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "let.sale",
+       "op": "eq",
+       "value": "{{let.from}}",
+       "message": "A refund belongs to the return of the goods that were paid.",
+       "if": [
+        {"kind":"field","field":"Kind","op":"eq","value":"Refund"},
+        {"kind":"field","field":"Sale","op":"notEmpty","value":""}
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "let.sale",
+       "op": "eq",
+       "value": "{{Sale}}",
+       "message": "That deposit is on another sale.",
+       "if": [
+        {"kind":"field","field":"Kind","op":"eq","value":"DepositReturn"},
+        {"kind":"field","field":"Sale","op":"notEmpty","value":""}
+       ]
       }
      ],
-     "message": "Only {{let.left}} of that payment can still be refunded."
+     "message": "Only {{let.left}} of that payment can still be given back."
     },
     {
      "name": "written-once",
@@ -690,34 +875,207 @@
      "when": "Transition",
      "transition": "Void",
      "all": [
-      {
-       "kind": "state",
-       "ref": "{{Shift}}",
-       "contentType": "shift",
-       "op": "eq",
-       "value": "Open"
-      }
+      {"kind":"state","ref":"{{Shift}}","contentType":"shift","op":"eq","value":"Open"}
      ],
      "message": "That shift is closed, so its report is final. Enter a refund instead."
     },
     {
-     "name": "refund-approved",
+     "name": "day-of-the-shift",
      "when": "Save",
-     "if": [
-      {"kind":"field","field":"Kind","op":"eq","value":"Refund"}
-     ],
      "all": [
-      {"kind":"field","field":"ApprovedBy","op":"notEmpty","value":""},
+      {"kind":"field","ref":"{{Shift}}","contentType":"shift","field":"BusinessDate","op":"eq","value":"{{BusinessDate}}"}
+     ],
+     "message": "A payment belongs to the day of its shift."
+    },
+    {
+     "name": "method-kind",
+     "when": "Save",
+     "all": [
       {
        "kind": "field",
-       "ref": "{{ApprovedBy}}",
-       "contentType": "staff",
-       "field": "Position",
+       "ref": "{{Method}}",
+       "contentType": "payMethod",
+       "field": "Kind",
+       "op": "eq",
+       "value": "{{MethodKind}}",
+       "if": [
+        {"kind":"field","field":"Method","op":"notEmpty","value":""}
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "Method",
+       "op": "notEmpty",
+       "value": "",
+       "if": [
+        {"kind":"field","field":"Kind","op":"ne","value":"DepositUse"}
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "MethodKind",
+       "op": "eq",
+       "value": "FromDeposit",
+       "if": [
+        {"kind":"field","field":"Kind","op":"eq","value":"DepositUse"}
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "MethodKind",
+       "op": "ne",
+       "value": "FromDeposit",
+       "if": [
+        {"kind":"field","field":"Kind","op":"ne","value":"DepositUse"}
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "Kind",
        "op": "in",
-       "value": "Owner,Supervisor"
+       "value": "OnAccount,Refund",
+       "if": [
+        {"kind":"field","field":"Sale","op":"notEmpty","value":""},
+        {"kind":"field","field":"MethodKind","op":"eq","value":"OnCredit"}
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "MethodKind",
+       "op": "eq",
+       "value": "OnCredit",
+       "if": [
+        {"kind":"field","field":"Sale","op":"notEmpty","value":""},
+        {"kind":"field","field":"Kind","op":"eq","value":"OnAccount"}
+       ]
       }
      ],
-     "message": "A refund needs the name of the owner or a supervisor who approved it."
+     "message": "This way to pay does not fit this kind of payment. Choose it from the list again."
+    },
+    {
+     "name": "layaway-deposit-left",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"in","value":"DepositUse,DepositReturn"},
+      {"kind":"field","field":"Sale","op":"notEmpty","value":""},
+      {"kind":"state","op":"empty"}
+     ],
+     "let": [
+      {"kind":"sum","contentType":"payment","where":"Sale={{Sale}};Kind=Deposit","state":"Posted","sum":"Amount","as":"taken"},
+      {"kind":"sum","contentType":"payment","where":"Sale={{Sale}};Kind=DepositReturn","state":"Posted","sum":"Amount","as":"returned"},
+      {"kind":"value","value":"{{= let.taken - let.returned }}","as":"left"}
+     ],
+     "all": [
+      {"kind":"state","ref":"{{Sale}}","contentType":"sale","op":"eq","value":"Open","message":"These goods were already handed over. Return them instead."},
+      {"kind":"field","field":"RefundOf","op":"notEmpty","value":"","message":"Say which deposit is given back."},
+      {"kind":"field","field":"let.left","op":"gte","value":"{{Amount}}"}
+     ],
+     "message": "Only {{let.left}} of the deposit is left."
+    },
+    {
+     "name": "money-back-approved",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"in","value":"Refund,DepositReturn"}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"Action","as":"action"},
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"Subject","as":"subject"},
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"Amount","as":"most"},
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"BusinessDate","as":"day"},
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"ApprovedBy","as":"by"}
+     ],
+     "all": [
+      {"kind":"field","field":"Approval","op":"notEmpty","value":""},
+      {"kind":"field","field":"let.action","op":"eq","value":"{{Kind}}"},
+      {
+       "kind": "field",
+       "field": "let.subject",
+       "op": "eq",
+       "value": "{{Booking}}",
+       "if": [
+        {"kind":"field","field":"Booking","op":"notEmpty","value":""}
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "let.subject",
+       "op": "eq",
+       "value": "{{Sale}}",
+       "if": [
+        {"kind":"field","field":"Booking","op":"empty","value":""}
+       ]
+      },
+      {"kind":"field","field":"let.most","op":"gte","value":"{{Amount}}"},
+      {"kind":"field","field":"let.day","op":"eq","value":"{{BusinessDate}}"}
+     ],
+     "set": {
+      "ApprovedBy": "{{let.by}}"
+     },
+     "message": "Money is given back only with an approval from the owner or a supervisor, for this bill, this day and at least this amount."
+    },
+    {
+     "name": "approver-comes-from-an-approval",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Approval","op":"empty","value":""}
+     ],
+     "all": [
+      {"kind":"field","field":"ApprovedBy","op":"empty","value":""}
+     ],
+     "message": "Who approved is written from an approval."
+    },
+    {
+     "name": "money-of-a-return",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Sale","op":"notEmpty","value":""},
+      {"kind":"field","ref":"{{Sale}}","contentType":"sale","field":"Kind","op":"eq","value":"Return"}
+     ],
+     "all": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Refund"}
+     ],
+     "message": "A return only gives money back."
+    }
+   ]
+  },
+  "approval": {
+   "displayName": "Approval",
+   "fields": [
+    {"name":"Action","displayName":"What is approved","type":"string","isRequired":true},
+    {"name":"Subject","displayName":"Id of what it is for","type":"string","isRequired":true},
+    {
+     "name": "Amount",
+     "displayName": "Up to this amount",
+     "type": "money",
+     "currency": "PHP",
+     "validationRules": {
+      "min": 0,
+      "max": 100000000
+     }
+    },
+    {"name":"RequestedBy","displayName":"Asked by","type":"reference","referenceType":"staff"},
+    {"name":"ApprovedBy","displayName":"Approved by","type":"reference","referenceType":"staff","isRequired":true},
+    {"name":"Reason","displayName":"Reason","type":"text","isRequired":true},
+    {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true}
+   ],
+   "rules": [
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {"kind":"pattern","field":"BusinessDate","value":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}
+     ],
+     "message": "Business date must be a date written year-month-day."
+    },
+    {
+     "name": "given-by-the-caller",
+     "when": "Save",
+     "all": [
+      {"kind":"field","ref":"{{ApprovedBy}}","contentType":"staff","field":"UserId","op":"eq","value":"$CURRENT_USER"},
+      {"kind":"field","ref":"{{ApprovedBy}}","contentType":"staff","field":"Position","op":"in","value":"Owner,Supervisor"}
+     ],
+     "message": "An approval is given with your own sign-in, and your name must be in the staff list as Owner or Supervisor."
     }
    ]
   },
@@ -731,7 +1089,45 @@
     {"name":"SubjectId","displayName":"Subject id","type":"string"},
     {"name":"Detail","displayName":"Detail","type":"text"},
     {"name":"ApprovedBy","displayName":"Approved by","type":"reference","referenceType":"staff"},
+    {"name":"Approval","displayName":"Approval","type":"reference","referenceType":"approval"},
     {"name":"Reason","displayName":"Reason","type":"text"}
+   ],
+   "rules": [
+    {
+     "name": "written-by-the-caller",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Staff","op":"notEmpty","value":""}
+     ],
+     "all": [
+      {"kind":"field","ref":"{{Staff}}","contentType":"staff","field":"UserId","op":"eq","value":"$CURRENT_USER"}
+     ],
+     "message": "A note is written in your own name."
+    },
+    {
+     "name": "approved-by-somebody",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"ApprovedBy","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{ApprovedBy}}","contentType":"staff","field":"UserId","as":"user"},
+      {"kind":"value","value":"$CURRENT_USER","as":"me"},
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"ApprovedBy","as":"by"}
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "let.by",
+       "op": "eq",
+       "value": "{{ApprovedBy}}",
+       "if": [
+        {"kind":"field","field":"let.user","op":"ne","value":"{{let.me}}"}
+       ]
+      }
+     ],
+     "message": "A note names who approved only with their approval."
+    }
    ]
   }
  },
@@ -1169,6 +1565,42 @@
    "create": {
     "enabled": true
    },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/approval": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Supervisor/approval": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Front desk/approval": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/approval": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Housekeeping/approval": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/approval": {
    "read": {
     "enabled": true
    }

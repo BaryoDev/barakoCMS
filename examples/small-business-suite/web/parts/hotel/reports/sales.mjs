@@ -1,5 +1,6 @@
 // Reports over a range of days, both ends included.
 import { addDays, cmp, dayFrom, daysBetween, dec, listAll, orZero, stored, sumOf, today } from '../commands/common.mjs';
+import { bookingOn, stoodOn } from '../commands/history.mjs';
 import { isReversal } from '../commands/lines.mjs';
 import { owedOn } from '../commands/money.mjs';
 import { postedLines } from './many.mjs';
@@ -103,19 +104,20 @@ const BUCKETS = [[0, 'Staying or not yet due'], [30, '1 to 30 days'], [60, '31 t
 export async function guestLedger(store, { date: asked } = {}, ctx) {
   const date = dayFrom(asked ?? (ctx && today(ctx)), 'date', 'report');
   const query = { state: 'Posted', limit: REPORT_LIMIT };
-  const [lines, payments, bookings] = await Promise.all([listAll(store, 'folioLine', query), listAll(store, 'payment', query), listAll(store, 'booking', { limit: REPORT_LIMIT })]);
+  const [everything, payments, bookings] = await Promise.all([listAll(store, 'folioLine', { limit: REPORT_LIMIT }), listAll(store, 'payment', query), listAll(store, 'booking', { limit: REPORT_LIMIT })]);
+  const lines = everything.filter((line) => line.state === 'Posted');
   const upTo = (rows) => groupBy(rows.filter((row) => row.BusinessDate <= date), 'Booking');
-  const [charged, paid, everyLine] = [upTo(lines), upTo(payments), groupBy(lines, 'Booking')];
+  const [charged, paid, everyLine] = [upTo(lines), upTo(payments), groupBy(everything.filter((line) => stoodOn(line, date)), 'Booking')];
   const rows = bookings.map((booking) => {
     const owed = owedOn(charged.get(booking.id) ?? [], paid.get(booking.id) ?? []);
     const last = (everyLine.get(booking.id) ?? []).map((l) => l.Night).filter(Boolean).sort().at(-1);
     const departure = last ? addDays(last, 1) : booking.Departure;
     const age = departure < date ? daysBetween(departure, date) : 0;
     return {
-      booking: booking.id, number: booking.Number, guest: booking.GuestName, state: booking.state, departure, age, bucket: BUCKETS.find(([most]) => age <= most)[1],
+      booking: booking.id, number: booking.Number, guest: booking.GuestName, state: bookingOn(booking, date).state, departure, age, bucket: BUCKETS.find(([most]) => age <= most)[1],
       charges: stored(owed.charges), paid: stored(owed.paid), depositHeld: stored(owed.depositHeld), balance: stored(owed.balance),
     };
   }).filter((row) => row.balance !== 0 || row.depositHeld !== 0).sort((a, b) => b.age - a.age || cmp(a.guest, b.guest));
   const ages = BUCKETS.map(([, bucket]) => ({ bucket, balance: stored(sumOf(rows.filter((r) => r.bucket === bucket), 'balance')) }));
-  return { date, rows, ages, totals: { balance: stored(sumOf(rows, 'balance')), depositHeld: stored(sumOf(rows, 'depositHeld')) }, capped: Boolean(lines.capped || payments.capped || bookings.capped) };
+  return { date, rows, ages, totals: { balance: stored(sumOf(rows, 'balance')), depositHeld: stored(sumOf(rows, 'depositHeld')) }, capped: Boolean(everything.capped || payments.capped || bookings.capped) };
 }

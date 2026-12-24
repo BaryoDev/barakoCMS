@@ -95,20 +95,20 @@ test('A command refuses what the contract does not allow', async () => {
 test('The store itself holds the contract, the advance, the retention and the balance', async () => {
   const business = await newBusiness();
   const { store } = business;
-  const { project, items: [a, b] } = await signedProject(business);
+  const { project, estimate, items: [a, b] } = await signedProject(business);
   const other = await signedProject(business);
   // 224,000.00 is the contract; a work item of another project or a changed amount cannot raise it
-  await refusedByStore(store, [rawProgress(project, 2, [[a, 112000, 100], [other.items[0], 112000, 100]], 0)], 422, /not of this project/);
-  await refusedByStore(store, [rawProgress(project, 2, [[a, 300000, 100]], 0)], 422, /does not carry its contract amount/);
-  await refusedByStore(store, [rawProgress(project, 2, [[a, 112000, 100], [a, 112000, 100], [b, 112000, 100]], 0)], 422, /twice/);
-  await refusedByStore(store, [rawProgress(project, 2, [[a, 112000, 50]], 0, { GrossToDate: 60000 })], 422, /items add up to 56000/);
-  await refusedByStore(store, [rawProgress(project, 2, [[a, 112000, 50]], 0, { RetentionRate: 0 })], 422, /retention rate/);
-  await refusedByStore(store, [rawProgress(project, 3, [[a, 112000, 50]], 0)], 422, /same time/);
+  await refusedByStore(store, [rawProgress(project, 2, estimate, [[a, 112000, 100], [other.items[0], 112000, 100]], 0)], 422, /not of this project/);
+  await refusedByStore(store, [rawProgress(project, 2, estimate, [[a, 300000, 100]], 0)], 422, /does not carry its contract amount/);
+  await refusedByStore(store, [rawProgress(project, 2, estimate, [[a, 112000, 100], [a, 112000, 100], [b, 112000, 100]], 0)], 422, /twice/);
+  await refusedByStore(store, [rawProgress(project, 2, estimate, [[a, 112000, 50]], 0, { GrossToDate: 60000 })], 422, /items add up to 56000/);
+  await refusedByStore(store, [rawProgress(project, 2, estimate, [[a, 112000, 50]], 0, { RetentionRate: 0 })], 422, /retention rate/);
+  await refusedByStore(store, [rawProgress(project, 3, estimate, [[a, 112000, 50]], 0)], 422, /same moment/);
   await refusedByStore(store, [rawEntry(project, 2, { Kind: 'Advance', Advance: 224000.01 })], 422, /above the contract/);
   await store.batch([rawEntry(project, 2, { Kind: 'Advance', Advance: 10000 })]);
-  await refusedByStore(store, [rawProgress(project, 3, [[a, 112000, 50]], 0, { Recovery: 10000.01 })], 422, /Only 10000(\.0+)? of the advance/);
-  await store.batch([rawProgress(project, 3, [[a, 112000, 100], [b, 112000, 100]], 0, { Recovery: 10000 })]);
-  await refusedByStore(store, [rawProgress(project, 4, [[a, 112000, 100], [b, 112000, 100]], 0)], 422, /224000(\.0+)? is billed so far/);
+  await refusedByStore(store, [rawProgress(project, 3, estimate, [[a, 112000, 50]], 0, { Recovery: 10000.01 })], 422, /Only 10000(\.0+)? of the advance/);
+  await store.batch([rawProgress(project, 3, estimate, [[a, 112000, 100], [b, 112000, 100]], 0, { Recovery: 10000 })]);
+  await refusedByStore(store, [rawProgress(project, 4, estimate, [[a, 112000, 100], [b, 112000, 100]], 0)], 422, /224000(\.0+)? is billed so far/);
   // billed 10,000 + 224,000 - 22,400 - 10,000 = 201,600.00
   await refusedByStore(store, [rawEntry(project, 4, { Kind: 'Collection', Collected: 201600.01, MethodKind: 'Cash' })], 422, /Only 201600(\.0+)? is owed/);
   await refusedByStore(store, [rawEntry(project, 4, { Kind: 'Release', Release: 22400 })], 422, /completed before/);
@@ -152,9 +152,9 @@ test('Receivables show the age of the oldest billing not fully paid', async () =
 test('The store refuses a contract cut below what is billed, a cancellation that is not exact, and amounts below zero', async () => {
   const business = await newBusiness();
   const { store } = business;
-  const { project, items: [a, b] } = await signedProject(business);
+  const { project, estimate, items: [a, b] } = await signedProject(business);
   // Billed 156,800.00 of 224,000.00; 60 x 1,120.00 = 67,200.00 less is exactly enough, 61 is too many
-  await store.batch([rawProgress(project, 2, [[a, 112000, 70], [b, 112000, 70]], 0)]);
+  await store.batch([rawProgress(project, 2, estimate, [[a, 112000, 70], [b, 112000, 70]], 0)]);
   const cut = async (qty) => {
     const estimate = await business.do(commands.createEstimate, { project, kind: 'Variation', items: [{ division: 'X', description: 'Less fill', unit: 'cu m', qty: -qty, material: 1000 }] });
     await business.do(commands.sendEstimate, { estimate: estimate.id });
