@@ -464,6 +464,69 @@ public class SlugLookupIndexTests
     }
 
     [Fact]
+    public async Task A_plain_column_of_the_same_name_with_the_index_keeps_the_plain_lookup() =>
+        await AssertPlainLookupAfterAsync(
+            "alter table public.mt_doc_contents drop column slug_key;"
+            + "alter table public.mt_doc_contents add column slug_key text;"
+            + $"create index {Index} on public.mt_doc_contents (tenant_id, slug_key)");
+
+    [Fact]
+    public async Task A_database_with_no_key_function_keeps_the_plain_lookup() =>
+        await AssertPlainLookupAfterAsync("drop function public.barako_slug_key(text,text)");
+
+    // What a failed concurrent build leaves behind: the index is there and Postgres will not read it.
+    [Fact]
+    public async Task A_database_with_an_invalid_index_keeps_the_plain_lookup() =>
+        await AssertPlainLookupAfterAsync(
+            $"update pg_index set indisvalid = false where indexrelid = 'public.{Index}'::regclass");
+
+    /// <summary>A superuser passes every privilege check, so this asks as the role the tenant wall tests use.</summary>
+    [Fact]
+    public async Task A_role_that_may_not_call_the_key_function_keeps_the_plain_lookup()
+    {
+        await using var app = await EnforcedDatabaseHost.BuildAsync(
+            _factory.ConnectionString, Ct, modules => modules.Discover = false);
+        var store = app.Services.GetRequiredService<IDocumentStore>();
+        var tenant = Name("t-");
+        var entry = Entry("post", Slug("Hello"));
+        // Saved first: the column is computed by the same function, so a write needs it too.
+        await SaveAsync(store, tenant, entry);
+
+        await using var connection = store.Storage.Database.CreateConnection();
+        await connection.OpenAsync(Ct);
+        async Task CheckAfterAsync(string privilege)
+        {
+            await using var command = new NpgsqlCommand(privilege, connection);
+            await command.ExecuteNonQueryAsync(Ct);
+            await SlugKey.CheckAsync(store, Ct);
+        }
+
+        await CheckAfterAsync("revoke execute on function public.barako_slug_key(text,text) from public, current_user");
+        await AssertLookupAsync(app, tenant, entry.Id, narrowed: false);
+
+        await CheckAfterAsync("grant execute on function public.barako_slug_key(text,text) to public, current_user");
+        await AssertLookupAsync(app, tenant, entry.Id, narrowed: true);
+    }
+
+    /// <summary>A database changed after its first start keeps the plain lookup on the next one.</summary>
+    private async Task AssertPlainLookupAfterAsync(string change)
+    {
+        await using var database = await MigrationScratchDatabase.CreateAsync(_factory, started: false);
+        var tenant = Name("t-");
+        var entry = Entry("post", Slug("Hello"));
+        await using (var first = await StartAsync(database.ConnectionString))
+        {
+            await SaveAsync(first.Services.GetRequiredService<IDocumentStore>(), tenant, entry);
+            await AssertLookupAsync(first, tenant, entry.Id, narrowed: true);
+        }
+
+        await database.ExecuteAsync(change);
+        await using var second = await StartAsync(database.ConnectionString);
+
+        await AssertLookupAsync(second, tenant, entry.Id, narrowed: false);
+    }
+
+    [Fact]
     public async Task Every_role_may_call_the_key_functions_when_new_functions_are_not_granted_by_default()
     {
         await using var database = await MigrationScratchDatabase.CreateAsync(_factory, started: false);
