@@ -260,10 +260,12 @@ def main():
             print(f"{kind:14} {r['per_second']:>8}/s  p50 {r['p50_ms']} ms  p95 {r['p95_ms']} ms  errors {r['errors']}",
                   file=sys.stderr)
         size = stack.sql("SELECT pg_total_relation_size('mt_doc_contents');")
+        slug_index = stack.sql("SELECT to_regclass('mt_doc_contents_idx_slug_key') IS NOT NULL;") == "t"
 
     report = {"image": options.image, "entries": options.entries, "connections": options.connections,
               "seconds": options.seconds, "response_cache": options.cache, "arch": platform.machine(),
-              "content_table_mb": round(int(size) / 1048576, 1), "results": results}
+              "content_table_mb": round(int(size) / 1048576, 1), "slug_index": slug_index,
+              "results": results}
     if options.out:
         with open(options.out, "w") as f:
             json.dump(report, f, indent=2)
