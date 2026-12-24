@@ -211,7 +211,7 @@ internal sealed class ConnectorSender(
         Connector connector, ComposedRequest composed, SuccessRule rule, string? successJsonPath,
         ConnectorDeliveryContext delivery, CancellationToken ct)
     {
-        var draft = new ConnectorDeliveryDraft(composed, delivery.Secrets);
+        var draft = new ConnectorDeliveryDraft(composed, delivery.Secrets) { KeepsBody = !delivery.Polled };
         ConnectorCallResult result;
 
         try
@@ -248,6 +248,11 @@ internal sealed class ConnectorSender(
         Connector connector, ConnectorDeliveryContext delivery, ConnectorDeliveryDraft draft,
         ConnectorCallResult result, CancellationToken ct)
     {
+        if (delivery.Polled && result.Succeeded)
+        {
+            return;
+        }
+
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(RecordTimeout);
 
@@ -380,6 +385,11 @@ internal sealed class ConnectorSender(
 
         if (overCap || held is null)
         {
+            if (capture.Status is { } state)
+            {
+                state.Unread = WorkflowPollOutcome.TooLarge;
+            }
+
             problem = $"The response was longer than {ResponseOutputs.MaxBodyBytes} bytes, so the request's outputs were not read.";
         }
         else
