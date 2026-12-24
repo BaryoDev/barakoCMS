@@ -535,10 +535,7 @@ public class SlugLookupIndexTests
         var original = (string)(await RunAsync("select pg_get_functiondef('public.barako_entry_slug_key(jsonb)'::regprocedure)"))!;
         await RunAsync("create or replace function public.barako_entry_slug_key(data jsonb) returns text "
                        + "language sql immutable as 'select ''stale''::text'");
-        await using (var plain = new NpgsqlCommand("update public.mt_doc_contents set data = data", connection))
-        {
-            (await plain.ExecuteNonQueryAsync(Ct)).Should().Be(0, "the wall hides every row from a statement with no tenant");
-        }
+        (await UpdateWithNoTenantAsync(connection)).Should().Be(0, "a statement with no tenant reaches no row");
 
         await RunAsync(refresh);
         foreach (var (tenant, _) in held)
@@ -558,6 +555,21 @@ public class SlugLookupIndexTests
 
         (await RunAsync("select relforcerowsecurity from pg_class where oid = 'public.mt_doc_contents'::regclass"))
             .Should().Be(true, "the refresh puts the wall back");
+    }
+
+    // A connection that never named a tenant is refused by the policy. A pooled one that named a tenant before
+    // keeps an empty setting, and matches no row.
+    private static async Task<int> UpdateWithNoTenantAsync(NpgsqlConnection connection)
+    {
+        await using var command = new NpgsqlCommand("update public.mt_doc_contents set data = data", connection);
+        try
+        {
+            return await command.ExecuteNonQueryAsync(Ct);
+        }
+        catch (PostgresException refused) when (refused.SqlState == PostgresErrorCodes.UndefinedObject)
+        {
+            return 0;
+        }
     }
 
     private static async Task<string> MigrationAsync(string file) =>
