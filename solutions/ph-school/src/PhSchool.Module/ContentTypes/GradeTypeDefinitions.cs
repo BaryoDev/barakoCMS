@@ -55,12 +55,12 @@ internal static class GradeTypeDefinitions
         SchoolTypes.LearningRating, "Learning rating", "The descriptive rating of one learner in one learning area for one term.",
         [OneEach("OneRatingPerTerm", "Class", "Term", "Enrolment")],
         Reference("Class", SchoolTypes.Class).Required(), Reference("Term", SchoolTypes.Term).Required(),
-        Reference("Enrolment", SchoolTypes.Enrolment).Required(), Text("Code", 10).Required(), Text("Narrative", 1000));
+        Reference("Enrolment", SchoolTypes.Enrolment).Required(), Text("Code", 10).Required(), Text("Narrative", 1000)).Clearable();
 
     private static ContentTypeDefinition YearEndRating() => Type(
         SchoolTypes.YearEndRating, "Year-end rating", "The descriptive rating of one learner in one learning area for the whole year.",
         [OneEach("OneRatingPerYear", "Class", "Enrolment")],
-        Reference("Class", SchoolTypes.Class).Required(), Reference("Enrolment", SchoolTypes.Enrolment).Required(), Text("Code", 10).Required());
+        Reference("Class", SchoolTypes.Class).Required(), Reference("Enrolment", SchoolTypes.Enrolment).Required(), Text("Code", 10).Required()).Clearable();
 
     private static ContentTypeDefinition OutsideGrade() => Type(
         SchoolTypes.OutsideGrade, "Grade from another school", "A term grade a transferee brought. It is kept as the other school gave it.",

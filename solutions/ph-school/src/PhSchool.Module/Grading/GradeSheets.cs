@@ -29,6 +29,8 @@ internal sealed class GradeSheets(IQuerySession session)
         var listed = await roster.EnrolmentsAsync(entry.Id, ct);
         var earlier = await new EarlierRecords(_entries).OfAsync(listed.Here, ct);
         var records = new SheetRecords(_entries, classes, [.. earlier.SelectMany(e => e)]);
+        var ratings = await records.OfLearnersAsync(SchoolTypes.LearningRating, ct);
+        var yearEnd = await records.OfLearnersAsync(SchoolTypes.YearEndRating, ct);
         return new GradeSheet
         {
             SectionId = entry.Id,
@@ -50,10 +52,11 @@ internal sealed class GradeSheets(IQuerySession session)
             Outside = (await records.OfLearnersAsync(SchoolTypes.OutsideGrade, ct)).ToDictionary(
                 g => (g.RequiredReference("Class"), g.RequiredReference("Term"), g.RequiredReference("Enrolment")),
                 g => (g.RequiredText("School"), g.RequiredInt("Grade"), g.RequiredText("Evidence"))),
-            Ratings = (await records.OfLearnersAsync(SchoolTypes.LearningRating, ct)).ToDictionary(
+            Ratings = ratings.Where(r => !Clearing.IsCleared(r)).ToDictionary(
                 r => (r.RequiredReference("Class"), r.RequiredReference("Term"), r.RequiredReference("Enrolment")), r => new SheetRating(r.RequiredText("Code"), r.Text("Narrative"))),
-            YearEndRatings = (await records.OfLearnersAsync(SchoolTypes.YearEndRating, ct)).ToDictionary(
+            YearEndRatings = yearEnd.Where(r => !Clearing.IsCleared(r)).ToDictionary(
                 r => (r.RequiredReference("Class"), r.RequiredReference("Enrolment")), r => r.RequiredText("Code")),
+            RatingEntries = ratings.Concat(yearEnd).ToDictionary(r => (r.RequiredReference("Class"), r.Reference("Term"), r.RequiredReference("Enrolment")), r => r.EntryId),
             States = await TermStates.OfAsync(_entries, records.Classes, ct),
         };
     }

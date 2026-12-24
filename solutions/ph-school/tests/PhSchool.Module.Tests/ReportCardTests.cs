@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using PhSchool.Module.ContentTypes;
@@ -242,6 +243,50 @@ public class ReportCardTests(SchoolHost host)
     }
 
     [Fact]
+    public async Task A_rating_typed_for_the_wrong_learner_is_taken_back_by_the_teacher_with_a_reason_while_the_term_is_open()
+    {
+        var year = await StartAsync(host, 1, Reading);
+        var (school, taught) = (year.School, year.Classes[Reading]);
+        var learner = await year.EnrolAsync();
+        object Term(string code) => new { Class = taught, Term = year.Terms[2], Enrolment = learner, Code = code, Narrative = "Sample narrative." };
+        var term = await school.AddAsync(school.Teacher, SchoolTypes.LearningRating, Term("B"));
+        var whole = await school.AddAsync(school.Teacher, SchoolTypes.YearEndRating, new { Class = taught, Enrolment = learner, Code = "A" });
+        async Task<JsonElement> ReadClassAsync() => await ReadAsync(school.Teacher, $"/api/schools/classes/{taught}/grades?termId={year.Terms[2]}");
+        Task<HttpResponseMessage> Clear(HttpClient by, string what, Guid id, string reason = "Sample wrong learner") => by.PostAsJsonAsync($"/api/schools/{what}/{id}/clear", new { reason }, Ct);
+
+        var before = await ReadClassAsync();
+        before.GetProperty("ratings").EnumerateArray().Select(r => r.GetProperty("code").GetString()).Should().Contain(["A", "B", "D"]).And.OnlyHaveUniqueItems();
+        before.GetProperty("ratings").EnumerateArray().Should().OnlyContain(r => r.GetProperty("words").GetString()!.Length > 3);
+        var row = before.GetProperty("learners")[0];
+        row.GetProperty("yearEndRating").GetString().Should().Be("A");
+        row.GetProperty("yearEndRatingId").GetGuid().Should().Be(whole);
+        row.GetProperty("grades")[0].GetProperty("ratingId").GetGuid().Should().Be(term);
+
+        foreach (var (what, id) in new[] { ("ratings", term), ("year-end-ratings", whole) })
+        {
+            await ShouldBeAsync(await Clear(await school.SignInAsync(SchoolRoles.Teacher), what, id), HttpStatusCode.NotFound);
+            await ShouldBeAsync(await Clear(school.Principal, what, id), HttpStatusCode.Forbidden);
+            await ShouldBeAsync(await Clear(school.Teacher, what, id, " "), HttpStatusCode.BadRequest);
+            var cleared = await AnswerAsync(await Clear(school.Teacher, what, id));
+            cleared.GetProperty("by").GetGuid().Should().Be(UserIdOf(school.Teacher));
+            await ShouldBeAsync(await Clear(school.Teacher, what, id), HttpStatusCode.Conflict);
+        }
+
+        var after = (await ReadClassAsync()).GetProperty("learners")[0];
+        after.GetProperty("yearEndRating").ValueKind.Should().Be(JsonValueKind.Null);
+        after.GetProperty("yearEndRatingId").GetGuid().Should().Be(whole);
+        after.GetProperty("grades")[0].GetProperty("rating").ValueKind.Should().Be(JsonValueKind.Null);
+        (await school.StoredAsync(term))!.Data["Code"].Should().Be("B", "what was taken back stays readable");
+
+        await ShouldBeAsync(await school.Teacher.PutAsJsonAsync($"/api/contents/{term}", new { data = Named(Term("D")) }, Ct), HttpStatusCode.OK);
+        (await ReadClassAsync()).GetProperty("learners")[0].GetProperty("grades")[0].GetProperty("rating").GetProperty("code").GetString().Should().Be("D");
+        await ShouldBeAsync(await school.UpdateAsync(school.Teacher, whole, ("Code", "B"), ("Cleared", false)), HttpStatusCode.OK);
+        await ShouldBeAsync(await school.Teacher.PostAsync($"/api/schools/classes/{taught}/terms/{year.Terms[2]}/lock", null, Ct), HttpStatusCode.OK);
+        (await ShouldBeAsync(await Clear(school.Teacher, "ratings", term), HttpStatusCode.BadRequest)).Should().Contain("locked");
+        (await ShouldBeAsync(await Clear(school.Teacher, "year-end-ratings", whole), HttpStatusCode.BadRequest)).Should().Contain("locked");
+    }
+
+    [Fact]
     public async Task A_grade_locked_in_another_section_is_on_the_card_and_one_that_waits_is_not()
     {
         var year = await StartAsync(host, 7, Reading);
@@ -261,6 +306,32 @@ public class ReportCardTests(SchoolHost host)
         Texts(RowOf(draft.GetProperty("card"), Reading), "terms").Should().Equal("88*", "", "");
         Texts(draft.GetProperty("card"), "notes").Should().Contain(n => n.StartsWith("Sample Reading, Term 2: no grade yet."));
         Texts(draft, "forStaff").Should().Contain(n => n.StartsWith("Term 2 of Sample Reading waits for the school head")).And.NotContain(n => n.StartsWith("Term 1 is not locked"));
+    }
+
+    [Fact]
+    public async Task Ratings_of_a_locked_term_go_with_a_learner_to_another_section_also_the_one_for_the_year()
+    {
+        var year = await StartAsync(host, 1, Reading);
+        var school = year.School;
+        var learner = await year.EnrolAsync();
+        await school.AddAsync(school.Teacher, SchoolTypes.LearningRating, new { Class = year.Classes[Reading], Term = year.Terms[2], Enrolment = learner, Code = "B" });
+        await school.AddAsync(school.Teacher, SchoolTypes.YearEndRating, new { Class = year.Classes[Reading], Enrolment = learner, Code = "A" });
+        var newTeacher = await school.SignInAsync(SchoolRoles.Teacher);
+        var other = await school.AddSectionAsync("Sample Sampaguita", newTeacher, grade: 1);
+        var now = await school.AddAsync(school.Registrar, SchoolTypes.Class, new
+        {
+            Subject = (await school.StoredAsync(year.Classes[Reading]))!.Data["Subject"], Section = other, Teacher = UserIdOf(newTeacher), WeightGroup = "academic",
+        });
+        await ShouldBeAsync(await school.Teacher.PostAsync($"/api/schools/classes/{year.Classes[Reading]}/terms/{year.Terms[2]}/lock", null, Ct), HttpStatusCode.OK);
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, learner, ("Section", other), ("MovedOn", "2028-03-01")), HttpStatusCode.OK);
+
+        var row = RowOf((await year.DraftAsync(learner, 3, newTeacher)).GetProperty("card"), Reading);
+        Texts(row, "terms").Should().Equal("", "", "B");
+        row.GetProperty("final").GetString().Should().Be("A");
+        var listed = (await ReadAsync(newTeacher, $"/api/schools/classes/{now}/grades")).GetProperty("learners")[0];
+        listed.GetProperty("yearEndRating").GetString().Should().Be("A");
+        listed.GetProperty("yearEndRatingId").ValueKind.Should().Be(JsonValueKind.Null, "the entry is in the other class");
+        await ShouldBeAsync(await school.Teacher.GetAsync($"/api/schools/enrolments/{learner}/report-card?throughTerm=3", Ct), HttpStatusCode.NotFound);
     }
 
     [Fact]

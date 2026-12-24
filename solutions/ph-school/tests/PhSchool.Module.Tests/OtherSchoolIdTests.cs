@@ -135,7 +135,7 @@ public class OtherSchoolIdTests(SchoolHost host)
         yield return new("GET /api/schools/enrolments/{id}/report-cards", school.Principal, "enrolment", (by, id) => by.GetAsync($"/api/schools/enrolments/{id}/report-cards", Ct));
         yield return new("POST /api/schools/enrolments/{id}/report-cards", school.Registrar, "enrolment", (by, id) => YearSchool.IssueAsync(by, id, 1));
         yield return new("GET /api/schools/report-cards/{id}/file", school.Principal, "report-card-issue", (by, id) => by.GetAsync($"/api/schools/report-cards/{id}/file", Ct));
-        foreach (var (what, type) in new[] { ("scores", "score"), ("attendance", "attendance-day") })
+        foreach (var (what, type) in new[] { ("scores", "score"), ("attendance", "attendance-day"), ("ratings", "learning-rating"), ("year-end-ratings", "year-end-rating") })
         {
             yield return new($"POST /api/schools/{what}/{{id}}/clear", school.Teacher, type, (by, id) => by.PostAsJsonAsync($"/api/schools/{what}/{id}/clear", new { reason = "Sample" }, Ct));
         }

@@ -85,6 +85,9 @@ internal sealed partial class GradeSheet
 
     public required IReadOnlyDictionary<(Guid Class, Guid Enrolment), string> YearEndRatings { get; init; }
 
+    /// <summary>The entry of each rating, the ones that were cleared too. A year-end rating has no term.</summary>
+    public required IReadOnlyDictionary<(Guid Class, Guid? Term, Guid Enrolment), Guid> RatingEntries { get; init; }
+
     public required IReadOnlyDictionary<(Guid Class, Guid Term), TermState> States { get; init; }
 
     public bool IsDescriptive => Policy.IsGiven && Policy.Value.Descriptive is not null;
