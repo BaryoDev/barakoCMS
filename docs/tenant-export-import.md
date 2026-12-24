@@ -636,7 +636,7 @@ find every one.
 
 `TenantImportFileTests` covers this.
 
-## Still to do under #897
+## Still to do (#1690)
 
 Checking an archive, the routes, the writing of the documents of an archive, members and the bytes of files are done. Still to
 do: move, a transfer key for connector secrets, a chunked import for tenants over the entry limit, tenant-admin
