@@ -90,7 +90,7 @@ const plainer = (field, text) => /\(rule '\w+'\)/.test(text) ? `This is not writ
 
 function around(f, box) {
   const notes = [f.type === 'pick' && h('datalist', { id: `${box.id}-list` }, f.options.map(([, text]) => h('option', { value: text }))), h('p.error', { id: `${box.id}-error`, hidden: true }), f.hint && h('p.hint', null, f.hint)];
-  return h(f.type === 'long' ? 'div.all' : 'div', null, h('label', { for: box.id }, f.label, !f.required && f.type !== 'password' && h('span.optional', null, ' (if any)')), box, notes);
+  return h({ long: 'div.all', pick: 'div.two-wide' }[f.type] ?? 'div', null, h('label', { for: box.id }, f.label, !f.required && f.type !== 'password' && h('span.optional', null, ' (if any)')), box, notes);
 }
 
 const YES_NO = [['', 'Choose'], ['yes', 'Yes'], ['no', 'No']];

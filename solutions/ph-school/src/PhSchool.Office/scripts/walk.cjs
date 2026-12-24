@@ -65,7 +65,7 @@ async function office(browser, width, role, school = 'sample-one') {
   const it = {
     page, log, width, role, refusals: 0,
     tab: async name => { await page.click(`#tabs >> text="${name}"`); await quiet(page); },
-    field: (name, value) => page.locator(`[data-field=${name}]:visible`).last()[/^\w/.test(name) && value?.label ? 'selectOption' : 'fill'](value),
+    field: (name, value) => page.locator(`[data-field=${name}]:visible`).last()[typeof value === 'object' ? 'selectOption' : 'fill'](value),
     shot: async name => {
       const sideways = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       is(`${role} ${width} ${name} scrolls sideways`, sideways, 0);

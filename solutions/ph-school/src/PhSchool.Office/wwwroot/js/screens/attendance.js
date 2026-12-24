@@ -25,7 +25,7 @@ async function draw(office) {
   return [
     top('Attendance', 'One day of one section. Nothing is saved until you press Save.'),
     h('div.entry.space-below', null, h('div', null, h('label', { for: 'section' }, 'Section'), chooser), h('div', null, h('label', { for: 'day' }, 'Day'), day),
-      h('div.actions', null, button('Day before', () => move({ day: dayAfter(page.day, -1) })), button('Day after', () => move({ day: dayAfter(page.day, 1) })))),
+      h('div.actions.level', null, button('Day before', () => move({ day: dayAfter(page.day, -1) })), button('Day after', () => move({ day: dayAfter(page.day, 1) })))),
     page.box,
   ];
 }

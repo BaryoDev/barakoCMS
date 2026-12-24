@@ -99,8 +99,27 @@ async function leaving(world, t) {
     t.is(`the server after ${to}`, (await api.get(`/api/schools/learners/${found}/record`)).enrolments[0].status, to);
     if (to === 'Dropped') await o.shot('dropped');
   }
+  await papersAndHealth(o, t, api, world, open, names[2]);
+  await open(names[3]);
   t.ok('a cancelled learner can apply again', await page.locator('[data-field=GradeLevel]').count());
   await o.end();
+}
+
+async function papersAndHealth(o, t, api, world, open, name) {
+  const { page } = o;
+  await o.tab('School set-up');
+  await t.press(page, '[data-part=papers]');
+  await add(o, t, 'document-requirement', { Code: `s${world.run}`, Name: `Sample paper ${world.run}`, NeededFor: { index: 1 }, Blocks: { label: 'No' } });
+  const learner = await open(name).then(() => page.evaluate(() => history.state.with.learner));
+  const paper = page.locator(`[data-paper="s${world.run}"]`);
+  t.is('a new paper is missing', await paper.locator('[aria-pressed=true]').innerText(), 'Missing');
+  const saved = async () => (await api.get(`/api/contents?contentType=learner-document&filter[Learner][eq]=${learner}`)).items.map(i => i.data.Status);
+  for (const [text, status] of [['Received', 'received'], ['Waived', 'waived']]) {
+    await paper.locator(`text="${text}"`).click();
+    await t.quiet(page);
+    t.is(`the paper is ${status}`, [await paper.locator('[aria-pressed=true]').innerText(), await saved()], [text, [status]]);
+  }
+  await o.shot('papers-of-a-learner');
 }
 
 module.exports = { principal, leaving };

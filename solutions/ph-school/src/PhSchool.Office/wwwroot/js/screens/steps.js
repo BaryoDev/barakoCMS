@@ -120,6 +120,7 @@ export async function yearSteps(office, learner, { ondone }) {
         ['Section', sectionName(sections.find(s => s.id === now.Section))],
         ['The learner is', originWords(now.Origin)],
         now.EnrolledOn && ['Enrolled on', shortDate(now.EnrolledOn)],
+        now.CompletedOn && ['Completed on', shortDate(now.CompletedOn)],
         now.LeftOn && ['Left on', shortDate(now.LeftOn)],
         now.LeaveReason && ['Reason', now.LeaveReason],
       ])),

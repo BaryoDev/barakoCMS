@@ -51,7 +51,26 @@ async function teacher(world, t) {
   t.is('nothing is left to save', await t.text(page, '#save-scores'), 'Every score is saved');
   await o.shot('scores');
 
-  await boxes.nth(3).fill('9');
+  // A refused batch is sent again one by one, and a score that changed elsewhere is not written over.
+  await page.route('**/api/contents/batch', route => route.fulfill({ status: 400, contentType: 'application/json', body: '{"errors":[]}' }));
+  await boxes.nth(3).fill('8');
+  await boxes.nth(4).fill('7');
+  await t.press(page, '#save-scores');
+  await page.waitForSelector('#outcome .done');
+  t.is('the refused batch is saved one by one', await scores(), [17, 20, 12.5, 8]);
+  await page.unroute('**/api/contents/batch');
+  o.refusals++;
+  const item = (await api.get(`/api/contents?contentType=class-record-item&filter[Title][eq]=${encodeURIComponent(title)}`)).items[0].id;
+  const mine = (await api.get(`/api/contents?contentType=score&filter[Item][eq]=${item}&pageSize=100`)).items.find(s => s.data.Enrolment === learners[0].enrolmentId);
+  await api.ask('PUT', `/api/contents/${mine.id}`, { data: { ...mine.data, Points: 5 } });
+  await boxes.nth(0).fill('6');
+  await t.press(page, '#save-scores');
+  t.ok('a score changed elsewhere is told', (await t.text(page, '#outcome')).includes('Somebody else saved 5 here'));
+  t.is('and not written over', (await scores())[0], 5);
+  await t.press(page, '#save-scores');
+  t.is('a second save replaces it', (await scores())[0], 6);
+
+  await boxes.nth(5).fill('9');
   o.log.dialog = null;
   await t.press(page, '#tabs >> text="Attendance"');
   t.ok('leaving with an unsaved score asks first', o.log.dialog?.includes('not saved'));

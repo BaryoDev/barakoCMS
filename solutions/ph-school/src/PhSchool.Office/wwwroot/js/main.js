@@ -133,6 +133,15 @@ async function open() {
   await draw(true);
 }
 
+// A mistake in the page itself. The details stay out of the console, since they could hold a name.
+for (const kind of ['error', 'unhandledrejection']) {
+  addEventListener(kind, e => {
+    e.preventDefault();
+    say('Something in this page went wrong. Nothing you typed is lost while it is open. Look whether the last thing was saved, and tell whoever looks after the system.', true);
+    scrollTo(0, 0);
+  });
+}
+
 addEventListener('popstate', e => {
   if (!office.me) return;
   if (!mayLeave()) { history.pushState(here, '', `#${here.screen}`); return; }

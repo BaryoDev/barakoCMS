@@ -125,6 +125,17 @@ async function cashier(world, t) {
   t.ok('the reason is text', (await t.text(page, '#lines')).includes(t.NASTY));
   t.is('dues shown', (await page.locator('#dues tbody td').allInnerTexts()).map(x => x.trim()), now.dues.filter(d => d.remaining > 0).map(d => t.peso(d.remaining)));
   await o.shot('account');
+  await t.press(page, '#other');
+  await o.field('Kind', { label: 'Discount for the family' });
+  await o.field('Amount', '99.80');
+  await o.field('EntryDate', '2027-06-22');
+  await o.field('ReferenceNumber', `SAMPLE-D-${world.run}`);
+  await o.field('Description', 'Sample discount');
+  await o.shot('discount');
+  await t.press(page, '#working button[type=submit]');
+  await t.saved(page);
+  t.is('owed after a discount', await t.text(page, '#family-owes'), '₱19,400.00');
+  t.is('the server agrees after the discount', (await statement('2027-06-22')).familyOwes, 19400);
   await lostAnswer(o, t, statement);
   await o.end();
 }
@@ -149,7 +160,7 @@ async function lostAnswer(o, t, statement) {
   t.is('the amount is still there', await page.inputValue('[data-field=amount]'), '100');
   await t.press(page, '#working button[type=submit]');
   await t.saved(page);
-  t.is('it is posted once', (await statement('2027-06-23')).familyOwes, 19399.8);
+  t.is('it is posted once', (await statement('2027-06-23')).familyOwes, 19300);
   await page.unroute('**/payments');
   o.log.console = o.log.console.filter(m => !m.includes('ERR_FAILED'));
 }
@@ -182,6 +193,15 @@ async function enrolNow(world, t) {
   await t.press(page, '#this-year button[type=submit]');
   await t.saved(page);
   t.is('status after enrolling', await page.getAttribute('#this-year [data-status]', 'data-status'), 'Enrolled');
+  await page.reload();
+  await page.waitForSelector('#measurings button');
+  await t.press(page, '#measurings button');
+  await o.field('MeasuredOn', '2027-06-21');
+  await o.field('WeightKg', '40.5');
+  await o.field('HeightCm', '150');
+  await t.press(page, '#measurings button[type=submit]');
+  await page.waitForSelector('#measurings .done');
+  t.ok('the measuring is listed', (await t.text(page, '#measurings table')).includes('40.5 kg'));
   await o.end();
 }
 

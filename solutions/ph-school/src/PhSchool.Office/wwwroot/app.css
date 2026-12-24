@@ -210,3 +210,5 @@ td>.link{white-space:nowrap}
 @media(max-width:600px){.with-note,.with-note input,.with-note .mark{width:100%}}
 .wider>*+*{margin-top:36px}
 .message li,.note li{overflow-wrap:anywhere}
+@media(min-width:600px){.two-wide{grid-column:span 2}}
+.level{align-self:end}
