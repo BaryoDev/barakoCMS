@@ -454,6 +454,7 @@ public class WorkflowPollPlumbingTests(IntegrationTestFixture fixture) : IAsyncD
         WorkflowWaitLimits.MinPollInterval.Should().Be(TimeSpan.FromMinutes(1));
         WorkflowWaitLimits.MaxPollInterval.Should().Be(TimeSpan.FromHours(24));
         WorkflowWaitLimits.PollTimeLimit.Should().Be(TimeSpan.FromSeconds(10));
+        WorkflowWaitLimits.PollTryTimeLimit.Should().BeLessThan(WorkflowWaitLimits.PollTimeLimit, "the request must time out by itself before the poll is cut off");
 
         static IConfiguration Config(string value) => new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { [WorkflowWaitLimits.MaxPollingRunsKey] = value }).Build();

@@ -825,6 +825,7 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
 
     [Theory]
     [InlineData("Ssn", false)]
+    [InlineData("data.Ssn", false)] // the form a workflow fills in, which Job must keep as written
     [InlineData("Perk", false)]
     [InlineData("Vault", true)]
     public async Task A_job_that_reads_a_field_the_connector_may_not_send_is_refused_at_save_and_at_open(string field, bool granted)
