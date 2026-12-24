@@ -7,7 +7,6 @@ using barakoCMS.Infrastructure.Schema;
 using barakoCMS.Infrastructure.Viewers;
 using barakoCMS.Models;
 using FluentAssertions;
-using JasperFx;
 using Marten;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
@@ -30,7 +29,7 @@ public class PublicListColumnsTests
     private const string Other = "acme";
 
     /// <summary>The tenant id a request with no tenant header reads.</summary>
-    private const string Home = StorageConstants.DefaultTenantId;
+    private const string Home = JasperFx.StorageConstants.DefaultTenantId;
 
     /// <summary>Only the statement over the list columns names this.</summary>
     private const string Marker = "list_created";
