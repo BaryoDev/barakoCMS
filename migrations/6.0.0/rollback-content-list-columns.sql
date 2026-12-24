@@ -4,7 +4,8 @@
 -- them again. An older build does not know the columns and refuses to start while they are there. Run
 -- rollback-content-slug-key.sql, which removes the slug key, and then this file, both before starting
 -- the older image. Then remove the ledger rows from the 6.0 image with db-migrate --forget for
--- core/6.0.0/content-list-columns, core/6.0.0/content-list-vacuum and core/6.0.0/content-slug-key.
+-- core/6.0.0/content-list-columns, core/6.0.0/content-list-counts, core/6.0.0/content-list-vacuum and
+-- core/6.0.0/content-slug-key.
 --
 -- The triggers of content-list-counts.sql read these columns, so they are dropped here too: left in
 -- place, every write of an entry would fail. rollback-content-list-counts.sql removes the rest.
