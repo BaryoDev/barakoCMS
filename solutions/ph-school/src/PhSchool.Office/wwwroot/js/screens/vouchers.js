@@ -3,13 +3,10 @@ import { button, facts, figure, fill, h, linkButton, message, table, top } from 
 import { recordList } from '../list.js';
 import { kept, learners, nameOf, staffMember } from '../records.js';
 import { byName, count, grade, peso, plainWords, shortDate, sumOf, today, yearName } from '../words.js';
+import { countsOf, findingsOf } from './findings.js';
 import { partButtons } from './parts.js';
 
 const GUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g;
-const HEADINGS = { Error: ['mistake', 'Mistakes to correct before an auditor finds them'], Warning: ['warning', 'Look at these'], Info: ['note', 'Good to know'] };
-
-// The answer names the records. An id is left where the role may not know the name.
-const say = text => text?.replace(GUID, 'a record your role cannot see').replace(/\b\d{4}-\d{2}-\d{2}\b/g, shortDate);
 
 const NOTHING = 'Nothing to check yet: no billing lines for this school year.';
 const saidOf = c => c.billingLines === 0 ? NOTHING
@@ -23,12 +20,8 @@ async function check(office) {
     const answer = await get(`/api/schools/vouchers/check?schoolYear=${office.year.StartYear}&asOf=${asOf}`);
     const looked = answer.checked;
     box.classList.remove('busy');
-    const found = answer.errors || looked.billingLines ? ` ${count(answer.errors, 'mistake')}, ${count(answer.warnings, 'warning')} and ${count(answer.notes, 'note')} on ${shortDate(answer.asOf)}.` : '';
-    fill(box, h(looked.billingLines ? 'p.space-below' : 'p.note.space-below', { role: 'status', id: 'check-counts' }, saidOf(looked), found),
-      Object.entries(HEADINGS).map(([severity, [, heading]]) => {
-        const found = answer.findings.filter(f => f.severity === severity);
-        return found.length > 0 && h('section', null, h('h3', { class: 'space-below' }, heading), found.map(f => finding(office, f)));
-      }));
+    const found = answer.errors || looked.billingLines ? ` ${countsOf(answer)} on ${shortDate(answer.asOf)}.` : '';
+    fill(box, h(looked.billingLines ? 'p.space-below' : 'p.note.space-below', { role: 'status', id: 'check-counts' }, saidOf(looked), found), findingsOf(office, answer.findings));
   }
   await look(day.value);
   return [
@@ -37,14 +30,6 @@ async function check(office) {
     box,
   ];
 }
-
-const finding = (office, f) => {
-  const learner = f.records.find(r => r.kind === 'Learner')?.id;
-  return h(`article.finding.${f.severity}`, { 'data-code': f.code }, h('b', null, say(f.problem)),
-    h('dl', null, h('dt', null, 'What it saw'), h('dd', null, say(f.evidence)), h('dt', null, 'What to do'), h('dd', null, say(f.action)),
-      f.rule && [h('dt', null, 'Rule'), h('dd', null, `${f.rule.title}${f.rule.paragraph ? `, ${f.rule.paragraph}` : ''}`)]),
-    learner && office.me.reads('learner') && office.me.reads('enrolment') && linkButton('Open the learner', () => office.go('learners', { learner })));
-};
 
 async function given(office) {
   const [enrolments, { byId }] = await Promise.all([kept('enrolment', { SchoolYear: office.year.id }), learners()]);
