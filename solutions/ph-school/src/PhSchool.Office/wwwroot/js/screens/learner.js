@@ -1,4 +1,4 @@
-import { Refused, get, post } from '../api.js';
+import { Refused, get } from '../api.js';
 import { button, done, facts, fill, h, linkButton, message, table, top } from '../dom.js';
 import { editor, panel } from '../editor.js';
 import { form } from '../form.js';
@@ -8,6 +8,9 @@ import { change, create, enrolmentsOf, kept, learners as allLearners, nameOf, op
 import { byName, grade, recordCode, shortDate, today, yearName } from '../words.js';
 import { statusTag } from './learners.js';
 import { releaseAdvice, yearSteps } from './steps.js';
+
+// Not a rule of anybody, only wide enough for a child in school, to catch weight and height typed in each other's box.
+const farFrom = (least, most, what) => value => value < least || value > most ? `Children in school mostly have a ${what} between ${least} and ${most}.` : '';
 
 const NEEDED_FOR = { applying: 'to apply', assessment: 'before the fees', enrolment: 'to enrol' };
 
@@ -140,29 +143,32 @@ async function measurings(office, id) {
   const enrolment = office.year && (await enrolmentsOf(id, office.year.id)).find(e => e.state === 'Enrolled');
   async function draw(news) {
     const { measurings: rows } = await get(`/api/schools/learners/${id}/health`);
-    const add = () => {
+    // Nobody reads a health record as an entry, only here, so there is no version to send back with a change.
+    const measure = old => {
       const node = form({
         fields: [
-          { name: 'MeasuredOn', label: 'Measured on', type: 'date', value: today(), required: true },
-          { name: 'WeightKg', label: 'Weight in kilograms', type: 'number', required: true },
-          { name: 'HeightCm', label: 'Height in centimetres', type: 'number', required: true },
-          { name: 'Remarks', label: 'Remarks', max: 500 },
+          { name: 'MeasuredOn', label: 'Measured on', type: 'date', value: old?.measuredOn ?? today(), within: office.year, required: true },
+          { name: 'WeightKg', label: 'Weight in kilograms', type: 'number', value: old?.weightKg, unit: 'kg', odd: farFrom(10, 120, 'weight in kilograms'), required: true },
+          { name: 'HeightCm', label: 'Height in centimetres', type: 'number', value: old?.heightCm, unit: 'cm', odd: farFrom(75, 200, 'height in centimetres'), required: true },
+          { name: 'Remarks', label: 'Remarks', max: 500, value: old?.remarks },
         ],
-        action: 'Save the measuring', cancel: () => draw(),
+        action: old ? 'Save the change' : 'Save the measuring', cancel: () => draw(),
         async save(values, key) {
-          await post('/api/contents', { contentType: 'health-record', data: { Enrolment: enrolment.id, ...values } }, key);
-          return () => draw('The measuring is saved.');
+          if (old) await change('health-record', old.id, { Enrolment: old.enrolmentId, ...values }, null, key);
+          else await create('health-record', { Enrolment: enrolment.id, ...values }, key);
+          return () => draw(old ? 'The measuring is changed.' : 'The measuring is saved.');
         },
       });
-      fill(box, panel('Add a measuring', node));
+      fill(box, panel(old ? 'Change a measuring' : 'Add a measuring', node));
       node.querySelector('input').focus();
     };
     fill(box, h('h3', null, 'Weight and height'), h('p.hint.space-below', null, 'Private health data of a child, for School Form 8 only.'), news && h('div.space-below', null, done(news)),
       table({ empty: 'Nothing measured yet.' }, [
         { label: 'Date', cell: m => shortDate(m.measuredOn) }, { label: 'Weight', num: true, cell: m => `${m.weightKg} kg` }, { label: 'Height', num: true, cell: m => `${m.heightCm} cm` },
         { label: 'Remarks', cell: m => m.remarks },
+        ...(office.me.changes('health-record') ? [{ label: '', cell: m => linkButton('Change', () => measure(m), { 'aria-label': `Change the measuring of ${shortDate(m.measuredOn)}` }) }] : []),
       ], rows),
-      enrolment && office.me.creates('health-record') && h('p.space-above', null, button('Add a measuring', add)));
+      enrolment && office.me.creates('health-record') && h('p.space-above', null, button('Add a measuring', () => measure())));
   }
   await draw();
   return box;

@@ -42,7 +42,7 @@ function askFor(place, { fixed, title, text, more }) {
       const entry = form({
         fields: [{ name: 'code', label: 'Code from your authenticator app', required: true, autocomplete: 'one-time-code', inputmode: 'numeric' }],
         action: 'Go on', cancel: first,
-        async save({ code }) { await answerCode(school, challenge, code); finish(); },
+        async save({ code }) { await answerCode(school, challenge, code.replace(/\s/g, '')); finish(); },
       });
       fill(place, h('div.wide.narrow', null, h('h2', { class: 'space-below' }, 'One more step'), entry));
       entry.box('code').focus();

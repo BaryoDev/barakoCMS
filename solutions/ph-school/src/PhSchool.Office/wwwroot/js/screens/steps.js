@@ -74,6 +74,10 @@ async function stepForm(office, enrolment, to, after, cancel) {
       words.reason && { name: 'reason', label: words.reason, type: 'long', required: true, max: 500 },
     ],
     action: words.action, cancel,
+    sure: () => to === 'Completed' && {
+      title: 'Is the school year over for this learner?', yes: 'Yes, mark it as completed',
+      text: 'After this the learner is no longer counted as enrolled and cannot be moved, dropped or transferred in this school year. There is no button here to take it back.',
+    },
     async save(values, key) {
       const answer = await post(`/api/schools/enrolments/${enrolment.id}/steps`, { to, ...values }, key);
       forgetPlace(enrolment.Learner);

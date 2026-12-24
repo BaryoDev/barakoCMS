@@ -124,7 +124,8 @@ async function open() {
     $('folder').classList.add('quiet-folder');
     await signInPage();
   }
-  onSignInNeeded(async () => { await signInPage('Sign in to go on.'); });
+  let asking = null;
+  onSignInNeeded(() => asking ??= signInPage('Sign in to go on.').finally(() => { asking = null; }));
   office.me = await whoAmI();
   const again = why => signInOver(office.me, signedInSchool() ?? office.me.tenant, why);
   onSignInNeeded(() => again('You were signed out.'));

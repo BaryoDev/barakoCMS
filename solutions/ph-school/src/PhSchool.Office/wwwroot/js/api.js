@@ -43,7 +43,7 @@ export function newId() {
 // A duplicated tab copies sessionStorage, and two tabs spending one refresh token would sign both out.
 // The tab that holds the lock goes on; the copy has to sign in for itself.
 export async function claimTab() {
-  if (kept && !wasUsedJustNow()) await signOut();
+  if (kept && (!kept.refresh || !wasUsedJustNow())) await signOut();
   if (!kept || !navigator.locks) return;
   for (let tries = 0; tries < 8; tries++) {
     if (await holdTab()) return;
@@ -186,12 +186,16 @@ const token = async () => {
  * `asks` says that a POST only asks something, so it may be sent again without a key.
  */
 export async function call(method, path, { body, key, file, headers, asks = method === 'GET' } = {}) {
-  const once = async () => send(method, path, {
-    school: kept?.school, token: await token(),
-    body: file ?? (body === undefined ? undefined : JSON.stringify(body)),
-    type: file ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : body === undefined ? undefined : 'application/json',
-    headers: { ...(key && { 'Idempotency-Key': key }), ...headers },
-  });
+  const once = async () => {
+    // First, since a sign-in on the way can be to another school.
+    const bearer = await token();
+    return send(method, path, {
+      school: kept?.school, token: bearer,
+      body: file ?? (body === undefined ? undefined : JSON.stringify(body)),
+      type: file ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : body === undefined ? undefined : 'application/json',
+      headers: { ...(key && { 'Idempotency-Key': key }), ...headers },
+    });
+  };
   const request = () => asks || key ? patiently(once) : once();
   let response = await request();
   if (response.status === 401) {
@@ -215,8 +219,8 @@ export function lock() {
 
 export async function signOut() {
   try {
-    if (kept && !access) await refresh();
-    if (kept) await send('POST', '/api/auth/logout', { school: kept.school, token: access?.token });
+    if (kept?.refresh && !access) await refresh();
+    if (access) await send('POST', '/api/auth/logout', { school: kept.school, token: access.token });
   } catch { /* The tokens are dropped here in any case. */ }
   access = null;
   keep(null);

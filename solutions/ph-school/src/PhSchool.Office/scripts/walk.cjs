@@ -53,7 +53,7 @@ async function office(browser, width, role, school = 'sample-one') {
   page.on('dialog', d => { log.dialog = d.message(); d.accept(); });
   waiting.set(page, new Set());
   for (const over of ['requestfinished', 'requestfailed']) page.on(over, r => waiting.get(page).delete(r));
-  page.on('request', r => { waiting.get(page).add(r); log.urls.push(r.url()); if (!r.url().startsWith(URL_) && !r.url().startsWith('blob:')) log.outside.push(r.url()); });
+  page.on('request', r => { if (r.isNavigationRequest()) waiting.get(page).clear(); waiting.get(page).add(r); log.urls.push(r.url()); if (!r.url().startsWith(URL_) && !r.url().startsWith('blob:')) log.outside.push(r.url()); });
   // The list of staff is asked for, and may not be in the server yet.
   page.on('response', r => { if (r.status() === 404 && r.url().endsWith('/api/schools/staff')) it.refusals++; });
   await page.goto(URL_);
@@ -98,7 +98,9 @@ async function office(browser, width, role, school = 'sample-one') {
 // Playwright counts a page as idle once and for all, so the walk counts the open requests itself.
 const waiting = new WeakMap();
 const quiet = async page => {
+  const until = Date.now() + 60_000;
   for (let still = 0; still < 3;) {
+    if (Date.now() > until) throw new Error(`Still open: ${[...waiting.get(page)].map(r => `${r.method()} ${r.url()}`).join(', ')}`);
     await page.waitForTimeout(40);
     still = waiting.get(page).size ? 0 : still + 1;
   }

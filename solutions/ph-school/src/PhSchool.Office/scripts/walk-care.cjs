@@ -30,6 +30,18 @@ async function keepsWhatIsStored(world, t) {
   const id = await made('section', before);
   const o = await t.office('principal');
   const { page } = o;
+  // On the second page of a long list first, and then on none.
+  const people = Array.from({ length: 120 }, (_, i) => ({ userId: i === 110 ? adviser : `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, displayName: i === 110 ? 'Kunwari Guro' : `Kathang Tao ${i}`, roles: [] }));
+  await page.route('**/api/schools/staff*', route => {
+    const ask = new URL(route.request().url()).searchParams;
+    const [size, at] = [Number(ask.get('pageSize') ?? 20), Number(ask.get('page') ?? 1)];
+    return route.fulfill({ json: { items: people.slice((at - 1) * size, at * size), page: at, pageSize: size, totalItems: people.length } });
+  });
+  await o.tab('School set-up');
+  await t.press(page, '[data-part=sections]');
+  await t.press(page, `#table-section tr:has-text("${before.Name}") button`);
+  t.ok('an adviser far down the list of staff is found', (await page.locator('[data-field=Adviser] option:checked').innerText()).startsWith('Kunwari Guro'));
+  people.length = 0;
   await page.route('**/api/schools/staff*', route => route.fulfill({ json: { items: [], page: 1, pageSize: 100, totalItems: 0 } }));
   await o.tab('School set-up');
   await t.press(page, '[data-part=sections]');
@@ -202,6 +214,60 @@ async function strangeDates(world, t) {
   await o.end();
 }
 
+async function measuredWrong(world, t) {
+  const { api, made, year } = await start(world, t);
+  const learner = await made('learner', { LastName: `Sukat${world.run}`, FirstName: 'Subok', Sex: 'male', BirthDate: '2015-01-05' });
+  const enrolment = await made('enrolment', { Learner: learner, SchoolYear: year, GradeLevel: 9, Origin: 'new' });
+  await made('health-record', { Enrolment: enrolment, MeasuredOn: '2027-07-01', WeightKg: 130, HeightCm: 35 });
+  const o = await t.office('registrar');
+  const { page } = o;
+  await page.fill('#search', `Sukat${world.run}`);
+  await t.press(page, `[data-learner="${learner}"]`);
+  await t.press(page, '#measurings button:text("Change")');
+  await o.field('WeightKg', '35');
+  await page.click('#measurings button[type=submit]');
+  await t.quiet(page);
+  t.ok('a strange height is asked about', (await t.text(page, '#measurings .message')).includes('Is 35 cm right?'));
+  await o.shot('strange-height');
+  await page.click('#measurings .message button >> nth=0');
+  await o.field('HeightCm', '130');
+  await t.press(page, '#measurings button[type=submit]');
+  await page.waitForSelector('#measurings .done');
+  const rows = (await api.get(`/api/schools/learners/${learner}/health`)).measurings;
+  t.is('the measuring is corrected and not added', rows.map(r => [r.weightKg, r.heightCm]), [[35, 130]]);
+  await o.end();
+}
+
+// Reload while locked, then somebody else signs in, here of another school.
+async function anotherPerson(world, t) {
+  const o = await t.office('registrar');
+  const { page } = o;
+  await page.evaluate(() => { const kept = JSON.parse(sessionStorage.getItem('school-office')); sessionStorage.setItem('school-office', JSON.stringify({ ...kept, refresh: '' })); });
+  await page.reload();
+  await page.waitForSelector('[data-field=password]');
+  await page.fill('[data-field=school]', 'sample-two');
+  await page.fill('[data-field=username]', 'cashier@sample-two.example');
+  await page.fill('[data-field=password]', world.password);
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#tabs a');
+  await t.quiet(page);
+  t.is('one sign-in is enough for somebody else', await page.locator('[data-field=password]').count(), 0);
+  t.ok('and opens their own school', (await t.text(page, '#school')).includes('Two') && await page.locator('#search').count() === 1);
+  await page.click('#sign-out');
+  await page.waitForSelector('[data-field=password]');
+
+  let code = null;
+  await page.route('**/api/auth/login', route => route.fulfill({ json: { requiresMfa: true, mfaChallengeToken: 'sample' } }));
+  await page.route('**/api/auth/mfa/verify', route => { code = route.request().postDataJSON().code; return route.fulfill({ status: 401, json: {} }); });
+  await page.fill('[data-field=username]', 'cashier@sample-two.example');
+  await page.fill('[data-field=password]', 'sample');
+  await page.keyboard.press('Enter');
+  await page.fill('[data-field=code]', '123 456');
+  await page.keyboard.press('Enter');
+  await t.quiet(page);
+  t.is('a code typed with a space is sent without it', code, '123456');
+}
+
 async function tabLeftBehind(world, t) {
   const o = await t.office('registrar');
   const { page } = o;
@@ -216,4 +282,4 @@ async function tabLeftBehind(world, t) {
   t.is('and forgets the session', await page.evaluate(() => sessionStorage.length), 0);
 }
 
-module.exports = { keepsWhatIsStored, rightChild, postedOnce, steppedOnce, strangeDates, tabLeftBehind };
+module.exports = { keepsWhatIsStored, rightChild, postedOnce, steppedOnce, strangeDates, measuredWrong, anotherPerson, tabLeftBehind };

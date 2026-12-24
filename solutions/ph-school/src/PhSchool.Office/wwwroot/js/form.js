@@ -7,21 +7,23 @@ import { changed, settled } from './work.js';
 
 let made = 0;
 // Days a person said are right, so a pile of receipts of one day is asked about once.
-const sureOf = new Set();
+const sureDays = new Set();
 
 /*
  * A form that keeps what was typed when a save fails. A field is
  * { name, label, type, value, options, required, hint, max } with type text, long, date, month, money, number, whole, grade, choice, yesno, pick or password.
- * A date with `within`, a school year, asks before it takes a day after today or outside that year.
+ * A date with `within`, a school year, asks before it takes a day after today or outside that year. A field
+ * with `odd(value)` asks when that gives a reason, and `sure(values)` gives what is asked before every save.
  * `save(values, key, touched)` gets money as a number of pesos, and the names of the boxes the person changed.
  * It may return what to do once the form is settled, or 'stay' to keep the form open without a complaint.
  * `cancel(unsure)` is told when an answer was lost, so the place can show what the server has.
  */
-export function form({ fields, action, save, cancel, wide, check, onedit }) {
+export function form({ fields, action, save, cancel, wide, check, onedit, sure }) {
   const name = `form-${++made}`;
   const shown = fields.filter(Boolean).map(f => f.options ? { ...f, options: options(f) } : f);
   const boxes = new Map(shown.map(f => [f.name, control(f, `${name}-${f.name}`)]));
   const trouble = h('div.all');
+  let answered = null;
   const go = h('button.main', { type: 'submit' }, typeof action === 'string' ? action : action({}));
   const values = () => Object.fromEntries(shown.map(f => [f.name, boxes.get(f.name).value]));
   const first = values();
@@ -50,12 +52,24 @@ export function form({ fields, action, save, cancel, wide, check, onedit }) {
     (first ?? box).focus();
   };
 
-  function asksAboutDays(read) {
-    const odd = shown.filter(f => f.type === 'date' && f.within && read[f.name] && !sureOf.has(read[f.name])).map(f => ({ f, day: read[f.name], why: oddDay(read[f.name], f.within) })).find(x => x.why);
-    if (!odd) return false;
-    const box = message(`Is ${shortDate(odd.day)} right?`, [], h('p', null, odd.why), h('p.actions.space-above', null,
-      button('Change the date', () => { trouble.replaceChildren(); boxes.get(odd.f.name).focus(); }),
-      button(`Yes, ${shortDate(odd.day)} is right`, () => { sureOf.add(odd.day); node.requestSubmit(); }, { 'data-sure': true })));
+  // One question for everything that looks mistyped. The answer holds for these values only.
+  function asksFirst(read) {
+    const asked = JSON.stringify(read);
+    if (answered === asked) return false;
+    const odd = shown.map(f => ({ f, why: oddity(f, read[f.name]) })).filter(x => x.why);
+    const last = sure?.(read);
+    if (!odd.length && !last) return false;
+    const yes = () => {
+      answered = asked;
+      for (const { f } of odd) if (f.within) sureDays.add(read[f.name]);
+      node.requestSubmit();
+    };
+    const back = () => { trouble.replaceChildren(); (odd.length ? boxes.get(odd[0].f.name) : go).focus(); };
+    const names = odd.map(({ f }) => shownAs(f, read[f.name]));
+    const box = message([...names.map(name => `Is ${name} right?`), last?.title].filter(Boolean).join(' '), [],
+      h('p', null, [...new Set(odd.map(x => x.why))].join(' ')), last && h('p', null, last.text),
+      h('p.actions.space-above', null, button(odd.length ? 'Change it' : 'Go back', back),
+        button(last ? last.yes : names.length === 1 ? `Yes, ${names[0]} is right` : 'Yes, they are right', yes, { 'data-sure': true })));
     trouble.replaceChildren(box);
     box.focus();
     return true;
@@ -69,7 +83,7 @@ export function form({ fields, action, save, cancel, wide, check, onedit }) {
     const names = touched();
     const { read, problems } = readAll(shown, values(), check, names);
     if (problems.length) { refuse('Not saved yet', problems); return; }
-    if (asksAboutDays(read)) return;
+    if (asksFirst(read)) return;
     go.disabled = true;
     node.classList.add('busy');
     let next = null;
@@ -124,6 +138,9 @@ function options(f) {
   if (f.value == null || f.value === '' || all.some(o => String(o[0]) === String(f.value))) return all;
   return [...all, [f.value, f.gone ?? 'Chosen before, and no longer on this list']];
 }
+
+const oddity = (f, value) => value === undefined ? '' : f.within ? !sureDays.has(value) && oddDay(value, f.within) : f.odd?.(value);
+const shownAs = (f, value) => f.type === 'date' ? shortDate(value) : `${value}${f.unit ? ` ${f.unit}` : ''}`;
 
 const YES_NO = [['', 'Choose'], ['yes', 'Yes'], ['no', 'No']];
 

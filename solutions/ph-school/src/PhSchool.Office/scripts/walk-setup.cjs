@@ -94,6 +94,14 @@ async function leaving(world, t) {
       await t.saved(page);
       t.ok('the section changed', (await t.text(page, '#this-year .facts')).includes(`Moved ${world.run}`));
     }
+    if (to === 'Completed') {
+      await t.press(page, '[data-step=Completed]');
+      await o.field('on', values.on);
+      await page.click('#this-year .panel button[type=submit]');
+      t.ok('completing asks once more', (await t.text(page, '#this-year .message')).includes('Is the school year over for this learner?'));
+      await o.shot('complete');
+      await page.click('#this-year .panel button:text("Cancel")');
+    }
     t.is(`the screen after ${to}`, await step(to, values), to);
     const found = (await api.get(`/api/contents?contentType=learner&filter[LastName][eq]=${names[i]}`)).items[0].id;
     t.is(`the server after ${to}`, (await api.get(`/api/schools/learners/${found}/record`)).enrolments[0].status, to);
