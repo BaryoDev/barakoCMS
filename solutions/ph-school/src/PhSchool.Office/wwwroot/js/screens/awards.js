@@ -38,7 +38,7 @@ async function draw(office, level, box, news) {
     h('div', null, news && h('div.space-below', null, done(news)),
       h('p.space-below', { role: 'status', id: 'award-counts' }, `${count(a.learners, 'learner')} looked at: ${count(a.awardees.length, 'award')}, ${a.notDecided.length} not decided yet, ${a.notQualified.length} without.`),
       a.notes.length > 0 && h('div.note', null, a.notes.map(n => h('p', null, n)))),
-    a.learners > 0 && h('div', null, table({ id: 'awardees', caption: 'Get the academic award', empty: 'Nobody yet.' }, [
+    a.learners > 0 && h('div', null, table({ id: 'awardees', caption: 'Get the academic award', empty: 'Nobody has the academic award yet.' }, [
       { label: 'Learner', cell: named }, { label: 'About it', cell: l => could.has(l.enrolmentId) && 'Another answer to a rule that is not confirmed could change this.' },
     ], a.awardees), h('p.hint.space-above', null, 'By name, without a rank.')),
     reasonsOf('not-decided', 'Not decided yet', a.notDecided), reasonsOf('not-qualified', 'Without the award', a.notQualified),

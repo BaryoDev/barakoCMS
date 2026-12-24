@@ -40,7 +40,7 @@ async function drawAccount(page, news, flags) {
   const redraw = (text, more) => drawAccount(page, text, more);
   fill(box,
     top(h('span.name', null, name), `Account for ${yearName(office.year.StartYear)}, up to ${shortDate(s.asOf)}`, h('div.actions', null,
-      h('div', null, h('label', { for: 'as-of' }, 'Show it up to'), h('input', { id: 'as-of', type: 'date', value: s.asOf, onchange: e => { if (e.target.value) { page.asOf = e.target.value; redraw(); } } })),
+      h('div.on-screen', null, h('label', { for: 'as-of' }, 'Show it up to'), h('input', { id: 'as-of', type: 'date', value: s.asOf, onchange: e => { if (e.target.value) { page.asOf = e.target.value; redraw(); } } })),
       button('Print', () => window.print(), { id: 'print' }))),
     figures(s),
     news && h('div.space-below', null, news), flagNotes(flags),

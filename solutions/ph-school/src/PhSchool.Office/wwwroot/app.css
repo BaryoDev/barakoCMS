@@ -213,7 +213,6 @@ textarea[aria-invalid=true],select[aria-invalid=true]{border-color:var(--red);ba
 #cover{position:fixed;inset:0;background:var(--paper);overflow:auto;z-index:10}
 #cover .wide{padding-block:48px}
 @media(max-width:600px){.facts{grid-template-columns:minmax(0,1fr);gap:0}.facts dd{margin-bottom:10px}.panel{padding:14px}#tools{width:100%}#tools select{flex:1}}
-@media print{#folder,#last,#clearance,.actions,.sub,button{display:none!important}}
 td>.link{white-space:nowrap}
 .optional{font-weight:400;color:var(--soft)}
 @media(min-width:900px){#roll li{grid-template-columns:minmax(0,1fr) auto}#roll{max-width:900px}}
@@ -251,3 +250,54 @@ td>.link{white-space:nowrap}
 .card-shown{border:1.5px solid var(--rule);border-radius:8px;padding:16px;background:var(--paper)}
 .card-shown .sheet .part{padding-inline-start:20px;font-weight:400}
 @media(max-width:600px){.card-shown{padding:12px}.card-shown .sheet .name{width:29vw;min-width:29vw;max-width:29vw}.card-shown .sheet th,.card-shown .sheet td{padding-inline:3px}}
+
+@page{margin:12mm 12mm 14mm;@bottom-right{content:"Page " counter(page) " of " counter(pages);font:9pt "Segoe UI",system-ui,sans-serif}}
+@page broad{size:landscape}
+.again,.paper-only{display:none}
+@media print{
+  :root{color-scheme:light;--rule:#8d97ab;--soft:#3b4459}
+  .broad body{page:broad}
+  body{font-size:10.5pt;line-height:1.4;overflow:visible}
+  .wide{max-width:none;padding:0}
+  main{padding:0}
+  nav,#tools,#who,#last,#clearance,#busy,#cover,.on-screen,.done,#term-grades details:not([open]),button{display:none!important}
+  .actions:not(.top>.actions){display:none}
+  #folder,#folder.quiet-folder{background:none;color:inherit;border:0;padding:0 0 10px}
+  h1{font-size:13pt}
+  h2{font-size:17pt}
+  .top{align-items:start;margin-bottom:12px}
+  .top>div:first-child{flex-basis:0}
+
+  .sub{display:inline-block;margin:0 14px 12px 0}
+  .sub button[aria-current=true]{display:inline!important;border:0;padding:0;background:none;color:inherit}
+  th[scope=row] .link{display:inline!important;color:inherit;text-decoration:none;padding:0;min-height:0}
+  input,select{appearance:none;border:0;padding:0;min-height:0;font-size:inherit;background:none}
+  :focus-visible{outline:0}
+  input[type=date]{width:auto}
+  input::-webkit-calendar-picker-indicator{display:none}
+  .sheet input[data-changed]{border:1.5px dashed}
+
+  .two,.scroll{display:block;overflow:visible}
+  .two>section+section{margin-top:20px}
+  .sheet .name,.bar-below{position:static}
+  .bar-below{border:0;padding:0}
+  th,td{padding-block:5px}
+  tr,.finding,.note,.figures>div,.facts>*{break-inside:avoid}
+  h2,h3,h4,caption,.top,thead{break-after:avoid}
+  thead{display:table-header-group}
+  .again{display:table-row}
+  .paper-only{display:block}
+  .again td{text-align:start;font-size:9pt;border:0;border-bottom:1px solid var(--rule)}
+  small,thead th{font-size:9pt}
+
+  .sheet{width:100%;font-size:9.5pt}
+  .sheet th,.sheet td{padding:3px 4px}
+  .sheet .name{width:26%;min-width:0;max-width:none}
+  .sheet th.item{min-width:0;overflow-wrap:anywhere;hyphens:auto}
+  .sheet input{width:100%}
+  .sheet small,.sheet thead th{font-size:8pt}
+  .card-shown{border:0;padding:0}
+  .figures dd{font-size:15pt}
+
+  .tag,.tag.Error,.tag.Warning,.tag.wait{background:none;color:inherit;border-color:currentColor}
+}

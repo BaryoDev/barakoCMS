@@ -39,6 +39,7 @@ export async function cardPage(office, { section, enrolment, term }) {
   if (page.through) await page.draw();
   return [
     back, top(it.displayName, `Report card, ${yearName(office.year.StartYear)}`, me.reads('learner') && it.learnerId && button('Open the learner', () => office.go('learners', { learner: it.learnerId }))),
+    h('p.note.paper-only', null, 'For the office only. This is not the report card. The card is printed from its own file.'),
     page.through ? box : h('p.note', null, 'This school year has no terms yet. The registrar adds them under School set-up.'),
   ];
 }

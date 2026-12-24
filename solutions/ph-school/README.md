@@ -46,8 +46,13 @@ the screens of their role: learners and enrolment, payments and fees, classes, s
 attendance, vouchers, official forms and school set-up. `admin` also has Staff, and everybody has My account.
 
 The list of everything the server can do is at http://localhost:8080/swagger. If another program uses port
-8080, set `SCHOOL_PORT` to another number before you start it. It answers only on this computer. Do not
-open it to other computers without a web server with HTTPS in front of it.
+8080, set `SCHOOL_PORT` to another number before you start it. It answers only on this computer. For the other
+computers of the office see "More than one computer" below.
+
+Pages meant for paper have a **Print** button: the scores, grades and list of a class, the grades of a section, the
+awards, the account of a learner and the vouchers. They fit A4 and long paper, 8.5 x 13 inches. Choose the paper in
+the print window. A table with many columns is printed sideways, and each page of a long one says whose it is. A
+report card is printed from its Excel file, which is set to A4. For long paper choose that in Excel's print window.
 
 ### Signing in
 
@@ -180,6 +185,54 @@ leave. Until both are set, each step is flagged. `WithdrawnSubsidyDueDays` or `W
 them, says when a family pays what a withdrawn subsidy puts back on it. Until then the statement says the due
 date is not decided.
 
+### More than one computer
+
+As it comes, nobody else in the office can open the system. This adds a small web server, Caddy, that lets the
+other computers in over HTTPS, so nobody on the network can read along. It is off until you turn it on.
+
+**Never open it to the internet this way.** Do not forward a port of the router to it. It refuses addresses that are not from
+a private network, but that is a second lock and no reason to try. Use a network for the office only, and not the Wi-Fi of the learners.
+
+1. Give the computer that runs the system an address that never changes. The settings of the router call this a
+   reserved address. In this example it is `192.168.1.10`.
+2. In the `run` folder make a file named `.env` with these two lines. Notepad adds `.txt` to the name unless you
+   choose "All files" when you save.
+
+   ```
+   SCHOOL_ADDRESS=192.168.1.10
+   COMPOSE_PROFILES=office
+   ```
+
+3. Start it again with the first command. When the firewall of the computer asks, allow port 443 for the private network only.
+4. Take out the certificate, and carry it to the other computers on a USB stick:
+   `docker compose cp office:/data/caddy/pki/authorities/local/root.crt ./school-certificate.crt`
+5. Put it on each other computer, once, as in the table.
+6. Close the browser there, open it again, and go to `https://192.168.1.10`. If the browser warns, stop. Do not click past it.
+
+| On | Do this |
+| --- | --- |
+| Windows, for Edge and Chrome | Double-click the file, **Install Certificate**, **Local Machine**, **Place all certificates in the following store**, **Trusted Root Certification Authorities** |
+| Mac, for Safari and Chrome | Double-click the file, find "Caddy Local Authority" in Keychain Access, open it, and under **Trust** choose **Always Trust** |
+| Firefox | **Settings**, **Privacy & Security**, **View Certificates**, **Authorities**, **Import**, and tick that it may identify websites |
+
+Good to know:
+
+- Instead of an address you can give a name such as `school.office.lan`, if every computer in the office finds it. It is one or the
+  other: only what stands in `SCHOOL_ADDRESS` is answered. After a change start it again. The certificate on the computers stays good.
+- On the computer that runs the system, go on with http://localhost:8080. Others cannot reach that one, and nothing answers them without HTTPS.
+- Whoever holds this computer, or a copy of Docker's `office-certificate` volume, can pretend to be any website to the
+  computers that have the certificate. So lock the room, and take the certificate off the other computers when the trial is over.
+- `docker compose down --volumes` deletes the certificate too. After that each computer needs the new one.
+- On Linux each computer has its own limit of sign-ins and requests, so a busy one does not lock out the others. With
+  Docker Desktop, and with Docker without root, all of them look like one computer and share the limits. Then read the last lines of this page.
+- It uses the addresses `10.87.52.0` to `10.87.52.15` inside the computer. If your network uses them already, set `OFFICE_RANGE` and
+  `OFFICE_SERVER` in the same file to others, such as `10.99.1.0/28` and `10.99.1.14`.
+
+To turn it off, type `docker compose rm --stop --force office`, delete the two lines, and start it with the first command.
+
+What we tried: on Linux, with containers as the other computers and a browser that has the certificate. `bash office/try.sh` in the
+`run` folder does it again. We did not try Docker Desktop, a real office network, or the steps for Windows, Mac and Firefox in the table.
+
 ### Backing up and restoring
 
 ```
@@ -264,8 +317,8 @@ still asked for, and who did it and when is still recorded.
 If two people share the work, set the steps that need a second person to `false` and start it again with
 the first command. `Enrol` and `CancelEnrolment` are the two that change who is counted as enrolled.
 
-Sign-in is also looser than usual, 60 tries in 15 minutes instead of 5, because everyone in one office
-looks like the same computer to it. That is `RateLimiting:Auth` in the same file.
+Sign-in is also looser than usual, 60 tries in 15 minutes instead of 5, because everyone in one office can
+look like the same computer to it. That is `RateLimiting:Auth` in the same file.
 
 A school with more than about 50 staff who sign in at about the same time should raise it, or some of them are
 told to wait. In `run/PhSchool.Run/school.json`, set `RateLimiting:Auth:PermitLimit` to 200, and add

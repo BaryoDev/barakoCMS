@@ -1,0 +1,35 @@
+# The web server for the other computers of the office. See "More than one computer" in ../../README.md.
+{
+	admin localhost:2019
+	log {
+		level WARN
+	}
+	auto_https disable_redirects
+	skip_install_trust
+	# A browser that is given a number and not a name does not say which site it wants.
+	default_sni {$SCHOOL_ADDRESS}
+	servers {
+		protocols h1 h2
+	}
+}
+
+https://{$SCHOOL_ADDRESS} {
+	tls internal
+
+	# An office computer has an address of a private network. Anybody else came in from the internet.
+	@outside not remote_ip private_ranges
+	abort @outside
+
+	# Caddy writes the address it saw into X-Forwarded-For and drops what the computer wrote there.
+	reverse_proxy school:8080
+
+	header {
+		-Server
+		-Via
+	}
+}
+
+# Any other name or address.
+https:// {
+	abort
+}

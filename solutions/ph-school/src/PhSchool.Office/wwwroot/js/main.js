@@ -5,6 +5,7 @@ import { forgetEverything, kept, useYear } from './records.js';
 import { leave, signInOver, signInPage, watchIdle } from './signin.js';
 import { count, today, yearName } from './words.js';
 import { forgetAll, mayLeave } from './work.js';
+import './paper.js';
 import { attendance } from './screens/attendance.js';
 import { cards } from './screens/cards.js';
 import { charges } from './screens/charges.js';
