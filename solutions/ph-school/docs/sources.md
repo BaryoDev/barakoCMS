@@ -27,8 +27,28 @@ checked. DepEd's implementing rules are due within 60 days of effectivity (s.19)
 
 | Instrument | Needed for | State |
 | --- | --- | --- |
-| DepEd Order 015, s. 2026 | grading, report cards, awards | Not read. deped.gov.ph is not reachable from the build machine. |
+| DepEd Order 015, s. 2026 | grading, report cards, awards | Not read. deped.gov.ph refuses automated visitors (HTTP 403). The owner is asked for the PDF. |
 | DepEd Order 009, s. 2026 | three terms, class days, form changes | Not read, same reason. |
 | DepEd Order 011, s. 2026 | ESC and voucher rules, billing | Not read, same reason. |
-| Official blank SF1 to SF10 | cell by cell comparison | Not obtained. |
+| Official blank SF1, SF2, SF3, SF4, SF7 and SF9, kindergarten to Grade 10 | cell by cell comparison | Not found on the LIS support site. |
+| New blanks for the three terms | cell by cell comparison | Not found. The blanks below were drawn for older orders and may be replaced. |
 | Rules implementing RA 12327 | vouchers from SY 2027-28 | Not issued as far as could be found. |
+
+## Official blanks obtained
+
+Downloaded on 24 December 2026 from the DepEd LIS support site, https://support.lis.deped.gov.ph. The files are
+not kept in this repository.
+
+| Form | For | Note |
+| --- | --- | --- |
+| SF5 and SF6 | elementary and junior high | The blanks cite DepEd Order 8, s. 2015 |
+| SF5K | kindergarten | |
+| SF8 | all grades | Has its own formulas |
+| SF10-ES and SF10-JHS | elementary, junior high | The JHS file is dated 26 March 2025 |
+| SF10-SHS | older senior high curriculum | Has its own formulas |
+| SF10 for the strengthened senior high curriculum | senior high | File named v2026_corrected |
+| SF1 to SF7 for senior high | senior high | One workbook |
+| Enhanced BEEF | enrolment | Word file |
+
+DepEd's 2026 class record for senior high is on the same site. The agent that keeps the hidden test opened it and
+reports that it does not follow DepEd Order 15, s. 2026. The people writing the grading code do not open it.

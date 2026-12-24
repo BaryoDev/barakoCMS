@@ -17,6 +17,9 @@
     <WasmEnableHotReload>false</WasmEnableHotReload>
     <EventSourceSupport>false</EventSourceSupport>
     <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <!-- The browser packages come from the SDK and their hash differs between SDK builds, so a lock
+         file made with one build stops a locked restore with another. -->
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
