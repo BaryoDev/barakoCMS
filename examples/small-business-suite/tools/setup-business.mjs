@@ -43,7 +43,7 @@ const HOTEL_ONLY = ['FromDeposit'];
 /** A mistake in what was asked for: shown as one line, without a trace. */
 export class SetupError extends Error {}
 
-const packageFor = (kind) => JSON.parse(readFileSync(new URL(`../package/dist/${kind}.json`, import.meta.url), 'utf8'));
+export const packageFor = (kind) => JSON.parse(readFileSync(new URL(`../package/dist/${kind}.json`, import.meta.url), 'utf8'));
 
 // Reading the files
 
@@ -316,7 +316,7 @@ export async function setUpBusiness(plan, tell) {
 // Asking
 
 /** Questions on the terminal. What is typed for a password is not shown. */
-function asker() {
+export function asker() {
   let quiet = false;
   const output = new Writable({ write: (chunk, encoding, done) => { if (!quiet) process.stdout.write(chunk); done(); } });
   const lines = createInterface({ input: process.stdin, output, terminal: true });
@@ -411,7 +411,7 @@ async function report(plan) {
   console.log(added.length === 0 ? '\nNothing was changed.' : `\nReady. ${added.length} things were added.`);
   if (differs) console.log(`\nLOOK AT THIS: ${differs}`);
   if (existsSync(plan.passwords().path) && plan.staff) console.log(`\nThe staff passwords are in ${plan.passwords().path}\nHand each one out, then move that file to a safe place.`);
-  console.log('\nThe tax settings are not confirmed. Have your accountant check them in Setup, Tax, and enter their name there.');
+  console.log('\nThe tax settings are not confirmed. Have your accountant check them in Setup, Tax and discounts, and enter their name there.');
   console.log('\nThe server needs these settings, or nobody can void or close what they wrote themselves.\ndeploy/compose.yml sets them. On any other server, set them and start it again:\n');
   console.log(lifecycleSettings(packageDocument).join('\n'));
 }

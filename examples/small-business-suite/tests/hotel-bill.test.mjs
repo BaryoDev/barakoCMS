@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Hotel, day, refused, senior } from './hotel-helper.mjs';
 import { betterDiscount } from '../web/parts/hotel/commands.mjs';
 import { discountRegister, salesByKind } from '../web/parts/hotel/reports.mjs';
+import { saveTaxRates } from '../web/parts/shared/tax-rates.mjs';
 
 const pick = (totals, ...names) => Object.fromEntries(names.map((name) => [name, totals[name]]));
 
@@ -136,7 +137,7 @@ test('A charge of today is voided and a corrected one posted; the voided one cou
 test('Correcting a charge of an earlier day keeps its VAT rate when the rate has changed since', async () => {
   const hotel = await Hotel.open();
   const booking = await hotel.book({ nights: 3 });
-  await hotel.store.batch([{ op: 'create', contentType: 'taxSetting', id: crypto.randomUUID(), data: { EffectiveFrom: day(1), VatRegistered: true, VatRate: 0.1, PricesIncludeVat: true, SeniorRate: 0.2, PwdRate: 0.2, ServiceRate: 0, RoomShare: 'OwnShare' } }], { key: crypto.randomUUID() });
+  await saveTaxRates(hotel.store, { data: { EffectiveFrom: day(1), VatRegistered: true, VatRate: 0.1, PricesIncludeVat: true, SeniorRate: 0.2, PwdRate: 0.2, ServiceRate: 0, RoomShare: 'OwnShare' } });
   const [first] = (await hotel.bill(booking)).lines;
   hotel.at(1);
   await hotel.do('correctCharge', { line: first.id, change: { unitPrice: 560 }, reason: 'Half price agreed' });

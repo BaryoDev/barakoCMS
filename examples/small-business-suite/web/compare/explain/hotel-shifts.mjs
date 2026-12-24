@@ -129,11 +129,14 @@ async function moneyOfShift(desk, facts, shift, bookings, { booking: sundry, cus
 
 const meansOf = (report, means) => report.byMeans.find((row) => row.means === means)?.received ?? 0;
 
+/** The facts of the report of one shift, in the shape of those of several. */
+function asSeveral({ shift, bookings, payments, ...lists }) {
+  const ofShift = (list) => list.map((amount) => ({ shift: shift.id, amount }));
+  return { shifts: [shift], bookings, payments, deposits: ofShift(lists.deposits), refunds: ofShift(lists.refunds), account_collections: ofShift(lists.account_collections) };
+}
+
 export async function dailyCashReport(input) {
-  const ofShift = (list) => list.map((amount) => ({ shift: input.shift.id, amount }));
-  const { desk, shifts } = await playBack({
-    shifts: [input.shift], bookings: input.bookings, payments: input.payments, deposits: ofShift(input.deposits), refunds: ofShift(input.refunds), account_collections: ofShift(input.account_collections),
-  });
+  const { desk, shifts } = await playBack(asSeveral(input));
   const report = await dayReport(desk.store, { date: input.shift.date, shift: shifts.find((s) => s.id === input.shift.id).stored }, desk.ctx);
   return compared(before.dailyCashReport(input), {
     credit_rows: report.payments.filter((p) => p.MethodKind === 'OnCredit').map((p) => ({ guest: p.guest, amount: money(p.Amount) })), credit_total: money(meansOf(report, 'OnCredit')), by_deposit_total: money(report.deposits.used),
@@ -141,7 +144,7 @@ export async function dailyCashReport(input) {
     account_collections: money(report.byKind.find((row) => row.kind === 'OnAccount')?.amount ?? 0), running_total: money(report.expectedCash), closing_total: money(report.countedCash),
     // The suite counts less what was expected, and the answer asked for is the other way round.
     deficit_or_overage: money(dec(report.overShort).neg()),
-  }, { all: 'perBill', total_sales: 'salesByDay', ...whyOf('hotel_daily_cash_report', input) });
+  }, { all: 'perBill', ...whyOf('hotel_daily_cash_report', input, daysOf.hotel_daily_cash_report(input)) });
 }
 
 function chosenOf({ from_shift, to_shift }, shifts) {
@@ -150,6 +153,14 @@ function chosenOf({ from_shift, to_shift }, shifts) {
 }
 
 const periodOf = (chosen) => ({ from: least(chosen.map((s) => s.date)), to: chosen.map((s) => s.date).sort().at(-1) });
+
+/** The days the causes are worked out with, or null when there is no shift in the range. */
+function daysOfRange(input) {
+  const shifts = shiftsOf(input);
+  const chosen = chosenOf(input, shifts);
+  return chosen.length > 0 ? { ...periodOf(chosen), shifts } : null;
+}
+export const daysOf = { hotel_daily_cash_report: (input) => ({ shifts: shiftsOf(asSeveral(input)) }), hotel_cash_summary_report: daysOfRange, hotel_accounting_entries_report: daysOfRange };
 
 export async function cashSummaryReport(input) {
   const { desk, shifts } = await playBack(input);
@@ -163,7 +174,7 @@ export async function cashSummaryReport(input) {
   return compared(earlier, {
     room_senior_discount: given('Senior'), room_general_discount: given('Promo'), total_deposits: money(totals.deposits), total_refunds: money(totals.refunds),
     deficit: money(sumOf(rows.filter((row) => row.overShort < 0), 'overShort').abs()), overage: money(sumOf(rows.filter((row) => row.overShort > 0), 'overShort')), total_cash: money(totals.cash),
-  }, { all: 'perBill', deficit: 'countedAgain', overage: 'countedAgain', ...whyOf('hotel_cash_summary_report', input, periodOf(chosen)) });
+  }, { all: 'perBill', ...whyOf('hotel_cash_summary_report', input, daysOf.hotel_cash_summary_report(input)) });
 }
 
 export async function accountingEntriesReport(input) {
@@ -178,13 +189,13 @@ export async function accountingEntriesReport(input) {
   }
   const { rows, totals } = await trialBalance(desk.store, period);
   const on = (codes, side) => money(sumOf(rows.filter((row) => codes.includes(row.code)), side));
+  // A deduction is a debit on the account of the income it lowers.
+  const earned = (code) => money(rows.filter((row) => row.code === code).reduce((sum, row) => sum.add(row.credits).sub(row.debits), dec(0)));
   return compared(earlier, {
     cash_on_hand: on([CODES.cash], 'debits'), cash_equivalents: on([CODES.cardClearing, CODES.chequesOnHand], 'debits'), guest_ledger: on([CODES.receivable], 'debits'), senior_discount: on([CODES.seniorDiscount], 'debits'),
-    deficit: on([CODES.overShort], 'debits'), overage: on([CODES.overShort], 'credits'), room_revenue: on([CODES.roomIncome], 'credits'), function_revenue: on([CODES.otherIncome], 'credits'),
-    output_vat: on([CODES.outputVat], 'credits'), total_debit: money(totals.debits), total_credit: money(totals.credits),
+    deficit: on([CODES.overShort], 'debits'), overage: on([CODES.overShort], 'credits'), room_revenue: earned(CODES.roomIncome), function_revenue: earned(CODES.otherIncome),
+    output_vat: earned(CODES.outputVat), total_debit: money(totals.debits), total_credit: money(totals.credits),
   }, {
-    cash_equivalents: 'slipsReceived', guest_ledger: 'creditOfDay', promo_discount: 'promoInPrice', deficit: 'countedAgain', overage: 'countedAgain',
-    room_revenue: 'incomeByCharge', function_revenue: 'incomeByCharge', output_vat: 'vatByCharge', total_debit: 'entryBalances', total_credit: 'entryBalances',
-    ...whyOf('hotel_accounting_entries_report', input, { ...period, shifts }),
+    promo_discount: 'promoInPrice', total_debit: 'entryBalances', total_credit: 'entryBalances', ...whyOf('hotel_accounting_entries_report', input, daysOf.hotel_accounting_entries_report(input)),
   });
 }

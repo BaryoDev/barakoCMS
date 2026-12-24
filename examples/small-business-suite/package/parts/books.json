@@ -690,6 +690,8 @@
     {"name":"Shift","displayName":"Shift","type":"reference","referenceType":"shift"},
     {"name":"ApprovedBy","displayName":"Approved by","type":"reference","referenceType":"staff"},
     {"name":"Approval","displayName":"Approval","type":"reference","referenceType":"approval"},
+    {"name":"ClerkDay","displayName":"Who paid without an approval, and the date","type":"string"},
+    {"name":"ClerkTurn","displayName":"Place among those of that date","type":"int"},
     {"name":"VoidReason","displayName":"Void reason","type":"text"}
    ],
    "lifecycle": {
@@ -827,7 +829,9 @@
       {"kind":"field","field":"let.action","op":"eq","value":"Voucher"},
       {"kind":"field","field":"let.subject","op":"eq","value":"{{Payee}}"},
       {"kind":"field","field":"let.most","op":"gte","value":"{{Amount}}"},
-      {"kind":"field","field":"let.day","op":"eq","value":"{{BusinessDate}}"}
+      {"kind":"field","field":"let.day","op":"eq","value":"{{BusinessDate}}"},
+      {"kind":"field","field":"ClerkDay","op":"empty","value":""},
+      {"kind":"field","field":"ClerkTurn","op":"empty","value":""}
      ],
      "set": {
       "ApprovedBy": "{{let.by}}"
@@ -852,17 +856,48 @@
       {"kind":"field","field":"Approval","op":"empty","value":""}
      ],
      "let": [
+      {"kind":"value","value":"$CURRENT_USER","as":"me"},
+      {"kind":"value","value":"{{let.me}}|{{BusinessDate}}","as":"day"},
+      {"kind":"count","contentType":"cashVoucher","where":"ClerkDay={{let.day}}","as":"earlier"},
+      {"kind":"sum","contentType":"cashVoucher","where":"ClerkDay={{let.day}}","state":"Posted","sum":"Amount","as":"before"},
+      {"kind":"value","value":"{{= let.before + Amount }}","as":"after"},
       {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Owner","as":"owner"},
       {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Supervisor","as":"supervisor"},
       {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Bookkeeper","as":"bookkeeper"},
       {"kind":"value","value":"{{= let.owner + let.supervisor + let.bookkeeper }}","as":"keeper"},
       {"kind":"sum","contentType":"business","sum":"VoucherLimit","as":"set"},
-      {"kind":"value","value":"{{= ifeq(let.set, 0, 1000, let.set) }}","as":"limit"}
+      {"kind":"count","contentType":"business","where":"VoucherLimit=0","as":"none"},
+      {"kind":"value","value":"{{= ifeq(let.set, 0, ifeq(let.none, 0, 1000, 0), let.set) }}","as":"limit"}
      ],
      "all": [
-      {"kind":"field","field":"Amount","op":"lte","value":"{{let.limit}}","if":[{"kind":"field","field":"let.keeper","op":"lt","value":"1"}]}
+      {"kind":"field","field":"let.after","op":"lte","value":"{{let.limit}}","if":[{"kind":"field","field":"let.keeper","op":"lt","value":"1"}]},
+      {
+       "kind": "field",
+       "field": "BusinessDate",
+       "op": "gte",
+       "value": "$TODAY-1d",
+       "if": [
+        {"kind":"field","field":"let.keeper","op":"lt","value":"1"}
+       ],
+       "message": "A voucher without an approval is dated today."
+      },
+      {
+       "kind": "field",
+       "field": "BusinessDate",
+       "op": "lte",
+       "value": "$TODAY+1d",
+       "if": [
+        {"kind":"field","field":"let.keeper","op":"lt","value":"1"}
+       ],
+       "message": "A voucher without an approval is dated today."
+      }
      ],
-     "message": "Above PHP {{let.limit}} a voucher needs the approval of the owner or a supervisor."
+     "message": "You already paid out PHP {{let.before}} without an approval on this date. Above PHP {{let.limit}} in all, the owner or a supervisor has to approve.",
+     "timeZone": "Asia/Manila",
+     "set": {
+      "ClerkDay": "{{let.day}}",
+      "ClerkTurn": "{{= let.earlier + 1 }}"
+     }
     },
     {
      "name": "written-once",
@@ -886,7 +921,8 @@
     }
    ],
    "uniqueness": [
-    {"name":"OneUsePerApproval","fields":["Approval"]}
+    {"name":"OneUsePerApproval","fields":["Approval"]},
+    {"name":"OneTurnOfTheClerk","fields":["ClerkDay","ClerkTurn"]}
    ]
   },
   "bankDeposit": {

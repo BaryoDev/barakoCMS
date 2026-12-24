@@ -1,11 +1,12 @@
 // The rates in force on a day. A line copies them, so a later change never touches an old bill.
+import { rateOf } from '../../shared/tax-rates.mjs';
 import { dayText, fail, listAll } from './common.mjs';
 
 export async function taxTable(store) {
-  const settings = (await listAll(store, 'taxSetting')).sort((a, b) => (a.EffectiveFrom < b.EffectiveFrom ? 1 : -1));
+  const settings = await listAll(store, 'taxSetting');
   return {
     on(day) {
-      return settings.find((s) => s.EffectiveFrom <= day) ?? fail(`No tax and discount rates are set for ${dayText(day)}. Add them in Settings first.`);
+      return rateOf(settings, day) ?? fail(`No tax and discount rates are set for ${dayText(day)}. Add them in Setup, Tax and discounts.`);
     },
   };
 }

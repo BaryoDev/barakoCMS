@@ -95,11 +95,29 @@ test(`The entry of a voucher says what the voucher says, ${where}`, async () => 
   await refused('Cashier', entry('Cash', `reverse:${paper[1].id}`, manilaToday(), [line(CODES.cash, 100), line(CODES.supplies, 0, 100)], { Reverses: paper[1].id, SourceId: paper[0].id }), /void/);
 });
 
+const CLERK_DAY = (person) => `${person}|${manilaToday()}`;
+
+/** What a clerk may still pay out today without an approval, whatever earlier checks on the same server paid. */
+async function leaveRoom(at, role, amount) {
+  const store = await at.storeOf('Owner');
+  const { UserId } = (await store.get(at.staff[role])).data;
+  const held = await store.list('cashVoucher', { where: { ClerkDay: CLERK_DAY(UserId) }, state: 'Posted' });
+  await setLimit(at, held.reduce((sum, { data }) => sum + data.Amount, 0) + amount);
+}
+
+async function setLimit(at, VoucherLimit) {
+  const store = await at.storeOf('Owner');
+  const [held] = await store.list('business');
+  if (held) await store.update(held.id, { ...held.data, VoucherLimit }, { version: held.version });
+  else await at.allowed('Owner', make('business', { Name: 'Test Suite', Address: 'Sample Town', Kind: 'Shop', VoucherLimit }));
+}
+
 test(`A clerk pays out a large amount only with an approval that fits and was not used, ${where}`, async () => {
   const at = await business();
   const { allowed, refused } = bound(at);
-  await allowed('Cashier', ...voucher(LIMIT));
+  await leaveRoom(at, 'Cashier', LIMIT);
   await refused('Cashier', voucher(LIMIT + 1), /approv/);
+  await allowed('Cashier', ...voucher(LIMIT));
   await refused('Front desk', voucher(5000, { ApprovedBy: at.staff.Owner }), /approv/);
   await refused('Cashier', voucher(100, { ApprovedBy: at.staff.Owner }), /approv/);
   await allowed('Bookkeeper', ...voucher(5000));
@@ -117,6 +135,42 @@ test(`A clerk pays out a large amount only with an approval that fits and was no
     await allowed('Supervisor', wrong);
     await refused('Cashier', voucher(5000, { Approval: wrong.id }), /approv/);
   }
+});
+
+test(`Several small vouchers of one clerk count together, also in one save and at the same moment, ${where}`, async () => {
+  const at = await business();
+  const { allowed, refused } = bound(at);
+  await leaveRoom(at, 'Cashier', LIMIT);
+  await refused('Cashier', [...voucher(600), ...voucher(600)], /approv/);
+  await allowed('Cashier', ...voucher(600));
+  await refused('Cashier', voucher(600), /approv/);
+  await refused('Cashier', voucher(600, { ClerkDay: 'somebody else', ClerkTurn: 1 }), /approv/);
+  await refused('Cashier', voucher(600, { ...dated('2026-01-05') }), /dated today/);
+  const spared = approval(at, 'Supervisor');
+  await allowed('Supervisor', spared);
+  await allowed('Cashier', ...voucher(5000, { Approval: spared.id }));
+  await allowed('Cashier', ...voucher(400));
+  await refused('Cashier', voucher(0.01), /approv/);
+
+  await leaveRoom(at, 'Cashier', LIMIT);
+  const answers = await Promise.all(Array.from({ length: 8 }, () => at.send('Cashier', voucher(600))));
+  assert.equal(answers.length, 8);
+  assert.equal(answers.filter(({ status }) => status === 200).length, 1, JSON.stringify(answers));
+  assert.ok(answers.every(({ status }) => [200, 409, 422].includes(status)), JSON.stringify(answers));
+});
+
+test(`The owner sets how much, 0 asks always, and nobody else changes it, ${where}`, async () => {
+  const at = await business();
+  const { allowed, refused } = bound(at);
+  await setLimit(at, 0);
+  await refused('Front desk', voucher(1), /approv/);
+  await setLimit(at, undefined);
+  await refused('Front desk', voucher(LIMIT + 1), /approv/);
+  const cashier = await at.storeOf('Cashier');
+  const [held] = await cashier.list('business');
+  await assert.rejects(() => cashier.update(held.id, { ...held.data, VoucherLimit: 9999 }, { version: held.version }), (error) => error.status === 403);
+  await leaveRoom(at, 'Cashier', 100000);
+  await allowed('Cashier', ...voucher(5000));
 });
 
 test(`The report of a closed shift is final for vouchers and deposits too, ${where}`, async () => {
@@ -138,25 +192,16 @@ test(`The report of a closed shift is final for vouchers and deposits too, ${whe
   await refused('Supervisor', make('bankDeposit', { ...deposit.data }), /closed/);
 });
 
-test(`A month with an open shift in it is not closed, ${where}`, async () => {
+test(`A month closes only once its last shift is closed, ${where}`, async () => {
   const at = await business();
   const { allowed, refused } = bound(at);
+  const month = manilaToday().slice(0, 7);
   const shift = await allowed('Cashier', openShift(at.staff.Cashier));
-  await refused('Bookkeeper', closeOf(manilaToday().slice(0, 7)), /open shift/);
+  await refused('Bookkeeper', closeOf(month), /open shift/);
   await allowed('Cashier', closeShift(shift, 1000));
-});
-
-// A server opens no shift for an earlier month, and closing the running one would stop every other check on it.
-test('A month closes once its last shift is closed, in the local store', { skip: isLive }, async () => {
-  const at = await openBusiness();
-  const { allowed, refused } = bound(at);
-  const date = '2026-07-31';
-  at.now = () => new Date(`${date}T12:00:00Z`);
-  const shift = await allowed('Cashier', openShift(at.staff.Cashier, date));
-  at.now = () => new Date('2026-08-02T12:00:00Z');
-  await refused('Bookkeeper', closeOf('2026-07'), /open shift/);
-  await allowed('Cashier', closeShift(shift, 1000));
-  await allowed('Bookkeeper', closeOf('2026-07'));
+  const close = await allowed('Bookkeeper', closeOf(month));
+  await refused('Bookkeeper', manual(taken), /is closed/);
+  await allowed('Owner', move(close, 'Reopen', { Note: 'This check is done' }));
 });
 
 const closeOf = (Period) => make('periodClose', { Period, ClosedBy: 'Test' });

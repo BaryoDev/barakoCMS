@@ -25,8 +25,11 @@ await check('books-approval', 'a cashier pays a large amount only after a superv
   await box('Paid to').fill('Sample Plumbing');
   await box('What for').fill('A burst pipe');
   await pick('Kind of cost', '6050');
-  await box('Amount').fill('1000');
+  // The sample cashier paid 100.00 today already, so 900.00 is left.
+  await box('Amount').fill('900');
   assert.doesNotMatch(await text(), /asked to approve/);
+  await box('Amount').fill('900.01');
+  await sees('You already paid out PHP 100.00 on this date. Above PHP 1,000.00 in a day, the owner or a supervisor is asked to approve.');
   await box('Amount').fill('1500');
   await sees(/the owner or a supervisor is asked to approve/);
   await keep('large');
@@ -85,4 +88,19 @@ await check('books-left-out', 'days left out of a closed month are listed until 
   await sees(/in a closed month cannot be posted/);
   assert.equal(await main.getByRole('button', { name: /^Post all/ }).count(), 0);
   await keep('post');
+});
+
+await check('books-limit', 'the owner sets how much a clerk may pay out in a day', async (at) => {
+  const { go, box, button, sees, keep, page, main } = at;
+  await go('#setup-business');
+  await box('A clerk may pay out in a day').fill('2500');
+  await box('A clerk may pay out in a day').scrollIntoViewIfNeeded();
+  await keep('limit');
+  await button('Save the details').click();
+  await page.getByText('Business details saved').waitFor();
+  await go('#books-vouchers');
+  await sees('Money paid out');
+  await go('#setup-business');
+  await main.getByLabel(/^A clerk may pay out/).waitFor();
+  assert.match(await box('A clerk may pay out in a day').inputValue(), /^2,?500(\.00)?$/);
 });

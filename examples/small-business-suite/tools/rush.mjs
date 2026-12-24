@@ -10,6 +10,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { loadavg } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { ApiStore } from '../web/engine/api-store.mjs';
@@ -99,7 +100,9 @@ export class Rush {
       for (let left = this.sends; ; left--) {
         this.requests += 1;
         const response = await fetch(...args);
-        if (response.status < 500 || left <= 1) return response;
+        const isBusy = response.status >= 500 || (response.status === 409 && (await response.clone().text()).includes('still in progress'));
+        if (!isBusy || left <= 1) return response;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
         this.resent = (this.resent ?? 0) + 1;
       }
     };
@@ -147,7 +150,7 @@ export class Rush {
     const at = Date.now();
     this.requests = 0;
     await this.do('book', this.guest([this.rooms[16]], 1, { input: { arrival: plus(this.today, 60), departure: plus(this.today, 61), checkInNow: false } }), { store: this.device() });
-    this.reports.push({ scene: 'one booking with nobody else', count: 1, passed: 1, seconds: (Date.now() - at) / 1000, slowest: (Date.now() - at) / 1000, messages: {}, note: `${this.requests} requests` });
+    this.reports.push({ load: loadavg()[0], scene: 'one booking with nobody else', count: 1, passed: 1, seconds: (Date.now() - at) / 1000, slowest: (Date.now() - at) / 1000, messages: {}, note: `${this.requests} requests` });
   }
 
   /** Everybody at once. Whoever is refused must get an answer in words, and never a server error. */
@@ -172,7 +175,7 @@ export class Rush {
       else if (TECHNICAL.test(error.message) || error.message.trim() === '') this.differs(scene, 'a message a clerk cannot act on', error.message);
     }
     const slowest = Math.max(...answers.map((answer) => answer.ms));
-    this.reports.push({ scene, count, passed: count - refused.length, seconds: (Date.now() - started) / 1000, slowest: slowest / 1000, messages, note: `${Math.round(this.requests / count)} requests each` });
+    this.reports.push({ load: loadavg()[0], scene, count, passed: count - refused.length, seconds: (Date.now() - started) / 1000, slowest: slowest / 1000, messages, note: `${Math.round(this.requests / count)} requests each` });
     return answers;
   }
 
@@ -327,7 +330,7 @@ export class Rush {
   async payWhileClosing() {
     const scene = 'take payments while the shift is being closed';
     for (let round = 0; round < 10; round++) {
-      const { shift } = await this.do('openShift', { drawer: `Closing ${this.mark} ${round}`, openingCash: 0, cashier: this.ids['Front desk'] });
+      const { shift } = await this.do('openShift', { drawer: `Closing ${this.mark} ${round}`, openingCash: 0, cashier: this.ids['Front desk'] }, { store: this.device() });
       const { booking } = await this.do('book', this.guest([this.rooms[0]], 1, { input: { arrival: plus(this.today, 30 + round), departure: plus(this.today, 31 + round), checkInNow: false } }));
       await this.together(scene, 2, (i, store) => (i === 1 ? this.do('closeShift', { shift, counted: { cash: 0 }, note: 'x' }, { store, shift })
         : this.do('takePayment', { booking, method: this.ids.Cash, amount: 100 }, { store, shift })));
@@ -474,8 +477,8 @@ async function main() {
   const rush = new Rush({ baseUrl: values.url, password: process.env.SUITE_PASSWORD, username: process.env.SUITE_USER, as: values.as, seed: Number(values.seed), clerks: Number(values.clerks), crowd: Number(values.crowd) });
   await rush.start();
   await rush.scenes(values.only?.split(','), () => {
-    for (const { scene, count, passed, seconds, slowest, messages, note } of rush.reports.splice(0)) {
-      console.log(`${scene}: ${passed} of ${count} got through in ${seconds.toFixed(1)} s, slowest answer ${slowest.toFixed(1)} s${note ? `; ${note}` : ''}`);
+    for (const { scene, count, passed, seconds, slowest, messages, note, load } of rush.reports.splice(0)) {
+      console.log(`${scene}: ${passed} of ${count} got through in ${seconds.toFixed(1)} s, slowest answer ${slowest.toFixed(1)} s, load ${load.toFixed(0)}${note ? `; ${note}` : ''}`);
       for (const [text, times] of Object.entries(messages).sort(([, a], [, b]) => b - a)) console.log(`    ${String(times).padStart(4)} x ${text}`);
     }
   });

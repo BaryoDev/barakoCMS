@@ -2,7 +2,7 @@
   "version": 1,
   "package": {
     "name": "small-business-construction",
-    "version": "0.2.0",
+    "version": "0.3.3",
     "title": "Construction, stock and books",
     "requires": {
       "core": ">=5.0.0"
@@ -656,9 +656,59 @@
           "name": "EventTerms",
           "displayName": "Terms for events",
           "type": "text"
+        },
+        {
+          "name": "VoucherLimit",
+          "displayName": "Largest cash voucher without an approval",
+          "type": "money",
+          "currency": "PHP",
+          "validationRules": {
+            "min": 0,
+            "max": 10000000
+          }
         }
       ],
-      "isSingleton": true
+      "isSingleton": true,
+      "rules": [
+        {
+          "name": "voucher-limit",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "changed",
+              "field": "VoucherLimit"
+            }
+          ],
+          "let": [
+            {
+              "kind": "count",
+              "contentType": "staff",
+              "where": "UserId=$CURRENT_USER;Position=Owner",
+              "as": "owner"
+            },
+            {
+              "kind": "count",
+              "contentType": "staff",
+              "where": "UserId=$CURRENT_USER;Position=Supervisor",
+              "as": "supervisor"
+            },
+            {
+              "kind": "value",
+              "value": "{{= let.owner + let.supervisor }}",
+              "as": "may"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.may",
+              "op": "gt",
+              "value": "0"
+            }
+          ],
+          "message": "Only the owner or a supervisor can change the largest voucher without an approval."
+        }
+      ]
     },
     "cashVoucher": {
       "displayName": "Cash voucher",
@@ -768,6 +818,16 @@
           "displayName": "Approval",
           "type": "reference",
           "referenceType": "approval"
+        },
+        {
+          "name": "ClerkDay",
+          "displayName": "Who paid without an approval, and the date",
+          "type": "string"
+        },
+        {
+          "name": "ClerkTurn",
+          "displayName": "Place among those of that date",
+          "type": "int"
         },
         {
           "name": "VoidReason",
@@ -1004,6 +1064,18 @@
               "field": "let.day",
               "op": "eq",
               "value": "{{BusinessDate}}"
+            },
+            {
+              "kind": "field",
+              "field": "ClerkDay",
+              "op": "empty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "ClerkTurn",
+              "op": "empty",
+              "value": ""
             }
           ],
           "set": {
@@ -1045,6 +1117,35 @@
           ],
           "let": [
             {
+              "kind": "value",
+              "value": "$CURRENT_USER",
+              "as": "me"
+            },
+            {
+              "kind": "value",
+              "value": "{{let.me}}|{{BusinessDate}}",
+              "as": "day"
+            },
+            {
+              "kind": "count",
+              "contentType": "cashVoucher",
+              "where": "ClerkDay={{let.day}}",
+              "as": "earlier"
+            },
+            {
+              "kind": "sum",
+              "contentType": "cashVoucher",
+              "where": "ClerkDay={{let.day}}",
+              "state": "Posted",
+              "sum": "Amount",
+              "as": "before"
+            },
+            {
+              "kind": "value",
+              "value": "{{= let.before + Amount }}",
+              "as": "after"
+            },
+            {
               "kind": "count",
               "contentType": "staff",
               "where": "UserId=$CURRENT_USER;Position=Owner",
@@ -1074,15 +1175,21 @@
               "as": "set"
             },
             {
+              "kind": "count",
+              "contentType": "business",
+              "where": "VoucherLimit=0",
+              "as": "none"
+            },
+            {
               "kind": "value",
-              "value": "{{= ifeq(let.set, 0, 1000, let.set) }}",
+              "value": "{{= ifeq(let.set, 0, ifeq(let.none, 0, 1000, 0), let.set) }}",
               "as": "limit"
             }
           ],
           "all": [
             {
               "kind": "field",
-              "field": "Amount",
+              "field": "let.after",
               "op": "lte",
               "value": "{{let.limit}}",
               "if": [
@@ -1093,9 +1200,44 @@
                   "value": "1"
                 }
               ]
+            },
+            {
+              "kind": "field",
+              "field": "BusinessDate",
+              "op": "gte",
+              "value": "$TODAY-1d",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.keeper",
+                  "op": "lt",
+                  "value": "1"
+                }
+              ],
+              "message": "A voucher without an approval is dated today."
+            },
+            {
+              "kind": "field",
+              "field": "BusinessDate",
+              "op": "lte",
+              "value": "$TODAY+1d",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.keeper",
+                  "op": "lt",
+                  "value": "1"
+                }
+              ],
+              "message": "A voucher without an approval is dated today."
             }
           ],
-          "message": "Above PHP {{let.limit}} a voucher needs the approval of the owner or a supervisor."
+          "message": "You already paid out PHP {{let.before}} without an approval on this date. Above PHP {{let.limit}} in all, the owner or a supervisor has to approve.",
+          "timeZone": "Asia/Manila",
+          "set": {
+            "ClerkDay": "{{let.day}}",
+            "ClerkTurn": "{{= let.earlier + 1 }}"
+          }
         },
         {
           "name": "written-once",
@@ -1137,6 +1279,13 @@
           "name": "OneUsePerApproval",
           "fields": [
             "Approval"
+          ]
+        },
+        {
+          "name": "OneTurnOfTheClerk",
+          "fields": [
+            "ClerkDay",
+            "ClerkTurn"
           ]
         }
       ]
@@ -8143,6 +8292,12 @@
           "isRequired": true
         },
         {
+          "name": "Approval",
+          "displayName": "Approval",
+          "type": "reference",
+          "referenceType": "approval"
+        },
+        {
           "name": "OpenedAt",
           "displayName": "Opened at",
           "type": "datetime",
@@ -8280,6 +8435,12 @@
             "Drawer"
           ],
           "whenState": "Open"
+        },
+        {
+          "name": "OneUsePerApproval",
+          "fields": [
+            "Approval"
+          ]
         }
       ],
       "rules": [
@@ -8306,21 +8467,63 @@
               "op": "empty"
             }
           ],
-          "all": [
+          "let": [
             {
               "kind": "field",
               "ref": "{{Cashier}}",
               "contentType": "staff",
               "field": "UserId",
-              "op": "eq",
+              "as": "cashier"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Approval}}",
+              "contentType": "approval",
+              "field": "ApprovedBy",
+              "as": "by"
+            },
+            {
+              "kind": "field",
+              "ref": "{{let.by}}",
+              "contentType": "staff",
+              "field": "UserId",
+              "as": "approver"
+            },
+            {
+              "kind": "value",
               "value": "$CURRENT_USER",
-              "message": "A shift is opened by the person who works in it. Your sign-in must be linked to your name in the staff list."
+              "as": "me"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.cashier",
+              "op": "eq",
+              "value": "{{let.me}}",
+              "message": "A shift is opened by the person who works in it. Your sign-in must be linked to your name in the staff list. The owner does that in Setup, Staff.",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.approver",
+                  "op": "ne",
+                  "value": "{{let.me}}"
+                }
+              ]
             },
             {
               "kind": "field",
               "field": "BusinessDate",
               "op": "gte",
-              "value": "$TODAY-1d"
+              "value": "$TODAY-1d",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "Approval",
+                  "op": "empty",
+                  "value": ""
+                }
+              ]
             },
             {
               "kind": "field",
@@ -8329,7 +8532,67 @@
               "value": "$TODAY+1d"
             }
           ],
-          "message": "A shift is opened for today. Check the date of this device."
+          "message": "A shift is opened for today. An earlier day needs an approval from the owner or a supervisor. Check the date of this device."
+        },
+        {
+          "name": "late-shift-approved",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "state",
+              "op": "empty"
+            },
+            {
+              "kind": "field",
+              "field": "Approval",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Approval}}",
+              "contentType": "approval",
+              "field": "Action",
+              "as": "action"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Approval}}",
+              "contentType": "approval",
+              "field": "Subject",
+              "as": "subject"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Approval}}",
+              "contentType": "approval",
+              "field": "BusinessDate",
+              "as": "day"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.action",
+              "op": "eq",
+              "value": "LateShift"
+            },
+            {
+              "kind": "field",
+              "field": "let.subject",
+              "op": "eq",
+              "value": "{{Key}}"
+            },
+            {
+              "kind": "field",
+              "field": "let.day",
+              "op": "eq",
+              "value": "{{BusinessDate}}"
+            }
+          ],
+          "message": "This approval is not for this shift and its day."
         },
         {
           "name": "written-once",
@@ -10618,6 +10881,11 @@
           "isRequired": true
         },
         {
+          "name": "ReplacedOn",
+          "displayName": "Replaced from",
+          "type": "string"
+        },
+        {
           "name": "VatRegistered",
           "displayName": "VAT registered",
           "type": "bool",
@@ -10673,6 +10941,14 @@
           "name": "ConfirmedBy",
           "displayName": "Confirmed by (accountant)",
           "type": "string"
+        },
+        {
+          "name": "Ended",
+          "displayName": "Ended",
+          "type": "int",
+          "computed": {
+            "expression": "iif(coalesce(ReplacedOn, \"none\") = \"none\", 0, 1)"
+          }
         }
       ],
       "rules": [
@@ -10685,9 +10961,118 @@
               "field": "EffectiveFrom",
               "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
               "message": "Effective from must be a date written year-month-day."
+            },
+            {
+              "kind": "pattern",
+              "field": "ReplacedOn",
+              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+              "message": "Replaced from must be a date written year-month-day."
+            },
+            {
+              "kind": "field",
+              "field": "ReplacedOn",
+              "op": "gt",
+              "value": "{{EffectiveFrom}}",
+              "message": "Rates are replaced on a day after they start.",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "ReplacedOn",
+                  "op": "notEmpty",
+                  "value": ""
+                }
+              ]
             }
           ],
-          "message": "Check the date."
+          "message": "Check the dates."
+        },
+        {
+          "name": "ends-the-one-before",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "stored",
+              "field": "EffectiveFrom",
+              "op": "empty"
+            },
+            {
+              "kind": "field",
+              "field": "ReplacedOn",
+              "op": "empty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "count",
+              "contentType": "taxSetting",
+              "as": "all"
+            },
+            {
+              "kind": "sum",
+              "contentType": "taxSetting",
+              "sum": "Ended",
+              "as": "ended"
+            },
+            {
+              "kind": "value",
+              "value": "{{= let.all - let.ended }}",
+              "as": "open"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.open",
+              "op": "lte",
+              "value": "0"
+            }
+          ],
+          "message": "The rates in force have no end yet. Write in Replaced from the day the new ones start, then add the new ones."
+        },
+        {
+          "name": "one-without-an-end",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "stored",
+              "field": "ReplacedOn",
+              "op": "notEmpty"
+            },
+            {
+              "kind": "field",
+              "field": "ReplacedOn",
+              "op": "empty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "count",
+              "contentType": "taxSetting",
+              "as": "all"
+            },
+            {
+              "kind": "sum",
+              "contentType": "taxSetting",
+              "sum": "Ended",
+              "as": "ended"
+            },
+            {
+              "kind": "value",
+              "value": "{{= let.all - let.ended }}",
+              "as": "open"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.open",
+              "op": "lte",
+              "value": "0"
+            }
+          ],
+          "message": "The rates in force have no end yet. Write in Replaced from the day the new ones start, then add the new ones."
         }
       ],
       "uniqueness": [

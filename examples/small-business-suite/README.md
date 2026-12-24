@@ -143,7 +143,8 @@ Send what waits on a device before its address changes: the browser keeps entrie
 | `deploy/`, `tools/` | What the installation above uses |
 | `tests/` | `node --test tests/*.test.mjs`, and `tests/browser/` with Playwright |
 
-Raise `VERSION` in `tools/build-package.mjs` with every change to the package that reaches a business: a server upgrades only to a higher one.
+A server upgrades only to a higher version of the package, so `tools/build-package.mjs` takes the next one by itself when the content changed. The last
+one is in `package/edition.json`: commit it with the change, and a test fails when the two do not belong together.
 `tools/upgrade-package.mjs` changes what an install refuses to: the steps, the uniqueness rules and who may read a field of a type.
 
 `tests/browser/offline-live.spec.mjs` tries lost internet, reloads and refused entries on a server prepared as above.

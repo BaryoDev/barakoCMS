@@ -522,7 +522,7 @@ async function sit(server, user, { persistence } = {}) {
   server.users.push(...[helper, boss].filter((one) => !server.users.includes(one)));
   const api = new ApiStore({ baseUrl: 'http://server.test', packageDocument, fetch: server.fetch });
   await api.login(user.name, 'secret');
-  const store = new OfflineStore(api, { packageDocument, persistence, selfTransitions, supervisors: ['Supervisor'], personal: ['room.Note'], schedule: () => 0 });
+  const store = new OfflineStore(api, { packageDocument, persistence, selfTransitions, supervisors: ['Supervisor'], personal: ['room.Note'], needed: ['room.Code'], schedule: () => 0 });
   await store.belongTo(user.id);
   return { api, store, persistence };
 }
@@ -649,4 +649,143 @@ test('Only the person who made an entry, or a supervisor, may drop it or enter i
   await above.store.revise(key, (steps) => steps.map((step) => ({ ...step, data: { ...step.data, Shift: open } })));
   assert.equal(above.store.queue().length, 0);
   assert.equal((await server.store.get(sale.id)).data.Shift, open);
+});
+
+test('What the rules need waits with an entry, and is not kept when that entry is taken out', async () => {
+  const persistence = new MemoryPersistence();
+  const server = new FakeServer(packageDocument, { users: [owner, clerk], selfTransitions });
+  const { store } = await sit(server, owner, { persistence });
+  server.down = true;
+  await store.list('room');
+  await server.store.batch([make('room', id(), { Code: 'N-7654321', Rate: 1000 })]);
+  await store.batch([make('room', id(), { Code: 'N-7654321', Rate: 900 })]);
+  await store.belongTo(null);
+  await store.belongTo(owner.id);
+  assert.match(JSON.stringify(await recordsOf(persistence, 'queue')), /N-7654321/);
+  server.down = false;
+  await store.sync();
+  const [refused] = store.queue();
+  assert.equal(refused.status, 'conflict');
+  await store.discard(refused.key, 'Entered twice');
+  const logs = await recordsOf(persistence, 'log');
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0][1].steps[0].data.Rate, 900);
+  assert.doesNotMatch(JSON.stringify(logs), /N-7654321/);
+});
+
+/** A device whose timer is turned by hand, and whose server has the same clock. */
+async function slowly(persistence = new MemoryPersistence(), server = new FakeServer(packageDocument, { users: [owner, clerk], selfTransitions }), clock = { now: 0 }) {
+  const waits = [];
+  server.now = () => clock.now;
+  const api = new ApiStore({ baseUrl: 'http://server.test', packageDocument, fetch: server.fetch });
+  await api.login('olivia', 'secret');
+  let next = null;
+  const store = new OfflineStore(api, { packageDocument, persistence, selfTransitions, schedule: (fn, ms) => { next = { fn, ms }; return 0; } });
+  /** Lets the time go by until nothing is asked any more, or until the time given. */
+  const pass = async (until) => {
+    while (next && clock.now + next.ms <= until) {
+      const { fn, ms } = next;
+      next = null;
+      clock.now += ms;
+      waits.push(ms);
+      fn();
+      await store.sync();
+    }
+  };
+  return { server, store, persistence, clock, waits, pass };
+}
+const MINUTE = 60_000;
+
+test('A batch the server is still busy with is asked for again calmly for more than ten minutes, never as refused, and is saved once', async () => {
+  const { server, store, clock, waits, pass } = await slowly();
+  const room = id();
+  server.stall = { kept: false, until: 11 * MINUTE };
+  const answer = await store.batch([make('room', room, { Code: '101', Rate: 1000 })], { key: 'stuck' });
+  assert.equal(answer.queued, true);
+  assert.deepEqual([store.status.slow, store.status.waiting, store.status.conflicts], [true, 1, 0]);
+  for (let minute = 1; minute <= 10; minute++) {
+    await pass(minute * MINUTE);
+    const [item] = store.queue();
+    assert.deepEqual([item.status, item.tried, store.status.slow, store.status.conflicts], ['waiting', true, true, 0]);
+    await assert.rejects(store.discard('stuck', 'mistake'), refusedWith(409, /not refused/));
+  }
+  assert.ok(waits.length > 15 && waits.length < 30, `${waits.length} tries in ten minutes`);
+  await pass(12 * MINUTE);
+  assert.ok(clock.now >= 11 * MINUTE);
+  assert.deepEqual([store.queue().length, server.posted, store.status.slow], [0, 1, false]);
+  assert.equal((await store.get(room)).data.Code, '101');
+});
+
+test('A batch the server kept before it fell silent is known to be there at once, with its number', async () => {
+  const { server, store, clock, pass } = await slowly();
+  const [shift, sale] = [id(), id()];
+  await store.batch([make('shift', shift, { Drawer: 'Front', OpeningCash: 0 })]);
+  server.stall = { kept: true, until: 10 * MINUTE };
+  const step = make('charge', sale, { Shift: shift, What: 'Meal', Qty: 2, Price: 56, VatRate: 0.12 });
+  assert.equal((await store.batch([step])).queued, true);
+  await pass(MINUTE);
+  assert.ok(clock.now < MINUTE);
+  assert.equal(store.queue().length, 0);
+  assert.equal(server.posted, 2);
+  assert.equal((await store.list('charge')).length, 1);
+});
+
+test('While one batch is stuck the others are saved, and what builds on it waits for it', async () => {
+  const { server, store, pass } = await slowly();
+  const shift = id();
+  server.stall = { kept: false, until: 10 * MINUTE };
+  await store.batch([make('shift', shift, { Drawer: 'Front', OpeningCash: 0 })]);
+  await pass(10_000);
+  assert.equal((await store.batch([make('room', id(), { Code: '102', Rate: 900 })])).queued, undefined);
+  assert.equal((await store.batch([charge(shift)])).queued, true);
+  await pass(5 * MINUTE);
+  assert.deepEqual(store.queue().map((item) => item.status), ['waiting', 'blocked']);
+  assert.equal((await store.list('charge')).length, 1);
+  assert.equal(server.posted, 1);
+  await pass(12 * MINUTE);
+  assert.deepEqual([store.queue().length, server.posted], [0, 3]);
+});
+
+test('A stuck batch survives a reload and is still saved once', async () => {
+  for (const kept of [true, false]) {
+    const first = await slowly();
+    first.server.stall = { kept, until: 10 * MINUTE };
+    await first.store.batch([make('room', id(), { Code: '103', Rate: 900 })]);
+    first.store.close();
+    const again = await slowly(first.persistence, first.server, first.clock);
+    await again.store.sync();
+    if (!kept) assert.deepEqual(again.store.queue().map(({ status, tried }) => [status, tried]), [['waiting', true]]);
+    await again.pass(12 * MINUTE);
+    assert.deepEqual([again.store.queue().length, first.server.posted, again.store.status.conflicts], [0, 1, 0]);
+    assert.equal((await again.store.list('room')).length, 1);
+  }
+});
+
+test('When the server refuses a second try and does not say whether the first is there, nothing is called refused', async () => {
+  const { server, store, pass } = await slowly();
+  const room = id();
+  server.stall = { kept: true, until: 0 };
+  await store.batch([make('room', room, { Code: '104', Rate: 900 })]);
+  let deaf = 3;
+  server.fail = (method, path) => method === 'GET' && path.endsWith(room) && deaf-- > 0;
+  await pass(5_000);
+  assert.deepEqual([store.queue()[0].status, store.status.conflicts], ['waiting', 0]);
+  await pass(5 * MINUTE);
+  assert.ok(deaf <= 0);
+  assert.deepEqual([store.queue().length, store.status.conflicts, server.posted], [0, 0, 1]);
+});
+
+test('A supervisor may send on what another person left unanswered, but not take it out', async () => {
+  const persistence = new MemoryPersistence();
+  const server = new FakeServer(packageDocument, { users: [owner, clerk], selfTransitions });
+  const { store } = await sit(server, owner, { persistence });
+  await store.list('room');
+  server.stall = { kept: true, until: Infinity };
+  await store.batch([make('room', id(), { Code: '105', Rate: 900 })], { key: 'left' });
+  assert.equal(store.queue().length, 1);
+  store.close();
+  const other = await sit(server, boss, { persistence });
+  await assert.rejects(other.store.discard('left', 'not needed'), refusedWith(409, /may have saved this one already/));
+  await other.store.retry('left');
+  assert.deepEqual([other.store.queue().length, server.posted], [0, 1]);
 });

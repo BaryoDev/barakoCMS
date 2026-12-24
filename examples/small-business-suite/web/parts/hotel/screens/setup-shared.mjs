@@ -1,6 +1,7 @@
-import { html, Screen, Panel, Stack, Columns, Form, Loading, Notice, TextInput, QuantityInput, Checkbox, Select, Choice, DateInput, StatusTag, useForm, useLoad, useToast, dec, qty, showDate, addDays } from '../../../shell/kit.mjs';
+import { html, Screen, Panel, Stack, Columns, Form, Loading, Notice, TextInput, MoneyInput, QuantityInput, Checkbox, Select, Choice, DateInput, StatusTag, useForm, useLoad, useToast, dec, qty, showDate, addDays } from '../../../shell/kit.mjs';
 import { METHOD_KINDS, options } from './common.mjs';
 import { SetupList, saveEntry } from './setup-list.mjs';
+import { inForce, saveTaxRates } from '../../shared/tax-rates.mjs';
 
 const same = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
 const share = (percent) => dec(percent || 0).div(100).toNumber();
@@ -29,9 +30,9 @@ function BusinessForm({ store, ctx, entry }) {
   const toast = useToast();
   const old = entry?.data ?? { Kind: 'Hotel' };
   const form = useForm({
-    after: 'keep', initial: { ...Object.fromEntries(BUSINESS.map((name) => [name, old[name] ?? ''])), late: old.LateRate === undefined || old.LateRate === null ? '' : percent(old.LateRate) },
+    after: 'keep', initial: { ...Object.fromEntries(BUSINESS.map((name) => [name, old[name] ?? ''])), late: old.LateRate === undefined || old.LateRate === null ? '' : percent(old.LateRate), voucher: String(old.VoucherLimit ?? '') },
     submit: async (v) => {
-      await saveEntry(store, ctx, 'business', entry, { ...Object.fromEntries(BUSINESS.map((name) => [name, v[name].trim()])), Kind: old.Kind, LateRate: v.late === '' ? undefined : share(v.late) });
+      await saveEntry(store, ctx, 'business', entry, { ...Object.fromEntries(BUSINESS.map((name) => [name, v[name].trim()])), Kind: old.Kind, LateRate: v.late === '' ? undefined : share(v.late), VoucherLimit: v.voucher === '' ? undefined : dec(v.voucher).toNumber() });
       toast.good({ title: 'Business details saved', detail: 'New prints use them from now on.' });
     },
   });
@@ -41,26 +42,29 @@ function BusinessForm({ store, ctx, entry }) {
     <${Panel} title="Check-in and check-out"><${Columns} min=${200}>
       <${TextInput} label="Check-in time" type="time" ...${form.field('CheckInTime')} /><${TextInput} label="Check-out time" type="time" ...${form.field('CheckOutTime')} />
       <${QuantityInput} label="Late check-out costs" unit="% of a night" places=${2} max="100" ...${form.field('late')} /><${TextInput} label="After this time, a full night" type="time" ...${form.field('LateUntil')} /><//><//>
+    <${Panel} title="Cash paid out"><${Columns} min=${240}><${MoneyInput} label="A clerk may pay out in a day" hint="By voucher, without the owner or a supervisor. All vouchers of the day count together. Empty means PHP 1,000.00, and 0 means always ask." ...${form.field('voucher')} /><//><//>
     <${Panel} title="On paper"><${TextInput} label="Words at the foot of a bill" ...${form.field('PrintFooter')} /><${TextInput} label="House rules, on the registration card" multiline ...${form.field('HouseRules')} />
       <${TextInput} label="Terms for events, on the event contract" multiline placeholder="When the deposit is due, what happens when the event is cancelled"  ...${form.field('EventTerms')} /><//>
   <//><//>`;
 }
 
+const taxData = (v) => ({ EffectiveFrom: v.EffectiveFrom, VatRegistered: v.VatRegistered === 'yes', VatRate: share(v.VatRate), PricesIncludeVat: v.PricesIncludeVat === 'yes', SeniorRate: share(v.SeniorRate), PwdRate: share(v.PwdRate), ServiceRate: share(v.ServiceRate), RoomShare: v.RoomShare, ConfirmedBy: v.ConfirmedBy.trim() });
+
 export function SetupTax({ store, ctx }) {
   const read = useLoad(async () => (await store.list('taxSetting')).sort((a, b) => (a.data.EffectiveFrom < b.data.EffectiveFrom ? 1 : -1)), [store]);
   const rows = read.value ?? [];
-  const now = rows.find((r) => r.data.EffectiveFrom <= ctx.businessDate);
+  const now = rows.find((r) => inForce(r.data, ctx.businessDate));
   return html`<${SetupList} ...${{ store, ctx }} type="taxSetting" title="Tax and discounts" one="rates" sort="-EffectiveFrom" intro="Rates change from a day on. Bills made before that day keep the rates they had."
     note=${() => read.value && html`<${Confirmed} now=${now?.data} />`}
     columns=${() => [
-      { key: 'EffectiveFrom', title: 'From', type: 'date' }, { key: 'VatRegistered', title: 'VAT registered', value: (r) => (r.VatRegistered ? 'Yes' : 'No') }, { key: 'VatRate', title: 'VAT', value: (r) => `${percent(r.VatRate)}%` },
+      { key: 'EffectiveFrom', title: 'From', type: 'date' }, { key: 'ReplacedOn', title: 'Replaced from', type: 'date' }, { key: 'VatRegistered', title: 'VAT registered', value: (r) => (r.VatRegistered ? 'Yes' : 'No') }, { key: 'VatRate', title: 'VAT', value: (r) => `${percent(r.VatRate)}%` },
       { key: 'SeniorRate', title: 'Senior', value: (r) => `${percent(r.SeniorRate)}%` }, { key: 'PwdRate', title: 'PWD', value: (r) => `${percent(r.PwdRate)}%` }, { key: 'ServiceRate', title: 'Service charge', value: (r) => `${percent(r.ServiceRate)}%` },
       { key: 'RoomShare', title: 'Shared room', value: (r) => (r.RoomShare === 'WholeRoom' ? 'Whole room' : 'Own share') },
       { key: 'ConfirmedBy', title: 'Confirmed by', value: (r) => r.ConfirmedBy ?? '', render: (r) => r.ConfirmedBy || html`<${StatusTag} tone="wait">Not confirmed<//>` }]}
     toForm=${(r) => { const d = r ?? now?.data ?? {}; return {
       EffectiveFrom: r?.EffectiveFrom ?? addDays(ctx.businessDate, 1), VatRegistered: d.VatRegistered === false ? 'no' : 'yes', VatRate: percent(d.VatRate ?? 0.12), PricesIncludeVat: d.PricesIncludeVat === false ? 'no' : 'yes',
       SeniorRate: percent(d.SeniorRate ?? 0.2), PwdRate: percent(d.PwdRate ?? 0.2), ServiceRate: percent(d.ServiceRate ?? 0), RoomShare: d.RoomShare ?? 'OwnShare', ConfirmedBy: r?.ConfirmedBy ?? '', old: Boolean(r) }; }}
-    toData=${(v) => ({ EffectiveFrom: v.EffectiveFrom, VatRegistered: v.VatRegistered === 'yes', VatRate: share(v.VatRate), PricesIncludeVat: v.PricesIncludeVat === 'yes', SeniorRate: share(v.SeniorRate), PwdRate: share(v.PwdRate), ServiceRate: share(v.ServiceRate), RoomShare: v.RoomShare, ConfirmedBy: v.ConfirmedBy.trim() })}
+    save=${({ entry, values }) => saveTaxRates(store, { entry, data: taxData(values) })}
     check=${(v, { all }) => ({ EffectiveFrom: all.some((r) => r.EffectiveFrom === v.EffectiveFrom) && 'Rates from this day are already in the list. Open them instead.' })}
     fields=${(form) => html`<${TaxFields} form=${form} started=${form.values.old && form.values.EffectiveFrom <= ctx.businessDate} />`} />`;
 }

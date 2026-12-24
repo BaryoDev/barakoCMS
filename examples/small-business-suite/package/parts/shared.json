@@ -267,14 +267,43 @@
     {"name":"CheckOutTime","displayName":"Check out time","type":"string"},
     {"name":"LateUntil","displayName":"Late check-out until","type":"string"},
     {"name":"LateRate","displayName":"Late check-out, share of the room rate","type":"decimal"},
-    {"name":"EventTerms","displayName":"Terms for events","type":"text"}
+    {"name":"EventTerms","displayName":"Terms for events","type":"text"},
+    {
+     "name": "VoucherLimit",
+     "displayName": "Largest cash voucher without an approval",
+     "type": "money",
+     "currency": "PHP",
+     "validationRules": {
+      "min": 0,
+      "max": 10000000
+     }
+    }
    ],
-   "isSingleton": true
+   "isSingleton": true,
+   "rules": [
+    {
+     "name": "voucher-limit",
+     "when": "Save",
+     "if": [
+      {"kind":"changed","field":"VoucherLimit"}
+     ],
+     "let": [
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Owner","as":"owner"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Supervisor","as":"supervisor"},
+      {"kind":"value","value":"{{= let.owner + let.supervisor }}","as":"may"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.may","op":"gt","value":"0"}
+     ],
+     "message": "Only the owner or a supervisor can change the largest voucher without an approval."
+    }
+   ]
   },
   "taxSetting": {
    "displayName": "Tax and discount rates",
    "fields": [
     {"name":"EffectiveFrom","displayName":"Effective from","type":"string","isRequired":true},
+    {"name":"ReplacedOn","displayName":"Replaced from","type":"string"},
     {"name":"VatRegistered","displayName":"VAT registered","type":"bool","isRequired":true},
     {"name":"VatRate","displayName":"VAT rate","type":"decimal","isRequired":true},
     {"name":"PricesIncludeVat","displayName":"Prices include VAT","type":"bool","isRequired":true},
@@ -291,16 +320,69 @@
      ],
      "isRequired": true
     },
-    {"name":"ConfirmedBy","displayName":"Confirmed by (accountant)","type":"string"}
+    {"name":"ConfirmedBy","displayName":"Confirmed by (accountant)","type":"string"},
+    {
+     "name": "Ended",
+     "displayName": "Ended",
+     "type": "int",
+     "computed": {
+      "expression": "iif(coalesce(ReplacedOn, \"none\") = \"none\", 0, 1)"
+     }
+    }
    ],
    "rules": [
     {
      "name": "dates",
      "when": "Save",
      "all": [
-      {"kind":"pattern","field":"EffectiveFrom","value":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$","message":"Effective from must be a date written year-month-day."}
+      {"kind":"pattern","field":"EffectiveFrom","value":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$","message":"Effective from must be a date written year-month-day."},
+      {"kind":"pattern","field":"ReplacedOn","value":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$","message":"Replaced from must be a date written year-month-day."},
+      {
+       "kind": "field",
+       "field": "ReplacedOn",
+       "op": "gt",
+       "value": "{{EffectiveFrom}}",
+       "message": "Rates are replaced on a day after they start.",
+       "if": [
+        {"kind":"field","field":"ReplacedOn","op":"notEmpty","value":""}
+       ]
+      }
      ],
-     "message": "Check the date."
+     "message": "Check the dates."
+    },
+    {
+     "name": "ends-the-one-before",
+     "when": "Save",
+     "if": [
+      {"kind":"stored","field":"EffectiveFrom","op":"empty"},
+      {"kind":"field","field":"ReplacedOn","op":"empty","value":""}
+     ],
+     "let": [
+      {"kind":"count","contentType":"taxSetting","as":"all"},
+      {"kind":"sum","contentType":"taxSetting","sum":"Ended","as":"ended"},
+      {"kind":"value","value":"{{= let.all - let.ended }}","as":"open"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.open","op":"lte","value":"0"}
+     ],
+     "message": "The rates in force have no end yet. Write in Replaced from the day the new ones start, then add the new ones."
+    },
+    {
+     "name": "one-without-an-end",
+     "when": "Save",
+     "if": [
+      {"kind":"stored","field":"ReplacedOn","op":"notEmpty"},
+      {"kind":"field","field":"ReplacedOn","op":"empty","value":""}
+     ],
+     "let": [
+      {"kind":"count","contentType":"taxSetting","as":"all"},
+      {"kind":"sum","contentType":"taxSetting","sum":"Ended","as":"ended"},
+      {"kind":"value","value":"{{= let.all - let.ended }}","as":"open"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.open","op":"lte","value":"0"}
+     ],
+     "message": "The rates in force have no end yet. Write in Replaced from the day the new ones start, then add the new ones."
     }
    ],
    "uniqueness": [
@@ -472,6 +554,7 @@
     {"name":"Cashier","displayName":"Cashier","type":"reference","referenceType":"staff","isRequired":true},
     {"name":"Drawer","displayName":"Drawer","type":"string","isRequired":true},
     {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true},
+    {"name":"Approval","displayName":"Approval","type":"reference","referenceType":"approval"},
     {"name":"OpenedAt","displayName":"Opened at","type":"datetime","isRequired":true},
     {"name":"OpeningCount","displayName":"Opening count","type":"json"},
     {
@@ -544,7 +627,8 @@
     ]
    },
    "uniqueness": [
-    {"name":"OneOpenShiftPerDrawer","fields":["Drawer"],"whenState":"Open"}
+    {"name":"OneOpenShiftPerDrawer","fields":["Drawer"],"whenState":"Open"},
+    {"name":"OneUsePerApproval","fields":["Approval"]}
    ],
    "rules": [
     {
@@ -562,20 +646,54 @@
      "if": [
       {"kind":"state","op":"empty"}
      ],
+     "let": [
+      {"kind":"field","ref":"{{Cashier}}","contentType":"staff","field":"UserId","as":"cashier"},
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"ApprovedBy","as":"by"},
+      {"kind":"field","ref":"{{let.by}}","contentType":"staff","field":"UserId","as":"approver"},
+      {"kind":"value","value":"$CURRENT_USER","as":"me"}
+     ],
      "all": [
       {
        "kind": "field",
-       "ref": "{{Cashier}}",
-       "contentType": "staff",
-       "field": "UserId",
+       "field": "let.cashier",
        "op": "eq",
-       "value": "$CURRENT_USER",
-       "message": "A shift is opened by the person who works in it. Your sign-in must be linked to your name in the staff list."
+       "value": "{{let.me}}",
+       "message": "A shift is opened by the person who works in it. Your sign-in must be linked to your name in the staff list. The owner does that in Setup, Staff.",
+       "if": [
+        {"kind":"field","field":"let.approver","op":"ne","value":"{{let.me}}"}
+       ]
       },
-      {"kind":"field","field":"BusinessDate","op":"gte","value":"$TODAY-1d"},
+      {
+       "kind": "field",
+       "field": "BusinessDate",
+       "op": "gte",
+       "value": "$TODAY-1d",
+       "if": [
+        {"kind":"field","field":"Approval","op":"empty","value":""}
+       ]
+      },
       {"kind":"field","field":"BusinessDate","op":"lte","value":"$TODAY+1d"}
      ],
-     "message": "A shift is opened for today. Check the date of this device."
+     "message": "A shift is opened for today. An earlier day needs an approval from the owner or a supervisor. Check the date of this device."
+    },
+    {
+     "name": "late-shift-approved",
+     "when": "Save",
+     "if": [
+      {"kind":"state","op":"empty"},
+      {"kind":"field","field":"Approval","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"Action","as":"action"},
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"Subject","as":"subject"},
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"BusinessDate","as":"day"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.action","op":"eq","value":"LateShift"},
+      {"kind":"field","field":"let.subject","op":"eq","value":"{{Key}}"},
+      {"kind":"field","field":"let.day","op":"eq","value":"{{BusinessDate}}"}
+     ],
+     "message": "This approval is not for this shift and its day."
     },
     {
      "name": "written-once",

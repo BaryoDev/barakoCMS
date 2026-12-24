@@ -5,9 +5,11 @@
 //     SUITE_API=http://127.0.0.1:5005 node tests/browser/offline-live.spec.mjs [part of a name]
 //
 // SUITE_FRONT and SUITE_TILL are the sign-in names used, carla and jun when left out, and SUITE_BOSS is a supervisor, noel.
+// SUITE_SQL is a command that reads SQL for the server's database, such as "docker compose --env-file settings.txt exec -T postgres psql -U postgres
+// barako_cms". With it the checks also hold the database still, to see what a server does that does not answer. One of them takes eleven minutes.
 // It makes entries on that server, so run it on one made for trying. SHOTS=<folder> keeps pictures.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { X509Certificate, createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -19,7 +21,7 @@ import * as stock from '../../web/parts/inventory/commands.mjs';
 import { packageDocument } from '../../web/package/suite.mjs';
 import { PasswordFile, Server, STAFF_DOMAIN, newPassword } from '../../tools/setup-business.mjs';
 
-const { SUITE_URL, SUITE_API, SUITE_ROOT, SUITE_PASSWORDS, SUITE_ADMIN_PASSWORD, SUITE_FRONT = 'carla', SUITE_TILL = 'jun', SUITE_BOSS = 'noel', SHOTS } = process.env;
+const { SUITE_URL, SUITE_API, SUITE_ROOT, SUITE_PASSWORDS, SUITE_ADMIN_PASSWORD, SUITE_FRONT = 'carla', SUITE_TILL = 'jun', SUITE_BOSS = 'noel', SUITE_SQL, SHOTS } = process.env;
 if (!SUITE_URL || !SUITE_API || !SUITE_PASSWORDS || !SUITE_ADMIN_PASSWORD) throw new Error('Set SUITE_URL, SUITE_API, SUITE_PASSWORDS and SUITE_ADMIN_PASSWORD. The top of this file says what they are.');
 
 const root = process.env.PLAYWRIGHT_ROOT ?? execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim();
@@ -407,6 +409,108 @@ check('A device whose clock is wrong says so', async () => {
   await signIn(page, SUITE_TILL);
   await page.getByText(/The clock of this device is about 25 minutes fast/).waitFor();
   await shot(page, 'wrong-clock');
+  await done(page);
+});
+
+/** A connection to the database that stays open, to hold locks with. */
+function database() {
+  const child = spawn('sh', ['-c', `${SUITE_SQL} -X -q -t -A -v ON_ERROR_STOP=1`], { stdio: ['pipe', 'pipe', 'inherit'] });
+  let said = '';
+  child.stdout.on('data', (chunk) => { said += chunk; });
+  const ask = async (sql) => {
+    const mark = randomUUID();
+    said = '';
+    child.stdin.write(`${sql};\n\\echo ${mark}\n`);
+    while (!said.includes(mark)) {
+      if (child.exitCode !== null) throw new Error('The database connection closed.');
+      await new Promise((resolve) => { setTimeout(resolve, 50); });
+    }
+    return said.split(mark)[0].trim();
+  };
+  return { ask, close: () => child.stdin.end() };
+}
+const KEYS = 'mt_doc_idempotency_records';
+const keysHeld = async (sql) => Number(await sql.ask(`SELECT count(*) FROM ${KEYS} WHERE (data->>'Completed')::boolean IS NOT TRUE`));
+const until = async (fact, timeout = 20_000) => { for (const end = Date.now() + timeout; !await fact();) { assert.ok(Date.now() < end, 'It took too long'); await new Promise((resolve) => { setTimeout(resolve, 100); }); } };
+const NOT_YET = /Not saved yet: the server is slow[\s\S]*keeps trying by itself\. Do not enter it a second time/;
+/** One sale is under way and the database lets nobody write, so the browser gives up on it. */
+async function saleWithoutAnswer(page, item, whileBusy = async () => {}) {
+  const [writes, look] = [database(), database()];
+  const before = await keysHeld(look);
+  await writes.ask('BEGIN; LOCK TABLE mt_events IN EXCLUSIVE MODE');
+  const selling = sells(page, item);
+  await until(async () => await keysHeld(look) === before + 1);
+  await whileBusy(() => writes.ask('ROLLBACK'));
+  const sale = await selling;
+  assert.equal(sale.queued, true);
+  await page.getByText(NOT_YET).waitFor();
+  await writes.ask('ROLLBACK');
+  assert.equal(await keysHeld(look), before + 1, 'The server still holds the key');
+  writes.close();
+  look.close();
+  return sale;
+}
+
+if (SUITE_SQL) check('A sale that was saved while the server fell silent gets its number as soon as the server answers', async () => {
+  const item = await goods('Mirror', 5);
+  const page = await device(SUITE_TILL);
+  const keys = database();
+  const sale = await saleWithoutAnswer(page, item, async (letWrite) => {
+    // Now it is saved, and the server cannot note that it is.
+    await keys.ask(`BEGIN; LOCK TABLE ${KEYS} IN EXCLUSIVE MODE`);
+    await letWrite();
+    await until(async () => await timesSold(item) === 1);
+  });
+  assert.match(await footer(page).innerText(), /Not saved yet/);
+  await shot(page, 'slow-server');
+  await keys.ask('ROLLBACK');
+  keys.close();
+  await settled(page, 60_000);
+  assert.equal(await timesSold(item), 1);
+  assert.ok((await boss.get(sale.id)).data.Number);
+  assert.ok((await page.evaluate((id) => window.suite.store.get(id), sale.id)).data.Number);
+  await done(page);
+});
+
+if (SUITE_SQL) check('A sale the server is stuck on for ten minutes is never called refused, survives a reload, and is saved once', async () => {
+  const [item, meanwhile] = [await goods('Clock', 5), await goods('Pencil', 5)];
+  const page = await device(SUITE_TILL);
+  const began = Date.now();
+  let sent = 0;
+  page.on('request', (request) => { if (isBatch(request) && request.postData().includes(item)) sent++; });
+  const sale = await saleWithoutAnswer(page, item);
+  assert.equal(await timesSold(item), 0);
+
+  const quick = await sells(page, meanwhile);
+  assert.equal(quick.queued, false);
+  await page.reload();
+  await page.locator('.rail').waitFor();
+  await reach(page);
+  let looks = 0;
+  while ((await status(page)).waiting > 0) {
+    const [entry] = await queue(page);
+    if (!entry) break;
+    looks++;
+    assert.deepEqual([entry.status, entry.tried, (await status(page)).conflicts], ['waiting', true, 0]);
+    assert.match(await footer(page).innerText(), /Not saved yet[\s\S]*1 kept here|Sending/);
+    if (looks === 5) {
+      await footer(page).click();
+      await page.getByText('The server has not said yet whether it has this').waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Take it out' }).count(), 0);
+      await shot(page, 'slow-server-queue');
+      await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
+    }
+    assert.ok(Date.now() - began < 13 * 60_000, 'It should have been saved by now');
+    await page.waitForTimeout(10_000);
+  }
+  const minutes = (Date.now() - began) / 60_000;
+  console.log(`       saved after ${minutes.toFixed(1)} minutes, sent ${sent} times, looked at ${looks} times`);
+  assert.ok(minutes > 9.5 && looks > 30 && sent < 45);
+  await settled(page);
+  assert.equal(await timesSold(item), 1);
+  assert.ok((await boss.get(sale.id)).data.Number);
+  assert.ok((await page.evaluate((id) => window.suite.store.get(id), sale.id)).data.Number);
+  assert.equal(await onHand(item), 4);
   await done(page);
 });
 

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { simulate } from '../tools/simulate-year.mjs';
 import { dayReport } from '../web/parts/hotel/reports.mjs';
 import { CLERK, Hotel, OWNER, day } from './hotel-helper.mjs';
+import { saveTaxRates } from '../web/parts/shared/tax-rates.mjs';
 
 const KNOWN = [];
 
@@ -111,7 +112,7 @@ test('A night added after the senior rate changed has the new rate', async () =>
   const discount = { kind: 'Senior', people: 1, entitled: 1, ids: ['OSCA-1'], names: ['Ana Sample'] };
   const booking = await hotel.book({ nights: 1, discount });
   const { data } = await hotel.store.get(hotel.ids.tax);
-  await hotel.as(OWNER).store.batch([{ op: 'create', contentType: 'taxSetting', id: crypto.randomUUID(), data: { ...data, EffectiveFrom: day(1), SeniorRate: 0.3 } }], { key: crypto.randomUUID() });
+  await saveTaxRates(hotel.as(OWNER).store, { data: { ...data, EffectiveFrom: day(1), SeniorRate: 0.3 } });
   await hotel.as(CLERK).do('extendStay', { booking, departure: day(2) });
   // 1,120.00 less VAT is 1,000.00: 800.00 on the first night, 700.00 on the second
   assert.equal((await hotel.totals(booking)).charges, 1500);

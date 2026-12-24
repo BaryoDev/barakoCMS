@@ -45,7 +45,7 @@ function OpenShift({ ctx, run, till, past, navigate }) {
   const diff = before && counted.sub(dec(before.CountedCash ?? 0));
   return html`<${Screen} title="Open a shift" sub=${showDate(ctx.businessDate)}>
     ${till.open.length > 0 && html`<${ShiftNotice} ...${{ till, ctx, navigate }} />`}
-    ${!till.me && html`<${Notice} tone="wait" title="Your sign-in is not in the staff list">A shift is opened by the person who works in it. Ask the owner to add your sign-in to your name in Setup, Staff.<//>`}
+    ${!till.me && html`<${Notice} tone="wait" title="You cannot open a shift yet">Your sign-in is not linked to your name in the staff list. Ask the owner to link it in Setup, Staff.<//>`}
     <${Form} form=${form} big submitLabel="Open the shift"><${Stack}>
       <p>Count the cash in the drawer before the first sale. Type how many pieces there are of each.</p>
       <${Columns} min=${220}><${Facts} items=${[['Cashier', till.me?.Name ?? ctx.user.name]]} /><${TextInput} label="Drawer" required ...${form.field('drawer')} /><//>

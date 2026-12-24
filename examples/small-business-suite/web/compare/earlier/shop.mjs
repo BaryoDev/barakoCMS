@@ -2,41 +2,17 @@
 // priced, counted or reported with these. Each function gives its answer as text, in the shape the comparison asks for. `off` is a set of faults to leave
 // out, each named by the reason that explains it, so a difference can be followed to what really causes it.
 import { dec, decFromBinary } from '../../engine/decimal.mjs';
+import { cut, money, roundBinary, rounded, slipFigure, wholePeso } from './shop-rounding.mjs';
 
 const NONE = new Set();
 const ZERO = dec(0);
 const HUNDRED = dec(100);
 const BLANK = { report_shows: 'blank' };
 const TAX_IN_REPORTS = '0.12';
-const money = (value) => dec(value).toFixed(2);
 const sum = (rows, of) => rows.reduce((total, row) => total.add(of(row)), ZERO);
 const yesNo = (value) => (value ? 'yes' : 'no');
 const isAboveZero = (value) => dec(value).cmp(0) > 0;
 const savedQty = (value, off) => (off.has('qtyKept') ? dec(value) : cut(value));
-
-/** Saved figures had two decimals, and any more were cut off. */
-function cut(value) {
-  const cents = dec(value).mul(100);
-  return (cents.cmp(0) < 0 ? cents.ceiling() : cents.floor()).div(100);
-}
-
-/** Halves go to the even number. */
-function wholePeso(value) {
-  const below = dec(value).floor();
-  const half = dec(value).sub(below).cmp('0.5');
-  const isOdd = below.coef % 2n !== 0n;
-  return half > 0 || (half === 0 && isOdd) ? below.add(1) : below;
-}
-
-/**
- * Two decimals the way the old runtime rounded a binary number: times 100, half or more away from zero. A price such as 3.50 has a VAT of exactly
- * 0.375, which is held as slightly less, so it becomes 0.37.
- */
-function roundBinary(value) {
-  const cents = value * 100;
-  const whole = Math.trunc(cents);
-  return dec((Math.abs(cents - whole) >= 0.5 ? whole + Math.sign(cents) : whole) / 100);
-}
 
 // The till.
 
@@ -45,25 +21,25 @@ function roundBinary(value) {
  * binary numbers. A quantity below zero became 1, which is a change too. The senior price is the shelf price less 20 percent, with the VAT left in.
  */
 function tillLine({ price, quantity, vatable, senior_discountable: eligible, scanned_after_senior_box: late }, { senior_box_ticked: ticked, vat_rate: vatRate, senior_pwd_rate: seniorRate }, off) {
-  const shelf = off.has('priceAsTyped') ? dec(price) : dec(price).round(2);
+  const shelf = off.has('priceAsTyped') ? dec(price) : rounded(price);
   const qty = dec(quantity).cmp(0) < 0 ? dec(1) : dec(quantity);
   const isSenior = Boolean(ticked && eligible && (!late || off.has('seniorAllGoods')));
   const withVat = dec(1).add(vatRate);
   const share = isSenior ? dec(1).sub(seniorRate) : dec(1);
   const less = isSenior && vatable && off.has('seniorVatOut') ? withVat : dec(1);
   const isExempt = isSenior && off.has('seniorExempt');
-  const gross = off.has('grossRounded') ? shelf.mul(qty).round(2) : null;
+  const gross = off.has('grossRounded') ? rounded(shelf.mul(qty)) : null;
   const line = { shelf, qty, isTaxed: vatable && !isExempt };
   if (off.has('exactHalf') || (dec(quantity).eq(1) && !isSenior)) {
     const charged = (gross ?? shelf.mul(qty)).mul(share).div(less);
-    Object.assign(line, { unit: shelf.mul(share).div(less), amount: charged.round(2), vat: charged.mul(vatRate).div(withVat).round(2) });
+    Object.assign(line, { unit: shelf.mul(share).div(less), amount: rounded(charged), vat: rounded(charged.mul(vatRate).div(withVat)) });
   } else {
     const unit = (shelf.toNumber() * share.toNumber()) / less.toNumber();
     const count = qty.toNumber();
     const amount = gross ? (gross.toNumber() * share.toNumber()) / less.toNumber() : unit * count;
     Object.assign(line, { unit: decFromBinary(unit), amount: roundBinary(amount), vat: roundBinary(count * (unit / withVat.toNumber()) * dec(vatRate).toNumber()) });
   }
-  if (off.has('vatFromCharged')) line.vat = line.amount.mul(vatRate).div(withVat).round(2);
+  if (off.has('vatFromCharged')) line.vat = rounded(line.amount.mul(vatRate).div(withVat));
   if (!line.isTaxed) line.vat = ZERO;
   return line;
 }
@@ -71,12 +47,6 @@ function tillLine({ price, quantity, vatable, senior_discountable: eligible, sca
 export function posLine({ line, ...sale }, off = NONE) {
   const { unit, vat, amount } = tillLine(line, sale, off);
   return { unit_price: money(unit), line_vat: money(vat), line_total: money(amount) };
-}
-
-/** The slip had room for five characters in the price and in the amount of a line, the comma counted: 1,120.00 came out as 1,120 and 12,345.00 as 12,34. */
-function slipFigure(value) {
-  const [whole, cents] = money(value).split('.');
-  return money(`${whole.replace(/\B(?=(\d{3})+$)/g, ',')}.${cents}`.slice(0, 5).replaceAll(',', ''));
 }
 
 /** The slip and the list of sales multiply the saved price and quantity again, both cut to two decimals. */
@@ -96,7 +66,7 @@ export function posSale({ lines, tendered, ...sale }, off = NONE) {
     ...answer, line_totals: worked.map((line) => money(line.amount)), change: money(dec(cash).sub(total)),
     receipt_unit_prices: saved.map((line) => (off.has('slipPriceInFull') ? money : slipFigure)(off.has('slipShowsDiscount') ? line.shelf : line.unit)),
     receipt_line_amounts: saved.map((line) => (off.has('slipAmountInFull') ? money : slipFigure)(line.amount)),
-    item_count: money(sum(saved, (line) => line.qty)), sales_list_amount: money(sum(saved, (line) => (off.has('amountFromLines') ? line.amount.round(2) : line.amount))),
+    item_count: money(sum(saved, (line) => line.qty)), sales_list_amount: money(sum(saved, (line) => (off.has('amountFromLines') ? rounded(line.amount) : line.amount))),
   };
 }
 
@@ -111,7 +81,7 @@ function savedLine({ shelf, unit, qty, amount }, off) {
 export function creditLimit({ credit_limit: limit, credit_sales_oldest_first: sales }, off = NONE) {
   const step = off.has('exactCredit') ? (value) => dec(value) : wholePeso;
   const owed = sales.filter((sale) => !sale.paid && !(sale.voided && off.has('voidFreesCredit')));
-  const amount = (sale) => (off.has('exactCredit') ? dec(sale.total).round(2) : sale.total);
+  const amount = (sale) => (off.has('exactCredit') ? rounded(sale.total) : sale.total);
   return { credit_left: money(owed.reduce((left, sale) => step(left.sub(amount(sale))), step(limit))) };
 }
 
@@ -120,7 +90,7 @@ export function stockBalance({ opening_quantity: opening, events }, off = NONE) 
   const save = (value) => savedQty(value, off);
   const next = {
     stock_loaded: (now, qty) => save(now.add(qty)), sold: (now, qty) => save(now.sub(qty.cmp(0) < 0 ? 1 : qty)), counted_and_set_to: (now, qty) => save(qty),
-    sale_voided: (now, qty) => (off.has('voidReturnsGoods') && isAboveZero(qty) ? save(now.add(qty)) : now),
+    sale_voided: (now, qty) => (off.has('voidReturnsGoods') && isAboveZero(qty) && hasFourDecimals(qty) ? save(now.add(qty)) : now),
   };
   const isRefused = ({ what, quantity }) => (off.has('refusedMovement') && (what === 'counted_and_set_to' ? dec(quantity).cmp(0) < 0 : !isAboveZero(quantity))) || isTooFine(quantity, off);
   let now = save(opening);
@@ -131,7 +101,8 @@ export function stockBalance({ opening_quantity: opening, events }, off = NONE) 
   return { quantity_after_each_event: after, quantity_on_hand: money(now) };
 }
 
-const isTooFine = (quantity, off) => off.has('fourDecimals') && !dec(quantity).eq(dec(quantity).round(4));
+const hasFourDecimals = (quantity) => dec(quantity).eq(dec(quantity).round(4));
+const isTooFine = (quantity, off) => off.has('fourDecimals') && !hasFourDecimals(quantity);
 
 export function unitConversion({ from_on_hand: from, to_on_hand: to, pieces_per_from_unit: a, pieces_per_to_unit: b, quantity_converted: qty }, off = NONE) {
   const isOpened = dec(a).cmp(b) < 0;
@@ -192,7 +163,7 @@ function costOf(items, item, off) {
 function lineCosts(items, lines, off) {
   return sum(lines, (line) => {
     const cost = savedQty(line.quantity, off).mul(costOf(items, line.item, off));
-    return off.has('costPerLine') ? cost.round(2) : cost;
+    return off.has('costPerLine') ? rounded(cost) : cost;
   });
 }
 
@@ -201,7 +172,7 @@ const taxInside = (amount) => dec(amount).mul(TAX_IN_REPORTS).div('1.12');
 
 function taxOf(sales, gross, off) {
   const isCounted = (line) => !off.has('noTaxOnVatFree') || line.free.isZero();
-  if (off.has('taxByLine')) return sum(sales.flatMap((sale) => sale.lines).filter(isCounted), (line) => taxInside(line.amount).round(2));
+  if (off.has('taxByLine')) return sum(sales.flatMap((sale) => sale.lines).filter(isCounted), (line) => rounded(taxInside(line.amount)));
   return taxInside(off.has('noTaxOnVatFree') ? gross.sub(sum(sales, (sale) => sale.non_vat)) : gross);
 }
 
@@ -254,7 +225,7 @@ export function transactionList({ sales, report_date: day }) {
 /** Profit still has the VAT in it, and an item sold at two prices is on two rows. The last line shows a ratio where a percent is meant. */
 export function productSales({ items, sales, report_date: day }, off = NONE) {
   const lines = soldOn(sales, day).flatMap((sale) => sale.lines);
-  const worth = (line) => (off.has('amountFromLines') ? dec(line.quantity).mul(line.price_charged).round(2) : savedQty(line.quantity, off).mul(line.price_charged));
+  const worth = (line) => (off.has('amountFromLines') ? rounded(dec(line.quantity).mul(line.price_charged)) : savedQty(line.quantity, off).mul(line.price_charged));
   const figures = (list) => {
     const [sold, cost] = [sum(list, worth), lineCosts(items, list, off)];
     const net = off.has('profitAfterVat') ? sold.sub(sum(list, (line) => line.vat)) : sold;
@@ -262,8 +233,8 @@ export function productSales({ items, sales, report_date: day }, off = NONE) {
   };
   const all = figures(lines);
   const share = (profit, of, blank) => (of.isZero() ? blank : profit.div(of));
-  const percentOf = ({ profit, net, cost }) => (off.has('profitAfterVat') ? net.isZero() ? 'blank' : profit.div(net).round(4).mul(HUNDRED) : share(profit.mul(HUNDRED), cost, ZERO));
-  const ratio = off.has('marginOnSales') ? all.net.isZero() ? 'blank' : all.profit.div(all.net).round(4) : share(all.profit, all.cost, 'blank');
+  const percentOf = ({ profit, net, cost }) => (off.has('profitAfterVat') ? net.isZero() ? 'blank' : rounded(profit.div(net), 4).mul(HUNDRED) : share(profit.mul(HUNDRED), cost, ZERO));
+  const ratio = off.has('marginOnSales') ? all.net.isZero() ? 'blank' : rounded(all.profit.div(all.net), 4) : share(all.profit, all.cost, 'blank');
   const shown = (value) => (value === 'blank' ? value : money(value));
   return {
     rows: groupBy(lines, (line) => [line.item, money(line.price_charged)]).map((list) => {
@@ -287,7 +258,7 @@ export function creditCharges({ sales }, off = NONE) {
 
 /** The screen adds up what was typed; what is saved and printed has the quantity cut. Lines are rounded only for display, so they need not add up. */
 function document(lines, accepted, off) {
-  const add = (amounts) => money(sum(amounts, (amount) => (off.has('linesAddUp') ? amount.round(2) : amount)));
+  const add = (amounts) => money(sum(amounts, (amount) => (off.has('linesAddUp') ? rounded(amount) : amount)));
   const answer = { accepted: yesNo(accepted), screen_total: add(lines.map((line) => dec(line.cost).mul(line.quantity))) };
   if (!accepted) return answer;
   const saved = lines.filter((line) => !off.has('zeroLineLeftOut') || !dec(line.quantity).isZero()).map((line) => ({ qty: savedQty(line.quantity, off), cost: line.cost }));
@@ -376,21 +347,21 @@ function move({ qty: before, value, average }, change, cost = average) {
   if (change.isZero()) return { qty: before, value, average, moved: ZERO };
   const [size, after] = [change.abs(), before.add(change)];
   if (change.cmp(0) < 0) {
-    const out = !isAboveZero(before) ? size.mul(average).round(2) : size.cmp(before) < 0 ? value.mul(size).div(before).round(2) : value.add(size.sub(before).mul(average).round(2));
+    const out = !isAboveZero(before) ? rounded(size.mul(average)) : size.cmp(before) < 0 ? rounded(value.mul(size).div(before)) : value.add(rounded(size.sub(before).mul(average)));
     return level(after, value.sub(out), average, out.neg());
   }
-  const worth = size.mul(cost).round(2);
-  const ends = before.cmp(0) >= 0 ? value.add(worth) : isAboveZero(after) ? worth.mul(after).div(size).round(2) : value.mul(after).div(before).round(2);
-  return level(after, ends, worth.div(size).round(4), ends.sub(value));
+  const worth = rounded(size.mul(cost));
+  const ends = before.cmp(0) >= 0 ? value.add(worth) : isAboveZero(after) ? rounded(worth.mul(after).div(size)) : rounded(value.mul(after).div(before));
+  return level(after, ends, rounded(worth.div(size), 4), ends.sub(value));
 }
 
-const level = (qty, value, average, moved) => ({ qty, value, average: isAboveZero(qty) ? value.div(qty).round(4) : average, moved });
+const level = (qty, value, average, moved) => ({ qty, value, average: isAboveZero(qty) ? rounded(value.div(qty), 4) : average, moved });
 
 /** Ordered less received over all time. Nothing about payments. */
 export function supplierBalances({ transactions }, off = NONE) {
   const worth = (list, kind) => sum(list.filter((entry) => entry.kind === kind && isKept(entry, off)).flatMap((entry) => entry.lines), (line) => {
     const amount = savedQty(line.quantity, off).mul(line.cost);
-    return off.has('linesAddUp') ? amount.round(2) : amount;
+    return off.has('linesAddUp') ? rounded(amount) : amount;
   });
   return {
     rows: groupBy(transactions, (entry) => entry.supplier).map((list) => {
@@ -415,5 +386,5 @@ export function typedOrder({ lines }, off = NONE) {
     return before === '-' || after === '-' ? size.neg() : size;
   };
   const used = lines.map((line) => ({ qty: read(line.quantity_typed), price: line.unit_price }));
-  return { quantities_used: used.map((line) => allDecimals(line.qty)), total_amount: money(sum(used, (line) => (off.has('linesAddUp') ? line.qty.mul(line.price).round(2) : line.qty.mul(line.price)))) };
+  return { quantities_used: used.map((line) => allDecimals(line.qty)), total_amount: money(sum(used, (line) => (off.has('linesAddUp') ? rounded(line.qty.mul(line.price)) : line.qty.mul(line.price)))) };
 }

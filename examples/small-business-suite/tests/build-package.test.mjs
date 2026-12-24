@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { buildPackages, outOfDate, PACKAGES, readParts } from '../tools/build-package.mjs';
+import { buildPackages, editionOf, isHigher, outOfDate, PACKAGES, readParts } from '../tools/build-package.mjs';
 
 const parts = () => ({
   shared: {
@@ -142,4 +143,36 @@ test('A dist file that is missing, changed or left over is out of date', () => {
   } finally {
     rmSync(directory, { recursive: true });
   }
+});
+
+test('Changed content takes a higher version, and the same content keeps its version', () => {
+  const first = editionOf(parts(), { version: '0.9.9', content: 'something else' });
+  assert.equal(first.version, '0.9.10');
+  assert.equal(editionOf(parts(), first), first);
+  const changed = parts();
+  changed.shared.contentTypes.guest.fields.push({ name: 'Phone', type: 'string' });
+  assert.equal(editionOf(changed, first).version, '0.9.11');
+  assert.deepEqual([isHigher('0.10.0', '0.9.9'), isHigher('0.9.9', '0.9.9'), isHigher('0.9.9', '1.0.0')], [true, false, false]);
+});
+
+const root = new URL('../package/', import.meta.url).pathname;
+const edition = () => JSON.parse(readFileSync(join(root, 'edition.json'), 'utf8'));
+
+test('The package here is the edition it says it is', () => {
+  const source = readParts(join(root, 'parts'));
+  assert.equal(editionOf(source, edition()).version, edition().version, 'The package changed: run node tools/build-package.mjs, then node tools/copy-package-to-web.mjs');
+  assert.deepEqual(outOfDate(buildPackages(source, edition().version).files, join(root, 'dist')), []);
+});
+
+const committed = () => {
+  try {
+    return JSON.parse(execFileSync('git', ['show', 'HEAD:./edition.json'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
+  } catch {
+    return null;
+  }
+};
+
+test('A package that differs from the committed one has a higher version', { skip: committed() === null && 'no committed edition here' }, () => {
+  const [now, before] = [edition(), committed()];
+  assert.ok(now.content === before.content ? now.version === before.version : isHigher(now.version, before.version), `Edition ${now.version} against ${before.version}`);
 });

@@ -11,24 +11,43 @@ export function closedShiftOf(item) {
 
 export const businessDayOf = (steps) => steps.find((step) => step.data?.BusinessDate)?.data.BusinessDate ?? null;
 
-/** What can be done with entries of a day. Whatever is sold or paid has the day of its shift, and a shift can be opened for today or yesterday. */
+// Without an approval a shift is opened for today or yesterday, by the clock of the server.
+const isLate = (day, today) => day < addDays(today, -1);
+
+/** The shift that was opened without internet and sent too late, as { id, day }, or null. It waits for the owner or a supervisor to agree to its date. */
+export function lateShiftOf(item, today) {
+  const step = item.status === 'conflict' ? item.steps.find(({ op, contentType }) => op === 'create' && contentType === 'shift') : null;
+  return step && isLate(step.data.BusinessDate, today) ? { id: step.id, day: step.data.BusinessDate } : null;
+}
+
+/** Sends that shift again with its approval and the steps that make it. A supervisor who does it for somebody else also sends what that person entered after it. */
+export async function sendLateShift(store, { key, shift, approval, steps: first }) {
+  const at = store.queue().findIndex((item) => item.key === key);
+  const { user } = store.queue()[at];
+  const before = new Set(store.queue().slice(0, at).map((item) => item.key));
+  const approved = (step) => (step.id === shift && step.op === 'create' ? { ...step, data: { ...step.data, Approval: approval } } : step);
+  await store.revise(key, (steps) => [...first, ...steps.map(approved)]);
+  if (user.id === store.user.id) return;
+  const next = () => store.queue().find((item) => item.status === 'waiting' && item.user.id === user.id && !before.has(item.key));
+  for (let item = next(); item; item = next()) await store.revise(item.key, (steps) => steps);
+}
+
+/** What can be done with entries of a day. Whatever is sold or paid has the day of its shift. late: opening that shift needs an approval. */
 export function placesFor(day, shifts, today) {
   const ofThatDay = shifts.filter((shift) => shift.day === day);
   if (ofThatDay.length > 0) return ofThatDay.map(({ id, label }) => ({ value: id, label }));
-  const mayOpen = day >= addDays(today, -1);
   return [
-    ...(mayOpen ? [{ value: 'new', label: `A new shift for ${showDate(day)}, for these entries only` }] : []),
+    { value: 'new', label: `A new shift for ${showDate(day)}, for these entries only`, ...(isLate(day, today) && { late: true }) },
     ...shifts.map((shift) => ({ value: shift.id, label: `${shift.label}. They get the date ${showDate(shift.day)}, and the note says ${showDate(day)}`, day: shift.day })),
   ];
 }
 
 /** A shift for entries that come late. Its drawer starts empty: what was taken was counted, or not, in the shift that is closed. */
-export async function openLateShift(store, { from, day, now = new Date() }) {
+export async function openLateShift(store, { from, day, now = new Date(), id = crypto.randomUUID(), approval, steps = [] }) {
   const [closed, staff] = await Promise.all([store.get(from).catch(() => null), store.list('staff')]);
   const me = staff.find((person) => person.data.UserId === store.user.id);
-  if (!me) throw new Error('Your sign-in is not linked to a name in the staff list, so you cannot open a shift. Ask a supervisor.');
-  const id = crypto.randomUUID();
-  await store.batch([{ op: 'create', contentType: 'shift', id, data: { Key: id, Cashier: me.id, Drawer: `${closed?.data.Drawer ?? 'Drawer'}, late entries of ${day}`, BusinessDate: day, OpenedAt: now.toISOString(), OpeningCash: 0 } }], { key: id });
+  if (!me) throw new Error('Your sign-in is not linked to a name in the staff list, so you cannot open a shift. The owner can link it in Setup, Staff.');
+  await store.batch([...steps, { op: 'create', contentType: 'shift', id, data: { Key: id, Cashier: me.id, Drawer: `${closed?.data.Drawer ?? 'Drawer'}, late entries of ${day}`, BusinessDate: day, OpenedAt: now.toISOString(), OpeningCash: 0, ...(approval && { Approval: approval }) } }], { key: id });
   return id;
 }
 

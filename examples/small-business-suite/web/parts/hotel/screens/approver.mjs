@@ -1,6 +1,7 @@
 import { html, Columns, Dialog, Form, Stack, TextInput, useForm, useRef, useState } from '../../../shell/kit.mjs';
 import { mayGive } from '../../shared/approval.mjs';
-import { ApprovalFields, approve, mayApprove, noApproval, withApproval } from '../../shared/approval-dialog.mjs';
+import { run as submit } from '../../../engine/run.mjs';
+import { ApprovalFields, actAs, approve, mayApprove, noApproval, withApproval } from '../../shared/approval-dialog.mjs';
 
 export { noApproval };
 export const approversIn = (staff) => (staff ?? []).filter((p) => mayGive(p) && !p.Inactive);
@@ -23,18 +24,24 @@ export function AgreedBox({ form, when, reasonLabel, ...given }) {
 const wrapped = new WeakMap();
 function inNameOf(command) {
   if (!wrapped.has(command)) {
-    const one = { as: null };
-    one.command = (...args) => withApproval(command, one.as)(...args);
+    const one = { as: null, byThem: false };
+    one.command = (...args) => (one.byThem ? doneBy : withApproval)(command, one.as)(...args);
     wrapped.set(command, one);
   }
   return wrapped.get(command);
 }
 
-/** Saves with the approval typed in the form. needed says whether one is asked for; typed is { approver, password }. */
-export async function runAgreed({ store, ctx, run, staff }, command, input, typed, needed, options) {
+/** For what the clerk's own role may not do at all: the person who agreed does the whole of it, and it is written in their name. */
+const doneBy = (command, as) => (!as ? command : async (store, input, ctx) => {
+  const { result } = await actAs(store, as, (own) => submit(own, command, input, { ...ctx, user: as.user ?? as }));
+  return { steps: [], result };
+});
+
+/** Saves with the approval typed in the form. needed says whether one is asked for; typed is { approver, password }. byThem: see doneBy. */
+export async function runAgreed({ store, ctx, run, staff }, command, input, typed, needed, { byThem = false, ...options } = {}) {
   const who = needed || typed.approver ? await approve(typed, { store, ctx, staff }) : { approvedBy: null, as: null };
   const one = inNameOf(command);
-  one.as = who.as;
+  Object.assign(one, { as: who.as, byThem });
   try {
     return await run(one.command, { ...input, approvedBy: who.approvedBy }, options);
   } catch (error) {
@@ -55,10 +62,10 @@ export function useSecret(form) {
 }
 
 /** Asks why, and who agreed, before something is taken off the record. */
-export function VoidDialog({ store, ctx, run, staff, title, body, ask, submitLabel, command, input, saved, onClose }) {
+export function VoidDialog({ store, ctx, run, staff, title, body, ask, submitLabel, command, input, saved, byThem, onClose }) {
   const form = useForm({
     initial: { reason: '', ...noApproval },
-    submit: async (v) => { await runAgreed({ store, ctx, run, staff }, command, { ...input, reason: v.reason.trim() }, v, true, { saved }); onClose(); },
+    submit: async (v) => { await runAgreed({ store, ctx, run, staff }, command, { ...input, reason: v.reason.trim() }, v, true, { saved, byThem }); onClose(); },
   });
   return html`<${Dialog} open title=${title} onClose=${onClose}><${Form} form=${form} submitLabel=${submitLabel} onCancel=${onClose} cancelLabel="Go back"><${Stack}>
     <p>${body}</p><${TextInput} label=${ask} required autoFocus ...${form.field('reason')} /><${Approver} ...${{ store, ctx, staff, form }} />

@@ -32,7 +32,7 @@ async function start() {
   const [config] = await Promise.all([readConfig(), loadParts()]);
   const connection = await connect(config);
   const router = makeRouter();
-  const runner = makeRunner({ ctx: session.ctx, toasts, submit: (command, input, ctx) => run(connection.store, command, input, ctx) });
+  const runner = makeRunner({ ctx: session.ctx, toasts, isSlow: () => connection.store.status?.slow === true, submit: (command, input, ctx) => run(connection.store, command, input, ctx) });
   const open = () => show(html`<${App} router=${router} connection=${connection} run=${runner} ctx=${session.ctx} />`);
   drafts.prune();
   if (connection.signedIn()) open();

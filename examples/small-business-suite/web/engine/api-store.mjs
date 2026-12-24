@@ -279,6 +279,8 @@ function parsed(text) {
 
 /** Problem details, or the plain text the idempotency check answers with. */
 function refusal(response, text) {
+  // What a server says about its own trouble is for its log. Nothing it says tells whether the entry was kept.
+  if (response.status >= 500) return new StoreError(response.status, TOO_SLOW, { cause: text.slice(0, 500) });
   const errors = parsed(text)?.errors;
   const list = Array.isArray(errors) ? errors : [];
   const step = /^steps\[(\d+)\]/i.exec(list[0]?.name ?? '');
@@ -287,9 +289,11 @@ function refusal(response, text) {
   return new StoreError(response.status, message, { step: step ? Number(step[1]) : null });
 }
 
+const TOO_SLOW = 'The server is too slow or has a problem. What you were saving is not saved yet. Try again with the same button: it is not saved twice.';
+
 function defaultMessage(status) {
   if (status === 401) return 'Please sign in again.';
   if (status === 403) return FORBIDDEN;
   if (status === 404) return 'Entry not found.';
-  return `The server answered ${status}.`;
+  return `The server did not take this (${status}).`;
 }

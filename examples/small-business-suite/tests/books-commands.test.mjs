@@ -215,8 +215,12 @@ test('A clerk pays out a large amount only with the approval of a supervisor, wh
   business.store.user = clerk;
   business.ctx.user = clerk;
   const voucher = { payee: 'Plumber', purpose: 'Repairs', account: CODES.supplies, amount: 1000.01 };
-  assert.equal((await books.voucherLimit(business.store, business.ctx)).toNumber(), 1000);
-  await business.do(books.payVoucher, { ...voucher, amount: 1000 });
+  const room = async () => { const { limit, paid, left } = await books.voucherRoom(business.store, business.ctx); return [limit, paid, left].map((value) => value.toNumber()); };
+  assert.deepEqual(await room(), [1000, 0, 1000]);
+  await business.do(books.payVoucher, { ...voucher, amount: 700 });
+  assert.deepEqual(await room(), [1000, 700, 300]);
+  await assert.rejects(() => business.do(books.payVoucher, { ...voucher, amount: 300.01 }), /in a day needs the approval/);
+  await business.do(books.payVoucher, { ...voucher, amount: 300 });
   await assert.rejects(() => business.do(books.payVoucher, voucher), /needs the approval/);
   const as = { give: async (steps) => { business.store.user = boss; await business.store.batch(steps); business.store.user = clerk; } };
   const { id } = await business.do(withApproval(books.payVoucher, as), { ...voucher, approvedBy: staff.id, approvalReason: 'Water on the floor' });
@@ -225,7 +229,7 @@ test('A clerk pays out a large amount only with the approval of a supervisor, wh
   const approval = (await business.store.get(data.Approval)).data;
   assert.deepEqual([approval.Amount, approval.Reason, approval.Subject], [1000.01, 'Water on the floor', 'Plumber']);
   business.store.user = boss;
-  assert.equal(await books.voucherLimit(business.store, { ...business.ctx, user: boss }), null);
+  assert.equal(await books.voucherRoom(business.store, { ...business.ctx, user: boss }), null);
 });
 
 test('Days of a closed month that are not in the books are listed, marked as closed', async () => {

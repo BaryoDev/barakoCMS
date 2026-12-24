@@ -33,7 +33,7 @@ function Show({ data, payment: p, shift, go, onClose }) {
 function VoidPayment({ store, ctx, lists, data, run, payment: p, onClose }) {
   const [kind, amount] = [PAYMENT_KINDS[p.Kind], money(p.Amount, { currency: true })];
   return html`<${VoidDialog} ...${{ store, ctx, run }} staff=${lists.staff} title=${`Void ${kind.toLowerCase()} ${p.Number}?`} body=${`Use this only for a mistake: it says that ${amount} never changed hands. It stays in the record, crossed out.`} ask="Why is it voided?" submitLabel="Void it" onClose=${onClose}
-    command=${voidPayment} input=${{ booking: data.booking.id, payment: p.id }} saved=${said(`${kind} ${p.Number} voided`, `${amount} no longer counts on bill ${data.booking.Number}.`)} />`;
+    byThem command=${voidPayment} input=${{ booking: data.booking.id, payment: p.id }} saved=${said(`${kind} ${p.Number} voided`, `${amount} no longer counts on bill ${data.booking.Number}.`)} />`;
 }
 
 function GiveBack({ store, ctx, lists, data, run, payment: p, onClose }) {

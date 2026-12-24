@@ -25,6 +25,7 @@ import * as commands from '../web/parts/hotel/commands.mjs';
 import { mirrorId } from '../web/parts/hotel/commands/lines.mjs';
 import * as reports from '../web/parts/hotel/reports.mjs';
 import { withApproval } from '../web/parts/shared/approval.mjs';
+import { saveTaxRates } from '../web/parts/shared/tax-rates.mjs';
 
 const readJson = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
 export const packageDocument = readJson('../package/dist/hotel.json');
@@ -1061,7 +1062,7 @@ export class Simulation {
       const from = plus(this.today, 10);
       const next = chance.one([{ vat: 1000, senior: 2000, service: 1000 }, { vat: 1200, senior: 2500, service: 500 }, { vat: 1300, senior: 2000, service: 0 }]);
       const data = { EffectiveFrom: from, VatRegistered: true, VatRate: next.vat / 10000, PricesIncludeVat: true, SeniorRate: next.senior / 10000, PwdRate: next.senior / 10000, ServiceRate: next.service / 10000, RoomShare: 'OwnShare' };
-      await this.store.batch([{ op: 'create', contentType: 'taxSetting', id: chance.id(), data }], { key: chance.id() });
+      await saveTaxRates(this.store, { data, id: chance.id() });
       record.taxes.push({ from, ...next });
     }
     if (this.offset === this.changeAfter + 5) {

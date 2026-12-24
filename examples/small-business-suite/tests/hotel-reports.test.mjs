@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CLERK, Hotel, day, refused, senior } from './hotel-helper.mjs';
 import { activityLog, balances, calendar, departures, housekeeping, keepsOldRates, multiShiftSummary, pastBookings, salesByBooking } from '../web/parts/hotel/reports.mjs';
+import { saveTaxRates } from '../web/parts/shared/tax-rates.mjs';
 
 const guest = (LastName, more = {}) => ({ LastName, ...more });
 
@@ -132,7 +133,7 @@ test('A new service charge shows which guests who are here or still to come keep
   assert.deepEqual(before.rows.map((row) => [row.id, row.serviceRate, row.charges, row.first, row.last]), [[staying, 0.1, 2, day(2), day(3)], [coming, 0.1, 2, day(3), day(4)]]);
   assert.ok(!before.rows.some((row) => row.id === earlier));
 
-  await hotel.store.batch([{ op: 'create', contentType: 'taxSetting', id: crypto.randomUUID(), data: setting }], { key: crypto.randomUUID() });
+  await saveTaxRates(hotel.store, { data: setting });
   const later = await hotel.book({ rooms: ['201'], from: 3, nights: 1 });
   const after = await keepsOldRates(hotel.store);
   assert.deepEqual(after.rows.map((row) => row.id), [staying, coming]);

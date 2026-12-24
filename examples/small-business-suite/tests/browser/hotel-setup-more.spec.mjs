@@ -39,7 +39,7 @@ await check('more', 'terms for events, days to pay and sign-ins', async (hotel) 
   await keep('my-account');
 }, { role: 'Owner' });
 
-await check('copy', 'a second print says COPY, and a changed bill does not', async (hotel) => {
+await check('copy', 'a second print says COPY, and a payment is voided by a supervisor', async (hotel) => {
   const { page, main, dialog, keep, button, box, go, sees, closed } = hotel;
   const paper = page.locator('.sheet-holder [data-print]');
   const isCopy = async () => /COPY/.test(await paper.innerText());
@@ -79,4 +79,15 @@ await check('copy', 'a second print says COPY, and a changed bill does not', asy
   await open('Bill, full page');
   assert.equal(await isCopy(), false, 'A bill with a new charge is a new paper.');
   await close();
+
+  await button(/^Take payment/).click();
+  await button(/^Save the payment/, dialog).click();
+  await closed();
+  await main.getByRole('table', { name: 'Payments' }).getByRole('button', { name: /^Open/ }).first().click();
+  await button('Void', dialog).click();
+  await dialog.getByLabel(/^Why is it voided/).fill('Counted twice');
+  await dialog.getByLabel(/^Approved by/).selectOption({ index: 1 });
+  await button('Void it', dialog).click();
+  await closed();
+  await button(/^Take payment/).waitFor();
 });

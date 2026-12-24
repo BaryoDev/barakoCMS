@@ -27,6 +27,13 @@ export async function approvalFor(store, input, ctx, what) {
 
 export const isApproval = (step) => step.op === 'create' && step.contentType === 'approval';
 
+/** Saves approvals under the sign-in of who agreed. This device then reads them, or it would refuse what names them while something still waits to be sent. */
+export async function giveAs(store, as, given, ctx) {
+  if (typeof as.batch === 'function') await as.batch(given, { key: ctx.id() });
+  else await as.give(given);
+  await Promise.all(given.map(({ id }) => store.get(id)));
+}
+
 /**
  * Wraps a command so that its approvals are given by `as`: a store signed in as the person who agreed, or null when that is whoever is signed in here.
  * Both the store and its token are only in memory, and are dropped with the dialog that asked for the password.
@@ -35,7 +42,6 @@ export const withApproval = (command, as) => async (store, input, ctx) => {
   const made = await command(store, input, ctx);
   const given = made.steps.filter(isApproval);
   if (!as || given.length === 0) return made;
-  if (typeof as.batch === 'function') await as.batch(given, { key: ctx.id() });
-  else await as.give(given);
+  await giveAs(store, as, given, ctx);
   return { ...made, steps: made.steps.filter((step) => !isApproval(step)) };
 };

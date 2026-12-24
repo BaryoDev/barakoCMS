@@ -105,7 +105,13 @@ test('Every refusal becomes plain words, and server phrases that say nothing are
   const taken = errorText({ status: 409, message: 'Room 204 is taken on 24 Dec.' });
   assert.equal(taken.title, 'This was already taken or changed');
   assert.equal(taken.detail, 'Room 204 is taken on 24 Dec.');
-  assert.equal(errorText({ status: 500, message: 'NullReferenceException at X' }).detail, '');
+  for (const slow of [{ status: 500, message: 'NullReferenceException at X' }, { status: 0, offline: true, cause: { name: 'TimeoutError' } }]) {
+    const { title, detail, todo } = errorText(slow);
+    assert.match(title, /slow/);
+    assert.match(detail, /not saved yet/);
+    assert.match(todo, /Do not enter it a second time/);
+    assert.doesNotMatch(`${title} ${detail} ${todo}`, /500|Reference/);
+  }
   assert.equal(errorText({ status: 503, message: '' }).retry, true);
   assert.equal(errorText(new TypeError('Failed to fetch')).title, 'No connection');
   assert.equal(errorText('Pick a room').title, 'Pick a room');
@@ -241,6 +247,19 @@ test('A save that waits for the internet says so', async () => {
   assert.equal(said[1].detail, 'Marked now.');
 });
 
+test('A save the slow server has not confirmed is never called saved', async () => {
+  const said = [];
+  const run = makeRunner({
+    ctx: { id: newId, now: new Date(), businessDate: '2026-12-24', user: { id: 'u' }, tenant: { id: 't' } }, isSlow: () => true,
+    toasts: { good: () => assert.fail('It was called saved.'), info: (m) => said.push(m) }, submit: async () => ({ queued: true }),
+  });
+  await run(() => {}, {}, { saved: 'Payment saved' });
+  await run(() => {}, {});
+  assert.equal(said.length, 2);
+  assert.match(said[0].title, /^Not saved yet/);
+  assert.match(said[0].detail, /keeps trying by itself\. Do not enter it a second time\./);
+});
+
 test('A refusal of a value that is taken names the field, and a place in a list says what to do', () => {
   const taken = (rule, type) => `The rule '${rule}' on '${type}' allows one entry per value, and another entry already holds this one.`;
   const definitionOf = () => ({ fields: [{ name: 'Room' }, { name: 'Night', displayName: 'Night of' }], uniqueness: [{ name: 'OnePlace', fields: ['Booking', 'Seq'] }, { name: 'OneGuest', fields: ['Room', 'Night'] }] });
@@ -370,6 +389,8 @@ test('Two guests share a changeover day on one line, a clash takes a second line
 test('The status line says what a person needs to know', () => {
   assert.equal(statusWords({ mode: 'server', online: false, waiting: 3, refused: 0 }).sub, '3 waiting to send');
   assert.equal(statusWords({ mode: 'server', online: true, waiting: 0, refused: 1 }).tone, 'bad');
+  const slow = statusWords({ mode: 'server', online: false, slow: true, waiting: 2, refused: 0 });
+  assert.deepEqual([slow.title, slow.sub, slow.tone], ['Not saved yet', '2 kept here, trying again', 'wait']);
   assert.equal(statusWords({ mode: 'demo', lasting: false }).sub, 'Lost when this page closes');
 });
 

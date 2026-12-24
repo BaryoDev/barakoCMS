@@ -6,7 +6,7 @@ import { session, drafts } from './session.mjs';
 import { storage } from './storage.mjs';
 import { toasts } from './notices.mjs';
 import { bringLists } from './offline.mjs';
-import { moveToShift, openLateShift, placesFor } from './closed-shift.mjs';
+import { moveToShift, openLateShift, placesFor, sendLateShift } from './closed-shift.mjs';
 import { today } from './dates.mjs';
 import { refusalWords } from './errors.mjs';
 import { money, qty } from './numbers.mjs';
@@ -18,6 +18,8 @@ const QUIET_MS = 1500;
 const SUPERVISORS = ['Owner', 'Supervisor'];
 // Not left on a shared device by a sign-out, not even in an entry that waits: the server takes each of these entries without it.
 const PERSONAL = ['customer.IdNumber', 'customer.BirthDate', 'booking.IdShown'];
+// The rules refuse a discount without these, so they wait with the entry. They go as soon as it is sent or taken out.
+const NEEDED = ['folioLine.DiscountIds', 'saleLine.DiscountIds', 'basicGoodsUse.IdNumber'];
 
 // How saves wait for each other says nothing to the person who made the entry.
 const ofPeople = (steps) => {
@@ -68,9 +70,9 @@ async function openShifts(store) {
 export function watchQueue(store, { lasting, later = setTimeout, clockAhead = () => null }) {
   const listeners = new Set();
   const read = () => {
-    const { online, needsSignIn, waiting, conflicts, others = 0 } = store.status;
+    const { online, slow = false, needsSignIn, waiting, conflicts, others = 0 } = store.status;
     const items = store.queue().map((item) => ({ ...item, title: titleOf(store, item), message: refusalWords(item.message, (type) => store.definition(type)) }));
-    return { mode: 'server', lasting, online, needsSignIn, waiting, refused: conflicts, others, items, clockAhead: clockAhead() };
+    return { mode: 'server', lasting, online, slow, needsSignIn, waiting, refused: conflicts, others, items, clockAhead: clockAhead() };
   };
   let shown = read();
   let timer = null;
@@ -109,7 +111,7 @@ export async function connectServer(baseUrl, config, { packageDocument, selfTran
     if (offline && madeFor !== tenant) throw new StoreError(400, 'This page was open for another business. Reload it, then sign in again.');
     if (!offline) {
       const persistence = lasting ? new IndexedDbPersistence(`suite-${new URL(baseUrl).host}-${tenant}`) : new MemoryPersistence();
-      offline = new OfflineStore(api, { packageDocument, persistence, selfTransitions, timeZone: TIME_ZONE, supervisors: SUPERVISORS, personal: PERSONAL });
+      offline = new OfflineStore(api, { packageDocument, persistence, selfTransitions, timeZone: TIME_ZONE, supervisors: SUPERVISORS, personal: PERSONAL, needed: NEEDED });
       madeFor = tenant;
       Object.assign(connection, watchQueue(offline, { lasting, clockAhead: () => api.clockAhead }));
       window.addEventListener('online', () => offline.sync().catch((error) => console.warn(error.message)));
@@ -146,7 +148,13 @@ export async function connectServer(baseUrl, config, { packageDocument, selfTran
     sendNow: () => offline.sync(),
     linesOf: (steps) => linesOf(offline, steps),
     placesFor: async (day) => placesFor(day, await openShifts(offline), today()),
-    moveToShift: async (from, place, { day, reason }) => moveToShift(offline, { from, to: place.value === 'new' ? await openLateShift(offline, { from, day }) : place.value, day: place.day, reason }),
+    /** agree(shift id) gives the approval of the owner or a supervisor, for a place that is marked late. */
+    moveToShift: async (from, place, { day, reason, agree }) => {
+      const id = crypto.randomUUID();
+      const to = place.value === 'new' ? await openLateShift(offline, { from, day, id, ...(place.late && await agree(id)) }) : place.value;
+      return moveToShift(offline, { from, to, day: place.day, reason });
+    },
+    sendLateShift: (key, shift, agreed) => sendLateShift(offline, { key, shift, ...agreed }),
     retry: (key) => offline.retry(key),
     discard: (key, note) => offline.discard(key, note),
   });

@@ -1,5 +1,6 @@
 // What the stock and till commands share: exact money and quantities, one id per item and place, and reading by day.
 import { fail, flat, isBlank, listAll as listEverything, numberFrom, orZero, today } from '../../hotel/commands/common.mjs';
+import { rateOf } from '../../shared/tax-rates.mjs';
 import { addDays, daysBetween, eachDay } from '../../../shell/dates.mjs';
 
 export {
@@ -47,9 +48,7 @@ export function unitFor(amount, qty) {
 
 /** The rates in force on a day. Nothing is sold or bought without them, because a line keeps the rates it was made with. */
 export async function taxOn(store, day) {
-  const rows = (await listAll(store, 'taxSetting')).filter((row) => row.EffectiveFrom <= day);
-  rows.sort((a, b) => (a.EffectiveFrom < b.EffectiveFrom ? 1 : -1));
-  return rows[0] ?? fail('Set the tax rates first, in Settings.');
+  return rateOf(await listAll(store, 'taxSetting'), day) ?? fail('Set the tax rates first, in Setup, Tax and discounts.');
 }
 
 const DAYS_ASKED_ONE_BY_ONE = 45;

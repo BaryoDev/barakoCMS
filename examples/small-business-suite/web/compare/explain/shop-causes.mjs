@@ -1,6 +1,7 @@
 // Finds why a figure of the earlier method differs from the suite's. The earlier method is worked again with its faults left out, one at a time and
 // then together; the smallest set that gives the suite's figure is the cause. When it takes two, both are named: 'qtyKept+priceKept'.
 import { dec } from '../../engine/decimal.mjs';
+import { exactly, isUnrounded, rounded } from '../earlier/shop-rounding.mjs';
 import { REASON_TEXTS } from './shop-reasons.mjs';
 
 const TICKET = ['priceAsTyped', 'seniorAllGoods', 'seniorVatOut', 'exactHalf', 'grossRounded'];
@@ -59,19 +60,50 @@ function choicesOf(causes) {
   return grown.slice(1).sort((a, b) => a.length - b.length);
 }
 
-/** One cause has its own sentence; several together have the sentence of each. */
+const saysRounding = (causes) => causes.some((cause) => /\b(round|cut\b)/.test(REASON_TEXTS[cause].text));
+
+/** One cause has its own sentence; several together have the sentence of each. Causes that do not speak of rounding can have that sentence added. */
 export const SHOP_REASONS = { ...REASON_TEXTS };
 for (const causes of new Set(Object.values(CAUSES).flatMap(Object.values))) {
   for (const chosen of choicesOf(causes)) {
-    const parts = idOf(chosen).split('+').map((id) => REASON_TEXTS[id]);
-    SHOP_REASONS[idOf(chosen)] ??= { text: parts.map((part) => part.text).join(' '), right: parts.some((part) => part.right === 'ask') ? 'ask' : 'suite' };
+    for (const named of saysRounding(chosen) ? [chosen] : [chosen, [...chosen, 'partRounding']]) {
+      const parts = idOf(named).split('+').map((id) => REASON_TEXTS[id]);
+      SHOP_REASONS[idOf(named)] ??= { text: parts.map((part) => part.text).join(' '), right: parts.some((part) => part.right === 'ask') ? 'ask' : 'suite' };
+    }
   }
 }
 
-/** The reason for one field. `work(off)` is the earlier method without the faults in `off`, and `agrees` compares its figure with the suite's. */
-export function causeOf(causes, work, agrees) {
+/**
+ * The reason for one field. `work(off)` is the earlier method without the faults in `off`, and `agrees` compares its figure with the suite's. `figureOf`
+ * picks the field out of a working, or is left out when the suite has no figure to compare.
+ */
+export function causeOf(causes, work, agrees, figureOf) {
   const found = choicesOf(causes).find((chosen) => agrees(work(new Set(chosen))));
-  return found ? idOf(found) : 'causeNotFound';
+  if (!found) return 'causeNotFound';
+  const isPartRounding = figureOf && !saysRounding(found) && hasRounding((off) => figureOf(work(off)), found);
+  return idOf(isPartRounding ? [...found, 'partRounding'] : found);
+}
+
+/** Whether the difference would be a centavo or more larger or smaller with nothing rounded and nothing cut off on either side. */
+function hasRounding(work, named) {
+  const [earlier, suite] = [new Set(), new Set(named)].map((off) => [cellsOf(work(off)), cellsOf(exactly(() => work(off)))]);
+  return [...new Set([...earlier[0].keys(), ...suite[0].keys()])].some((cell) => {
+    const [[shown, exact], [other, otherExact]] = [earlier, suite].map((sides) => sides.map((side) => side.get(cell) ?? 0));
+    return shown !== other && !dec(shown).sub(other).eq(dec(exact).sub(otherExact).round(2));
+  });
+}
+
+const NAMES = ['item', 'price', 'sale', 'cashier', 'supplier', 'pay_type'];
+
+/** Every amount in a field by the row and column it is in. */
+function cellsOf(field) {
+  const cells = new Map();
+  const add = (cell, value) => /^-?\d+(\.\d+)?$/.test(value) && cells.set(cell, value);
+  for (const [at, row] of Array.isArray(field) ? field.entries() : [['', field]]) {
+    if (typeof row !== 'object') add(String(at), row);
+    else for (const [column, value] of Object.entries(row)) if (!NAMES.includes(column)) add(`${NAMES.map((name) => (name === 'price' && row.price ? dec(row.price).toFixed(2) : row[name] ?? ''))}|${column}`, value);
+  }
+  return cells;
 }
 
 const isAboveZero = (line) => dec(line.quantity).cmp(0) > 0;
@@ -81,9 +113,9 @@ const add = (lines, field) => lines.reduce((sum, line) => sum.add(line[field]), 
 export function restated(sales, isTaxed, off) {
   return sales.map((sale) => {
     const lines = sale.lines.map((line) => {
-      const amount = dec(line.quantity).mul(line.price_charged).round(2);
+      const amount = rounded(dec(line.quantity).mul(line.price_charged));
       const taxed = isTaxed(sale, line.item);
-      return { ...line, amount, vat: taxed ? amount.sub(amount.div('1.12')).round(2) : dec(0), free: taxed ? dec(0) : amount };
+      return { ...line, amount, vat: taxed ? rounded(amount.sub(amount.div('1.12'))) : dec(0), free: taxed ? dec(0) : amount };
     });
     if (off.has('nothingToSave') && lines.length === 0) return null;
     if (off.has('fourDecimals') && lines.some((line) => !dec(line.quantity).eq(dec(line.quantity).round(4)))) return null;
@@ -92,7 +124,7 @@ export function restated(sales, isTaxed, off) {
     if (used.length === 0 && lines.length > 0) return null;
     const figure = (stored, field, isRemade) => (isRemade ? add(used, field) : off.has('aboveZero') ? dec(stored).sub(add(refused, field)) : stored);
     const isRemade = off.has('amountFromLines') || (off.has('savedPriceCut') && isPriceCut(sale));
-    return { ...sale, lines: used, total: figure(sale.total, 'amount', isRemade), non_vat: figure(sale.non_vat, 'free', isRemade), vat: figure(sale.vat, 'vat', off.has('vatPerLine')) };
+    return { ...sale, lines: used, total: figure(sale.total, 'amount', isRemade), non_vat: figure(sale.non_vat, 'free', isRemade), vat: figure(sale.vat, 'vat', off.has('vatPerLine') || isUnrounded()) };
   }).filter(Boolean);
 }
 

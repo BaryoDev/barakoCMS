@@ -3,7 +3,7 @@ import {
   useAction, useConfirm, useForm, useLoad, useState, checkMoney, money, showDate, sum,
 } from '../../../shell/kit.mjs';
 import { CODES } from '../chart.mjs';
-import { payVoucher, voidVoucher, voucherLimit } from '../commands.mjs';
+import { payVoucher, voidVoucher, voucherRoom } from '../commands.mjs';
 import { CommandError } from '../../../engine/errors.mjs';
 import { ApproveDialog, withApproval } from '../../shared/approval-dialog.mjs';
 import { voucherList } from '../reports.mjs';
@@ -92,23 +92,25 @@ function CostLines({ form, ctx, options }) {
   <//>`;
 }
 
+const wordsOf = ({ limit, paid }) => (paid.isZero() ? '' : `You already paid out ${money(paid, { currency: true })} on this date. `)
+  + `Above ${money(limit, { currency: true })} in a day, the owner or a supervisor is asked to approve.`;
+
 /** A clerk's large amount waits here for the owner or a supervisor. What was typed stays in the form behind it. */
-function useLargeAmount({ store, ctx }) {
-  const read = useLoad(async () => ({ limit: await voucherLimit(store, ctx), staff: (await store.list('staff')).map(({ id, data }) => ({ id, ...data })) }), [store]);
+function useLargeAmount({ store, ctx, date }) {
+  const read = useLoad(async () => ({ room: await voucherRoom(store, ctx, date), staff: (await store.list('staff')).map(({ id, data }) => ({ id, ...data })) }), [store, date]);
   const [asked, setAsked] = useState(null);
-  const { limit = null, staff = [] } = read.value ?? {};
-  const isLarge = (total) => Boolean(limit) && total.cmp(limit) > 0;
+  const { room = null, staff = [] } = read.value ?? {};
+  const isLarge = (total) => Boolean(room) && total.cmp(room.left) > 0;
   const ask = (question) => new Promise((resolve, reject) => { setAsked({ ...question, resolve, reject }); });
   const stop = () => { asked.reject(new CommandError('Nothing was paid. This amount needs the approval of the owner or a supervisor.')); setAsked(null); };
   const box = asked && html`<${ApproveDialog} ...${{ store, ctx, staff }} title=${asked.title} submitLabel="Approve and pay" onYes=${async (who) => asked.resolve(await asked.onYes(who))} onClose=${stop}>
-    <p>Above ${money(limit, { currency: true })} a voucher needs the owner or a supervisor.</p><//>`;
-  return { box, ask, isLarge, limit };
+    <p>${wordsOf(room)}</p><//>`;
+  return { box, ask, isLarge, words: room && wordsOf(room) };
 }
 
 /** Money out: who, what for, from where. The journal entry is made with it. */
 export function VoucherForm({ store, ctx, run, navigate }) {
   const chart = useChart(store);
-  const large = useLargeAmount({ store, ctx });
   const form = useForm({
     draft: 'books-voucher', initial: { date: ctx.businessDate, payee: '', purpose: '', paidFrom: CODES.cash, reference: '', inputVat: '', fund: '', lines: [oneLine('1')] },
     check: checkVoucher,
@@ -122,6 +124,7 @@ export function VoucherForm({ store, ctx, run, navigate }) {
       navigate('books-vouchers', { id: result.id });
     },
   });
+  const large = useLargeAmount({ store, ctx, date: form.values.date });
   const total = sum([...form.values.lines.map((line) => typed(line.amount)), typed(form.values.inputVat)]);
   return html`<${Screen} title="Pay money out" sub="Cash or bank money that leaves the business. What you type is kept on this device until you save.">
     <${Loading} of=${chart}>${() => html`<${Form} form=${form} submitLabel=${total.isZero() ? 'Save the voucher' : `Pay ${money(total, { currency: true })}`} hotkey="F9" onCancel=${() => navigate('books-vouchers')} cancelLabel="Back to the list">
@@ -132,7 +135,7 @@ export function VoucherForm({ store, ctx, run, navigate }) {
       <${MoneyInput} label="VAT you can claim" hint="Only if the supplier's bill shows VAT. Write the amounts above without it; it is added here." ...${form.field('inputVat')} />
       <${Select} label="Paid from" required options=${chart.cash} ...${form.field('paidFrom')} />
       <${TextInput} label="Cheque or reference number" ...${form.field('reference')} />
-      ${large.isLarge(total) && html`<p class="hint">Above ${money(large.limit, { currency: true })} the owner or a supervisor is asked to approve.</p>`}
+      ${large.isLarge(total) && html`<p class="hint">${large.words}</p>`}
       ${chart.funds.length > 0 && html`<${Select} label="Fund" options=${[{ value: '', label: 'None' }, ...chart.funds]} ...${form.field('fund')} />`}
     <//>`}<//>
     ${large.box}

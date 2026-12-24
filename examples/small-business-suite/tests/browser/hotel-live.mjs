@@ -77,7 +77,8 @@ export async function allOnDevice(page) {
 /** The browser writes down every refused or lost request. Those a check asked for are looked at and taken out. */
 export function meantToHappen(problems, words) {
   const given = problems.splice(0);
-  assert.ok(given.length > 0 && given.every((line) => words.test(line)), given.join('\n'));
+  assert.ok(given.length > 0, `Nothing was refused, though ${words} was expected.`);
+  assert.deepEqual(given.filter((line) => !words.test(line)), []);
 }
 
 export async function agreedBy({ box, dialog }, name) {

@@ -59,7 +59,7 @@ function compared(calc, input, suite, { refused } = {}) {
   const isRefusedPaper = 'accepted' in answer && earlier.accepted !== answer.accepted;
   const reasonFor = (field) => {
     const asked = isRefusedPaper && (isMissing(answer[field]) || isMissing(earlier[field])) ? 'accepted' : field;
-    return causeOf(CAUSES[calc][asked] ?? CAUSES[calc].all, work, (figures) => (isMissing(answer[asked]) ? isMissing(figures[asked]) : same(figures[asked], answer[asked])));
+    return causeOf(CAUSES[calc][asked] ?? CAUSES[calc].all, work, (figures) => (isMissing(answer[asked]) ? isMissing(figures[asked]) : same(figures[asked], answer[asked])), isMissing(answer[asked]) ? undefined : (figures) => figures[asked]);
   };
   return { earlier, suite: answer, reasons: Object.fromEntries(differing.map((field) => [field, refused ?? reasonFor(field)])) };
 }
@@ -141,7 +141,10 @@ async function posStockBalance(input) {
 
   const doing = {
     stock_loaded: (qty) => shop.receive([{ item, qty }]), sold: sell, counted_and_set_to: (qty) => shop.countAs(item, qty),
-    sale_voided: async (qty) => { for (const { sale } of sold.filter((row) => row.quantity.eq(qty)).slice(-1)) await shop.voidSale(sale); sold.splice(sold.findLastIndex((row) => row.quantity.eq(qty)), isAboveZero({ quantity: qty }) ? 1 : 0); },
+    sale_voided: async (qty) => {
+      const at = sold.findLastIndex((row) => row.quantity.eq(qty));
+      if (at >= 0) await shop.voidSale(sold.splice(at, 1)[0].sale);
+    },
   };
   const after = [];
   for (const { what, quantity } of events) {

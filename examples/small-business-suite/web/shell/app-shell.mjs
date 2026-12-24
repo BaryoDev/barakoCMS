@@ -8,20 +8,22 @@ import { StatusTag, Facts } from './layout.mjs';
 import { useForm, Form, useAction, useLoad, Loading } from './form.mjs';
 import { visibleParts, findScreen, mayOpen } from './registry.mjs';
 import { makeHash } from './router.mjs';
-import { useSession } from './session.mjs';
+import { session, useSession } from './session.mjs';
 import { errorText } from './errors.mjs';
-import { showTime } from './dates.mjs';
+import { showTime, today } from './dates.mjs';
 import { clockWords } from './clock.mjs';
-import { businessDayOf, closedShiftOf } from './closed-shift.mjs';
+import { businessDayOf, closedShiftOf, lateShiftOf } from './closed-shift.mjs';
+import { LateFields, LateShiftDialog, agree, lateValues, useStaff } from '../parts/shared/late-shift-dialog.mjs';
 import { themeNow, setTheme } from './theme.mjs';
 
 const ON_PHONE = 4;
 
-export function statusWords({ mode, online, needsSignIn, waiting, refused, others = 0, lasting }) {
+export function statusWords({ mode, online, needsSignIn, waiting, refused, others = 0, lasting, slow = false }) {
   if (refused > 0) return { icon: 'warn', tone: 'bad', title: `${refused} not accepted`, sub: 'Needs a look', count: refused };
   if (mode === 'demo') return { icon: 'online', tone: 'good', title: 'Practice copy', sub: lasting ? 'Kept on this device' : 'Lost when this page closes' };
   if (needsSignIn) return { icon: 'lock', tone: 'wait', title: 'Sign in again', sub: `${waiting} waiting to send`, count: waiting };
   const things = `${waiting} waiting to send`;
+  if (slow) return { icon: 'clock', tone: 'wait', title: waiting ? 'Not saved yet' : 'The server is slow', sub: waiting ? `${waiting} kept here, trying again` : 'It is asked again', count: waiting };
   if (!online) return { icon: 'offline', tone: 'wait', title: 'No internet', sub: waiting ? things : 'You can keep working', count: waiting };
   if (waiting) return { icon: 'clock', tone: 'wait', title: 'Sending', sub: things, count: waiting };
   if (others) return { icon: 'clock', tone: 'wait', title: 'Connected', sub: `${others} of somebody else ${others === 1 ? 'waits' : 'wait'}`, count: others };
@@ -51,7 +53,7 @@ function StatusDialog({ open, onClose, status, connection }) {
       : status.waiting > 0 && html`<${Button} main busy=${busy} onClick=${() => go(connection.sendNow)}>Send now<//>`}>
     ${status.mode === 'demo'
       ? html`<p>This is a practice copy with a made-up business. Nothing you do here reaches a real one. ${status.lasting ? 'What you enter is kept on this device only.' : 'This page may not keep anything on this device, so your entries are gone when it closes.'}</p>`
-      : html`<p>${status.online ? 'This device reaches the server.' : 'This device cannot reach the server. Keep working: entries are kept on this device and sent in order when the internet is back.'}</p>
+      : html`<p>${status.slow ? 'The server is slow to answer. Nothing is lost: what you entered is kept on this device, which keeps trying by itself. Do not enter it a second time. If it gets a number, that comes when it is saved.' : status.online ? 'This device reaches the server.' : 'This device cannot reach the server. Keep working: entries are kept on this device and sent in order when the internet is back.'}</p>
         ${!status.lasting && html`<${Notice} tone="wait" title="Keep this page open">This browser does not let the suite keep entries. Close the page only when everything is sent.<//>`}`}
     ${stuck && html`<${Notice} tone="bad" title="Some entries were not accepted">The server refused them after they were made here. Read why. Correct the cause and send again, or take it out and enter it anew.<//>`}
     ${status.items?.length > 0 && html`<ul class="queue">${status.items.map((item) => html`<${QueueItem} key=${item.key} item=${item} connection=${connection} busy=${busy} go=${go} />`)}</ul>`}
@@ -61,10 +63,15 @@ function StatusDialog({ open, onClose, status, connection }) {
 function MoveDialog({ item, from, connection, onClose }) {
   const day = businessDayOf(item.steps);
   const places = useLoad(() => connection.placesFor(day), [connection, day]);
+  const { store } = connection;
+  const { ctx } = session;
+  const staff = useStaff(store);
+  const chosen = (shift) => places.value.find((place) => place.value === shift) ?? places.value[0];
   const form = useForm({
-    initial: { shift: '', reason: '' },
-    submit: async ({ shift, reason }) => {
-      const count = await connection.moveToShift(from, places.value.find((place) => place.value === shift) ?? places.value[0], { day, reason: reason.trim() });
+    initial: { shift: '', reason: '', ...lateValues },
+    submit: async (values) => {
+      const { shift, reason } = values;
+      const count = await connection.moveToShift(from, chosen(shift), { day, reason: reason.trim(), agree: agree(values, day, { store, ctx, staff: staff.value }) });
       onClose();
       toasts.good(`${count} ${count === 1 ? 'entry was' : 'entries were'} entered again`);
     },
@@ -75,17 +82,19 @@ function MoveDialog({ item, from, connection, onClose }) {
       <p>This was made in a shift that was closed on another device. Everything on this device from that shift is entered into the shift you choose, with a note of what happened.</p>
       <p>If the money was already counted when that shift was closed, that shift shows it as over and this one will show the same amount as short.</p>
       <${Select} label="Enter them into" required options=${open} ...${form.field('shift')} value=${form.values.shift || open[0].value} />
-      <${TextInput} label="Anything to add to the note" ...${form.field('reason')} />
+      <${TextInput} label=${chosen(form.values.shift).late ? 'Why are they entered late?' : 'Anything to add to the note'} required=${Boolean(chosen(form.values.shift).late)} ...${form.field('reason')} />
+      ${chosen(form.values.shift).late && html`<p>A shift for an earlier day needs the owner or a supervisor to agree.</p><${LateFields} ...${{ store, ctx, staff: staff.value ?? [], form }} />`}
     <//><//>`)}<//><//>`;
 }
 
 const QUEUE_TAGS = { other: ['wait', 'Waits for that person'], waiting: ['wait', 'Waiting to send'], blocked: ['wait', 'Waits for an earlier entry'], conflict: ['bad', 'Not accepted'] };
 
 function QueueItem({ item, connection, busy, go }) {
-  const [tone, words] = QUEUE_TAGS[item.status];
+  const [tone, words] = item.status === 'waiting' && item.tried ? ['wait', 'Not saved yet'] : QUEUE_TAGS[item.status];
   const [lines, setLines] = useState([]);
   const [moving, setMoving] = useState(false);
   const closed = closedShiftOf(item);
+  const late = lateShiftOf(item, today());
   useEffect(() => { if (item.status === 'conflict') connection.linesOf(item.steps).then(setLines, () => {}); }, [item.key, item.status]);
   const { user: { id: me } } = useSession();
   // It is sent only when its person signs in here again, and they may not come back.
@@ -100,10 +109,12 @@ function QueueItem({ item, connection, busy, go }) {
     <div class="queue-head"><strong>${item.title}</strong><${StatusTag} tone=${tone}>${words}<//></div>
     <small>${item.user.name}, ${showTime(item.at)}</small>
     ${lines.map((line, i) => html`<p key=${i}>${line}</p>`)}
+    ${item.status === 'waiting' && item.tried && html`<p class="hint">The server has not said yet whether it has this. It is sent again by itself, and saved once. Do not enter it anew.</p>`}
     ${item.message && html`<p class=${item.status === 'conflict' ? 'error' : 'hint'}>${item.message}</p>`}
-    ${item.status === 'conflict' && html`<div class="row">${closed ? html`<${Button} main busy=${busy} onClick=${() => setMoving(true)}>Enter in an open shift<//>` : html`<${Button} busy=${busy} onClick=${() => go(() => connection.retry(item.key))}>Send again<//>`}<${Button} danger busy=${busy} onClick=${takeOut}>Take it out<//></div>`}
-    ${item.status === 'waiting' && item.user.id !== me && html`<div class="row"><${Button} busy=${busy} onClick=${sendAsMe}>Send in your name<//><${Button} danger busy=${busy} onClick=${takeOut}>Take it out<//></div>`}
-    ${moving && html`<${MoveDialog} ...${{ item, from: closed, connection }} onClose=${() => setMoving(false)} />`}
+    ${item.status === 'conflict' && html`<div class="row">${closed ? html`<${Button} main busy=${busy} onClick=${() => setMoving(true)}>Enter in an open shift<//>` : late ? html`<${Button} main busy=${busy} onClick=${() => setMoving(true)}>Approve this late shift<//>` : html`<${Button} busy=${busy} onClick=${() => go(() => connection.retry(item.key))}>Send again<//>`}<${Button} danger busy=${busy} onClick=${takeOut}>Take it out<//></div>`}
+    ${item.status === 'waiting' && item.user.id !== me && html`<div class="row"><${Button} busy=${busy} onClick=${sendAsMe}>Send in your name<//>${!item.tried && html`<${Button} danger busy=${busy} onClick=${takeOut}>Take it out<//>`}</div>`}
+    ${moving && closed && html`<${MoveDialog} ...${{ item, from: closed, connection }} onClose=${() => setMoving(false)} />`}
+    ${moving && late && html`<${LateShiftDialog} ...${{ store: connection.store, ctx: session.ctx, late }} onAgreed=${(agreed) => connection.sendLateShift(item.key, late.id, agreed)} onClose=${() => setMoving(false)} />`}
   </li>`;
 }
 

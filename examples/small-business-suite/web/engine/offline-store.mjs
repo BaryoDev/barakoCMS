@@ -16,9 +16,12 @@
 // What is on the device belongs to the person who signed in. The shell calls belongTo(user id) at a sign-in and
 // belongTo(null) at a sign-out. Everything that was read is then removed, and only what waits to be sent stays. The next
 // person is told whose entries wait, not what is in them, unless their role is one of the supervisors. The fields in
-// personal, ['customer.IdNumber'], are taken out of what waits too, so name only those an entry is accepted without.
+// personal, ['customer.IdNumber'], are taken out of what waits too, so name only those an entry is accepted without. Those
+// in needed stay in what waits, and go when an entry is taken out for good.
 //
-//   store.queue()       [{ key, at, user, steps, status, message, waitsFor }]  status: waiting, conflict, blocked, other
+//   store.queue()       [{ key, at, user, steps, status, message, waitsFor, tried }]  status: waiting, conflict, blocked, other
+//                       tried: it was sent and no answer came, so the server may have it. It is sent again as it was until the server says
+//                       yes or no, and nobody can take it out before that.
 //   store.history()     the discarded batches, with who discarded them, when and why
 //   store.sync()        sends what waits; also called by itself after a batch and after a lost connection
 //   store.on('change' | 'queue', fn)
@@ -49,6 +52,7 @@ export class OfflineStore {
   #copy;
   #supervisors;
   #personal;
+  #needed;
   #reader;
   #sitting = 0;
   #cache = new Map();
@@ -58,6 +62,7 @@ export class OfflineStore {
   #waiters = new Map();
   #listeners = { change: new Set(), queue: new Set() };
   #online = true;
+  #slow = false;
   #needsSignIn = false;
   #seq = 0;
   #moment = 0;
@@ -70,7 +75,7 @@ export class OfflineStore {
   #following = null;
   #turn;
 
-  constructor(api, { packageDocument, persistence = new MemoryPersistence(), clock = () => new Date(), selfTransitions = {}, timeZone = 'UTC', supervisors = [], personal = [], schedule = (fn, ms) => setTimeout(fn, ms) } = {}) {
+  constructor(api, { packageDocument, persistence = new MemoryPersistence(), clock = () => new Date(), selfTransitions = {}, timeZone = 'UTC', supervisors = [], personal = [], needed = [], schedule = (fn, ms) => setTimeout(fn, ms) } = {}) {
     this.#api = api;
     this.#packages = packageDocument instanceof PackageView ? packageDocument : new PackageView(packageDocument);
     this.#persistence = persistence;
@@ -79,6 +84,7 @@ export class OfflineStore {
     this.#schedule = schedule;
     this.#supervisors = supervisors;
     this.#personal = personal;
+    this.#needed = needed;
     this.#turn = this.#load();
     this.#turn.catch(() => {});
   }
@@ -87,11 +93,12 @@ export class OfflineStore {
     return this.#api.user;
   }
 
-  /** online: the last request reached the server. needsSignIn: the queue waits for its user to sign in again. others: entries of other people. */
+  /** online: the last request reached the server. slow: it did reach it, but no answer came in time. needsSignIn: the queue waits for its user to sign in again. others: entries of other people. */
   get status() {
     const own = this.#queue.filter((item) => this.#isOwn(item));
     const refused = this.#queue.filter((item) => item.refused && this.#mayHandle(item));
-    return { online: this.#online, needsSignIn: this.#needsSignIn, waiting: own.filter((item) => !item.refused).length, conflicts: refused.length, others: this.#queue.filter((item) => !this.#isOwn(item)).length };
+    const slow = this.#slow || own.some((item) => item.busy);
+    return { online: this.#online, slow, needsSignIn: this.#needsSignIn, waiting: own.filter((item) => !item.refused).length, conflicts: refused.length, others: this.#queue.filter((item) => !this.#isOwn(item)).length };
   }
 
   /** Keeps nothing that was read by anybody but this person, and nothing at all for null. */
@@ -102,7 +109,7 @@ export class OfflineStore {
       this.#sitting++;
       this.#reader = userId;
       const stripped = this.#queue.filter((item) => this.#strip(item));
-      const logs = this.#log.filter((entry) => this.#withoutPersonal(entry.steps));
+      const logs = this.#log.filter((entry) => this.#withoutPersonal(entry.steps, this.#neverSent()));
       await this.#persistence.commit({ put: [['reader', userId], ...stripped.map(queueRecord), ...logs.map((entry) => [`log:${pad(entry.seq)}`, entry])], remove: [...this.#cache.keys()].map((id) => `cache:${id}`) });
       this.#cache.clear();
       this.#unread.clear();
@@ -121,12 +128,16 @@ export class OfflineStore {
     return true;
   }
 
+  #neverSent() {
+    return [...this.#personal, ...this.#needed];
+  }
+
   /** Whether there was anything to take out. */
-  #withoutPersonal(steps) {
+  #withoutPersonal(steps, names = this.#personal) {
     let found = false;
     const typeOf = (step) => step.contentType ?? this.#cache.get(lower(step.id))?.type;
     for (const step of steps) {
-      for (const [type, name] of this.#personal.map((one) => one.split('.'))) {
+      for (const [type, name] of names.map((one) => one.split('.'))) {
         if (step.data && name in step.data && same(typeOf(step) ?? type, type)) found = delete step.data[name];
       }
     }
@@ -151,7 +162,7 @@ export class OfflineStore {
     const item = {
       key, body, user: { id: this.user.id, name: this.user.name, roles: this.user.roles }, at: this.#clock().toISOString(), tries: 0, ...idsOf(JSON.parse(body).steps),
     };
-    const direct = this.#online && !this.#queue.some((other) => (other.refused || !this.#isOwn(other) ? dependsOn(item, other) : !other.direct));
+    const direct = this.#online && !this.#queue.some((other) => (other.refused || other.busy || !this.#isOwn(other) ? dependsOn(item, other) : !other.direct));
     item.direct = direct;
     let answer;
     const known = await this.#exclusively(async () => {
@@ -239,10 +250,11 @@ export class OfflineStore {
 
   queue() {
     const blockers = this.#blockers();
-    return this.#queue.map((item) => (!this.#mayHandle(item) ? { key: item.key, at: item.at, user: { id: item.user.id, name: item.user.name }, steps: [], status: 'other', message: null, waitsFor: null } : {
+    return this.#queue.map((item) => (!this.#mayHandle(item) ? { key: item.key, at: item.at, user: { id: item.user.id, name: item.user.name }, steps: [], status: 'other', message: null, waitsFor: null, tried: false } : {
       key: item.key, at: item.at, user: { id: item.user.id, name: item.user.name }, steps: JSON.parse(item.body).steps,
       status: item.refused ? 'conflict' : blockers.has(item) ? 'blocked' : 'waiting',
       message: item.refused?.message ?? item.note ?? null, httpStatus: item.refused?.status ?? null, step: item.refused?.step ?? null, waitsFor: blockers.get(item)?.key ?? null,
+      tried: isUnanswered(item),
     }));
   }
 
@@ -274,8 +286,9 @@ export class OfflineStore {
       const item = this.#inHand(key);
       const { id, name, roles } = this.user;
       const body = JSON.stringify({ steps: change(JSON.parse(item.body).steps) });
-      const next = { ...item, key: crypto.randomUUID(), body, user: { id, name, roles }, tries: 0, ...idsOf(JSON.parse(body).steps) };
+      const next = { ...item, key: crypto.randomUUID(), body, user: { id, name, roles }, tries: isUnanswered(item) ? item.tries : 0, ...idsOf(JSON.parse(body).steps) };
       delete next.refused;
+      delete next.busy;
       await this.#persistence.commit({ put: [queueRecord(next)] });
       this.#queue[this.#queue.indexOf(item)] = next;
       await this.#rebuild();
@@ -288,7 +301,9 @@ export class OfflineStore {
     await this.#ready();
     await this.#exclusively(async () => {
       const item = this.#inHand(key);
+      if (isUnanswered(item)) throw new StoreError(409, 'The server may have saved this one already, so it cannot be taken out. Send it in your name: it is saved once, or you are told why not.');
       const entry = { seq: item.seq, key, at: item.at, user: { id: item.user.id, name: item.user.name }, steps: JSON.parse(item.body).steps, reason: item.refused ?? { message: 'Not sent' }, discardedAt: this.#clock().toISOString(), discardedBy: { id: this.user.id, name: this.user.name }, note };
+      this.#withoutPersonal(entry.steps, this.#neverSent());
       await this.#persistence.commit({ put: [[`log:${pad(item.seq)}`, entry]], remove: [queueRecord(item)[0]] });
       this.#log.push(entry);
       this.#queue.splice(this.#queue.indexOf(item), 1);
@@ -339,10 +354,12 @@ export class OfflineStore {
     clearTimeout(this.#timer);
     this.#timer = null;
     let again = true;
+    const asked = new Set();
     while (again && !this.#closed) {
       const blockers = this.#blockers();
-      const item = this.#queue.find((candidate) => !candidate.refused && !blockers.has(candidate) && candidate.user.id === this.user?.id);
+      const item = this.#queue.find((candidate) => !candidate.refused && !asked.has(candidate) && !blockers.has(candidate) && candidate.user.id === this.user?.id);
       if (!item && !this.#online) await this.#reach(() => this.#api.probe()).catch(() => {});
+      asked.add(item);
       again = item !== undefined && await this.#sendOne(item);
     }
     this.#tellSent();
@@ -365,17 +382,42 @@ export class OfflineStore {
       return true;
     } catch (error) {
       if (!(error instanceof StoreError)) throw error;
-      if (isAnsweredAlready(error) || (lostBefore && isRefusal(error) && await this.#isStored(item))) {
+      return this.#notSaved(item, error, lostBefore);
+    }
+  }
+
+  async #notSaved(item, error, lostBefore) {
+    const isNews = !error.offline && error.status !== 401;
+    try {
+      if (isAnsweredAlready(error) || (lostBefore && isNews && await this.#isStored(item))) {
         await this.#committed(item, null);
         return true;
       }
-      if (isRefusal(error)) {
-        await this.#refuse(item, error);
-        return true;
-      }
+    } catch (unread) {
+      if (!(unread instanceof StoreError)) throw unread;
+      // Whether it is there could not be read, so nothing may be said about it yet.
+      await this.#postpone(item, unread);
+      return false;
+    }
+    if (isRefusal(error)) await this.#refuse(item, error);
+    else if (isBusy(error)) await this.#putAside(item);
+    else {
       await this.#postpone(item, error);
       return false;
     }
+    return true;
+  }
+
+  /** The server still works on an earlier try of this one. What does not build on it goes ahead meanwhile. */
+  async #putAside(item) {
+    item.busy = (item.busy ?? 0) + 1;
+    if (item.direct) await this.#exclusively(async () => {
+      item.direct = false;
+      await this.#showOrNote(item);
+    });
+    this.#settle(item, (waiter) => waiter.resolve(queuedAnswer(item)));
+    this.#moved(item);
+    this.#later(item.busy);
   }
 
   async #committed(item, answer) {
@@ -406,6 +448,7 @@ export class OfflineStore {
         this.#queue.splice(this.#queue.indexOf(item), 1);
         return;
       }
+      delete item.busy;
       item.refused = { status: error.status, step: error.step, message: error.message };
       item.direct = false;
       await this.#persistence.commit({ put: [queueRecord(item)] });
@@ -433,9 +476,9 @@ export class OfflineStore {
     for (const item of [...this.#waiters.keys()]) this.#settle(item, (waiter) => waiter.resolve(queuedAnswer(item)));
   }
 
-  #later() {
+  #later(count = ++this.#failures) {
     if (this.#timer !== null || this.#closed) return;
-    const wait = RETRY_MS[Math.min(this.#failures++, RETRY_MS.length - 1)];
+    const wait = RETRY_MS[Math.min(count, RETRY_MS.length) - 1];
     this.#timer = this.#schedule(() => {
       this.#timer = null;
       this.#syncSoon();
@@ -468,11 +511,18 @@ export class OfflineStore {
     return queuedAnswer(item);
   }
 
-  /** Whether an earlier try went through although its answer was lost: every entry is there as this batch leaves it. */
+  /** Whether an earlier try went through although its answer was lost. */
   async #isStored(item) {
-    const entries = new Map();
-    for (const id of item.writes) entries.set(id, await this.#api.get(id).catch(() => null));
     const { steps } = JSON.parse(item.body);
+    // The ids are made here and a batch is kept as a whole, so the first new entry that is there says that all of it is. What others did to it
+    // since then does not count.
+    for (const step of steps.filter(({ op }) => same(op, 'create'))) {
+      const entry = await this.#reach(() => this.#api.get(step.id)).catch(unreadable);
+      if (entry) return true;
+      if (entry === null) return false;
+    }
+    const entries = new Map();
+    for (const id of item.writes) entries.set(id, await this.#reach(() => this.#api.get(id)).catch(unreadable) ?? null);
     const lastMove = new Map(steps.filter((step) => same(step.op, 'transition')).map((step) => [lower(step.id), step]));
     return steps.every((step) => {
       const entry = entries.get(lower(step.id));
@@ -513,7 +563,7 @@ export class OfflineStore {
   async #rebuild() {
     this.#copy = new LocalStore(this.#packages, { ...this.#copyOptions, user: this.user });
     await this.#copy.adopt({ put: [...this.#cache.values()].map(bare) });
-    const blockers = this.#blockers();
+    const blockers = this.#blockers((item) => item.refused);
     for (const item of this.#queue) {
       item.shown = false;
       if (this.#mayHandle(item) && !item.refused && !blockers.has(item) && !item.direct) await this.#showOrNote(item);
@@ -521,13 +571,13 @@ export class OfflineStore {
   }
 
   /** Each waiting batch that builds on one that is not going through, and which one. */
-  #blockers() {
+  #blockers(isStuck = (item) => item.refused || item.busy) {
     const blockers = new Map();
     const stuck = [];
     for (const item of this.#queue) {
       const blocker = item.refused ? null : stuck.find((earlier) => dependsOn(item, earlier));
       if (blocker) blockers.set(item, blocker);
-      if (blocker || item.refused || item.user.id !== this.user?.id) stuck.push(item);
+      if (blocker || isStuck(item) || item.user.id !== this.user?.id) stuck.push(item);
     }
     return blockers;
   }
@@ -600,7 +650,7 @@ export class OfflineStore {
     while (left.length > 0) {
       const ids = left.splice(0, REFRESH_ONE_BY_ONE);
       const read = await Promise.all(ids.map((id) => this.#reach(() => this.#api.get(id)).catch(unreadable)));
-      await this.#remember(read.filter(Boolean), ids.filter((_, index) => read[index] === null), sitting);
+      await this.#remember(read.filter(Boolean), ids.filter((_, index) => !read[index]), sitting);
     }
     this.#tellChange(stale);
   }
@@ -623,11 +673,15 @@ export class OfflineStore {
     const losses = this.#losses;
     try {
       const answer = await ask();
+      this.#slow = false;
       if (losses === this.#losses) this.#seen(true);
       this.#needsSignIn = false;
       return answer;
     } catch (error) {
-      if (error instanceof StoreError) this.#seen(!isPassing(error));
+      if (error instanceof StoreError) {
+        this.#slow = isTooSlow(error);
+        this.#seen(!isPassing(error));
+      }
       throw error;
     }
   }
@@ -723,12 +777,12 @@ export class OfflineStore {
 
 /** An entry this person may write and not read has nothing to be read back. */
 function unreadable(error) {
-  if (error.status === 403) return null;
+  if (error.status === 403) return undefined;
   throw error;
 }
 
 const pad = (seq) => String(seq).padStart(12, '0');
-const queueRecord = ({ shown, note, ...item }) => [`queue:${pad(item.seq)}`, item];
+const queueRecord = ({ shown, note, busy, ...item }) => [`queue:${pad(item.seq)}`, item];
 const bare = ({ stale, moment, ...entry }) => ({ ...entry, data: plain(entry.data) });
 
 /** The ids a batch writes, the ones it moves on, and every id it names. */
@@ -750,4 +804,6 @@ const queuedAnswer = (item) => ({ steps: stepsOf(item), queued: true });
 const isAnsweredAlready = (error) => error.status === 409 && /Idempotency-Key.*already processed/i.test(error.message);
 const isBusy = (error) => error.status === 409 && /(in progress|has not finished|Try again)/i.test(error.message);
 const isPassing = (error) => error.offline || error.status >= 500 || error.status === 408 || error.status === 429;
+const isTooSlow = (error) => error.status >= 500 || error.cause?.name === 'TimeoutError';
+const isUnanswered = (item) => item.tries > 0 && !item.refused;
 const isRefusal = (error) => !isPassing(error) && !isBusy(error) && error.status !== 401;

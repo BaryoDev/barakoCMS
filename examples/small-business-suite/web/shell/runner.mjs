@@ -2,6 +2,12 @@ import { isUncertain } from './errors.mjs';
 
 const KEPT_HERE = 'No internet: it is kept on this device and sent by itself later. If it gets a number, that comes then.';
 
+// It must not say saved, for nobody knows yet, and a second entry would be a second sale.
+const NOT_YET = {
+  title: 'Not saved yet: the server is slow',
+  detail: 'What you entered is kept on this device, which keeps trying by itself. Do not enter it a second time. If it gets a number, that comes when it is saved.',
+};
+
 function withQueue(said) {
   const message = typeof said === 'string' ? { title: said } : said;
   return { ...message, detail: [message.detail, KEPT_HERE].filter(Boolean).join(' ') };
@@ -11,7 +17,7 @@ function withQueue(said) {
  * Wraps the engine's run. When an answer is lost, nobody knows whether the server saved. The next try of the same command with the
  * same input is given the same ids and the same time, so it builds the same batch and the server answers it once.
  */
-export function makeRunner({ submit, ctx, toasts }) {
+export function makeRunner({ submit, ctx, toasts, isSlow = () => false }) {
   const uncertain = new Map();
   const names = new WeakMap();
   let count = 0;
@@ -44,7 +50,9 @@ export function makeRunner({ submit, ctx, toasts }) {
     }
     uncertain.delete(about);
     const said = typeof options.saved === 'function' ? options.saved(result) : options.saved;
-    if (said) toasts.good(result?.queued ? withQueue(said) : said);
+    const slow = result?.queued && isSlow();
+    if (slow) toasts.info(NOT_YET);
+    else if (said) toasts.good(result?.queued ? withQueue(said) : said);
     return result;
   };
 }

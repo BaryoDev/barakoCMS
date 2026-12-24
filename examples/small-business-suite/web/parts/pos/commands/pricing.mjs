@@ -48,7 +48,7 @@ async function plainLine({ store, tax, items, terms, day }, line) {
   const data = {
     Item: item.id, Description: item.Name, Category: item.Category, Unit: unit.name, Factor: unit.factor, BusinessDate: day, Qty: qtyFrom(line.qty).toNumber(),
     UnitPrice: price, ListPrice: unit.price, PriceReason: line.priceReason, VatClass: vatClass,
-    PriceIncludesVat: tax.PricesIncludeVat, VatRate: tax.VatRegistered && vatClass === 'Vatable' ? tax.VatRate : 0, DiscountKind: own ? 'Promo' : 'None',
+    TaxSetting: tax.id, PriceIncludesVat: tax.PricesIncludeVat, VatRate: tax.VatRegistered && vatClass === 'Vatable' ? tax.VatRate : 0, DiscountKind: own ? 'Promo' : 'None',
     PercentOff: line.percentOff, AmountOff: line.amountOff, UnitCost: item.TrackStock ? undefined : orZero(item.Cost).toNumber(),
   };
   return { data, item, basicGoods: Boolean(terms.get(item.id)?.BasicGoods) };

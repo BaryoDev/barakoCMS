@@ -1,11 +1,14 @@
 // Joins package/parts/*.json into the solution packages in package/dist.
 //   node tools/build-package.mjs           writes package/dist
 //   node tools/build-package.mjs --check   writes nothing, fails when package/dist is out of date
+//
+// A server upgrades only to a higher version, so the same version may never name two different contents. package/edition.json
+// holds the last version with the hash of its content, and a build whose content differs takes the next version by itself.
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '0.2.0';
 const PART_NAMES = ['shared', 'hotel', 'pos', 'inventory', 'construction', 'books'];
 
 export const PACKAGES = {
@@ -46,7 +49,7 @@ export function readParts(directory) {
 }
 
 /** Returns { files: { 'hotel.json': text, ... }, warnings } and throws one error naming every problem. */
-export function buildPackages(parts) {
+export function buildPackages(parts, version = '0.0.0') {
   const errors = [];
   const warnings = PART_NAMES.filter((name) => !parts[name]).map((name) => `Part '${name}' is missing and was left empty.`);
   for (const [name, part] of Object.entries(parts)) {
@@ -58,7 +61,7 @@ export function buildPackages(parts) {
   const files = {};
   for (const [name, { title, parts: members }] of Object.entries(PACKAGES)) {
     const joined = joinParts(members, expanded, errors);
-    const header = { name: `small-business-${name}`, version: VERSION, title, requires: { core: '>=5.0.0' } };
+    const header = { name: `small-business-${name}`, version, title, requires: { core: '>=5.0.0' } };
     files[`${name}.json`] = `${JSON.stringify({ version: 1, package: header, ...joined }, null, 2)}\n`;
   }
 
@@ -228,17 +231,40 @@ export function outOfDate(files, directory) {
   return [...changed, ...present.filter((name) => !Object.hasOwn(files, name))].sort();
 }
 
+/** One hash for all the files, whatever version they were built as. */
+export function contentOf(parts) {
+  return createHash('sha256').update(JSON.stringify(Object.entries(buildPackages(parts).files).sort(([a], [b]) => (a < b ? -1 : 1)))).digest('hex');
+}
+
+/** The edition these parts are: the last one when nothing changed, and otherwise the next. */
+export function editionOf(parts, last) {
+  const content = contentOf(parts);
+  if (content === last.content) return last;
+  const [major, minor, patch] = last.version.split('.').map(Number);
+  return { version: `${major}.${minor}.${patch + 1}`, content };
+}
+
+export const isHigher = (a, b) => {
+  const [x, y] = [a, b].map((version) => version.split('.').map(Number));
+  const first = x.findIndex((number, i) => number !== y[i]);
+  return first >= 0 && x[first] > y[first];
+};
+
 function main(args) {
   const unknown = args.filter((argument) => argument !== '--check');
   if (unknown.length > 0) throw new Error(`Unknown argument '${unknown[0]}'. The only one is --check.`);
 
   const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'package');
   const dist = join(root, 'dist');
-  const { files, warnings } = buildPackages(readParts(join(root, 'parts')));
+  const parts = readParts(join(root, 'parts'));
+  const last = JSON.parse(readFileSync(join(root, 'edition.json'), 'utf8'));
+  const edition = editionOf(parts, last);
+  const { files, warnings } = buildPackages(parts, edition.version);
   warnings.forEach((warning) => console.error(`warning: ${warning}`));
 
   if (args.includes('--check')) {
     const stale = outOfDate(files, dist);
+    if (edition !== last) throw new Error(`The package changed since edition ${last.version}. Run node tools/build-package.mjs, which makes it ${edition.version}.`);
     if (stale.length > 0) throw new Error(`package/dist is out of date: ${stale.join(', ')}. Run node tools/build-package.mjs.`);
     console.log('package/dist is up to date.');
     return;
@@ -246,7 +272,8 @@ function main(args) {
 
   mkdirSync(dist, { recursive: true });
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dist, name), text);
-  console.log(`Wrote ${Object.keys(files).join(', ')}.`);
+  writeFileSync(join(root, 'edition.json'), `${JSON.stringify(edition, null, 2)}\n`);
+  console.log(`Edition ${edition.version}. Wrote ${Object.keys(files).join(', ')}.`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

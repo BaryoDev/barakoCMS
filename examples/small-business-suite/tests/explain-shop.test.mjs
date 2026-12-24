@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { CAUSES, causeOf } from '../web/compare/explain/shop-causes.mjs';
 import { REASON_TEXTS } from '../web/compare/explain/shop-reasons.mjs';
 import { dec } from '../web/engine/decimal.mjs';
+import { exactly } from '../web/compare/earlier/shop-rounding.mjs';
 import { EARLIER, SHOP, SHOP_REASONS } from '../web/compare/explain/shop.mjs';
 
 /** Each case is [what it shows, input, what the earlier method gives, what the suite gives, the reasons]. Only the fields named are compared. */
@@ -103,7 +104,7 @@ const convert = (from, to, a, b, quantity) => ({ from_on_hand: from, to_on_hand:
 const units = (from_on_hand_after, to_on_hand_after) => ({ from_on_hand_after, to_on_hand_after });
 covers('pos_unit_conversion', 6, [
   ['two boxes of twelve', convert('9', '2', '1', '12', '2'), units('7.00', '26.00'), units('7.00', '26.00')],
-  ['the factors the other way round', convert('9', '2', '12', '1', '2'), units('7.00', '2.16'), units('9.00', '2.00'), { to_on_hand_after: 'wholePacks' }],
+  ['the factors the other way round', convert('9', '2', '12', '1', '2'), units('7.00', '2.16'), units('9.00', '2.00'), { from_on_hand_after: 'wholePacks', to_on_hand_after: 'wholePacks+partRounding' }],
   ['one piece back to a box', convert('24', '0', '12', '1', '1'), units('23.00', '0.08'), units('24.00', '0.00'), { from_on_hand_after: 'wholePacks' }],
   ['two full boxes made', convert('30', '0', '12', '1', '24'), units('6.00', '2.00'), units('6.00', '2.00')],
   ['half a box', convert('3', '0', '1', '12', '0.5'), units('2.50', '6.00'), units('3.00', '0.00'), { to_on_hand_after: 'wholePacks' }],
@@ -256,7 +257,7 @@ covers('suite_purchase_order', 6, [
   ['zero', typed(['100.00', '0']), { quantities_used: ['0.00'], total_amount: '0.00' }, { quantities_used: null }, { total_amount: 'aboveZero' }],
 ]);
 
-const REASONS_WRITTEN = 54;
+const REASONS_WRITTEN = 55;
 
 // Each case has something in it that could be taken for the cause and is not: [what it shows, calculation, input, the reasons of the fields named].
 const FINE = '0.33333';
@@ -284,7 +285,7 @@ const WHY = [
   ['a paid sale is voided and one sale is not whole', 'pos_credit_limit', { credit_limit: '500.00', credit_sales_oldest_first: [credit('100.00', true, true), credit('50.25')] }, { credit_left: 'exactCredit' }],
   ['a voided sale that is not whole', 'pos_credit_limit', { credit_limit: '500.25', credit_sales_oldest_first: [credit('100.00', false, true), credit('50.50')] }, { credit_left: 'exactCredit+voidFreesCredit' }],
   ['a sale is voided before a count, and then an eighth is sold', 'pos_stock_balance', stock('10', ['sold', '3'], ['sale_voided', '3'], ['counted_and_set_to', '5'], ['sold', '0.125']), { quantity_after_each_event: 'qtyKept+voidReturnsGoods', quantity_on_hand: 'qtyKept' }],
-  ['five decimals are sold', 'pos_stock_balance', stock('10', ['sold', FINE]), { quantity_on_hand: 'fourDecimals' }],
+  ['five decimals are sold', 'pos_stock_balance', stock('10', ['sold', FINE]), { quantity_on_hand: 'fourDecimals+partRounding' }],
   ['more than there is and not whole', 'pos_unit_conversion', convert('1', '0', '1', '12', '3'), { from_on_hand_after: 'packOnHand' }],
   ['a third of a kilo in whole packs', 'pos_unit_conversion', convert('1.125', '0', '1', '12', '1'), { from_on_hand_after: 'qtyKept', to_on_hand_after: undefined }],
   ['units that do not fit into each other', 'pos_unit_conversion', convert('5', '1', '7', '12', '1'), { from_on_hand_after: 'evenPack' }],
@@ -319,16 +320,20 @@ const WHY = [
   ['a sale saved without a line', 'pos_daily_sales_status_report', day([THIRD, sold('T5', 'A', 'cash', '100.00', '89.29', '10.71', '0.00', [])]), { gross_sales: 'nothingToSave', sales_count: 'nothingToSave' }],
   ['goods given away', 'pos_payment_type_report', day([freeSale('T5', '0.00', [['rice', '0.00']])]), { rows: 'nothingPaid' }],
   ['an item without VAT in one sale and with VAT in another', 'pos_x_reading', reading([YESTERDAY, FIRST, sold('T6', 'A', 'cash', '50.00', '44.64', '5.36', '0.00', [['rice', '50.00']])], 'A'), { tax: undefined, non_vat: undefined }],
+  ['a sale of five decimals is voided, and then one and a half', 'pos_stock_balance', stock('10', ['sale_voided', FINE], ['sold', '2'], ['sale_voided', '1.5']), { quantity_on_hand: 'voidReturnsGoods', quantity_after_each_event: 'voidReturnsGoods' }],
   ['five decimals are sold beside an eighth', 'pos_stock_balance', stock('10', ['sold', FINE], ['sold', '0.125']), { quantity_on_hand: 'qtyKept+fourDecimals' }],
   ['a price of three decimals', 'pos_line', line(goods('12.345', '2')), { unit_price: undefined, line_total: 'priceAsTyped' }],
   ['a price of three decimals on the slip', 'pos_sale', sale([goods('12.345', '2')], '30.00'), { total_due: 'priceAsTyped', receipt_line_amounts: 'priceAsTyped' }],
   ['cash of a tenth of a centavo', 'pos_sale', sale([goods('12.34')], '20.001'), { accepted: 'wholeCentavos', change: 'wholeCentavos' }],
   ['a delivery that cost nothing', 'biz_receiving_report', buy(['0.00', '1000']), { accepted: undefined, saved_quantities: undefined, printed_total: undefined }],
+  ['a senior price that is cut on the slip', 'pos_sale', sale([goods('12.47')], '20.00', true), { receipt_unit_prices: 'slipShowsDiscount+partRounding', change: 'seniorVatOut' }],
+  ['VAT of a day that is rounded on each line', 'pos_x_reading', reading([fives()], 'A'), { tax: undefined, vat_line: 'vatFigure+partRounding' }],
+  ['VAT of a day that comes out even', 'pos_x_reading', reading([THIRD], 'B'), { vat_line: 'vatFigure' }],
   ['a typed total that rounds by line', 'suite_purchase_order', typed(['10.50', '1.25'], ['10.50', '1.25']), { quantities_used: undefined, total_amount: 'linesAddUp' }],
 ];
 
 test('A reason is given only for what causes the difference, and two when it takes two', async () => {
-  assert.equal(WHY.length, 57);
+  assert.equal(WHY.length, 61);
   for (const [what, calc, input, wanted] of WHY) assert.deepEqual(only((await SHOP[calc](input)).reasons, wanted), wanted, what);
 });
 
@@ -356,7 +361,25 @@ const REFUSALS = ['aboveZero', 'fourDecimals', 'nothingToSave', 'numberOnly'];
 const linesOf = (value) => (Array.isArray(value) ? value.reduce((count, each) => count + linesOf(each), value.length) : value && typeof value === 'object' ? linesOf(Object.values(value)) : 0);
 /** The amounts in a field, one after another. A percent is not an amount. */
 const amountsOf = (value, name) => (name === 'gross_profit_percent' ? [] : value && typeof value === 'object' ? Object.entries(value).flatMap(([key, each]) => amountsOf(each, key)) : [value]);
+/** Every figure in a field, percents too. */
+const figuresOf = (value) => (value && typeof value === 'object' ? Object.values(value).flatMap(figuresOf) : [value]);
 const sorted = (value) => (typeof value?.[0] === 'object' ? [...value].sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)) : value);
+
+/**
+ * What rounding makes of the first amount it changes, or null. The two workings are done again with nothing rounded and nothing cut off. A blank counts as nothing. Rows that are
+ * only on one side cannot be set beside each other, so then it gives undefined.
+ */
+function shareOfRounding(without, named) {
+  const amount = (value) => (/^-?\d+(\.\d+)?$/.test(value) ? value : 0);
+  const [earlier, suite, exactEarlier, exactSuite] = [without([]), without(named), exactly(() => without([])), exactly(() => without(named))].map((value) => figuresOf(value).map(amount));
+  if (earlier.length !== suite.length) return undefined;
+  for (const [at, value] of earlier.entries()) {
+    if (value === suite[at]) continue;
+    const [difference, exact] = [dec(value).sub(suite[at]), dec(exactEarlier[at]).sub(exactSuite[at])];
+    if (!difference.eq(exact.round(2))) return difference.sub(exact).toString();
+  }
+  return null;
+}
 
 /** What is wrong with the reasons given: a remainder they leave, one that makes no difference, or one about rounding that makes too much. */
 function unaccounted(calc, input, { earlier, suite, reasons }) {
@@ -366,12 +389,16 @@ function unaccounted(calc, input, { earlier, suite, reasons }) {
     const named = reason.split('+');
     const without = (causes) => EARLIER[calc](input, new Set(causes))[field];
     const whole = without(named);
+    const rounding = shareOfRounding((causes) => without(causes), named);
+    const saysSo = /\b(round(s|ed|ing)?|cut)\b/.test(named.map((id) => REASON_TEXTS[id].text).join(' '));
+    if (rounding && !saysSo) wrong.push(`${calc} ${field}: ${reason} does not say that ${rounding} is rounding`);
+    if (rounding === null && named.includes('partRounding')) wrong.push(`${calc} ${field}: nothing in the difference is rounding`);
     try {
       assert.deepEqual(sorted(whole), sorted(suite[field]));
     } catch {
       wrong.push(`${calc} ${field}: ${reason} leaves ${JSON.stringify(whole)} against ${JSON.stringify(suite[field])}`);
     }
-    for (const cause of named) {
+    for (const cause of named.filter((each) => each !== 'partRounding')) {
       const kept = without(named.filter((each) => each !== cause));
       const [more, less] = [kept, whole].map((value) => amountsOf(value));
       const gaps = more.map((value, at) => (value === less[at] || !/^-?[0-9.]+$/.test(value) || !/^-?[0-9.]+$/.test(less[at]) ? dec(0) : dec(value).sub(less[at]).abs()));
@@ -399,9 +426,15 @@ test('A reason that is left out, or that does not belong there, leaves a remaind
   const { earlier, suite } = await SHOP.pos_daily_sales_status_report(input);
   const found = (reason) => unaccounted('pos_daily_sales_status_report', input, { earlier, suite, reasons: { total_tax: reason } });
   assert.deepEqual(found('noTaxOnVatFree+taxByLine'), []);
-  assert.equal(found('taxByLine').length, 1);
-  assert.equal(found('noTaxOnVatFree').length, 1);
-  assert.equal(found('noTaxOnVatFree+taxByLine+cashIsCash').length, 1);
+  for (const short of ['taxByLine', 'noTaxOnVatFree']) assert.equal(found(short).filter((fault) => fault.includes(`${short} leaves`)).length, 1);
+  assert.deepEqual(found('noTaxOnVatFree+taxByLine+cashIsCash'), ['pos_daily_sales_status_report total_tax: cashIsCash makes no difference']);
+});
+
+test('A reason that does not say in words that a centavo is rounding is found', async () => {
+  const input = reading([fives()], 'A');
+  const { earlier, suite } = await SHOP.pos_x_reading(input);
+  assert.deepEqual(unaccounted('pos_x_reading', input, { earlier, suite, reasons: { vat_line: 'vatFigure+partRounding' } }), []);
+  assert.deepEqual(unaccounted('pos_x_reading', input, { earlier, suite, reasons: { vat_line: 'vatFigure' } }), ['pos_x_reading vat_line: vatFigure does not say that -0.012857142857142857142857143 is rounding']);
 });
 
 test('A difference no fault explains is said to be unexplained, and is never given a likely reason', () => {

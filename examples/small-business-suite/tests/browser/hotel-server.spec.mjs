@@ -44,6 +44,15 @@ else {
     await button(/^Take payment/).click();
     await button(/^Save the payment/, dialog).click();
     await closed();
+    await main.getByRole('table', { name: 'Payments' }).getByRole('button', { name: /^Open/ }).first().click();
+    await button('Void', dialog).click();
+    await box('Why is it voided?', dialog).fill('Counted twice');
+    await agreedBy(hotel, 'noel');
+    await save('Void it');
+    await button(/^Take payment/).waitFor();
+    await button(/^Take payment/).click();
+    await button(/^Save the payment/, dialog).click();
+    await closed();
     await button(/^Check out/, main).click();
     await save(/^Check out/);
     await sees('Checked out');

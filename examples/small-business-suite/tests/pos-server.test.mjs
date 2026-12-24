@@ -32,9 +32,15 @@ async function start() {
   return { store, ctx, cash, goods };
 }
 
+/** A till that got no answer sends the same work again under the same key, as the screens do, so a slow server is no reason not to know. */
+async function answerTo(store, { steps, key }, tries = 8) {
+  const status = await store.batch(steps, { key }).then(() => 200, (error) => error.status);
+  return status === 0 && tries > 1 ? answerTo(store, { steps, key }, tries - 1) : status;
+}
+
 /** Everyone sends at once. The number that got through, and the statuses of the others. */
 async function together(store, built) {
-  const answers = await Promise.all(built.map(({ steps, key }) => store.batch(steps, { key }).then(() => 200, (error) => error.status)));
+  const answers = await Promise.all(built.map((work) => answerTo(store, work)));
   assert.equal(answers.length, built.length);
   return { through: answers.filter((status) => status === 200).length, others: [...new Set(answers.filter((status) => status !== 200))] };
 }

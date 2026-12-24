@@ -24,6 +24,8 @@ function cashCounted(amount, pieces, field, name) {
   return total;
 }
 
+export const NOT_LINKED = 'Your sign-in is not linked to your name in the staff list, so you cannot open a shift yet. The owner can link it in Setup, Staff.';
+
 export async function openShift(store, input, ctx) {
   const drawer = String(input.drawer ?? '').trim() || fail('Write which drawer this is.', 'drawer');
   const openingCash = cashCounted(input.openingCash, input.openingCount, 'openingCash', 'The opening cash');
@@ -31,7 +33,7 @@ export async function openShift(store, input, ctx) {
   const cashier = input.cashier ? await getOne(store, 'staff', input.cashier, 'Choose the cashier.', 'cashier') : await staffOf(store, ctx);
   const me = await staffOf(store, ctx);
   if (cashier && me && cashier.id !== me.id) fail(`A shift is opened by the person who works in it. Ask ${cashier.Name} to sign in.`, 'cashier');
-  if (!cashier) fail('This user is not in the staff list. Add them in Settings, or choose the cashier.', 'cashier');
+  if (!cashier?.UserId) fail(NOT_LINKED, 'cashier');
   const [same] = await listAll(store, 'shift', { where: { Drawer: drawer }, state: 'Open' });
   if (same) fail(`Drawer ${drawer} already has an open shift, ${same.Number}. Close it first.`, 'drawer');
   const businessDate = isBlank(input.businessDate) ? today(ctx) : dayFrom(input.businessDate, 'businessDate', 'business');

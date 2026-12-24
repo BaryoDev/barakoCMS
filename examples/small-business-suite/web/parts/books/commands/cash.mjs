@@ -8,12 +8,17 @@ import { approvalFor } from '../../shared/approval.mjs';
 const NO_APPROVAL_NEEDED = ['Owner', 'Supervisor', 'Bookkeeper'];
 const USUAL_LIMIT = 1000;
 
-/** The most this person may pay out without an approval, or null when there is no limit. The server holds the same rule. */
-export async function voucherLimit(store, ctx) {
+/**
+ * What this person may pay out without an approval on a date: { limit, paid, left }, or null when there is no limit. All their vouchers of the date
+ * count together, so splitting a payment changes nothing. The server holds the same rule.
+ */
+export async function voucherRoom(store, ctx, date = ctx.businessDate) {
   const staff = await staffOf(store, ctx);
   if (NO_APPROVAL_NEEDED.includes(staff?.Position)) return null;
-  const [business] = await store.list('business');
-  return dec(business?.data.VoucherLimit || USUAL_LIMIT);
+  const [[business], own] = await Promise.all([store.list('business'), store.list('cashVoucher', { where: { ClerkDay: `${ctx.user?.id}|${date}` }, state: 'Posted' })]);
+  const limit = dec(business?.data.VoucherLimit ?? USUAL_LIMIT);
+  const paid = own.reduce((sum, { data }) => sum.add(dec(data.Amount)), ZERO);
+  return { limit, paid, left: limit.sub(paid).max(ZERO) };
 }
 
 const sourceOf = (value, field) => {
@@ -50,10 +55,10 @@ export async function payVoucher(store, input, ctx) {
 }
 
 async function approvalOf(store, input, ctx, { date, payee, purpose, amount }) {
-  const limit = await voucherLimit(store, ctx);
-  if (!limit || amount.cmp(limit) <= 0) return null;
+  const room = await voucherRoom(store, ctx, date);
+  if (!room || amount.cmp(room.left) <= 0) return null;
   if (date !== ctx.businessDate) fail('An amount that needs an approval is paid with the date of today.', 'date');
-  const { approve } = await approvalFor(store, input, ctx, `Paying out more than PHP ${limit.toFixed(2)}`);
+  const { approve } = await approvalFor(store, input, ctx, `Paying out more than PHP ${room.limit.toFixed(2)} in a day`);
   return approve({ action: 'Voucher', subject: payee, amount, reason: textOf(input.approvalReason) || purpose });
 }
 

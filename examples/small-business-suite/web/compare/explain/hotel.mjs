@@ -7,9 +7,9 @@ import { moneyBy } from '../../parts/hotel/commands/money.mjs';
 import { addDays } from '../../shell/dates.mjs';
 import * as before from '../earlier/hotel.mjs';
 import { Desk, attempt, figure, hasFigureOutOfBounds, isAbove, isBelow, number, sizeOf } from './hotel-desk.mjs';
-import { accountingEntriesReport, cashSummaryReport, dailyCashReport } from './hotel-shifts.mjs';
+import { accountingEntriesReport, cashSummaryReport, dailyCashReport, daysOf } from './hotel-shifts.mjs';
 import { compared, count, dateOf, differing, money, timeOf } from './hotel-answer.mjs';
-import { hasAllFacts, whyOf } from './hotel-causes.mjs';
+import { knownFacts, whyOf } from './hotel-causes.mjs';
 
 export { HOTEL_REASONS } from './hotel-reasons.mjs';
 
@@ -199,7 +199,7 @@ async function agentShare(input) {
   const agent = await desk.add('agent', { Name: 'Sample agent', Percent: number(input.agent_percent), Amount: number(input.agent_amount) });
   await desk.book([{ price: input.total_charges }], { agent, checkInNow: true });
   const share = money((await agentCommission(desk.store, { from: desk.day, to: desk.day })).total);
-  return compared(before.agentShare(input), { share_on_screen: share, share_saved: share }, { all: 'rounding' });
+  return compared(before.agentShare(input), { share_on_screen: share, share_saved: share }, whyOf('hotel_agent_share', input));
 }
 
 // Payments, deposits and accounts
@@ -231,7 +231,7 @@ async function paymentSpread(input) {
   const accepted = earlier.accepted === 'no' ? 'depositEnough' : refused;
   const isSame = earlier.accepted === yes(paid);
   return compared(earlier, { accepted: yes(paid), amount_needed: money(balance), payment_per_line: null, paid_so_far_per_line: null, ...outcome }, {
-    accepted, payment_per_line: 'perBill', paid_so_far_per_line: 'perBill', change: isSame ? 'changeOfTotal' : accepted, deposit_available: isSame ? 'depositEnough' : accepted,
+    accepted, payment_per_line: 'perBill', paid_so_far_per_line: 'perBill', change: isSame ? 'changeOfTotal' : 'noChange', deposit_available: isSame ? 'depositEnough' : accepted,
   });
 }
 
@@ -287,7 +287,7 @@ const owedAsMinus = (closing) => money(dec(closing).neg());
 
 async function guestReceivable(input) {
   const { statement } = await accountOf(input.payments, input.collections.map((amount) => ({ amount })));
-  return compared(before.guestReceivable(input), { balance: owedAsMinus(statement.closing) }, { balance: 'onlyWhatIsOnAccount' });
+  return compared(before.guestReceivable(input), { balance: owedAsMinus(statement.closing) }, whyOf('hotel_guest_receivable', input));
 }
 
 async function statementOfAccount(input) {
@@ -364,7 +364,7 @@ async function shiftClose(input) {
     beginning: money(report.openingCash), payments_received: money(moneyBy(report.payments, (p) => p.Kind === 'Payment').received), deposits: money(report.deposits.taken), refunds: money(report.refunds),
     expected_on_hand: money(report.expected.cash), actual_count: money(report.counted.cash), overage: money(over > 0 ? over : 0), deficit: money(over < 0 ? Math.abs(over) : 0),
     saved_card_total: money(report.counted.card), saved_check_total: money(report.counted.cheque),
-  }, { ...whyOf('hotel_shift_close', input), saved_check_total: 'chequeAmount' });
+  }, whyOf('hotel_shift_close', input));
 }
 
 const leftOn = (booking) => (booking.checked_out ? dateOf(booking.checked_out) : null);
@@ -383,15 +383,22 @@ function placeNights({ from_date, bookings }) {
   })));
 }
 
+/** What the causes need and the facts leave out: the days of the nights and of the shifts. */
+export const moreFacts = {
+  ...daysOf,
+  hotel_room_revenue_report: (input) => ({
+    from: input.from_date, to: input.to_date, nights: placeNights(input).flatMap((own, i) => own.map((night) => ({ ...night, status: input.bookings[i].status, left: leftOn(input.bookings[i]) }))),
+  }),
+};
+
 async function roomRevenueReport(input) {
   const nights = placeNights(input);
   const desk = await Desk.open({ day: [input.from_date, ...nights.flat().map((night) => night.date)].sort()[0] });
   for (const own of nights.filter((list) => list.length > 0)) await desk.book(own);
-  const dated = nights.flatMap((own, i) => own.map((night) => ({ ...night, status: input.bookings[i].status, left: leftOn(input.bookings[i]) })));
   const report = await roomRevenue(desk.store, { from: input.from_date, to: input.to_date });
   return compared(before.roomRevenueReport(input), {
     rooms: report.byRoom.filter((row) => row.nightsSold > 0).map((row) => ({ room: row.room, nights: count(row.nightsSold), revenue: money(row.revenue) })), total_revenue: money(report.revenue),
-  }, whyOf('hotel_room_revenue_report', input, { nights: dated, from: input.from_date, to: input.to_date }));
+  }, whyOf('hotel_room_revenue_report', input, moreFacts.hotel_room_revenue_report(input)));
 }
 
 /** The report has no rooms in it, so every booking gets rooms of its own. The dates of the nights are not known, and two guests could be put in one room. */
@@ -412,10 +419,10 @@ async function salesByTransaction(input) {
   const report = await salesByBooking(desk.store, { from: input.from_date, to: input.to_date });
   const facts = new Map(stays.map(({ booking }, i) => [booking, input.bookings[i]]));
   const rows = report.rows.map((row) => {
-    const known = hasAllFacts(facts.get(row.id));
+    const known = knownFacts(facts.get(row.id));
     return {
-      booking: facts.get(row.id).booking, day_count: count(row.nights), paid: known.paid ? money(row.paid) : null, vat: known.vat ? money(row.vat) : null,
-      senior_pwd_discount: known.senior ? money(row.statutoryDiscount) : null, discount: known.discount ? money(row.otherDiscount) : null,
+      booking: facts.get(row.id).booking, day_count: count(row.nights), paid: money(row.paid), vat: known.charges && known.seniors ? money(row.vat) : null,
+      senior_pwd_discount: known.seniors ? money(row.statutoryDiscount) : null, discount: known.discount ? money(row.otherDiscount) : null,
     };
   });
   const { totals } = report;
@@ -431,13 +438,13 @@ async function reserve(desk, facts, nights) {
   const left = facts.status === 'open' ? null : facts.checked_out;
   const arrival = nights.map((night) => night.date).sort()[0] ?? (left ? addDays(dateOf(left), -1) : desk.day);
   const { booking } = await desk.book(nights.length > 0 ? nights : [{ isHall: true, price: 0, date: arrival }]);
+  if (isAbove(facts.discount) && knownFacts(facts).discount) await promoOnBill(desk, booking, { amount: facts.discount });
   return {
     booking, arrival, left,
     work: {
       async arrive() {
         await desk.do('checkIn', { booking });
-        // Nothing else is known to be on the bill, so more than that cannot be taken.
-        await attempt(() => desk.payMade(booking, facts.total_paid));
+        await desk.payMade(booking, facts.total_paid);
       },
       leave: () => desk.do('checkOut', { booking, balanceNote: 'As in the facts given' }),
     },

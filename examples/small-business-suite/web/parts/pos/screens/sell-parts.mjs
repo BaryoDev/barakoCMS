@@ -106,7 +106,7 @@ export function LastSale({ last, onPrint, onOpen, actions }) {
     <div role="status"><span style=${small}>${change ? 'Give change' : 'No change to give'}</span>
       ${change && html`<strong style=${{ display: 'block', fontSize: '3.25rem', lineHeight: 1.05, fontVariantNumeric: 'tabular-nums' }}>${money(last.change)}</strong>`}
       <p>Total ${money(last.total, { currency: true })}.${above(last.onAccount) ? ` ${money(last.onAccount, { currency: true })} is on the account of ${last.customer}.` : ''}</p></div>
-    ${last.queued && html`<${Notice} tone="wait" title="Waiting to be sent">There is no internet. The sale is safe on this device and gets its number when it is sent.<//>`}
+    ${last.queued && html`<${Notice} tone="wait" title="Waiting to be sent">The server does not have this sale yet. It is safe on this device, which sends it by itself. Do not enter it a second time. It gets its number when it is sent.<//>`}
     ${(last.warnings ?? []).map((text) => html`<${Notice} key=${text} tone="wait">${text}<//>`)}
     <${Row}><${Button} icon="print" hotkey="F9" onClick=${onPrint}>Print the slip<//><${Button} quiet onClick=${onOpen}>Open this sale<//><//>
   <//><${Actions} any=${false} actions=${actions} /><//>`;

@@ -4,6 +4,10 @@
 //   server.fetch                       give this to ApiStore
 //   server.cut = 'before' | 'after'    lose the next batch before it arrives, or lose its answer after it is kept
 //   server.down = true                 nothing gets through
+//   server.stall = { kept, until }     answer the next batch with a timeout, having kept it or not, and say until that time that its key is in
+//                                      progress. After it the server has forgotten the key, as barakoCMS does after ten minutes
+//   server.now = () => time            the clock for that
+//   server.fail = (method, path) => bool   answer these with a 503
 //   server.posted                      how many batches changed something
 
 import { LocalStore, MemoryPersistence, StoreError } from '../../web/engine/local-store.mjs';
@@ -16,6 +20,10 @@ export class FakeServer {
     this.store = new LocalStore(packageDocument, { persistence: new MemoryPersistence(), user: users[0], ...options });
     this.down = false;
     this.cut = null;
+    this.stall = null;
+    this.stalled = new Map();
+    this.fail = () => false;
+    this.now = Date.now;
     this.expired = new Set();
     this.posted = 0;
     this.requests = [];
@@ -26,8 +34,11 @@ export class FakeServer {
   async #answer(url, { method, body, headers }) {
     if (this.down) throw new TypeError('fetch failed');
     this.requests.push(`${method} ${url.pathname}`);
+    if (this.fail(method, url.pathname)) return new Response('Service Unavailable', { status: 503 });
     const batch = url.pathname === '/api/contents/batch';
     if (batch && this.cut === 'before') return this.#cutNow();
+    if (batch && this.stall) return this.#stallNow(method, url, body, headers);
+    if (batch && this.stalled.get(headers['Idempotency-Key']) > this.now()) return new Response('A request with this Idempotency-Key is still in progress.', { status: 409 });
     const response = await this.#route(method, url, body, headers);
     return batch && this.cut === 'after' ? this.#cutNow() : response;
   }
@@ -35,6 +46,14 @@ export class FakeServer {
   #cutNow() {
     this.cut = null;
     throw new TypeError('fetch failed');
+  }
+
+  async #stallNow(method, url, body, headers) {
+    const { kept, until } = this.stall;
+    this.stall = null;
+    this.stalled.set(headers['Idempotency-Key'], until);
+    if (kept) await this.#route(method, url, body, { ...headers, 'Idempotency-Key': crypto.randomUUID() });
+    throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
   }
 
   async #route(method, url, body, headers) {

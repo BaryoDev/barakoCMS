@@ -1,8 +1,8 @@
-import { html, Screen, Panel, Stack, Columns, Button, Loading, Notice, Select, TextInput, Form, useForm, useEffect, useLoad, useState, dec, money, showDate, showTime } from '../../../shell/kit.mjs';
+import { html, Screen, Panel, Stack, Columns, Button, Facts, Loading, Notice, TextInput, Form, useForm, useEffect, useLoad, useState, dec, money, showDate, showTime } from '../../../shell/kit.mjs';
 import { openShift } from '../commands.mjs';
 import { dayReport, inHouse, shiftReport } from '../reports.mjs';
 import { ListTable } from './list-table.mjs';
-import { CHARGE_KINDS, above, below, isManager, plural, said, useLists, useRows, useShift } from './common.mjs';
+import { CHARGE_KINDS, above, below, plural, said, useLists, useRows, useShift } from './common.mjs';
 import { CashCount, countGiven, countTotal } from './cash-count.mjs';
 import { CloseShift } from './shift-close.mjs';
 import { MoneySheet, cashRows, meansName, overShortWords, paymentColumns } from './money-report.mjs';
@@ -32,27 +32,27 @@ function PastShifts({ rows, navigate }) {
 
 function OpenShift({ ctx, run, past, staff, navigate }) {
   const last = [...past].sort((a, b) => (a.ClosedAt < b.ClosedAt ? 1 : -1))[0];
-  const me = staff.find((s) => s.UserId && s.UserId === ctx.user.id) ?? staff.find((s) => s.Name === ctx.user.name);
+  const me = staff.find((s) => s.UserId && s.UserId === ctx.user.id);
   const form = useForm({
-    draft: 'hotel-open-shift', initial: { drawer: last?.Drawer ?? 'Front desk', cashier: '', count: {} },
+    draft: 'hotel-open-shift', initial: { drawer: last?.Drawer ?? 'Front desk', count: {} },
     submit: async (v) => {
       const cash = countTotal(v.count);
-      const done = await run(openShift, { drawer: v.drawer.trim(), cashier: v.cashier || me?.id, openingCash: cash.toFixed(2), openingCount: countGiven(v.count) }, { saved: said('The shift is open', `It starts with ${money(cash, { currency: true })} in the drawer.`) });
+      const done = await run(openShift, { drawer: v.drawer.trim(), cashier: me?.id, openingCash: cash.toFixed(2), openingCount: countGiven(v.count) }, { saved: said('The shift is open', `It starts with ${money(cash, { currency: true })} in the drawer.`) });
       ctx.update({ shift: done.result.id });
       return done;
     },
   });
   const counted = countTotal(form.values.count);
   const before = [...past].sort((a, b) => (a.ClosedAt < b.ClosedAt ? 1 : -1)).find((x) => x.Drawer === form.values.drawer.trim());
-  const cashiers = me && !isManager(ctx) ? [me] : staff;
   return html`<${Screen} title="Open a shift" sub=${showDate(ctx.businessDate)}>
+    ${!me && html`<${Notice} tone="wait" title="You cannot open a shift yet">Your sign-in is not linked to your name in the staff list. Ask the owner to link it in Setup, Staff.<//>`}
     <${Form} form=${form} big submitLabel="Open the shift" hotkey="F9"><${Stack}>
       <p>Count the cash in the drawer before you take any money. Type how many pieces there are of each.</p>
       ${last && html`<${Notice} tone="info" title=${`Shift ${last.Number} closed with ${money(last.CountedCash, { currency: true })}`}>If cash was taken to the bank since then, count what is there now.<//>`}
       <${CashCount} ...${form.field('count')} />
       ${before && !counted.isZero() && !counted.eq(dec(before.CountedCash)) && html`<${Notice} tone="wait" title=${`${money(counted.sub(dec(before.CountedCash)).abs(), { currency: true })} ${above(counted.sub(dec(before.CountedCash))) ? 'more' : 'less'} than when this drawer was closed`}>Find out why before you open, or carry on if the cash was moved on purpose.<//>`}
       <${Columns} min=${220}>
-        <${Select} label="Cashier" required options=${cashiers.map((s) => ({ value: s.id, label: s.Name }))} ...${form.field('cashier')} value=${form.values.cashier || me?.id || ''} />
+        <${Facts} items=${[['Cashier', me?.Name ?? ctx.user.name]]} />
         <${TextInput} label="Drawer" required ...${form.field('drawer')} />
       <//>
     <//><//>

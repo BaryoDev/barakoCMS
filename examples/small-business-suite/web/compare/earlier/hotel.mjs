@@ -189,6 +189,8 @@ export function statementOfAccount({ bookings, collections }) {
 const nextDay = (day) => new Date(Date.parse(`${day}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
 const byKey = (rows, keyOf) => rows.reduce((groups, row) => groups.set(keyOf(row), [...(groups.get(keyOf(row)) ?? []), row]), new Map());
 
+const groupedBy = (rows, keyOf) => [...byKey(rows, (row) => JSON.stringify(keyOf(row))).values()];
+
 export function registrationCard({ nights }) {
   const rooms = [...byKey(nights, (n) => n.room)].map(([room, own]) => {
     const days = own.map((n) => n.date).sort();
@@ -218,10 +220,11 @@ export function shiftClose(input) {
   const beginning = pieces(input.opening_counts);
   const received = add(input.payments.filter((p) => !NOT_IN_DRAWER.includes(p.pay_type)).map((p) => p.amount));
   const [deposits, refunds] = [add(input.deposits), add(input.refunds)];
-  const expected = beginning.add(received).add(add(input.account_collections)).add(deposits).sub(refunds);
+  const collected = add(input.account_collections);
+  const expected = beginning.add(received).add(collected).add(deposits).sub(refunds);
   const actual = pieces(input.closing_counts).add(num(input.card_slips_amount)).add(num(input.checks_amount));
   return {
-    beginning: money(beginning), payments_received: money(received), deposits: money(deposits), refunds: money(refunds), expected_on_hand: money(expected),
+    beginning: money(beginning), payments_received: money(received.add(collected)), deposits: money(deposits), refunds: money(refunds), expected_on_hand: money(expected),
     actual_count: money(actual), overage: money(actual.sub(expected).max(0)), deficit: money(expected.sub(actual).max(0)),
     saved_card_total: money(input.card_slips_amount),
     // The box with the number of cheques is stored in place of their amount.
@@ -284,11 +287,12 @@ export function dailyCashReport(input) {
   return {
     room_advance_column: money(advance), room_amount_column: money(amount), room_late_column: money(late), room_table_total: money(amount.add(late)), amenity_total: money(amenities),
     function_advance: money(hallAdvance), function_amount: money(hallAmount), function_late: money(hallLate),
-    function_rows: halls.map((r) => ({
-      room: r.line.room, guest: r.booking.guest, rate: money(r.line.total), ...Object.fromEntries(['advance', 'amount', 'late'].map((column) => [column, money(columnOf(r) === column ? r.amount : 0)])),
+    function_rows: groupedBy(halls, (r) => [r.line.room, r.booking.guest]).map((rows) => ({
+      room: rows[0].line.room, guest: rows[0].booking.guest, rate: money(rows.map((r) => num(r.line.total)).reduce((most, one) => most.max(one))),
+      ...Object.fromEntries(['advance', 'amount', 'late'].map((column) => [column, money(amounts(inColumn(rows, column)))])),
     })),
     package_rows: packs, package_paid_in_shift: money(packsPaid),
-    credit_rows: credit.map((p) => ({ guest: guests.get(p.booking) ?? '', amount: money(p.amount) })), credit_total: money(creditTotal), by_deposit_total: money(byDeposit),
+    credit_rows: groupedBy(credit, (p) => guests.get(p.booking) ?? '').map((rows) => ({ guest: guests.get(rows[0].booking) ?? '', amount: money(amounts(rows)) })), credit_total: money(creditTotal), by_deposit_total: money(byDeposit),
     initial_cash: money(initial), total_sales: money(withoutAdvance.add(advance)), advance_payments: money(ahead), deposits: money(deposits), refunds: money(refunds), account_collections: money(collections),
     running_total: money(running), closing_total: money(closing), deficit_or_overage: money(running.sub(closing)),
   };
@@ -321,6 +325,9 @@ export function cashSummaryReport(input) {
   };
 }
 
+/** Divided in floating point and then rounded, so an exact half centavo can come out just under the half. VAT is what is left. */
+const netOf = (gross) => dec((gross.toNumber() / (1 + 0.12)).toFixed(2));
+
 export function accountingEntriesReport(input) {
   const range = inRange(input);
   const own = { bookings: input.bookings, payments: input.payments.filter((p) => range.has(p.shift)) };
@@ -340,7 +347,7 @@ export function accountingEntriesReport(input) {
   const roomGross = amounts(amenities).sub(paidBy(amenities, 'from_deposit')).add(add(nights.map((line) => line.original_rate))).sub(paidBy(rooms, 'from_deposit'))
     .add(amounts(input.deposits.filter((d) => range.has(d.shift))));
   const functionGross = amounts(paidOn('packages', own)).add(amounts(paidOn('function_rooms', own)));
-  const [roomNet, functionNet] = [roomGross, functionGross].map((gross) => gross.div('1.12').round(2));
+  const [roomNet, functionNet] = [roomGross, functionGross].map(netOf);
   const vat = roomGross.add(functionGross).sub(roomNet).sub(functionNet);
   return {
     cash_on_hand: money(cash), cash_equivalents: money(equivalents), guest_ledger: money(credit), promo_discount: money(promo), senior_discount: money(senior), deficit: money(deficit),

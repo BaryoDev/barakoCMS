@@ -420,6 +420,7 @@
      ],
      "isRequired": true
     },
+    {"name":"TaxSetting","displayName":"Tax setting","type":"reference","referenceType":"taxSetting"},
     {"name":"DiscountIds","displayName":"Discount ID numbers","type":"text"},
     {"name":"DiscountNames","displayName":"Names on the IDs","type":"text"},
     {"name":"BasicCovered","displayName":"Basic goods counted for the weekly amount","type":"money","currency":"PHP"},
@@ -570,43 +571,42 @@
       {"kind":"count","contentType":"itemTerms","where":"Item={{Item}}","as":"terms"},
       {"kind":"count","contentType":"itemTerms","where":"Item={{Item}};Vat={{VatClass}}","as":"same"},
       {"kind":"value","value":"{{= let.same + ifeq(let.terms, 0, ifeq(VatClass, 'Vatable', 1, 0), 0) }}","as":"class"},
-      {"kind":"value","value":"{{= VatRate + 0 }}","as":"rate"},
-      {"kind":"count","contentType":"taxSetting","where":"VatRegistered=true;VatRate={{VatRate}}","as":"known"},
-      {"kind":"count","contentType":"taxSetting","where":"VatRegistered=false","as":"without"},
-      {"kind":"count","contentType":"taxSetting","where":"PricesIncludeVat={{PriceIncludesVat}}","as":"way"}
+      {"kind":"field","ref":"{{TaxSetting}}","contentType":"taxSetting","field":"EffectiveFrom","as":"from"},
+      {"kind":"field","ref":"{{TaxSetting}}","contentType":"taxSetting","field":"ReplacedOn","as":"until"},
+      {"kind":"field","ref":"{{TaxSetting}}","contentType":"taxSetting","field":"VatRegistered","as":"registered"},
+      {"kind":"field","ref":"{{TaxSetting}}","contentType":"taxSetting","field":"VatRate","as":"vatRate"},
+      {"kind":"field","ref":"{{TaxSetting}}","contentType":"taxSetting","field":"PricesIncludeVat","as":"included"},
+      {"kind":"value","value":"{{= ifeq(VatClass, 'Vatable', ifeq(let.registered, 'true', let.vatRate, 0), 0) }}","as":"rate"},
+      {"kind":"value","value":"{{= max(VatRate - let.rate, let.rate - VatRate) }}","as":"off"}
      ],
      "all": [
       {"kind":"field","field":"let.class","op":"gt","value":"0"},
-      {"kind":"field","field":"let.way","op":"gt","value":"0"},
       {
        "kind": "field",
-       "field": "let.rate",
+       "field": "let.from",
+       "op": "notEmpty",
+       "value": "",
+       "message": "The rates of {{Description}} are not those in force on {{BusinessDate}}. Look at Tax and discounts in Setup."
+      },
+      {
+       "kind": "field",
+       "field": "let.from",
        "op": "lte",
-       "value": "0",
-       "if": [
-        {"kind":"field","field":"VatClass","op":"ne","value":"Vatable"}
-       ]
+       "value": "{{BusinessDate}}",
+       "message": "The rates of {{Description}} are not those in force on {{BusinessDate}}. Look at Tax and discounts in Setup."
       },
       {
        "kind": "field",
-       "field": "let.known",
+       "field": "let.until",
        "op": "gt",
-       "value": "0",
+       "value": "{{BusinessDate}}",
+       "message": "The rates of {{Description}} are not those in force on {{BusinessDate}}. Look at Tax and discounts in Setup.",
        "if": [
-        {"kind":"field","field":"VatClass","op":"eq","value":"Vatable"},
-        {"kind":"field","field":"let.rate","op":"gt","value":"0"}
+        {"kind":"field","field":"let.until","op":"notEmpty","value":""}
        ]
       },
-      {
-       "kind": "field",
-       "field": "let.without",
-       "op": "gt",
-       "value": "0",
-       "if": [
-        {"kind":"field","field":"VatClass","op":"eq","value":"Vatable"},
-        {"kind":"field","field":"let.rate","op":"lte","value":"0"}
-       ]
-      }
+      {"kind":"field","field":"PriceIncludesVat","op":"eq","value":"{{let.included}}"},
+      {"kind":"field","field":"let.off","op":"lte","value":"0"}
      ],
      "message": "The VAT of {{Description}} is not the one in the item and the tax settings."
     },
@@ -621,8 +621,10 @@
       {"kind":"value","value":"{{= Entitled + 0 }}","as":"entitled"},
       {"kind":"value","value":"{{= BasicCovered + 0 }}","as":"covered"},
       {"kind":"field","ref":"{{Item}}","contentType":"item","field":"DiscountEligible","as":"eligible"},
-      {"kind":"count","contentType":"taxSetting","where":"SeniorRate={{DiscountRate}}","as":"senior"},
-      {"kind":"count","contentType":"taxSetting","where":"PwdRate={{DiscountRate}}","as":"pwd"},
+      {"kind":"field","ref":"{{TaxSetting}}","contentType":"taxSetting","field":"SeniorRate","as":"seniorRate"},
+      {"kind":"field","ref":"{{TaxSetting}}","contentType":"taxSetting","field":"PwdRate","as":"pwdRate"},
+      {"kind":"value","value":"{{= ifeq(DiscountKind, 'PWD', let.pwdRate, let.seniorRate) }}","as":"lawful"},
+      {"kind":"value","value":"{{= max(let.rate - let.lawful, let.lawful - let.rate) }}","as":"off"},
       {"kind":"count","contentType":"itemTerms","where":"Item={{Item}};BasicGoods=true","as":"basic"},
       {"kind":"sum","contentType":"saleLine","where":"Sale={{Sale}}","sum":"BasicCovered","as":"before"},
       {"kind":"sum","contentType":"basicGoodsUse","where":"Sale={{Sale}}","sum":"Amount","state":"Counted","as":"counted"},
@@ -668,22 +670,11 @@
       },
       {
        "kind": "field",
-       "field": "let.pwd",
-       "op": "gt",
+       "field": "let.off",
+       "op": "lte",
        "value": "0",
        "if": [
-        {"kind":"field","field":"let.rate","op":"gt","value":"0"},
-        {"kind":"field","field":"DiscountKind","op":"eq","value":"PWD"}
-       ]
-      },
-      {
-       "kind": "field",
-       "field": "let.senior",
-       "op": "gt",
-       "value": "0",
-       "if": [
-        {"kind":"field","field":"let.rate","op":"gt","value":"0"},
-        {"kind":"field","field":"DiscountKind","op":"ne","value":"PWD"}
+        {"kind":"field","field":"let.rate","op":"gt","value":"0"}
        ]
       },
       {

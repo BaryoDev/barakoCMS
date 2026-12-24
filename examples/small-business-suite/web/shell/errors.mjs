@@ -17,6 +17,12 @@ const OFFLINE = {
   title: 'No connection', detail: 'The server could not be reached.', todo: TRY_AGAIN, retry: true,
 };
 
+// The words cover reading and saving, because nobody knows here which of the two it was.
+const SLOW = {
+  title: 'The server is slow and did not answer', detail: 'If you were saving, it is not saved yet.',
+  todo: `${STILL_HERE} Press the same button again. Do not enter it a second time: the same entry is not saved twice.`, retry: true,
+};
+
 // Server phrases that say nothing to a cashier; the title already does.
 const EMPTY_WORDS = /^(forbidden|unauthorized|not found|conflict|bad request|one or more errors occurred!?)\.?$/i;
 
@@ -51,12 +57,10 @@ export function errorText(error) {
   if (typeof error === 'string') return { title: error, detail: '', todo: '', retry: false };
   // The suite's own commands already say in full what is missing.
   if (error?.name === 'CommandError') return { title: error.message, detail: '', todo: '', retry: false };
-  if (isNetwork(error)) return { ...OFFLINE };
   const status = Number(error?.status) || null;
+  if (status >= 500 || error?.cause?.name === 'TimeoutError') return { ...SLOW };
+  if (isNetwork(error)) return { ...OFFLINE };
   const detail = plainDetail(error?.message);
-  if (status >= 500) {
-    return { title: 'The server had a problem', detail: '', todo: TRY_AGAIN, retry: true };
-  }
   const known = BY_STATUS[status];
   if (known) return { ...known, detail, retry: status === 429 };
   return { title: 'That did not work', detail, todo: STILL_HERE, retry: true };
