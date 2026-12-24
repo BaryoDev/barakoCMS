@@ -4,24 +4,44 @@ namespace PhSchool.Rules.Vouchers;
 /// When a line has no grant behind it, the grant is often there under another learner or programme. Naming it
 /// turns two findings, one of them misleading, into one that says what to do.
 /// </summary>
-internal sealed class GrantFinder(VoucherIndex index)
+internal sealed class GrantFinder
 {
+    private readonly VoucherIndex _index;
+    private readonly ILookup<string, VoucherGrant> _byLearner;
+    private readonly ILookup<string, VoucherGrant> _byCertificate;
+    private readonly ILookup<string, VoucherGrant> _byPerson;
+    private readonly ILookup<string, VoucherGrant> _byLrn;
+
+    public GrantFinder(VoucherIndex index)
+    {
+        _index = index;
+        List<VoucherGrant> unbilled = [.. index.Grants.Where(g => g.Status == GrantStatus.Active && !index.IsBilled(g.LearnerId, g.ProgrammeId))];
+        List<VoucherGrant> known = [.. unbilled.Where(g => index.Learners.ContainsKey(g.LearnerId))];
+        _byLearner = unbilled.ToLookup(g => g.LearnerId, StringComparer.Ordinal);
+        _byCertificate = unbilled
+            .Where(g => Number.Normal(g.CertificateNumber) is not null)
+            .ToLookup(g => Number.Normal(g.CertificateNumber)!, StringComparer.Ordinal);
+        _byPerson = known.ToLookup(g => index.People[g.LearnerId].Key, StringComparer.Ordinal);
+        _byLrn = known
+            .Where(g => index.WellFormedLrn(g.LearnerId) is not null)
+            .ToLookup(g => index.WellFormedLrn(g.LearnerId)!, StringComparer.Ordinal);
+    }
+
     public string Hint(LearnerCase learner)
     {
-        HashSet<string> certificates = [.. learner.Lines.Select(l => Number.Normal(l.CertificateNumber)).OfType<string>()];
-        List<VoucherGrant> found = [.. index.Grants.Where(g => IsUnbilled(g) && IsMeantFor(g, learner, certificates))];
-        index.ExplainedGrants.UnionWith(found.Select(g => g.Id));
+        IEnumerable<VoucherGrant> candidates = _byLearner[learner.LearnerId]
+            .Concat(learner.Lines.Select(l => Number.Normal(l.CertificateNumber)).OfType<string>().Distinct().SelectMany(n => _byCertificate[n]));
+        if (_index.People.TryGetValue(learner.LearnerId, out PersonKey? person))
+        {
+            candidates = candidates
+                .Concat(_byPerson[person.Key].Where(g => _index.People[g.LearnerId].LooksLike(person)))
+                .Concat(_index.WellFormedLrn(learner.LearnerId) is { } lrn ? _byLrn[lrn] : []);
+        }
+
+        List<VoucherGrant> found = [.. candidates.Distinct()];
+        _index.ExplainedGrants.UnionWith(found.Select(g => g.Id));
         return found.Count == 0
             ? string.Empty
             : $" Grant(s) {Text.Ids(found.Select(g => g.Id))} of learner(s) {Text.Ids(found.Select(g => g.LearnerId))} match it and are not billed.";
     }
-
-    private bool IsUnbilled(VoucherGrant grant) =>
-        grant.Status == GrantStatus.Active
-        && !index.LiveLines.Any(l => l.LearnerId == grant.LearnerId && l.ProgrammeId == grant.ProgrammeId);
-
-    private bool IsMeantFor(VoucherGrant grant, LearnerCase learner, HashSet<string> certificates) =>
-        grant.LearnerId == learner.LearnerId
-        || (Number.Normal(grant.CertificateNumber) is { } number && certificates.Contains(number))
-        || (index.Learners.TryGetValue(grant.LearnerId, out Model.Learner? other) && SamePerson.Looks(other, learner.Learner));
 }

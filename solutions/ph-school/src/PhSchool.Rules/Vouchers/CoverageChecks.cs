@@ -5,6 +5,11 @@ namespace PhSchool.Rules.Vouchers;
 /// <summary>What only shows when the whole list is looked at: who is missing, too many, or added up wrong.</summary>
 internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, ContinuingChecks continuing, AttendanceView attendance)
 {
+    private readonly ILookup<string, VoucherBillingLine> _byProgramme = index.LiveLines.ToLookup(l => l.ProgrammeId, StringComparer.Ordinal);
+    private readonly ILookup<(string Learner, string Programme), string> _cancelled = index.Records.BillingLines
+        .Where(l => l.Status == BillingLineStatus.Cancelled && l.SchoolYear == index.Year)
+        .ToLookup(l => (l.LearnerId, l.ProgrammeId), l => l.Id);
+
     public void GranteesNotBilled()
     {
         foreach (IGrouping<string, VoucherGrant> programme in index.Grants
@@ -12,7 +17,7 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, Continu
             .DistinctBy(g => (g.LearnerId, g.ProgrammeId))
             .GroupBy(g => g.ProgrammeId, StringComparer.Ordinal))
         {
-            List<VoucherBillingLine> lines = [.. index.LiveLines.Where(l => l.ProgrammeId == programme.Key)];
+            List<VoucherBillingLine> lines = [.. _byProgramme[programme.Key]];
             if (lines.Count == 0)
             {
                 log.Add(
@@ -25,7 +30,7 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, Continu
                 continue;
             }
 
-            List<VoucherGrant> missing = [.. programme.Where(g => lines.All(l => l.LearnerId != g.LearnerId) && ShouldBeBilled(g))];
+            List<VoucherGrant> missing = [.. programme.Where(g => !index.IsBilled(g.LearnerId, g.ProgrammeId) && ShouldBeBilled(g))];
             ReportNotBilled(programme.Key, missing, lines);
         }
     }
@@ -54,12 +59,7 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, Continu
 
     private void AddNotBilled(string programme, List<VoucherGrant> grants, string problem)
     {
-        List<string> cancelled =
-        [
-            .. index.Records.BillingLines
-                .Where(l => l.Status == BillingLineStatus.Cancelled && l.SchoolYear == index.Year && l.ProgrammeId == programme && grants.Any(g => g.LearnerId == l.LearnerId))
-                .Select(l => l.Id),
-        ];
+        List<string> cancelled = [.. grants.SelectMany(g => _cancelled[(g.LearnerId, programme)])];
         Centavos amount = grants.Aggregate(Centavos.Zero, (sum, g) => sum + g.Amount);
         log.Add(
             VoucherCodes.NotBilled,
@@ -83,12 +83,13 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, Continu
         return WasHere(enrolments, programme)
             && !WasAbsent(grant.LearnerId)
             && !IsBilledElsewhere(grant)
-            && (programme is null || (!continuing.RuleEndsGrant(grant.LearnerId, programme) && Covers(programme, enrolments)));
+            && !continuing.MayNotBeBilledHere(grant.LearnerId, grant.ProgrammeId)
+            && (programme is null || Covers(programme, enrolments));
     }
 
     private static bool WasHere(IReadOnlyList<Enrolment> enrolments, VoucherProgramme? programme)
     {
-        List<Enrolment> dated = [.. enrolments.Where(e => !VoucherIndex.HasLeft(e) || e.LeftOn is not null)];
+        List<Enrolment> dated = [.. enrolments.Where(e => !VoucherIndex.HasNoKnownEnd(e))];
         return programme?.CutOffs is { IsKnown: true } cutOffs && cutOffs.Value.Count > 0
             ? dated.Any(e => cutOffs.Value.Any(c => VoucherIndex.Covers(e, c.On)))
             : dated.Any(e => !VoucherIndex.HasLeft(e));
@@ -106,13 +107,7 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, Continu
         !programme.Grades.IsKnown || enrolments.Any(e => programme.Grades.Value.Contains(e.GradeLevel));
 
     private bool IsBilledElsewhere(VoucherGrant grant) =>
-        index.LiveLines.Any(l => l.LearnerId == grant.LearnerId && l.ProgrammeId != grant.ProgrammeId
-            && (Excludes(l.ProgrammeId, grant.ProgrammeId) || Excludes(grant.ProgrammeId, l.ProgrammeId)));
-
-    private bool Excludes(string programmeId, string other) =>
-        index.Programmes.TryGetValue(programmeId, out VoucherProgramme? programme)
-        && programme.MayNotCombineWith.IsKnown
-        && programme.MayNotCombineWith.Value.Contains(other);
+        index.ProgrammesBilledFor(grant.LearnerId).Any(p => index.Excluding(p, grant.ProgrammeId) is not null);
 
     public void Slots()
     {
@@ -203,15 +198,17 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, Continu
             return;
         }
 
+        ILookup<(string, string), VoucherBillingLine> lineOf = index.LiveLines.ToLookup(l => (l.BillingId, l.ProgrammeId));
+        ILookup<(string, string), BillingSummaryLine> rowOf = summary.ToLookup(s => (s.BillingId, s.ProgrammeId));
         HashSet<(string Billing, string Programme)> bills =
         [
             .. index.LiveLines.Select(l => (l.BillingId, l.ProgrammeId)),
             .. summary.Select(s => (s.BillingId, s.ProgrammeId)),
         ];
-        foreach ((string billing, string programme) in bills.OrderBy(b => b.Billing, StringComparer.Ordinal).ThenBy(b => b.Programme, StringComparer.Ordinal))
+        foreach ((string billing, string programme) in bills.Where(b => !index.BillYears.IsForAnotherYear(b.Billing)).OrderBy(b => b.Billing, StringComparer.Ordinal).ThenBy(b => b.Programme, StringComparer.Ordinal))
         {
-            List<VoucherBillingLine> lines = [.. index.LiveLines.Where(l => l.BillingId == billing && l.ProgrammeId == programme)];
-            List<BillingSummaryLine> rows = [.. summary.Where(s => s.BillingId == billing && s.ProgrammeId == programme)];
+            List<VoucherBillingLine> lines = [.. lineOf[(billing, programme)]];
+            List<BillingSummaryLine> rows = [.. rowOf[(billing, programme)]];
             if (rows.Count > 0)
             {
                 CompareSummary(billing, programme, lines, rows);
@@ -231,14 +228,14 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, Continu
 
     private void CompareSummary(string billing, string programme, List<VoucherBillingLine> lines, List<BillingSummaryLine> rows)
     {
-        bool isOnlyBill = index.LiveLines.Where(l => l.ProgrammeId == programme).All(l => l.BillingId == billing);
+        bool isOnlyBill = _byProgramme[programme].All(l => l.BillingId == billing);
         List<string> different = [];
         foreach (GradeLevel grade in lines.Select(l => l.GradeLevel).Concat(rows.Select(r => r.GradeLevel)).Distinct().OrderBy(g => g.Value))
         {
             int learners = rows.Where(r => r.GradeLevel == grade).Sum(r => r.Learners);
             Centavos total = Total(rows.Where(r => r.GradeLevel == grade).Select(r => r.Total));
             List<Centavos> billed = [.. lines.Where(l => l.GradeLevel == grade).Select(l => l.Amount)];
-            if (!index.Corrected.CanGive(programme, lines, grade, learners, total.Value, isOnlyBill))
+            if (!index.Corrected.CanGive(billing, programme, lines, grade, learners, total.Value, isOnlyBill))
             {
                 different.Add($"{grade}: the summary says {learners} learner(s) and PHP {total}, the lines say {billed.Count} and PHP {Total(billed)}");
             }

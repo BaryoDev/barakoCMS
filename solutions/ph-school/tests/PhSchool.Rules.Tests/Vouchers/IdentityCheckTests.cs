@@ -51,6 +51,10 @@ public class IdentityCheckTests
     [InlineData("Niño Jose", "NINO  JOSE", true)]
     [InlineData("Subok Jr.", "Subok", true)]
     [InlineData("Subok Jr.", "Subok II", false)]
+    [InlineData("Subok Jr.", "Subok Junior", true)]
+    [InlineData("Subok III", "Subok 3rd", true)]
+    [InlineData("Subok 2nd", "Subok 3rd", false)]
+    [InlineData("Sto. Subok", "Santo Subok", true)]
     [InlineData("Subokan", "Subok", false)]
     public void A_probable_duplicate_is_told_by_name_as_people_type_it(string one, string other, bool isDuplicate)
     {
@@ -138,6 +142,61 @@ public class IdentityCheckTests
         Action check = () => _school.Problems();
 
         check.Should().Throw<ArgumentException>().WithMessage($"*learner*{_first}*");
+    }
+
+    [Fact]
+    public void A_mistyped_sex_or_a_suffix_in_another_field_does_not_hide_a_probable_duplicate()
+    {
+        Learner first = _school.Learner(_first);
+        TestSchool.Edit(_school.Learners, l => l.Id == _first, l => l with { NameExtension = "Jr." });
+        TestSchool.Edit(_school.Learners, l => l.Id == _second, l => first with
+        {
+            Id = l.Id, Lrn = l.Lrn, LastName = first.LastName + " Junior", Sex = first.Sex == Sex.Male ? Sex.Female : Sex.Male,
+        });
+        Codes().Should().Equal(VoucherCodes.ProbableDuplicate);
+
+        TestSchool.Edit(_school.Learners, l => l.Id == _second, l => l with { LastName = first.LastName + " III" });
+        Codes().Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Kunwari", "Kunwari", true)]
+    [InlineData("Kunwari", null, false)]
+    public void A_birth_date_with_day_and_month_swapped_needs_the_whole_name_to_match(string? one, string? other, bool isDuplicate)
+    {
+        Learner first = _school.Learner(_first);
+        TestSchool.Edit(_school.Learners, l => l.Id == _first, l => l with { MiddleName = one, BirthDate = new DateOnly(2014, 3, 4) });
+        TestSchool.Edit(_school.Learners, l => l.Id == _second, l => first with { Id = l.Id, Lrn = l.Lrn, MiddleName = other, BirthDate = new DateOnly(2014, 4, 3) });
+
+        Codes().Should().Equal(isDuplicate ? [VoucherCodes.ProbableDuplicate] : []);
+    }
+
+    [Fact]
+    public void A_certificate_that_another_learners_grant_also_carries_is_one_warning()
+    {
+        string number = _school.Line(_first).CertificateNumber!;
+        TestSchool.Edit(_school.Grants, g => g.LearnerId == _second, g => g with { CertificateNumber = number });
+        TestSchool.Remove(_school.Lines, l => l.LearnerId == _second);
+        _school.Summarise();
+
+        _school.Problems().Select(f => (f.Code, f.Severity)).Should().Equal((VoucherCodes.CertificateOnAnotherGrant, FindingSeverity.Warning));
+    }
+
+    [Fact]
+    public void An_LRN_on_two_learners_who_are_both_not_billed_is_not_a_voucher_matter()
+    {
+        List<string> others = _school.PlainWithoutGrant();
+        TestSchool.Edit(_school.Learners, l => l.Id == others[0], l => l with { Lrn = _school.Learner(others[1]).Lrn });
+
+        Codes().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_programme_typed_in_capitals_is_the_same_programme()
+    {
+        TestSchool.Edit(_school.Lines, l => l.ProgrammeId == TestSchool.Esc, l => l with { ProgrammeId = "ESC " });
+
+        Codes().Should().BeEmpty();
     }
 
     private List<string> Codes() => [.. _school.Problems().Select(f => f.Code)];

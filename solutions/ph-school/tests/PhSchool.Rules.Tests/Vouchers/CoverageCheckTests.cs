@@ -119,6 +119,44 @@ public class CoverageCheckTests
     }
 
     [Fact]
+    public void A_late_claim_for_last_year_on_this_years_bill_needs_a_look_and_nothing_more()
+    {
+        string left = _school.PlainWithoutGrant()[1];
+        _school.Lines.Add(_school.Line(_learner) with { Id = "late-claim", SchoolYear = TestSchool.LastYear, LearnerId = left, Lrn = _school.Learner(left).Lrn, CertificateNumber = "CERT-OLD" });
+        TestSchool.Remove(_school.Enrolments, e => e.LearnerId == left && e.SchoolYear == TestSchool.Year);
+        _school.Problems().Select(f => (f.Code, f.Severity)).Should().Equal((VoucherCodes.SchoolYearDiffers, FindingSeverity.Warning));
+
+        TestSchool.Edit(_school.Summary, s => s.BillingId == "bill-esc" && s.GradeLevel == _school.GradeOf(_learner), s => s with { Learners = s.Learners + 1, Total = s.Total + _school.Line(_learner).Amount });
+        _school.Problems().Select(f => f.Code).Should().Equal(VoucherCodes.SchoolYearDiffers);
+    }
+
+    [Fact]
+    public void Last_years_own_bill_is_left_alone_and_a_line_of_this_year_on_it_is_not()
+    {
+        foreach (string id in _school.PlainBilled(TestSchool.Esc).Take(5))
+        {
+            _school.Lines.Add(_school.Line(id) with { Id = "old-" + id, SchoolYear = TestSchool.LastYear, BillingId = "bill-old" });
+        }
+
+        _school.Summary.Add(new BillingSummaryLine("bill-old", TestSchool.Esc, new GradeLevel(7), 5, Centavos.FromPesos(48_500m)));
+        _school.Problems().Should().BeEmpty();
+
+        _school.EditLines(_learner, l => l.BillingId == "bill-esc" ? l with { BillingId = "bill-old" } : l);
+        _school.Problems().Select(f => f.Code).Should().Contain(VoucherCodes.SchoolYearDiffers);
+    }
+
+    [Fact]
+    public void A_whole_bill_dated_next_year_is_one_error()
+    {
+        foreach (string id in _school.PlainBilled(TestSchool.Esc).Take(5))
+        {
+            _school.Lines.Add(_school.Line(id) with { Id = "future-" + id, SchoolYear = new SchoolYear(2028), BillingId = "bill-future" });
+        }
+
+        _school.Problems().Select(f => (f.Code, f.Severity)).Should().Equal((VoucherCodes.SchoolYearDiffers, FindingSeverity.Error));
+    }
+
+    [Fact]
     public void A_summary_with_a_real_difference_is_reported_even_beside_a_wrong_grade()
     {
         _school.EditLines(_learner, l => l with { GradeLevel = new GradeLevel(l.GradeLevel.Value == 7 ? 8 : 7) });

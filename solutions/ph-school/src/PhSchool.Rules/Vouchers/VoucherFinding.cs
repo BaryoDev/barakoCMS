@@ -52,11 +52,17 @@ public static class VoucherCodes
     public const string LeftEarly = "VCH-LEFT-BEFORE-CUT-OFF";
     public const string LeftDateMissing = "VCH-LEFT-DATE-MISSING";
 
+    public const string TwoEnrolments = "VCH-TWO-ENROLMENTS";
+    public const string AttendanceNotPossible = "VCH-ATTENDANCE-NOT-POSSIBLE";
+
     public const string SameLearnerTwice = "VCH-BILLED-TWICE";
     public const string SameLrn = "VCH-SAME-LRN";
     public const string SameCertificate = "VCH-SAME-CERTIFICATE";
     public const string ProbableDuplicate = "VCH-PROBABLE-DUPLICATE";
     public const string BilledByTwoSchools = "VCH-BILLED-BY-TWO-SCHOOLS";
+
+    public const string LrnOnAnotherRecord = "VCH-LRN-ON-ANOTHER-RECORD";
+    public const string CertificateOnAnotherGrant = "VCH-CERTIFICATE-ON-ANOTHER-GRANT";
 
     public const string LrnMissing = "VCH-LRN-MISSING";
     public const string LrnMalformed = "VCH-LRN-MALFORMED";
@@ -74,9 +80,13 @@ public static class VoucherCodes
     public const string Repeater = "VCH-REPEATER";
     public const string Transferee = "VCH-TRANSFEREE";
 
+    public const string SchoolYearDiffers = "VCH-SCHOOL-YEAR-DIFFERS";
+    public const string InstalmentWrong = "VCH-INSTALMENT-WRONG";
+    public const string AmountNotPossible = "VCH-AMOUNT-NOT-POSSIBLE";
     public const string AmountDiffers = "VCH-AMOUNT-DIFFERS";
     public const string AmountNotPublished = "VCH-AMOUNT-NOT-PUBLISHED";
     public const string AboveCharges = "VCH-ABOVE-CHARGES";
+    public const string ChargesNotPossible = "VCH-CHARGES-NOT-POSSIBLE";
     public const string NoCharges = "VCH-NO-CHARGES";
     public const string NeverCredited = "VCH-NEVER-CREDITED";
     public const string CreditDiffers = "VCH-CREDIT-DIFFERS";
@@ -93,5 +103,6 @@ public static class VoucherCodes
     public const string RulesUnconfirmed = "VCH-INFO-RULES-UNCONFIRMED";
     public const string FundsToConfirm = "VCH-INFO-FUNDS-TO-CONFIRM";
     public const string EnrolmentDateMissing = "VCH-INFO-ENROLMENT-DATE-MISSING";
+    public const string LeftSameGradeLastYear = "VCH-INFO-LEFT-SAME-GRADE-LAST-YEAR";
     public const string AwaitingPayment = "VCH-INFO-AWAITING-PAYMENT";
 }

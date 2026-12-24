@@ -65,10 +65,10 @@ internal sealed class TestSchool
     /// <summary>Everything a person is asked to act on, so without the Info items.</summary>
     public List<VoucherFinding> Problems() => [.. VoucherCheck.Run(ToRecords()).Where(f => f.Severity != FindingSeverity.Info)];
 
-    public static TestSchool Clean()
+    public static TestSchool Clean(int learners = 300)
     {
         TestSchool school = new();
-        for (int i = 0; i < 300; i++)
+        for (int i = 0; i < learners; i++)
         {
             school.AddLearner(i);
         }

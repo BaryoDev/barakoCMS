@@ -50,6 +50,25 @@ internal static class PlantedMistakes
             s.EditEnrolment(id, e => e with { Status = EnrolmentStatus.Dropped, LeftOn = new DateOnly(2027, 8, 20) });
             TestSchool.Remove(s.Attendance, a => a.LearnerId == id && a.Month.Month > 8);
         })),
+        new("one row of absences, the rest not filed", VoucherCodes.NeverAttended, Error, OnBilled((s, id) =>
+        {
+            s.EditEnrolment(id, e => e with { EnrolledOn = TestSchool.FirstDay });
+            TestSchool.Remove(s.Attendance, a => a.LearnerId == id && a.Month.Month > 6);
+            TestSchool.Edit(s.Attendance, a => a.LearnerId == id, a => a with { DaysPresent = 0 });
+        })),
+        new("left with no date, back after the cut-off", VoucherCodes.LeftDateMissing, Warning, OnBilled((s, id) =>
+        {
+            GradeLevel grade = s.GradeOf(id);
+            s.EditEnrolment(id, e => e with { Status = EnrolmentStatus.Dropped });
+            s.Enrolments.Add(new Enrolment("back-" + id, id, TestSchool.Year, grade, $"section-{grade.Value}", EnrolmentStatus.Enrolled, new DateOnly(2027, 10, 4), null));
+        })),
+        new("two open enrolments", VoucherCodes.TwoEnrolments, Warning, OnBilled((s, id) =>
+        {
+            GradeLevel grade = s.GradeOf(id);
+            s.Enrolments.Add(new Enrolment("open-" + id, id, TestSchool.Year, grade, $"section-{grade.Value}", EnrolmentStatus.Enrolled, new DateOnly(2027, 7, 1), null));
+        })),
+        new("99 days present in one month", VoucherCodes.AttendanceNotPossible, Warning, OnBilled((s, id) =>
+            TestSchool.Edit(s.Attendance, a => a.LearnerId == id && a.Month.Month == 6, a => a with { DaysPresent = 99 }))),
         new("left, no date", VoucherCodes.LeftDateMissing, Warning, OnBilled((s, id) =>
         {
             s.EditEnrolment(id, e => e with { Status = EnrolmentStatus.TransferredOut });
@@ -92,6 +111,12 @@ internal static class PlantedMistakes
             s.AddGrant(twin, TestSchool.ProgrammeFor(grade), grade, TestSchool.AmountFor(TestSchool.ProgrammeFor(grade), grade));
             s.Charges.Add(s.Charges.Single(c => c.LearnerId == id) with { LearnerId = twin });
         })),
+        new("LRN also on a learner who is not billed", VoucherCodes.LrnOnAnotherRecord, Warning, OnBilled((s, id) =>
+        {
+            string other = s.PlainWithoutGrant()[^1];
+            s.MarkSpecial(other);
+            TestSchool.Edit(s.Learners, l => l.Id == other, l => l with { Lrn = s.Learner(id).Lrn });
+        })),
         new("no LRN", VoucherCodes.LrnMissing, Error, OnBilled((s, id) => SetLrn(s, id, null))),
         new("LRN with a digit missing", VoucherCodes.LrnMalformed, Warning, OnBilled((s, id) => SetLrn(s, id, s.Learner(id).Lrn![..11]))),
         new("LRN is a filler", VoucherCodes.LrnMalformed, Warning, OnBilled((s, id) => SetLrn(s, id, "000000000000"))),
@@ -101,7 +126,7 @@ internal static class PlantedMistakes
             s.EditLines(id, l => l with { CertificateNumber = l.CertificateNumber + "9" }))),
         new("a paper missing", VoucherCodes.DocumentsMissing, Warning, OnBilled((s, id) =>
             TestSchool.Remove(s.Documents, d => d.LearnerId == id && d.Kind == "Proof-of-Income-Class"))),
-        new("last year's report card only", VoucherCodes.DocumentsMissing, Warning, OnBilled((s, id) =>
+        new("last year's report card only", VoucherCodes.DocumentsMissing, Warning, On(TestSchool.Esc, (s, id) =>
             TestSchool.Edit(s.Documents, d => d.LearnerId == id && d.Kind == "previous-report-card", d => d with { SchoolYear = TestSchool.LastYear }))),
     ];
 
@@ -158,6 +183,26 @@ internal static class PlantedMistakes
 
     private static PlantedMistake[] Money() =>
     [
+        new("ghost dated next year", VoucherCodes.NoEnrolment, Error, (s, _) => GhostDated(s, new SchoolYear(2028))),
+        new("ghost dated last year", VoucherCodes.NoEnrolment, Error, (s, _) => GhostDated(s, TestSchool.LastYear)),
+        new("line dated next year", VoucherCodes.SchoolYearDiffers, Error, OnBilled((s, id) =>
+            s.EditLines(id, l => l with { SchoolYear = new SchoolYear(2028) }))),
+        new("line dated last year", VoucherCodes.SchoolYearDiffers, Warning, On(TestSchool.Esc, (s, id) =>
+            s.EditLines(id, l => l with { SchoolYear = TestSchool.LastYear }))),
+        new("one instalment too large and one below zero", VoucherCodes.AmountNotPossible, Error, On(TestSchool.Senior, (s, id) =>
+            s.EditLines(id, l => l with { Amount = Centavos.FromPesos(l.Instalment == 1 ? 50_000m : -32_499.50m) }))),
+        new("third instalment of two", VoucherCodes.InstalmentWrong, Error, On(TestSchool.Senior, (s, id) =>
+            TestSchool.Edit(s.Lines, l => l.LearnerId == id && l.Instalment == 2, l => l with { Instalment = 3 }))),
+        new("whole year billed as the first instalment", VoucherCodes.InstalmentWrong, Error, On(TestSchool.Senior, (s, id) =>
+        {
+            TestSchool.Remove(s.Lines, l => l.LearnerId == id && l.Instalment == 2);
+            s.EditLines(id, l => l with { Amount = s.Grants.Single(g => g.LearnerId == id).Amount });
+        })),
+        new("a second funder pays more than is left", VoucherCodes.AboveCharges, Warning, OnBilled((s, id) =>
+        {
+            s.Grants.Add(new VoucherGrant("grant-city-" + id, id, "city-aid", TestSchool.Year, null, Centavos.FromPesos(30_000m), GrantStatus.Active));
+            s.Credits.Add(new SubsidyCredit("credit-city-" + id, id, "city-aid", TestSchool.Year, Centavos.FromPesos(30_000m)));
+        })),
         new("billed too much", VoucherCodes.AmountDiffers, Error, On(TestSchool.Esc, (s, id) =>
             s.EditLines(id, l => l with { Amount = l.Amount + new Centavos(1) }))),
         new("billed ten times", VoucherCodes.AmountDiffers, Error, On(TestSchool.Elementary, (s, id) =>
@@ -207,6 +252,19 @@ internal static class PlantedMistakes
         new("summary counts one learner more", VoucherCodes.SummaryDiffers, Error, (s, random) => ChangeSummary(s, random, row => row with { Learners = row.Learners + 1 })),
         new("learner not in the list", VoucherCodes.UnknownLearner, Error, OnBilled((s, id) => TestSchool.Remove(s.Learners, l => l.Id == id))),
     ];
+
+    private static string GhostDated(TestSchool school, SchoolYear year)
+    {
+        string id = $"ghost-{year.StartYear}";
+        string lrn = $"99995555{year.StartYear}";
+        school.MarkSpecial(id);
+        school.Learners.Add(school.Learners[1] with { Id = id, Lrn = lrn, LastName = "Multo" + TestSchool.Letters(year.StartYear) });
+        school.Lines.Add(school.Lines.First(l => l.ProgrammeId == TestSchool.Esc) with
+        {
+            Id = "line-" + id, LearnerId = id, Lrn = lrn, CertificateNumber = "CERT-" + id, SchoolYear = year,
+        });
+        return id;
+    }
 
     private static string ChangeSummary(TestSchool school, Random random, Func<BillingSummaryLine, BillingSummaryLine> change)
     {

@@ -13,6 +13,8 @@ public class PlantedMistakeTests
 {
     public static TheoryData<string> Names => [.. PlantedMistakes.All.Select(m => m.Name)];
 
+    public static TheoryData<string> NamesOutsideTheSummary => [.. PlantedMistakes.All.Where(m => m.Code != VoucherCodes.SummaryDiffers).Select(m => m.Name)];
+
     [Theory]
     [MemberData(nameof(Names))]
     public void A_planted_mistake_is_found_once_and_nothing_else_is(string name)
@@ -31,14 +33,10 @@ public class PlantedMistakeTests
     }
 
     [Theory]
-    [MemberData(nameof(Names))]
+    [MemberData(nameof(NamesOutsideTheSummary))]
     public void A_summary_made_after_the_mistake_adds_no_second_finding(string name)
     {
         PlantedMistake mistake = PlantedMistakes.All.Single(m => m.Name == name);
-        if (mistake.Code == VoucherCodes.SummaryDiffers)
-        {
-            return;
-        }
 
         for (int seed = 0; seed < 4; seed++)
         {
@@ -49,6 +47,23 @@ public class PlantedMistakeTests
             List<VoucherFinding> problems = school.Problems();
 
             problems.Select(f => f.Code).Should().Equal([mistake.Code], "seed {0}: {1}", seed, Messages(problems));
+        }
+    }
+
+    [Fact]
+    public void Making_a_wrong_summary_again_from_the_lines_settles_it()
+    {
+        List<PlantedMistake> wrongSummaries = [.. PlantedMistakes.All.Where(m => m.Code == VoucherCodes.SummaryDiffers)];
+
+        wrongSummaries.Should().HaveCount(2);
+        foreach (PlantedMistake mistake in wrongSummaries)
+        {
+            TestSchool school = TestSchool.Clean();
+            mistake.Plant(school, new Random(1));
+            school.Problems().Should().ContainSingle();
+
+            school.Summarise();
+            school.Problems().Should().BeEmpty();
         }
     }
 
@@ -79,7 +94,7 @@ public class PlantedMistakeTests
         {
             Random random = new(seed);
             TestSchool school = TestSchool.Clean();
-            foreach (PlantedMistake mistake in PlantedMistakes.All.Concat(PlantedMistakes.All.Where(m => m.Name != "ghost added" && m.Name != "billed before the programme began" && m.Name != "credit out of nowhere")).OrderBy(_ => random.Next()).Take(30))
+            foreach (PlantedMistake mistake in PlantedMistakes.All.Concat(PlantedMistakes.All.Where(m => !m.Name.StartsWith("ghost") && m.Name != "billed before the programme began" && m.Name != "credit out of nowhere")).OrderBy(_ => random.Next()).Take(30))
             {
                 mistake.Plant(school, random);
             }

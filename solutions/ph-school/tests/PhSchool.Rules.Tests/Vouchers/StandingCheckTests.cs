@@ -162,5 +162,84 @@ public class StandingCheckTests
             .Which.Problem.Should().Contain(section);
     }
 
+    [Fact]
+    public void Months_only_a_few_of_the_section_filed_do_not_make_a_learner_absent()
+    {
+        string section = SectionOf(_learner);
+        HashSet<string> notFiled = [.. _school.Enrolments.Where(e => e.SectionId == section && e.LearnerId != _learner).Select(e => e.LearnerId).Order(StringComparer.Ordinal).Skip(3)];
+        _school.EditEnrolment(_learner, e => e with { EnrolledOn = TestSchool.FirstDay });
+        TestSchool.Remove(_school.Attendance, a => (a.LearnerId == _learner || notFiled.Contains(a.LearnerId)) && a.Month.Month > 6);
+        TestSchool.Edit(_school.Attendance, a => a.LearnerId == _learner, a => a with { DaysPresent = 0 });
+
+        Codes().Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("2027-09-30", false)]
+    [InlineData("2027-10-04", true)]
+    public void A_missing_leaving_date_matters_only_when_the_return_was_after_the_cut_off(string cameBack, bool isReported)
+    {
+        _school.EditEnrolment(_learner, e => e with { Status = EnrolmentStatus.Dropped });
+        _school.Enrolments.Add(new Enrolment("back", _learner, TestSchool.Year, _school.Line(_learner).GradeLevel, SectionOf(_learner), EnrolmentStatus.Enrolled, DateOnly.Parse(cameBack), null));
+
+        Codes().Should().Equal(isReported ? [VoucherCodes.LeftDateMissing] : []);
+    }
+
+    [Theory]
+    [InlineData("2027-07-09", "2027-07-09", false)]
+    [InlineData("2027-08-20", "2027-07-09", true)]
+    [InlineData(null, "2027-07-09", true)]
+    public void Two_enrolments_that_overlap_are_reported_and_a_change_of_section_is_not(string? leftOn, string startedOn, bool isReported)
+    {
+        _school.EditEnrolment(_learner, e => e with { LeftOn = leftOn is null ? null : DateOnly.Parse(leftOn) });
+        _school.Enrolments.Add(new Enrolment("second", _learner, TestSchool.Year, _school.Line(_learner).GradeLevel, SectionOf(_learner), EnrolmentStatus.Enrolled, DateOnly.Parse(startedOn), null));
+
+        Codes().Should().Equal(isReported ? [VoucherCodes.TwoEnrolments] : []);
+    }
+
+    [Theory]
+    [InlineData(12, 12, false)]
+    [InlineData(12, 13, true)]
+    [InlineData(12, -1, true)]
+    [InlineData(0, 5, true)]
+    [InlineData(32, 20, true)]
+    public void Attendance_that_cannot_be_is_reported(int schoolDays, int present, bool isReported)
+    {
+        TestSchool.Edit(_school.Attendance, a => a.LearnerId == _learner && a.Month.Month == 6, a => a with { SchoolDays = schoolDays, DaysPresent = present });
+
+        Codes().Should().Equal(isReported ? [VoucherCodes.AttendanceNotPossible] : []);
+    }
+
+    [Fact]
+    public void Two_different_rows_for_one_month_are_reported_and_the_same_row_twice_is_not()
+    {
+        MonthlyAttendance row = _school.Attendance.First(a => a.LearnerId == _learner);
+        _school.Attendance.Add(row);
+        Codes().Should().BeEmpty();
+
+        _school.Attendance.Add(row with { DaysPresent = 0 });
+        Codes().Should().Equal(VoucherCodes.AttendanceNotPossible);
+    }
+
+    [Fact]
+    public void A_month_that_is_not_in_the_school_year_is_reported()
+    {
+        TestSchool.Edit(_school.Attendance, a => a.LearnerId == _learner && a.Month.Month == 6, a => a with { Month = a.Month.AddYears(-1) });
+
+        Codes().Should().Equal(VoucherCodes.AttendanceNotPossible);
+    }
+
+    [Fact]
+    public void A_wrong_count_for_a_whole_section_is_one_finding()
+    {
+        string section = SectionOf(_learner);
+        HashSet<string> members = [.. _school.Enrolments.Where(e => e.SectionId == section).Select(e => e.LearnerId)];
+        TestSchool.Edit(_school.Attendance, a => members.Contains(a.LearnerId) && a.Month.Month == 7, a => a with { SchoolDays = 2 });
+
+        Codes().Should().Equal(VoucherCodes.AttendanceNotPossible);
+    }
+
+    private string SectionOf(string id) => _school.Enrolments.First(e => e.LearnerId == id && e.SchoolYear == TestSchool.Year).SectionId!;
+
     private List<string> Codes() => [.. _school.Problems().Select(f => f.Code)];
 }

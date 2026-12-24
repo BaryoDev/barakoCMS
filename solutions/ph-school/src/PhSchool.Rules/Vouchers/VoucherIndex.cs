@@ -7,9 +7,14 @@ internal sealed class VoucherIndex
 {
     private readonly ILookup<string, Enrolment> _enrolments;
     private readonly ILookup<(string Learner, string Programme), VoucherGrant> _grants;
+    private readonly ILookup<(string Learner, string Programme), VoucherBillingLine> _linesOf;
+    private readonly ILookup<string, string> _programmesBilled;
+    private readonly Dictionary<string, LearnerCase> _caseOf;
+    private readonly ILookup<string, LearnerCase> _casesByPerson;
 
     public VoucherIndex(VoucherRecords records)
     {
+        records = ProgrammeSpelling.Settle(records);
         Records = records;
         RefuseSharedIds(records.Learners.Select(l => l.Id), "learner");
         RefuseSharedIds(records.BillingLines.Select(l => l.Id), "billing line");
@@ -20,6 +25,7 @@ internal sealed class VoucherIndex
             .Where(p => p.SchoolYear == records.SchoolYear)
             .ToDictionary(p => p.Id, StringComparer.Ordinal);
         Learners = records.Learners.ToDictionary(l => l.Id, StringComparer.Ordinal);
+        People = records.Learners.ToDictionary(l => l.Id, PersonKey.Of, StringComparer.Ordinal);
         _enrolments = records.Enrolments
             .OrderBy(e => e.EnrolledOn)
             .ThenBy(e => e.Id, StringComparer.Ordinal)
@@ -32,7 +38,15 @@ internal sealed class VoucherIndex
                 .Where(l => l.Status != BillingLineStatus.Cancelled)
                 .OrderBy(l => l.Id, StringComparer.Ordinal),
         ];
-        LiveLines = [.. AllLiveLines.Where(l => l.SchoolYear == records.SchoolYear)];
+        BillYears = new BillYears(records, AllLiveLines);
+        LiveLines =
+        [
+            .. AllLiveLines.Where(l => l.SchoolYear == Year)
+                .Concat(BillYears.Adopted.Select(l => l with { SchoolYear = Year }))
+                .OrderBy(l => l.Id, StringComparer.Ordinal),
+        ];
+        _linesOf = LiveLines.ToLookup(l => (l.LearnerId, l.ProgrammeId));
+        _programmesBilled = LiveLines.ToLookup(l => l.LearnerId, l => l.ProgrammeId, StringComparer.Ordinal);
         Cases =
         [
             .. LiveLines
@@ -41,6 +55,8 @@ internal sealed class VoucherIndex
                 .OrderBy(g => g.Key, StringComparer.Ordinal)
                 .Select(g => new LearnerCase(g.Key, Learners.GetValueOrDefault(g.Key), [.. g], EnrolmentsOf(g.Key))),
         ];
+        _caseOf = Cases.ToDictionary(c => c.LearnerId, StringComparer.Ordinal);
+        _casesByPerson = Cases.Where(c => c.Learner is not null).ToLookup(c => People[c.LearnerId].Key, StringComparer.Ordinal);
     }
 
     public VoucherRecords Records { get; }
@@ -50,6 +66,10 @@ internal sealed class VoucherIndex
     public IReadOnlyDictionary<string, VoucherProgramme> Programmes { get; }
 
     public IReadOnlyDictionary<string, Learner> Learners { get; }
+
+    public IReadOnlyDictionary<string, PersonKey> People { get; }
+
+    public BillYears BillYears { get; }
 
     public IReadOnlyList<VoucherGrant> Grants { get; }
 
@@ -66,6 +86,35 @@ internal sealed class VoucherIndex
 
     public BillingCorrections Corrected { get; } = new();
 
+    public LearnerCase? CaseOf(string learnerId) => _caseOf.GetValueOrDefault(learnerId);
+
+    public bool IsBilled(string learnerId, string programmeId) => _linesOf[(learnerId, programmeId)].Any();
+
+    public IEnumerable<string> ProgrammesBilledFor(string learnerId) => _programmesBilled[learnerId];
+
+    /// <summary>Other billed learners who may be the same child.</summary>
+    public IEnumerable<LearnerCase> BilledLookAlikes(LearnerCase learner) =>
+        _casesByPerson[People[learner.LearnerId].Key].Where(c => c != learner && People[c.LearnerId].LooksLike(People[learner.LearnerId]));
+
+    public string? WellFormedLrn(string learnerId) =>
+        Learners.TryGetValue(learnerId, out Learner? learner)
+        && Number.Normal(learner.Lrn) is { } lrn
+        && Number.IsWellFormedLrn(lrn, Records.Settings.LrnDigits.Value)
+            ? lrn
+            : null;
+
+    /// <summary>The programme that is known to rule the other out, an official rule first.</summary>
+    public VoucherProgramme? Excluding(string first, string second) =>
+        new[] { (first, second), (second, first) }
+            .Where(pair => Programmes.TryGetValue(pair.Item1, out VoucherProgramme? p)
+                && pair.Item1 != pair.Item2
+                && p.MayNotCombineWith.IsKnown
+                && p.MayNotCombineWith.Value.Any(other => ProgrammeSpelling.Same(other, pair.Item2)))
+            .Select(pair => Programmes[pair.Item1])
+            .OrderBy(p => p.MayNotCombineWith.MaySupportAnError ? 0 : 1)
+            .ThenBy(p => p.Id, StringComparer.Ordinal)
+            .FirstOrDefault();
+
     public IReadOnlyList<Enrolment> EnrolmentsOf(string learnerId) => EnrolmentsOf(learnerId, Year);
 
     public IReadOnlyList<Enrolment> EnrolmentsOf(string learnerId, SchoolYear year) =>
@@ -79,14 +128,16 @@ internal sealed class VoucherIndex
     public IReadOnlyList<VoucherGrant> ActiveGrantsOf(string learnerId, string programmeId) =>
         [.. GrantsOf(learnerId, programmeId).Where(g => g.Status == GrantStatus.Active)];
 
-    /// <summary>The grant a claim is measured against: an active one first, then the one the bill names.</summary>
+    /// <summary>The grant a claim is measured against: an active one first, then the one the bill names or agrees with.</summary>
     public VoucherGrant? GrantFor(LearnerCase learner, string programmeId)
     {
+        long billed = learner.LinesOf(programmeId).Sum(l => l.Amount.Value);
         HashSet<string> named = [.. learner.LinesOf(programmeId).Select(l => Number.Normal(l.CertificateNumber)).OfType<string>()];
         return GrantsOf(learner.LearnerId, programmeId)
             .Where(g => g.Status != GrantStatus.Pending)
             .OrderBy(g => g.Status == GrantStatus.Active ? 0 : 1)
             .ThenBy(g => Number.Normal(g.CertificateNumber) is { } number && named.Contains(number) ? 0 : 1)
+            .ThenBy(g => g.Amount.Value == billed ? 0 : 1)
             .FirstOrDefault();
     }
 
@@ -101,8 +152,13 @@ internal sealed class VoucherIndex
             ?? programme.CutOffs.Value.FirstOrDefault(c => c.Instalment is null))?.On;
     }
 
+    /// <summary>From the table of the year being checked, or else the latest table that knows it.</summary>
     public PolicyValue<SchoolYear>? StartOf(string programmeId) =>
-        Records.Programmes.FirstOrDefault(p => p.Id == programmeId && p.FirstSchoolYear.IsKnown)?.FirstSchoolYear;
+        Records.Programmes
+            .Where(p => p.Id == programmeId && p.FirstSchoolYear.IsKnown)
+            .OrderBy(p => p.SchoolYear == Year ? 0 : 1)
+            .ThenByDescending(p => p.SchoolYear.StartYear)
+            .FirstOrDefault()?.FirstSchoolYear;
 
     public bool BeganLater(VoucherBillingLine line) =>
         StartOf(line.ProgrammeId) is { } start && line.SchoolYear.StartYear < start.Value.StartYear;
@@ -110,10 +166,13 @@ internal sealed class VoucherIndex
     public static bool HasLeft(Enrolment enrolment) =>
         enrolment.LeftOn is not null || enrolment.Status is EnrolmentStatus.TransferredOut or EnrolmentStatus.Dropped;
 
+    /// <summary>The learner left and nobody wrote down when, so this enrolment has no known end.</summary>
+    public static bool HasNoKnownEnd(Enrolment enrolment) => HasLeft(enrolment) && enrolment.LeftOn is null;
+
     public static bool Covers(Enrolment enrolment, DateOnly date) =>
         (enrolment.EnrolledOn is null || enrolment.EnrolledOn <= date) && (enrolment.LeftOn is null || enrolment.LeftOn >= date);
 
-    private static bool TookEffect(EnrolmentStatus status) =>
+    public static bool TookEffect(EnrolmentStatus status) =>
         status is EnrolmentStatus.Enrolled or EnrolmentStatus.TransferredOut or EnrolmentStatus.Dropped or EnrolmentStatus.Completed;
 
     private static void RefuseSharedIds(IEnumerable<string> ids, string kind)

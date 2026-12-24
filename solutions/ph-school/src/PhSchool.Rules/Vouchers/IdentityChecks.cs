@@ -5,6 +5,10 @@ namespace PhSchool.Rules.Vouchers;
 /// <summary>Who is on the bill, and whether the same child is there twice.</summary>
 internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFinder finder)
 {
+    private readonly ILookup<string, string> _notBilledByLrn = index.Learners.Keys
+        .Where(id => index.CaseOf(id) is null && index.WellFormedLrn(id) is not null)
+        .ToLookup(id => index.WellFormedLrn(id)!, StringComparer.Ordinal);
+
     public void UnknownLearners()
     {
         foreach (LearnerCase learner in index.Cases.Where(c => c.Learner is null))
@@ -50,7 +54,7 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
         foreach (LearnerCase learner in group)
         {
             learner.SharesANumber = true;
-            bool looksSame = learner != kept && SamePerson.Looks(learner.Learner, kept.Learner);
+            bool looksSame = learner != kept && index.People[learner.LearnerId].LooksLike(index.People[kept.LearnerId]);
             samePerson |= looksSame;
             learner.Blocked = learner.Enrolments.Count == 0 || looksSame;
             if (learner.Blocked)
@@ -131,9 +135,9 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
     {
         IEnumerable<List<LearnerCase>> alike = index.OpenCases
             .Where(c => !c.NeverAttended)
-            .GroupBy(c => SamePerson.Key(c.Learner!))
+            .GroupBy(c => index.People[c.LearnerId].Key)
             .Where(g => g.Count() > 1)
-            .SelectMany(g => Grouping.Pairwise([.. g], (a, b) => SamePerson.NothingTellsThemApart(a.Learner!, b.Learner!)))
+            .SelectMany(g => Grouping.Pairwise([.. g], (a, b) => index.People[a.LearnerId].LooksLike(index.People[b.LearnerId])))
             .Where(g => !g.All(c => c.SharesANumber));
         foreach (List<LearnerCase> group in alike)
         {
@@ -148,7 +152,7 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
                 FindingSeverity.Warning,
                 Ref.Cases(group),
                 $"{group.Count} billed learner records may be the same child.",
-                $"Learners {Text.Ids(group.Select(c => c.LearnerId))} have the same name and birth date but different numbers.",
+                $"Learners {Text.Ids(group.Select(c => c.LearnerId))} have the same name and birth date, or day and month swapped, but different numbers.",
                 "Compare the birth certificates. If it is one child, keep one record and cancel the other line.");
         }
     }
@@ -195,7 +199,30 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
                 $"The LRN of learner {learner.LearnerId} does not look like a real LRN.",
                 $"An LRN is {digits.Value} digits and not one digit repeated. This one has {recorded.Length} characters.",
                 "Correct it from the learner's official record before the bill goes out.");
+            return;
         }
+
+        ReportLrnOnAnotherRecord(learner, recorded);
+    }
+
+    private void ReportLrnOnAnotherRecord(LearnerCase learner, string lrn)
+    {
+        List<string> others = [.. _notBilledByLrn[lrn]];
+        if (others.Count == 0 || learner.WithoutGrant.Count > 0)
+        {
+            return;
+        }
+
+        bool looksSame = others.Any(id => index.People[id].LooksLike(index.People[learner.LearnerId]));
+        index.ExplainedGrants.UnionWith(others.SelectMany(id => learner.ProgrammeIds.SelectMany(p => index.GrantsOf(id, p))).Select(g => g.Id));
+        log.Add(
+            VoucherCodes.LrnOnAnotherRecord,
+            FindingSeverity.Warning,
+            others.Select(Ref.Learner).Concat(Ref.Case(learner)),
+            $"The LRN billed for learner {learner.LearnerId} is also on another learner record.",
+            $"Learner(s) {Text.Ids(others)}, not billed, have the same LRN."
+            + (looksSame ? " Name and birth date also match, so this looks like one child entered twice." : string.Empty),
+            "Check the LRN against each learner's official record. Correct the wrong one, or keep one record if it is one child.");
     }
 
     private void ReportMissingLrn(LearnerCase learner, bool notOnRecord, List<VoucherBillingLine> without)

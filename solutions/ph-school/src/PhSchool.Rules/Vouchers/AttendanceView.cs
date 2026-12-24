@@ -11,10 +11,12 @@ internal sealed class AttendanceView
     private readonly VoucherIndex _index;
     private readonly Dictionary<string, SortedDictionary<DateOnly, (int SchoolDays, int Present)>> _own;
     private readonly Dictionary<string, Dictionary<DateOnly, int>> _sectionMonths;
+    private readonly ILookup<string, MonthlyAttendance> _raw;
 
     public AttendanceView(VoucherIndex index)
     {
         _index = index;
+        _raw = (index.Records.Attendance ?? []).Where(a => a.SchoolYear == index.Year).ToLookup(a => a.LearnerId, StringComparer.Ordinal);
         _own = (index.Records.Attendance ?? [])
             .Where(a => a.SchoolYear == index.Year && a.SchoolDays > 0)
             .GroupBy(a => a.LearnerId, StringComparer.Ordinal)
@@ -38,29 +40,47 @@ internal sealed class AttendanceView
             ? months.Where(m => m.Value.Present > 0).Select(m => (DateOnly?)m.Key).LastOrDefault()
             : null;
 
-    /// <summary>Recorded school days while enrolled, when the learner's own rows show no day present at all.</summary>
+    /// <summary>School days the section or the learner's own rows record while enrolled, when no day present is recorded.</summary>
     public int DaysWithoutEverAttending(string learnerId) =>
         !HasRows(learnerId) || LastMonthPresent(learnerId) is not null
             ? 0
-            : _own[learnerId].Where(m => WhileEnrolled(learnerId, m.Key)).Sum(m => m.Value.SchoolDays);
+            : DaysFiled(learnerId).Sum(m => m.Value);
 
     /// <summary>School days recorded after the last month with a day present, up to the month of <paramref name="until"/>.</summary>
-    public int DaysSinceLastPresent(string learnerId, DateOnly until)
-    {
-        if (LastMonthPresent(learnerId) is not { } last)
-        {
-            return 0;
-        }
+    public int DaysSinceLastPresent(string learnerId, DateOnly until) =>
+        LastMonthPresent(learnerId) is { } last
+            ? DaysFiled(learnerId).Where(m => m.Key > last && m.Key <= until).Sum(m => m.Value)
+            : 0;
 
-        SortedDictionary<DateOnly, (int SchoolDays, int Present)> own = _own[learnerId];
-        Dictionary<DateOnly, int> days = own.ToDictionary(m => m.Key, m => m.Value.SchoolDays);
+    /// <summary>Months whose rows cannot be true, such as more days present than school days.</summary>
+    public IReadOnlyList<DateOnly> ImpossibleMonths(string learnerId) =>
+    [
+        .. _raw[learnerId]
+            .GroupBy(r => FirstOf(r.Month))
+            .Where(g => g.Any(CannotBe) || g.Select(r => (r.SchoolDays, r.DaysPresent)).Distinct().Skip(1).Any())
+            .Select(g => g.Key)
+            .Order(),
+    ];
+
+    private bool CannotBe(MonthlyAttendance row) =>
+        row.SchoolDays < 0
+        || row.SchoolDays > DateTime.DaysInMonth(row.Month.Year, row.Month.Month)
+        || row.DaysPresent < 0
+        || row.DaysPresent > row.SchoolDays
+        || (row.Month.Year != _index.Year.StartYear && row.Month.Year != _index.Year.StartYear + 1);
+
+    private IEnumerable<KeyValuePair<DateOnly, int>> DaysFiled(string learnerId)
+    {
+        Dictionary<DateOnly, int> days = _own[learnerId].ToDictionary(m => m.Key, m => m.Value.SchoolDays);
         foreach ((DateOnly month, int schoolDays) in SectionsOf(learnerId).SelectMany(s => _sectionMonths.GetValueOrDefault(s, new())))
         {
             days.TryAdd(month, schoolDays);
         }
 
-        return days.Where(m => m.Key > last && m.Key <= until && WhileEnrolled(learnerId, m.Key)).Sum(m => m.Value);
+        return days.Where(m => WhileEnrolled(learnerId, m.Key));
     }
+
+    private static DateOnly FirstOf(DateOnly date) => new(date.Year, date.Month, 1);
 
     // The month of joining or leaving is part of a month, and the summary does not say which days it covers.
     private bool WhileEnrolled(string learnerId, DateOnly month) =>
@@ -79,6 +99,6 @@ internal sealed class AttendanceView
 
     private static SortedDictionary<DateOnly, (int SchoolDays, int Present)> ByMonth(IEnumerable<MonthlyAttendance> rows) =>
         new(rows
-            .GroupBy(r => new DateOnly(r.Month.Year, r.Month.Month, 1))
+            .GroupBy(r => FirstOf(r.Month))
             .ToDictionary(g => g.Key, g => (g.Max(r => r.SchoolDays), g.Max(r => r.DaysPresent))));
 }

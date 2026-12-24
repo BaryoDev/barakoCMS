@@ -24,7 +24,7 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
                 FindingSeverity.Error,
                 [.. Ref.Case(learner), .. Ref.Enrolments(applications)],
                 $"Learner {learner.LearnerId} is billed but was not enrolled.",
-                $"{found} The billing line(s) are {Text.Lines(learner.Lines)}.{Twins(learner)}{finder.Hint(learner)}",
+                $"{found} The billing line(s) are {Text.Lines(learner.Lines)}.{OtherYear(learner)}{Twins(learner)}{finder.Hint(learner)}",
                 "Take the line off the billing, or finish the enrolment if the learner is really here. "
                 + "If it was already paid, the money goes back. Attendance and amounts are checked after that.",
                 Ra12327.FalseClaims);
@@ -48,7 +48,7 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
                 FindingSeverity.Error,
                 Ref.Case(learner),
                 $"Learner {learner.LearnerId} is billed but has not attended one day.",
-                $"The attendance record shows 0 days present in {days} school days while enrolled. "
+                $"No day present is recorded in {days} school days while enrolled. "
                 + $"The billing line(s) are {Text.Lines(learner.Lines)}.{Twins(learner)}",
                 "Ask the adviser whether this learner ever came. If not, take the line off the billing.",
                 Ra12327.FalseClaims);
@@ -59,17 +59,19 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
     {
         foreach (LearnerCase learner in index.OpenCases.Where(c => !c.StandingReported))
         {
-            List<Enrolment> undated = [.. learner.Enrolments.Where(e => VoucherIndex.HasLeft(e) && e.LeftOn is null)];
-            if (undated.Count == learner.Enrolments.Count)
+            List<Enrolment> undated = [.. learner.Enrolments.Where(VoucherIndex.HasNoKnownEnd)];
+            List<Enrolment> dated = [.. learner.Enrolments.Except(undated)];
+            List<VoucherBillingLine> notCovered =
+            [
+                .. learner.Lines.Where(l => index.CutOffFor(l) is { } cutOff && !dated.Any(e => VoucherIndex.Covers(e, cutOff))),
+            ];
+            bool isUnclear = notCovered.Any(l => undated.Any(e => VoucherIndex.Covers(e, index.CutOffFor(l)!.Value)));
+            if (dated.Count == 0 || isUnclear)
             {
                 ReportMissingLeftDate(learner, undated);
                 continue;
             }
 
-            List<VoucherBillingLine> notCovered =
-            [
-                .. learner.Lines.Where(l => index.CutOffFor(l) is { } cutOff && !learner.Enrolments.Any(e => VoucherIndex.Covers(e, cutOff))),
-            ];
             List<VoucherBillingLine> late = [.. notCovered.Where(l => learner.Enrolments.All(e => e.EnrolledOn > index.CutOffFor(l)))];
             ReportOffTheCutOff(learner, late, isLate: true);
             ReportOffTheCutOff(learner, [.. notCovered.Except(late)], isLate: false);
@@ -183,11 +185,55 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
         }
     }
 
+    public void AttendanceThatCannotBe()
+    {
+        foreach (IGrouping<string, (LearnerCase Learner, IReadOnlyList<DateOnly> Months)> section in index.OpenCases
+            .Where(c => !c.NeverAttended)
+            .Select(c => (Learner: c, Months: attendance.ImpossibleMonths(c.LearnerId)))
+            .Where(x => x.Months.Count > 0)
+            .GroupBy(x => attendance.SectionOf(x.Learner.LearnerId), StringComparer.Ordinal))
+        {
+            log.Add(
+                VoucherCodes.AttendanceNotPossible,
+                FindingSeverity.Warning,
+                Ref.Cases(section.Select(x => x.Learner)),
+                $"Attendance in section {section.Key} shows numbers that cannot be true for {section.Count()} billed learner(s).",
+                $"Learner(s) {Text.Ids(section.Select(x => x.Learner.LearnerId))}, month(s) {Text.Ids(section.SelectMany(x => x.Months).Select(Text.Month))}. "
+                + "There are more days present than school days, two different rows for one month, or a month outside the school year.",
+                "Ask the adviser for the sheet and correct the rows, then check again.");
+        }
+    }
+
+    public void OverlappingEnrolments()
+    {
+        foreach (LearnerCase learner in index.OpenCases)
+        {
+            List<Enrolment> known = [.. learner.Enrolments.Where(e => !VoucherIndex.HasNoKnownEnd(e))];
+            List<Enrolment> overlapping = [.. known.Where(e => known.Any(other => other != e && Overlap(e, other)))];
+            if (overlapping.Count == 0)
+            {
+                continue;
+            }
+
+            log.Add(
+                VoucherCodes.TwoEnrolments,
+                FindingSeverity.Warning,
+                [Ref.Learner(learner.LearnerId), .. Ref.Enrolments(overlapping)],
+                $"Learner {learner.LearnerId} is enrolled twice at the same time in {index.Year}.",
+                $"Enrolments {Text.Ids(overlapping.Select(e => e.Id))} overlap, in {learner.GradeText}.",
+                "Keep the right one and cancel the other, or enter the date the first one ended.");
+        }
+    }
+
+    private static bool Overlap(Enrolment a, Enrolment b) =>
+        (a.LeftOn is null || b.EnrolledOn is null || b.EnrolledOn < a.LeftOn)
+        && (b.LeftOn is null || a.EnrolledOn is null || a.EnrolledOn < b.LeftOn);
+
     public void UndecidedStanding()
     {
         foreach (LearnerCase learner in index.OpenCases.Where(c => !c.StandingReported))
         {
-            bool inDoubt = learner.Enrolments.Any(e => e.LeftOn is not null)
+            bool inDoubt = learner.Enrolments.Any(VoucherIndex.HasLeft)
                 || attendance.DaysSinceLastPresent(learner.LearnerId, DateOnly.MaxValue) >= DaysThatCount;
             foreach (VoucherBillingLine line in learner.Lines.Where(l => index.CutOffFor(l) is null))
             {
@@ -211,14 +257,15 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
         }
     }
 
+    private string OtherYear(LearnerCase learner)
+    {
+        List<string> dated = [.. learner.Lines.Select(l => l.Id).Where(index.BillYears.IsAdopted)];
+        return dated.Count == 0 ? string.Empty : $" Line(s) {Text.Ids(dated)} are also dated another school year.";
+    }
+
     private string Twins(LearnerCase learner)
     {
-        List<string> twins =
-        [
-            .. index.Cases
-                .Where(c => c.LearnerId != learner.LearnerId && SamePerson.Looks(c.Learner, learner.Learner))
-                .Select(c => c.LearnerId),
-        ];
+        List<string> twins = [.. index.BilledLookAlikes(learner).Select(c => c.LearnerId)];
         return twins.Count == 0 ? string.Empty : $" Learner(s) {Text.Ids(twins)}, also billed, have the same name and birth date.";
     }
 }
