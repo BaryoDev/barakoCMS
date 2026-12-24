@@ -7,9 +7,9 @@ namespace barakoCMS.Infrastructure.Caching;
 
 /// <summary>Requests that cannot be keyed skip the output cache.</summary>
 /// <remarks>
-/// The output cache makes no key for a request that holds one of its two separator characters in
-/// anything it keys on. The key is built after the policies and none of them can read it, so this
-/// applies the framework's test to the vary rules. It has to run after every policy that sets them.
+/// The output cache cannot key every request. This applies the framework's test to the vary rules,
+/// after every policy that sets them. It also skips a query string that the key would not tell apart
+/// from another one.
 /// </remarks>
 internal sealed class KeyableRequestPolicy : IOutputCachePolicy
 {
@@ -34,7 +34,8 @@ internal sealed class KeyableRequestPolicy : IOutputCachePolicy
     }
 
     private static bool CanBeKeyed(HttpRequest request, CacheVaryByRules rules) =>
-        Clean(request.PathBase.Value)
+        Clean(rules.CacheKeyPrefix)
+        && Clean(request.PathBase.Value)
         && Clean(request.Path.Value)
         && rules.HeaderNames.All(name => CleanAll(request.Headers[name ?? string.Empty]))
         && QueryIsClean(request.Query, rules.QueryKeys)
@@ -45,8 +46,23 @@ internal sealed class KeyableRequestPolicy : IOutputCachePolicy
     // "*" keys on every query key the request sent. Named keys come from the code, so only their values count.
     private static bool QueryIsClean(IQueryCollection query, StringValues keys) =>
         keys is ["*"]
-            ? query.All(pair => Clean(pair.Key) && CleanAll(pair.Value))
-            : keys.All(key => CleanAll(query[key ?? string.Empty]));
+            ? query.All(pair => NameIsClean(pair.Key) && ValuesAreClean(pair.Value))
+            : keys.All(key => ValuesAreClean(query[key ?? string.Empty]));
+
+    // The key holds a query name upper-cased one char at a time, then "=", with nothing escaped.
+    private static bool NameIsClean(string name) =>
+        Clean(name) && name.All(letter => letter != '=' && UpperIsTheSameLetter(letter));
+
+    private static bool UpperIsTheSameLetter(char letter)
+    {
+        var upper = char.ToUpperInvariant(letter);
+        return new ReadOnlySpan<char>(in letter)
+            .Equals(new ReadOnlySpan<char>(in upper), StringComparison.OrdinalIgnoreCase);
+    }
+
+    // The key holds a name's values sorted, so only values sent in that order have a key of their own.
+    private static bool ValuesAreClean(StringValues values) =>
+        CleanAll(values) && (values.Count < 2 || values.SequenceEqual(values.Order(StringComparer.Ordinal)));
 
     private static bool CleanAll(StringValues values) => values.All(Clean);
 
