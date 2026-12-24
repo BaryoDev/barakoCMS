@@ -25,6 +25,7 @@ public sealed record TermMark(int Term, int? Grade, string? HeldBecause = null, 
 /// <param name="Mean">The exact average before rounding.</param>
 /// <param name="BeforeFloor">The rounded grade before the lowest grade of a report card was applied.</param>
 /// <param name="Passed">The rounded grade is at the passing mark or above.</param>
+/// <param name="TermsAveraged">Empty when only a sum over some of the terms was given.</param>
 /// <param name="OtherReadings">Other whole grades an open question could give.</param>
 public sealed record FinalGradeResult(
     int Grade,
@@ -38,6 +39,8 @@ public sealed record FinalGradeResult(
 
 public static class FinalGrading
 {
+    private const string RatingsAreNotAveraged = " Ratings are never averaged. The adviser chooses any year-end rating.";
+
     /// <summary>The average of the rounded term grades, rounded once more.</summary>
     /// <param name="policy">The rules of the grade level.</param>
     /// <param name="marks">One mark for each term the learning area was taught.</param>
@@ -47,8 +50,7 @@ public static class FinalGrading
     {
         if (policy.Numerical is not NumericalGrading rules)
         {
-            return Answer<FinalGradeResult>.Refused(
-                TermGrading.NotNumerical(policy) + " Ratings are never averaged. The adviser chooses any year-end rating.");
+            return Answer<FinalGradeResult>.Refused(TermGrading.NotNumerical(policy) + RatingsAreNotAveraged);
         }
 
         IReadOnlyList<int> terms = termsTaught ?? [.. Enumerable.Range(1, policy.Terms.Value)];
@@ -74,6 +76,46 @@ public static class FinalGrading
         return held.Count > 0
             ? Answer<FinalGradeResult>.Held(held)
             : Answer<FinalGradeResult>.Given(Average(policy, rules, used));
+    }
+
+    /// <summary>The same from the sum of the printed term grades and the number of terms taught.</summary>
+    public static Answer<FinalGradeResult> FromSum(GradingPolicy policy, int sum, int count)
+    {
+        if (policy.Numerical is not NumericalGrading rules)
+        {
+            return Answer<FinalGradeResult>.Refused(TermGrading.NotNumerical(policy) + RatingsAreNotAveraged);
+        }
+
+        int terms = policy.Terms.Value;
+        if (count < 1 || count > terms)
+        {
+            return Answer<FinalGradeResult>.Refused($"The number of term grades is 1 to {terms}.");
+        }
+
+        if (sum < 0 || sum > 100 * count)
+        {
+            return Answer<FinalGradeResult>.Refused($"The sum of {count} term grades is 0 to {100 * count}.");
+        }
+
+        ExactNumber mean = (ExactNumber)sum / count;
+        int lowest = rules.MinimumGrade.Value;
+        if (mean < lowest && rules.FloorPlace.Value == FloorPlace.TermGrade)
+        {
+            return Answer<FinalGradeResult>.Refused(
+                $"A sum of {sum} has a term grade below {lowest}, the lowest that is given. Give the term grades one by one.");
+        }
+
+        bool floorMatters = mean < lowest;
+        return Answer<FinalGradeResult>.Given(Result(
+            rules,
+            mean,
+            count == terms ? [.. Enumerable.Range(1, terms)] : [],
+            HalfReadings(rules, mean),
+            [
+                count < terms ? rules.PartYearUsesTermsTaught : null,
+                floorMatters ? rules.MinimumGrade : null,
+                floorMatters ? rules.FloorPlace : null,
+            ]));
     }
 
     internal static ExactNumber Mean(IEnumerable<ExactNumber> values)
@@ -115,14 +157,8 @@ public static class FinalGrading
     private static FinalGradeResult Average(GradingPolicy policy, NumericalGrading rules, List<TermMark> used)
     {
         ExactNumber mean = Mean(used.Select(mark => (ExactNumber)mark.Grade!.Value));
-        int half = mean.RoundToWhole(HalfRounding.Down);
-        int halfUp = mean.RoundToWhole(HalfRounding.Up);
-        List<OtherReading> others =
-        [
-            new(rules.HalfRounding.Key, "an exact half goes down", rules.Floored(FloorPlace.FinalGrade, half)),
-            new(rules.HalfRounding.Key, "an exact half goes up", rules.Floored(FloorPlace.FinalGrade, halfUp)),
-        ];
-        bool floorMatters = used.Exists(mark => mark.FloorUsed) || half < rules.MinimumGrade.Value;
+        List<OtherReading> others = HalfReadings(rules, mean);
+        bool floorMatters = used.Exists(mark => mark.FloorUsed) || mean.RoundToWhole(HalfRounding.Down) < rules.MinimumGrade.Value;
         if (used.Exists(mark => mark.FloorUsed))
         {
             int unfloored = Mean(used.Select(mark => (ExactNumber)(mark.BeforeFloor ?? mark.Grade!.Value)))
@@ -145,6 +181,12 @@ public static class FinalGrading
                 floorMatters ? rules.FloorPlace : null,
             ]);
     }
+
+    private static List<OtherReading> HalfReadings(NumericalGrading rules, ExactNumber mean) =>
+    [
+        new(rules.HalfRounding.Key, "an exact half goes down", rules.Floored(FloorPlace.FinalGrade, mean.RoundToWhole(HalfRounding.Down))),
+        new(rules.HalfRounding.Key, "an exact half goes up", rules.Floored(FloorPlace.FinalGrade, mean.RoundToWhole(HalfRounding.Up))),
+    ];
 
     private static string? Problem(GradingPolicy policy, IReadOnlyList<TermMark> marks, IReadOnlyList<int> terms)
     {

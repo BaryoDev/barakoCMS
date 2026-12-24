@@ -16,14 +16,19 @@ public static class LearningAreas
         ["AP"] = LearningAreaGroup.Academic,
         ["GMRC"] = LearningAreaGroup.Academic,
         ["Values Education"] = LearningAreaGroup.Academic,
-        ["GMRC / Values Education"] = LearningAreaGroup.Academic,
+        ["GMRC/Values Education"] = LearningAreaGroup.Academic,
         ["Makabansa"] = LearningAreaGroup.Makabansa,
         ["EPP"] = LearningAreaGroup.EppTle,
         ["TLE"] = LearningAreaGroup.EppTle,
-        ["EPP / TLE"] = LearningAreaGroup.EppTle,
+        ["EPP/TLE"] = LearningAreaGroup.EppTle,
         ["MAPEH"] = LearningAreaGroup.Mapeh,
         ["Music and Arts"] = LearningAreaGroup.Mapeh,
         ["PE and Health"] = LearningAreaGroup.Mapeh,
+        ["Core subjects"] = LearningAreaGroup.ShsCore,
+        ["Other Academic electives"] = LearningAreaGroup.ShsAcademicElective,
+        ["Arts, Sports, Health and Wellness electives"] = LearningAreaGroup.ShsArtsSportsHealth,
+        ["TechPro electives"] = LearningAreaGroup.ShsTechPro,
+        ["Research electives"] = LearningAreaGroup.ShsResearchDesign,
         ["Field Exposure"] = LearningAreaGroup.ShsFieldArtsCreative,
         ["Arts Apprenticeship"] = LearningAreaGroup.ShsFieldArtsCreative,
         ["Creative Production and Innovation"] = LearningAreaGroup.ShsFieldArtsCreative,
@@ -48,11 +53,11 @@ public static class LearningAreas
     };
 
     /// <summary>
-    /// The group of a name the order prints, or null. In senior high only the special subjects are known by
-    /// name, because the name of a core subject or an elective does not say which row it uses.
+    /// The group of a name the weight tables print, or null. In senior high that is the name of a row or of a
+    /// special subject, because the name of one core subject or elective does not say which row it uses.
     /// </summary>
     public static LearningAreaGroup? GroupOf(string name, GradeLevel gradeLevel) =>
-        GroupByName.TryGetValue(name.Trim(), out LearningAreaGroup group) && IsSeniorHigh(group) == gradeLevel.Value >= 11
+        GroupByName.TryGetValue(name.Trim().Replace(" / ", "/", StringComparison.Ordinal), out LearningAreaGroup group) && IsSeniorHigh(group) == gradeLevel.Value >= 11
             ? group
             : null;
 

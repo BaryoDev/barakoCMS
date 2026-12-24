@@ -6,6 +6,15 @@ namespace PhSchool.GradeRunner;
 /// <summary>Operations that read the policy or the calendar and work nothing out from scores.</summary>
 internal static class PolicyOperations
 {
+    private enum CalendarPart
+    {
+        OpeningBlock,
+        InstructionalBlock,
+        EndOfTermBlock,
+        BreakDates,
+        ClassDaysByMonth,
+    }
+
     private enum MissingKind
     {
         Blank,
@@ -45,17 +54,18 @@ internal static class PolicyOperations
         }
 
         ComponentWeights weights = row.Weights.Value;
+        static int? OrNone(int percent) => percent == 0 ? null : percent;
         return new JsonObject
         {
             ["group"] = Output.Word(group),
             ["writtenWorks"] = weights.WrittenWorks,
             ["performanceTasks"] = weights.PerformanceTasks,
-            ["examinations"] = weights.Examinations,
+            ["examinations"] = OrNone(weights.Examinations),
             ["examSplit"] = row.ExamSplit is Setting<ExamSplit> split
                 ? new JsonObject
                 {
-                    ["firstSummative"] = split.Value.FirstSummative,
-                    ["secondSummative"] = split.Value.SecondSummative,
+                    ["firstSummative"] = OrNone(split.Value.FirstSummative),
+                    ["secondSummative"] = OrNone(split.Value.SecondSummative),
                     ["termExam"] = split.Value.TermExam,
                 }
                 : null,
@@ -152,6 +162,11 @@ internal static class PolicyOperations
         }
 
         SchoolCalendarFacts facts = answer.Value;
+        if (given.Input.ChoiceOrNull<CalendarPart>("part") is CalendarPart part)
+        {
+            return EndOfTermBlocks(facts, part);
+        }
+
         CalendarCheck check = SchoolCalendars.Check(
             facts, given.Input.WholeOrNull("classDays"), given.Input.DateOrNull("startsOn"), given.Input.WholeOrNull("terms"));
         return new JsonObject
@@ -174,6 +189,30 @@ internal static class PolicyOperations
             ["assumptions"] = Output.List(
                 new Setting[] { facts.TermCount, facts.Terms, facts.FewestClassDays }.Where(setting => setting.IsOpen),
                 setting => new JsonObject { ["key"] = setting.Key, ["question"] = setting.OpenQuestion }),
+        };
+    }
+
+    /// <summary>The sources date only the end of this block. Every other part of the calendar has no answer.</summary>
+    private static JsonObject EndOfTermBlocks(SchoolCalendarFacts facts, CalendarPart part)
+    {
+        if (part != CalendarPart.EndOfTermBlock || facts.Terms.Value.Count == 0)
+        {
+            throw new InputException($"{Output.Camel(part.ToString())} of school year {facts.SchoolYear} is not known. No source on file gives it.");
+        }
+
+        EndOfTermRule rule = facts.EndOfTerm.Value;
+        return new JsonObject
+        {
+            ["endOfTermBlocks"] = Output.List(facts.Terms.Value, term => new JsonObject
+            {
+                ["term"] = term.Term,
+                ["first"] = null,
+                ["last"] = Day(term.Last),
+            }),
+            ["fewestDays"] = rule.FewestDays,
+            ["mostDays"] = rule.MostDays,
+            ["progressReportsOnDay"] = rule.ProgressReportsOnDay,
+            ["source"] = Output.Source(facts.EndOfTerm.Source),
         };
     }
 

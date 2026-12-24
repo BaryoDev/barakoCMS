@@ -15,7 +15,7 @@ public class GradingDocsTests
         for (int year = GradingPolicyTable.FirstYear; year <= GradingPolicyTable.LastYear; year++)
         {
             SchoolCalendarFacts facts = SchoolCalendars.For(new SchoolYear(year)).Value;
-            settings.AddRange([facts.TermCount, facts.Terms, facts.MostClassDays, facts.FewestClassDays, facts.Start]);
+            settings.AddRange([facts.TermCount, facts.Terms, facts.EndOfTerm, facts.MostClassDays, facts.FewestClassDays, facts.Start]);
             for (int grade = 0; grade <= 12; grade++)
             {
                 settings.AddRange(GradingPolicyTable.For(new SchoolYear(year), new GradeLevel(grade)).Value.Settings());

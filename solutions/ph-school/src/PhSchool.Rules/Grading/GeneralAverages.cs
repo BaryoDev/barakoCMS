@@ -17,12 +17,14 @@ public sealed record GeneralAverageResult(
 
 public static class GeneralAverages
 {
+    private const string NoAverage = " There is no general average.";
+
     /// <summary>The average of the rounded final grades. MAPEH counts once, not once for each part.</summary>
     public static Answer<GeneralAverageResult> Compute(GradingPolicy policy, IReadOnlyList<GradedArea> areas)
     {
         if (policy.Numerical is not NumericalGrading rules)
         {
-            return Answer<GeneralAverageResult>.Refused(TermGrading.NotNumerical(policy) + " There is no general average.");
+            return Answer<GeneralAverageResult>.Refused(TermGrading.NotNumerical(policy) + NoAverage);
         }
 
         if (AreaListProblem(rules, [.. areas.Select(area => area.Name)]) is string problem)
@@ -50,6 +52,30 @@ public static class GeneralAverages
         return held.Count > 0
             ? Answer<GeneralAverageResult>.Held(held)
             : Answer<GeneralAverageResult>.Given(Average(rules, areas, byUnits));
+    }
+
+    /// <summary>The same from the sum of the final grades and the number of learning areas.</summary>
+    public static Answer<GeneralAverageResult> FromSum(GradingPolicy policy, int sum, int count)
+    {
+        if (policy.Numerical is not NumericalGrading rules)
+        {
+            return Answer<GeneralAverageResult>.Refused(TermGrading.NotNumerical(policy) + NoAverage);
+        }
+
+        if (count < 1)
+        {
+            return Answer<GeneralAverageResult>.Refused("The number of learning areas is 1 or more.");
+        }
+
+        if (sum < 0 || sum > 100L * count)
+        {
+            return Answer<GeneralAverageResult>.Refused($"The sum of {count} final grades is 0 to {100L * count}.");
+        }
+
+        return rules.GeneralAverage.Value == GeneralAverageMethod.WeightedByUnits
+            ? Answer<GeneralAverageResult>.Held(
+                "A sum does not say the units of each subject, and the general average is weighted by units. Give the subjects one by one.")
+            : Answer<GeneralAverageResult>.Given(Result(rules, (ExactNumber)sum / count, null));
     }
 
     /// <summary>A list that would count one learning area twice, or null.</summary>
@@ -87,21 +113,23 @@ public static class GeneralAverages
 
         ExactNumber total = ExactNumber.Sum(areas.Select(UnitsOf));
         ExactNumber mean = ExactNumber.Sum(areas.Select(area => UnitsOf(area) * area.FinalGrade!.Value)) / total;
-        HalfRounding half = rules.HalfRounding.Value;
-        int average = mean.RoundToWhole(half);
-        int down = mean.RoundToWhole(HalfRounding.Down);
-        int up = mean.RoundToWhole(HalfRounding.Up);
+        return Result(rules, mean, byUnits ? areas.Sum(area => area.Units!.Value) : null);
+    }
+
+    private static GeneralAverageResult Result(NumericalGrading rules, ExactNumber mean, decimal? totalUnits)
+    {
+        int average = mean.RoundToWhole(rules.HalfRounding.Value);
         IEnumerable<OtherReading> others =
         [
-            new(rules.HalfRounding.Key, "an exact half goes down", down),
-            new(rules.HalfRounding.Key, "an exact half goes up", up),
+            new(rules.HalfRounding.Key, "an exact half goes down", mean.RoundToWhole(HalfRounding.Down)),
+            new(rules.HalfRounding.Key, "an exact half goes up", mean.RoundToWhole(HalfRounding.Up)),
         ];
         return new GeneralAverageResult(
             average,
             mean,
             rules.DescriptorOf(average),
-            byUnits ? areas.Sum(area => area.Units!.Value) : null,
+            totalUnits,
             [.. others.Where(other => other.Grade != average)],
-            AssumptionInForce.From([rules.HalfRounding, byUnits ? rules.UnitsMustBeEntered : null]));
+            AssumptionInForce.From([rules.HalfRounding, totalUnits is null ? null : rules.UnitsMustBeEntered]));
     }
 }

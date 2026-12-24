@@ -18,6 +18,9 @@ internal static class Output
     /// <summary>Two decimals, for reading. The exact fraction stands beside it.</summary>
     public static decimal? Shown(ExactNumber? value) => value?.ToDecimal(2);
 
+    /// <summary>An average before it became a whole grade, to ten decimals. The exact fraction stands beside it.</summary>
+    public static decimal BeforeRounding(ExactNumber value) => value.ToDecimal(10);
+
     public static JsonArray Assumptions(IEnumerable<AssumptionInForce> assumptions) => List(
         assumptions, a => new JsonObject { ["key"] = a.Key, ["question"] = a.Question });
 

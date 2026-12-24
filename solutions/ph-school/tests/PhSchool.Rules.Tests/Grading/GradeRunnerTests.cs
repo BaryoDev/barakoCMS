@@ -164,4 +164,107 @@ public class GradeRunnerTests
               "input": { "parts": [ { "name": "Music and Arts", "finalGrade": 74 }, { "name": "PE and Health", "finalGrade": 75 } ] } }
             """)["finalGrade"]!.GetValue<int>().Should().Be(75);
     }
+
+    [Theory]
+    [InlineData("English", 5, "academic")]
+    [InlineData("GMRC/Values Education", 5, "academic")]
+    [InlineData("GMRC / Values Education", 5, "academic")]
+    [InlineData("EPP/TLE", 7, "eppTle")]
+    [InlineData("Core subjects", 11, "shsCore")]
+    [InlineData("other Academic electives", 11, "shsAcademicElective")]
+    [InlineData("Arts, Sports, Health and Wellness electives", 11, "shsArtsSportsHealth")]
+    [InlineData("TechPro electives", 11, "shsTechPro")]
+    [InlineData("Research electives", 11, "shsResearchDesign")]
+    [InlineData("Design and Innovation", 12, "shsResearchDesign")]
+    public void A_name_the_weight_tables_print_finds_its_row(string name, int grade, string group) =>
+        Output($$"""{ "operation": "weights", "schoolYear": 2027, "gradeLevel": {{grade}}, "input": { "learningArea": "{{name}}" } }""")["group"]!
+            .ToString().Should().Be(group);
+
+    [Fact]
+    public void An_examination_a_group_does_not_have_is_null_and_not_zero()
+    {
+        JsonNode Row(string group) =>
+            Output($$"""{ "operation": "weights", "schoolYear": 2027, "gradeLevel": 12, "input": { "group": "{{group}}" } }""");
+
+        foreach (string group in new[] { "shsResearchDesign", "shsWorkImmersion" })
+        {
+            JsonNode none = Row(group);
+            none.AsObject().Select(field => field.Key).Should().Contain(["examinations", "examSplit"]);
+            none["examinations"].Should().BeNull();
+            none["examSplit"].Should().BeNull();
+        }
+
+        JsonNode split = Row("shsFieldArtsCreative")["examSplit"]!;
+        split["firstSummative"].Should().BeNull();
+        split["secondSummative"].Should().BeNull();
+        split["termExam"]!.GetValue<int>().Should().Be(100);
+    }
+
+    [Fact]
+    public void An_average_can_start_from_a_sum_and_a_count()
+    {
+        JsonNode final = Output("""{ "operation": "finalGrade", "schoolYear": 2027, "gradeLevel": 7, "input": { "sum": 223, "count": 3 } }""");
+        final["finalGrade"]!.GetValue<int>().Should().Be(74);
+        final["beforeRounding"]!.GetValue<decimal>().Should().Be(74.3333333333m);
+        final["meanExact"]!.ToString().Should().Be("223/3");
+        final["termsAveraged"]!.AsArray().Should().HaveCount(3);
+
+        JsonNode partYear = Output("""{ "operation": "finalGrade", "schoolYear": 2027, "gradeLevel": 7, "input": { "sum": 149, "count": 2 } }""");
+        partYear["finalGrade"]!.GetValue<int>().Should().Be(75);
+        partYear["beforeRounding"]!.GetValue<decimal>().Should().Be(74.5m);
+        partYear["couldDiffer"]!.GetValue<bool>().Should().BeTrue();
+        partYear["termsAveraged"].Should().BeNull();
+
+        JsonNode general = Output("""{ "operation": "generalAverage", "schoolYear": 2027, "gradeLevel": 7, "input": { "sum": 683, "count": 8 } }""");
+        general["generalAverage"]!.GetValue<int>().Should().Be(85);
+        general["beforeRounding"]!.GetValue<decimal>().Should().Be(85.375m);
+    }
+
+    [Fact]
+    public void A_sum_without_units_holds_the_general_average_of_senior_high()
+    {
+        JsonNode output = Output("""{ "operation": "generalAverage", "schoolYear": 2027, "gradeLevel": 11, "input": { "sum": 683, "count": 8 } }""");
+
+        output["state"]!.ToString().Should().Be("held");
+        output["generalAverage"].Should().BeNull();
+        output["reasons"]!.AsArray().Should().ContainSingle().Which!.ToString().Should().Contain("units");
+    }
+
+    [Theory]
+    [InlineData("finalGrade", 7, """ "sum": 240 """, "needs 'count'")]
+    [InlineData("finalGrade", 7, """ "count": 3 """, "needs 'sum'")]
+    [InlineData("finalGrade", 7, """ "sum": 240, "count": 3, "termGrades": [80, 80, 80] """, "not both")]
+    [InlineData("finalGrade", 7, """ "sum": 240.5, "count": 3 """, "whole number")]
+    [InlineData("finalGrade", 7, """ "sum": 320, "count": 4 """, "1 to 3")]
+    [InlineData("finalGrade", 7, """ "sum": 301, "count": 3 """, "0 to 300")]
+    [InlineData("finalGrade", 7, """ "sum": 150, "count": 3 """, "one by one")]
+    [InlineData("finalGrade", 1, """ "sum": 240, "count": 3 """, "never averaged")]
+    [InlineData("generalAverage", 7, """ "sum": 0, "count": 0 """, "1 or more")]
+    [InlineData("generalAverage", 7, """ "sum": 801, "count": 8 """, "0 to 800")]
+    [InlineData("generalAverage", 1, """ "sum": 640, "count": 8 """, "no general average")]
+    [InlineData("generalAverage", 7, """ "sum": 80, "count": 1, "learningAreas": [ { "name": "English", "finalGrade": 80 } ] """, "not both")]
+    public void A_sum_that_cannot_be_right_is_refused(string operation, int grade, string input, string expected) =>
+        Error($$"""{ "operation": "{{operation}}", "schoolYear": 2027, "gradeLevel": {{grade}}, "input": { {{input}} } }""").Should().Contain(expected);
+
+    [Fact]
+    public void Only_the_end_of_the_end_of_term_block_is_dated()
+    {
+        JsonNode output = Output("""{ "operation": "calendarFacts", "schoolYear": 2026, "input": { "part": "endOfTermBlock" } }""");
+
+        JsonArray blocks = output["endOfTermBlocks"]!.AsArray();
+        blocks.Should().HaveCount(3);
+        blocks.Select(block => block!["last"]!.ToString()).Should().Equal("2026-09-15", "2026-12-18", "2027-04-08");
+        blocks.Should().OnlyContain(block => block!["first"] == null);
+        output["fewestDays"]!.GetValue<int>().Should().Be(8);
+        output["mostDays"]!.GetValue<int>().Should().Be(10);
+    }
+
+    [Theory]
+    [InlineData(2026, "openingBlock")]
+    [InlineData(2026, "instructionalBlock")]
+    [InlineData(2026, "breakDates")]
+    [InlineData(2026, "classDaysByMonth")]
+    [InlineData(2027, "endOfTermBlock")]
+    public void A_part_of_the_calendar_no_source_gives_is_not_known(int year, string part) =>
+        Error($$"""{ "operation": "calendarFacts", "schoolYear": {{year}}, "input": { "part": "{{part}}" } }""").Should().Contain("not known");
 }

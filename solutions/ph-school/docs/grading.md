@@ -93,6 +93,7 @@ A school year or a grade level without rules here gets no answer. Nothing falls 
 | terms.dates.SY2026-27 | 69, 65 and 67 class days, 201 in all | S12 | SecondarySource | no |
 | terms.dates.SY2027-28 | empty, the school enters them | none | Assumption | OPEN |
 | terms.dates.SY2028-29 | empty, the school enters them | none | Assumption | OPEN |
+| terms.endBlock | 8 to 10 days, ending on the last day of the term, progress reports on day 6 | S12 | SecondarySource | no |
 | classDays.max | 220 | L1, Sec. 1 | OfficialText | no |
 | classDays.min | 200, a warning only | none | Assumption | OPEN |
 | sy.start | first Monday of June to the last day of August | L2, Sec. 3 | OfficialText | no |

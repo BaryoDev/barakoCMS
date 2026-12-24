@@ -7,11 +7,15 @@ public sealed record TermDates(int Term, DateOnly First, DateOnly Last, int Clas
 /// <summary>The first and the last day the law lets a school year begin.</summary>
 public sealed record StartWindow(DateOnly Earliest, DateOnly Latest);
 
+/// <summary>The End-of-Term Block closes a term. How long it is differs, so its first day is not known.</summary>
+public sealed record EndOfTermRule(int FewestDays, int MostDays, int ProgressReportsOnDay);
+
 /// <summary>What is known about the calendar of a school year. <c>Terms</c> is empty when no dates are out.</summary>
 public sealed record SchoolCalendarFacts(
     SchoolYear SchoolYear,
     Setting<int> TermCount,
     Setting<IReadOnlyList<TermDates>> Terms,
+    Setting<EndOfTermRule> EndOfTerm,
     Setting<int> MostClassDays,
     Setting<int> FewestClassDays,
     Setting<StartWindow> Start)
@@ -42,6 +46,7 @@ public static class SchoolCalendars
             schoolYear,
             ThreeTerms,
             schoolYear.StartYear == 2026 ? Terms2026 : NoTermsYet(schoolYear),
+            new("terms.endBlock", new EndOfTermRule(8, 10, 6), GradingSources.ThreeTerms),
             new("classDays.max", 220, GradingSources.MostClassDays),
             new("classDays.min", 200, GradingSources.NotFound, "RA 7797 names 200 only in its title. The fewest days a private school needs was not found."),
             new(

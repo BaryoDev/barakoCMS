@@ -48,17 +48,20 @@ Say which weights to use with `learningArea` or with `group`.
 
 | `group` | Grades | Names accepted as `learningArea` |
 | --- | --- | --- |
-| `academic` | 2 to 10 | English, Filipino, Mathematics, Math, Science, Araling Panlipunan, AP, GMRC, Values Education |
+| `academic` | 2 to 10 | English, Filipino, Mathematics, Math, Science, Araling Panlipunan, AP, GMRC, Values Education, GMRC / Values Education |
 | `makabansa` | 2 and 3 | Makabansa |
-| `eppTle` | 2 to 10 | EPP, TLE |
+| `eppTle` | 2 to 10 | EPP, TLE, EPP / TLE |
 | `mapeh` | 2 to 10 | MAPEH, Music and Arts, PE and Health |
-| `shsCore` | 11 and 12 | use `group` |
-| `shsAcademicElective` | 11 and 12 | use `group` |
-| `shsArtsSportsHealth` | 11 and 12 | use `group` |
+| `shsCore` | 11 and 12 | Core subjects |
+| `shsAcademicElective` | 11 and 12 | Other Academic electives |
+| `shsArtsSportsHealth` | 11 and 12 | Arts, Sports, Health and Wellness electives |
 | `shsFieldArtsCreative` | 11 and 12 | Field Exposure, Arts Apprenticeship, Creative Production and Innovation |
-| `shsTechPro` | 11 and 12 | use `group` |
-| `shsResearchDesign` | 11 and 12 | Design and Innovation. For a research elective use `group`. |
+| `shsTechPro` | 11 and 12 | TechPro electives |
+| `shsResearchDesign` | 11 and 12 | Research electives, Design and Innovation |
 | `shsWorkImmersion` | 11 and 12 | Work Immersion |
+
+These are the names the weight tables print. The name of one senior high core subject or elective does not say which
+row it uses, so give `group` for it.
 
 ### A score
 
@@ -90,16 +93,19 @@ Output: `system` (`descriptive` or `numerical`), `zeroBased` and `transmuted` (n
 
 Input: `learningArea` or `group`.
 
-Output: `group`, `writtenWorks`, `performanceTasks`, `examinations` (percentages of the term grade; `examinations` is 0
-when there are none), `examSplit` (`firstSummative`, `secondSummative`, `termExam`, percentages inside the examinations,
-or null), `source`, `open`, `question`.
+Output: `group`, `writtenWorks`, `performanceTasks`, `examinations` (whole percentages of the term grade: 27 means 27%),
+`examSplit` (`firstSummative`, `secondSummative`, `termExam`, whole percentages of the examinations), `source`, `open`,
+`question`. An examination the group does not have is null, and `examSplit` is null when it has none at all.
+
+The example is a school with invented weights of its own.
 
 ```json
-{ "operation": "weights", "schoolYear": 2027, "gradeLevel": 8, "input": { "learningArea": "Science" } }
+{ "operation": "weights", "schoolYear": 2027, "gradeLevel": 8, "input": { "learningArea": "Science" },
+  "adoption": { "kind": "modified", "approvalNumber": "INVENTED-1", "approvedOn": "2027-05-03" },
+  "approvedChanges": { "weights": [ { "group": "academic", "writtenWorks": 41, "performanceTasks": 46, "examinations": 13 } ] } }
 ```
 ```json
-{ "group": "academic", "writtenWorks": 20, "performanceTasks": 50, "examinations": 30,
-  "examSplit": { "firstSummative": 30, "secondSummative": 30, "termExam": 40 }, "open": false }
+{ "group": "academic", "writtenWorks": 41, "performanceTasks": 46, "examinations": 13 }
 ```
 
 ### missingScore
@@ -165,10 +171,10 @@ Input: `initialGrade`. Only school year 2026-2027 has a table. In later years `t
 Output: `state`, `reasons`, `transmutationApplies`, `transmutedGrade`, `termGrade`, `gradeBeforeFloor`, `floorUsed`.
 
 ```json
-{ "operation": "transmute", "schoolYear": 2026, "gradeLevel": 6, "input": { "initialGrade": 81.8 } }
+{ "operation": "transmute", "schoolYear": 2026, "gradeLevel": 6, "input": { "initialGrade": 84.9 } }
 ```
 ```json
-{ "transmutationApplies": true, "transmutedGrade": 85, "termGrade": 85 }
+{ "transmutationApplies": true, "transmutedGrade": 87, "termGrade": 87 }
 ```
 
 ### termGrade
@@ -196,16 +202,18 @@ Output: `state`, `reasons`, `termGrade`, `gradeBeforeFloor` (the whole grade bef
 ### finalGrade
 
 Input: `termGrades`, a list in term order with null for a term that has no grade, and optionally `termsTaught`, for
-example `[1, 2]`. Without `termsTaught` all three terms are needed.
+example `[1, 2]`. Without `termsTaught` all three terms are needed. Or `sum`, the sum of the printed term grades, with
+`count`, the number of terms taught.
 
-Output: `state`, `reasons` when held, `finalGrade`, `mean`, `meanExact`, `passed`, `descriptor`, `termsAveraged`,
+Output: `state`, `reasons` when held, `finalGrade`, `beforeRounding` (the same average before it became a whole number,
+to ten decimals), `mean` (to two), `meanExact`, `passed`, `descriptor`, `termsAveraged` (null when `count` is below 3),
 `couldDiffer`, `otherReadings`, `assumptions`.
 
 ```json
 { "operation": "finalGrade", "schoolYear": 2027, "gradeLevel": 7, "input": { "termGrades": [82, 85, 87] } }
 ```
 ```json
-{ "state": "given", "finalGrade": 85, "mean": 84.67, "passed": true, "descriptor": "Benchmarking" }
+{ "state": "given", "finalGrade": 85, "beforeRounding": 84.6666666667, "meanExact": "254/3", "passed": true, "descriptor": "Benchmarking" }
 ```
 
 ### compositeGrade
@@ -231,8 +239,11 @@ Output: as `finalGrade`, plus `termGrades` (the whole area for each term), `fina
 
 Input: `learningAreas`, a list of `{"name", "finalGrade", "units"}`. `units` is needed in Grades 11 and 12 and not used
 below. An area with parts is given once, by its own name. A missing unit or final grade holds the average.
+Or `sum`, the sum of the final grades, with `count`, the number of learning areas. In Grades 11 and 12 that is held,
+because a sum does not say the units.
 
-Output: `state`, `reasons` when held, `generalAverage`, `mean`, `meanExact`, `totalUnits`, `descriptor`, `couldDiffer`,
+Output: `state`, `reasons` when held, `generalAverage`, `beforeRounding` (the same average before it became a whole
+number, to ten decimals), `mean`, `meanExact`, `totalUnits`, `descriptor`, `couldDiffer`,
 `otherReadings`, `assumptions`.
 
 ```json
@@ -241,7 +252,7 @@ Output: `state`, `reasons` when held, `generalAverage`, `mean`, `meanExact`, `to
                                 { "name": "Invented elective", "finalGrade": 92, "units": 1 } ] } }
 ```
 ```json
-{ "state": "given", "generalAverage": 83, "mean": 83, "totalUnits": 4 }
+{ "state": "given", "generalAverage": 83, "beforeRounding": 83, "totalUnits": 4 }
 ```
 
 ### descriptor
@@ -337,10 +348,15 @@ Output: `state`, `overLimit`, `percent`, `percentExact`, `limitPercent`, `mostDa
 ### calendarFacts
 
 Input, all optional: `classDays`, `startsOn` (`2027-06-14`) and `terms`, to check a school's own calendar.
+Or `part`, one of `openingBlock`, `instructionalBlock`, `endOfTermBlock`, `breakDates`, `classDaysByMonth`.
 
 Output: `termCount`, `terms` (each with `term`, `first`, `last`, `classDays`, or null when no dates are out),
 `totalClassDays`, `mostClassDays`, `fewestClassDays`, `earliestStart`, `latestStart`, `problems` (against the law), `warnings`,
 `assumptions`.
+
+With `part`, only `endOfTermBlock` of 2026-2027 has an answer: `endOfTermBlocks` (each with `term`, `first`, which is
+null because it is not known, and `last`), `fewestDays`, `mostDays`, `progressReportsOnDay`, `source`. The other parts and
+the other years give `ok: false` with "not known".
 
 ```json
 { "operation": "calendarFacts", "schoolYear": 2027, "input": { "classDays": 225 } }

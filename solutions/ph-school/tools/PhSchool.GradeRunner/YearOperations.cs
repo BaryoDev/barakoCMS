@@ -14,7 +14,11 @@ internal static class YearOperations
     }
 
     public static JsonObject FinalGrade(CaseContext given) => Output.Of(
-        FinalGrading.Compute(given.Policy, Marks(given, given.Input), TermsTaught(given)), "finalGrade", Final);
+        SumAndCount(given.Input, "termGrades") is (int sum, int count)
+            ? FinalGrading.FromSum(given.Policy, sum, count)
+            : FinalGrading.Compute(given.Policy, Marks(given, given.Input), TermsTaught(given)),
+        "finalGrade",
+        Final);
 
     public static JsonObject CompositeGrade(CaseContext given)
     {
@@ -41,21 +45,16 @@ internal static class YearOperations
 
     public static JsonObject GeneralAverage(CaseContext given)
     {
+        if (SumAndCount(given.Input, "learningAreas") is (int sum, int count))
+        {
+            return Output.Of(GeneralAverages.FromSum(given.Policy, sum, count), "generalAverage", Average);
+        }
+
         IReadOnlyList<CaseInput> areas = given.Input.Objects("learningAreas");
         List<GradedArea> read = [.. areas.Select(area => new GradedArea(
             area.Text("name"), given.GradeOrNull(area, "finalGrade"), area.NumberOrNull("units")))];
         RefuseTheRest(areas);
-        return Output.Of(GeneralAverages.Compute(given.Policy, read), "generalAverage", result => new JsonObject
-        {
-            ["generalAverage"] = result.Average,
-            ["mean"] = Output.Shown(result.Mean),
-            ["meanExact"] = result.Mean.ToString(),
-            ["totalUnits"] = result.TotalUnits,
-            ["descriptor"] = result.Descriptor.English,
-            ["couldDiffer"] = result.OtherReadings.Count > 0,
-            ["otherReadings"] = Output.Readings(result.OtherReadings),
-            ["assumptions"] = Output.Assumptions(result.Assumptions),
-        });
+        return Output.Of(GeneralAverages.Compute(given.Policy, read), "generalAverage", Average);
     }
 
     public static JsonObject Remedial(CaseContext given) => Output.Of(
@@ -184,14 +183,43 @@ internal static class YearOperations
         return new AwardCandidate(name, from.Number("generalAverage"), grades, record);
     }
 
+    /// <summary>A sum with a count, given in place of the list, or null when the list is given.</summary>
+    private static (int Sum, int Count)? SumAndCount(CaseInput input, string list)
+    {
+        if (!input.Has("sum") && !input.Has("count"))
+        {
+            return null;
+        }
+
+        return input.Has(list)
+            ? throw new InputException($"Give '{list}', or 'sum' with 'count', not both.")
+            : (input.Whole("sum"), input.Whole("count"));
+    }
+
+    private static JsonObject Average(GeneralAverageResult result) => new()
+    {
+        ["generalAverage"] = result.Average,
+        ["beforeRounding"] = Output.BeforeRounding(result.Mean),
+        ["mean"] = Output.Shown(result.Mean),
+        ["meanExact"] = result.Mean.ToString(),
+        ["totalUnits"] = result.TotalUnits,
+        ["descriptor"] = result.Descriptor.English,
+        ["couldDiffer"] = result.OtherReadings.Count > 0,
+        ["otherReadings"] = Output.Readings(result.OtherReadings),
+        ["assumptions"] = Output.Assumptions(result.Assumptions),
+    };
+
     private static JsonObject Final(FinalGradeResult result) => new()
     {
         ["finalGrade"] = result.Grade,
+        ["beforeRounding"] = Output.BeforeRounding(result.Mean),
         ["mean"] = Output.Shown(result.Mean),
         ["meanExact"] = result.Mean.ToString(),
         ["passed"] = result.Passed,
         ["descriptor"] = result.Descriptor.English,
-        ["termsAveraged"] = new JsonArray([.. result.TermsAveraged.Select(term => (JsonNode)term)]),
+        ["termsAveraged"] = result.TermsAveraged.Count == 0
+            ? null
+            : new JsonArray([.. result.TermsAveraged.Select(term => (JsonNode)term)]),
         ["couldDiffer"] = result.OtherReadings.Count > 0,
         ["otherReadings"] = Output.Readings(result.OtherReadings),
         ["assumptions"] = Output.Assumptions(result.Assumptions),
