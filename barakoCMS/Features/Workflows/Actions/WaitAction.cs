@@ -177,7 +177,7 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
         }
 
         WorkflowWait? ended = null;
-        if (context.Wait is { Poll: not null } polling)
+        if (context.Wait is { Poll: not null } polling && !PolledAtDeadline(polling))
         {
             var last = await PollOnceAsync(context, trigger, polling, ct);
             if (last.IsDone)
@@ -209,6 +209,12 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
 
         return ran.Succeeded ? WorkflowActionResult.Success(Result(why)) with { Note = ran.Note, Ended = ended } : ran with { Ended = ended };
     }
+
+    /// <summary>
+    /// The poll at the deadline is made once. A retry of an <c>OnTimeout</c> branch that failed finds it on the
+    /// wait, made after the deadline claim, and goes to the branch again.
+    /// </summary>
+    private static bool PolledAtDeadline(WorkflowWait wait) => wait.Poll?.LastAt >= wait.ResumedAt;
 
     /// <summary>
     /// One poll that came due. A final state ends the step, and anything else parks it again with what this poll found.
@@ -357,7 +363,7 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
                     EverySeconds = wait.Poll?.EverySeconds ?? 0,
                     Count = (wait.Poll?.Count ?? 0) + 1,
                     LastAt = now,
-                    LastOutcome = wait.Poll?.LastOutcome,
+                    LastOutcome = WorkflowPollOutcome.Waiting,
                     LastHttpStatus = done.HttpStatus,
                 },
             },
