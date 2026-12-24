@@ -20,6 +20,9 @@ public static class LedgerCodes
     public const string ReferenceSharedBySubsidy = "ledger.reference.shared-by-subsidy";
     public const string KindUnknown = "ledger.kind.unknown";
     public const string AmountNotPositive = "ledger.amount.not-positive";
+    public const string AmountTooLarge = "ledger.amount.too-large";
+    public const string PlanInvalid = "ledger.plan.invalid";
+    public const string RestoredDueDateNotDecided = "ledger.subsidy.restored-due-date-not-decided";
     public const string SubsidyCodeMissing = "ledger.subsidy-code.missing";
     public const string SubsidyCodeNotAllowed = "ledger.subsidy-code.not-allowed";
     public const string VoidTargetNotAllowed = "ledger.void.target-not-allowed";

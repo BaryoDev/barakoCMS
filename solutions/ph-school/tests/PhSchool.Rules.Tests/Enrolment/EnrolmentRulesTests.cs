@@ -24,7 +24,10 @@ public class EnrolmentRulesTests
             new DocumentRequirement("PHOTO", "Photo", EnrolmentStatus.Enrolled, false, [Grade], [], School),
             new DocumentRequirement("KINDER", "Kindergarten paper", EnrolmentStatus.Applied, true, [new GradeLevel(0)], [], School),
         ],
-        new AgeCutOff(new DateOnly(2027, 6, 7), new RuleSource("Sample cut-off", null, null, RuleStatus.Assumption)));
+        new AgeCutOff(new DateOnly(2027, 6, 7), new RuleSource("Sample cut-off", null, null, RuleStatus.Assumption)))
+    {
+        Dates = new SchoolYearDates(new DateOnly(2027, 5, 3), new DateOnly(2028, 3, 31), School),
+    };
 
     private static readonly EnrolmentContext Ready = new(Learner, LearnerOrigin.New, Policy)
     {
@@ -139,6 +142,54 @@ public class EnrolmentRulesTests
 
         EnrolmentContext lastYear = Ready with { OtherEnrolments = [existing with { SchoolYear = new SchoolYear(2026) }] };
         EnrolmentRules.CheckApplication(With(EnrolmentStatus.Applied), lastYear).Allowed.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("0001-01-01", false, false)]
+    [InlineData("2020-01-01", false, false)]
+    [InlineData("2026-12-31", false, false)]
+    [InlineData("2027-05-02", false, true)]
+    [InlineData("2027-05-03", true, true)]
+    [InlineData("2028-03-31", true, true)]
+    [InlineData("2028-04-01", false, true)]
+    [InlineData("2029-01-01", false, false)]
+    [InlineData("2031-01-01", false, false)]
+    public void An_enrolment_date_must_be_in_the_school_year(string date, bool withDates, bool withoutDates)
+    {
+        var step = new EnrolmentStep(EnrolmentStatus.Enrolled, DateOnly.Parse(date));
+
+        EnrolmentDecision set = EnrolmentRules.Take(With(EnrolmentStatus.Assessed), step, Ready);
+        EnrolmentDecision notSet = EnrolmentRules.Take(With(EnrolmentStatus.Assessed), step, Ready with { Policy = Policy with { Dates = null } });
+
+        set.Allowed.Should().Be(withDates);
+        notSet.Allowed.Should().Be(withoutDates);
+        Codes(set).Should().Equal(withDates ? [] : [EnrolmentCodes.DateOutsideYear]);
+        Codes(notSet).Should().Contain(EnrolmentCodes.DatesNotSet);
+    }
+
+    [Fact]
+    public void Leaving_is_held_to_the_year_while_completing_may_come_after_its_last_day()
+    {
+        Enrolment enrolled = With(EnrolmentStatus.Enrolled);
+        var after = new DateOnly(2028, 4, 15);
+
+        Codes(EnrolmentRules.Take(enrolled, new EnrolmentStep(EnrolmentStatus.Dropped, after, "Moved"), Ready)).Should().Equal(EnrolmentCodes.DateOutsideYear);
+        EnrolmentRules.Take(enrolled, new EnrolmentStep(EnrolmentStatus.Completed, after), Ready).Allowed.Should().BeTrue();
+        EnrolmentRules.Take(enrolled, new EnrolmentStep(EnrolmentStatus.Completed, DateOnly.MaxValue), Ready).Allowed.Should().BeFalse();
+        EnrolmentRules.Take(With(EnrolmentStatus.Applied), new EnrolmentStep(EnrolmentStatus.Cancelled, DateOnly.MaxValue, "Moved"), Ready)
+            .Allowed.Should().BeTrue("a cancelled application has no date");
+    }
+
+    [Theory]
+    [InlineData(EnrolmentStatus.TransferredOut, -1, false)]
+    [InlineData(EnrolmentStatus.TransferredOut, 0, true)]
+    [InlineData(EnrolmentStatus.Cancelled, -1, true)]
+    public void A_learner_cannot_enrol_before_the_earlier_enrolment_ended(EnrolmentStatus how, int days, bool allowed)
+    {
+        Enrolment earlier = With(how) with { Id = "enr-0", EnrolledOn = Today.AddDays(-9), LeftOn = Today };
+        var step = new EnrolmentStep(EnrolmentStatus.Enrolled, Today.AddDays(days));
+
+        EnrolmentRules.Take(With(EnrolmentStatus.Assessed), step, Ready with { OtherEnrolments = [earlier] }).Allowed.Should().Be(allowed);
     }
 
     [Fact]

@@ -44,7 +44,14 @@ public sealed record StatementOfAccount(
     Centavos Overdue,
     NextDue? NextDue,
     Centavos FamilyCredit,
-    Centavos? DifferenceFromPlan);
+    Centavos? DifferenceFromPlan)
+{
+    /// <summary>
+    /// What the family owes again because a subsidy was withdrawn, while the school has not said when it
+    /// falls due. It is part of the closing balance and never of the overdue amount. Null when there is none.
+    /// </summary>
+    public UndecidedDue? DueDateNotDecided { get; init; }
+}
 
 public static class Statements
 {
@@ -56,16 +63,22 @@ public static class Statements
     /// last charge, and net charges below it reduce the oldest dues first, like a payment. Without a plan
     /// each charge is due on its own date.
     /// </para>
+    /// <para>
+    /// A withdrawn subsidy does not change those dues. The amount it puts back on the family is a due of its
+    /// own, dated by <paramref name="restoredSubsidy"/>. Without that policy it has no date, and the
+    /// statement says so in <see cref="StatementOfAccount.DueDateNotDecided"/> and with a flag.
+    /// </para>
     /// </summary>
     public static LedgerResult<StatementOfAccount> Build(
         IEnumerable<LedgerEntry> entries,
         string learnerId,
         SchoolYear schoolYear,
         DateOnly asOf,
-        InstalmentPlan? plan = null)
+        InstalmentPlan? plan = null,
+        RestoredSubsidyPolicy? restoredSubsidy = null)
     {
         List<LedgerEntry> mine = [.. entries.Where(entry => entry.LearnerId == learnerId)];
-        IReadOnlyList<LedgerProblem> problems = LedgerCheck.Check(mine);
+        List<LedgerProblem> problems = [.. LedgerCheck.Check(mine), .. CheckPlan(plan)];
         if (problems.Any(problem => problem.Blocks))
         {
             return new LedgerResult<StatementOfAccount>(null, problems);
@@ -76,8 +89,15 @@ public static class Statements
         List<StatementLine> lines = BuildLines(posted.Where(entry => entry.SchoolYear == schoolYear));
         List<LedgerEntry> live = [.. LiveEntries(lines.Select(line => line.Entry))];
         StatementTotals totals = Total(live);
-        (List<DueItem> dues, Centavos credit) = DuesAndCredit(live, totals, plan);
-        Allocation allocation = Allocations.OldestDueFirst(dues, [new CreditItem("account", credit)]);
+        List<DueItem> restored = RestoredSubsidies.Dues(lines, NetCharges(totals) + totals.FamilyRefunds, restoredSubsidy);
+        (List<DueItem> dues, Centavos credit) = DuesAndCredit(live, totals, plan, Sum(restored, due => due.Amount));
+        Allocation allocation = Allocations.OldestDueFirst([.. dues, .. restored], [new CreditItem("account", credit)]);
+        List<DueStatus> dated = [.. allocation.Dues.Where(due => restoredSubsidy is not null || !restored.Contains(due.Due))];
+        Centavos undecided = Sum(allocation.Dues, due => due.Remaining) - Sum(dated, due => due.Remaining);
+        if (undecided > Centavos.Zero)
+        {
+            problems.Add(new LedgerProblem(LedgerCodes.RestoredDueDateNotDecided, false, UndecidedDue.Message));
+        }
 
         var statement = new StatementOfAccount(
             learnerId,
@@ -88,12 +108,29 @@ public static class Statements
             ClosingOf(earlier),
             totals,
             SubsidyAccounts(live),
-            allocation.Dues,
-            Sum(allocation.Dues.Where(due => due.Due.DueDate < asOf), due => due.Remaining),
-            FindNextDue(allocation.Dues, asOf),
+            dated,
+            Sum(dated.Where(due => due.Due.DueDate < asOf), due => due.Remaining),
+            FindNextDue(dated, asOf),
             allocation.CreditLeft,
-            plan is null ? null : NetCharges(totals) - plan.Total);
+            plan is null ? null : NetCharges(totals) - plan.Total)
+        {
+            DueDateNotDecided = undecided > Centavos.Zero ? new UndecidedDue(undecided) : null,
+        };
         return new LedgerResult<StatementOfAccount>(statement, problems);
+    }
+
+    private static IEnumerable<LedgerProblem> CheckPlan(InstalmentPlan? plan)
+    {
+        if (plan is null)
+        {
+            yield break;
+        }
+
+        IEnumerable<Centavos> amounts = plan.Instalments.Select(instalment => instalment.Amount);
+        if (amounts.Any(amount => amount.IsNegative) || !LedgerLimits.CanAddUp(amounts))
+        {
+            yield return new LedgerProblem(LedgerCodes.PlanInvalid, true, "The payment plan has an amount below zero or more than the system can hold.");
+        }
     }
 
     /// <summary>The entries that still count: no voids and nothing that a void cancelled.</summary>
@@ -170,20 +207,25 @@ public static class Statements
 
     private static Centavos NetCharges(StatementTotals totals) => totals.Charges - totals.Discounts - totals.SubsidyCredits;
 
-    /// <summary>Dues less credit is always the family balance, so no centavo can drop out between the two.</summary>
+    /// <summary>
+    /// Dues less credit, with the restored subsidy added, is always the family balance, so no centavo can
+    /// drop out between the two.
+    /// </summary>
     private static (List<DueItem> Dues, Centavos Credit) DuesAndCredit(
         List<LedgerEntry> live,
         StatementTotals totals,
-        InstalmentPlan? plan)
+        InstalmentPlan? plan,
+        Centavos restored)
     {
+        Centavos owedOnDues = totals.FamilyOwes - restored;
         List<DueItem> dues = plan is null
             ? [.. live
                 .Where(entry => entry.Kind == LedgerEntryKind.Charge)
                 .Select(entry => new DueItem(entry.Id, entry.Description, entry.Date, entry.Amount))]
             : [.. plan.Instalments.Select(ToDue)];
-        Centavos credit = Sum(dues, due => due.Amount) - totals.FamilyOwes;
+        Centavos credit = Sum(dues, due => due.Amount) - owedOnDues;
 
-        Centavos abovePlan = plan is null ? Centavos.Zero : NetCharges(totals) - plan.Total;
+        Centavos abovePlan = plan is null ? Centavos.Zero : NetCharges(totals) - restored - plan.Total;
         if (abovePlan > Centavos.Zero)
         {
             DateOnly lastCharge = live.Where(entry => entry.Kind == LedgerEntryKind.Charge).Max(entry => entry.Date);

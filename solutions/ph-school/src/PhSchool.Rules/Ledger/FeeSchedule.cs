@@ -10,6 +10,11 @@ public sealed record FeeSchedule(string Id, SchoolYear SchoolYear, GradeLevel Gr
 /// <summary>
 /// A discount on the named fee lines. A percentage applies to each line on its own. A fixed amount is one
 /// total, taken from the lines in the order they are named.
+/// <para>
+/// Percentages of the full amount are added up before rounding. When rounding alone would pass the fee, or
+/// when they make up the whole fee, the last one takes what is left on the line. Two halves of 100.01 are
+/// 50.01 and 50.00 under half up. Percentages that really add up to more than the fee are refused.
+/// </para>
 /// </summary>
 public sealed record DiscountRule
 {

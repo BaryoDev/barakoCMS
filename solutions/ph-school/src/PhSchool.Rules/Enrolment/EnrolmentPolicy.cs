@@ -32,8 +32,21 @@ public sealed record DocumentRequirement(
 /// <summary>The date ages are counted on. The rules report the age and never judge it.</summary>
 public sealed record AgeCutOff(DateOnly Date, RuleSource Source);
 
+/// <summary>
+/// The first day the school enrols for the year and the last day of the year. A learner enrols or leaves
+/// between them.
+/// </summary>
+public sealed record SchoolYearDates(DateOnly EnrolmentOpens, DateOnly LastDay, RuleSource Source);
+
 /// <summary>What one school decides for one school year.</summary>
 public sealed record EnrolmentPolicy(
     SchoolYear SchoolYear,
     IReadOnlyList<DocumentRequirement> Documents,
-    AgeCutOff AgeCutOff);
+    AgeCutOff AgeCutOff)
+{
+    /// <summary>
+    /// Null until the school sets them. Dates are then only held to the two calendar years that name the
+    /// school year, and every step is flagged.
+    /// </summary>
+    public SchoolYearDates? Dates { get; init; }
+}

@@ -5,15 +5,22 @@ namespace PhSchool.Rules.Ledger;
 /// <summary>Checks an append-only list of entries in the order they were posted.</summary>
 public static class LedgerCheck
 {
+    /// <summary>
+    /// The flags for a reference used twice come last and look only at entries that still count, so a
+    /// payment voided and posted again under one receipt number is not flagged.
+    /// </summary>
     public static IReadOnlyList<LedgerProblem> Check(IEnumerable<LedgerEntry> entries)
     {
         var walk = new Walk();
         var problems = new List<LedgerProblem>();
-        foreach (LedgerEntry entry in entries)
+        List<LedgerEntry> all = [.. entries];
+        foreach (LedgerEntry entry in all)
         {
             problems.AddRange(walk.Next(entry));
         }
 
+        var references = new ReferenceBook();
+        problems.AddRange(all.Where(walk.StillCounts).Select(references.Add).OfType<LedgerProblem>());
         return problems;
     }
 
@@ -21,19 +28,34 @@ public static class LedgerCheck
     public static IReadOnlyList<LedgerProblem> CheckAppend(IEnumerable<LedgerEntry> existing, LedgerEntry candidate)
     {
         var walk = new Walk();
-        foreach (LedgerEntry entry in existing)
+        List<LedgerEntry> all = [.. existing];
+        foreach (LedgerEntry entry in all)
         {
             walk.Next(entry);
         }
 
-        return walk.Next(candidate);
+        List<LedgerProblem> problems = walk.Next(candidate);
+        var references = new ReferenceBook();
+        foreach (LedgerEntry entry in all.Where(walk.StillCounts))
+        {
+            references.Add(entry);
+        }
+
+        if (references.Add(candidate) is LedgerProblem reuse)
+        {
+            problems.Add(reuse);
+        }
+
+        return problems;
     }
 
     private sealed class Walk
     {
         private readonly Dictionary<string, LedgerEntry> _byId = new(StringComparer.Ordinal);
         private readonly HashSet<string> _voided = new(StringComparer.Ordinal);
-        private readonly Dictionary<(LedgerEntryKind Kind, string Reference), ReferenceUse> _references = [];
+        private decimal _total;
+
+        public bool StillCounts(LedgerEntry entry) => !_voided.Contains(entry.Id);
 
         public List<LedgerProblem> Next(LedgerEntry entry)
         {
@@ -51,10 +73,10 @@ public static class LedgerCheck
                 Refuse(LedgerCodes.VoidTargetNotAllowed, "Only a void can name an entry to cancel.");
             }
 
-            LedgerProblem? reuse = CheckReferenceReuse(entry);
-            if (reuse is not null)
+            _total += Math.Abs((decimal)entry.Amount.Value);
+            if (_total > LedgerLimits.MostCentavos)
             {
-                problems.Add(reuse);
+                Refuse(LedgerCodes.AmountTooLarge, "The amounts in this ledger add up to more than the system can hold.");
             }
 
             if (!string.IsNullOrWhiteSpace(entry.Id))
@@ -153,8 +175,14 @@ public static class LedgerCheck
                 refuse(LedgerCodes.VoidBeforeTarget, "The void is dated before the entry it cancels.");
             }
         }
+    }
 
-        private LedgerProblem? CheckReferenceReuse(LedgerEntry entry)
+    private sealed class ReferenceBook
+    {
+        private readonly Dictionary<(LedgerEntryKind Kind, string Reference), ReferenceUse> _uses = [];
+
+        /// <summary>A flag when an entry of the same kind already has the reference.</summary>
+        public LedgerProblem? Add(LedgerEntry entry)
         {
             if (string.IsNullOrWhiteSpace(entry.Reference))
             {
@@ -163,9 +191,9 @@ public static class LedgerCheck
 
             (LedgerEntryKind, string) key = (entry.Kind, References.Normalise(entry.Reference));
             bool fromSubsidy = entry.SubsidyCode is not null;
-            if (!_references.TryGetValue(key, out ReferenceUse? use))
+            if (!_uses.TryGetValue(key, out ReferenceUse? use))
             {
-                _references[key] = new ReferenceUse { AllFromSubsidy = fromSubsidy, Learners = { entry.LearnerId } };
+                _uses[key] = new ReferenceUse { AllFromSubsidy = fromSubsidy, Learners = { entry.LearnerId } };
                 return null;
             }
 

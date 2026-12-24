@@ -73,6 +73,38 @@ public class AssessmentTests
         Codes(DiscountRule.Percentage("A", "A", 60m, "MISC"), DiscountRule.Percentage("B", "B", 60m, "MISC"))
             .Should().Equal(LedgerCodes.DiscountTooLarge);
         Codes(DiscountRule.Fixed("C", "C", new Centavos(700_001), "MISC")).Should().Equal(LedgerCodes.DiscountTooLarge);
+        Codes(DiscountRule.Fixed("C", "C", new Centavos(400_000), "MISC"), DiscountRule.Percentage("A", "A", 50m, "MISC"))
+            .Should().Equal(LedgerCodes.DiscountTooLarge);
+    }
+
+    [Theory]
+    [InlineData(CentavoRounding.HalfUp, 5_001, 5_000)]
+    [InlineData(CentavoRounding.Up, 5_001, 5_000)]
+    [InlineData(CentavoRounding.Down, 5_000, 5_001)]
+    [InlineData(CentavoRounding.HalfToEven, 5_000, 5_001)]
+    public void The_last_of_the_discounts_that_make_a_whole_takes_the_remainder(CentavoRounding rounding, long first, long last)
+    {
+        FeeSchedule schedule = Schedule with { Lines = [new FeeLine("MISC", "Miscellaneous", new Centavos(10_001))] };
+        DiscountRule[] halves = [DiscountRule.Percentage("A", "A", 50m, "MISC"), DiscountRule.Percentage("B", "B", 50m, "MISC")];
+
+        LedgerResult<Assessment> result = Assessments.Assess(Enrolment, schedule, halves, Policy with { Rounding = rounding });
+
+        result.Problems.Should().BeEmpty();
+        result.Value!.Lines[0].Discounts.Select(discount => discount.Amount.Value).Should().Equal(first, last);
+        result.Value.Net.Should().Be(Centavos.Zero);
+    }
+
+    [Fact]
+    public void Rounding_up_never_takes_more_than_the_fee_but_too_high_a_percentage_is_still_refused()
+    {
+        FeeSchedule schedule = Schedule with { Lines = [new FeeLine("MISC", "Miscellaneous", new Centavos(1))] };
+        AssessmentPolicy up = Policy with { Rounding = CentavoRounding.Up };
+        DiscountRule first = DiscountRule.Percentage("A", "A", 49m, "MISC");
+
+        Assessments.Assess(Enrolment, schedule, [first, DiscountRule.Percentage("B", "B", 49m, "MISC")], up)
+            .Value!.Net.Should().Be(Centavos.Zero);
+        Assessments.Assess(Enrolment, schedule, [first, DiscountRule.Percentage("B", "B", 51.01m, "MISC")], up)
+            .Problems.Should().ContainSingle().Which.Code.Should().Be(LedgerCodes.DiscountTooLarge);
     }
 
     [Fact]
@@ -94,6 +126,8 @@ public class AssessmentTests
         ScheduleCodes(Schedule with { GradeLevel = new GradeLevel(8) }).Should().Equal(LedgerCodes.FeeScheduleMismatch);
         ScheduleCodes(Schedule with { SchoolYear = new SchoolYear(2026) }).Should().Equal(LedgerCodes.FeeScheduleMismatch);
         ScheduleCodes(Schedule with { Lines = [new FeeLine("A", "A", new Centavos(-1))] }).Should().Equal(LedgerCodes.FeeLineInvalid);
+        ScheduleCodes(Schedule with { Lines = [new FeeLine("A", "A", new Centavos(long.MaxValue)), new FeeLine("B", "B", new Centavos(1))] })
+            .Should().Equal(LedgerCodes.AmountTooLarge);
         ScheduleCodes(Schedule with { Lines = [.. Schedule.Lines, Schedule.Lines[0]] }).Should().Equal(LedgerCodes.FeeLineDuplicate);
     }
 

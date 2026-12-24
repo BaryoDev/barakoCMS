@@ -97,6 +97,29 @@ public class LedgerCheckTests
     }
 
     [Fact]
+    public void A_voided_payment_frees_its_reference_for_the_right_one()
+    {
+        LedgerEntry wrong = Entry("p1", LedgerEntryKind.Payment, 100, reference: "OR-7");
+        LedgerEntry voided = VoidOf(wrong, "v1", 2);
+        LedgerEntry right = Entry("p2", LedgerEntryKind.Payment, 1_000, day: 2, reference: "OR-7");
+
+        Codes([wrong, voided], right).Should().BeEmpty();
+        LedgerCheck.Check([wrong, voided, right]).Should().BeEmpty();
+        LedgerCheck.Check([wrong, right, voided]).Should().BeEmpty("the void settled it");
+        Codes([wrong, voided, right], right with { Id = "p3" }).Should().Equal(LedgerCodes.ReferenceDuplicate);
+    }
+
+    [Fact]
+    public void Amounts_that_cannot_be_added_up_are_refused_by_the_check()
+    {
+        LedgerEntry first = Entry("c1", LedgerEntryKind.Charge, long.MaxValue - 1);
+        LedgerEntry second = Entry("c2", LedgerEntryKind.Charge, long.MaxValue - 1);
+
+        LedgerCheck.Check([first, second]).Select(problem => problem.Code).Should().Contain(LedgerCodes.AmountTooLarge);
+        Statements.Build([first, second], "learner-a", Year, Day(9)).Value.Should().BeNull();
+    }
+
+    [Fact]
     public void One_subsidy_remittance_for_many_learners_has_its_own_flag()
     {
         LedgerEntry first = Entry("p1", LedgerEntryKind.Payment, 100, subsidy: "ESC", reference: "R-1");
