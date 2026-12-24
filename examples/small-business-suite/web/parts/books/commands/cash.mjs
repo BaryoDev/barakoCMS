@@ -1,0 +1,81 @@
+// Money out by voucher and money moved to the bank. Each is one paper and one journal entry, posted together.
+import { CODES, MEANS } from '../chart.mjs';
+import { ZERO, amountAboveZero, command, create, dated, fail, find, moneyFrom, needText, openDate, textOf, transition } from './common.mjs';
+import { checkCodes, journalStep, reversal } from './entries.mjs';
+
+const sourceOf = (value, field) => {
+  const code = MEANS[value] ?? textOf(value);
+  return code || fail('Choose where the money comes from.', field);
+};
+
+/** { date, payee, purpose, paidFrom: 'Cash' or an account code, reference, lines: [{ account, amount, memo, project, fund }] or account and amount, inputVat, approvedBy } */
+export async function payVoucher(store, input, ctx) {
+  const date = await openDate(store, input, ctx);
+  const payee = needText(input.payee, 'Write who is paid.', 'payee');
+  const purpose = needText(input.purpose, 'Write what the money is for.', 'purpose');
+  const paidFrom = sourceOf(input.paidFrom ?? 'Cash', 'paidFrom');
+  const typed = input.lines ?? [{ account: input.account, amount: input.amount, project: input.project, fund: input.fund }];
+  const lines = typed.map((line) => ({ Account: line.account, Amount: amountAboveZero(line.amount, 'lines'), Memo: line.memo, Project: line.project, Fund: line.fund }));
+  const vat = moneyFrom(input.inputVat, 'inputVat', 'The input VAT');
+  if (!vat.isZero()) lines.push({ Account: CODES.inputVat, Amount: vat, Memo: 'Input VAT' });
+  await checkCodes(store, [paidFrom, ...lines.map((line) => line.Account)], lines.map((line) => line.Fund));
+  if (lines.some((line) => line.Account === paidFrom)) fail('The money cannot go to the account it comes from.', 'lines');
+
+  const amount = lines.reduce((sum, line) => sum.add(line.Amount), ZERO);
+  const [id, journal] = [ctx.id(), ctx.id()];
+  const kept = lines.map((line) => JSON.parse(JSON.stringify({ ...line, Amount: line.Amount.toNumber() })));
+  const steps = [
+    create('cashVoucher', id, { ...dated(date), Payee: payee, Purpose: purpose, PaidFrom: paidFrom, Reference: input.reference, Lines: kept, Amount: amount.toNumber(), Shift: ctx.shift, ApprovedBy: input.approvedBy }),
+    journalStep(journal, {
+      date, key: `voucher:${id}`, origin: 'Cash', sourceId: id, description: `${payee}: ${purpose}`,
+      lines: [...lines.map(({ Account, Amount, Memo, Project, Fund }) => ({ Account, Debit: Amount, Credit: 0, Memo, Project, Fund, Party: payee })), ...paidByFund(lines, paidFrom)],
+    }),
+  ];
+  return command(ctx, input, steps, { id, journal, amount: amount.toNumber(), date });
+}
+
+/** The money leaves the fund that bears the cost, so each fund stays in balance. */
+function paidByFund(lines, paidFrom) {
+  const byFund = new Map();
+  for (const { Fund = '', Amount } of lines) byFund.set(Fund, (byFund.get(Fund) ?? ZERO).add(Amount));
+  return [...byFund].map(([Fund, Credit]) => ({ Account: paidFrom, Debit: 0, Credit, Fund }));
+}
+
+/** { date, from: 'Cash', 'Cheque', 'Card', 'EWallet' or an account code, bankAccount, bank, amount, fee, reference, note } */
+export async function depositToBank(store, input, ctx) {
+  const date = await openDate(store, input, ctx);
+  const from = sourceOf(input.from ?? 'Cash', 'from');
+  const bankAccount = textOf(input.bankAccount) || CODES.bank;
+  if (from === bankAccount) fail('Choose a different account to deposit to.', 'bankAccount');
+  const amount = amountAboveZero(input.amount);
+  const fee = moneyFrom(input.fee, 'fee', 'The bank charge');
+  if (fee.cmp(amount) >= 0) fail('The bank charge must be less than the amount.', 'fee');
+  await checkCodes(store, [from, bankAccount]);
+
+  const [id, journal] = [ctx.id(), ctx.id()];
+  const lines = [{ Account: bankAccount, Debit: amount.sub(fee), Credit: 0 }, { Account: from, Debit: 0, Credit: amount }];
+  if (!fee.isZero()) lines.splice(1, 0, { Account: CODES.bankCharges, Debit: fee, Credit: 0 });
+  const steps = [
+    create('bankDeposit', id, {
+      ...dated(date), FromAccount: from, BankAccount: bankAccount, Bank: input.bank, Amount: amount.toNumber(),
+      Fee: fee.isZero() ? undefined : fee.toNumber(), Reference: input.reference, Shift: ctx.shift, Note: input.note,
+    }),
+    journalStep(journal, { date, key: `deposit:${id}`, origin: 'Cash', sourceId: id, description: `Deposit to ${textOf(input.bank) || 'the bank'}`, lines }),
+  ];
+  return command(ctx, input, steps, { id, journal, amount: amount.toNumber(), date });
+}
+
+/** { voucher, reason, date } */
+export const voidVoucher = (store, input, ctx) => voidPaper(store, input, ctx, { type: 'cashVoucher', id: input.voucher, field: 'voucher', what: 'voucher' });
+/** { deposit, reason, date } */
+export const voidDeposit = (store, input, ctx) => voidPaper(store, input, ctx, { type: 'bankDeposit', id: input.deposit, field: 'deposit', what: 'deposit' });
+
+async function voidPaper(store, input, ctx, { type, id, field, what }) {
+  const paper = await find(store, type, id, `Choose the ${what} to void.`, field);
+  if (paper.state !== 'Posted') fail(`This ${what} is already void.`, field);
+  const reason = needText(input.reason, 'Write the reason.', 'reason');
+  const date = await openDate(store, input, ctx);
+  const [entry] = await store.list('journal', { where: { SourceId: paper.id } });
+  const journal = ctx.id();
+  return command(ctx, input, [transition(paper.id, 'Void', { VoidReason: reason }), await reversal(store, entry, { id: journal, date, reason })], { id: paper.id, journal, date });
+}

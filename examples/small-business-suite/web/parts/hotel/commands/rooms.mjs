@@ -1,0 +1,105 @@
+// Rooms: which are free, what they cost, how they stand, and closing one for repairs.
+import {
+  addDays, command, create, dayFrom, dayText, dec, eachDay, fail, getOne, isBlank, listAll, later, nowText, today, transition,
+} from './common.mjs';
+
+export const MOST_NIGHTS = 45;
+const NOT_READY = { Dirty: 'is not cleaned yet', Cleaning: 'is still being cleaned', OutOfOrder: 'is out of order' };
+const STATES = ['Clean', 'Dirty', 'Cleaning', 'Inspected', 'OutOfOrder'];
+
+export const nightsOf = (arrival, departure) => (departure > arrival ? eachDay(arrival, addDays(departure, -1)) : []);
+
+export async function heldOn(store, days) {
+  const found = await Promise.all(days.map((day) => listAll(store, 'roomNight', { where: { Night: day }, state: 'Held' })));
+  const rows = found.flat();
+  rows.capped = found.some((list) => list.capped);
+  return rows;
+}
+
+/** Says which nights are taken. The store's own rule still decides when two people save at once. */
+export async function mustBeFree(store, rooms, days, field = 'rooms') {
+  const wanted = new Map(rooms.map((room) => [room.id, room]));
+  const taken = (await heldOn(store, days)).filter((night) => wanted.has(night.Room));
+  if (taken.length === 0) return;
+  const text = [...wanted.values()].map((room) => {
+    const days_ = taken.filter((n) => n.Room === room.id).map((n) => n.Night).sort();
+    return days_.length > 0 && `Room ${room.Code} is taken on ${days_.map(dayText).join(', ')}.`;
+  }).filter(Boolean).join(' ');
+  fail(`${text} Choose another room or other dates.`, field);
+}
+
+export async function getRoom(store, id, field = 'rooms') {
+  const room = await getOne(store, 'room', id, 'Choose a room.', field);
+  if (room.Inactive) fail(`Room ${room.Code} is not in use.`, field);
+  return room;
+}
+
+/** How a room stands now. The store lists the newest first. */
+export async function roomState(store, roomId) {
+  const [newest] = await listAll(store, 'roomState', { where: { Room: roomId }, limit: 1 });
+  return newest ?? null;
+}
+
+export async function mustBeReady(store, rooms) {
+  const states = await Promise.all(rooms.map((room) => roomState(store, room.id)));
+  rooms.forEach((room, i) => {
+    const state = states[i]?.State;
+    if (NOT_READY[state]) fail(`Room ${room.Code} ${NOT_READY[state]}. Mark it clean first or choose another room.`, 'rooms');
+  });
+}
+
+export async function defaultRate(store, room) {
+  const rates = (await listAll(store, 'roomRate', { where: { RoomType: room.RoomType } })).filter((r) => !r.Inactive);
+  return rates.find((r) => r.DefaultFor) ?? rates[0] ?? fail(`Room ${room.Code} has no price yet. Add one in Settings first.`, 'rooms');
+}
+
+export async function rateFor(store, room, rateId) {
+  if (!rateId) return defaultRate(store, room);
+  const rate = await getOne(store, 'roomRate', rateId, 'Choose a price for the room.', 'rooms');
+  if (rate.RoomType !== room.RoomType) fail(`The price ${rate.Name} is for another type of room than ${room.Code}.`, 'rooms');
+  return rate;
+}
+
+export function priceOn(rate, breakfast) {
+  if (!breakfast) return dec(rate.RoomOnly);
+  return isBlank(rate.WithBreakfast) ? fail(`The price ${rate.Name} has no breakfast in it.`, 'rooms') : dec(rate.WithBreakfast);
+}
+
+export const staffOf = async (store, ctx) => {
+  const staff = await listAll(store, 'staff');
+  return staff.find((s) => s.id === ctx.user?.staff || s.id === ctx.user?.id || (ctx.user?.id && s.UserId === ctx.user.id))
+    ?? staff.find((s) => ctx.user?.name && s.Name === ctx.user.name) ?? null;
+};
+
+export const markRoom = (ctx, room, state, extra = {}) => create('roomState', ctx.id(), { Room: room, State: state, At: nowText(ctx), ...extra });
+
+export async function setRoomState(store, input, ctx) {
+  const room = await getRoom(store, input.room, 'room');
+  if (!STATES.includes(input.state)) fail('Choose how the room is.', 'state');
+  const staff = await staffOf(store, ctx);
+  const step = markRoom(ctx, room.id, input.state, { Staff: staff?.id, Note: input.note });
+  return command(ctx, [step], { id: step.id, room: room.id, state: input.state });
+}
+
+/** Closes a room for repairs. `to` is the day it is open again, as with a stay. */
+export async function blockRoom(store, input, ctx) {
+  const room = await getRoom(store, input.room, 'room');
+  const from = dayFrom(input.from, 'from', 'first');
+  const to = dayFrom(input.to, 'to', 'last');
+  if (from < today(ctx)) fail('A day that is over cannot be closed any more.', 'from');
+  const days = nightsOf(from, to);
+  if (days.length === 0) fail('The day it opens again must be after the first day.', 'to');
+  if (days.length > 90) fail('Close a room for at most 90 days at a time.', 'to');
+  await mustBeFree(store, [room], days, 'from');
+  const steps = days.map((Night) => create('roomNight', ctx.id(), { Room: room.id, Night, Hold: 'Maintenance', Note: input.note }));
+  return command(ctx, steps, { id: steps[0].id, room: room.id, nights: days.length });
+}
+
+export async function unblockRoom(store, input, ctx) {
+  const room = await getOne(store, 'room', input.room, 'Choose a room.', 'room');
+  const from = later(dayFrom(input.from, 'from', 'first'), today(ctx));
+  const held = await listAll(store, 'roomNight', { where: { Room: room.id, Hold: 'Maintenance' }, state: 'Held' });
+  const nights = held.filter((n) => n.Night >= from && (isBlank(input.to) || n.Night < input.to));
+  if (nights.length === 0) fail(`Room ${room.Code} is not closed on those days.`, 'from');
+  return command(ctx, nights.map((n) => transition(n.id, 'Release')), { id: room.id, room: room.id, nights: nights.length });
+}

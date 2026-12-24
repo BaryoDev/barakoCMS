@@ -1,0 +1,110 @@
+/* The one place colours are named. Light first; dark follows the device unless data-theme on the root says otherwise. */
+:root {
+  color-scheme: light;
+  --ground: #ffffff;
+  --sunk: #f3f7f6;
+  --raised: #ffffff;
+  --ink: #12201e;
+  --muted: #4d5f5c;
+  --line: #d3dedb;
+  --line-strong: #7d918d;
+  --sea: #0a5750;
+  --sea-strong: #073f3a;
+  --sea-tint: #e3f0ee;
+  --on-sea: #ffffff;
+  --rail: #0a4f49;
+  --rail-ink: #ffffff;
+  --rail-muted: #c2dcd8;
+  --rail-hover: #0f625a;
+  --rail-line: #2a6f68;
+  --act: #f2a32b;
+  --act-strong: #dd8d12;
+  --act-ink: #1d1503;
+  --act-line: #a8660a;
+  --good: #0b6b3e;
+  --good-tint: #e2f3e9;
+  --wait: #7a4b00;
+  --wait-tint: #fdf0d8;
+  --info: #1d5286;
+  --info-tint: #e4eef8;
+  --bad: #a8201a;
+  --bad-tint: #fce9e7;
+  --shade: #f1f5f4;
+  --scrim: rgb(6 32 30 / 0.45);
+
+  --gap: 8px;
+  --radius: 6px;
+  --control: 48px;
+  --font: Seravek, "Segoe UI Variable Text", "Segoe UI", Roboto, "Noto Sans", Ubuntu, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, "Roboto Mono", "DejaVu Sans Mono", monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --ground: #0e1615;
+    --sunk: #152120;
+    --raised: #172423;
+    --ink: #e9f1ef;
+    --muted: #a6b9b5;
+    --line: #2b3b39;
+    --line-strong: #6d827e;
+    --sea: #6cc9bd;
+    --sea-strong: #9adfd6;
+    --sea-tint: #17403c;
+    --on-sea: #06211e;
+    --rail: #0b302c;
+    --rail-ink: #f0f7f5;
+    --rail-muted: #a5cbc5;
+    --rail-hover: #12433e;
+    --rail-line: #1f524c;
+    --act: #f4ae45;
+    --act-strong: #ffc46b;
+    --act-ink: #1d1503;
+    --act-line: #f4ae45;
+    --good: #7fd6a4;
+    --good-tint: #143525;
+    --wait: #f0c068;
+    --wait-tint: #3a2c0f;
+    --info: #9cc6ef;
+    --info-tint: #17304a;
+    --bad: #ffa79f;
+    --bad-tint: #47201d;
+    --shade: #13201e;
+    --scrim: rgb(0 0 0 / 0.6);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ground: #0e1615;
+  --sunk: #152120;
+  --raised: #172423;
+  --ink: #e9f1ef;
+  --muted: #a6b9b5;
+  --line: #2b3b39;
+  --line-strong: #6d827e;
+  --sea: #6cc9bd;
+  --sea-strong: #9adfd6;
+  --sea-tint: #17403c;
+  --on-sea: #06211e;
+  --rail: #0b302c;
+  --rail-ink: #f0f7f5;
+  --rail-muted: #a5cbc5;
+  --rail-hover: #12433e;
+  --rail-line: #1f524c;
+  --act: #f4ae45;
+  --act-strong: #ffc46b;
+  --act-ink: #1d1503;
+  --act-line: #f4ae45;
+  --good: #7fd6a4;
+  --good-tint: #143525;
+  --wait: #f0c068;
+  --wait-tint: #3a2c0f;
+  --info: #9cc6ef;
+  --info-tint: #17304a;
+  --bad: #ffa79f;
+  --bad-tint: #47201d;
+  --shade: #13201e;
+  --scrim: rgb(0 0 0 / 0.6);
+}

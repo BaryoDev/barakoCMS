@@ -1,0 +1,79 @@
+import { html, useState, useEffect, useRef } from './ui.mjs';
+import { Icon } from './icons.mjs';
+import { Button } from './layout.mjs';
+import { errorText } from './errors.mjs';
+
+const MOST_ERRORS = 2;
+
+// Messages never leave on a timer: a person called away must still find out what was saved.
+export function makeToasts() {
+  let list = [];
+  let next = 1;
+  const listeners = new Set();
+  const change = (fn) => { list = fn(list); listeners.forEach((tell) => tell(list)); };
+  function add(tone, message) {
+    const shown = typeof message === 'string' ? { title: message } : message;
+    if (!shown) return 0;
+    const id = next++;
+    // News makes room for newer news. An error leaves only when it is closed, or when two newer ones push it out.
+    change((now) => [...now.filter((t) => t.tone === 'bad').slice(tone === 'bad' ? 1 - MOST_ERRORS : 0), ...now.filter((t) => tone === 'bad' && t.tone !== 'bad'), { ...shown, id, tone }]);
+    return id;
+  }
+  return {
+    good: (message) => add('good', message),
+    info: (message) => add('info', message),
+    bad: (error) => {
+      const { title, detail, todo } = error?.title ? error : errorText(error);
+      return add('bad', { title, detail: [detail, todo].filter(Boolean).join(' ') });
+    },
+    close: (id) => change((now) => now.filter((t) => t.id !== id)),
+    /** News follows a person to the next screen, where a save often leads, and is gone on the one after that. */
+    moved: () => change((now) => now.filter((t) => t.tone === 'bad' || !t.moved).map((t) => ({ ...t, moved: true }))),
+    clear: () => change(() => []),
+    list: () => list,
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+  };
+}
+
+export const toasts = makeToasts();
+export const useToast = () => toasts;
+
+function Toast({ toast, close }) {
+  const act = (fn) => async () => { close(); try { await fn(); } catch (error) { toasts.bad(error); } };
+  return html`<li class=${`toast tone-${toast.tone}`} role=${toast.tone === 'bad' ? 'alert' : 'status'}>
+    <${Icon} name=${{ good: 'check', bad: 'warn' }[toast.tone] ?? 'info'} size=${22} />
+    <div class="toast-text"><strong>${toast.title}</strong>${toast.detail && html`<p>${toast.detail}</p>`}</div>
+    <${Button} quiet icon="close" class="toast-close" aria-label=${`Close message: ${toast.title}`} onClick=${close} />
+    ${(toast.open || toast.undo) && html`<div class="toast-actions">
+      ${toast.open && html`<${Button} quiet onClick=${act(toast.open)}>${toast.openLabel ?? 'Open'}<//>`}
+      ${toast.undo && html`<${Button} quiet icon="undo" onClick=${act(toast.undo)}>${toast.undoLabel ?? 'Undo'}<//>`}
+    </div>`}
+  </li>`;
+}
+
+/** Tells the style sheet how high the messages are, so that whatever sticks to the bottom moves up and nothing stays under them. */
+function useReservedRoom(list, wanted) {
+  useEffect(() => {
+    if (!wanted) return undefined;
+    const root = document.documentElement;
+    const measure = () => root.style.setProperty('--messages', `${list.current?.offsetHeight ?? 0}px`);
+    const watch = new ResizeObserver(() => {
+      measure();
+      const at = document.activeElement;
+      if (at?.closest('.content') && !document.querySelector('dialog[open]')) at.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
+    measure();
+    watch.observe(list.current);
+    return () => { watch.disconnect(); root.style.removeProperty('--messages'); };
+  }, []);
+}
+
+/** reserve: this is the list at the foot of the page, not one inside a dialog. */
+export function ToastList({ since = 0, reserve = false }) {
+  const holder = useRef(null);
+  useReservedRoom(holder, reserve);
+  const [list, setList] = useState(toasts.list());
+  useEffect(() => { setList(toasts.list()); return toasts.subscribe(setList); }, []);
+  const shown = list.filter((t) => t.id > since);
+  return html`<ul class="toasts" ref=${holder} aria-label="Messages">${shown.map((t) => html`<${Toast} key=${t.id} toast=${t} close=${() => toasts.close(t.id)} />`)}</ul>`;
+}

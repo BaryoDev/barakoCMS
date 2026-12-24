@@ -1,0 +1,49 @@
+import { isUncertain } from './errors.mjs';
+
+const KEPT_HERE = 'No internet: it is kept on this device and sent by itself later. Its number comes then.';
+
+function withQueue(said) {
+  const message = typeof said === 'string' ? { title: said } : said;
+  return { ...message, detail: [message.detail, KEPT_HERE].filter(Boolean).join(' ') };
+}
+
+/**
+ * Wraps the engine's run. When an answer is lost, nobody knows whether the server saved. The next try of the same command with the
+ * same input is given the same ids and the same time, so it builds the same batch and the server answers it once.
+ */
+export function makeRunner({ submit, ctx, toasts }) {
+  const uncertain = new Map();
+  const names = new WeakMap();
+  let count = 0;
+  const nameOf = (command) => {
+    if (!names.has(command)) names.set(command, `${command.name}#${count++}`);
+    return names.get(command);
+  };
+
+  return async function run(command, input = {}, options = {}) {
+    const about = `${ctx.tenant.id}|${ctx.user.id}|${nameOf(command)}|${JSON.stringify(input)}`;
+    const attempt = uncertain.get(about) ?? { ids: [], now: ctx.now, businessDate: ctx.businessDate };
+    let taken = 0;
+    const fixed = {
+      now: attempt.now,
+      businessDate: attempt.businessDate,
+      user: ctx.user,
+      tenant: ctx.tenant,
+      shift: ctx.shift,
+      settings: ctx.settings,
+      update: ctx.update,
+      id: () => (attempt.ids[taken] ?? (attempt.ids[taken] = ctx.id()), attempt.ids[taken++]),
+    };
+    let result;
+    try {
+      result = await submit(command, input, fixed);
+    } catch (error) {
+      if (isUncertain(error)) uncertain.set(about, attempt); else uncertain.delete(about);
+      throw error;
+    }
+    uncertain.delete(about);
+    const said = typeof options.saved === 'function' ? options.saved(result) : options.saved;
+    if (said) toasts.good(result?.queued ? withQueue(said) : said);
+    return result;
+  };
+}

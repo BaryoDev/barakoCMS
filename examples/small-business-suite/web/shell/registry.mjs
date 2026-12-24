@@ -1,0 +1,59 @@
+// The parts of the menu, in the order they are shown.
+const KNOWN = {
+  hotel: { title: 'Hotel', icon: 'hotel', order: 10 },
+  pos: { title: 'Till', icon: 'till', order: 20 },
+  inventory: { title: 'Stock', icon: 'stock', order: 30 },
+  construction: { title: 'Projects', icon: 'projects', order: 40 },
+  books: { title: 'Books', icon: 'books', order: 50 },
+  reports: { title: 'Reports', icon: 'reports', order: 60 },
+  setup: { title: 'Setup', icon: 'setup', order: 70 },
+};
+const SEES_ALL = ['owner', 'admin', 'superadmin'];
+const ALWAYS = ['reports', 'setup'];
+const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+const plainRole = (role) => String(role ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+export function makeRegistry() {
+  const parts = new Map();
+
+  function registerPart({ id, title, icon, order, screens = [] }) {
+    if (!NAME.test(id)) throw new Error(`Part id "${id}" may hold only small letters, digits and single hyphens.`);
+    const part = parts.get(id) ?? { id, title: id, icon: 'dot', order: 100, ...KNOWN[id], screens: [] };
+    if (title) part.title = title;
+    if (icon) part.icon = icon;
+    if (order !== undefined) part.order = order;
+    for (const screen of screens) {
+      const route = screen.id.startsWith(`${id}-`) ? screen.id : `${id}-${screen.id}`;
+      if (!NAME.test(route)) throw new Error(`Screen id "${screen.id}" may hold only small letters, digits and single hyphens.`);
+      if (typeof screen.component !== 'function') throw new Error(`Screen "${route}" has no component.`);
+      if (findScreen(route) || part.screens.some((s) => s.route === route)) throw new Error(`Screen "${route}" is registered twice.`);
+      part.screens.push({ order: 50, ...screen, route, part: id });
+    }
+    part.screens.sort((a, b) => a.order - b.order);
+    parts.set(id, part);
+    return part;
+  }
+
+  const findScreen = (route) => [...parts.values()].flatMap((p) => p.screens).find((s) => s.route === route) ?? null;
+
+  /** only: the ids of the parts a business uses, or nothing for all of them. Reports and Setup are always there. */
+  function visibleParts(roles, only) {
+    return [...parts.values()]
+      .filter((part) => !only || only.includes(part.id) || ALWAYS.includes(part.id))
+      .map((part) => ({ ...part, screens: part.screens.filter((s) => !s.hidden && mayOpen(s, roles)) }))
+      .filter((part) => part.screens.length > 0)
+      .sort((a, b) => a.order - b.order);
+  }
+
+  return { registerPart, findScreen, visibleParts, parts: () => [...parts.values()] };
+}
+
+export function mayOpen(screen, roles) {
+  const held = [roles].flat().map(plainRole);
+  if (!screen.roles?.length || held.some((r) => SEES_ALL.includes(r))) return true;
+  return screen.roles.some((r) => held.includes(plainRole(r)));
+}
+
+export const registry = makeRegistry();
+export const { registerPart, findScreen, visibleParts } = registry;

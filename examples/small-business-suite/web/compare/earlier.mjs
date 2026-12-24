@@ -33,3 +33,5 @@ export const receiptsDatedShiftDayOnly = ({ payments, day }) => total(payments.f
 
 export const accountingDebitsLessCredits = ({ openingCash, received, seniorOff, grossCredited }) =>
   D(openingCash).add(total(received)).add(D(seniorOff)).sub(D(grossCredited));
+
+export const revenueOnDayOfLeaving = ({ nights, leaves, from, to }) => (leaves >= from && leaves <= to ? total(nights) : D(0));

@@ -1,0 +1,1416 @@
+{
+ "version": 1,
+ "package": {
+  "name": "mini-business",
+  "version": "0.1.0",
+  "title": "Mini business",
+  "requires": {
+   "core": ">=5.0.0"
+  }
+ },
+ "contentTypes": {
+  "settings": {
+   "displayName": "Settings",
+   "isSingleton": true,
+   "fields": [
+    {
+     "name": "Name",
+     "displayName": "Name",
+     "type": "string",
+     "isRequired": true
+    },
+    {
+     "name": "Open",
+     "displayName": "Open",
+     "type": "bool",
+     "defaultValue": true
+    },
+    {
+     "name": "Rate",
+     "displayName": "Rate",
+     "type": "decimal",
+     "defaultValue": 0.12
+    },
+    {
+     "name": "Tags",
+     "displayName": "Tags",
+     "type": "choice",
+     "multiple": true,
+     "options": [
+      {
+       "value": "Hotel",
+       "label": "Hotel"
+      },
+      {
+       "value": "Shop",
+       "label": "Shop"
+      }
+     ],
+     "defaultValue": [
+      "Hotel"
+     ]
+    }
+   ]
+  },
+  "room": {
+   "displayName": "Room",
+   "fields": [
+    {
+     "name": "Code",
+     "displayName": "Code",
+     "type": "string",
+     "isRequired": true
+    },
+    {
+     "name": "Number",
+     "displayName": "Number",
+     "type": "string"
+    },
+    {
+     "name": "Rate",
+     "displayName": "Rate",
+     "type": "money",
+     "currency": "PHP",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0,
+      "max": 100000
+     }
+    },
+    {
+     "name": "RateWithTax",
+     "displayName": "RateWithTax",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "round(Rate * 1.12, 2)"
+     }
+    },
+    {
+     "name": "Note",
+     "displayName": "Note",
+     "type": "text"
+    }
+   ],
+   "uniqueness": [
+    {
+     "name": "OneCode",
+     "fields": [
+      "Code"
+     ]
+    }
+   ]
+  },
+  "roomNight": {
+   "displayName": "Room night",
+   "fields": [
+    {
+     "name": "Room",
+     "displayName": "Room",
+     "type": "reference",
+     "referenceType": "room",
+     "isRequired": true
+    },
+    {
+     "name": "Night",
+     "displayName": "Night",
+     "type": "string",
+     "isRequired": true
+    },
+    {
+     "name": "Guest",
+     "displayName": "Guest",
+     "type": "string"
+    }
+   ],
+   "lifecycle": {
+    "states": [
+     "Held",
+     "Released"
+    ],
+    "initialState": "Held",
+    "transitions": [
+     {
+      "name": "Release",
+      "from": "Held",
+      "to": "Released"
+     },
+     {
+      "name": "HoldAgain",
+      "from": "Released",
+      "to": "Held"
+     }
+    ]
+   },
+   "uniqueness": [
+    {
+     "name": "OneGuestPerRoomNight",
+     "fields": [
+      "Room",
+      "Night"
+     ],
+     "whenState": "Held"
+    }
+   ],
+   "rules": [
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "Night",
+       "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+       "message": "Night must be a date written year-month-day."
+      }
+     ],
+     "message": "Check the date."
+    }
+   ]
+  },
+  "shift": {
+   "displayName": "Shift",
+   "fields": [
+    {
+     "name": "Number",
+     "displayName": "Number",
+     "type": "string"
+    },
+    {
+     "name": "Drawer",
+     "displayName": "Drawer",
+     "type": "string",
+     "isRequired": true
+    },
+    {
+     "name": "OpeningCash",
+     "displayName": "OpeningCash",
+     "type": "money",
+     "currency": "PHP",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {
+     "name": "CountedCash",
+     "displayName": "Counted cash",
+     "type": "money",
+     "currency": "PHP"
+    },
+    {
+     "name": "OverShort",
+     "displayName": "OverShort",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "CountedCash - OpeningCash"
+     }
+    },
+    {
+     "name": "Note",
+     "displayName": "Note",
+     "type": "text"
+    }
+   ],
+   "lifecycle": {
+    "states": [
+     "Open",
+     "Closed"
+    ],
+    "initialState": "Open",
+    "transitions": [
+     {
+      "name": "Close",
+      "from": "Open",
+      "to": "Closed",
+      "requiredFields": [
+       "CountedCash"
+      ],
+      "optionalFields": [
+       "Note"
+      ]
+     }
+    ]
+   },
+   "uniqueness": [
+    {
+     "name": "OneOpenShiftPerDrawer",
+     "fields": [
+      "Drawer"
+     ],
+     "whenState": "Open"
+    }
+   ],
+   "rules": [
+    {
+     "name": "explain-a-difference",
+     "when": "Transition",
+     "transition": "Close",
+     "if": [
+      {
+       "kind": "field",
+       "field": "CountedCash",
+       "op": "ne",
+       "value": "{{OpeningCash}}"
+      }
+     ],
+     "all": [
+      {
+       "kind": "length",
+       "field": "Note",
+       "op": "gte",
+       "value": "5"
+      }
+     ],
+     "message": "Say why {{CountedCash}} was counted and {{= OpeningCash }} was expected."
+    }
+   ]
+  },
+  "charge": {
+   "displayName": "Charge",
+   "fields": [
+    {
+     "name": "Shift",
+     "displayName": "Shift",
+     "type": "reference",
+     "referenceType": "shift",
+     "isRequired": true
+    },
+    {
+     "name": "What",
+     "displayName": "What",
+     "type": "string",
+     "isRequired": true
+    },
+    {
+     "name": "Qty",
+     "displayName": "Qty",
+     "type": "decimal",
+     "isRequired": true
+    },
+    {
+     "name": "Price",
+     "displayName": "Price",
+     "type": "money",
+     "currency": "PHP",
+     "isRequired": true,
+     "scale": 4
+    },
+    {
+     "name": "VatRate",
+     "displayName": "VatRate",
+     "type": "decimal"
+    },
+    {
+     "name": "Discount",
+     "displayName": "Discount",
+     "type": "choice",
+     "options": [
+      {
+       "value": "None",
+       "label": "None"
+      },
+      {
+       "value": "Senior",
+       "label": "Senior"
+      },
+      {
+       "value": "Staff",
+       "label": "Staff"
+      }
+     ]
+    },
+    {
+     "name": "DiscountId",
+     "displayName": "DiscountId",
+     "type": "string",
+     "validationRules": {
+      "requiredWhen": {
+       "Discount": {
+        "_in": [
+         "Senior"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "name": "Senior",
+     "displayName": "Senior",
+     "type": "bool"
+    },
+    {
+     "name": "Gross",
+     "displayName": "Gross",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "round(Qty * Price, 2)"
+     }
+    },
+    {
+     "name": "Due",
+     "displayName": "Due",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "iif(coalesce(Senior, false), round(Gross / (1 + coalesce(VatRate, 0)) * 0.8, 2), Gross)"
+     }
+    },
+    {
+     "name": "Vat",
+     "displayName": "Vat",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "iif(coalesce(Senior, false), 0, round(Due - Due / (1 + coalesce(VatRate, 0)), 2))"
+     }
+    },
+    {
+     "name": "Share",
+     "displayName": "Share",
+     "type": "decimal",
+     "computed": {
+      "expression": "Due / 3"
+     }
+    },
+    {
+     "name": "Points",
+     "displayName": "Points",
+     "type": "int",
+     "computed": {
+      "expression": "Due / 100"
+     }
+    },
+    {
+     "name": "Label",
+     "displayName": "Label",
+     "type": "string",
+     "computed": {
+      "expression": "concat(What, \" x \", Qty)"
+     }
+    },
+    {
+     "name": "PaidAt",
+     "displayName": "PaidAt",
+     "type": "datetime"
+    },
+    {
+     "name": "DueOn",
+     "displayName": "DueOn",
+     "type": "date",
+     "computed": {
+      "expression": "adddays(PaidAt, 30)"
+     }
+    },
+    {
+     "name": "VoidReason",
+     "displayName": "Void reason",
+     "type": "text"
+    }
+   ],
+   "lifecycle": {
+    "states": [
+     "Posted",
+     "Amended",
+     "Voided"
+    ],
+    "initialState": "Posted",
+    "transitions": [
+     {
+      "name": "Amend",
+      "from": "Posted",
+      "to": "Amended",
+      "requiredFields": [
+       "Qty"
+      ],
+      "optionalFields": [
+       "Discount",
+       "DiscountId",
+       "Senior"
+      ]
+     },
+     {
+      "name": "Void",
+      "from": "Posted",
+      "to": "Voided",
+      "requiredFields": [
+       "VoidReason"
+      ]
+     }
+    ]
+   },
+   "rules": [
+    {
+     "name": "shift-open",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "state",
+       "ref": "{{Shift}}",
+       "contentType": "shift",
+       "op": "eq",
+       "value": "Open"
+      }
+     ],
+     "message": "This shift is closed. Open a shift first."
+    },
+    {
+     "name": "amend-while-open",
+     "when": "Transition",
+     "transition": "Amend",
+     "all": [
+      {
+       "kind": "state",
+       "ref": "{{Shift}}",
+       "contentType": "shift",
+       "op": "eq",
+       "value": "Open"
+      },
+      {
+       "kind": "changed",
+       "field": "Qty",
+       "message": "The quantity is the same."
+      }
+     ],
+     "message": "This shift is closed."
+    }
+   ]
+  },
+  "payment": {
+   "displayName": "Payment",
+   "fields": [
+    {
+     "name": "Number",
+     "displayName": "Number",
+     "type": "string"
+    },
+    {
+     "name": "Kind",
+     "displayName": "Kind",
+     "type": "choice",
+     "options": [
+      {
+       "value": "Payment",
+       "label": "Payment"
+      },
+      {
+       "value": "Deposit",
+       "label": "Deposit"
+      },
+      {
+       "value": "DepositUse",
+       "label": "DepositUse"
+      },
+      {
+       "value": "Refund",
+       "label": "Refund"
+      }
+     ],
+     "isRequired": true
+    },
+    {
+     "name": "Folio",
+     "displayName": "Folio",
+     "type": "string",
+     "isRequired": true
+    },
+    {
+     "name": "Amount",
+     "displayName": "Amount",
+     "type": "money",
+     "currency": "PHP",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0.01
+     }
+    },
+    {
+     "name": "RefundOf",
+     "displayName": "RefundOf",
+     "type": "reference",
+     "referenceType": "payment"
+    },
+    {
+     "name": "Seq",
+     "displayName": "Seq",
+     "type": "int"
+    },
+    {
+     "name": "Method",
+     "displayName": "Method",
+     "type": "string",
+     "isRequired": true
+    },
+    {
+     "name": "Reference",
+     "displayName": "Reference",
+     "type": "string"
+    },
+    {
+     "name": "VoidReason",
+     "displayName": "VoidReason",
+     "type": "text"
+    }
+   ],
+   "lifecycle": {
+    "states": [
+     "Posted",
+     "Voided"
+    ],
+    "initialState": "Posted",
+    "transitions": [
+     {
+      "name": "Void",
+      "from": "Posted",
+      "to": "Voided",
+      "requiredFields": [
+       "VoidReason"
+      ]
+     }
+    ]
+   },
+   "uniqueness": [
+    {
+     "name": "OnePlaceInTheBill",
+     "fields": [
+      "Folio",
+      "Seq"
+     ]
+    }
+   ],
+   "rules": [
+    {
+     "name": "deposit-left",
+     "when": "Save",
+     "if": [
+      {
+       "kind": "field",
+       "field": "Kind",
+       "op": "eq",
+       "value": "DepositUse"
+      }
+     ],
+     "let": [
+      {
+       "kind": "sum",
+       "contentType": "payment",
+       "where": "Folio={{Folio}};Kind=Deposit",
+       "state": "Posted",
+       "sum": "Amount",
+       "as": "taken"
+      },
+      {
+       "kind": "sum",
+       "contentType": "payment",
+       "where": "Folio={{Folio}};Kind=DepositUse",
+       "state": "Posted",
+       "sum": "Amount",
+       "as": "used"
+      },
+      {
+       "kind": "value",
+       "value": "{{= let.taken - let.used }}",
+       "as": "left"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "let.left",
+       "op": "gte",
+       "value": "{{Amount}}"
+      }
+     ],
+     "message": "Only {{let.left}} of the deposit is left."
+    },
+    {
+     "name": "refund-within-payment",
+     "when": "Save",
+     "if": [
+      {
+       "kind": "field",
+       "field": "Kind",
+       "op": "eq",
+       "value": "Refund"
+      }
+     ],
+     "let": [
+      {
+       "kind": "field",
+       "ref": "{{RefundOf}}",
+       "contentType": "payment",
+       "field": "Amount",
+       "as": "paid"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "RefundOf",
+       "op": "notEmpty",
+       "value": ""
+      },
+      {
+       "kind": "field",
+       "field": "let.paid",
+       "op": "gte",
+       "value": "{{Amount}}"
+      }
+     ],
+     "message": "Only {{let.paid}} was paid."
+    }
+   ]
+  },
+  "account": {
+   "displayName": "Account",
+   "fields": [
+    {
+     "name": "Code",
+     "displayName": "Code",
+     "type": "string",
+     "isRequired": true
+    },
+    {
+     "name": "Name",
+     "displayName": "Name",
+     "type": "string",
+     "isRequired": true
+    }
+   ],
+   "uniqueness": [
+    {
+     "name": "OneCode",
+     "fields": [
+      "Code"
+     ]
+    }
+   ]
+  },
+  "periodClose": {
+   "displayName": "Month closed",
+   "fields": [
+    {
+     "name": "Period",
+     "displayName": "Period",
+     "type": "string",
+     "isRequired": true
+    }
+   ],
+   "lifecycle": {
+    "states": [
+     "Closed",
+     "Reopened"
+    ],
+    "initialState": "Closed",
+    "transitions": [
+     {
+      "name": "Reopen",
+      "from": "Closed",
+      "to": "Reopened"
+     }
+    ]
+   },
+   "uniqueness": [
+    {
+     "name": "OncePerMonth",
+     "fields": [
+      "Period"
+     ],
+     "whenState": "Closed"
+    }
+   ]
+  },
+  "journal": {
+   "displayName": "Journal entry",
+   "fields": [
+    {
+     "name": "Number",
+     "displayName": "Number",
+     "type": "string"
+    },
+    {
+     "name": "BusinessDate",
+     "displayName": "BusinessDate",
+     "type": "string",
+     "isRequired": true
+    },
+    {
+     "name": "Period",
+     "displayName": "Period",
+     "type": "string",
+     "isRequired": true
+    },
+    {
+     "name": "Key",
+     "displayName": "Key",
+     "type": "string",
+     "isRequired": true
+    },
+    {
+     "name": "Lines",
+     "displayName": "Lines",
+     "type": "json",
+     "isRequired": true,
+     "jsonSchema": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 50,
+      "items": {
+       "type": "object",
+       "required": [
+        "Account",
+        "Debit",
+        "Credit"
+       ],
+       "additionalProperties": false,
+       "properties": {
+        "Account": {
+         "type": "string",
+         "minLength": 1
+        },
+        "Debit": {
+         "type": "number",
+         "minimum": 0
+        },
+        "Credit": {
+         "type": "number",
+         "minimum": 0
+        },
+        "Memo": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    }
+   ],
+   "uniqueness": [
+    {
+     "name": "PostedOnce",
+     "fields": [
+      "Key"
+     ]
+    }
+   ],
+   "rules": [
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "BusinessDate",
+       "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+       "message": "BusinessDate must be a date written year-month-day."
+      }
+     ],
+     "message": "Check the date."
+    },
+    {
+     "name": "balanced",
+     "when": "Save",
+     "let": [
+      {
+       "kind": "value",
+       "value": "{{= round(sum(Lines.Debit), 2) }}",
+       "as": "debit"
+      },
+      {
+       "kind": "value",
+       "value": "{{= round(sum(Lines.Credit), 2) }}",
+       "as": "credit"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "let.debit",
+       "op": "gte",
+       "value": "{{let.credit}}"
+      },
+      {
+       "kind": "field",
+       "field": "let.debit",
+       "op": "lte",
+       "value": "{{let.credit}}"
+      }
+     ],
+     "message": "Debits are {{let.debit}} and credits are {{let.credit}}. They must be equal."
+    },
+    {
+     "name": "accounts-exist",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "member",
+       "field": "Lines.Account",
+       "of": "Code",
+       "contentType": "account"
+      }
+     ],
+     "message": "An account on this entry is not in the chart of accounts."
+    },
+    {
+     "name": "one-side",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "each",
+       "field": "Lines",
+       "each": [
+        {
+         "kind": "field",
+         "field": "Credit",
+         "op": "lte",
+         "value": "0",
+         "if": [
+          {
+           "kind": "field",
+           "field": "Debit",
+           "op": "gt",
+           "value": "0"
+          }
+         ],
+         "message": "{{Account}} in {{parent.Key}} has both a debit and a credit."
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "month-open",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "related",
+       "contentType": "periodClose",
+       "where": "Period={{Period}}",
+       "state": "Closed",
+       "negate": true
+      }
+     ],
+     "message": "The month {{Period}} is closed."
+    }
+   ]
+  },
+  "ticket": {
+   "displayName": "Ticket",
+   "fields": [
+    {
+     "name": "Title",
+     "displayName": "Title",
+     "type": "string",
+     "isRequired": true,
+     "validationRules": {
+      "minLength": 3,
+      "maxLength": 40
+     }
+    },
+    {
+     "name": "Code",
+     "displayName": "Code",
+     "type": "string",
+     "validationRules": {
+      "pattern": "^[A-Z]{2}-[0-9]+$"
+     }
+    },
+    {
+     "name": "Email",
+     "displayName": "Email",
+     "type": "email"
+    },
+    {
+     "name": "Site",
+     "displayName": "Site",
+     "type": "url"
+    },
+    {
+     "name": "On",
+     "displayName": "On",
+     "type": "date",
+     "validationRules": {
+      "min": "2020-01-01"
+     }
+    },
+    {
+     "name": "At",
+     "displayName": "At",
+     "type": "datetime"
+    },
+    {
+     "name": "Hour",
+     "displayName": "Hour",
+     "type": "time"
+    },
+    {
+     "name": "Count",
+     "displayName": "Count",
+     "type": "int",
+     "validationRules": {
+      "min": 1,
+      "max": 10
+     }
+    },
+    {
+     "name": "Done",
+     "displayName": "Done",
+     "type": "bool"
+    },
+    {
+     "name": "Tags",
+     "displayName": "Tags",
+     "type": "choice",
+     "multiple": true,
+     "options": [
+      {
+       "value": "Red",
+       "label": "Red"
+      },
+      {
+       "value": "Green",
+       "label": "Green"
+      },
+      {
+       "value": "Blue",
+       "label": "Blue"
+      }
+     ]
+    },
+    {
+     "name": "Needs",
+     "displayName": "Needs",
+     "type": "choice",
+     "multiple": true,
+     "options": [
+      {
+       "value": "Red",
+       "label": "Red"
+      },
+      {
+       "value": "Green",
+       "label": "Green"
+      },
+      {
+       "value": "Blue",
+       "label": "Blue"
+      }
+     ]
+    },
+    {
+     "name": "Rooms",
+     "displayName": "Rooms",
+     "type": "reference",
+     "referenceType": "room",
+     "multiple": true
+    },
+    {
+     "name": "Items",
+     "displayName": "Items",
+     "type": "json"
+    },
+    {
+     "name": "Extra",
+     "displayName": "Extra",
+     "type": "object"
+    },
+    {
+     "name": "Day",
+     "displayName": "Day",
+     "type": "string"
+    },
+    {
+     "name": "By",
+     "displayName": "By",
+     "type": "string"
+    },
+    {
+     "name": "Barcode",
+     "displayName": "Barcode",
+     "type": "string"
+    }
+   ],
+   "lifecycle": {
+    "states": [
+     "New",
+     "Working",
+     "Finished"
+    ],
+    "initialState": "New",
+    "transitions": [
+     {
+      "name": "Start",
+      "from": "New",
+      "to": "Working",
+      "optionalFields": [
+       "Tags",
+       "Count"
+      ]
+     },
+     {
+      "name": "Finish",
+      "from": "Working",
+      "to": "Finished",
+      "requiredFields": [
+       "Done"
+      ]
+     }
+    ]
+   },
+   "rules": [
+    {
+     "name": "barcode-once",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "unique",
+       "field": "Barcode",
+       "normalise": [
+        "trim",
+        "lower"
+       ]
+      }
+     ],
+     "message": "Another ticket has the barcode {{Barcode}}."
+    },
+    {
+     "name": "distinct-items",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "distinct",
+       "field": "Items.Sku",
+       "normalise": [
+        "lower"
+       ]
+      }
+     ],
+     "message": "An item is listed twice."
+    },
+    {
+     "name": "few-items",
+     "when": "Save",
+     "if": [
+      {
+       "kind": "field",
+       "field": "Items",
+       "op": "notEmpty",
+       "value": ""
+      }
+     ],
+     "all": [
+      {
+       "kind": "itemCount",
+       "field": "Items",
+       "op": "lte",
+       "value": "3"
+      }
+     ],
+     "message": "At most three items."
+    },
+    {
+     "name": "has-what-it-needs",
+     "when": "Save",
+     "if": [
+      {
+       "kind": "field",
+       "field": "Needs",
+       "op": "notEmpty",
+       "value": ""
+      }
+     ],
+     "all": [
+      {
+       "kind": "covers",
+       "field": "Tags",
+       "of": "Needs"
+      }
+     ],
+     "message": "A tag it needs is missing."
+    },
+    {
+     "name": "no-more-than-four-open",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "count",
+       "where": "Title={{Title}}",
+       "state": "New,Working",
+       "op": "lt",
+       "value": "4"
+      }
+     ],
+     "message": "Four tickets named {{Title}} are open."
+    },
+    {
+     "name": "stamp",
+     "when": "Save",
+     "set": {
+      "Day": "$TODAY",
+      "By": "$CURRENT_USER"
+     },
+     "timeZone": "Asia/Manila"
+    },
+    {
+     "name": "tags-only-grow",
+     "when": "Transition",
+     "inState": "New",
+     "if": [
+      {
+       "kind": "changed",
+       "field": "Count"
+      }
+     ],
+     "all": [
+      {
+       "kind": "stored",
+       "field": "Count",
+       "op": "lt",
+       "value": "{{Count}}"
+      }
+     ],
+     "message": "The count went from {{Count}} down."
+    }
+   ]
+  }
+ },
+ "numbering": {
+  "shift": {
+   "field": "Number",
+   "prefix": "SH-",
+   "padding": 4,
+   "reset": "never",
+   "strategy": "gapless"
+  },
+  "payment": {
+   "field": "Number",
+   "prefix": "PAY-",
+   "padding": 5,
+   "reset": "monthly",
+   "timeZoneId": "Asia/Manila",
+   "strategy": "gapless"
+  },
+  "journal": {
+   "field": "Number",
+   "prefix": "JE-",
+   "padding": 6,
+   "reset": "yearly",
+   "timeZoneId": "Asia/Manila",
+   "strategy": "gapless"
+  }
+ },
+ "roles": {
+  "Owner": {
+   "description": "Does everything",
+   "systemCapabilities": []
+  },
+  "Clerk": {
+   "description": "Takes charges and payments",
+   "systemCapabilities": []
+  }
+ },
+ "permissionRules": {
+  "Owner/settings": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Owner/room": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Clerk/room": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/roomNight": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Release": {
+     "enabled": true
+    },
+    "HoldAgain": {
+     "enabled": true
+    }
+   }
+  },
+  "Clerk/roomNight": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/shift": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Close": {
+     "enabled": true
+    }
+   }
+  },
+  "Clerk/shift": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Close": {
+     "enabled": true
+    }
+   }
+  },
+  "Owner/charge": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Amend": {
+     "enabled": true
+    },
+    "Void": {
+     "enabled": true
+    }
+   }
+  },
+  "Clerk/charge": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/payment": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Void": {
+     "enabled": true
+    }
+   }
+  },
+  "Clerk/payment": {
+   "create": {
+    "enabled": true,
+    "conditions": {
+     "Kind": {
+      "_ne": "Refund"
+     }
+    }
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/account": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Owner/periodClose": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Reopen": {
+     "enabled": true
+    }
+   }
+  },
+  "Owner/journal": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Clerk/journal": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/ticket": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Start": {
+     "enabled": true
+    },
+    "Finish": {
+     "enabled": true
+    }
+   }
+  },
+  "Clerk/ticket": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true,
+    "conditions": {
+     "$createdBy": {
+      "_eq": "$CURRENT_USER"
+     }
+    }
+   },
+   "transitions": {
+    "Start": {
+     "enabled": true
+    }
+   }
+  }
+ }
+}

@@ -666,6 +666,29 @@
       }
      ],
      "message": "Only {{let.left}} of that payment can still be refunded."
+    },
+    {
+     "name": "written-once",
+     "when": "Save",
+     "all": [
+      {"kind":"state","op":"empty"}
+     ],
+     "message": "A payment is never edited. Void it and enter it again."
+    },
+    {
+     "name": "void-in-open-shift",
+     "when": "Transition",
+     "transition": "Void",
+     "all": [
+      {
+       "kind": "state",
+       "ref": "{{Shift}}",
+       "contentType": "shift",
+       "op": "eq",
+       "value": "Open"
+      }
+     ],
+     "message": "That shift is closed, so its report is final. Enter a refund instead."
     }
    ]
   },

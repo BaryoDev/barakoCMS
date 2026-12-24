@@ -1,0 +1,148 @@
+// What happens to a sale later: goods brought back, and money collected on an account. Both are new entries on the day they happen; the sale stays as it was.
+import {
+  ZERO, amountFrom, command, create, dec, fail, isBlank, itemsFor, listAll, nowText, orZero, peso, qtyFrom, reasonOf, shareOf, stored, sumOf, transition, unitFor,
+} from '../../inventory/commands/common.mjs';
+import { bringIn, openLevels } from '../../inventory/commands/stock.mjs';
+import { loadSale, methodIn, openAccounts, paymentStep, positionOf, refundSteps, refundable, settle } from './money.mjs';
+import { discountOf } from './pricing.mjs';
+import { TOO_MANY, atTill } from './sell.mjs';
+
+/**
+ * { sale, reason, approvedBy, lines: [{ line, qty, damaged }] or 'all', refunds: [{ method, amount, reference }] }.
+ * Goods come back at the cost they left with; damaged goods do not go back on the shelf. What the customer still owes on this sale is taken off
+ * first, and only the rest is given back in money.
+ */
+export async function returnGoods(store, input, ctx) {
+  const { shift, at } = await atTill(store, ctx);
+  const loaded = await loadSale(store, input.sale);
+  const { sale } = loaded;
+  if (sale.Kind === 'Return' || sale.state !== 'Completed') fail('Only a finished sale can have goods returned.', 'sale');
+  if (!input.approvedBy) fail('A return needs someone who approves it.', 'approvedBy');
+  const chosen = chooseLines(loaded, input.lines);
+  const items = await itemsFor(store, chosen.map(({ line }) => line.Item));
+  const levels = await openLevels(store, chosen.filter(({ line }) => line.Level).map(({ line }) => ({ item: items.get(line.Item), location: line.Location })));
+
+  const id = at.id();
+  const head = create('sale', id, {
+    Key: id, Kind: 'Return', ReturnOf: sale.id, Customer: sale.Customer, CustomerName: sale.CustomerName, Shift: shift.id, Cashier: input.cashier ?? shift.Cashier, Location: sale.Location,
+    BusinessDate: shift.BusinessDate, OpenedAt: nowText(at), Reason: reasonOf(input, 'this return'), ApprovedBy: input.approvedBy,
+  });
+  const made = chosen.map((one, index) => ({ ...one, data: returnedLine(at, id, index + 1, one) }));
+  const total = sumOf(made, ({ data }) => store.preview('saleLine', data).LineTotal).neg();
+  const money = await giveBack(store, at, shift, loaded, { id, total, refunds: input.refunds });
+  const lines = made.flatMap(({ line, data, qty, before, damaged }) => {
+    const step = create('saleLine', at.id(), data);
+    if (!line.Level || damaged) return [step];
+    return bringIn(levels, items.get(line.Item), line.Location, qty.mul(line.Factor), shareOf(orZero(line.StockValue).neg(), line.Qty, before, qty), step);
+  });
+  const finish = transition(id, 'Complete', { Total: stored(total.neg()), CompletedAt: nowText(at), Tenders: money.steps.length, Shift: shift.id, Cashier: input.cashier ?? shift.Cashier, BusinessDate: shift.BusinessDate });
+  const all = loaded.lines.every((line) => made.filter((one) => one.line.id === line.id).reduce((left, one) => left.sub(one.qty), leftOf(loaded, line)).isZero());
+  const steps = [head, ...await basicGoodsBack(store, at, sale, id, made), ...money.steps, ...lines, finish, ...(all ? [transition(sale.id, 'MarkReturned')] : [])];
+  return command(at, steps, { id, sale: id, total: stored(total), refunded: stored(money.refunded), offAccount: stored(money.offAccount), warnings: levels.warnings }, TOO_MANY);
+}
+
+const returnedOf = ({ returns }, line) => sumOf(returns.flatMap((row) => row.lines).filter((back) => back.ReturnOf === line.id), 'Qty').neg();
+export const leftOf = (loaded, line) => dec(line.Qty).sub(returnedOf(loaded, line));
+
+function chooseLines(loaded, wanted) {
+  const asked = wanted === 'all' ? loaded.lines.map((line) => ({ line: line.id })).filter(({ line }) => !leftOf(loaded, loaded.lines.find((l) => l.id === line)).isZero()) : wanted;
+  if (!asked?.length) fail('Choose what is returned.', 'lines');
+  const seen = new Set();
+  return asked.map(({ line: id, qty: many, damaged = false }) => {
+    const line = loaded.lines.find((one) => one.id === id) ?? fail('That line is not on this sale.', 'lines');
+    if (seen.has(id)) fail('A line is on the list twice.', 'lines');
+    seen.add(id);
+    const left = leftOf(loaded, line);
+    const qty = isBlank(many) ? left : qtyFrom(many);
+    if (qty.cmp(left) > 0) fail(`Only ${left.toString()} of ${line.Description} can still be returned.`, 'qty');
+    return { line, qty, before: dec(line.Qty).sub(left), damaged };
+  });
+}
+
+/** The line that takes back part of a sold line: its share of what was paid, with the VAT that was in it and the discount that was given. */
+function returnedLine(at, sale, number, { line, qty, before, damaged }) {
+  return {
+    Sale: sale, LineNo: number, ReturnOf: line.id, Item: line.Item, Description: line.Description, Category: line.Category, Unit: line.Unit, Factor: line.Factor, Location: line.Location,
+    BusinessDate: at.businessDate, VatClass: line.VatClass, Qty: qty.neg().toNumber(), UnitPrice: unitFor(shareOf(line.LineTotal, line.Qty, before, qty), qty), PriceIncludesVat: true,
+    VatRate: line.RemovesVat ? 0 : line.VatRate, DiscountKind: line.DiscountKind, DiscountIds: line.DiscountIds, DiscountNames: line.DiscountNames,
+    DiscountBack: stored(shareOf(discountOf(line), line.Qty, before, qty)), UnitCost: damaged ? 0 : line.UnitCost,
+  };
+}
+
+async function giveBack(store, at, shift, loaded, { id, total, refunds }) {
+  const methods = await listAll(store, 'payMethod');
+  const sources = refundable(loaded);
+  const account = sources.filter((p) => p.Kind === 'OnAccount');
+  const owed = positionOf(loaded).owed;
+  const offAccount = account.length === 0 || owed.cmp(0) <= 0 ? ZERO : (owed.cmp(total) < 0 ? owed : total);
+  const refunded = total.sub(offAccount);
+  const to = { sale: id, customer: loaded.sale.Customer };
+  const steps = offAccount.isZero() ? [] : refundSteps(at, shift, account, { ...to, method: methodIn(methods, 'OnCredit'), amount: offAccount, seq: 1 });
+  if (!refunded.isZero()) {
+    if (!refunds?.length) fail(`Choose how ${peso(refunded)} is given back.`, 'method');
+    const money = sources.filter((p) => p.Kind !== 'OnAccount');
+    for (const { method, amount, payment } of settle(methods, refunds, refunded)) {
+      if (method.Kind === 'OnCredit') fail('Nothing more is owed on this sale. Give the money back.', 'method');
+      steps.push(...refundSteps(at, shift, money, { ...to, method, amount, payment, seq: steps.length + 1 }));
+    }
+  }
+  return { steps, refunded, offAccount };
+}
+
+/** Basic goods brought back in no longer count for the weekly amount. */
+async function basicGoodsBack(store, at, sale, id, made) {
+  const amount = sumOf(made, ({ line, qty, before }) => shareOf(line.BasicCovered, line.Qty, before, qty));
+  if (amount.isZero()) return [];
+  const [use] = await listAll(store, 'basicGoodsUse', { where: { Sale: sale.id }, state: 'Counted' });
+  return use ? [create('basicGoodsUse', at.id(), { Sale: id, IdNumber: use.IdNumber, Week: use.Week, Amount: stored(amount.neg()) })] : [];
+}
+
+/** { sale, reason, refunds: [{ method, amount }] }. Every deposit is given back. */
+export async function cancelLayaway(store, input, ctx) {
+  const { shift, at } = await atTill(store, ctx);
+  const loaded = await loadSale(store, input.sale);
+  const { sale, payments } = loaded;
+  if (sale.Kind !== 'Layaway' || sale.state !== 'Open') fail('This is not an open layaway.', 'sale');
+  const held = positionOf(loaded).deposit;
+  const steps = [];
+  const last = payments.reduce((top, p) => Math.max(top, p.Seq ?? 0), 0);
+  if (!held.isZero()) {
+    if (!input.refunds?.length) fail(`Choose how the deposit of ${peso(held)} is given back.`, 'method');
+    const sources = refundable(loaded);
+    for (const { method, amount, payment } of settle(await listAll(store, 'payMethod'), input.refunds, held)) {
+      if (method.Kind === 'OnCredit') fail('A deposit is given back in money.', 'method');
+      steps.push(...refundSteps(at, shift, sources, { sale: sale.id, customer: sale.Customer, method, amount, payment, seq: last + steps.length + 1 }));
+    }
+  }
+  return command(at, [...steps, transition(sale.id, 'Cancel', { EndReason: reasonOf(input, 'cancelling the layaway') })], { id: sale.id, refunded: stored(held) });
+}
+
+/**
+ * Money received later: { customer or sale, method, amount, tendered, reference }. Without a sale it pays the oldest first. Two tills cannot collect the
+ * same money twice: both would take the same place on the sale, and the server gives a place only once.
+ */
+export async function collect(store, input, ctx) {
+  const { shift, at } = await atTill(store, ctx);
+  if (!input.customer && !input.sale) fail('Choose who is paying.', 'customer');
+  const customer = input.customer ?? (await loadSale(store, input.sale)).sale.Customer;
+  const open = (await openAccounts(store, { customer })).filter((row) => row.owed.cmp(0) > 0 && (!input.sale || row.sale.id === input.sale));
+  const owed = sumOf(open, 'owed');
+  if (owed.isZero()) fail('Nothing is owed.', 'customer');
+  const wanted = amountFrom(input.amount) ?? owed;
+  if (wanted.cmp(owed) > 0) fail(`Only ${peso(owed)} is owed.`, 'amount');
+  const [paid] = settle(await listAll(store, 'payMethod'), [{ ...input, amount: wanted.toNumber() }], wanted);
+  if (paid.method.Kind === 'OnCredit') fail('Choose how the money was received.', 'method');
+  const steps = [];
+  let left = wanted;
+  for (const row of open) {
+    const amount = row.owed.cmp(left) < 0 ? row.owed : left;
+    if (amount.isZero()) break;
+    left = left.sub(amount);
+    const last = left.isZero();
+    const seq = row.payments.reduce((top, p) => Math.max(top, p.Seq ?? 0), 0) + 1;
+    steps.push(paymentStep(at, shift, {
+      kind: 'Payment', method: paid.method, amount, sale: row.sale.id, customer, seq, payment: input, given: paid.given && (last ? amount.add(paid.change) : amount), change: last ? paid.change : ZERO,
+    }));
+  }
+  return command(at, steps, { id: steps[0].id, payments: steps.map((step) => step.id), amount: stored(wanted), change: stored(paid.change), left: stored(owed.sub(wanted)) });
+}

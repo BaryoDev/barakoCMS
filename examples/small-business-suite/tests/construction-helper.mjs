@@ -1,0 +1,35 @@
+import { acceptEstimate, createEstimate, createProject, sendEstimate } from '../web/parts/construction/commands.mjs';
+
+/** 100 x 1,120.00 and 50 x 2,240.00, VAT inside: a contract of 224,000.00 that divides evenly. */
+export const PLAIN_ITEMS = [
+  { itemNo: 'A', division: 'Site works', description: 'Fill', unit: 'cu m', qty: 100, material: 1000 },
+  { itemNo: 'B', division: 'Masonry', description: 'Wall', unit: 'sq m', qty: 50, material: 1200, labour: 800 },
+];
+
+export async function signedProject(business, { items = PLAIN_ITEMS, terms = { retentionRate: 0.1, advanceRate: 0.15 }, rates = { vatRate: 0.12 } } = {}) {
+  const { id: project } = await business.do(createProject, { name: 'Sample house', customer: { LastName: 'Dela Cruz', FirstName: 'Juan' } });
+  const estimate = await business.do(createEstimate, { project, items, ...rates });
+  await business.do(sendEstimate, { estimate: estimate.id });
+  await business.do(acceptEstimate, { estimate: estimate.id, ...terms });
+  return { project, estimate: estimate.id, items: estimate.items };
+}
+
+export async function approvedVariation(business, project, items) {
+  const estimate = await business.do(createEstimate, { project, kind: 'Variation', items });
+  await business.do(sendEstimate, { estimate: estimate.id });
+  await business.do(acceptEstimate, { estimate: estimate.id });
+  return { estimate: estimate.id, items: estimate.items };
+}
+
+/** A raw entry, as a program that skips the commands would send it. */
+export const rawEntry = (project, seq, data, date = '2026-03-10') => ({
+  op: 'create', contentType: 'projectEntry', id: crypto.randomUUID(),
+  data: { Project: project, Seq: seq, BusinessDate: date, Period: date.slice(0, 7), Description: 'Raw', ...data },
+});
+
+/** A progress billing of whole items: [[item, contract amount, percent]]. */
+export function rawProgress(project, seq, lines, previous, more = {}) {
+  const progress = lines.map(([Item, Base, Percent]) => ({ Item, Percent, Base, Amount: (Base * Percent) / 100 }));
+  const toDate = progress.reduce((sum, line) => sum + line.Amount, 0);
+  return rawEntry(project, seq, { Kind: 'Progress', Progress: progress, GrossToDate: toDate, PreviousGross: previous, RetentionRate: 0.1, VatRate: 0.12, Recovery: 0, ...more });
+}

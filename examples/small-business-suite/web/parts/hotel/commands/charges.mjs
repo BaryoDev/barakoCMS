@@ -1,0 +1,209 @@
+// Charges on a bill: adding, voiding, correcting, discounting and moving them to another bill.
+import {
+  amountFrom, command, countFrom, dayOf, dec, fail, getBooking, getOne, isBlank, listAll, loadFolio, mustBe, numberFrom, reasonOf, stored, sumOf, today,
+} from './common.mjs';
+import { DISCOUNT_FIELDS, choiceOf, chooseDiscount, discountFields, discountsOf, discountWord, isByLaw, lowest, plainLine } from './discounts.mjs';
+import { isReversal, lineFacts, newLine, replacement, reversedIds, standing, undoLine, withRates } from './lines.mjs';
+import { priceAll } from './booking.mjs';
+import { taxTable } from './tax.mjs';
+
+const KINDS = ['Room', 'ExtraBed', 'ExtraBreakfast', 'LateCheckOut', 'Item', 'Function', 'Package', 'Restaurant', 'Other', 'Deduction'];
+const TITLES = { ExtraBed: 'Extra bed', ExtraBreakfast: 'Extra breakfast', LateCheckOut: 'Late check-out', Function: 'Function room', Restaurant: 'Restaurant' };
+const OPEN = ['Reserved', 'InHouse'];
+const REOPEN = 'Open the booking again first.';
+const TOO_MANY = 'Too many charges at once. Choose fewer.';
+
+/** A cancelled stay can still be charged a fee, for example against its deposit. */
+const mustTake = (booking, kind) => mustBe(booking, kind === 'Other' ? [...OPEN, 'Cancelled', 'NoShow'] : OPEN, booking.state === 'CheckedOut' ? REOPEN : '');
+
+export async function addCharge(store, input, ctx) {
+  const folio = await loadFolio(store, input.booking);
+  const kind = input.kind || (input.item ? 'Item' : input.package ? 'Package' : fail('Choose what to charge.', 'kind'));
+  if (!KINDS.includes(kind)) fail('Choose what to charge.', 'kind');
+  mustTake(folio.booking, kind);
+  const qty = numberFrom(input.qty, 'qty', 'The quantity') ?? dec(1);
+  if (qty.cmp(0) <= 0) fail('The quantity must be above zero.', 'qty');
+
+  const tax = await taxTable(store);
+  const base = withRates({ Booking: folio.booking.id, Kind: kind, BusinessDate: today(ctx), Room: input.room, Qty: qty.toNumber(), ApprovedBy: input.approvedBy }, tax);
+  const priced = await PRICED[kind === 'Item' || kind === 'Package' || kind === 'LateCheckOut' ? kind : 'Typed'](store, input, folio, ctx);
+  const line = { ...base, ...priced.line };
+  if (!String(line.Description ?? '').trim()) fail('Write what the charge is for.', 'description');
+  const discounts = discountsOf(input.discount ?? input.discounts);
+  const chosen = await chooseDiscount(store, line, discounts, tax.on(line.BusinessDate));
+  if (discounts.length > 0 && (!chosen.won || (priced.notByLaw && isByLaw(chosen.won)))) {
+    fail(`The ${discountWord(discounts[0].kind)} discount does not apply to ${line.Description}.`, 'discount');
+  }
+  const steps = [newLine(ctx, { ...chosen.line, ApprovedBy: chosen.line.ApprovedBy ?? input.approvedBy }), ...(priced.more ?? []).map((extra) => newLine(ctx, { ...base, ...extra }))];
+  const total = await priceAll(store, steps);
+  return command(ctx, steps, { id: steps[0].id, line: steps[0].id, booking: folio.booking.id, total, choice: choiceOf([chosen]) });
+}
+
+const PRICED = {
+  async Typed(store, input) {
+    const price = priceTyped(input) ?? fail('Write the price.', 'unitPrice');
+    const isDeduction = input.kind === 'Deduction';
+    if (!isDeduction && price.cmp(0) < 0) fail('Use a deduction for an amount below zero.', 'unitPrice');
+    return { line: { Description: input.description || TITLES[input.kind], UnitPrice: (isDeduction ? price.abs().neg() : price).toNumber() } };
+  },
+  async Item(store, input) {
+    const item = await getOne(store, 'item', input.item, 'Choose the item.', 'item');
+    if (item.Inactive) fail(`${item.Name} is not sold any more.`, 'item');
+    const price = priceTyped(input) ?? (isBlank(item.Price) ? fail(`${item.Name} has no price. Write one.`, 'unitPrice') : dec(item.Price));
+    return { line: { Item: item.id, Description: input.description || item.Name, UnitPrice: notBelowZero(price) }, notByLaw: item.DiscountEligible === false };
+  },
+  async Package(store, input) {
+    const pack = await getOne(store, 'hotelPackage', input.package, 'Choose the package.', 'package');
+    if (pack.Inactive) fail(`${pack.Name} is not sold any more.`, 'package');
+    const line = { Package: pack.id, Description: input.description || pack.Name, UnitPrice: notBelowZero(priceTyped(input) ?? dec(pack.Price)) };
+    const extra = Math.max(0, (countFrom(input.guests, 'guests', 'The number of guests') ?? 0) - Number(pack.GuestsIncluded ?? 0));
+    if (extra === 0) return { line };
+    if (isBlank(pack.ExtraGuestPrice)) fail(`${pack.Name} has no price for more guests.`, 'guests');
+    return { line, more: [{ Package: pack.id, Description: `${pack.Name}, extra guests`, Qty: extra, UnitPrice: pack.ExtraGuestPrice }] };
+  },
+  async LateCheckOut(store, input, folio, ctx) {
+    const typedPrice = priceTyped(input);
+    const price = typedPrice ?? await latePrice(store, folio, ctx);
+    return { line: { Description: input.description || TITLES.LateCheckOut, UnitPrice: notBelowZero(price) } };
+  },
+};
+
+const priceTyped = (input) => amountFrom(input.unitPrice, 'unitPrice', 'The price');
+const notBelowZero = (price) => (price.cmp(0) < 0 ? fail('A price cannot be below zero.', 'unitPrice') : price.toNumber());
+
+const manilaTime = (instant) => new Date(new Date(instant).getTime() + 8 * 3600000).toISOString().slice(11, 16);
+
+/** The share of the last night's price the house rules ask for, and the whole price once the late hours are over. */
+async function latePrice(store, folio, ctx) {
+  const [business] = await listAll(store, 'business', { limit: 1 });
+  const last = standing(folio.lines).filter((l) => l.Kind === 'Room').at(-1);
+  if (!business?.LateRate || !last) fail('Write the price for the late check-out.', 'unitPrice');
+  const tooLate = business.LateUntil && dayOf(ctx.now) >= today(ctx) && manilaTime(ctx.now) > business.LateUntil;
+  return dec(last.UnitPrice).mul(tooLate ? 1 : business.LateRate).round(2);
+}
+
+async function lineAndFolio(store, input) {
+  const line = await getOne(store, 'folioLine', input.line, 'Choose the charge.', 'line');
+  const folio = await loadFolio(store, line.Booking);
+  mustStand(folio, line);
+  return { line, folio };
+}
+
+function mustStand(folio, line) {
+  if (line.state !== 'Posted') fail('This charge was already voided.', 'line');
+  if (isReversal(line)) fail('This line already takes another one back. Post a new charge instead.', 'line');
+  if (reversedIds(folio.lines).has(line.id)) fail('This charge was already taken back.', 'line');
+  mustTake(folio.booking, line.Kind);
+}
+
+export async function voidCharge(store, input, ctx) {
+  const { line } = await lineAndFolio(store, input);
+  const steps = undoLine(line, ctx, reasonOf(input, 'voiding this charge'));
+  return command(ctx, steps, { id: line.id, line: line.id, booking: line.Booking, reversed: steps[0].op === 'create' });
+}
+
+export async function correctCharge(store, input, ctx) {
+  const { line, folio } = await lineAndFolio(store, input);
+  const reason = reasonOf(input, 'correcting this charge');
+  const change = input.change ?? {};
+  const facts = {};
+  if (!isBlank(change.qty)) facts.Qty = numberFrom(change.qty, 'qty', 'The quantity').toNumber();
+  if (facts.Qty !== undefined && facts.Qty <= 0) fail('The quantity must be above zero. To remove the charge, void it.', 'qty');
+  if (!isBlank(change.unitPrice)) facts.UnitPrice = changedPrice(change, line);
+  if (!isBlank(change.description)) facts.Description = change.description;
+  if (!isBlank(change.kind)) facts.Kind = change.kind;
+  let next = { ...lineFacts(line), ...facts };
+  if (change.discount !== undefined) next = (await rediscounted(store, next, change.discount, headsOf(folio), line.Night ?? line.BusinessDate)).line;
+  const step = replacement(line, ctx, { ...withoutOldDiscount(next), Description: next.Description });
+  return command(ctx, [...undoLine(line, ctx, reason), step], { id: step.id, line: step.id, booking: line.Booking, total: await priceAll(store, [step]) });
+}
+
+function changedPrice(change, line) {
+  const price = priceTyped(change);
+  const isDeduction = (change.kind ?? line.Kind) === 'Deduction';
+  return isDeduction ? price.abs().neg().toNumber() : notBelowZero(price);
+}
+
+/** Every discount field is named, so that one the new line does not have is cleared and not kept from the old line. */
+const withoutOldDiscount = (line) => ({ ...Object.fromEntries(DISCOUNT_FIELDS.map((name) => [name, null])), DiscountKind: 'None', ...line });
+
+const headsOf = ({ booking }) => Number(booking.Adults ?? 1) + Number(booking.Children ?? 0);
+
+async function rediscounted(store, line, input, people, day) {
+  const tax = await taxTable(store);
+  return chooseDiscount(store, line, discountsOf(input, { people }), tax.on(day));
+}
+
+const LAW_COVERS = new Set(['Room', 'ExtraBed', 'ExtraBreakfast', 'LateCheckOut', 'Item', 'Restaurant']);
+const PROMO_COVERS = new Set(['Room', 'Function']);
+
+async function linesFor(store, folio, input, discounts) {
+  const current = standing(folio.lines).filter((line) => line.Kind !== 'Deduction');
+  if (Array.isArray(input.lines)) {
+    if (input.lines.length === 0) fail('Choose at least one charge.', 'lines');
+    return input.lines.map((id) => current.find((line) => line.id === id) ?? fail('One of these charges cannot take a discount. Choose again.', 'lines'));
+  }
+  if (discounts.length === 0) return current.filter((line) => (line.DiscountKind ?? 'None') !== 'None');
+  const covers = discounts.some((d) => isByLaw(d.kind)) ? LAW_COVERS : PROMO_COVERS;
+  const items = await Promise.all(current.map((line) => (line.Item ? store.get(line.Item) : null)));
+  return current.filter((line, i) => covers.has(line.Kind) && items[i]?.data.DiscountEligible !== false);
+}
+
+/** Replaces the discount of the chosen charges. A charge that already has a promo keeps whichever costs the guest less, never both. */
+export async function applyDiscount(store, input, ctx) {
+  const folio = await loadFolio(store, input.booking);
+  mustBe(folio.booking, OPEN, folio.booking.state === 'CheckedOut' ? REOPEN : '');
+  const discounts = discountsOf(input.discount ?? input.discounts, { people: headsOf(folio) });
+  const reason = String(input.reason ?? '').trim() || (discounts.length > 0 ? `${discounts.map((d) => discountWord(d.kind)).join(' or ')} discount` : 'discount removed');
+  const lines = await linesFor(store, folio, input, discounts);
+  const tax = await taxTable(store);
+  const chosen = [];
+  const steps = [];
+  for (const line of lines) {
+    const pick = await offerTo(store, line, discounts, tax.on(line.Night ?? line.BusinessDate));
+    if (pick.won) chosen.push(pick);
+    if (sameDiscount(line, pick.line)) continue;
+    steps.push(...undoLine(line, ctx, reason), replacement(line, ctx, withoutOldDiscount(pick.line)));
+  }
+  if (steps.length === 0) fail(chosen.length > 0 ? 'These charges already have the better discount.' : 'There is no charge here that this discount applies to.', 'lines');
+  const added = steps.filter((s) => s.op === 'create');
+  const change = dec(await priceAll(store, added)).sub(sumOf(lines.filter((l) => steps.some((s) => s.op === 'transition' && s.id === l.id)), 'LineTotal'));
+  return command(ctx, steps, { id: folio.booking.id, booking: folio.booking.id, lines: lines.length, change: stored(change), choice: choiceOf(chosen) }, TOO_MANY);
+}
+
+/** The new discounts, plus the one of the other family the line already has: a senior who shows a card late may have a promo. */
+async function offerTo(store, line, discounts, setting) {
+  const plain = plainLine(lineFacts(line));
+  if (discounts.length === 0) return { line: { ...plain, DiscountKind: 'None' }, won: null, amounts: [] };
+  const offers = discounts.map((d) => ({ kind: d.kind, fields: discountFields(d, line.Kind, setting) })).filter((offer) => offer.fields);
+  if (offers.length === 0) return { line: lineFacts(line), won: null, amounts: [] };
+  const had = line.DiscountKind ?? 'None';
+  if (had !== 'None' && discounts.every((d) => isByLaw(d.kind) !== isByLaw(had))) {
+    offers.push({ kind: had, fields: Object.fromEntries(DISCOUNT_FIELDS.map((name) => [name, line[name]])) });
+  }
+  return lowest(store, plain, offers);
+}
+
+const sameDiscount = (line, next) => DISCOUNT_FIELDS.every((name) => String(line[name] ?? blankOf(name)) === String(next[name] ?? blankOf(name)));
+const blankOf = (name) => (name === 'DiscountKind' ? 'None' : '');
+
+/** Moves charges to another bill: taken back here, posted there, with the same price and discount. */
+export async function transferCharge(store, input, ctx) {
+  const reason = reasonOf(input, 'moving this charge');
+  const ids = Array.isArray(input.lines) ? input.lines : [input.line];
+  if (ids.length === 0) fail('Choose at least one charge.', 'line');
+  const lines = await Promise.all(ids.map((id) => getOne(store, 'folioLine', id, 'Choose the charge.', 'line')));
+  if (new Set(lines.map((l) => l.Booking)).size > 1) fail('Move charges of one bill at a time.', 'line');
+  const [folio, target] = await Promise.all([loadFolio(store, lines[0].Booking), getBooking(store, input.toBooking)]);
+  if (target.id === folio.booking.id) fail('Choose another bill than this one.', 'toBooking');
+  mustBe(target, OPEN, target.state === 'CheckedOut' ? REOPEN : '');
+  for (const line of lines) {
+    mustStand(folio, line);
+    // Giving up a night takes its charge off its own bill only, so a night to come has to stay there.
+    if (line.RoomNight && line.Night >= today(ctx) && dayOf(ctx.now) <= line.Night) fail('A night that is still to come stays on its own bill. Move it once it is over.', 'line');
+  }
+  const steps = lines.flatMap((line) => [...undoLine(line, ctx, reason), replacement(line, ctx, { Booking: target.id })]);
+  return command(ctx, steps, { id: target.id, booking: folio.booking.id, toBooking: target.id, lines: lines.length }, TOO_MANY);
+}
+
+export const splitBill = transferCharge;

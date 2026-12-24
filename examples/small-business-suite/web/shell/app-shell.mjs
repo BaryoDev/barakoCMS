@@ -1,0 +1,213 @@
+import { html, useState, useEffect, useRef, useErrorBoundary } from './ui.mjs';
+import { Button, Notice, Panel, Stack, classes } from './layout.mjs';
+import { Icon } from './icons.mjs';
+import { Dialog, ConfirmHost, askConfirm } from './dialog.mjs';
+import { ToastList, toasts } from './notices.mjs';
+import { Choice, Select, TextInput } from './fields.mjs';
+import { StatusTag, Facts } from './layout.mjs';
+import { useForm, Form, useAction } from './form.mjs';
+import { visibleParts, findScreen, mayOpen } from './registry.mjs';
+import { makeHash } from './router.mjs';
+import { useSession } from './session.mjs';
+import { errorText } from './errors.mjs';
+import { showTime } from './dates.mjs';
+import { themeNow, setTheme } from './theme.mjs';
+
+const ON_PHONE = 4;
+
+export function statusWords({ mode, online, needsSignIn, waiting, refused, lasting }) {
+  if (refused > 0) return { icon: 'warn', tone: 'bad', title: `${refused} not accepted`, sub: 'Needs a look', count: refused };
+  if (mode === 'demo') return { icon: 'online', tone: 'good', title: 'Practice copy', sub: lasting ? 'Kept on this device' : 'Lost when this page closes' };
+  if (needsSignIn) return { icon: 'lock', tone: 'wait', title: 'Sign in again', sub: `${waiting} waiting to send`, count: waiting };
+  const things = `${waiting} waiting to send`;
+  if (!online) return { icon: 'offline', tone: 'wait', title: 'No internet', sub: waiting ? things : 'You can keep working', count: waiting };
+  if (waiting) return { icon: 'clock', tone: 'wait', title: 'Sending', sub: things, count: waiting };
+  return { icon: 'online', tone: 'good', title: 'Connected', sub: 'Everything is sent' };
+}
+
+function StatusButton({ status, onClick, short }) {
+  const words = statusWords(status);
+  return html`<button type="button" onClick=${onClick} aria-label=${`${words.title}. ${words.sub}.`}>
+    <${Icon} name=${words.icon} size=${22} />
+    <span class="two-lines">${words.title}${!short && html`<small>${words.sub}</small>`}</span>
+    ${words.count > 0 && html`<span class="waiting-count">${words.count}</span>`}
+  </button>`;
+}
+
+function StatusDialog({ open, onClose, status, connection }) {
+  const words = statusWords(status);
+  const stuck = status.refused > 0;
+  const { busy, go } = useAction();
+  const startOver = async () => {
+    const yes = await askConfirm({ title: 'Start the practice copy over?', body: 'Everything entered in this practice business is removed and the sample entries come back.', confirmLabel: 'Start over', danger: true });
+    if (yes) await go(async () => { await connection.startOver(); toasts.good('The practice business is back as it was on the first day'); onClose(); });
+  };
+  return html`<${Dialog} open=${open} title=${words.title} onClose=${onClose}
+    footer=${connection.startOver ? html`<${Button} danger busy=${busy} onClick=${startOver}>Start over<//>`
+      : status.needsSignIn ? html`<${Button} main onClick=${connection.signOut}>Sign in<//>`
+      : status.waiting > 0 && html`<${Button} main busy=${busy} onClick=${() => go(connection.sendNow)}>Send now<//>`}>
+    ${status.mode === 'demo'
+      ? html`<p>This is a practice copy with a made-up business. Nothing you do here reaches a real one. ${status.lasting ? 'What you enter is kept on this device only.' : 'This page may not keep anything on this device, so your entries are gone when it closes.'}</p>`
+      : html`<p>${status.online ? 'This device reaches the server.' : 'This device cannot reach the server. Keep working: entries are kept on this device and sent in order when the internet is back.'}</p>
+        ${!status.lasting && html`<${Notice} tone="wait" title="Keep this page open">This browser does not let the suite keep entries. Close the page only when everything is sent.<//>`}`}
+    ${stuck && html`<${Notice} tone="bad" title="Some entries were not accepted">The server refused them after they were made here. Read why. Correct the cause and send again, or take it out and enter it anew.<//>`}
+    ${status.items?.length > 0 && html`<ul class="queue">${status.items.map((item) => html`<${QueueItem} key=${item.key} item=${item} connection=${connection} busy=${busy} go=${go} />`)}</ul>`}
+  <//>`;
+}
+
+const QUEUE_TAGS = { waiting: ['wait', 'Waiting to send'], blocked: ['wait', 'Waits for an earlier entry'], conflict: ['bad', 'Not accepted'] };
+
+function QueueItem({ item, connection, busy, go }) {
+  const [tone, words] = QUEUE_TAGS[item.status];
+  const takeOut = async () => {
+    const yes = await askConfirm({ title: `Take out: ${item.title}?`, body: 'It will not be sent. A note of it, with your name and reason, stays on this device.', confirmLabel: 'Take it out', danger: true, reason: 'Why is it taken out?' });
+    if (yes) await go(() => connection.discard(item.key, yes.reason));
+  };
+  return html`<li>
+    <div class="queue-head"><strong>${item.title}</strong><${StatusTag} tone=${tone}>${words}<//></div>
+    <small>${item.user.name}, ${showTime(item.at)}</small>
+    ${item.message && html`<p class=${item.status === 'conflict' ? 'error' : 'hint'}>${item.message}</p>`}
+    ${item.status === 'conflict' && html`<div class="row"><${Button} busy=${busy} onClick=${() => go(() => connection.retry(item.key))}>Send again<//><${Button} danger busy=${busy} onClick=${takeOut}>Take it out<//></div>`}
+  </li>`;
+}
+
+function Menu({ open, onClose, parts, route }) {
+  return html`<${Dialog} open=${open} title=${parts.length === 1 ? parts[0].title : 'Everything you can open'} onClose=${onClose}>
+    ${parts.map((part) => html`<nav class="menu-part" key=${part.id} aria-label=${part.title}>
+      ${parts.length > 1 && html`<h3><${Icon} name=${part.icon} />${part.title}</h3>`}
+      ${part.screens.map((s) => html`<a key=${s.route} href=${makeHash(s.route)} onClick=${onClose} aria-current=${s.route === route ? 'page' : undefined}>${s.title}</a>`)}
+    </nav>`)}
+  <//>`;
+}
+
+export function ThemeChoice() {
+  const [theme, choose] = useState(themeNow());
+  return html`<${Choice} label="Light or dark" value=${theme} onValue=${(next) => { setTheme(next); choose(next); }}
+    options=${[{ value: 'device', label: 'Same as device' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }]} />`;
+}
+
+function AccountDialog({ open, onClose, connection }) {
+  const { user, tenant } = useSession();
+  const { users, businesses, pickUser, pickBusiness, signOut } = connection;
+  const { busy, go } = useAction();
+  return html`<${Dialog} open=${open} title=${user.name || 'You'} onClose=${onClose}
+    footer=${signOut && html`<${Button} onClick=${signOut}>Sign out<//>`}>
+    <${Stack}>
+      <${Facts} items=${[['Role', user.role], ['Business', tenant.name]]} />
+      ${users?.length > 1 && html`<${Choice} label="Work as" hint="In a real business each person signs in. Here you can look at the suite through any role." value=${user.id} onValue=${pickUser}
+        options=${users.map((u) => ({ value: u.id, label: u.role, note: u.name }))} />`}
+      ${businesses?.length > 1 && html`<${Select} label="Business" value=${tenant.id} disabled=${busy} onValue=${(id) => go(() => pickBusiness(id))} options=${businesses.map((b) => ({ value: b.id, label: b.name }))} />`}
+      <${ThemeChoice} />
+    <//>
+  <//>`;
+}
+
+function ScreenHolder({ screen, given }) {
+  const [error, clear] = useErrorBoundary();
+  if (error) {
+    return html`<${Notice} tone="bad" live title="This screen stopped working" action=${html`<${Button} onClick=${clear}>Open it again<//>`}>
+      What you typed was kept if the form keeps drafts. If it stops again, tell the person who looks after the suite: ${String(error.message ?? error)}<//>`;
+  }
+  return html`<${screen.component} ...${given} />`;
+}
+
+function useAt(router) {
+  const [at, setAt] = useState(router.current());
+  useEffect(() => { setAt(router.current()); return router.subscribe(setAt); }, [router]);
+  return at;
+}
+
+function useStatus(connection) {
+  const [status, setStatus] = useState(connection.status());
+  useEffect(() => { setStatus(connection.status()); return connection.onStatus(setStatus); }, [connection]);
+  return status;
+}
+
+function useFocusOnMove(route, id) {
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    toasts.moved();
+    window.scrollTo(0, 0);
+    if (document.querySelector('dialog[open]')) return;
+    const field = document.querySelector('.content [autofocus]');
+    (field ?? document.querySelector('.content h1'))?.focus({ preventScroll: true });
+  }, [route, id]);
+}
+
+export function App({ router, connection, run, ctx }) {
+  const { user, tenant } = useSession();
+  const at = useAt(router);
+  const status = useStatus(connection);
+  const [showing, show] = useState('');
+  const hide = () => show('');
+  const parts = visibleParts(user.roles ?? user.role, tenant.parts);
+  const route = at.route || parts[0]?.screens[0]?.route || '';
+  const screen = findScreen(route);
+  const part = parts.find((p) => p.id === screen?.part);
+  const spare = parts.length > ON_PHONE + 1;
+  useFocusOnMove(route, at.params.id);
+
+  const body = !screen
+    ? html`<${Notice} tone="wait" title="There is no such screen" action=${html`<${Button} onClick=${() => show('menu')}>Choose a screen<//>`}>The address may be old, or that part is not installed here.<//>`
+    : !mayOpen(screen, user.roles ?? user.role)
+      ? html`<${Notice} tone="wait" title=${`${screen.title} is not open to your role`} action=${html`<${Button} onClick=${() => show('menu')}>Choose a screen<//>`}>You are working as ${user.role}. Ask the owner if you need it.<//>`
+      : html`<${ScreenHolder} key=${`${tenant.id}|${user.id}|${route}|${at.params.id ?? ''}`} screen=${screen} given=${{ store: connection.store, ctx, run, navigate: router.navigate, params: at.params }} />`;
+
+  return html`<div class="app">
+    <a class="skip" href="#main" onClick=${(e) => { e.preventDefault(); document.getElementById('main').focus(); }}>Skip to the screen</a>
+    <div class="top"><strong>${tenant.name}</strong>
+      <${StatusButton} status=${status} short onClick=${() => show('status')} />
+      <button type="button" onClick=${() => show('account')} aria-label=${`${user.name}, ${user.role}. Change person, business or theme`}><${Icon} name="user" size=${22} /><span class="two-lines">${user.role}</span></button>
+    </div>
+    <div class="rail">
+      <div class="rail-name"><strong>${tenant.name}</strong>${tenant.place && html`<span>${tenant.place}</span>`}</div>
+      <nav class="parts" aria-label="Parts"><ul>
+        ${parts.map((p, i) => html`<li key=${p.id} class=${classes(p === part && 'is-here', spare && i >= ON_PHONE && 'is-spare')}>
+          <a href=${makeHash(p.screens[0].route)} aria-current=${p === part ? 'true' : undefined}><${Icon} name=${p.icon} size=${22} />${p.title}</a>
+          ${p === part && html`<ul class="screens">${p.screens.map((s) => html`<li key=${s.route}><a href=${makeHash(s.route)} aria-current=${s.route === route ? 'page' : undefined}>${s.title}</a></li>`)}</ul>`}
+        </li>`)}
+        ${spare && html`<li><button type="button" class=${classes('more', parts.indexOf(part) >= ON_PHONE && 'is-here')} onClick=${() => show('menu')}><${Icon} name="menu" size=${22} />More</button></li>`}
+      </ul></nav>
+      <div class="rail-foot">
+        <${StatusButton} status=${status} onClick=${() => show('status')} />
+        <button type="button" onClick=${() => show('account')}><${Icon} name="user" size=${22} /><span class="two-lines">${user.name}<small>${user.role}</small></span></button>
+      </div>
+    </div>
+    <main class="main" id="main" tabindex="-1">
+      ${part?.screens.length > 1 && html`<div class="chooser"><${Button} quiet icon="menu" onClick=${() => show('part')}>All ${part.title} screens<//></div>`}
+      <div class="content">
+        ${(connection.notes ?? []).map((note) => html`<${Notice} tone="bad" title=${note.title}>${note.body}<//>`)}
+        ${body}
+      </div>
+      <${ToastList} reserve />
+    </main>
+    <${Menu} open=${showing === 'menu'} onClose=${hide} parts=${parts} route=${route} />
+    <${Menu} open=${showing === 'part'} onClose=${hide} parts=${part ? [part] : []} route=${route} />
+    <${StatusDialog} open=${showing === 'status'} onClose=${hide} status=${status} connection=${connection} />
+    <${AccountDialog} open=${showing === 'account'} onClose=${hide} connection=${connection} />
+    <${ConfirmHost} />
+  </div>`;
+}
+
+export function SignIn({ connection, onSignedIn }) {
+  const form = useForm({
+    initial: { username: '', password: '' },
+    after: 'keep',
+    submit: async ({ username, password }) => { await connection.signIn(username.trim(), password); onSignedIn(); },
+  });
+  const wrong = form.failure && /sign in again/i.test(form.failure.title) ? { ...form, failure: { title: 'That name and password do not match', detail: '', todo: 'Check both and try again.' } } : form;
+  return html`<main class="sign-in"><div>
+    <h1>Sign in to work</h1>
+    <${Form} form=${wrong} submitLabel="Sign in" big>
+      <${TextInput} label="User name" autoComplete="username" autoFocus required ...${form.field('username')} />
+      <${TextInput} label="Password" type="password" autoComplete="current-password" required ...${form.field('password')} />
+    <//>
+  </div></main>`;
+}
+
+export function BootProblem({ error }) {
+  const said = errorText(error);
+  return html`<main class="boot"><h1>The suite could not start</h1><${Notice} tone="bad" title=${said.title}>${said.detail}<//>
+    <div><${Button} main onClick=${() => location.reload()}>Try again<//></div></main>`;
+}

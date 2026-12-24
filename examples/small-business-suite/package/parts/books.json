@@ -1,0 +1,912 @@
+{
+ "contentTypes": {
+  "account": {
+   "displayName": "Account",
+   "fields": [
+    {"name":"Code","displayName":"Code","type":"string","isRequired":true},
+    {"name":"Name","displayName":"Name","type":"string","isRequired":true},
+    {
+     "name": "Kind",
+     "displayName": "Kind",
+     "type": "choice",
+     "options": [
+      {"value":"Asset","label":"Asset"},
+      {"value":"Liability","label":"Liability"},
+      {"value":"Equity","label":"Equity"},
+      {"value":"Income","label":"Income"},
+      {"value":"Expense","label":"Expense"}
+     ],
+     "isRequired": true
+    },
+    {
+     "name": "Normal",
+     "displayName": "Normal",
+     "type": "choice",
+     "options": [
+      {"value":"Debit","label":"Debit"},
+      {"value":"Credit","label":"Credit"}
+     ],
+     "isRequired": true
+    },
+    {"name":"Group","displayName":"Group","type":"string"},
+    {"name":"Inactive","displayName":"Inactive","type":"bool"}
+   ],
+   "uniqueness": [
+    {"name":"OneCode","fields":["Code"]}
+   ]
+  },
+  "periodClose": {
+   "displayName": "Closed month",
+   "fields": [
+    {"name":"Period","displayName":"Period","type":"string","isRequired":true},
+    {"name":"ClosedBy","displayName":"Closed by","type":"string"},
+    {"name":"Note","displayName":"Note","type":"text"}
+   ],
+   "uniqueness": [
+    {"name":"OncePerMonth","fields":["Period"],"whenState":"Closed"}
+   ],
+   "lifecycle": {
+    "states": [
+     "Closed",
+     "Reopened"
+    ],
+    "initialState": "Closed",
+    "transitions": [
+     {"name":"Reopen","from":"Closed","to":"Reopened","requiredFields":["Note"]}
+    ]
+   },
+   "rules": [
+    {
+     "name": "month",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "Period",
+       "value": "^[0-9]{4}-[0-9]{2}$",
+       "message": "Write the month as year-month."
+      }
+     ],
+     "message": "Check the month."
+    }
+   ]
+  },
+  "journal": {
+   "displayName": "Journal entry",
+   "fields": [
+    {"name":"Number","displayName":"Number","type":"string"},
+    {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true},
+    {"name":"Period","displayName":"Period","type":"string","isRequired":true},
+    {"name":"Key","displayName":"Posted once as","type":"string","isRequired":true},
+    {
+     "name": "Origin",
+     "displayName": "Origin",
+     "type": "choice",
+     "options": [
+      {"value":"Hotel","label":"Hotel"},
+      {"value":"Till","label":"Till"},
+      {"value":"Stock","label":"Stock"},
+      {"value":"Purchase","label":"Purchase"},
+      {"value":"Project","label":"Project"},
+      {"value":"Cash","label":"Cash"},
+      {"value":"Manual","label":"Manual"},
+      {"value":"Opening","label":"Opening"},
+      {"value":"Closing","label":"Closing"}
+     ],
+     "isRequired": true
+    },
+    {"name":"SourceId","displayName":"Source id","type":"string"},
+    {"name":"Description","displayName":"Description","type":"text","isRequired":true},
+    {
+     "name": "Lines",
+     "displayName": "Lines",
+     "type": "json",
+     "isRequired": true,
+     "jsonSchema": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 200,
+      "items": {
+       "type": "object",
+       "required": [
+        "Account",
+        "Debit",
+        "Credit"
+       ],
+       "additionalProperties": false,
+       "properties": {
+        "Account": {
+         "type": "string",
+         "minLength": 1
+        },
+        "Debit": {
+         "type": "number",
+         "minimum": 0
+        },
+        "Credit": {
+         "type": "number",
+         "minimum": 0
+        },
+        "Memo": {
+         "type": "string"
+        },
+        "Party": {
+         "type": "string"
+        },
+        "Project": {
+         "type": "string"
+        },
+        "Fund": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    },
+    {"name":"Reverses","displayName":"Reverses","type":"string"}
+   ],
+   "uniqueness": [
+    {"name":"PostedOnce","fields":["Key"]}
+   ],
+   "rules": [
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "BusinessDate",
+       "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+       "message": "Business date must be a date written year-month-day."
+      }
+     ],
+     "message": "Check the date."
+    },
+    {
+     "name": "balanced",
+     "when": "Save",
+     "let": [
+      {
+       "kind": "value",
+       "value": "{{= round(sum(Lines.Debit), 2) }}",
+       "as": "debit"
+      },
+      {
+       "kind": "value",
+       "value": "{{= round(sum(Lines.Credit), 2) }}",
+       "as": "credit"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "let.debit",
+       "op": "gte",
+       "value": "{{let.credit}}"
+      },
+      {
+       "kind": "field",
+       "field": "let.debit",
+       "op": "lte",
+       "value": "{{let.credit}}"
+      }
+     ],
+     "message": "Debits are {{let.debit}} and credits are {{let.credit}}. They must be equal."
+    },
+    {
+     "name": "accounts-exist",
+     "when": "Save",
+     "all": [
+      {"kind":"member","field":"Lines.Account","of":"Code","contentType":"account"}
+     ],
+     "message": "An account on this entry is not in the chart of accounts."
+    },
+    {
+     "name": "month-open",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "related",
+       "contentType": "periodClose",
+       "where": "Period={{Period}}",
+       "state": "Closed",
+       "negate": true
+      }
+     ],
+     "message": "The month {{Period}} is closed."
+    },
+    {
+     "name": "month-of-date",
+     "when": "Save",
+     "let": [
+      {
+       "kind": "value",
+       "value": "m{{BusinessDate}}",
+       "as": "day"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "let.day",
+       "op": "gte",
+       "value": "m{{Period}}-01"
+      },
+      {
+       "kind": "field",
+       "field": "let.day",
+       "op": "lte",
+       "value": "m{{Period}}-31"
+      }
+     ],
+     "message": "The month {{Period}} does not hold the date {{BusinessDate}}."
+    },
+    {
+     "name": "funds-exist",
+     "when": "Save",
+     "all": [
+      {"kind":"member","field":"Lines.Fund","of":"Code","contentType":"fund"}
+     ],
+     "message": "A fund on this entry is not on the list of funds."
+    },
+    {
+     "name": "written-once",
+     "when": "Save",
+     "all": [
+      {"kind":"stored","field":"Key","op":"empty"}
+     ],
+     "message": "An entry in the books is never edited. Post a reversing entry."
+    }
+   ]
+  },
+  "fund": {
+   "displayName": "Fund",
+   "fields": [
+    {"name":"Code","displayName":"Code","type":"string","isRequired":true},
+    {"name":"Name","displayName":"Name","type":"string","isRequired":true},
+    {
+     "name": "Kind",
+     "displayName": "Kind",
+     "type": "choice",
+     "options": [
+      {"value":"Unrestricted","label":"Unrestricted"},
+      {"value":"Restricted","label":"Restricted"}
+     ],
+     "isRequired": true
+    },
+    {"name":"Purpose","displayName":"Purpose","type":"text"},
+    {"name":"Giver","displayName":"Giver","type":"string"},
+    {"name":"Inactive","displayName":"Inactive","type":"bool"}
+   ],
+   "uniqueness": [
+    {"name":"OneCode","fields":["Code"]}
+   ]
+  },
+  "cashVoucher": {
+   "displayName": "Cash voucher",
+   "fields": [
+    {"name":"Number","displayName":"Number","type":"string"},
+    {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true},
+    {"name":"Period","displayName":"Period","type":"string","isRequired":true},
+    {"name":"Payee","displayName":"Payee","type":"string","isRequired":true},
+    {"name":"Purpose","displayName":"Purpose","type":"text","isRequired":true},
+    {"name":"PaidFrom","displayName":"Paid from account","type":"string","isRequired":true},
+    {"name":"Reference","displayName":"Cheque or reference number","type":"string"},
+    {
+     "name": "Lines",
+     "displayName": "Lines",
+     "type": "json",
+     "isRequired": true,
+     "jsonSchema": {
+      "type": "array",
+      "maxItems": 100,
+      "minItems": 1,
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "Account",
+        "Amount"
+       ],
+       "properties": {
+        "Account": {
+         "type": "string",
+         "minLength": 1
+        },
+        "Amount": {
+         "type": "number",
+         "minimum": 0.01
+        },
+        "Memo": {
+         "type": "string"
+        },
+        "Project": {
+         "type": "string"
+        },
+        "Fund": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    },
+    {
+     "name": "Amount",
+     "displayName": "Amount",
+     "type": "money",
+     "currency": "PHP",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0.01
+     }
+    },
+    {"name":"Shift","displayName":"Shift","type":"reference","referenceType":"shift"},
+    {"name":"ApprovedBy","displayName":"Approved by","type":"reference","referenceType":"staff"},
+    {"name":"VoidReason","displayName":"Void reason","type":"text"}
+   ],
+   "lifecycle": {
+    "states": [
+     "Posted",
+     "Voided"
+    ],
+    "initialState": "Posted",
+    "transitions": [
+     {"name":"Void","from":"Posted","to":"Voided","requiredFields":["VoidReason"]}
+    ]
+   },
+   "rules": [
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "BusinessDate",
+       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+       "message": "Business date must be a date written year-month-day."
+      }
+     ],
+     "message": "Check the dates."
+    },
+    {
+     "name": "month-of-date",
+     "when": "Save",
+     "let": [
+      {
+       "kind": "value",
+       "value": "m{{BusinessDate}}",
+       "as": "day"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "let.day",
+       "op": "gte",
+       "value": "m{{Period}}-01"
+      },
+      {
+       "kind": "field",
+       "field": "let.day",
+       "op": "lte",
+       "value": "m{{Period}}-31"
+      }
+     ],
+     "message": "The month {{Period}} does not hold the date {{BusinessDate}}."
+    },
+    {
+     "name": "month-open",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "related",
+       "contentType": "periodClose",
+       "where": "Period={{Period}}",
+       "state": "Closed",
+       "negate": true
+      }
+     ],
+     "message": "The month {{Period}} is closed."
+    },
+    {
+     "name": "lines-add-up",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "field",
+       "field": "Amount",
+       "op": "gte",
+       "value": "{{= round(sum(Lines.Amount), 2) }}"
+      },
+      {
+       "kind": "field",
+       "field": "Amount",
+       "op": "lte",
+       "value": "{{= round(sum(Lines.Amount), 2) }}"
+      }
+     ],
+     "message": "The lines add up to {{= round(sum(Lines.Amount), 2) }}, not {{Amount}}."
+    },
+    {
+     "name": "account-exists",
+     "when": "Save",
+     "all": [
+      {"kind":"member","field":"Lines.Account","of":"Code","contentType":"account"}
+     ],
+     "message": "An account on this entry is not in the chart of accounts."
+    },
+    {
+     "name": "paid-from-exists",
+     "when": "Save",
+     "all": [
+      {"kind":"member","field":"PaidFrom","of":"Code","contentType":"account"}
+     ],
+     "message": "An account on this entry is not in the chart of accounts."
+    },
+    {
+     "name": "written-once",
+     "when": "Save",
+     "all": [
+      {"kind":"state","op":"empty"}
+     ],
+     "message": "A voucher is never edited. Void it and enter it again."
+    }
+   ]
+  },
+  "bankDeposit": {
+   "displayName": "Bank deposit",
+   "fields": [
+    {"name":"Number","displayName":"Number","type":"string"},
+    {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true},
+    {"name":"Period","displayName":"Period","type":"string","isRequired":true},
+    {"name":"FromAccount","displayName":"Money from account","type":"string","isRequired":true},
+    {"name":"BankAccount","displayName":"Bank account","type":"string","isRequired":true},
+    {"name":"Bank","displayName":"Bank","type":"string"},
+    {
+     "name": "Amount",
+     "displayName": "Amount",
+     "type": "money",
+     "currency": "PHP",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0.01
+     }
+    },
+    {
+     "name": "Fee",
+     "displayName": "Bank charge taken off",
+     "type": "money",
+     "currency": "PHP",
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {"name":"Reference","displayName":"Deposit slip number","type":"string"},
+    {"name":"Shift","displayName":"Shift","type":"reference","referenceType":"shift"},
+    {"name":"Note","displayName":"Note","type":"text"},
+    {"name":"VoidReason","displayName":"Void reason","type":"text"}
+   ],
+   "lifecycle": {
+    "states": [
+     "Posted",
+     "Voided"
+    ],
+    "initialState": "Posted",
+    "transitions": [
+     {"name":"Void","from":"Posted","to":"Voided","requiredFields":["VoidReason"]}
+    ]
+   },
+   "rules": [
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "BusinessDate",
+       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+       "message": "Business date must be a date written year-month-day."
+      }
+     ],
+     "message": "Check the dates."
+    },
+    {
+     "name": "month-of-date",
+     "when": "Save",
+     "let": [
+      {
+       "kind": "value",
+       "value": "m{{BusinessDate}}",
+       "as": "day"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "let.day",
+       "op": "gte",
+       "value": "m{{Period}}-01"
+      },
+      {
+       "kind": "field",
+       "field": "let.day",
+       "op": "lte",
+       "value": "m{{Period}}-31"
+      }
+     ],
+     "message": "The month {{Period}} does not hold the date {{BusinessDate}}."
+    },
+    {
+     "name": "month-open",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "related",
+       "contentType": "periodClose",
+       "where": "Period={{Period}}",
+       "state": "Closed",
+       "negate": true
+      }
+     ],
+     "message": "The month {{Period}} is closed."
+    },
+    {
+     "name": "fee-within-amount",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Fee","op":"notEmpty","value":""}
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "Fee",
+       "op": "lte",
+       "value": "{{Amount}}"
+      }
+     ],
+     "message": "The bank charge is more than the amount."
+    },
+    {
+     "name": "two-accounts",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "field",
+       "field": "FromAccount",
+       "op": "ne",
+       "value": "{{BankAccount}}"
+      }
+     ],
+     "message": "The money must move between two different accounts."
+    },
+    {
+     "name": "account-exists",
+     "when": "Save",
+     "all": [
+      {"kind":"member","field":"FromAccount","of":"Code","contentType":"account"}
+     ],
+     "message": "An account on this entry is not in the chart of accounts."
+    },
+    {
+     "name": "bank-exists",
+     "when": "Save",
+     "all": [
+      {"kind":"member","field":"BankAccount","of":"Code","contentType":"account"}
+     ],
+     "message": "An account on this entry is not in the chart of accounts."
+    },
+    {
+     "name": "written-once",
+     "when": "Save",
+     "all": [
+      {"kind":"state","op":"empty"}
+     ],
+     "message": "A deposit is never edited. Void it and enter it again."
+    }
+   ]
+  }
+ },
+ "numbering": {
+  "journal": {
+   "field": "Number",
+   "prefix": "JE-",
+   "padding": 6,
+   "reset": "yearly",
+   "timeZoneId": "Asia/Manila",
+   "strategy": "gapless"
+  },
+  "cashVoucher": {
+   "field": "Number",
+   "prefix": "CV-",
+   "padding": 5,
+   "reset": "yearly",
+   "timeZoneId": "Asia/Manila",
+   "strategy": "gapless"
+  },
+  "bankDeposit": {
+   "field": "Number",
+   "prefix": "DEP-",
+   "padding": 5,
+   "reset": "yearly",
+   "timeZoneId": "Asia/Manila",
+   "strategy": "gapless"
+  }
+ },
+ "permissionRules": {
+  "Owner/account": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Supervisor/account": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Front desk/account": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/account": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Housekeeping/account": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/account": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Owner/periodClose": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Reopen": {
+     "enabled": true
+    }
+   }
+  },
+  "Supervisor/periodClose": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Front desk/periodClose": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/periodClose": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Housekeeping/periodClose": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/periodClose": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/journal": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Supervisor/journal": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Front desk/journal": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/journal": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/journal": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/fund": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Supervisor/fund": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Front desk/fund": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/fund": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/fund": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Owner/cashVoucher": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Void": {
+     "enabled": true
+    }
+   }
+  },
+  "Supervisor/cashVoucher": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Void": {
+     "enabled": true
+    }
+   }
+  },
+  "Front desk/cashVoucher": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/cashVoucher": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/cashVoucher": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Void": {
+     "enabled": true
+    }
+   }
+  },
+  "Owner/bankDeposit": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Void": {
+     "enabled": true
+    }
+   }
+  },
+  "Supervisor/bankDeposit": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Void": {
+     "enabled": true
+    }
+   }
+  },
+  "Front desk/bankDeposit": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/bankDeposit": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/bankDeposit": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Void": {
+     "enabled": true
+    }
+   }
+  }
+ },
+ "selfTransitions": {
+  "periodClose": [
+   "Reopen"
+  ],
+  "cashVoucher": [
+   "Void"
+  ],
+  "bankDeposit": [
+   "Void"
+  ]
+ }
+}

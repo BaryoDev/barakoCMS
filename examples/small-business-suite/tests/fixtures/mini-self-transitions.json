@@ -1,0 +1,21 @@
+{
+ "roomNight": [
+  "Release",
+  "HoldAgain"
+ ],
+ "shift": [
+  "Close"
+ ],
+ "charge": [
+  "Amend"
+ ],
+ "payment": [
+  "Void"
+ ],
+ "periodClose": [
+  "Reopen"
+ ],
+ "ticket": [
+  "Start"
+ ]
+}

@@ -1,0 +1,1015 @@
+{
+ "contentTypes": {
+  "shopSetting": {
+   "displayName": "Till settings",
+   "fields": [
+    {"name":"Location","displayName":"Sells from","type":"reference","referenceType":"location"},
+    {
+     "name": "BasicRate",
+     "displayName": "Senior and PWD discount on basic goods",
+     "type": "decimal",
+     "validationRules": {
+      "min": 0,
+      "max": 1
+     }
+    },
+    {
+     "name": "BasicWeeklyCap",
+     "displayName": "Basic goods covered each week, at most",
+     "type": "money",
+     "currency": "PHP",
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {"name":"BasicKinds","displayName":"Kinds of basic goods needed to use the whole amount","type":"int"},
+    {
+     "name": "OverCredit",
+     "displayName": "Sale above the credit limit",
+     "type": "choice",
+     "options": [
+      {"value":"Refuse","label":"Refuse"},
+      {"value":"Approve","label":"Needs approval"}
+     ]
+    },
+    {
+     "name": "CreditDays",
+     "displayName": "Days to pay",
+     "type": "int",
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {"name":"ConfirmedBy","displayName":"Confirmed by (accountant)","type":"string"}
+   ],
+   "isSingleton": true
+  },
+  "itemTerms": {
+   "displayName": "Tax and discount class of an item",
+   "fields": [
+    {"name":"Item","displayName":"Item","type":"reference","referenceType":"item","isRequired":true},
+    {
+     "name": "Vat",
+     "displayName": "VAT class",
+     "type": "choice",
+     "options": [
+      {"value":"Vatable","label":"Vatable"},
+      {"value":"Exempt","label":"VAT exempt"},
+      {"value":"ZeroRated","label":"Zero rated"}
+     ],
+     "isRequired": true
+    },
+    {"name":"BasicGoods","displayName":"Basic necessity or prime commodity","type":"bool"}
+   ],
+   "uniqueness": [
+    {"name":"OncePerItem","fields":["Item"]}
+   ]
+  },
+  "sale": {
+   "displayName": "Sale",
+   "fields": [
+    {"name":"Number","displayName":"Number","type":"string"},
+    {"name":"Key","displayName":"Own id","type":"string","isRequired":true},
+    {
+     "name": "Kind",
+     "displayName": "Kind",
+     "type": "choice",
+     "options": [
+      {"value":"Sale","label":"Sale"},
+      {"value":"Layaway","label":"Layaway"},
+      {"value":"Return","label":"Return"}
+     ],
+     "isRequired": true
+    },
+    {"name":"Label","displayName":"Name on a parked ticket","type":"string"},
+    {"name":"Customer","displayName":"Customer","type":"reference","referenceType":"customer"},
+    {"name":"CustomerName","displayName":"Customer name","type":"string"},
+    {"name":"Shift","displayName":"Shift","type":"reference","referenceType":"shift","isRequired":true},
+    {"name":"Cashier","displayName":"Cashier","type":"reference","referenceType":"staff","isRequired":true},
+    {"name":"Location","displayName":"Location","type":"reference","referenceType":"location"},
+    {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true},
+    {"name":"OpenedAt","displayName":"Opened at","type":"datetime","isRequired":true},
+    {"name":"CompletedAt","displayName":"Completed at","type":"datetime"},
+    {"name":"Basket","displayName":"Basket","type":"json"},
+    {"name":"PickUpBy","displayName":"Pick up by","type":"string"},
+    {"name":"Total","displayName":"Total","type":"money","currency":"PHP"},
+    {"name":"Tenders","displayName":"Payments made at the till","type":"int"},
+    {"name":"DueDate","displayName":"Due date","type":"string"},
+    {"name":"ReturnOf","displayName":"Returns goods of","type":"reference","referenceType":"sale"},
+    {"name":"Reason","displayName":"Reason","type":"text"},
+    {"name":"ApprovedBy","displayName":"Approved by","type":"reference","referenceType":"staff"},
+    {"name":"Note","displayName":"Note","type":"text"},
+    {"name":"VoidedAt","displayName":"Voided at","type":"datetime"},
+    {"name":"VoidedBy","displayName":"Voided by","type":"reference","referenceType":"staff"},
+    {"name":"VoidReason","displayName":"Void reason","type":"text"},
+    {"name":"EndReason","displayName":"End reason","type":"text"}
+   ],
+   "lifecycle": {
+    "states": [
+     "Open",
+     "Completed",
+     "Voided",
+     "Returned",
+     "Cancelled"
+    ],
+    "initialState": "Open",
+    "transitions": [
+     {"name":"Complete","from":"Open","to":"Completed","requiredFields":["Total","CompletedAt","Tenders","Shift","Cashier","BusinessDate"],"optionalFields":["DueDate","Customer","CustomerName","ApprovedBy"]},
+     {"name":"Cancel","from":"Open","to":"Cancelled","requiredFields":["EndReason"]},
+     {"name":"Void","from":"Completed","to":"Voided","requiredFields":["VoidReason","VoidedAt"],"optionalFields":["VoidedBy"]},
+     {"name":"MarkReturned","from":"Completed","to":"Returned"}
+    ]
+   },
+   "uniqueness": [
+    {"name":"OneKey","fields":["Key"]}
+   ],
+   "rules": [
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "BusinessDate",
+       "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+       "message": "Business date must be a date written year-month-day."
+      }
+     ],
+     "message": "Check the date."
+    },
+    {
+     "name": "shift-open",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "state",
+       "ref": "{{Shift}}",
+       "contentType": "shift",
+       "op": "eq",
+       "value": "Open"
+      }
+     ],
+     "message": "This shift is closed. Open a shift first."
+    },
+    {
+     "name": "return-approved",
+     "when": "Save",
+     "all": [
+      {"kind":"field","field":"ApprovedBy","op":"notEmpty","value":""},
+      {"kind":"field","field":"ReturnOf","op":"notEmpty","value":""},
+      {"kind":"field","field":"Reason","op":"notEmpty","value":""}
+     ],
+     "message": "A return names the sale, the reason and who approved it.",
+     "if": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Return"}
+     ]
+    },
+    {
+     "name": "layaway-customer",
+     "when": "Save",
+     "all": [
+      {"kind":"field","field":"Customer","op":"notEmpty","value":""}
+     ],
+     "message": "Choose the customer who is reserving these goods.",
+     "if": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Layaway"}
+     ]
+    },
+    {
+     "name": "complete-in-open-shift",
+     "when": "Transition",
+     "transition": "Complete",
+     "all": [
+      {
+       "kind": "state",
+       "ref": "{{Shift}}",
+       "contentType": "shift",
+       "op": "eq",
+       "value": "Open"
+      }
+     ],
+     "message": "This shift is closed. Open a shift first."
+    },
+    {
+     "name": "credit-needs-customer",
+     "when": "Transition",
+     "transition": "Complete",
+     "if": [
+      {"kind":"field","field":"Customer","op":"empty","value":""}
+     ],
+     "all": [
+      {
+       "kind": "related",
+       "contentType": "payment",
+       "where": "Sale={{Key}};Kind=OnAccount",
+       "state": "Posted",
+       "negate": true
+      }
+     ],
+     "message": "Choose the customer who will pay later."
+    },
+    {
+     "name": "paid-in-full",
+     "when": "Transition",
+     "transition": "Complete",
+     "let": [
+      {
+       "kind": "sum",
+       "contentType": "saleLine",
+       "where": "Sale={{Key}}",
+       "sum": "LineTotal",
+       "as": "lines"
+      },
+      {
+       "kind": "sum",
+       "contentType": "payment",
+       "where": "Sale={{Key}}",
+       "sum": "Amount",
+       "state": "Posted",
+       "as": "paid"
+      },
+      {
+       "kind": "value",
+       "value": "{{= ifeq(Kind, 'Return', 0 - let.lines, let.lines) }}",
+       "as": "due"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "Total",
+       "op": "gte",
+       "value": "{{let.lines}}",
+       "message": "The lines add up to {{let.lines}}, not {{Total}}."
+      },
+      {
+       "kind": "field",
+       "field": "Total",
+       "op": "lte",
+       "value": "{{let.lines}}",
+       "message": "The lines add up to {{let.lines}}, not {{Total}}."
+      },
+      {
+       "kind": "field",
+       "field": "let.paid",
+       "op": "gte",
+       "value": "{{let.due}}"
+      },
+      {
+       "kind": "field",
+       "field": "let.paid",
+       "op": "lte",
+       "value": "{{let.due}}"
+      }
+     ],
+     "message": "{{let.paid}} is paid for {{let.due}}. They must be equal."
+    },
+    {
+     "name": "void-in-open-shift",
+     "when": "Transition",
+     "transition": "Void",
+     "all": [
+      {
+       "kind": "state",
+       "ref": "{{Shift}}",
+       "contentType": "shift",
+       "op": "eq",
+       "value": "Open"
+      }
+     ],
+     "message": "The shift of this sale is closed. Record a return instead."
+    }
+   ]
+  },
+  "saleLine": {
+   "displayName": "Line of a sale",
+   "use": [
+    "priceLine",
+    "stockLine"
+   ],
+   "fields": [
+    {"name":"Sale","displayName":"Sale","type":"reference","referenceType":"sale","isRequired":true},
+    {"name":"LineNo","displayName":"Place on the ticket","type":"int"},
+    {"name":"Item","displayName":"Item","type":"reference","referenceType":"item","isRequired":true},
+    {"name":"Description","displayName":"Description","type":"string","isRequired":true},
+    {"name":"Category","displayName":"Category","type":"reference","referenceType":"itemCategory"},
+    {"name":"Unit","displayName":"Unit","type":"string","isRequired":true},
+    {
+     "name": "Factor",
+     "displayName": "Holds this many of the item's own unit",
+     "type": "decimal",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0.0001
+     }
+    },
+    {"name":"Location","displayName":"Location","type":"reference","referenceType":"location"},
+    {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true},
+    {"name":"ListPrice","displayName":"List price","type":"money","currency":"PHP","scale":4},
+    {"name":"PriceReason","displayName":"Why the price was changed","type":"string"},
+    {"name":"ApprovedBy","displayName":"Approved by","type":"reference","referenceType":"staff"},
+    {
+     "name": "VatClass",
+     "displayName": "Vat class",
+     "type": "choice",
+     "options": [
+      {"value":"Vatable","label":"Vatable"},
+      {"value":"Exempt","label":"VAT exempt"},
+      {"value":"ZeroRated","label":"Zero rated"}
+     ],
+     "isRequired": true
+    },
+    {"name":"DiscountIds","displayName":"Discount ID numbers","type":"text"},
+    {"name":"DiscountNames","displayName":"Names on the IDs","type":"text"},
+    {"name":"BasicCovered","displayName":"Basic goods counted for the weekly amount","type":"money","currency":"PHP"},
+    {"name":"ReturnOf","displayName":"Returns part of","type":"reference","referenceType":"saleLine"},
+    {"name":"DiscountBack","displayName":"Discount taken back","type":"money","currency":"PHP"},
+    {"name":"UnitCost","displayName":"Unit cost of an item without stock","type":"money","currency":"PHP","scale":4},
+    {
+     "name": "Cost",
+     "displayName": "Cost of what was sold",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "coalesce(0 - StockValue, round(Qty * Factor * coalesce(UnitCost, 0), 2))"
+     }
+    }
+   ],
+   "rules": [
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "BusinessDate",
+       "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+       "message": "Business date must be a date written year-month-day."
+      }
+     ],
+     "message": "Check the date."
+    },
+    {
+     "name": "sale-open",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "state",
+       "ref": "{{Sale}}",
+       "contentType": "sale",
+       "op": "eq",
+       "value": "Open"
+      }
+     ],
+     "message": "This sale is finished. Lines cannot be added to it."
+    },
+    {
+     "name": "sold-is-more-than-zero",
+     "when": "Save",
+     "all": [
+      {"kind":"field","field":"Qty","op":"gt","value":"0"},
+      {"kind":"field","field":"UnitPrice","op":"gte","value":"0"}
+     ],
+     "message": "The quantity must be more than zero.",
+     "if": [
+      {"kind":"field","field":"ReturnOf","op":"empty","value":""}
+     ]
+    },
+    {
+     "name": "return-within-sale",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"ReturnOf","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {
+       "kind": "field",
+       "ref": "{{ReturnOf}}",
+       "contentType": "saleLine",
+       "field": "Qty",
+       "as": "sold"
+      },
+      {
+       "kind": "sum",
+       "contentType": "saleLine",
+       "where": "ReturnOf={{ReturnOf}}",
+       "sum": "Qty",
+       "as": "back"
+      },
+      {
+       "kind": "value",
+       "value": "{{= let.sold + let.back }}",
+       "as": "left"
+      },
+      {
+       "kind": "value",
+       "value": "{{= 0 - Qty }}",
+       "as": "now"
+      }
+     ],
+     "all": [
+      {"kind":"field","field":"let.now","op":"gt","value":"0"},
+      {
+       "kind": "field",
+       "field": "let.now",
+       "op": "lte",
+       "value": "{{let.left}}"
+      }
+     ],
+     "message": "Only {{let.left}} of that line can still be returned."
+    },
+    {
+     "name": "lower-price-approved",
+     "when": "Save",
+     "all": [
+      {"kind":"field","field":"ApprovedBy","op":"notEmpty","value":""},
+      {"kind":"field","field":"PriceReason","op":"notEmpty","value":""}
+     ],
+     "message": "A price below the list price needs a reason and someone who approved it.",
+     "if": [
+      {"kind":"field","field":"ListPrice","op":"notEmpty","value":""},
+      {
+       "kind": "field",
+       "field": "UnitPrice",
+       "op": "lt",
+       "value": "{{ListPrice}}"
+      }
+     ]
+    },
+    {
+     "name": "entitled-within-people",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "field",
+       "field": "Entitled",
+       "op": "lte",
+       "value": "{{People}}"
+      }
+     ],
+     "message": "More people are entitled to the discount than are sharing.",
+     "if": [
+      {"kind":"field","field":"Entitled","op":"notEmpty","value":""}
+     ]
+    },
+    {
+     "name": "discount-id",
+     "when": "Save",
+     "all": [
+      {"kind":"field","field":"DiscountIds","op":"notEmpty","value":""}
+     ],
+     "message": "Write the ID number of each person who gets this discount.",
+     "if": [
+      {"kind":"field","field":"DiscountKind","op":"in","value":"Senior,PWD,Athlete,SoloParent"}
+     ]
+    },
+    {
+     "name": "one-kind-of-discount",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"DiscountKind","op":"in","value":"Senior,PWD,Athlete,SoloParent"}
+     ],
+     "let": [
+      {"kind":"sum","contentType":"shopSetting","where":"","sum":"BasicRate","as":"rate"},
+      {
+       "kind": "value",
+       "value": "{{= round(BasicCovered * let.rate, 2) }}",
+       "as": "most"
+      },
+      {
+       "kind": "value",
+       "value": "{{= AmountOff + 0 }}",
+       "as": "off"
+      },
+      {
+       "kind": "value",
+       "value": "{{= PercentOff + 0 }}",
+       "as": "percent"
+      }
+     ],
+     "all": [
+      {"kind":"field","field":"let.percent","op":"lte","value":"0"},
+      {
+       "kind": "field",
+       "field": "let.off",
+       "op": "lte",
+       "value": "{{let.most}}"
+      }
+     ],
+     "message": "A senior or PWD discount cannot be combined with another discount on the same line. Use the one that is better for the customer."
+    },
+    {
+     "name": "basic-goods-counted",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "related",
+       "contentType": "basicGoodsUse",
+       "where": "Sale={{Sale}}",
+       "state": "Counted"
+      }
+     ],
+     "message": "Count the basic goods of this ID for the week first.",
+     "if": [
+      {"kind":"field","field":"BasicCovered","op":"notEmpty","value":""}
+     ]
+    },
+    {
+     "name": "stock-moved",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Level","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {
+       "kind": "field",
+       "ref": "{{Level}}",
+       "contentType": "stockLevel",
+       "field": "Item",
+       "as": "item"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Level}}",
+       "contentType": "stockLevel",
+       "field": "Location",
+       "as": "place"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Level}}",
+       "contentType": "stockLevel",
+       "field": "MoveSign",
+       "as": "sign"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Level}}",
+       "contentType": "stockLevel",
+       "field": "MoveQty",
+       "as": "qty"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Level}}",
+       "contentType": "stockLevel",
+       "field": "MoveValue",
+       "as": "value"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Level}}",
+       "contentType": "stockLevel",
+       "field": "CostFix",
+       "as": "fix"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Level}}",
+       "contentType": "stockLevel",
+       "field": "Balance",
+       "as": "after"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Level}}",
+       "contentType": "stockLevel",
+       "field": "Value",
+       "as": "worth"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Level}}",
+       "contentType": "stockLevel",
+       "field": "Seq",
+       "as": "seq"
+      },
+      {
+       "kind": "value",
+       "value": "{{= let.sign * let.qty }}",
+       "as": "moved"
+      }
+     ],
+     "all": [
+      {
+       "kind": "state",
+       "ref": "{{Level}}",
+       "contentType": "stockLevel",
+       "op": "eq",
+       "value": "Moving"
+      },
+      {
+       "kind": "field",
+       "field": "Item",
+       "op": "eq",
+       "value": "{{let.item}}"
+      },
+      {
+       "kind": "field",
+       "field": "Location",
+       "op": "eq",
+       "value": "{{let.place}}"
+      },
+      {
+       "kind": "field",
+       "field": "StockQty",
+       "op": "gte",
+       "value": "{{let.moved}}"
+      },
+      {
+       "kind": "field",
+       "field": "StockQty",
+       "op": "lte",
+       "value": "{{let.moved}}"
+      }
+     ],
+     "set": {
+      "LevelValue": "{{let.value}}",
+      "CostFix": "{{let.fix}}",
+      "StockAfter": "{{let.after}}",
+      "ValueAfter": "{{let.worth}}",
+      "StockSeq": "{{let.seq}}"
+     },
+     "message": "This line does not match the stock movement it belongs to."
+    },
+    {
+     "name": "no-stock-no-value",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Level","op":"empty","value":""}
+     ],
+     "all": [
+      {"kind":"field","field":"StockQty","op":"empty","value":""},
+      {"kind":"field","field":"LevelValue","op":"empty","value":""},
+      {"kind":"field","field":"CostFix","op":"empty","value":""},
+      {"kind":"field","field":"StockAfter","op":"empty","value":""},
+      {"kind":"field","field":"ValueAfter","op":"empty","value":""},
+      {"kind":"field","field":"StockSeq","op":"empty","value":""}
+     ],
+     "message": "A line that names no stock level cannot carry stock figures."
+    }
+   ]
+  },
+  "basicGoodsUse": {
+   "displayName": "Basic goods bought with a discount ID",
+   "fields": [
+    {"name":"Sale","displayName":"Sale","type":"reference","referenceType":"sale","isRequired":true},
+    {"name":"IdNumber","displayName":"ID number","type":"string","isRequired":true},
+    {"name":"Week","displayName":"Week starting on Monday","type":"string","isRequired":true},
+    {"name":"Amount","displayName":"Amount counted","type":"money","currency":"PHP","isRequired":true}
+   ],
+   "lifecycle": {
+    "states": [
+     "Counted",
+     "Voided"
+    ],
+    "initialState": "Counted",
+    "transitions": [
+     {"name":"Void","from":"Counted","to":"Voided"}
+    ]
+   },
+   "rules": [
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "Week",
+       "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+       "message": "Week must be a date written year-month-day."
+      }
+     ],
+     "message": "Check the date."
+    },
+    {
+     "name": "sale-open",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "state",
+       "ref": "{{Sale}}",
+       "contentType": "sale",
+       "op": "eq",
+       "value": "Open"
+      }
+     ],
+     "message": "This sale is finished."
+    },
+    {
+     "name": "weekly-amount",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Amount","op":"gt","value":"0"}
+     ],
+     "let": [
+      {"kind":"sum","contentType":"shopSetting","where":"","sum":"BasicWeeklyCap","as":"cap"},
+      {
+       "kind": "sum",
+       "contentType": "basicGoodsUse",
+       "where": "IdNumber={{IdNumber}};Week={{Week}}",
+       "sum": "Amount",
+       "state": "Counted",
+       "as": "used"
+      },
+      {
+       "kind": "value",
+       "value": "{{= let.cap - let.used }}",
+       "as": "left"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "Amount",
+       "op": "lte",
+       "value": "{{let.left}}"
+      }
+     ],
+     "message": "Only {{let.left}} of the weekly basic goods amount is left for this ID."
+    }
+   ]
+  }
+ },
+ "numbering": {
+  "sale": {"field":"Number","prefix":"S-","padding":6,"reset":"yearly","timeZoneId":"Asia/Manila","strategy":"gapless"}
+ },
+ "permissionRules": {
+  "Owner/shopSetting": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Supervisor/shopSetting": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Front desk/shopSetting": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/shopSetting": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Housekeeping/shopSetting": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/shopSetting": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Stock clerk/shopSetting": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/itemTerms": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Supervisor/itemTerms": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Front desk/itemTerms": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/itemTerms": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Housekeeping/itemTerms": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/itemTerms": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Stock clerk/itemTerms": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/sale": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Complete": {
+     "enabled": true
+    },
+    "Cancel": {
+     "enabled": true
+    },
+    "MarkReturned": {
+     "enabled": true
+    },
+    "Void": {
+     "enabled": true
+    }
+   }
+  },
+  "Supervisor/sale": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Complete": {
+     "enabled": true
+    },
+    "Cancel": {
+     "enabled": true
+    },
+    "MarkReturned": {
+     "enabled": true
+    },
+    "Void": {
+     "enabled": true
+    }
+   }
+  },
+  "Front desk/sale": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Complete": {
+     "enabled": true
+    },
+    "Cancel": {
+     "enabled": true
+    },
+    "MarkReturned": {
+     "enabled": true
+    }
+   }
+  },
+  "Cashier/sale": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Complete": {
+     "enabled": true
+    },
+    "Cancel": {
+     "enabled": true
+    },
+    "MarkReturned": {
+     "enabled": true
+    }
+   }
+  },
+  "Bookkeeper/sale": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Stock clerk/sale": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/saleLine": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Supervisor/saleLine": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Front desk/saleLine": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/saleLine": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/saleLine": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Stock clerk/saleLine": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/basicGoodsUse": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Void": {
+     "enabled": true
+    }
+   }
+  },
+  "Supervisor/basicGoodsUse": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Void": {
+     "enabled": true
+    }
+   }
+  },
+  "Front desk/basicGoodsUse": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Cashier/basicGoodsUse": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/basicGoodsUse": {
+   "read": {
+    "enabled": true
+   }
+  }
+ },
+ "selfTransitions": {
+  "sale": [
+   "Complete",
+   "Cancel",
+   "MarkReturned"
+  ]
+ }
+}

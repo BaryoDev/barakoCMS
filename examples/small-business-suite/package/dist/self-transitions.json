@@ -1,0 +1,71 @@
+{
+  "bankDeposit": [
+    "Void"
+  ],
+  "booking": [
+    "Cancel",
+    "CheckIn",
+    "CheckOut",
+    "MarkNoShow",
+    "Reopen"
+  ],
+  "cashVoucher": [
+    "Void"
+  ],
+  "customer": [
+    "Merge"
+  ],
+  "estimate": [
+    "Accept",
+    "Decline",
+    "Drop",
+    "Send",
+    "Supersede"
+  ],
+  "estimateItem": [
+    "Remove"
+  ],
+  "folioLine": [
+    "Void"
+  ],
+  "periodClose": [
+    "Reopen"
+  ],
+  "project": [
+    "Award",
+    "Close",
+    "Complete",
+    "Lose",
+    "Resume"
+  ],
+  "purchaseOrder": [
+    "Approve",
+    "Cancel",
+    "Close",
+    "Withdraw"
+  ],
+  "roomNight": [
+    "Release"
+  ],
+  "sale": [
+    "Cancel",
+    "Complete",
+    "MarkReturned"
+  ],
+  "shift": [
+    "Close"
+  ],
+  "stockCount": [
+    "Cancel",
+    "Post"
+  ],
+  "stockLevel": [
+    "Arrive",
+    "Issue",
+    "Receive",
+    "Settle"
+  ],
+  "unitCost": [
+    "Supersede"
+  ]
+}

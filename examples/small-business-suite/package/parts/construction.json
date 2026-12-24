@@ -1,0 +1,2862 @@
+{
+ "contentTypes": {
+  "project": {
+   "displayName": "Project",
+   "fields": [
+    {"name":"Number","displayName":"Number","type":"string"},
+    {"name":"Name","displayName":"Name","type":"string","isRequired":true},
+    {"name":"Customer","displayName":"Client","type":"reference","referenceType":"customer"},
+    {"name":"ClientName","displayName":"Client name","type":"string"},
+    {"name":"Location","displayName":"Location","type":"text"},
+    {"name":"Scope","displayName":"Scope","type":"text"},
+    {"name":"ContractDate","displayName":"Contract date","type":"string"},
+    {"name":"StartDate","displayName":"Start date","type":"string"},
+    {"name":"TargetDate","displayName":"Target date","type":"string"},
+    {
+     "name": "RetentionRate",
+     "displayName": "Retention rate",
+     "type": "decimal",
+     "validationRules": {
+      "min": 0,
+      "max": 1
+     }
+    },
+    {
+     "name": "AdvanceRate",
+     "displayName": "Advance payment rate",
+     "type": "decimal",
+     "validationRules": {
+      "min": 0,
+      "max": 1
+     }
+    },
+    {
+     "name": "RecoveryRate",
+     "displayName": "Advance recovery rate",
+     "type": "decimal",
+     "validationRules": {
+      "min": 0,
+      "max": 1
+     }
+    },
+    {
+     "name": "VatRate",
+     "displayName": "VAT rate",
+     "type": "decimal",
+     "validationRules": {
+      "min": 0,
+      "max": 1
+     }
+    },
+    {"name":"CompletedOn","displayName":"Completed on","type":"string"},
+    {"name":"EndReason","displayName":"Reason","type":"text"}
+   ],
+   "lifecycle": {
+    "states": [
+     "Bidding",
+     "Ongoing",
+     "Completed",
+     "Closed",
+     "Lost"
+    ],
+    "initialState": "Bidding",
+    "transitions": [
+     {"name":"Award","from":"Bidding","to":"Ongoing","requiredFields":["ContractDate","RetentionRate","RecoveryRate","VatRate"],"optionalFields":["AdvanceRate","StartDate","TargetDate"]},
+     {"name":"Complete","from":"Ongoing","to":"Completed","requiredFields":["CompletedOn"]},
+     {"name":"Resume","from":"Completed","to":"Ongoing","requiredFields":["EndReason"]},
+     {"name":"Close","from":"Completed","to":"Closed"},
+     {"name":"Lose","from":"Bidding","to":"Lost","requiredFields":["EndReason"]}
+    ]
+   },
+   "rules": [
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "StartDate",
+       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+       "message": "Start date must be a date written year-month-day."
+      },
+      {
+       "kind": "pattern",
+       "field": "TargetDate",
+       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+       "message": "Target date must be a date written year-month-day."
+      }
+     ],
+     "message": "Check the dates."
+    },
+    {
+     "name": "contract-date",
+     "when": "Transition",
+     "transition": "Award",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "ContractDate",
+       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+      }
+     ],
+     "message": "Contract date must be a date written year-month-day."
+    },
+    {
+     "name": "completed-date",
+     "when": "Transition",
+     "transition": "Complete",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "CompletedOn",
+       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+      }
+     ],
+     "message": "Completed on must be a date written year-month-day."
+    }
+   ]
+  },
+  "worker": {
+   "displayName": "Worker",
+   "fields": [
+    {"name":"Name","displayName":"Name","type":"string","isRequired":true},
+    {"name":"Trade","displayName":"Trade","type":"string"},
+    {"name":"Inactive","displayName":"Inactive","type":"bool"}
+   ]
+  },
+  "workerRate": {
+   "displayName": "Day rate of a worker",
+   "fields": [
+    {"name":"Worker","displayName":"Worker","type":"reference","referenceType":"worker","isRequired":true},
+    {"name":"EffectiveFrom","displayName":"Effective from","type":"string","isRequired":true},
+    {
+     "name": "DayRate",
+     "displayName": "Day rate",
+     "type": "money",
+     "currency": "PHP",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0
+     }
+    }
+   ],
+   "uniqueness": [
+    {"name":"OneRatePerDay","fields":["Worker","EffectiveFrom"]}
+   ],
+   "rules": [
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "EffectiveFrom",
+       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+       "message": "Effective from must be a date written year-month-day."
+      }
+     ],
+     "message": "Check the dates."
+    },
+    {
+     "name": "written-once",
+     "when": "Save",
+     "all": [
+      {"kind":"stored","field":"Worker","op":"empty"}
+     ],
+     "message": "A day rate is never edited. Add a new one with its own date."
+    }
+   ]
+  },
+  "unitCost": {
+   "displayName": "Unit cost build-up",
+   "fields": [
+    {"name":"Code","displayName":"Code","type":"string","isRequired":true},
+    {
+     "name": "Revision",
+     "displayName": "Revision",
+     "type": "int",
+     "isRequired": true,
+     "validationRules": {
+      "min": 1
+     }
+    },
+    {"name":"Name","displayName":"Name","type":"string","isRequired":true},
+    {"name":"Division","displayName":"Division","type":"string"},
+    {"name":"Unit","displayName":"Unit","type":"string","isRequired":true},
+    {"name":"EffectiveDate","displayName":"Effective date","type":"string"},
+    {"name":"Output","displayName":"Units done by the crew lines","type":"decimal","isRequired":true},
+    {
+     "name": "Materials",
+     "displayName": "Materials for one unit",
+     "type": "json",
+     "jsonSchema": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "Name",
+        "Unit",
+        "Qty",
+        "Rate",
+        "Amount"
+       ],
+       "properties": {
+        "Name": {
+         "type": "string",
+         "minLength": 1
+        },
+        "Unit": {
+         "type": "string",
+         "minLength": 1
+        },
+        "Qty": {
+         "type": "number",
+         "minimum": 0
+        },
+        "Waste": {
+         "type": "number",
+         "minimum": 0
+        },
+        "Rate": {
+         "type": "number",
+         "minimum": 0
+        },
+        "Amount": {
+         "type": "number",
+         "minimum": 0
+        },
+        "Item": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    },
+    {
+     "name": "Labour",
+     "displayName": "Labour for the output",
+     "type": "json",
+     "jsonSchema": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "Name",
+        "Unit",
+        "Qty",
+        "Rate",
+        "Amount"
+       ],
+       "properties": {
+        "Name": {
+         "type": "string",
+         "minLength": 1
+        },
+        "Unit": {
+         "type": "string",
+         "minLength": 1
+        },
+        "Qty": {
+         "type": "number",
+         "minimum": 0
+        },
+        "Waste": {
+         "type": "number",
+         "minimum": 0
+        },
+        "Rate": {
+         "type": "number",
+         "minimum": 0
+        },
+        "Amount": {
+         "type": "number",
+         "minimum": 0
+        },
+        "Item": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    },
+    {
+     "name": "Equipment",
+     "displayName": "Equipment for the output",
+     "type": "json",
+     "jsonSchema": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "Name",
+        "Unit",
+        "Qty",
+        "Rate",
+        "Amount"
+       ],
+       "properties": {
+        "Name": {
+         "type": "string",
+         "minLength": 1
+        },
+        "Unit": {
+         "type": "string",
+         "minLength": 1
+        },
+        "Qty": {
+         "type": "number",
+         "minimum": 0
+        },
+        "Waste": {
+         "type": "number",
+         "minimum": 0
+        },
+        "Rate": {
+         "type": "number",
+         "minimum": 0
+        },
+        "Amount": {
+         "type": "number",
+         "minimum": 0
+        },
+        "Item": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    },
+    {
+     "name": "MinorTools",
+     "displayName": "Minor tools, share of labour",
+     "type": "decimal",
+     "validationRules": {
+      "min": 0,
+      "max": 1
+     }
+    },
+    {
+     "name": "MaterialCost",
+     "displayName": "Material cost",
+     "type": "money",
+     "currency": "PHP",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {
+     "name": "LabourCost",
+     "displayName": "Labour cost",
+     "type": "money",
+     "currency": "PHP",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {
+     "name": "EquipmentCost",
+     "displayName": "Equipment cost",
+     "type": "money",
+     "currency": "PHP",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {
+     "name": "DirectCost",
+     "displayName": "Direct cost",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "MaterialCost + LabourCost + EquipmentCost"
+     }
+    },
+    {"name":"Note","displayName":"Note","type":"text"}
+   ],
+   "uniqueness": [
+    {"name":"OneRevision","fields":["Code","Revision"]},
+    {"name":"OneCurrent","fields":["Code"],"whenState":"Current"}
+   ],
+   "lifecycle": {
+    "states": [
+     "Current",
+     "Superseded"
+    ],
+    "initialState": "Current",
+    "transitions": [
+     {"name":"Supersede","from":"Current","to":"Superseded"}
+    ]
+   },
+   "rules": [
+    {
+     "name": "output",
+     "when": "Save",
+     "all": [
+      {"kind":"field","field":"Output","op":"gt","value":"0"}
+     ],
+     "message": "The output must be above zero."
+    },
+    {
+     "name": "line-amounts",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "each",
+       "field": "Materials",
+       "each": [
+        {
+         "kind": "field",
+         "field": "Amount",
+         "op": "gte",
+         "value": "{{= round(Qty * (1 + Waste / 100) * Rate, 2) }}",
+         "message": "{{Name}}: the amount must be quantity times rate, {{= round(Qty * (1 + Waste / 100) * Rate, 2) }}."
+        },
+        {
+         "kind": "field",
+         "field": "Amount",
+         "op": "lte",
+         "value": "{{= round(Qty * (1 + Waste / 100) * Rate, 2) }}",
+         "message": "{{Name}}: the amount must be quantity times rate, {{= round(Qty * (1 + Waste / 100) * Rate, 2) }}."
+        }
+       ]
+      },
+      {
+       "kind": "each",
+       "field": "Labour",
+       "each": [
+        {
+         "kind": "field",
+         "field": "Amount",
+         "op": "gte",
+         "value": "{{= round(Qty * (1 + Waste / 100) * Rate, 2) }}",
+         "message": "{{Name}}: the amount must be quantity times rate, {{= round(Qty * (1 + Waste / 100) * Rate, 2) }}."
+        },
+        {
+         "kind": "field",
+         "field": "Amount",
+         "op": "lte",
+         "value": "{{= round(Qty * (1 + Waste / 100) * Rate, 2) }}",
+         "message": "{{Name}}: the amount must be quantity times rate, {{= round(Qty * (1 + Waste / 100) * Rate, 2) }}."
+        }
+       ]
+      },
+      {
+       "kind": "each",
+       "field": "Equipment",
+       "each": [
+        {
+         "kind": "field",
+         "field": "Amount",
+         "op": "gte",
+         "value": "{{= round(Qty * (1 + Waste / 100) * Rate, 2) }}",
+         "message": "{{Name}}: the amount must be quantity times rate, {{= round(Qty * (1 + Waste / 100) * Rate, 2) }}."
+        },
+        {
+         "kind": "field",
+         "field": "Amount",
+         "op": "lte",
+         "value": "{{= round(Qty * (1 + Waste / 100) * Rate, 2) }}",
+         "message": "{{Name}}: the amount must be quantity times rate, {{= round(Qty * (1 + Waste / 100) * Rate, 2) }}."
+        }
+       ]
+      }
+     ],
+     "message": "Check the amounts of the lines."
+    },
+    {
+     "name": "sums",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "field",
+       "field": "MaterialCost",
+       "op": "gte",
+       "value": "{{= round(sum(Materials.Amount), 2) }}"
+      },
+      {
+       "kind": "field",
+       "field": "MaterialCost",
+       "op": "lte",
+       "value": "{{= round(sum(Materials.Amount), 2) }}"
+      },
+      {
+       "kind": "field",
+       "field": "LabourCost",
+       "op": "gte",
+       "value": "{{= round(sum(Labour.Amount) / Output, 2) }}"
+      },
+      {
+       "kind": "field",
+       "field": "LabourCost",
+       "op": "lte",
+       "value": "{{= round(sum(Labour.Amount) / Output, 2) }}"
+      },
+      {
+       "kind": "field",
+       "field": "EquipmentCost",
+       "op": "gte",
+       "value": "{{= round(sum(Equipment.Amount) / Output, 2) + round(round(sum(Labour.Amount) / Output, 2) * MinorTools, 2) }}"
+      },
+      {
+       "kind": "field",
+       "field": "EquipmentCost",
+       "op": "lte",
+       "value": "{{= round(sum(Equipment.Amount) / Output, 2) + round(round(sum(Labour.Amount) / Output, 2) * MinorTools, 2) }}"
+      }
+     ],
+     "message": "The cost of materials, labour or equipment is not the sum of its lines."
+    },
+    {
+     "name": "written-once",
+     "when": "Save",
+     "all": [
+      {"kind":"stored","field":"Code","op":"empty"}
+     ],
+     "message": "A build-up is never edited. Save a new revision."
+    }
+   ]
+  },
+  "estimate": {
+   "displayName": "Estimate and quotation",
+   "fields": [
+    {"name":"Number","displayName":"Number","type":"string"},
+    {"name":"Key","displayName":"Its own id","type":"string","isRequired":true},
+    {"name":"Project","displayName":"Project","type":"reference","referenceType":"project","isRequired":true},
+    {
+     "name": "Kind",
+     "displayName": "Kind",
+     "type": "choice",
+     "options": [
+      {"value":"Contract","label":"Contract"},
+      {"value":"Variation","label":"Variation order"}
+     ],
+     "isRequired": true
+    },
+    {
+     "name": "Version",
+     "displayName": "Version",
+     "type": "int",
+     "isRequired": true,
+     "validationRules": {
+      "min": 1
+     }
+    },
+    {"name":"Title","displayName":"Title","type":"string","isRequired":true},
+    {"name":"EstimateDate","displayName":"Estimate date","type":"string","isRequired":true},
+    {"name":"ValidUntil","displayName":"Valid until","type":"string"},
+    {
+     "name": "OverheadRate",
+     "displayName": "Indirect cost rate",
+     "type": "decimal",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0,
+      "max": 1
+     }
+    },
+    {
+     "name": "ContingencyRate",
+     "displayName": "Contingency rate",
+     "type": "decimal",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0,
+      "max": 1
+     }
+    },
+    {
+     "name": "ProfitRate",
+     "displayName": "Profit rate",
+     "type": "decimal",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0,
+      "max": 1
+     }
+    },
+    {
+     "name": "VatRate",
+     "displayName": "VAT rate",
+     "type": "decimal",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0,
+      "max": 1
+     }
+    },
+    {"name":"Stacked","displayName":"Each rate is on the running total","type":"bool"},
+    {"name":"Terms","displayName":"Terms","type":"text"},
+    {"name":"ContractOf","displayName":"Contract of project","type":"string"},
+    {"name":"Total","displayName":"Total","type":"money","currency":"PHP"},
+    {"name":"DecidedOn","displayName":"Decided on","type":"string"},
+    {"name":"EndReason","displayName":"Reason","type":"text"}
+   ],
+   "uniqueness": [
+    {"name":"OneVersion","fields":["Project","Kind","Version"]},
+    {"name":"OneContract","fields":["ContractOf"],"whenState":"Accepted"}
+   ],
+   "lifecycle": {
+    "states": [
+     "Draft",
+     "Sent",
+     "Accepted",
+     "Declined",
+     "Superseded"
+    ],
+    "initialState": "Draft",
+    "transitions": [
+     {"name":"Send","from":"Draft","to":"Sent","requiredFields":["Total"]},
+     {"name":"Accept","from":"Sent","to":"Accepted","requiredFields":["DecidedOn"]},
+     {"name":"Decline","from":"Sent","to":"Declined","requiredFields":["EndReason"]},
+     {"name":"Drop","from":"Draft","to":"Superseded"},
+     {"name":"Supersede","from":"Sent","to":"Superseded"}
+    ]
+   },
+   "rules": [
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "EstimateDate",
+       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+       "message": "Estimate date must be a date written year-month-day."
+      },
+      {
+       "kind": "pattern",
+       "field": "ValidUntil",
+       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+       "message": "Valid until must be a date written year-month-day."
+      }
+     ],
+     "message": "Check the dates."
+    },
+    {
+     "name": "contract-of",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "field",
+       "field": "ContractOf",
+       "op": "eq",
+       "value": "{{= ifeq(Kind, 'Contract', Project, '') }}"
+      }
+     ],
+     "message": "A contract estimate names its project as the one it is the contract of."
+    },
+    {
+     "name": "send-total",
+     "when": "Transition",
+     "transition": "Send",
+     "let": [
+      {
+       "kind": "sum",
+       "contentType": "estimateItem",
+       "where": "Estimate={{Key}}",
+       "state": "Listed",
+       "sum": "Amount",
+       "as": "sum"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "Total",
+       "op": "gte",
+       "value": "{{let.sum}}"
+      },
+      {
+       "kind": "field",
+       "field": "Total",
+       "op": "lte",
+       "value": "{{let.sum}}"
+      }
+     ],
+     "message": "The total is {{Total}}, but the items add up to {{let.sum}}."
+    },
+    {
+     "name": "accept-total",
+     "when": "Transition",
+     "transition": "Accept",
+     "let": [
+      {
+       "kind": "sum",
+       "contentType": "estimateItem",
+       "where": "Estimate={{Key}}",
+       "state": "Listed",
+       "sum": "Amount",
+       "as": "sum"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "Total",
+       "op": "gte",
+       "value": "{{let.sum}}"
+      },
+      {
+       "kind": "field",
+       "field": "Total",
+       "op": "lte",
+       "value": "{{let.sum}}"
+      }
+     ],
+     "message": "The total is {{Total}}, but the items add up to {{let.sum}}."
+    },
+    {
+     "name": "has-items",
+     "when": "Transition",
+     "transition": "Send",
+     "all": [
+      {
+       "kind": "count",
+       "contentType": "estimateItem",
+       "where": "Estimate={{Key}}",
+       "state": "Listed",
+       "op": "gte",
+       "value": "1"
+      }
+     ],
+     "message": "An estimate needs at least one work item."
+    }
+   ]
+  },
+  "estimateItem": {
+   "displayName": "Work item",
+   "fields": [
+    {"name":"Estimate","displayName":"Estimate","type":"reference","referenceType":"estimate","isRequired":true},
+    {"name":"Project","displayName":"Project","type":"reference","referenceType":"project","isRequired":true},
+    {"name":"ItemNo","displayName":"Item number","type":"string","isRequired":true},
+    {"name":"Sort","displayName":"Sort","type":"int"},
+    {"name":"Division","displayName":"Division","type":"string","isRequired":true},
+    {"name":"Description","displayName":"Description","type":"text","isRequired":true},
+    {"name":"Unit","displayName":"Unit","type":"string","isRequired":true},
+    {"name":"Qty","displayName":"Quantity","type":"decimal","isRequired":true},
+    {"name":"UnitCost","displayName":"Unit cost build-up","type":"reference","referenceType":"unitCost"},
+    {"name":"OfItem","displayName":"Changes the contract item","type":"reference","referenceType":"estimateItem"},
+    {
+     "name": "UnitMaterial",
+     "displayName": "Unit material",
+     "type": "money",
+     "currency": "PHP",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {
+     "name": "UnitLabour",
+     "displayName": "Unit labour",
+     "type": "money",
+     "currency": "PHP",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {
+     "name": "UnitEquipment",
+     "displayName": "Unit equipment",
+     "type": "money",
+     "currency": "PHP",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {
+     "name": "UnitSubcontract",
+     "displayName": "Unit subcontract",
+     "type": "money",
+     "currency": "PHP",
+     "validationRules": {
+      "min": 0
+     }
+    },
+    {
+     "name": "OverheadRate",
+     "displayName": "Indirect cost rate",
+     "type": "decimal",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0,
+      "max": 1
+     }
+    },
+    {
+     "name": "ContingencyRate",
+     "displayName": "Contingency rate",
+     "type": "decimal",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0,
+      "max": 1
+     }
+    },
+    {
+     "name": "ProfitRate",
+     "displayName": "Profit rate",
+     "type": "decimal",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0,
+      "max": 1
+     }
+    },
+    {
+     "name": "VatRate",
+     "displayName": "VAT rate",
+     "type": "decimal",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0,
+      "max": 1
+     }
+    },
+    {"name":"Stacked","displayName":"Each rate is on the running total","type":"bool"},
+    {
+     "name": "UnitDirect",
+     "displayName": "Unit direct",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "UnitMaterial + UnitLabour + UnitEquipment + coalesce(UnitSubcontract, 0)"
+     }
+    },
+    {
+     "name": "UnitOverhead",
+     "displayName": "Unit indirect cost",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "round(UnitDirect * OverheadRate, 2)"
+     }
+    },
+    {
+     "name": "UnitContingency",
+     "displayName": "Unit contingency",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "round((UnitDirect + iif(coalesce(Stacked, false), UnitOverhead, 0)) * ContingencyRate, 2)"
+     }
+    },
+    {
+     "name": "UnitProfit",
+     "displayName": "Unit profit",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "round((UnitDirect + iif(coalesce(Stacked, false), UnitOverhead + UnitContingency, 0)) * ProfitRate, 2)"
+     }
+    },
+    {
+     "name": "UnitVat",
+     "displayName": "Unit VAT",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "round((UnitDirect + UnitOverhead + UnitContingency + UnitProfit) * VatRate, 2)"
+     }
+    },
+    {
+     "name": "UnitPrice",
+     "displayName": "Unit price",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "UnitDirect + UnitOverhead + UnitContingency + UnitProfit + UnitVat"
+     }
+    },
+    {
+     "name": "Amount",
+     "displayName": "Amount",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "round(Qty * UnitPrice, 2)"
+     }
+    },
+    {
+     "name": "BudgetMaterial",
+     "displayName": "Budget material",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "round(Qty * UnitMaterial, 2)"
+     }
+    },
+    {
+     "name": "BudgetLabour",
+     "displayName": "Budget labour",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "round(Qty * UnitLabour, 2)"
+     }
+    },
+    {
+     "name": "BudgetEquipment",
+     "displayName": "Budget equipment",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "round(Qty * UnitEquipment, 2)"
+     }
+    },
+    {
+     "name": "BudgetSubcontract",
+     "displayName": "Budget subcontract",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "round(Qty * coalesce(UnitSubcontract, 0), 2)"
+     }
+    },
+    {
+     "name": "Budget",
+     "displayName": "Budget",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "BudgetMaterial + BudgetLabour + BudgetEquipment + BudgetSubcontract"
+     }
+    }
+   ],
+   "lifecycle": {
+    "states": [
+     "Listed",
+     "Removed"
+    ],
+    "initialState": "Listed",
+    "transitions": [
+     {"name":"Remove","from":"Listed","to":"Removed"}
+    ]
+   },
+   "rules": [
+    {
+     "name": "estimate-draft",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "state",
+       "ref": "{{Estimate}}",
+       "contentType": "estimate",
+       "op": "eq",
+       "value": "Draft"
+      },
+      {
+       "kind": "field",
+       "field": "Key",
+       "op": "eq",
+       "value": "{{Estimate}}",
+       "ref": "{{Estimate}}",
+       "contentType": "estimate",
+       "message": "The estimate does not carry its own id."
+      },
+      {
+       "kind": "field",
+       "field": "Project",
+       "op": "eq",
+       "value": "{{Project}}",
+       "ref": "{{Estimate}}",
+       "contentType": "estimate",
+       "message": "The work item and its estimate are of different projects."
+      }
+     ],
+     "message": "This estimate was already sent. Make a new version."
+    },
+    {
+     "name": "rates-of-estimate",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "field",
+       "field": "OverheadRate",
+       "op": "gte",
+       "value": "{{OverheadRate}}",
+       "ref": "{{Estimate}}",
+       "contentType": "estimate"
+      },
+      {
+       "kind": "field",
+       "field": "OverheadRate",
+       "op": "lte",
+       "value": "{{OverheadRate}}",
+       "ref": "{{Estimate}}",
+       "contentType": "estimate"
+      },
+      {
+       "kind": "field",
+       "field": "ContingencyRate",
+       "op": "gte",
+       "value": "{{ContingencyRate}}",
+       "ref": "{{Estimate}}",
+       "contentType": "estimate"
+      },
+      {
+       "kind": "field",
+       "field": "ContingencyRate",
+       "op": "lte",
+       "value": "{{ContingencyRate}}",
+       "ref": "{{Estimate}}",
+       "contentType": "estimate"
+      },
+      {
+       "kind": "field",
+       "field": "ProfitRate",
+       "op": "gte",
+       "value": "{{ProfitRate}}",
+       "ref": "{{Estimate}}",
+       "contentType": "estimate"
+      },
+      {
+       "kind": "field",
+       "field": "ProfitRate",
+       "op": "lte",
+       "value": "{{ProfitRate}}",
+       "ref": "{{Estimate}}",
+       "contentType": "estimate"
+      },
+      {
+       "kind": "field",
+       "field": "VatRate",
+       "op": "gte",
+       "value": "{{VatRate}}",
+       "ref": "{{Estimate}}",
+       "contentType": "estimate"
+      },
+      {
+       "kind": "field",
+       "field": "VatRate",
+       "op": "lte",
+       "value": "{{VatRate}}",
+       "ref": "{{Estimate}}",
+       "contentType": "estimate"
+      },
+      {
+       "kind": "field",
+       "field": "Stacked",
+       "op": "eq",
+       "value": "{{Stacked}}",
+       "ref": "{{Estimate}}",
+       "contentType": "estimate"
+      }
+     ],
+     "message": "A work item must use the rates of its estimate."
+    },
+    {
+     "name": "still-draft",
+     "when": "Transition",
+     "transition": "Remove",
+     "all": [
+      {
+       "kind": "state",
+       "ref": "{{Estimate}}",
+       "contentType": "estimate",
+       "op": "eq",
+       "value": "Draft"
+      }
+     ],
+     "message": "This estimate was already sent. Make a new version."
+    }
+   ]
+  },
+  "projectEntry": {
+   "displayName": "Contract, billing and collection entry",
+   "fields": [
+    {"name":"Number","displayName":"Number","type":"string"},
+    {"name":"Project","displayName":"Project","type":"reference","referenceType":"project","isRequired":true},
+    {
+     "name": "Seq",
+     "displayName": "Place in the project",
+     "type": "int",
+     "isRequired": true,
+     "validationRules": {
+      "min": 1
+     }
+    },
+    {
+     "name": "Kind",
+     "displayName": "Kind",
+     "type": "choice",
+     "options": [
+      {"value":"Contract","label":"Contract"},
+      {"value":"Variation","label":"Variation order"},
+      {"value":"Advance","label":"Advance payment billed"},
+      {"value":"Progress","label":"Progress billing"},
+      {"value":"Release","label":"Retention released"},
+      {"value":"Collection","label":"Collection"},
+      {"value":"Cancel","label":"Cancel"}
+     ],
+     "isRequired": true
+    },
+    {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true},
+    {"name":"Period","displayName":"Period","type":"string","isRequired":true},
+    {"name":"Description","displayName":"Description","type":"text","isRequired":true},
+    {"name":"Estimate","displayName":"Estimate","type":"reference","referenceType":"estimate"},
+    {"name":"ContractChange","displayName":"Contract change","type":"money","currency":"PHP"},
+    {
+     "name": "Progress",
+     "displayName": "Percent done by work item",
+     "type": "json",
+     "jsonSchema": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "Item",
+        "Percent",
+        "Base",
+        "Amount"
+       ],
+       "properties": {
+        "Item": {
+         "type": "string",
+         "minLength": 1
+        },
+        "Percent": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 100
+        },
+        "Base": {
+         "type": "number"
+        },
+        "Amount": {
+         "type": "number"
+        }
+       }
+      }
+     }
+    },
+    {"name":"GrossToDate","displayName":"Work done to date","type":"money","currency":"PHP"},
+    {"name":"PreviousGross","displayName":"Billed before","type":"money","currency":"PHP"},
+    {
+     "name": "RetentionRate",
+     "displayName": "Retention rate",
+     "type": "decimal",
+     "validationRules": {
+      "min": 0,
+      "max": 1
+     }
+    },
+    {
+     "name": "VatRate",
+     "displayName": "VAT rate",
+     "type": "decimal",
+     "validationRules": {
+      "min": 0,
+      "max": 1
+     }
+    },
+    {"name":"Recovery","displayName":"Advance recovered","type":"money","currency":"PHP"},
+    {"name":"Advance","displayName":"Advance billed","type":"money","currency":"PHP"},
+    {"name":"Release","displayName":"Retention released","type":"money","currency":"PHP"},
+    {"name":"Collected","displayName":"Collected","type":"money","currency":"PHP"},
+    {"name":"Withheld","displayName":"Tax withheld by the client","type":"money","currency":"PHP"},
+    {
+     "name": "MethodKind",
+     "displayName": "Way to pay",
+     "type": "choice",
+     "options": [
+      {"value":"Cash","label":"Cash"},
+      {"value":"Card","label":"Card"},
+      {"value":"Cheque","label":"Cheque"},
+      {"value":"EWallet","label":"E-wallet"},
+      {"value":"BankTransfer","label":"Bank transfer"}
+     ]
+    },
+    {"name":"Reference","displayName":"Reference","type":"string"},
+    {"name":"Cancels","displayName":"Cancels","type":"reference","referenceType":"projectEntry"},
+    {
+     "name": "Gross",
+     "displayName": "This billing",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "coalesce(GrossToDate, 0) - coalesce(PreviousGross, 0)"
+     }
+    },
+    {
+     "name": "Vat",
+     "displayName": "VAT",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "iif(coalesce(VatRate, 0) > 0, Gross - round(Gross / (1 + VatRate), 2), 0)"
+     }
+    },
+    {
+     "name": "Income",
+     "displayName": "Income",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "Gross - Vat"
+     }
+    },
+    {
+     "name": "Retention",
+     "displayName": "Retention",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "round(Gross * coalesce(RetentionRate, 0), 2)"
+     }
+    },
+    {
+     "name": "NetBilled",
+     "displayName": "Net billed",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "Gross - Retention - coalesce(Recovery, 0) + coalesce(Advance, 0) + coalesce(Release, 0)"
+     }
+    },
+    {
+     "name": "Receivable",
+     "displayName": "Change in what the client owes",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "NetBilled - coalesce(Collected, 0) - coalesce(Withheld, 0)"
+     }
+    }
+   ],
+   "uniqueness": [
+    {"name":"OnePlaceInTheProject","fields":["Project","Seq"]},
+    {"name":"OnceInTheContract","fields":["Estimate"]},
+    {"name":"CancelledOnce","fields":["Cancels"]}
+   ],
+   "rules": [
+    {
+     "name": "project-open",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "state",
+       "ref": "{{Project}}",
+       "contentType": "project",
+       "op": "in",
+       "value": "Ongoing,Completed"
+      }
+     ],
+     "message": "This project has no signed contract, or it is closed."
+    },
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "BusinessDate",
+       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+       "message": "Business date must be a date written year-month-day."
+      }
+     ],
+     "message": "Check the dates."
+    },
+    {
+     "name": "month-of-date",
+     "when": "Save",
+     "let": [
+      {
+       "kind": "value",
+       "value": "m{{BusinessDate}}",
+       "as": "day"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "let.day",
+       "op": "gte",
+       "value": "m{{Period}}-01"
+      },
+      {
+       "kind": "field",
+       "field": "let.day",
+       "op": "lte",
+       "value": "m{{Period}}-31"
+      }
+     ],
+     "message": "The month {{Period}} does not hold the date {{BusinessDate}}."
+    },
+    {
+     "name": "month-open",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "related",
+       "contentType": "periodClose",
+       "where": "Period={{Period}}",
+       "state": "Closed",
+       "negate": true
+      }
+     ],
+     "message": "The month {{Period}} is closed."
+    },
+    {
+     "name": "next-in-line",
+     "when": "Save",
+     "let": [
+      {
+       "kind": "count",
+       "contentType": "projectEntry",
+       "where": "Project={{Project}}",
+       "as": "held"
+      },
+      {
+       "kind": "value",
+       "value": "{{= let.held + 1 }}",
+       "as": "next"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "Seq",
+       "op": "gte",
+       "value": "{{let.next}}"
+      },
+      {
+       "kind": "field",
+       "field": "Seq",
+       "op": "lte",
+       "value": "{{let.next}}"
+      }
+     ],
+     "message": "Another entry was posted to this project at the same time. Try again."
+    },
+    {
+     "name": "fields-of-the-kind",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "field",
+       "field": "Kind",
+       "op": "in",
+       "value": "Contract,Variation,Cancel",
+       "if": [
+        {"kind":"field","field":"ContractChange","op":"notEmpty","value":""}
+       ],
+       "message": "Contract change does not belong on an entry of the kind {{Kind}}."
+      },
+      {
+       "kind": "field",
+       "field": "Kind",
+       "op": "in",
+       "value": "Contract,Variation,Cancel",
+       "if": [
+        {"kind":"field","field":"Estimate","op":"notEmpty","value":""}
+       ],
+       "message": "Estimate does not belong on an entry of the kind {{Kind}}."
+      },
+      {
+       "kind": "field",
+       "field": "Kind",
+       "op": "in",
+       "value": "Progress,Cancel",
+       "if": [
+        {"kind":"field","field":"GrossToDate","op":"notEmpty","value":""}
+       ],
+       "message": "Gross to date does not belong on an entry of the kind {{Kind}}."
+      },
+      {
+       "kind": "field",
+       "field": "Kind",
+       "op": "in",
+       "value": "Progress,Cancel",
+       "if": [
+        {"kind":"field","field":"PreviousGross","op":"notEmpty","value":""}
+       ],
+       "message": "Previous gross does not belong on an entry of the kind {{Kind}}."
+      },
+      {
+       "kind": "field",
+       "field": "Kind",
+       "op": "in",
+       "value": "Progress,Cancel",
+       "if": [
+        {"kind":"field","field":"Recovery","op":"notEmpty","value":""}
+       ],
+       "message": "Recovery does not belong on an entry of the kind {{Kind}}."
+      },
+      {
+       "kind": "field",
+       "field": "Kind",
+       "op": "in",
+       "value": "Progress,Cancel",
+       "if": [
+        {"kind":"field","field":"Progress","op":"notEmpty","value":""}
+       ],
+       "message": "Progress does not belong on an entry of the kind {{Kind}}."
+      },
+      {
+       "kind": "field",
+       "field": "Kind",
+       "op": "in",
+       "value": "Advance,Cancel",
+       "if": [
+        {"kind":"field","field":"Advance","op":"notEmpty","value":""}
+       ],
+       "message": "Advance does not belong on an entry of the kind {{Kind}}."
+      },
+      {
+       "kind": "field",
+       "field": "Kind",
+       "op": "in",
+       "value": "Release,Cancel",
+       "if": [
+        {"kind":"field","field":"Release","op":"notEmpty","value":""}
+       ],
+       "message": "Release does not belong on an entry of the kind {{Kind}}."
+      },
+      {
+       "kind": "field",
+       "field": "Kind",
+       "op": "in",
+       "value": "Collection,Cancel",
+       "if": [
+        {"kind":"field","field":"Collected","op":"notEmpty","value":""}
+       ],
+       "message": "Collected does not belong on an entry of the kind {{Kind}}."
+      },
+      {
+       "kind": "field",
+       "field": "Kind",
+       "op": "in",
+       "value": "Collection,Cancel",
+       "if": [
+        {"kind":"field","field":"Withheld","op":"notEmpty","value":""}
+       ],
+       "message": "Withheld does not belong on an entry of the kind {{Kind}}."
+      },
+      {
+       "kind": "field",
+       "field": "Kind",
+       "op": "eq",
+       "value": "Cancel",
+       "if": [
+        {"kind":"field","field":"Cancels","op":"notEmpty","value":""}
+       ],
+       "message": "Only a cancelling entry names the entry it cancels."
+      }
+     ],
+     "message": "Check the kind of this entry."
+    },
+    {
+     "name": "no-minus",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"ne","value":"Cancel"}
+     ],
+     "let": [
+      {
+       "kind": "value",
+       "value": "{{= GrossToDate - PreviousGross }}",
+       "as": "gross"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "Recovery",
+       "op": "gte",
+       "value": "0",
+       "if": [
+        {"kind":"field","field":"Recovery","op":"notEmpty","value":""}
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "Advance",
+       "op": "gte",
+       "value": "0",
+       "if": [
+        {"kind":"field","field":"Advance","op":"notEmpty","value":""}
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "Release",
+       "op": "gte",
+       "value": "0",
+       "if": [
+        {"kind":"field","field":"Release","op":"notEmpty","value":""}
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "Collected",
+       "op": "gte",
+       "value": "0",
+       "if": [
+        {"kind":"field","field":"Collected","op":"notEmpty","value":""}
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "Withheld",
+       "op": "gte",
+       "value": "0",
+       "if": [
+        {"kind":"field","field":"Withheld","op":"notEmpty","value":""}
+       ]
+      },
+      {"kind":"field","field":"let.gross","op":"gte","value":"0","message":"The work done to date is below what was already billed. Cancel the last billing instead."}
+     ],
+     "message": "An amount cannot be below zero."
+    },
+    {
+     "name": "from-accepted-estimate",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"in","value":"Contract,Variation"}
+     ],
+     "all": [
+      {
+       "kind": "state",
+       "ref": "{{Estimate}}",
+       "contentType": "estimate",
+       "op": "eq",
+       "value": "Accepted"
+      },
+      {
+       "kind": "field",
+       "field": "Project",
+       "op": "eq",
+       "value": "{{Project}}",
+       "ref": "{{Estimate}}",
+       "contentType": "estimate"
+      },
+      {
+       "kind": "field",
+       "field": "Kind",
+       "op": "eq",
+       "value": "{{Kind}}",
+       "ref": "{{Estimate}}",
+       "contentType": "estimate"
+      },
+      {
+       "kind": "field",
+       "field": "Total",
+       "op": "gte",
+       "value": "{{ContractChange}}",
+       "ref": "{{Estimate}}",
+       "contentType": "estimate"
+      },
+      {
+       "kind": "field",
+       "field": "Total",
+       "op": "lte",
+       "value": "{{ContractChange}}",
+       "ref": "{{Estimate}}",
+       "contentType": "estimate"
+      }
+     ],
+     "message": "The amount must be the total of an accepted quotation of this project."
+    },
+    {
+     "name": "progress",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Progress"}
+     ],
+     "let": [
+      {
+       "kind": "value",
+       "value": "{{= 0 + GrossToDate }}",
+       "as": "total"
+      },
+      {
+       "kind": "value",
+       "value": "{{= sum(Progress.Amount) }}",
+       "as": "lines"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "let.total",
+       "op": "gte",
+       "value": "{{let.lines}}",
+       "message": "The work done to date is {{let.total}}, but its items add up to {{let.lines}}."
+      },
+      {
+       "kind": "field",
+       "field": "let.total",
+       "op": "lte",
+       "value": "{{let.lines}}",
+       "message": "The work done to date is {{let.total}}, but its items add up to {{let.lines}}."
+      },
+      {"kind":"distinct","field":"Progress.Item","message":"A work item is on this billing twice."},
+      {
+       "kind": "each",
+       "field": "Progress",
+       "each": [
+        {
+         "kind": "field",
+         "field": "Project",
+         "op": "eq",
+         "value": "{{parent.Project}}",
+         "ref": "{{Item}}",
+         "contentType": "estimateItem",
+         "message": "A work item on this billing is not of this project."
+        },
+        {
+         "kind": "field",
+         "field": "Amount",
+         "op": "gte",
+         "value": "{{Base}}",
+         "ref": "{{Item}}",
+         "contentType": "estimateItem",
+         "message": "A work item on this billing does not carry its contract amount."
+        },
+        {
+         "kind": "field",
+         "field": "Amount",
+         "op": "lte",
+         "value": "{{Base}}",
+         "ref": "{{Item}}",
+         "contentType": "estimateItem",
+         "message": "A work item on this billing does not carry its contract amount."
+        },
+        {
+         "kind": "field",
+         "field": "Amount",
+         "op": "gte",
+         "value": "{{= round(Base * Percent / 100, 2) }}",
+         "message": "The amount of a work item must be its contract amount times the percent done."
+        },
+        {
+         "kind": "field",
+         "field": "Amount",
+         "op": "lte",
+         "value": "{{= round(Base * Percent / 100, 2) }}",
+         "message": "The amount of a work item must be its contract amount times the percent done."
+        }
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "RetentionRate",
+       "op": "gte",
+       "value": "{{RetentionRate}}",
+       "ref": "{{Project}}",
+       "contentType": "project",
+       "message": "The retention rate must be the one of the contract."
+      },
+      {
+       "kind": "field",
+       "field": "RetentionRate",
+       "op": "lte",
+       "value": "{{RetentionRate}}",
+       "ref": "{{Project}}",
+       "contentType": "project",
+       "message": "The retention rate must be the one of the contract."
+      },
+      {
+       "kind": "field",
+       "field": "VatRate",
+       "op": "gte",
+       "value": "{{VatRate}}",
+       "ref": "{{Project}}",
+       "contentType": "project",
+       "message": "The VAT rate must be the one of the contract."
+      },
+      {
+       "kind": "field",
+       "field": "VatRate",
+       "op": "lte",
+       "value": "{{VatRate}}",
+       "ref": "{{Project}}",
+       "contentType": "project",
+       "message": "The VAT rate must be the one of the contract."
+      }
+     ],
+     "message": "Check the work done to date."
+    },
+    {
+     "name": "follows-last-billing",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"GrossToDate","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {
+       "kind": "sum",
+       "contentType": "projectEntry",
+       "where": "Project={{Project}}",
+       "sum": "Gross",
+       "as": "billed"
+      },
+      {
+       "kind": "sum",
+       "contentType": "projectEntry",
+       "where": "Project={{Project}}",
+       "sum": "Release",
+       "as": "released"
+      },
+      {
+       "kind": "value",
+       "value": "{{= 0 + PreviousGross }}",
+       "as": "previous"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "let.previous",
+       "op": "gte",
+       "value": "{{let.billed}}"
+      },
+      {
+       "kind": "field",
+       "field": "let.previous",
+       "op": "lte",
+       "value": "{{let.billed}}"
+      },
+      {"kind":"field","field":"let.released","op":"lte","value":"0","message":"The retention was already released, so nothing more can be billed as progress."}
+     ],
+     "message": "This does not follow the last billing. {{let.billed}} is billed so far. Try again."
+    },
+    {
+     "name": "within-contract",
+     "when": "Save",
+     "let": [
+      {
+       "kind": "sum",
+       "contentType": "projectEntry",
+       "where": "Project={{Project}}",
+       "sum": "ContractChange",
+       "as": "held"
+      },
+      {
+       "kind": "sum",
+       "contentType": "projectEntry",
+       "where": "Project={{Project}}",
+       "sum": "Gross",
+       "as": "billed"
+      },
+      {
+       "kind": "value",
+       "value": "{{= let.held + ContractChange }}",
+       "as": "contract"
+      },
+      {
+       "kind": "value",
+       "value": "{{= let.billed + GrossToDate - PreviousGross }}",
+       "as": "after"
+      },
+      {
+       "kind": "value",
+       "value": "{{= let.contract - let.after }}",
+       "as": "left"
+      }
+     ],
+     "all": [
+      {"kind":"field","field":"let.left","op":"gte","value":"0"}
+     ],
+     "message": "Total billed would be {{let.after}}, above the contract with its approved variations, {{let.contract}}."
+    },
+    {
+     "name": "within-advance",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"in","value":"Advance,Progress,Cancel"}
+     ],
+     "let": [
+      {
+       "kind": "sum",
+       "contentType": "projectEntry",
+       "where": "Project={{Project}}",
+       "sum": "Advance",
+       "as": "taken"
+      },
+      {
+       "kind": "sum",
+       "contentType": "projectEntry",
+       "where": "Project={{Project}}",
+       "sum": "Recovery",
+       "as": "recovered"
+      },
+      {
+       "kind": "sum",
+       "contentType": "projectEntry",
+       "where": "Project={{Project}}",
+       "sum": "ContractChange",
+       "as": "contract"
+      },
+      {
+       "kind": "value",
+       "value": "{{= let.taken + Advance }}",
+       "as": "advance"
+      },
+      {
+       "kind": "value",
+       "value": "{{= let.advance - let.recovered }}",
+       "as": "open"
+      },
+      {
+       "kind": "value",
+       "value": "{{= let.open - Recovery }}",
+       "as": "left"
+      },
+      {
+       "kind": "value",
+       "value": "{{= GrossToDate - PreviousGross - round((GrossToDate - PreviousGross) * RetentionRate, 2) - Recovery }}",
+       "as": "net"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "let.left",
+       "op": "gte",
+       "value": "0",
+       "message": "Only {{let.open}} of the advance is left to recover."
+      },
+      {
+       "kind": "field",
+       "field": "let.advance",
+       "op": "lte",
+       "value": "{{let.contract}}",
+       "message": "The advance would be above the contract, {{let.contract}}."
+      },
+      {
+       "kind": "field",
+       "field": "let.net",
+       "op": "gte",
+       "value": "0",
+       "message": "The recovery is more than this billing leaves after retention.",
+       "if": [
+        {"kind":"field","field":"Kind","op":"eq","value":"Progress"}
+       ]
+      }
+     ],
+     "message": "Check the advance."
+    },
+    {
+     "name": "retention-once",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Release"}
+     ],
+     "let": [
+      {
+       "kind": "sum",
+       "contentType": "projectEntry",
+       "where": "Project={{Project}}",
+       "sum": "Release",
+       "as": "released"
+      },
+      {
+       "kind": "sum",
+       "contentType": "projectEntry",
+       "where": "Project={{Project}}",
+       "sum": "Retention",
+       "as": "held"
+      }
+     ],
+     "all": [
+      {"kind":"field","field":"let.released","op":"lte","value":"0","message":"The retention of this project was already released."},
+      {
+       "kind": "state",
+       "ref": "{{Project}}",
+       "contentType": "project",
+       "op": "eq",
+       "value": "Completed",
+       "message": "Mark the project completed before releasing the retention."
+      },
+      {"kind":"field","field":"let.held","op":"gt","value":"0","message":"No retention is held on this project."},
+      {
+       "kind": "field",
+       "field": "Release",
+       "op": "gte",
+       "value": "{{let.held}}",
+       "message": "The retention held is {{let.held}}. It is released whole."
+      },
+      {
+       "kind": "field",
+       "field": "Release",
+       "op": "lte",
+       "value": "{{let.held}}",
+       "message": "The retention held is {{let.held}}. It is released whole."
+      }
+     ],
+     "message": "Check the retention."
+    },
+    {
+     "name": "within-owed",
+     "when": "Save",
+     "let": [
+      {
+       "kind": "sum",
+       "contentType": "projectEntry",
+       "where": "Project={{Project}}",
+       "sum": "Receivable",
+       "as": "owed"
+      },
+      {
+       "kind": "value",
+       "value": "{{= let.owed + GrossToDate - PreviousGross - round((GrossToDate - PreviousGross) * RetentionRate, 2) - Recovery + Advance + Release - Collected - Withheld }}",
+       "as": "after"
+      }
+     ],
+     "all": [
+      {"kind":"field","field":"let.after","op":"gte","value":"0"}
+     ],
+     "message": "Only {{let.owed}} is owed on this project."
+    },
+    {
+     "name": "exact-cancel",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Cancel"}
+     ],
+     "let": [
+      {
+       "kind": "field",
+       "ref": "{{Cancels}}",
+       "contentType": "projectEntry",
+       "field": "Kind",
+       "as": "kind"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Cancels}}",
+       "contentType": "projectEntry",
+       "field": "Project",
+       "as": "project"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Cancels}}",
+       "contentType": "projectEntry",
+       "field": "MethodKind",
+       "as": "method"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Cancels}}",
+       "contentType": "projectEntry",
+       "field": "GrossToDate",
+       "as": "oGrossToDate"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Cancels}}",
+       "contentType": "projectEntry",
+       "field": "PreviousGross",
+       "as": "oPreviousGross"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Cancels}}",
+       "contentType": "projectEntry",
+       "field": "RetentionRate",
+       "as": "oRetentionRate"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Cancels}}",
+       "contentType": "projectEntry",
+       "field": "VatRate",
+       "as": "oVatRate"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Cancels}}",
+       "contentType": "projectEntry",
+       "field": "Recovery",
+       "as": "oRecovery"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Cancels}}",
+       "contentType": "projectEntry",
+       "field": "Advance",
+       "as": "oAdvance"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Cancels}}",
+       "contentType": "projectEntry",
+       "field": "Release",
+       "as": "oRelease"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Cancels}}",
+       "contentType": "projectEntry",
+       "field": "Collected",
+       "as": "oCollected"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Cancels}}",
+       "contentType": "projectEntry",
+       "field": "Withheld",
+       "as": "oWithheld"
+      },
+      {
+       "kind": "value",
+       "value": "{{= max(GrossToDate - let.oPreviousGross, let.oPreviousGross - GrossToDate) + max(PreviousGross - let.oGrossToDate, let.oGrossToDate - PreviousGross) + max(RetentionRate - let.oRetentionRate, let.oRetentionRate - RetentionRate) + max(VatRate - let.oVatRate, let.oVatRate - VatRate) + max(Recovery + let.oRecovery, 0 - Recovery - let.oRecovery) + max(Advance + let.oAdvance, 0 - Advance - let.oAdvance) + max(Release + let.oRelease, 0 - Release - let.oRelease) + max(Collected + let.oCollected, 0 - Collected - let.oCollected) + max(Withheld + let.oWithheld, 0 - Withheld - let.oWithheld) }}",
+       "as": "zero"
+      }
+     ],
+     "all": [
+      {"kind":"field","field":"Cancels","op":"notEmpty","value":""},
+      {"kind":"field","field":"let.kind","op":"in","value":"Advance,Progress,Release,Collection","message":"This entry cannot be cancelled."},
+      {
+       "kind": "field",
+       "field": "let.project",
+       "op": "eq",
+       "value": "{{Project}}"
+      },
+      {"kind":"field","field":"let.zero","op":"gte","value":"0"},
+      {"kind":"field","field":"let.zero","op":"lte","value":"0"},
+      {
+       "kind": "field",
+       "field": "MethodKind",
+       "op": "eq",
+       "value": "{{let.method}}",
+       "if": [
+        {"kind":"field","field":"let.kind","op":"eq","value":"Collection"}
+       ]
+      }
+     ],
+     "message": "A cancelling entry must carry the exact opposite of the entry it cancels."
+    },
+    {
+     "name": "written-once",
+     "when": "Save",
+     "all": [
+      {"kind":"stored","field":"Project","op":"empty"}
+     ],
+     "message": "A billing or a collection is never edited. Cancel it and enter it again."
+    }
+   ]
+  },
+  "projectCost": {
+   "displayName": "Project cost",
+   "fields": [
+    {"name":"Project","displayName":"Project","type":"reference","referenceType":"project","isRequired":true},
+    {"name":"WorkItem","displayName":"Work item","type":"reference","referenceType":"estimateItem"},
+    {
+     "name": "Kind",
+     "displayName": "Kind",
+     "type": "choice",
+     "options": [
+      {"value":"Material","label":"Material"},
+      {"value":"Labour","label":"Labour"},
+      {"value":"Equipment","label":"Equipment"},
+      {"value":"Subcontract","label":"Subcontract"},
+      {"value":"Other","label":"Other"}
+     ],
+     "isRequired": true
+    },
+    {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true},
+    {"name":"Period","displayName":"Period","type":"string","isRequired":true},
+    {"name":"Description","displayName":"Description","type":"text","isRequired":true},
+    {"name":"Party","displayName":"Supplier or subcontractor","type":"string"},
+    {"name":"Worker","displayName":"Worker","type":"reference","referenceType":"worker"},
+    {"name":"Overtime","displayName":"Overtime","type":"bool"},
+    {"name":"Item","displayName":"Item","type":"reference","referenceType":"item"},
+    {"name":"Qty","displayName":"Quantity","type":"decimal","isRequired":true},
+    {"name":"Unit","displayName":"Unit","type":"string","isRequired":true},
+    {
+     "name": "Rate",
+     "displayName": "Rate",
+     "type": "money",
+     "currency": "PHP",
+     "isRequired": true,
+     "validationRules": {
+      "min": 0
+     },
+     "scale": 4
+    },
+    {"name":"PriceIncludesVat","displayName":"Price includes VAT","type":"bool"},
+    {
+     "name": "VatRate",
+     "displayName": "VAT rate",
+     "type": "decimal",
+     "validationRules": {
+      "min": 0,
+      "max": 1
+     }
+    },
+    {
+     "name": "PaidFrom",
+     "displayName": "Paid from",
+     "type": "choice",
+     "options": [
+      {"value":"Cash","label":"Cash"},
+      {"value":"Bank","label":"Bank"},
+      {"value":"EWallet","label":"E-wallet"},
+      {"value":"Payable","label":"On account"},
+      {"value":"Wages","label":"Wages to be paid"},
+      {"value":"Stock","label":"Issued from stock"}
+     ],
+     "isRequired": true
+    },
+    {"name":"Reference","displayName":"Reference","type":"string"},
+    {"name":"SourceKey","displayName":"Posted once as","type":"string"},
+    {"name":"Reverses","displayName":"Reverses","type":"reference","referenceType":"projectCost"},
+    {
+     "name": "Amount",
+     "displayName": "Amount",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "round(Qty * Rate, 2)"
+     }
+    },
+    {
+     "name": "InputVat",
+     "displayName": "Input VAT",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "iif(coalesce(VatRate, 0) = 0, 0, iif(coalesce(PriceIncludesVat, false), Amount - round(Amount / (1 + VatRate), 2), round(Amount * VatRate, 2)))"
+     }
+    },
+    {
+     "name": "Cost",
+     "displayName": "Cost",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "iif(coalesce(PriceIncludesVat, false), Amount - InputVat, Amount)"
+     }
+    },
+    {
+     "name": "Paid",
+     "displayName": "To pay",
+     "type": "money",
+     "currency": "PHP",
+     "computed": {
+      "expression": "Cost + InputVat"
+     }
+    }
+   ],
+   "uniqueness": [
+    {"name":"ReversedOnce","fields":["Reverses"]},
+    {"name":"PostedOnce","fields":["SourceKey"]}
+   ],
+   "rules": [
+    {
+     "name": "project-open",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "state",
+       "ref": "{{Project}}",
+       "contentType": "project",
+       "op": "in",
+       "value": "Ongoing,Completed"
+      }
+     ],
+     "message": "This project has no signed contract, or it is closed."
+    },
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "BusinessDate",
+       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+       "message": "Business date must be a date written year-month-day."
+      }
+     ],
+     "message": "Check the dates."
+    },
+    {
+     "name": "month-of-date",
+     "when": "Save",
+     "let": [
+      {
+       "kind": "value",
+       "value": "m{{BusinessDate}}",
+       "as": "day"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "let.day",
+       "op": "gte",
+       "value": "m{{Period}}-01"
+      },
+      {
+       "kind": "field",
+       "field": "let.day",
+       "op": "lte",
+       "value": "m{{Period}}-31"
+      }
+     ],
+     "message": "The month {{Period}} does not hold the date {{BusinessDate}}."
+    },
+    {
+     "name": "month-open",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "related",
+       "contentType": "periodClose",
+       "where": "Period={{Period}}",
+       "state": "Closed",
+       "negate": true
+      }
+     ],
+     "message": "The month {{Period}} is closed."
+    },
+    {
+     "name": "work-item-of-project",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"WorkItem","op":"notEmpty","value":""}
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "Project",
+       "op": "eq",
+       "value": "{{Project}}",
+       "ref": "{{WorkItem}}",
+       "contentType": "estimateItem"
+      }
+     ],
+     "message": "The work item is of another project."
+    },
+    {
+     "name": "above-zero",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Reverses","op":"empty","value":""}
+     ],
+     "all": [
+      {"kind":"field","field":"Qty","op":"gt","value":"0"}
+     ],
+     "message": "The quantity must be above zero."
+    },
+    {
+     "name": "exact-reversal",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Reverses","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {
+       "kind": "field",
+       "ref": "{{Reverses}}",
+       "contentType": "projectCost",
+       "field": "Qty",
+       "as": "qty"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Reverses}}",
+       "contentType": "projectCost",
+       "field": "Project",
+       "as": "project"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Reverses}}",
+       "contentType": "projectCost",
+       "field": "WorkItem",
+       "as": "item"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Reverses}}",
+       "contentType": "projectCost",
+       "field": "Kind",
+       "as": "kind"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Reverses}}",
+       "contentType": "projectCost",
+       "field": "PaidFrom",
+       "as": "from"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Reverses}}",
+       "contentType": "projectCost",
+       "field": "Item",
+       "as": "goods"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Reverses}}",
+       "contentType": "projectCost",
+       "field": "Worker",
+       "as": "worker"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Reverses}}",
+       "contentType": "projectCost",
+       "field": "Rate",
+       "as": "rate0"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Reverses}}",
+       "contentType": "projectCost",
+       "field": "VatRate",
+       "as": "vat0"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Reverses}}",
+       "contentType": "projectCost",
+       "field": "PriceIncludesVat",
+       "as": "includes"
+      },
+      {
+       "kind": "field",
+       "ref": "{{Reverses}}",
+       "contentType": "projectCost",
+       "field": "Reverses",
+       "as": "reverses"
+      },
+      {
+       "kind": "value",
+       "value": "{{= let.qty + Qty }}",
+       "as": "sum"
+      },
+      {
+       "kind": "value",
+       "value": "{{= 0 + let.rate0 }}",
+       "as": "rate"
+      },
+      {
+       "kind": "value",
+       "value": "{{= 0 + let.vat0 }}",
+       "as": "vat"
+      },
+      {
+       "kind": "value",
+       "value": "{{let.project}}|{{let.item}}|{{let.kind}}|{{let.from}}|{{let.goods}}|{{let.worker}}",
+       "as": "same"
+      }
+     ],
+     "all": [
+      {"kind":"field","field":"let.sum","op":"gte","value":"0"},
+      {"kind":"field","field":"let.sum","op":"lte","value":"0"},
+      {
+       "kind": "field",
+       "field": "let.same",
+       "op": "eq",
+       "value": "{{Project}}|{{WorkItem}}|{{Kind}}|{{PaidFrom}}|{{Item}}|{{Worker}}"
+      },
+      {
+       "kind": "field",
+       "field": "let.rate",
+       "op": "gte",
+       "value": "{{= 0 + Rate }}"
+      },
+      {
+       "kind": "field",
+       "field": "let.rate",
+       "op": "lte",
+       "value": "{{= 0 + Rate }}"
+      },
+      {
+       "kind": "field",
+       "field": "let.vat",
+       "op": "gte",
+       "value": "{{= 0 + VatRate }}"
+      },
+      {
+       "kind": "field",
+       "field": "let.vat",
+       "op": "lte",
+       "value": "{{= 0 + VatRate }}"
+      },
+      {
+       "kind": "field",
+       "field": "let.includes",
+       "op": "eq",
+       "value": "{{PriceIncludesVat}}"
+      },
+      {"kind":"field","field":"let.reverses","op":"empty","value":""}
+     ],
+     "message": "A reversal must carry the exact opposite of the entry it reverses."
+    },
+    {
+     "name": "written-once",
+     "when": "Save",
+     "all": [
+      {"kind":"stored","field":"Project","op":"empty"}
+     ],
+     "message": "A cost is never edited. Reverse it and enter it again."
+    }
+   ]
+  }
+ },
+ "numbering": {
+  "project": {
+   "field": "Number",
+   "prefix": "PRJ-",
+   "padding": 4,
+   "reset": "never",
+   "strategy": "gapless"
+  },
+  "estimate": {
+   "field": "Number",
+   "prefix": "QTN-",
+   "padding": 5,
+   "reset": "yearly",
+   "timeZoneId": "Asia/Manila",
+   "strategy": "gapless"
+  },
+  "projectEntry": {
+   "field": "Number",
+   "prefix": "PB-",
+   "padding": 6,
+   "reset": "yearly",
+   "timeZoneId": "Asia/Manila",
+   "strategy": "gapless"
+  }
+ },
+ "roles": {
+  "Site engineer": {
+   "description": "Posts site costs and the percent of work done",
+   "systemCapabilities": []
+  }
+ },
+ "permissionRules": {
+  "Owner/project": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Award": {
+     "enabled": true
+    },
+    "Complete": {
+     "enabled": true
+    },
+    "Resume": {
+     "enabled": true
+    },
+    "Close": {
+     "enabled": true
+    },
+    "Lose": {
+     "enabled": true
+    }
+   }
+  },
+  "Supervisor/project": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Award": {
+     "enabled": true
+    },
+    "Complete": {
+     "enabled": true
+    },
+    "Resume": {
+     "enabled": true
+    },
+    "Lose": {
+     "enabled": true
+    }
+   }
+  },
+  "Site engineer/project": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/project": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/worker": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Supervisor/worker": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Site engineer/worker": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/worker": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "update": {
+    "enabled": true
+   }
+  },
+  "Owner/workerRate": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Supervisor/workerRate": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Site engineer/workerRate": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/workerRate": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/unitCost": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Supersede": {
+     "enabled": true
+    }
+   }
+  },
+  "Supervisor/unitCost": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Supersede": {
+     "enabled": true
+    }
+   }
+  },
+  "Site engineer/unitCost": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Supersede": {
+     "enabled": true
+    }
+   }
+  },
+  "Bookkeeper/unitCost": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/estimate": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Send": {
+     "enabled": true
+    },
+    "Accept": {
+     "enabled": true
+    },
+    "Decline": {
+     "enabled": true
+    },
+    "Drop": {
+     "enabled": true
+    },
+    "Supersede": {
+     "enabled": true
+    }
+   }
+  },
+  "Supervisor/estimate": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Send": {
+     "enabled": true
+    },
+    "Accept": {
+     "enabled": true
+    },
+    "Decline": {
+     "enabled": true
+    },
+    "Drop": {
+     "enabled": true
+    },
+    "Supersede": {
+     "enabled": true
+    }
+   }
+  },
+  "Site engineer/estimate": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Drop": {
+     "enabled": true
+    }
+   }
+  },
+  "Bookkeeper/estimate": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/estimateItem": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Remove": {
+     "enabled": true
+    }
+   }
+  },
+  "Supervisor/estimateItem": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Remove": {
+     "enabled": true
+    }
+   }
+  },
+  "Site engineer/estimateItem": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   },
+   "transitions": {
+    "Remove": {
+     "enabled": true
+    }
+   }
+  },
+  "Bookkeeper/estimateItem": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/projectEntry": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Supervisor/projectEntry": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Site engineer/projectEntry": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/projectEntry": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/projectCost": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Supervisor/projectCost": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Site engineer/projectCost": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/projectCost": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Site engineer/business": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Site engineer/taxSetting": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Site engineer/staff": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Site engineer/customer": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Site engineer/item": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Site engineer/itemCategory": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Site engineer/account": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Site engineer/periodClose": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Site engineer/auditNote": {
+   "create": {
+    "enabled": true
+   }
+  }
+ },
+ "selfTransitions": {
+  "project": [
+   "Award",
+   "Complete",
+   "Resume",
+   "Close",
+   "Lose"
+  ],
+  "unitCost": [
+   "Supersede"
+  ],
+  "estimate": [
+   "Send",
+   "Accept",
+   "Decline",
+   "Drop",
+   "Supersede"
+  ],
+  "estimateItem": [
+   "Remove"
+  ]
+ }
+}

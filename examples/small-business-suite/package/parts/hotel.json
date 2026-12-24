@@ -301,6 +301,14 @@
       }
      ],
      "message": "Check the date."
+    },
+    {
+     "name": "written-once",
+     "when": "Save",
+     "all": [
+      {"kind":"state","op":"empty"}
+     ],
+     "message": "A night is never edited. Release it and hold another."
     }
    ]
   },
@@ -442,6 +450,14 @@
      "if": [
       {"kind":"field","field":"Kind","op":"ne","value":"Deduction"}
      ]
+    },
+    {
+     "name": "written-once",
+     "when": "Save",
+     "all": [
+      {"kind":"state","op":"empty"}
+     ],
+     "message": "A charge is never edited. Void it or correct it with a new line."
     }
    ]
   },

@@ -1,0 +1,146 @@
+import { html, Screen, Panel, Row, Stack, Button, Notice, Loading, KeyFigures, KeyFigure, Facts, DataTable, StatusTag, useLoad, useState, money, sum, showDate, showTime, dec } from '../../../shell/kit.mjs';
+import { bill } from '../reports.mjs';
+import { BookingTag, GIVEN_BACK, NoShift, PAYMENT_KINDS, SOURCES, above, below, guestName, isManager, paidBy, plural, stayText, useLists, useShift } from './common.mjs';
+import { Sums } from './sums.mjs';
+import { ChargeDialog } from './bill-charge.mjs';
+import { LineDialog } from './bill-line.mjs';
+import { DiscountDialog } from './bill-discount.mjs';
+import { PayDialog } from './bill-pay.mjs';
+import { PaymentDialog } from './bill-payment.mjs';
+import { CheckInDialog, CheckOutDialog, EndDialog, ReopenDialog } from './bill-status.mjs';
+import { DatesDialog, MoveDialog } from './bill-stay.mjs';
+import { PrintDialog } from './bill-print.mjs';
+
+const DIALOGS = {
+  charge: ChargeDialog, line: LineDialog, discount: DiscountDialog, pay: PayDialog, deposit: PayDialog, payment: PaymentDialog, giveBack: PaymentDialog, checkIn: CheckInDialog,
+  checkOut: CheckOutDialog, cancel: EndDialog, noShow: EndDialog, reopen: ReopenDialog, dates: DatesDialog, move: MoveDialog, print: PrintDialog,
+};
+
+export function Bill({ store, ctx, run, navigate, params }) {
+  const lists = useLists(store, ['payMethod', 'item', 'hotelPackage', 'staff', 'room', 'roomType', 'roomRate', 'business']);
+  const read = useLoad(async () => (params.id ? bill(store, { booking: params.id }, ctx) : null), [store, params.id]);
+  const { shift } = useShift(store, ctx);
+  const [dialog, setDialog] = useState(null);
+  if (!params.id) return html`<${Screen} title="Bill"><${Notice} tone="info" title="No bill chosen" action=${html`<${Button} onClick=${() => navigate('hotel-desk')}>Go to the front desk<//>`}>Open a guest from the front desk or the room calendar.<//><//>`;
+  if (!read.value || !lists.value) return html`<${Screen} title="Bill"><${Loading} of=${read.error ? read : lists.error ? lists : { loading: true, value: null }}>${() => null}<//><//>`;
+
+  const shared = { store, ctx, run, navigate, data: read.value, lists: lists.value, shift, open: (name, extra) => setDialog({ name, ...extra }), onClose: () => setDialog(null) };
+  const Open = dialog && DIALOGS[dialog.name];
+  return html`<${Opened} ...${shared} />${Open && html`<${Open} key=${dialog.name} ...${shared} mode=${dialog.name} subject=${dialog.subject} />`}`;
+}
+
+/** The one thing to do next, in the order a stay goes. */
+function nextStep({ booking, totals, payments }, open, shift) {
+  const pay = html`<${Button} main big icon="till" hotkey="F8" onClick=${() => open('pay')}>Take payment<//>`;
+  if (booking.state === 'Reserved') return html`<${Button} main big icon="check" hotkey="F8" onClick=${() => open('checkIn')}>Check in<//>`;
+  const over = below(totals.balance) && shift && [...payments].reverse().find((p) => above(p.left));
+  if (over) return html`<${Button} main big icon="undo" hotkey="F8" onClick=${() => open('giveBack', { subject: over.id })}>Give back ${money(dec(totals.balance).neg())}<//>`;
+  if (booking.state === 'InHouse') return above(totals.balance) && shift ? pay : html`<${Button} main big icon="check" hotkey="F8" onClick=${() => open('checkOut')}>Check out<//>`;
+  if (booking.state === 'CheckedOut' && above(totals.balance) && shift) return pay;
+  return null;
+}
+
+function Opened({ ctx, navigate, data, lists, shift, open }) {
+  const { booking, customer, lines, payments, totals, voided } = data;
+  const day = ctx.businessDate;
+  const live = ['Reserved', 'InHouse'].includes(booking.state);
+  const rooms = booking.rooms ?? [];
+  const over = below(totals.balance);
+  const next = nextStep(data, open, shift);
+  return html`<${Screen} title=${booking.GuestName || guestName(customer)} sub=${`Bill ${booking.Number}. ${rooms.length ? `Room ${rooms.join(', ')}. ` : ''}${stayText(booking.Arrival, booking.Departure)}`}
+    more=${html`<span style=${{ alignSelf: 'center' }}><${BookingTag} state=${booking.state} /></span><${Button} icon="print" onClick=${() => open('print')}>Print bill<//>`}>
+    ${live && !shift && html`<${NoShift} navigate=${navigate} />`}
+    ${booking.state === 'InHouse' && booking.Departure < day && html`<${Notice} tone="wait" title=${`This guest was to leave on ${showDate(booking.Departure)}`} action=${html`<${Button} onClick=${() => open('dates')}>Extend the stay<//>`}>Extend the stay, or check them out.<//>`}
+    ${live && booking.state === 'Reserved' && booking.Arrival < day && html`<${Notice} tone="wait" title=${`This guest was to arrive on ${showDate(booking.Arrival)}`} action=${html`<${Button} onClick=${() => open('noShow')}>Mark as no show<//>`}>Check them in if they are here.<//>`}
+    ${live && above(totals.depositHeld) && above(totals.balance) && shift && html`<${Notice} tone="info" title=${`A deposit of ${money(totals.depositHeld, { currency: true })} is held for this guest`}
+      action=${html`<${Button} onClick=${() => open('pay', { subject: 'deposit' })}>Use the deposit<//>`}>Use it on this bill before taking more money.<//>`}
+    ${(booking.EndReason || booking.BalanceNote) && html`<${Notice} tone="info" title=${booking.EndReason ? 'Why this booking ended' : 'Note on this bill'}>${booking.EndReason || booking.BalanceNote}<//>`}
+    <${KeyFigures} label="Bill totals">
+      <${KeyFigure} label="Charges" value=${totals.charges} type="money" />
+      <${KeyFigure} label="Paid" value=${totals.paid} type="money" />
+      ${!dec(totals.depositHeld).isZero() && html`<${KeyFigure} label="Deposit held" value=${totals.depositHeld} type="money" />`}
+      <${KeyFigure} label=${over ? 'To give back' : 'Left to pay'} value=${over ? dec(totals.balance).neg() : totals.balance} type="money" tone=${dec(totals.balance).isZero() ? 'good' : 'wait'} />
+    <//>
+    <${Actions} next=${next} data=${data} open=${open} live=${live} shift=${shift} manager=${isManager(ctx)} />
+    <${Charges} lines=${lines} voided=${voided.lines} rooms=${lists.room} open=${open} live=${live} />
+    <${Payments} payments=${payments} voided=${voided.payments} open=${open} />
+    <${Panel} title="How the total is made up"><${Totals} totals=${totals} /><//>
+    <${Panel} title="Booking"><${Facts} items=${[
+      ['Guest', guestName(customer)], ['Phone', customer?.Phone || booking.Phone || '-'],
+      ['Guests', [plural(booking.Adults, 'adult'), booking.Children ? plural(booking.Children, 'child', 'children') : ''].filter(Boolean).join(', ')],
+      ['Booked by', SOURCES.find((s) => s.value === booking.Source)?.label ?? '-'],
+      booking.ActualIn && ['Checked in', showTime(booking.ActualIn)], booking.ActualOut && ['Checked out', showTime(booking.ActualOut)],
+      booking.IdShown && ['ID shown', booking.IdShown], booking.Notes && ['Notes', booking.Notes]]} /><//>
+  <//>`;
+}
+
+function Actions({ next, data, open, live, shift, manager }) {
+  const { booking, totals } = data;
+  const inHouse = booking.state === 'InHouse';
+  if (!live) return next || (booking.state === 'CheckedOut' && manager) ? html`<${Row}>${next}${booking.state === 'CheckedOut' && manager && html`<${Button} icon="undo" onClick=${() => open('reopen')}>Reopen this bill<//>`}<//>` : null;
+  return html`<${Stack}>${next && html`<${Row}>${next}<//>`}<${Row}>
+    <${Button} icon="plus" hotkey="F4" onClick=${() => open('charge')}>Add charge<//>
+    <${Button} onClick=${() => open('discount')}>Give discount<//>
+    ${shift && booking.state === 'Reserved' && above(totals.balance) && html`<${Button} onClick=${() => open('pay')}>Take payment<//>`}
+    ${shift && html`<${Button} onClick=${() => open('deposit')}>Take deposit<//>`}
+    <${Button} icon="calendar" onClick=${() => open('dates')}>Change dates<//>
+    <${Button} onClick=${() => open('move')}>Move room<//>
+    ${inHouse && above(totals.balance) && html`<${Button} onClick=${() => open('checkOut')}>Check out<//>`}
+    ${!inHouse && html`<${Button} quiet onClick=${() => open('noShow')}>No show<//><${Button} quiet onClick=${() => open('cancel')}>Cancel booking<//>`}
+  <//><//>`;
+}
+
+const less = (l) => dec(l.LessVat ?? 0).add(dec(l.StatutoryDiscount ?? 0)).add(dec(l.OtherDiscount ?? 0));
+
+const struck = (row, text) => (row.state === 'Voided' ? html`<s>${text}</s>` : text);
+const markOf = (row) => (row.state === 'Voided' ? 'Voided' : row.isReversal ? 'Correction' : row.isReversed ? 'Corrected' : '');
+// Plain text while there is no mark, because the table reads plain text out as the name of its open button.
+const marked = (row, text) => (markOf(row) ? html`${text} <${StatusTag}>${markOf(row)}<//>` : text);
+
+/** Voided entries stay out of the way and out of the totals, one tap from being seen. */
+function useVoided(rows, voided, name) {
+  const [on, setOn] = useState(false);
+  const button = voided.length > 0 && html`<${Button} quiet aria-pressed=${on ? 'true' : 'false'} onClick=${() => setOn(!on)}>${on ? 'Hide' : 'Show'} ${voided.length} voided ${name}<//>`;
+  return { button, rows: on ? [...rows, ...voided] : rows };
+}
+
+function Charges({ lines, voided, rooms, open, live }) {
+  const shown = useVoided(lines, voided, voided.length === 1 ? 'charge' : 'charges');
+  const columns = [
+    { key: 'Description', title: 'Charge', wrap: true, render: (l) => marked(l, l.Description) },
+    { key: 'BusinessDate', title: 'Date', type: 'date' },
+    { key: 'Room', title: 'Room', value: (l) => rooms.find((r) => r.id === l.Room)?.Code ?? '' },
+    { key: 'Gross', title: 'Price', type: 'money' },
+    { key: 'less', title: 'Less', type: 'money', value: (l) => (less(l).isZero() ? '' : less(l).neg()) },
+    { key: 'LineTotal', title: 'Amount', type: 'money', total: sum(lines.map((l) => l.LineTotal)), render: (l) => struck(l, money(l.LineTotal)) },
+  ];
+  return html`<${Panel} title="Charges" action=${shown.button}><${DataTable} caption="Charges" columns=${columns} rows=${shown.rows} onOpen=${(line) => open('line', { subject: line.id })}
+    empty=${{ title: live ? 'No charges yet' : 'No charges', body: live ? 'Room nights show here by themselves. Add anything else with Add charge.' : '' }} /><//>`;
+}
+
+const signed = (p) => (GIVEN_BACK.includes(p.Kind) ? dec(p.Amount).neg() : p.Amount);
+
+function Payments({ payments, voided, open }) {
+  const shown = useVoided(payments, voided, voided.length === 1 ? 'payment' : 'payments');
+  const columns = [
+    { key: 'Number', title: 'Number' },
+    { key: 'Kind', title: 'What', value: (p) => PAYMENT_KINDS[p.Kind] ?? p.Kind, render: (p) => marked(p, PAYMENT_KINDS[p.Kind] ?? p.Kind) },
+    { key: 'MethodKind', title: 'Paid by', value: (p) => paidBy(p) },
+    { key: 'PaidAt', title: 'When', type: 'datetime' },
+    { key: 'Amount', title: 'Amount', type: 'money', value: signed, render: (p) => struck(p, money(signed(p))) },
+  ];
+  return html`<${Panel} title="Payments" action=${shown.button}><${DataTable} caption="Payments" columns=${columns} rows=${shown.rows} onOpen=${(p) => open('payment', { subject: p.id })}
+    empty=${{ title: 'No payments' }} /><//>`;
+}
+
+export function Totals({ totals: t }) {
+  const zero = (x) => dec(x || 0).isZero();
+  return html`<div style=${{ maxWidth: '460px' }}><${Sums} label="Totals" rows=${[
+    ['Charges, after discounts', t.charges],
+    !zero(t.statutoryDiscount) && ['Senior and PWD discount already taken off', t.statutoryDiscount, 'note'],
+    !zero(t.otherDiscount) && ['Other discount already taken off', t.otherDiscount, 'note'],
+    !zero(t.vatable) && ['Sales with VAT', t.vatable, 'note'], !zero(t.vat) && ['VAT inside', t.vat, 'note'],
+    !zero(t.exempt) && ['Sales free of VAT', t.exempt, 'note'], !zero(t.serviceCharge) && ['Service charge inside', t.serviceCharge, 'note'],
+    ['Paid', dec(t.paid || 0).neg()],
+    [below(t.balance) ? 'To give back' : 'Left to pay', below(t.balance) ? dec(t.balance).neg() : t.balance, 'total']]} /></div>`;
+}

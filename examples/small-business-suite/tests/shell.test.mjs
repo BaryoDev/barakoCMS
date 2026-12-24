@@ -1,0 +1,310 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { addDays, datePresets, dayOf, daysBetween, eachDay, isDay, isWeekend, showDate, showTime } from '../web/shell/dates.mjs';
+import { checkMoney, checkQuantity, money, parseMoney, parseQuantity, qty, sum } from '../web/shell/numbers.mjs';
+import { csvCell, toCsv } from '../web/shell/csv.mjs';
+import { errorText, isUncertain } from '../web/shell/errors.mjs';
+import { makeDrafts, makeStorage } from '../web/shell/storage.mjs';
+import { makeRegistry, mayOpen } from '../web/shell/registry.mjs';
+import { makeHash, makeRouter, parseHash } from '../web/shell/router.mjs';
+import { makeRunner } from '../web/shell/runner.mjs';
+import { makeSession, newId } from '../web/shell/session.mjs';
+import { makeToasts } from '../web/shell/notices.mjs';
+import { matchOptions } from '../web/shell/picker.mjs';
+import { sortRows, totalsOf } from '../web/shell/table.mjs';
+import { placeBars } from '../web/shell/timeline.mjs';
+import { statusWords } from '../web/shell/app-shell.mjs';
+import { bindKey, dropLayer, keyName, onKeyDown, pushLayer } from '../web/shell/hotkeys.mjs';
+import { copyIsCurrent } from '../tools/copy-package-to-web.mjs';
+
+const Nothing = () => null;
+
+test('An amount is read as people type it, and never as a different amount', () => {
+  const good = { '1250.5': '1250.50', '1,250.50': '1250.50', 'PHP 90': '90.00', ' 007 ': '7.00', '.5': '0.50', '12.': '12.00', '1,234,567': '1234567.00', '-0': '0.00' };
+  assert.equal(Object.keys(good).length, 8);
+  for (const [typed, value] of Object.entries(good)) assert.equal(parseMoney(typed).value, value, typed);
+  const bad = { '1,50': 'unreadable', '12,34,567': 'unreadable', abc: 'unreadable', '1.2.3': 'unreadable', '1e3': 'unreadable', '.': 'unreadable', '1.005': 'places', '-5': 'negative', '1234567890123456': 'long' };
+  assert.equal(Object.keys(bad).length, 9);
+  for (const [typed, why] of Object.entries(bad)) assert.equal(parseMoney(typed).error, why, typed);
+  assert.equal(parseMoney('').empty, true);
+  assert.equal(parseMoney('-5', { allowNegative: true }).value, '-5.00');
+});
+
+test('Large amounts keep every centavo', () => {
+  assert.equal(parseMoney('9,007,199,254,740.99').value, '9007199254740.99');
+  assert.equal(money('9007199254740.99'), '9,007,199,254,740.99');
+  assert.equal(sum(['0.10', '0.20', 0.1, null, '']).toFixed(2), '0.40');
+});
+
+test('Amounts and quantities are checked with a sentence', () => {
+  assert.equal(checkMoney('', { required: true }), 'Type an amount.');
+  assert.equal(checkMoney(''), '');
+  assert.equal(checkMoney('0.99', { min: 1 }), 'This must be 1.00 or more.');
+  assert.equal(checkMoney('-1', { min: 0 }), 'This cannot be below zero.');
+  assert.equal(checkMoney('100.01', { max: 100 }), 'This can be 100.00 at most.');
+  assert.equal(checkMoney('100', { min: 1, max: 100 }), '');
+  assert.equal(checkQuantity('1.5', { places: 0 }), 'Use whole numbers only.');
+  assert.equal(checkQuantity('1.234', {}), '');
+  assert.equal(parseQuantity('2.500').value, '2.500');
+});
+
+test('Figures are shown with marks at the thousands', () => {
+  assert.equal(money(1250.5), '1,250.50');
+  assert.equal(money('-1250.5', { currency: true }), '-PHP 1,250.50');
+  assert.equal(money(0), '0.00');
+  assert.equal(money(null), '');
+  assert.equal(qty('1200.500'), '1,200.5');
+  assert.equal(qty('100'), '100');
+  assert.equal(qty('10.00'), '10');
+});
+
+test('A day is a Manila day whatever the clock of the device says', () => {
+  assert.equal(dayOf('2026-12-24T15:59:59Z'), '2026-12-24');
+  assert.equal(dayOf('2026-12-24T16:00:00Z'), '2026-12-25');
+  assert.equal(showTime('2026-12-24T16:05:00Z'), '25 Dec, 12:05 AM');
+  assert.equal(showTime('nonsense'), '');
+});
+
+test('Days are added and counted across months, years and leap days', () => {
+  assert.equal(addDays('2028-02-28', 1), '2028-02-29');
+  assert.equal(addDays('2026-12-31', 1), '2027-01-01');
+  assert.equal(daysBetween('2026-12-24', '2027-01-02'), 9);
+  assert.deepEqual(eachDay('2026-12-30', '2027-01-01'), ['2026-12-30', '2026-12-31', '2027-01-01']);
+  assert.deepEqual(eachDay('2026-12-30', '2026-12-29'), []);
+  assert.equal(isDay('2026-02-30'), false);
+  assert.equal(isWeekend('2026-12-26'), true);
+  assert.equal(showDate('2026-12-24'), 'Thu 24 Dec 2026');
+  assert.throws(() => addDays('', 1), RangeError);
+});
+
+test('The report presets start the week on Monday', () => {
+  const presets = Object.fromEntries(datePresets('2026-12-27').map((p) => [p.id, [p.from, p.to]]));
+  assert.equal(Object.keys(presets).length, 5);
+  assert.deepEqual(presets.week, ['2026-12-21', '2026-12-27']);
+  assert.deepEqual(presets['last-month'], ['2026-11-01', '2026-11-30']);
+});
+
+test('A spreadsheet cannot be made to run a cell, and a negative amount stays a number', () => {
+  assert.equal(csvCell('=1+1'), "'=1+1");
+  assert.equal(csvCell('  @SUM(A1)'), "'  @SUM(A1)");
+  assert.equal(csvCell('+63 900'), "'+63 900");
+  assert.equal(csvCell('-cmd'), "'-cmd");
+  assert.equal(csvCell('-12.50'), '-12.50');
+  assert.equal(csvCell('Cruz, "Ben"'), '"Cruz, ""Ben"""');
+  const text = toCsv([{ key: 'a.b', title: 'Name' }, { key: 'm', title: 'Total', type: 'money' }], [{ a: { b: '=x' }, m: 5 }, { a: null, m: '-1' }]);
+  assert.equal(text, "Name,Total\r\n'=x,5.00\r\n,-1.00\r\n");
+});
+
+test('Every refusal becomes plain words, and server phrases that say nothing are left out', () => {
+  assert.equal(errorText({ status: 403, message: 'Forbidden.' }).detail, '');
+  const taken = errorText({ status: 409, message: 'Room 204 is taken on 24 Dec.' });
+  assert.equal(taken.title, 'This was already taken or changed');
+  assert.equal(taken.detail, 'Room 204 is taken on 24 Dec.');
+  assert.equal(errorText({ status: 500, message: 'NullReferenceException at X' }).detail, '');
+  assert.equal(errorText({ status: 503, message: '' }).retry, true);
+  assert.equal(errorText(new TypeError('Failed to fetch')).title, 'No connection');
+  assert.equal(errorText('Pick a room').title, 'Pick a room');
+  assert.equal(errorText(undefined).title, 'That did not work');
+  assert.equal(isUncertain({ status: 502 }), true);
+  assert.equal(isUncertain({ status: 0, offline: true }), true);
+  assert.equal(isUncertain({ status: 422 }), false);
+});
+
+test('Typing is kept in memory when the browser refuses storage', () => {
+  const refusing = { getItem() { throw new Error('no'); }, setItem() { throw new Error('no'); }, removeItem() { throw new Error('no'); } };
+  for (const local of [null, refusing]) {
+    const store = makeStorage(local);
+    store.set('a', { x: 1 });
+    assert.deepEqual(store.get('a'), { x: 1 });
+    store.remove('a');
+    assert.equal(store.get('a', 'none'), 'none');
+  }
+});
+
+test('A draft belongs to one person in one business and is dropped after two weeks', () => {
+  let who = 'inn:mark';
+  let now = 1000;
+  const store = makeStorage(null);
+  const drafts = makeDrafts(store, () => who, () => now);
+  drafts.save('booking', { guest: 'Ana' });
+  assert.deepEqual(drafts.load('booking').values, { guest: 'Ana' });
+  who = 'inn:joy';
+  assert.equal(drafts.load('booking'), null);
+  who = 'inn:mark';
+  now += 15 * 86400000;
+  assert.equal(drafts.load('booking'), null);
+  assert.equal(store.keys('draft:').length, 1);
+  drafts.prune();
+  assert.equal(store.keys('draft:').length, 0);
+});
+
+test('A part shows only the screens a role may use, in order', () => {
+  const r = makeRegistry();
+  r.registerPart({ id: 'reports', screens: [{ id: 'z', title: 'Z', component: Nothing }] });
+  r.registerPart({ id: 'hotel', screens: [
+    { id: 'bills', title: 'Bills', roles: ['Front desk'], component: Nothing, order: 20 },
+    { id: 'hotel-calendar', title: 'Calendar', component: Nothing, order: 10 },
+    { id: 'folio', title: 'Folio', component: Nothing, hidden: true },
+  ] });
+  r.registerPart({ id: 'reports', screens: [{ id: 'hotel-day', title: 'Hotel day', roles: ['Bookkeeper'], component: Nothing, order: 1 }] });
+  const seen = (role) => r.visibleParts(role).map((p) => [p.title, p.screens.map((s) => s.route)]);
+  assert.deepEqual(seen('front-desk'), [['Hotel', ['hotel-calendar', 'hotel-bills']], ['Reports', ['reports-z']]]);
+  assert.deepEqual(seen('Housekeeping'), [['Hotel', ['hotel-calendar']], ['Reports', ['reports-z']]]);
+  assert.deepEqual(seen('Owner')[1], ['Reports', ['reports-hotel-day', 'reports-z']]);
+  assert.equal(r.findScreen('hotel-folio').title, 'Folio');
+  assert.equal(mayOpen({ roles: ['Cashier'] }, ''), false);
+  assert.throws(() => r.registerPart({ id: 'hotel', screens: [{ id: 'bills', title: 'x', component: Nothing }] }), /registered twice/);
+  assert.throws(() => r.registerPart({ id: 'hotel', screens: [{ id: 'Big Name', title: 'x', component: Nothing }] }), /small letters/);
+});
+
+test('An address holds only letters, digits and hyphens, and keeps the id', () => {
+  const id = newId();
+  assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.match(makeHash('hotel-folio', { id }), /^#[A-Za-z0-9-]+$/);
+  assert.deepEqual(parseHash(makeHash('hotel-folio', { id })), { route: 'hotel-folio', params: { id } });
+  assert.deepEqual(parseHash('#hotel-calendar'), { route: 'hotel-calendar', params: {} });
+  assert.deepEqual(parseHash('#<script>'), { route: '', params: {} });
+  assert.equal(makeHash('hotel-folio', { id: 'a b' }), '#hotel-folio');
+});
+
+function fakeWindow({ refuse = false } = {}) {
+  const on = {};
+  const win = {
+    location: { hash: '' },
+    history: { state: null, pushState(state, _, hash) { if (refuse) throw new Error('refused'); this.state = state; win.location.hash = hash; } },
+    addEventListener: (name, fn) => { on[name] = fn; },
+    fire: (name) => on[name]?.(),
+  };
+  return win;
+}
+
+test('Moving to a screen passes its values on, also in a frame that refuses history', () => {
+  for (const refuse of [false, true]) {
+    const router = makeRouter(fakeWindow({ refuse }));
+    const seen = [];
+    router.subscribe((at) => seen.push(at));
+    router.navigate('hotel-folio', { id: 'x1', tab: 'pay' });
+    assert.deepEqual(router.current(), { route: 'hotel-folio', params: { tab: 'pay', id: 'x1' } });
+    assert.equal(seen.length, 1);
+  }
+});
+
+test('After a lost answer the same command is sent again with the same ids and time', async () => {
+  const sent = [];
+  let answers = [() => { throw Object.assign(new Error(''), { status: 0 }); }, () => ({ ok: true }), () => ({ ok: true })];
+  let clock = 0;
+  const said = [];
+  const run = makeRunner({
+    ctx: { id: newId, get now() { return new Date(++clock); }, businessDate: '2026-12-24', user: { id: 'u' }, tenant: { id: 't' } },
+    toasts: { good: (m) => said.push(m) },
+    submit: async (command, input, ctx) => { sent.push([ctx.id(), ctx.id(), ctx.now.getTime()]); return answers.shift()(); },
+  });
+  const pay = () => {};
+  await assert.rejects(run(pay, { amount: '5' }));
+  await run(pay, { amount: '5' }, { saved: 'Saved' });
+  await run(pay, { amount: '5' });
+  assert.equal(sent.length, 3);
+  assert.deepEqual(sent[1], sent[0]);
+  assert.notDeepEqual(sent[2], sent[1]);
+  assert.deepEqual(said, ['Saved']);
+});
+
+test('A clear refusal is not a retry: the corrected entry gets new ids', async () => {
+  const ids = [];
+  const run = makeRunner({
+    ctx: { id: newId, now: new Date(), businessDate: '2026-12-24', user: { id: 'u' }, tenant: { id: 't' } }, toasts: { good() {} },
+    submit: async (command, input, ctx) => { ids.push(ctx.id()); throw Object.assign(new Error(''), { status: 422 }); },
+  });
+  const pay = () => {};
+  await assert.rejects(run(pay, {}));
+  await assert.rejects(run(pay, {}));
+  assert.equal(ids.length, 2);
+  assert.notEqual(ids[0], ids[1]);
+});
+
+test('The shared context is always current', () => {
+  let now = new Date('2026-12-24T15:59:00Z');
+  const s = makeSession(() => now);
+  assert.equal(s.ctx.businessDate, '2026-12-24');
+  now = new Date('2026-12-24T16:01:00Z');
+  assert.equal(s.ctx.businessDate, '2026-12-25');
+  s.ctx.update({ shift: 's1' });
+  s.ctx.update({ businessDate: '2026-12-24' });
+  assert.equal(s.ctx.shift, 's1');
+  assert.equal(s.ctx.businessDate, '2026-12-24');
+  s.ctx.update({ shift: null });
+  assert.equal(s.ctx.shift, null);
+});
+
+test('News replaces older news, an error stays until it is closed', () => {
+  const t = makeToasts();
+  t.good('One');
+  const failed = t.bad({ status: 403 });
+  t.good('Two');
+  assert.deepEqual(t.list().map((x) => x.title), ['Your role may not do this', 'Two']);
+  t.moved();
+  assert.equal(t.list().length, 2);
+  t.moved();
+  assert.deepEqual(t.list().map((x) => x.title), ['Your role may not do this']);
+  t.close(failed);
+  assert.equal(t.list().length, 0);
+});
+
+test('Searching finds every word and puts an exact code first', () => {
+  const items = [{ id: '1', title: 'Water 4800', code: '9' }, { id: '2', title: 'Coffee', sub: 'Drinks', code: '4800' }, { id: '3', title: 'Bath towel large' }];
+  assert.deepEqual(matchOptions(items, '4800').map((o) => o.id), ['2', '1']);
+  assert.deepEqual(matchOptions(items, 'large tow').map((o) => o.id), ['3']);
+  assert.equal(matchOptions(items, ' ').length, 3);
+  assert.equal(matchOptions(items, 'zzz').length, 0);
+});
+
+test('Money sorts by amount, blanks go last either way, totals are exact', () => {
+  const columns = [{ key: 'Name' }, { key: 'Total', type: 'money', total: true }, { key: 'Share', total: '100%' }];
+  const rows = [{ Name: 'a', Total: '100.00' }, { Name: 'b', Total: null }, { Name: 'c', Total: '9.10' }, { Name: 'd', Total: 20.2 }];
+  const names = (sort) => sortRows(rows, columns, sort).map((r) => r.Name).join('');
+  assert.equal(names('Total'), 'cdab');
+  assert.equal(names('-Total'), 'adcb');
+  assert.equal(names(''), 'abcd');
+  assert.equal(totalsOf(columns, rows).Total.toFixed(2), '129.30');
+  assert.equal(totalsOf(columns, rows).Share, '100%');
+});
+
+test('Two guests share a changeover day on one line, a clash takes a second line', () => {
+  const bar = (id, from, to) => ({ id, from, to });
+  const fine = placeBars([bar('b', '2026-12-24', '2026-12-26'), bar('a', '2026-12-22', '2026-12-24')], '2026-12-20', 14);
+  assert.equal(fine.placed.length, 2);
+  assert.equal(fine.lanes, 1);
+  assert.deepEqual(fine.placed.map((p) => [p.bar.id, p.left, p.right, p.first, p.last]), [['a', 2.5, 4.5, 2, 3], ['b', 4.5, 6.5, 4, 5]]);
+  assert.equal(placeBars([bar('a', '2026-12-22', '2026-12-25'), bar('b', '2026-12-24', '2026-12-26')], '2026-12-20', 14).lanes, 2);
+  const cut = placeBars([bar('a', '2026-12-10', '2026-12-21'), bar('gone', '2026-12-01', '2026-12-05')], '2026-12-20', 14);
+  assert.equal(cut.placed.length, 1);
+  assert.equal(cut.placed[0].cutLeft, true);
+  assert.deepEqual(placeBars([bar('a', '2026-12-20', '2026-12-20')], '2026-12-20', 14, true).placed.map((p) => [p.left, p.right]), [[0, 1]]);
+});
+
+test('The status line says what a person needs to know', () => {
+  assert.equal(statusWords({ mode: 'server', online: false, waiting: 3, refused: 0 }).sub, '3 waiting to send');
+  assert.equal(statusWords({ mode: 'server', online: true, waiting: 0, refused: 1 }).tone, 'bad');
+  assert.equal(statusWords({ mode: 'demo', lasting: false }).sub, 'Lost when this page closes');
+});
+
+test('A shortcut works on the top layer only, once for a held key, and not while typing letters', () => {
+  const hits = [];
+  const press = (over) => { const e = { key: 'F9', target: null, preventDefault() { this.defaultPrevented = true; }, ...over }; onKeyDown(e); return e; };
+  const drops = [bindKey('F9', 0, () => hits.push('page')), bindKey('A', 0, () => hits.push('letter'))];
+  press();
+  assert.equal(press({ repeat: true }).defaultPrevented, true);
+  const layer = pushLayer();
+  press();
+  dropLayer(layer);
+  press({ key: 'a', target: { matches: () => true } });
+  press({ key: 'a' });
+  drops.forEach((drop) => drop());
+  press();
+  assert.deepEqual(hits, ['page', 'letter']);
+  assert.equal(keyName({ key: 'Enter', ctrlKey: true }), 'Ctrl+Enter');
+});
+
+test('The browser has the same package as the server', () => {
+  assert.equal(copyIsCurrent(), true, 'run node tools/copy-package-to-web.mjs');
+});

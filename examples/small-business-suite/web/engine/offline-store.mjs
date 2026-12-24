@@ -1,0 +1,638 @@
+// An ApiStore that keeps working without internet.
+//
+//   const store = new OfflineStore(api, { packageDocument, persistence, clock, selfTransitions, timeZone });
+//
+// Every batch is written to the device before it is sent, and leaves the queue only when the server has answered it, so
+// a tab that closes at any moment loses nothing. It is always sent as the same text under the same Idempotency-Key, so
+// the server posts it once however often it is sent.
+//
+// Reads come from the server and fall back to the copy on this device. A list then has fromDevice set. An entry with
+// changes still to be sent has pending set, and no number yet: the server numbers it.
+//
+// Without internet a batch is checked here first, and a refused one is thrown to the caller and not queued. The server
+// has the last word. What it refuses stays in the queue as a conflict with the reason, its effect is taken out of the
+// lists, and batches that build on it wait. A person then calls retry(key) or discard(key, note).
+//
+//   store.queue()       [{ key, at, user, steps, status, message, waitsFor }]  status: waiting, conflict, blocked
+//   store.history()     the discarded batches, with who discarded them, when and why
+//   store.sync()        sends what waits; also called by itself after a batch and after a lost connection
+//   store.on('change' | 'queue', fn)
+//
+// The persistence belongs to one tenant on one device.
+
+import { asJson, lower, PackageView, plain, same, StoreError } from './package.mjs';
+import { LocalStore, MemoryPersistence, withTotals } from './local-store.mjs';
+import { deepEqual } from './validate.mjs';
+
+const UUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
+const RETRY_MS = [2_000, 5_000, 15_000, 30_000];
+const REFRESH_ONE_BY_ONE = 8;
+const REFRESH_PAGES = 1_000;
+const SEND_ROUNDS = 3;
+const NEEDS_CONNECTION = 'This needs a connection.';
+
+/** Keeps a copy the queue is applied to. The copy is rebuilt from the cache, so it is not stored itself. */
+const NOWHERE = { load: async () => [], commit: async () => {}, clear: async () => {} };
+
+export class OfflineStore {
+  #api;
+  #packages;
+  #persistence;
+  #clock;
+  #copyOptions;
+  #schedule;
+  #copy;
+  #cache = new Map();
+  #unread = new Set();
+  #queue = [];
+  #log = [];
+  #waiters = new Map();
+  #listeners = { change: new Set(), queue: new Set() };
+  #online = true;
+  #needsSignIn = false;
+  #seq = 0;
+  #moment = 0;
+  #failures = 0;
+  #timer = null;
+  #closed = false;
+  #sending = null;
+  #following = null;
+  #turn;
+
+  constructor(api, { packageDocument, persistence = new MemoryPersistence(), clock = () => new Date(), selfTransitions = {}, timeZone = 'UTC', schedule = setTimeout } = {}) {
+    this.#api = api;
+    this.#packages = packageDocument instanceof PackageView ? packageDocument : new PackageView(packageDocument);
+    this.#persistence = persistence;
+    this.#clock = clock;
+    this.#copyOptions = { persistence: NOWHERE, clock, selfTransitions, timeZone, withholdNumbers: true };
+    this.#schedule = schedule;
+    this.#turn = this.#load();
+    this.#turn.catch(() => {});
+  }
+
+  get user() {
+    return this.#api.user;
+  }
+
+  /** online: the last request reached the server. needsSignIn: the queue waits for its user to sign in again. */
+  get status() {
+    return { online: this.#online, needsSignIn: this.#needsSignIn, waiting: this.#queue.filter((item) => !item.refused).length, conflicts: this.#queue.filter((item) => item.refused).length };
+  }
+
+  // Writing
+
+  async batch(steps, { key = crypto.randomUUID() } = {}) {
+    const body = JSON.stringify({ steps });
+    await this.#ready();
+    if (!this.user) throw new StoreError(401, 'Please sign in first.');
+    const item = {
+      key, body, user: { id: this.user.id, name: this.user.name, roles: this.user.roles }, at: this.#clock().toISOString(), tries: 0, ...idsOf(JSON.parse(body).steps),
+    };
+    const direct = this.#online && !this.#queue.some((other) => (other.refused ? dependsOn(item, other) : !other.direct));
+    item.direct = direct;
+    let answer;
+    const known = await this.#exclusively(async () => {
+      const before = this.#queue.find((other) => other.key === key && other.user.id === item.user.id);
+      if (before) return before;
+      if (!direct) answer = await this.#show(item);
+      await this.#enqueue(item);
+      return null;
+    });
+    if (known) return this.#answerAgain(known, body);
+    if (direct) return this.#sendNow(item);
+    this.#syncSoon();
+    return { ...answer, queued: true };
+  }
+
+  /** Changes master data in place. It needs the server, because two devices must not each overwrite the other. */
+  async update(id, data, options) {
+    await this.#ready();
+    if (this.#queue.some((item) => item.writes.includes(lower(id)))) throw new StoreError(409, 'This entry has changes that are still to be sent.');
+    try {
+      const entry = await this.#reach(() => this.#api.update(id, data, options));
+      await this.#remember([entry]);
+      return entry;
+    } catch (error) {
+      if (error.offline) throw new StoreError(0, NEEDS_CONNECTION, { offline: true, cause: error });
+      throw error;
+    }
+  }
+
+  // Reading
+
+  async list(typeName, { where = {}, state, limit } = {}) {
+    await this.#ready();
+    const from = await this.#fetched(() => this.#fetchList(typeName, { where, state, limit }));
+    this.#copy.user = this.user;
+    const local = await this.#copy.list(typeName, { where, state, limit });
+    const pending = this.#pendingIds();
+    const found = local.map((entry) => (pending.has(entry.id) ? { ...entry, pending: true } : entry));
+    const total = from?.capped ? Math.max(from.total, found.length + 1) : local.total;
+    return Object.defineProperty(withTotals(found, total), 'fromDevice', { value: from === null });
+  }
+
+  async get(id) {
+    await this.#ready();
+    const wanted = lower(id);
+    this.#copy.user = this.user;
+    if (this.#pendingIds().has(wanted)) return { ...await this.#copy.get(wanted), pending: true };
+    const from = await this.#fetched(async () => {
+      const entry = await this.#api.get(wanted);
+      await this.#remember(entry ? [entry] : [], entry ? [] : [wanted]);
+      return { found: entry !== null };
+    });
+    const entry = await this.#copy.get(wanted);
+    if (!from && !entry) throw new StoreError(0, 'This entry is not on this device, and the server could not be reached.', { offline: true });
+    return entry;
+  }
+
+  /** Brings lists onto the device for later: prepare([{ type, where, state, limit }]). */
+  async prepare(lists) {
+    for (const { type, ...options } of lists) await this.list(type, options);
+  }
+
+  preview(typeName, data) {
+    return this.#api.preview(typeName, data);
+  }
+
+  definition(typeName) {
+    return this.#api.definition(typeName);
+  }
+
+  can(action, typeName, transition) {
+    return this.#api.can(action, typeName, transition);
+  }
+
+  on(event, fn) {
+    const listeners = this.#listeners[event];
+    if (!listeners) throw new TypeError(`A store has no event '${event}'.`);
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  }
+
+  // The queue
+
+  queue() {
+    const blockers = this.#blockers();
+    return this.#queue.map((item) => ({
+      key: item.key, at: item.at, user: { id: item.user.id, name: item.user.name }, steps: JSON.parse(item.body).steps,
+      status: item.refused ? 'conflict' : blockers.has(item) ? 'blocked' : 'waiting',
+      message: item.refused?.message ?? item.note ?? null, httpStatus: item.refused?.status ?? null, step: item.refused?.step ?? null, waitsFor: blockers.get(item)?.key ?? null,
+    }));
+  }
+
+  history() {
+    return structuredClone(this.#log);
+  }
+
+  async retry(key) {
+    await this.#ready();
+    await this.#exclusively(async () => {
+      const item = this.#refused(key);
+      delete item.refused;
+      await this.#persistence.commit({ put: [queueRecord(item)] });
+      await this.#rebuild();
+    });
+    this.#tell();
+    return this.sync();
+  }
+
+  async discard(key, note = '') {
+    await this.#ready();
+    await this.#exclusively(async () => {
+      const item = this.#refused(key);
+      const entry = { key, at: item.at, user: { id: item.user.id, name: item.user.name }, steps: JSON.parse(item.body).steps, reason: item.refused, discardedAt: this.#clock().toISOString(), discardedBy: { id: this.user.id, name: this.user.name }, note };
+      await this.#persistence.commit({ put: [[`log:${pad(item.seq)}`, entry]], remove: [queueRecord(item)[0]] });
+      this.#log.push(entry);
+      this.#queue.splice(this.#queue.indexOf(item), 1);
+      await this.#rebuild();
+    });
+    this.#tell();
+    this.#syncSoon();
+  }
+
+  /** Sends what waits, oldest first, one at a time. Resolves when nothing more can be sent now. */
+  sync() {
+    if (!this.#sending) return this.#startSending();
+    // The run under way may already be past what the caller wants sent, so one more follows it.
+    this.#following ??= this.#sending.catch(() => {}).then(() => {
+      this.#following = null;
+      return this.#sending ?? this.#startSending();
+    });
+    return this.#following;
+  }
+
+  #startSending() {
+    this.#sending = this.#sendAll().catch((error) => {
+      // What was being sent is still queued on the device, so it is tried again.
+      this.#later();
+      throw error;
+    }).finally(() => {
+      this.#sending = null;
+    });
+    return this.#sending;
+  }
+
+  #syncSoon() {
+    this.sync().catch((error) => console.error(error));
+  }
+
+  /** Starts no more sending. What is queued stays on the device. */
+  close() {
+    clearTimeout(this.#timer);
+    this.#timer = null;
+    this.#closed = true;
+  }
+
+  // Sending
+
+  async #sendAll() {
+    await this.#ready();
+    clearTimeout(this.#timer);
+    this.#timer = null;
+    let again = true;
+    while (again && !this.#closed) {
+      const blockers = this.#blockers();
+      const item = this.#queue.find((candidate) => !candidate.refused && !blockers.has(candidate) && candidate.user.id === this.user?.id);
+      if (!item && !this.#online) await this.#reach(() => this.#api.probe()).catch(() => {});
+      again = item !== undefined && await this.#sendOne(item);
+    }
+    if (this.#online && !this.#needsSignIn) await this.#refreshStale().catch((error) => {
+      // Everything was sent. Only reading it back failed, and that is tried again.
+      if (!(error instanceof StoreError)) throw error;
+      this.#later();
+    });
+  }
+
+  /** Whether the next one may be sent. */
+  async #sendOne(item) {
+    const lostBefore = item.tries > 0;
+    item.tries++;
+    if (item.tries === 1) await this.#persistence.commit({ put: [queueRecord(item)] });
+    if (this.#closed) return false;
+    try {
+      const answer = await this.#reach(() => this.#api.send(item.body, item.key));
+      await this.#committed(item, answer);
+      return true;
+    } catch (error) {
+      if (!(error instanceof StoreError)) throw error;
+      if (isAnsweredAlready(error) || (lostBefore && isRefusal(error) && await this.#isStored(item))) {
+        await this.#committed(item, null);
+        return true;
+      }
+      if (isRefusal(error)) {
+        await this.#refuse(item, error);
+        return true;
+      }
+      await this.#postpone(item, error);
+      return false;
+    }
+  }
+
+  async #committed(item, answer) {
+    await this.#exclusively(async () => {
+      if (!item.shown) await this.#showOrNote(item);
+      if (!item.shown) for (const id of item.writes) this.#unread.add(id);
+      const copies = [];
+      for (const id of item.writes) {
+        const entry = await this.#copy.get(id).catch(() => null);
+        if (entry) copies.push({ ...entry, version: (this.#cache.get(id)?.version ?? 0) + 1, stale: true });
+      }
+      await this.#persistence.commit({ put: copies.map((entry) => [`cache:${entry.id}`, entry]), remove: [queueRecord(item)[0]] });
+      for (const entry of copies) this.#cache.set(entry.id, { ...entry, moment: ++this.#moment });
+      this.#queue.splice(this.#queue.indexOf(item), 1);
+    });
+    this.#settle(item, (waiter) => waiter.resolve(answer ?? { steps: stepsOf(item), replayed: true }));
+    this.#tell(item);
+  }
+
+  async #refuse(item, error) {
+    const waiter = this.#waiters.get(item);
+    await this.#exclusively(async () => {
+      if (waiter) {
+        // The caller is still here and is told, so there is nothing to keep for later.
+        await this.#persistence.commit({ remove: [queueRecord(item)[0]] });
+        this.#queue.splice(this.#queue.indexOf(item), 1);
+        return;
+      }
+      item.refused = { status: error.status, step: error.step, message: error.message };
+      item.direct = false;
+      await this.#persistence.commit({ put: [queueRecord(item)] });
+      await this.#rebuild();
+    });
+    this.#settle(item, (waiting) => waiting.reject(error));
+    this.#tell(item);
+  }
+
+  async #postpone(item, error) {
+    this.#needsSignIn = error.status === 401;
+    await this.#stopWaiting();
+    this.#tell(item);
+    if (!this.#needsSignIn) this.#later();
+  }
+
+  /** The callers still waiting for an answer are told that their batches are queued, which they are. */
+  async #stopWaiting() {
+    await this.#exclusively(async () => {
+      for (const item of this.#queue.filter((other) => other.direct)) {
+        item.direct = false;
+        await this.#showOrNote(item);
+      }
+    });
+    for (const item of [...this.#waiters.keys()]) this.#settle(item, (waiter) => waiter.resolve(queuedAnswer(item)));
+  }
+
+  #later() {
+    if (this.#timer !== null || this.#closed) return;
+    const wait = RETRY_MS[Math.min(this.#failures++, RETRY_MS.length - 1)];
+    this.#timer = this.#schedule(() => {
+      this.#timer = null;
+      this.#syncSoon();
+    }, wait);
+    this.#timer?.unref?.();
+  }
+
+  #sendNow(item) {
+    return new Promise((resolve, reject) => {
+      this.#waiters.set(item, { resolve, reject });
+      this.#sendUntilAnswered(item);
+    });
+  }
+
+  /** A send that is already running may have looked at the queue before this item was in it. */
+  async #sendUntilAnswered(item) {
+    for (let round = 0; round < SEND_ROUNDS && this.#waiters.has(item); round++) await this.sync().catch((error) => console.error(error));
+    if (this.#waiters.has(item)) await this.#stopWaiting();
+  }
+
+  #settle(item, act) {
+    const waiter = this.#waiters.get(item);
+    this.#waiters.delete(item);
+    if (waiter) act(waiter);
+  }
+
+  async #answerAgain(item, body) {
+    if (item.body !== body) throw new StoreError(422, 'This Idempotency-Key was already used for a different request.');
+    if (item.refused) throw new StoreError(item.refused.status, item.refused.message, { step: item.refused.step });
+    return queuedAnswer(item);
+  }
+
+  /** Whether an earlier try went through although its answer was lost: every entry is there as this batch leaves it. */
+  async #isStored(item) {
+    const entries = new Map();
+    for (const id of item.writes) entries.set(id, await this.#api.get(id).catch(() => null));
+    const { steps } = JSON.parse(item.body);
+    const lastMove = new Map(steps.filter((step) => same(step.op, 'transition')).map((step) => [lower(step.id), step]));
+    return steps.every((step) => {
+      const entry = entries.get(lower(step.id));
+      if (!entry) return false;
+      const type = this.#packages.type(entry.type);
+      if (same(step.op, 'transition')) {
+        const move = type?.lifecycle?.transitions.find((candidate) => same(candidate.name, step.transition));
+        return entry.lastModifiedBy === item.user.id && (lastMove.get(entry.id) !== step || same(entry.state, move?.to));
+      }
+      const numbered = type?.numbering?.field;
+      return same(entry.type, step.contentType) && Object.entries(step.data ?? {})
+        .every(([name, value]) => same(name, numbered) || lastMove.has(entry.id) || deepEqual(entry.data[name] ?? null, value));
+    });
+  }
+
+  // What the queue changes on this device
+
+  /** Applies the batch to the copy, as the person who made it. */
+  async #show(item) {
+    this.#copy.user = item.user;
+    const answer = await this.#copy.batch(JSON.parse(item.body).steps);
+    item.shown = true;
+    return answer;
+  }
+
+  /** A batch that may already be on the server is kept whatever the check here says. */
+  async #showOrNote(item) {
+    try {
+      await this.#show(item);
+      delete item.note;
+    } catch (error) {
+      if (!(error instanceof StoreError)) throw error;
+      item.shown = false;
+      item.note = `Not shown in the lists yet: ${error.message}`;
+    }
+  }
+
+  async #rebuild() {
+    this.#copy = new LocalStore(this.#packages, { ...this.#copyOptions, user: this.user });
+    await this.#copy.adopt({ put: [...this.#cache.values()].map(bare) });
+    const blockers = this.#blockers();
+    for (const item of this.#queue) {
+      item.shown = false;
+      if (!item.refused && !blockers.has(item) && !item.direct) await this.#showOrNote(item);
+    }
+  }
+
+  /** Each waiting batch that builds on one that is not going through, and which one. */
+  #blockers() {
+    const blockers = new Map();
+    const stuck = [];
+    for (const item of this.#queue) {
+      const blocker = item.refused ? null : stuck.find((earlier) => dependsOn(item, earlier));
+      if (blocker) blockers.set(item, blocker);
+      if (blocker || item.refused || item.user.id !== this.user?.id) stuck.push(item);
+    }
+    return blockers;
+  }
+
+  /** The entries whose shown state is ahead of the server's. */
+  #pendingIds() {
+    return new Set(this.#queue.filter((item) => item.shown).flatMap((item) => item.writes));
+  }
+
+  #refused(key) {
+    const item = this.#queue.find((candidate) => candidate.key === key);
+    if (!item) throw new StoreError(404, 'This batch is no longer in the queue.');
+    if (!item.refused) throw new StoreError(409, 'The server has not refused this batch.');
+    return item;
+  }
+
+  // What the server holds, on this device
+
+  async #fetchList(typeName, options) {
+    const began = this.#moment;
+    const fetched = await this.#api.list(typeName, options);
+    const listed = new Set(fetched.map((entry) => entry.id));
+    const gone = fetched.capped ? [] : (await this.#matchingCache(typeName, options)).filter((entry) => !listed.has(entry.id) && entry.moment <= began).map((entry) => entry.id);
+    await this.#remember(fetched, gone);
+    return fetched;
+  }
+
+  #matchingCache(typeName, { where, state }) {
+    return [...this.#cache.values()].filter((entry) => same(entry.type, typeName) && (state === undefined || same(entry.state, state))
+      && Object.entries(where).every(([name, value]) => deepEqual(entry.data[name] ?? null, asJson(value))));
+  }
+
+  /** Keeps what the server sent, unless this device already knows something newer. */
+  async #remember(entries, gone = []) {
+    await this.#exclusively(async () => {
+      const newer = entries.filter((entry) => entry.version >= (this.#cache.get(entry.id)?.version ?? 0) && !this.#isSame(entry))
+        .map((entry) => ({ ...entry, createdBy: entry.createdBy ?? this.#cache.get(entry.id)?.createdBy ?? null }));
+      if (newer.length + gone.length === 0) return;
+      await this.#persistence.commit({ put: newer.map((entry) => [`cache:${entry.id}`, entry]), remove: gone.map((id) => `cache:${id}`) });
+      for (const entry of newer) this.#cache.set(entry.id, { ...entry, moment: ++this.#moment });
+      for (const id of gone) this.#cache.delete(id);
+      for (const id of [...newer.map((entry) => entry.id), ...gone]) this.#unread.delete(id);
+      const pending = this.#pendingIds();
+      await this.#copy.adopt({ put: newer.filter((entry) => !pending.has(entry.id)).map(bare), remove: gone.filter((id) => !pending.has(id)) });
+    });
+  }
+
+  #isSame(entry) {
+    const known = this.#cache.get(entry.id);
+    return known !== undefined && !known.stale && known.version === entry.version;
+  }
+
+  /** Reads back what was sent, for the numbers the server gave. */
+  async #refreshStale() {
+    const pending = this.#pendingIds();
+    const stale = [...this.#cache.values()].filter((entry) => entry.stale && !pending.has(entry.id));
+    const unread = [...this.#unread].filter((id) => !this.#cache.has(id));
+    if (stale.length + unread.length === 0) return;
+    for (const type of new Set(stale.map((entry) => entry.type))) {
+      if (stale.filter((entry) => entry.type === type).length <= REFRESH_ONE_BY_ONE) continue;
+      const newest = await this.#reach(() => this.#api.list(type, { limit: REFRESH_PAGES }));
+      await this.#remember(newest);
+    }
+    const left = [...stale.map((entry) => entry.id).filter((id) => this.#cache.get(id)?.stale), ...unread];
+    while (left.length > 0) {
+      const ids = left.splice(0, REFRESH_ONE_BY_ONE);
+      const read = await Promise.all(ids.map((id) => this.#reach(() => this.#api.get(id)).catch(unreadable)));
+      await this.#remember(read.filter(Boolean), ids.filter((_, index) => read[index] === null));
+    }
+    this.#tellChange(stale);
+  }
+
+  // Connection and turns
+
+  /** Asks the server, or answers null when it cannot be reached. */
+  async #fetched(ask) {
+    if (!this.#online) return null;
+    try {
+      return await this.#reach(ask);
+    } catch (error) {
+      if (error instanceof StoreError && isPassing(error)) return null;
+      throw error;
+    }
+  }
+
+  async #reach(ask) {
+    try {
+      const answer = await ask();
+      this.#seen(true);
+      this.#needsSignIn = false;
+      return answer;
+    } catch (error) {
+      if (error instanceof StoreError) this.#seen(!isPassing(error));
+      throw error;
+    }
+  }
+
+  #seen(online) {
+    const changed = this.#online !== online;
+    this.#online = online;
+    if (online) this.#failures = 0;
+    else this.#later();
+    if (changed) this.#emit('queue', this.status);
+  }
+
+  #ready() {
+    return this.#turn;
+  }
+
+  /** One change of the queue and the copies at a time. */
+  #exclusively(work) {
+    const before = this.#turn;
+    const turn = before.then(work);
+    this.#turn = turn.then(() => {}, () => {});
+    return turn;
+  }
+
+  async #enqueue(item) {
+    item.seq = ++this.#seq;
+    try {
+      await this.#persistence.commit({ put: [queueRecord(item)] });
+    } catch (cause) {
+      if (item.shown) await this.#rebuild();
+      throw new StoreError(500, `Nothing was saved, because this device refused to store it: ${cause?.message ?? cause}`, { cause });
+    }
+    this.#queue.push(item);
+    if (item.shown) this.#tell(item);
+  }
+
+  async #load() {
+    const records = await this.#persistence.load();
+    const tenant = records.find(([key]) => key === 'tenant')?.[1];
+    if (tenant !== undefined && tenant !== this.#api.tenant) throw new StoreError(409, `This device keeps the records of '${tenant}', not of '${this.#api.tenant}'.`);
+    if (tenant === undefined) await this.#persistence.commit({ put: [['tenant', this.#api.tenant ?? null]] });
+    for (const [key, value] of [...records].sort(([a], [b]) => (a < b ? -1 : 1))) {
+      if (key.startsWith('cache:')) this.#cache.set(value.id, { ...value, moment: 0 });
+      else if (key.startsWith('queue:')) this.#queue.push({ ...value, direct: false });
+      else if (key.startsWith('log:')) this.#log.push(value);
+    }
+    this.#seq = Math.max(0, ...records.filter(([key]) => /^(queue|log):/.test(key)).map(([key]) => Number(key.split(':')[1])));
+    await this.#rebuild();
+  }
+
+  #tell(item) {
+    this.#emit('queue', this.status);
+    if (item) this.#tellChange(item.writes.map((id) => ({ id, type: this.#typeOf(item, id) })));
+    else this.#emit('change', { ids: [], types: this.#packages.types().map((type) => type.name) });
+  }
+
+  #tellChange(entries) {
+    this.#emit('change', { ids: entries.map((entry) => entry.id), types: [...new Set(entries.map((entry) => entry.type).filter(Boolean))] });
+  }
+
+  #typeOf(item, id) {
+    const made = JSON.parse(item.body).steps.find((step) => lower(step.id) === id && step.contentType);
+    return this.#packages.type(made?.contentType ?? this.#cache.get(id)?.type)?.name;
+  }
+
+  #emit(event, detail) {
+    for (const fn of this.#listeners[event]) {
+      try {
+        fn(detail);
+      } catch (error) {
+        console.error(error);
+      }
+    }
+  }
+}
+
+/** An entry this person may write and not read has nothing to be read back. */
+function unreadable(error) {
+  if (error.status === 403) return null;
+  throw error;
+}
+
+const pad = (seq) => String(seq).padStart(12, '0');
+const queueRecord = ({ shown, note, ...item }) => [`queue:${pad(item.seq)}`, item];
+const bare = ({ stale, moment, ...entry }) => ({ ...entry, data: plain(entry.data) });
+
+/** The ids a batch writes, the ones it moves on, and every id it names. */
+function idsOf(steps) {
+  const ids = (list) => [...new Set(list.map((step) => lower(step?.id)))];
+  return {
+    writes: ids(steps ?? []),
+    moves: ids((steps ?? []).filter((step) => same(step?.op, 'transition'))),
+    names: [...new Set((JSON.stringify(steps ?? []).match(UUID) ?? []).map(lower))],
+  };
+}
+
+/** It uses an entry the earlier batch writes, or moves on an entry the earlier batch counts on. */
+const dependsOn = (item, earlier) => item.names.some((id) => earlier.writes.includes(id)) || item.moves.some((id) => earlier.names.includes(id));
+
+const stepsOf = (item) => JSON.parse(item.body).steps.map((step, index) => ({ index, op: lower(step.op), id: lower(step.id), state: null }));
+const queuedAnswer = (item) => ({ steps: stepsOf(item), queued: true });
+
+const isAnsweredAlready = (error) => error.status === 409 && /Idempotency-Key.*already processed/i.test(error.message);
+const isBusy = (error) => error.status === 409 && /(in progress|has not finished|Try again)/i.test(error.message);
+const isPassing = (error) => error.offline || error.status >= 500 || error.status === 408 || error.status === 429;
+const isRefusal = (error) => !isPassing(error) && !isBusy(error) && error.status !== 401;
