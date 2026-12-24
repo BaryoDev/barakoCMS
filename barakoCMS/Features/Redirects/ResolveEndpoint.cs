@@ -51,7 +51,8 @@ internal sealed class ResolveRedirectEndpoint(IQuerySession session) : EndpointW
             .SetVaryByQuery("path")
             .VaryByValue(context => new KeyValuePair<string, string>(
                 "tenant",
-                context.RequestServices.GetRequiredService<barakoCMS.Infrastructure.Multitenancy.TenantContext>().Slug)))
+                context.RequestServices.GetRequiredService<barakoCMS.Infrastructure.Multitenancy.TenantContext>().Slug))
+            .AddPolicy<barakoCMS.Infrastructure.Caching.DeliveryReadPolicy>())
             .WithMetadata(barakoCMS.Infrastructure.Caching.DeliveryCache.Validators));
     }
 

@@ -1,6 +1,7 @@
 using System.Net;
 using barakoCMS.Infrastructure.Caching;
 using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Services;
 using barakoCMS.Infrastructure.Viewers;
 using barakoCMS.Models;
 using BarakoCMS.Tests.Features.Site;
@@ -741,5 +742,214 @@ public class DeliveryResponseCacheTests(IntegrationTestFixture fixture)
         await store.Received(1).EvictByTagAsync(
             DeliveryCache.TenantTag(TenantScopes.SlugFor("acme")), Arg.Any<CancellationToken>());
         await store.Received(1).EvictByTagAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    // Only a request that would otherwise wait for the held one ever reaches this.
+    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(20);
+
+    /// <summary>
+    /// Holds the one request that asks for it at its first write: the endpoint has read its data and
+    /// the answer is not stored yet.
+    /// </summary>
+    private sealed class Gate : IStartupFilter
+    {
+        public const string Header = "X-Test-Hold";
+        private readonly TaskCompletionSource _held = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Held => _held.Task;
+
+        /// <summary>The held request is over, and every callback the cache put on it has run.</summary>
+        public Task Done => _done.Task;
+
+        public void Release() => _released.TrySetResult();
+
+        public async Task HoldAsync()
+        {
+            _held.TrySetResult();
+            await _released.Task;
+        }
+
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(async (context, pipeline) =>
+            {
+                if (context.Request.Headers.ContainsKey(Header))
+                {
+                    // Registered first, so it runs after the callbacks registered later.
+                    context.Response.OnCompleted(() =>
+                    {
+                        _done.TrySetResult();
+                        return Task.CompletedTask;
+                    });
+                    context.Response.Body = new HeldStream(context.Response.Body, this);
+                }
+                await pipeline();
+            });
+            next(app);
+        };
+    }
+
+    private sealed class HeldStream(Stream inner, Gate gate) : Stream
+    {
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush() => inner.Flush();
+        public override Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await gate.HoldAsync();
+            await inner.WriteAsync(buffer, cancellationToken);
+        }
+    }
+
+    private async Task<(Host Host, Gate Gate, string Tenant, string Type)> GatedAsync()
+    {
+        var cached = Cached();
+        var gate = new Gate();
+        var factory = cached.Factory.WithWebHostBuilder(b =>
+            b.ConfigureServices(s => s.AddSingleton<IStartupFilter>(gate)));
+        var shaped = cached with { Factory = factory };
+        var tenant = await TenantAsync();
+        var type = $"rsp{Guid.NewGuid():n}"[..12];
+        await DefineAsync(shaped, tenant, type);
+        return (shaped, gate, tenant, type);
+    }
+
+    private static async Task<string> HeldReadAsync(HttpClient client, string url)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Add(Gate.Header, "1");
+        var response = await client.SendAsync(request, Ct);
+        var body = await response.Content.ReadAsStringAsync(Ct);
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        return body;
+    }
+
+    [Fact]
+    public async Task A_read_that_overlaps_a_publish_is_not_kept()
+    {
+        var (host, gate, tenant, type) = await GatedAsync();
+        await using var factory = host.Factory;
+        var id = await EntryAsync(host, tenant, type, "raced", "before-publish");
+        using var client = In(host, tenant);
+        var url = $"/api/public/{type}/raced";
+
+        var held = HeldReadAsync(client, url);
+        await gate.Held.WaitAsync(Bound, Ct);
+        await EntryAsync(host, tenant, type, "raced", "after-publish", id: id);
+        gate.Release();
+        (await held).Should().Contain("before-publish", "the control: the held read loaded its data before the publish");
+        await gate.Done.WaitAsync(Bound, Ct);
+
+        (await BodyAsync(client, url)).Should().Contain("after-publish");
+        host.Logger.Commands.Clear();
+        (await BodyAsync(client, url)).Should().Contain("after-publish");
+        Reads(host, type).Should().Be(0, "once the overlapping read is over, reads are cached again");
+    }
+
+    [Fact]
+    public async Task A_read_that_starts_after_a_publish_is_not_handed_an_older_reads_answer()
+    {
+        var (host, gate, tenant, type) = await GatedAsync();
+        await using var factory = host.Factory;
+        var id = await EntryAsync(host, tenant, type, "waited", "before-publish");
+        using var client = In(host, tenant);
+        var url = $"/api/public/{type}/waited";
+
+        var held = HeldReadAsync(client, url);
+        await gate.Held.WaitAsync(Bound, Ct);
+        await EntryAsync(host, tenant, type, "waited", "after-publish", id: id);
+        var later = BodyAsync(client, url);
+        await Task.WhenAny(later, Task.Delay(Bound, Ct));
+        gate.Release();
+
+        (await later).Should().Contain("after-publish", "a read that starts after the publish never gets the older answer");
+        await held;
+        await gate.Done.WaitAsync(Bound, Ct);
+        host.Logger.Commands.Clear();
+        (await BodyAsync(client, url)).Should().Contain("after-publish");
+        Reads(host, type).Should().Be(0, "the older read does not overwrite what the later one stored");
+    }
+
+    [Fact]
+    public async Task A_read_made_during_a_batch_is_not_kept_after_the_batch_commits()
+    {
+        var (host, gate, tenant, type) = await GatedAsync();
+        await using var factory = host.Factory;
+        var id = await EntryAsync(host, tenant, type, "batched", "before-batch");
+        using var client = In(host, tenant);
+        var url = $"/api/public/{type}/batched";
+        var held = Task.FromResult(string.Empty);
+
+        using (var scope = host.Factory.Services.CreateScope())
+        {
+            scope.ServiceProvider.GetRequiredService<TenantContext>().Slug = tenant;
+            var runner = scope.ServiceProvider.GetRequiredService<IContentBatchRunner>();
+            await runner.RunAsync<bool>(async (services, ct) =>
+            {
+                var session = services.GetRequiredService<IDocumentSession>();
+                var content = await session.LoadAsync<Content>(id, ct);
+                content!.Data["Title"] = "after-batch";
+                content.Data["Body"] = "after-batch";
+                session.Store(content);
+                await session.SaveChangesAsync(ct);
+
+                held = HeldReadAsync(client, url);
+                await gate.Held.WaitAsync(Bound, ct);
+                return new ContentBatchOutcome<bool>(true, Commit: true);
+            }, Ct);
+        }
+        gate.Release();
+        (await held).Should().Contain("before-batch", "the control: the batch had not committed when this read loaded");
+        await gate.Done.WaitAsync(Bound, Ct);
+
+        (await BodyAsync(client, url)).Should().Contain("after-batch");
+    }
+
+    [Fact]
+    public async Task A_redirect_changed_while_it_was_being_read_is_not_kept()
+    {
+        var (host, gate, tenant, _) = await GatedAsync();
+        await using var factory = host.Factory;
+        var redirect = new UrlRedirect { Id = Guid.NewGuid(), FromPath = "/old", ToPath = "/before-change" };
+        await using (var session = host.Store.LightweightSession(tenant))
+        {
+            session.Store(redirect);
+            await session.SaveChangesAsync(Ct);
+        }
+        using var client = In(host, tenant);
+        const string url = "/api/public/redirects/resolve?path=/old";
+
+        var held = HeldReadAsync(client, url);
+        await gate.Held.WaitAsync(Bound, Ct);
+        await using (var session = host.Store.LightweightSession(tenant))
+        {
+            redirect.ToPath = "/after-change";
+            session.Store(redirect);
+            await session.SaveChangesAsync(Ct);
+        }
+        gate.Release();
+        (await held).Should().Contain("/before-change");
+        await gate.Done.WaitAsync(Bound, Ct);
+
+        (await BodyAsync(client, url)).Should().Contain("/after-change");
     }
 }
