@@ -770,6 +770,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.ScratchEdgeTests"] = "ScratchEdgeTests.cs",
         ["BarakoCMS.Tests.ScratchRunsMigrationTests"] = "ScratchRunsMigrationTests.cs",
         ["BarakoCMS.Tests.ScreensMigrationTests"] = "ScreensMigrationTests.cs",
+        ["BarakoCMS.Tests.SearchSignaturePostgresTests"] = "SearchSignaturePostgresTests.cs",
         ["BarakoCMS.Tests.SearchTextFlatteningTests"] = "SearchTextFlatteningTests.cs",
         ["BarakoCMS.Tests.SecretRewrapTests"] = "SecretRewrapTests.cs",
         ["BarakoCMS.Tests.Security.DatabaseRoleGuardTests"] = "Security/DatabaseRoleGuardTests.cs",
