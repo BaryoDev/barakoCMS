@@ -111,6 +111,9 @@ internal sealed class RequestComposer(
 
     private const string PollJobHole = "poll.job";
 
+    /// <summary>The one poll refusal that quotes nothing of the request, so a run may hold it.</summary>
+    internal const string NoJobRefusal = "The request reads {{poll.job}} and the step gives no Job.";
+
     /// <summary>What replaces a granted value the previewing caller may not read.</summary>
     private const string MaskText = "***";
 
@@ -210,18 +213,8 @@ internal sealed class RequestComposer(
         var refusal = Refuse(templates, schema, grants, content);
         if (refusal is not null) return ComposedRequest.Refused(refusal);
 
-        // The address is in the body or a header. In the path it would travel in the URL, which outbound
-        // calls are logged and traced by.
-        if (callback is not null && HoldsCallbackHole(definition.PathTemplate))
-        {
-            return ComposedRequest.Refused("A callback address goes in the body or a header, not in the path, where it would be logged with the URL.");
-        }
-
-        // Sent with the hole still in it, the service would be asked about a job of that name.
-        if (pollJob is { Length: 0 } && templates.Any(HoldsPollHole))
-        {
-            return ComposedRequest.Refused("The request reads {{poll.job}} and the step gives no Job.");
-        }
+        var placed = RefuseHoles(definition, templates, callback, pollJob);
+        if (placed is not null) return ComposedRequest.Refused(placed);
 
         var mask = (await MaskAsync(templates, schema, grants, content, mayRead)) with { Callback = callback, PollJob = pollJob };
 
@@ -246,6 +239,21 @@ internal sealed class RequestComposer(
         return composed.Ok
             ? composed with { RedactedHeaders = RedactedHeaderNames(definition, schema, grants, query), Note = query.Unreadable ? QueryMaskNote : null }
             : composed;
+    }
+
+    /// <summary>Why the callback or job hole of these templates cannot be filled as asked, or null.</summary>
+    private static string? RefuseHoles(
+        RequestDefinition definition, List<string> templates, CallbackHandoff? callback, string? pollJob)
+    {
+        // The address is in the body or a header. In the path it would travel in the URL, which outbound
+        // calls are logged and traced by.
+        if (callback is not null && HoldsCallbackHole(definition.PathTemplate))
+        {
+            return "A callback address goes in the body or a header, not in the path, where it would be logged with the URL.";
+        }
+
+        // Sent with the hole still in it, the service would be asked about a job of that name.
+        return pollJob is { Length: 0 } && templates.Any(HoldsPollHole) ? NoJobRefusal : null;
     }
 
     private static bool HoldsCallbackHole(string template) =>

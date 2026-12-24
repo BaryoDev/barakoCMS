@@ -65,13 +65,14 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
     private readonly TimeSpan _linkLifetime;
 
     /// <summary>The validator the host builds, which also accepts the triggers modules registered.</summary>
-    /// <param name="waitTriggers">The wait triggers a Wait step may name. Null reads as the one core ships.</param>
+    /// <param name="waitTriggers">The wait triggers a Wait step may name. Null reads as the ones core ships.</param>
     internal WorkflowSchemaValidator(
         IWorkflowPluginRegistry pluginRegistry, IQuerySession session, IConfiguration? configuration, WorkflowTriggerRegistry triggers,
         WorkflowExecutors executors, IEnumerable<IWorkflowWaitTrigger>? waitTriggers = null)
     {
         _waitTriggers = waitTriggers?.ToList()
-            ?? [new EntryStateWaitTrigger(session), new EntryFieldWaitTrigger(session), new ActionLinkWaitTrigger(session)];
+            ?? [new EntryStateWaitTrigger(session), new EntryFieldWaitTrigger(session), new ActionLinkWaitTrigger(session),
+                new PollWaitTrigger(session)];
         _linksOn = ActionLinkTokenIssuer.IsSet(configuration);
         _linkLifetime = ActionLinkTokenIssuer.LifetimeIn(configuration);
         _executors = executors;
@@ -561,6 +562,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
         await AddInlineLinkWarningsAsync(workflow, result, ct);
         await AddPublishErrorsAsync(workflow, result, ct);
         await AddRequestSchemeErrorsAsync(workflow, result, ct);
+        await AddPollRequestErrorsAsync(workflow, result, ct);
         await AddForEachErrorsAsync(workflow, whole, result, ct);
         await AddDecisionRoleErrorsAsync(workflow, result, ct);
 
@@ -742,6 +744,32 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
             {
                 Field = $"actions[{i}].parameters.Request",
                 Message = WebhookSigning.InsecureCallbackUrlReason,
+            });
+            result.IsValid = false;
+        }
+    }
+
+    /// <summary>
+    /// Refuses a polling Wait whose request is stored and is not one a poll may send. A request that is not
+    /// stored yet passes, and the step refuses it when it opens, as it does one edited after this save.
+    /// </summary>
+    private async Task AddPollRequestErrorsAsync(WorkflowDefinition workflow, WorkflowValidationResult result, CancellationToken ct)
+    {
+        for (var i = 0; i < (workflow.Actions?.Count ?? 0); i++)
+        {
+            var action = workflow.Actions![i];
+            if (action is null || !PollWaitTrigger.IsPoll(action)) continue;
+
+            var slug = action.Parameters.GetValueOrDefault(PollWaitTrigger.RequestParameter)?.Trim();
+            if (string.IsNullOrEmpty(slug)) continue;
+
+            var definition = await _session.Query<RequestDefinition>().Live().FirstOrDefaultAsync(r => r.Slug == slug, ct);
+            if (definition is null || PollWaitTrigger.DefinitionProblem(slug, definition) is not { } problem) continue;
+
+            result.Errors.Add(new ValidationError
+            {
+                Field = $"actions[{i}].parameters.{PollWaitTrigger.RequestParameter}",
+                Message = problem,
             });
             result.IsValid = false;
         }

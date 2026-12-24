@@ -225,10 +225,10 @@ internal static class WorkflowSaveRights
         return found.Where(m => !already.Contains(m)).ToList();
     }
 
-    /// <summary>The requests a workflow's Request steps name, by plain slug.</summary>
+    /// <summary>The requests a workflow sends, by plain slug: those of its Request steps and of its polling Waits.</summary>
     private static List<string> RequestSlugs(WorkflowDefinition workflow) =>
         Flatten(workflow)
-            .Where(a => string.Equals(a.Type, "Request", StringComparison.OrdinalIgnoreCase))
+            .Where(a => string.Equals(a.Type, "Request", StringComparison.OrdinalIgnoreCase) || PollWaitTrigger.IsPoll(a))
             .Select(a => a.Parameters.GetValueOrDefault("Request")?.Trim() ?? "")
             .Where(slug => slug.Length > 0 && !slug.Contains("{{"))
             .Distinct(StringComparer.Ordinal)
