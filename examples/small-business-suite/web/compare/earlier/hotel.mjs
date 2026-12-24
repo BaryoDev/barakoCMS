@@ -8,6 +8,7 @@ const num = (value) => (value === null || value === undefined || value === '' ? 
 const add = (values) => values.reduce((total, value) => total.add(num(value)), ZERO);
 const money = (value) => num(value).toFixed(2);
 const count = (value) => num(value).toFixed(0);
+const orUsual = (value, usual) => (value === null || value === undefined || value === '' ? usual : value);
 const yes = (value) => (value ? 'yes' : 'no');
 
 /** Storage keeps two decimals and cuts the rest off, toward zero. */
@@ -86,7 +87,7 @@ function wholeBillSenior(total, { senior_or_pwd_ids, guests, vat_rate, senior_pw
   const ids = num(senior_or_pwd_ids);
   if (ids.isZero()) return ZERO;
   if (num(guests).isZero()) return null;
-  return total.mul(ids).mul(num(senior_pwd_rate ?? '0.20')).div(num(vat_rate ?? '0.12').add(1).mul(num(guests))).round(2);
+  return total.mul(ids).mul(num(orUsual(senior_pwd_rate, '0.20'))).div(num(orUsual(vat_rate, '0.12')).add(1).mul(num(guests))).round(2);
 }
 
 export function billScreen(input) {
@@ -106,7 +107,7 @@ export function billSaved(input) {
   const senior = wholeBillSenior(total, input) ?? ZERO;
   const base = total.sub(discount);
   return {
-    total_charges: money(total), discount: money(cut(discount)), vat: money(base.sub(base.div(num(input.vat_rate ?? '0.12').add(1))).round(2)),
+    total_charges: money(total), discount: money(cut(discount)), vat: money(base.sub(base.div(num(orUsual(input.vat_rate, '0.12')).add(1))).round(2)),
     senior_pwd_discount: money(senior), final_charge: money(cut(base.sub(senior))), total_paid: money(paid),
     folio_balance: money(total.sub(senior).sub(paid)), settle_allowed: yes(listTotal(input.charges).cmp(paid) <= 0),
   };
@@ -346,8 +347,8 @@ export function accountingEntriesReport(input) {
 const settledIn = ({ from_date, to_date, bookings }) => bookings.filter((b) => b.status === 'settled' && b.checked_out && dayOf(b.checked_out) >= from_date && dayOf(b.checked_out) <= to_date);
 
 export function roomRevenueReport(input) {
-  // The end is asked for as "day number + 1", which is no date on the last day of a month: the report stops with an error and shows nothing.
-  if (nextDay(input.to_date).endsWith('-01')) return { rooms: [], total_revenue: money(ZERO) };
+  // The end is asked for as "day number + 1", which is no date on the last day of a month: the report stops with an error, and nothing is shown, not even a zero.
+  if (nextDay(input.to_date).endsWith('-01')) return { rooms: 'blank', total_revenue: 'blank' };
   const nights = settledIn(input).flatMap((b) => b.room_nights);
   const rooms = [...byKey(nights, (n) => n.room)].map(([room, own]) => ({ room, nights: count(own.length), revenue: money(add(own.map((n) => n.night_total))) }));
   return { rooms, total_revenue: money(add(nights.map((n) => n.night_total))) };

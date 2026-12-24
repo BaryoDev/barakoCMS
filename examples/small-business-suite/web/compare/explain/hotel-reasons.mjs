@@ -16,7 +16,7 @@ export const HOTEL_REASONS = {
   perCharge: suite('Each charge is discounted and rounded to the centavo by itself, so the charges shown always add up to the total.'),
   discountOnce: suite('A discount is taken off once, also on a booking just made.'),
   discountKind: suite('A discount takes off what its kind says, a percent or an amount or both, and leaves out a figure that belongs to another kind.'),
-  notOnDeduction: suite('A percent off is taken from what is charged. A deduction already lowers the bill, so it is not made smaller by the percent.'),
+  notOnDeduction: suite('A discount is taken from what is charged. A deduction already lowers the bill, so it is not made smaller by the discount.'),
   floor: suite('A discount can bring a charge down to zero and no lower.'),
   lastDiscount: suite('A new discount takes the place of the one before it. Discounts are not taken one on top of the other.'),
   amountPerCharge: ask('An amount off is taken once from the whole charge, not from each piece.'),
@@ -59,9 +59,11 @@ export const HOTEL_REASONS = {
   incomeByCharge: suite('Income is entered once for each charge, on the day the charge belongs to. Payments and deposits are not income.'),
   vatByCharge: suite('VAT is entered from each charge. A deposit has none, and neither has the share of a senior or PWD.'),
   entryBalances: suite('Every charge, payment and deposit is entered with both its sides, so debits always equal credits.'),
+  // Figures
+  notTaken: suite('A figure like this cannot be entered, for example a price below zero or more than 100 percent off, so there is nothing to add up.'),
   // Periods
   revenueByNight: suite('A room earns on the night it is used, settled or not, and the last day of a month is a day like any other.'),
   vatOfSale: suite('The VAT of a booking is worked out from each of its charges after the discount, not copied from a figure saved with the bill.'),
-  lawNeedsCharge: suite('A discount by law is kept with the charge and the ID it was given for. An amount without them is entered as a deduction.'),
+  lawByCharge: suite('A discount by law is worked out on each charge for the share of the people who have an ID, and not kept as one amount for the bill.'),
   salesOnce: suite('Every booking whose guest left is listed once, paid or not, with the nights it really had and the discounts of its charges.'),
 };

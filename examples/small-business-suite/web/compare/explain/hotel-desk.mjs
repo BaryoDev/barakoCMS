@@ -13,10 +13,22 @@ const MEANS = { cash: 'Cash', credit_card: 'Card', check: 'Cheque', charge_to_ac
 const NAMES = { charge: 'Sample charge', package: 'Sample package', gone: 'Charge taken off later' };
 const REASON = 'As in the facts given';
 
-export const number = (value) => dec(value ?? 0).toNumber();
-export const isAbove = (value) => dec(value ?? 0).cmp(0) > 0;
-export const isZero = (value) => dec(value ?? 0).isZero();
+const isBlank = (value) => value === null || value === undefined || value === '';
+/** A figure of the facts. One left blank stands for nothing. */
+export const figure = (value) => dec(isBlank(value) ? 0 : value);
+export const number = (value) => figure(value).toNumber();
+export const isAbove = (value) => figure(value).cmp(0) > 0;
+export const isBelow = (value) => figure(value).cmp(0) < 0;
+export const isZero = (value) => figure(value).isZero();
+const rateOr = (value, usual) => number(isBlank(value) ? usual : value);
 export const methodOf = (payType) => MEANS[payType];
+
+/** Whether the facts hold a figure below zero, or one the suite has no room for, such as a discount of more than 100 percent. */
+export function hasFigureOutOfBounds(facts, name = '') {
+  if (facts && typeof facts === 'object') return Object.entries(facts).some(([key, value]) => hasFigureOutOfBounds(value, Array.isArray(facts) ? name : key));
+  if (!/^-?\d+(\.\d+)?$/.test(String(facts))) return false;
+  return isBelow(facts) || (name.includes('percent') && figure(facts).cmp(100) > 0) || (['vat_rate', 'senior_pwd_rate'].includes(name) && figure(facts).cmp(1) > 0);
+}
 
 /** What the suite refuses gives null. Any other failure is a fault here and is passed on. */
 export async function attempt(work) {
@@ -39,7 +51,7 @@ export class Desk {
     desk.store = new LocalStore(packageDocument, { user: OWNER, selfTransitions, timeZone: 'Asia/Manila', clock: () => desk.ctx.now });
     await desk.addAll([
       ['taxSetting', {
-        EffectiveFrom: '1900-01-01', VatRegistered: true, VatRate: number(vatRate ?? '0.12'), PricesIncludeVat: true, SeniorRate: number(seniorRate ?? '0.20'), PwdRate: number(seniorRate ?? '0.20'),
+        EffectiveFrom: '1900-01-01', VatRegistered: true, VatRate: rateOr(vatRate, '0.12'), PricesIncludeVat: true, SeniorRate: rateOr(seniorRate, '0.20'), PwdRate: rateOr(seniorRate, '0.20'),
         ServiceRate: 0, RoomShare: 'OwnShare',
       }],
       ['staff', { Name: OWNER.name, Position: 'Owner', UserId: OWNER.id }],
@@ -140,8 +152,9 @@ export class Desk {
   }
 
   /** An amount below zero is a deduction, whatever it was for. */
-  async charge(booking, { kind = 'Other', name = NAMES.charge, price, qty = 1 }) {
-    if (dec(price).cmp(0) < 0) return this.do('addCharge', { booking, kind: 'Deduction', description: name, unitPrice: String(price), qty, reason: REASON });
+  async charge(booking, { kind = 'Other', name = NAMES.charge, price: given, qty = 1 }) {
+    const price = isBlank(given) ? 0 : given;
+    if (isBelow(price)) return this.do('addCharge', { booking, kind: 'Deduction', description: name, unitPrice: String(price), qty, reason: REASON });
     if (kind === 'Package') return this.package(booking, { price });
     const item = kind === 'Item' ? await this.add('item', { Code: this.#next('Item'), Name: name, Kind: 'Goods', Unit: 'piece', Price: number(price) }) : undefined;
     return this.do('addCharge', { booking, kind, item, description: name, unitPrice: String(price), qty });
@@ -176,14 +189,23 @@ export class Desk {
     return isAbove(amount) ? this.do('takeDeposit', { booking, method: 'Cash', amount: String(amount) }) : null;
   }
 
-  senior(booking, { entitled = 1, people = 1, lines } = {}) {
-    const ids = Array.from({ length: entitled }, (_, i) => `sample ${i + 1}`);
-    return this.do('applyDiscount', { booking, lines, discount: { kind: 'Senior', people, entitled, ids, names: ids } });
+  senior(booking, share) {
+    return this.do('applyDiscount', seniorOf(booking, share));
+  }
+
+  /** What the store would be asked to write for this discount, without writing it. */
+  async planSenior(booking, share) {
+    return (await commands.applyDiscount(this.store, seniorOf(booking, share), this.ctx)).steps;
   }
 
   promo(booking, { percent, amount, lines }) {
     return this.do('applyDiscount', { booking, lines, discount: { kind: 'Promo', percentOff: percent, amountOff: amount } });
   }
+}
+
+function seniorOf(booking, { entitled = 1, people = 1, lines } = {}) {
+  const ids = Array.from({ length: entitled }, (_, i) => `sample ${i + 1}`);
+  return { booking, lines, discount: { kind: 'Senior', people, entitled, ids, names: ids } };
 }
 
 /** What a discount is meant to take off, by its kind: { percent, amount }, or null for nothing. */

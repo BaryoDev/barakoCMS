@@ -14,9 +14,12 @@ const isRows = (value) => Array.isArray(value) && value.some((row) => row !== nu
 const plain = (value) => JSON.stringify(isRows(value) ? value.map((row) => JSON.stringify(Object.entries(row).sort())).sort() : value);
 const same = (a, b) => plain(a) === plain(b);
 
-/** `why` is { field: reasonId }, and `why.all` stands for every field it does not name. A field the suite gives no figure for becomes null. */
+/**
+ * `suite` is only copied here, never filled in from `earlier`. A field the suite gives no figure for becomes null.
+ * `why` is { field: reasonId }, and `why.all` stands for every field it does not name.
+ */
 export function compared(earlier, suite, why) {
-  const answer = Object.fromEntries(Object.keys(earlier).map((field) => [field, suite[field] ?? null]));
+  const answer = Object.fromEntries([...new Set([...Object.keys(earlier), ...Object.keys(suite)])].map((field) => [field, suite[field] ?? null]));
   const differing = Object.keys(answer).filter((field) => isMissing(answer[field]) || !same(earlier[field], answer[field]));
   return { earlier, suite: answer, reasons: Object.fromEntries(differing.map((field) => [field, why[field] ?? why.all ?? 'perCharge'])) };
 }

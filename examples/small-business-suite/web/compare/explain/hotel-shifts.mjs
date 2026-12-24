@@ -6,7 +6,7 @@ import { sumOf } from '../../parts/hotel/commands/common.mjs';
 import { dayReport, discountRegister, multiShiftSummary } from '../../parts/hotel/reports.mjs';
 import { addDays, eachDay } from '../../shell/dates.mjs';
 import * as before from '../earlier/hotel.mjs';
-import { Desk, isAbove, number } from './hotel-desk.mjs';
+import { Desk, figure, isAbove, number } from './hotel-desk.mjs';
 import { compared, dateOf, money, timeOf } from './hotel-answer.mjs';
 
 const ANY_DAY = '2026-03-05';
@@ -66,7 +66,7 @@ async function bookAll(desk, { bookings, payments }) {
 /** The extras of these nights were charged in full, so the discount goes on the room alone. */
 function discountOf(line) {
   if (line.senior_or_pwd) return { isSenior: true };
-  const off = dec(line.original_rate).sub(line.rate_charged);
+  const off = figure(line.original_rate).sub(figure(line.rate_charged));
   return line.general_discount && isAbove(off) ? { amount: off.toFixed(2) } : null;
 }
 
@@ -91,7 +91,7 @@ function chargesByShift({ bookings, payments }, shifts) {
 }
 
 function chargeLine(desk, booking, kind, line) {
-  const byPiece = line.quantity && dec(line.price_after_discount).mul(line.quantity).eq(line.total);
+  const byPiece = line.quantity && figure(line.price_after_discount).mul(line.quantity).eq(figure(line.total));
   return desk.charge(booking, { kind, name: line.item, ...(byPiece ? { price: line.price_after_discount, qty: number(line.quantity) } : { price: line.total }) });
 }
 
