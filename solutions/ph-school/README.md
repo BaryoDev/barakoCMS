@@ -30,7 +30,8 @@ free disk space, and the internet for the first start. In a terminal, go to this
 | Check that it answers | `docker compose run --rm check` |
 | Stop it. Nothing is lost. | `docker compose stop` |
 
-The check signs in to both schools and runs the voucher check. School one has clean records and school
+On the first start the sample schools take about half a minute more to fill. A check before that fails or is
+incomplete, so run it again. The check signs in to both schools and runs the voucher check. School one has clean records and school
 two has one billed learner who was never enrolled, so it should say this.
 
 ```
