@@ -15,9 +15,9 @@ using Xunit;
 
 namespace BarakoCMS.Tests.Features.Public;
 
-/// <summary>Requests that cannot be keyed skip the output cache.</summary>
+/// <summary>What the output cache does with a request it cannot give a key of its own.</summary>
 /// <remarks>
-/// Each test holds one read while it writes its answer, then makes a different read, which runs on its
+/// The tests that hold one read while it writes its answer then make a different read, which runs on its
 /// own. A repeat that asks Postgres again shows that the request really could not be keyed.
 /// </remarks>
 [Collection("Integration2")]
@@ -33,42 +33,25 @@ public class OutputCacheUnkeyedRequestTests(IntegrationTestFixture fixture)
         public IDocumentStore Store => Factory.Services.GetRequiredService<IDocumentStore>();
     }
 
-    [Fact]
-    public async Task Redirect_lookups_that_cannot_be_keyed_skip_the_output_cache()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Redirect_lookups_that_cannot_be_keyed_skip_the_output_cache(bool secondSite)
     {
         var host = NewHost(responseCache: false);
         await using var factory = host.Factory;
-        var tenant = await TenantAsync();
-        await RedirectAsync(host, tenant, "/old-one", "/new-one");
-        await RedirectAsync(host, tenant, "/old-two", "/new-two");
-        using var client = In(host, tenant);
+        var site = await TenantAsync();
+        var other = secondSite ? await TenantAsync() : site;
+        var from = secondSite ? "/old" : "/old-two";
+        await RedirectAsync(host, site, "/old", "/new-one");
+        await RedirectAsync(host, other, from, "/new-two");
+        using var first = In(host, site);
+        using var second = In(host, other);
+        var url = $"{Resolve}{from}%1F";
 
-        await ReadTogetherAsync(
-            host.Gate,
-            (client, $"{Resolve}/old-one%1F", "/new-one"),
-            (client, $"{Resolve}/old-two%1F", "/new-two"));
+        await ReadTogetherAsync(host.Gate, (first, $"{Resolve}/old%1F", "/new-one"), (second, url, "/new-two"));
 
-        await AssertNotKeptAsync(host, client, $"{Resolve}/old-two%1F", "/old-two");
-    }
-
-    [Fact]
-    public async Task Redirect_lookups_from_two_tenants_that_cannot_be_keyed_skip_the_output_cache()
-    {
-        var host = NewHost(responseCache: false);
-        await using var factory = host.Factory;
-        var one = await TenantAsync();
-        var two = await TenantAsync();
-        await RedirectAsync(host, one, "/old", "/new-one");
-        await RedirectAsync(host, two, "/old", "/new-two");
-        using var first = In(host, one);
-        using var second = In(host, two);
-
-        await ReadTogetherAsync(
-            host.Gate,
-            (first, $"{Resolve}/old%1F", "/new-one"),
-            (second, $"{Resolve}/old%1F", "/new-two"));
-
-        await AssertNotKeptAsync(host, second, $"{Resolve}/old%1F", "/old");
+        await AssertNotKeptAsync(host, second, url, from);
     }
 
     [Theory]
@@ -98,36 +81,91 @@ public class OutputCacheUnkeyedRequestTests(IntegrationTestFixture fixture)
     }
 
     [Theory]
+    [InlineData("?%C5%BFort=title", "?sort=title")]
+    [InlineData("?sort=title&sort=-title", "?sort=-title&sort=title")]
+    public async Task Entry_lists_with_different_query_strings_are_kept_apart(string stored, string asked)
+    {
+        var host = NewHost(responseCache: true);
+        await using var factory = host.Factory;
+        var tenant = await TenantAsync();
+        var type = $"unk{Guid.NewGuid():n}"[..12];
+        await DefineAsync(host, tenant, type);
+        await EntryAsync(host, tenant, type, "first", "alpha-title");
+        await EntryAsync(host, tenant, type, "second", "beta-title");
+        using var client = In(host, tenant);
+
+        var before = await ReadAsync(client, $"/api/public/{type}{stored}");
+        var answer = await ReadAsync(client, $"/api/public/{type}{asked}");
+
+        before.Should().MatchRegex("beta-title.*alpha-title", "the control: the first one is in the other order");
+        answer.Should().MatchRegex("alpha-title.*beta-title");
+    }
+
+    [Theory]
     [InlineData("nothing", true)]
+    [InlineData("repeated query values in order", true)]
+    [InlineData("cache key prefix", false)]
     [InlineData("path base", false)]
     [InlineData("path", false)]
     [InlineData("query value", false)]
-    [InlineData("query key", false)]
+    [InlineData("query name", false)]
+    [InlineData("equals in a query name", false)]
+    [InlineData("query name that upper casing changes", false)]
+    [InlineData("query values out of order", false)]
     [InlineData("named query value", false)]
+    [InlineData("named query values out of order", false)]
     [InlineData("header", false)]
+    [InlineData("route value", false)]
     [InlineData("vary value", false)]
-    public void A_request_stays_in_the_output_cache_only_when_it_can_be_keyed(string part, bool cached)
+    [InlineData("vary value name", false)]
+    public void A_request_stays_in_the_output_cache_only_when_it_has_a_key_of_its_own(string part, bool cached)
     {
-        const string separator = "\u001f";
-        var http = new DefaultHttpContext();
-        var context = new OutputCacheContext { HttpContext = http, EnableOutputCaching = true };
-        context.CacheVaryByRules.QueryKeys = part == "named query value" ? "path" : "*";
+        var context = new OutputCacheContext { HttpContext = new DefaultHttpContext(), EnableOutputCaching = true };
+        context.HttpContext.Request.PathBase = "/base";
+        context.HttpContext.Request.Path = "/read";
+        context.HttpContext.Request.QueryString = new QueryString("?a=1");
+        context.HttpContext.Request.Headers["X-Tenant"] = "one";
+        context.CacheVaryByRules.QueryKeys = "*";
         context.CacheVaryByRules.HeaderNames = "X-Tenant";
-        context.CacheVaryByRules.VaryByValues["tenant"] = part == "vary value" ? separator : "one";
-        http.Request.PathBase = part == "path base" ? $"/{separator}" : "/base";
-        http.Request.Path = part == "path" ? $"/{separator}" : "/read";
-        http.Request.QueryString = new QueryString(part switch
-        {
-            "query value" => "?a=%1F",
-            "query key" => "?%1F=1",
-            "named query value" => "?path=%1E",
-            _ => "?a=1",
-        });
-        http.Request.Headers["X-Tenant"] = part == "header" ? separator : "one";
+        context.CacheVaryByRules.VaryByValues["tenant"] = "one";
+        Change(context, part);
 
         KeyableRequestPolicy.SkipIfUnkeyable(context);
 
         context.EnableOutputCaching.Should().Be(cached);
+    }
+
+    private static void Change(OutputCacheContext context, string part)
+    {
+        const string separator = "\u001f";
+        var request = context.HttpContext.Request;
+        var rules = context.CacheVaryByRules;
+        if (part.StartsWith("named ", StringComparison.Ordinal))
+            rules.QueryKeys = "path";
+
+        switch (part)
+        {
+            case "nothing": break;
+            case "repeated query values in order": request.QueryString = new("?a=1&a=2"); break;
+            case "cache key prefix": rules.CacheKeyPrefix = separator; break;
+            case "path base": request.PathBase = $"/{separator}"; break;
+            case "path": request.Path = $"/{separator}"; break;
+            case "query value": request.QueryString = new("?a=%1F"); break;
+            case "query name": request.QueryString = new("?%1F=1"); break;
+            case "equals in a query name": request.QueryString = new("?q%3D1=1"); break;
+            case "query name that upper casing changes": request.QueryString = new("?%C5%BFort=title"); break;
+            case "query values out of order": request.QueryString = new("?a=2&a=1"); break;
+            case "named query value": request.QueryString = new("?path=%1E"); break;
+            case "named query values out of order": request.QueryString = new("?path=b&path=a"); break;
+            case "header": request.Headers["X-Tenant"] = separator; break;
+            case "route value":
+                rules.RouteValueNames = "id";
+                request.RouteValues["id"] = separator;
+                break;
+            case "vary value": rules.VaryByValues["tenant"] = separator; break;
+            case "vary value name": rules.VaryByValues[separator] = "one"; break;
+            default: throw new ArgumentOutOfRangeException(nameof(part), part, "Unknown case.");
+        }
     }
 
     private static async Task ReadTogetherAsync(
