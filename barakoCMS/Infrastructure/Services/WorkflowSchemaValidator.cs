@@ -4,6 +4,7 @@ using barakoCMS.Features.Workflows.Actions;
 using barakoCMS.Features.Workflows.Callbacks;
 using barakoCMS.Features.Workflows.Decisions;
 using barakoCMS.Infrastructure.Connectors;
+using barakoCMS.Infrastructure.Multitenancy;
 using barakoCMS.Models;
 using barakoCMS.Modules;
 using Marten;
@@ -778,6 +779,7 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
             }
 
             if (action.Parameters.GetValueOrDefault(PollWaitTrigger.JobParameter) is { } job
+                && !RequestIsNotCopied(definition)
                 && await PollJobRefusalAsync(workflow, definition, job, ct) is { } refused)
             {
                 result.Errors.Add(new ValidationError
@@ -789,6 +791,11 @@ public class WorkflowSchemaValidator : IWorkflowSchemaValidator
             }
         }
     }
+
+    // A configuration test copies no requests, so there is no connector to judge Job against there. Nothing
+    // is sent in a test, and the step judges Job again wherever it has a request.
+    private bool RequestIsNotCopied(RequestDefinition? definition) =>
+        definition is null && ScratchTenants.IsScratch(TenantScopes.SlugFor(_session.TenantId));
 
     /// <summary>Why Job reads what may not be sent, for one of the types the workflow triggers on, or null.</summary>
     private async Task<string?> PollJobRefusalAsync(

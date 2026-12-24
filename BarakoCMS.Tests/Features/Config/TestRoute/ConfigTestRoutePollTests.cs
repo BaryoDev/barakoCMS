@@ -87,4 +87,41 @@ public class ConfigTestRoutePollTests
         captured.Should().Contain("/jobs/job-7").And.NotContain(Token);
         host.Real.Total.Should().Be(0, "the poll stopped at the capture");
     }
+
+    // The test tenant is given no request, as in a real run, so the save there has no connector to judge Job by.
+    [Fact]
+    public async Task A_job_that_reads_a_guarded_field_does_not_stop_a_config_test_from_running()
+    {
+        await using var host = new ConfigTestHost(_fixture);
+        var (tenant, client) = await host.TenantAsync();
+        var store = _fixture.Services.GetRequiredService<IDocumentStore>();
+        await using (var session = store.LightweightSession(tenant))
+        {
+            var ticket = await session.Query<ContentTypeDefinition>()
+                .FirstAsync(t => t.Name == "ticket", TestContext.Current.CancellationToken);
+            ticket.Fields.Add(new FieldDefinition
+            {
+                Name = "Code", DisplayName = "Code", Type = "string", Sensitivity = SensitivityLevel.Sensitive,
+            });
+            session.Store(ticket);
+            await session.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        var poll = Step("Wait", new()
+        {
+            ["Until"] = "Poll", ["Request"] = Request, ["Job"] = "{{Code}}", ["Interval"] = "5m", ["Status"] = "$.state",
+            ["Done"] = "[\"done\"]", ["Failed"] = "[\"error\"]", ["Timeout"] = "1h",
+        });
+        var document = Document(
+            new Dictionary<string, object> { [Flow] = Workflow(poll) },
+            ("poll", Case(new { runs = new[] { new { workflow = Flow, status = "Failed" } } })));
+
+        var (response, body) = await PostAsync(client, document);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body.ToString());
+        var result = CaseOf(body, "poll");
+        result.GetProperty("notRun").GetBoolean().Should().BeTrue(body.ToString());
+        result.GetProperty("reason").GetString().Should().Contain("No request definition with the slug");
+        host.Real.Total.Should().Be(0);
+    }
 }
