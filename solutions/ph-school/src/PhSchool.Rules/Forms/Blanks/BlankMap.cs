@@ -11,6 +11,8 @@ namespace PhSchool.Rules.Forms.Blanks;
 /// <param name="Source">The order the blank was drawn for, as the blank itself states it.</param>
 /// <param name="DrawnFor">In plain words, the rules and the grading periods the blank assumes.</param>
 /// <param name="Anchors">Printed text that has to be where the map expects it before another version of the blank is filled.</param>
+/// <param name="Clear">Cells somebody left something in. The filler always empties them. Addresses and reasons only, never what is there.</param>
+/// <param name="Reviewed">What <see cref="BlankScan"/> points at in this blank, after somebody looked and found it to be part of the form.</param>
 /// <param name="Open">Parts nobody has decided how to fill. They stay blank.</param>
 public sealed record BlankMap(
     string Form,
@@ -21,7 +23,9 @@ public sealed record BlankMap(
     IReadOnlyList<BlankAnchor> Anchors,
     IReadOnlyList<BlankSheet> Sheets,
     IReadOnlyList<BlankRepeat>? Repeats = null,
-    IReadOnlyList<OpenCells>? Open = null)
+    IReadOnlyList<OpenCells>? Open = null,
+    IReadOnlyList<LeftoverCells>? Clear = null,
+    IReadOnlyList<ReviewedFinding>? Reviewed = null)
 {
     // A map only places values, so the page a layout needs is never used.
     private static readonly PageSetup NoPage = new(PaperSize.A4, PageOrientation.Portrait);
@@ -29,6 +33,10 @@ public sealed record BlankMap(
     public IReadOnlyList<BlankRepeat> Repeats { get; init; } = Repeats ?? [];
 
     public IReadOnlyList<OpenCells> Open { get; init; } = Open ?? [];
+
+    public IReadOnlyList<LeftoverCells> Clear { get; init; } = Clear ?? [];
+
+    public IReadOnlyList<ReviewedFinding> Reviewed { get; init; } = Reviewed ?? [];
 
     public static BlankMap Parse(string json)
     {
@@ -59,6 +67,9 @@ public sealed record BlankMap(
             .Select(name => $"The map uses sheet '{name}' without listing it."));
         problems.AddRange(Anchors.Where(anchor => !CellAddress.TryParse(anchor.At, out _)).Select(anchor => $"'{anchor.At}' is not a cell address."));
         problems.AddRange(Open.Where(open => !CellRange.TryParse(open.Range, out _)).Select(open => $"'{open.Range}' is not a cell range."));
+        problems.AddRange(Clear.Select(cells => cells.Range).Where(range => !CellRange.TryParse(range, out _)).Select(range => $"'{range}' is not a cell range."));
+        problems.AddRange(Clear.Where(cells => cells.Reason.Length == 0).Select(cells => $"{cells.Sheet}!{cells.Range} is cleared without a reason."));
+        problems.AddRange(Reviewed.Where(reviewed => reviewed.Reason.Length == 0).Select(reviewed => $"{reviewed.Place} is reviewed without a reason."));
         if (Anchors.Count == 0)
         {
             problems.Add("The map has no anchor.");
@@ -71,7 +82,9 @@ public sealed record BlankMap(
 
         FormLayout layout = ToLayout(_ => true);
         problems.AddRange(layout.Check());
-        problems.AddRange(MappedOpenCells(layout));
+        problems.AddRange(MappedTwice(layout, "open", Open.Select(open => (open.Sheet, open.Range))));
+        problems.AddRange(MappedTwice(layout, "cleared", Clear.Select(clear => (clear.Sheet, clear.Range))));
+        problems.AddRange(layout.Sheets.SelectMany(AllCells).Where(cell => !KeepsPrintedWords(cell.Cell)).Select(cell => $"{cell.Sheet}!{cell.Cell.At} does not keep the printed words."));
         return problems;
     }
 
@@ -116,18 +129,44 @@ public sealed record BlankMap(
         };
     }
 
-    private IEnumerable<string> MappedOpenCells(FormLayout layout)
+    /// <summary>What the scan finds in a file that neither the map nor the filler deals with.</summary>
+    internal IReadOnlyList<BlankFinding> NotReviewed(IEnumerable<BlankFinding> findings) => [.. findings.Where(finding => !IsReviewed(finding))];
+
+    private bool IsReviewed(BlankFinding finding)
     {
-        foreach (SheetLayout sheet in layout.Sheets)
+        if (finding.Sheet is null || !CellRange.TryParse(finding.Place, out CellRange cells))
         {
-            List<CellRange> open = [.. Open.Where(open => open.Sheet == sheet.Name).Select(open => CellRange.Parse(open.Range))];
-            IEnumerable<CellLayout> cells = sheet.Cells.Concat(sheet.Blocks.SelectMany(block => block.Cells));
-            foreach (CellLayout cell in cells.Where(cell => CellAddress.TryParse(cell.At, out CellAddress at) && open.Any(range => range.Contains(at))))
-            {
-                yield return $"{sheet.Name}!{cell.At} is both mapped and open.";
-            }
+            return Reviewed.Any(reviewed => reviewed.Sheet == finding.Sheet && reviewed.Place == finding.Place);
         }
+
+        List<CellRange> known = [.. Reviewed
+            .Where(reviewed => reviewed.Sheet == finding.Sheet)
+            .SelectMany(reviewed => reviewed.Place.Split(' '))
+            .Where(place => CellRange.TryParse(place, out _))
+            .Select(CellRange.Parse)];
+        return cells.Cells().All(cell => known.Any(range => range.Contains(cell)));
     }
+
+    private static IEnumerable<(string Sheet, CellLayout Cell)> AllCells(SheetLayout sheet) =>
+        sheet.Cells.Concat(sheet.Blocks.SelectMany(block => block.Cells)).Select(cell => (sheet.Name, cell));
+
+    private static IEnumerable<string> MappedTwice(FormLayout layout, string how, IEnumerable<(string Sheet, string Range)> ranges)
+    {
+        List<(string Sheet, CellRange Range)> places = [.. ranges.Select(range => (range.Sheet, CellRange.Parse(range.Range)))];
+        return layout.Sheets.SelectMany(AllCells)
+            .Where(cell => CellAddress.TryParse(cell.Cell.At, out CellAddress at) && places.Any(place => place.Sheet == cell.Sheet && place.Range.Contains(at)))
+            .Select(cell => $"{cell.Sheet}!{cell.Cell.At} is both mapped and {how}.");
+    }
+
+    private static bool KeepsPrintedWords(CellLayout cell) =>
+        cell.Printed is null
+        || (cell.Template is not null
+            && TemplateText.Split(cell.Template) is IReadOnlyList<TemplateText.Part> parts
+            && string.Concat(parts.Select(part => part.IsPath ? " " : part.Value)) is string said
+            && Words(said) == Words(cell.Printed));
+
+    internal static string Words(string? text) =>
+        string.Join(' ', (text ?? "").Replace('_', ' ').Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 }
 
 /// <param name="Name">What the file is called in <c>forms/blanks.tsv</c>, not what the site calls it.</param>
@@ -157,3 +196,10 @@ public sealed record BlankRepeat(string List, IReadOnlyList<BlankPlace> Places, 
 public sealed record BlankPlace(int Item, string Sheet, int RowsDown = 0);
 
 public sealed record OpenCells(string Sheet, string Range, string Reason);
+
+/// <param name="Sheet">A sheet name, or <c>#2</c> for the second sheet when it is hidden, since such a name may be a person's.</param>
+public sealed record LeftoverCells(string Sheet, string Range, string Reason);
+
+/// <param name="Sheet">As the scan gives it. Null for something about the file itself.</param>
+/// <param name="Place">Ranges with a space between them, or the name of the part as the scan gives it.</param>
+public sealed record ReviewedFinding(string? Sheet, string Place, string Reason);
