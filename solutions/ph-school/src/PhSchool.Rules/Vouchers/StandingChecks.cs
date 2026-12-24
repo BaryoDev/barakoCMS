@@ -18,14 +18,14 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
             IReadOnlyList<Enrolment> applications = index.ApplicationsOf(learner.LearnerId);
             string found = applications.Count == 0
                 ? $"There is no enrolment for {index.Year}."
-                : $"Record(s) {Text.Ids(applications.Select(a => a.Id))} for {index.Year} never became an enrolment.";
+                : $"{Text.Named("Record", applications.Select(a => a.Id))} for {index.Year} never became an enrolment.";
             log.Add(
                 VoucherCodes.NoEnrolment,
                 FindingSeverity.Error,
                 [.. Ref.Case(learner), .. Ref.Enrolments(applications)],
                 $"Learner {learner.LearnerId} is billed but was not enrolled.",
-                $"{found} The billing line(s) are {Text.Lines(learner.Lines)}.{OtherYear(learner)}{Twins(learner)}{finder.Hint(learner)}",
-                $"Take the line off the billing{receipts.GoesBack(learner, learner.Lines)}. If the learner is really here, finish the enrolment instead. "
+                $"{found} The claim is on {Text.Lines(learner.Lines)}.{OtherYear(learner)}{Twins(learner)}{finder.Hint(learner)}",
+                $"Ask the registrar whether the learner is really here, and finish the enrolment if so. If not, take the line off the billing{receipts.GoesBack(learner, learner.Lines)}. "
                 + "Attendance and amounts are checked after that.",
                 Ra12327.FalseClaims);
         }
@@ -49,8 +49,8 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
                 Ref.Case(learner),
                 $"Learner {learner.LearnerId} is billed but has not attended one day.",
                 $"No day present is recorded in {days} school days while enrolled. "
-                + $"The billing line(s) are {Text.Lines(learner.Lines)}.{Twins(learner)}",
-                $"Ask the adviser whether this learner ever came. If not, take the line off the billing{receipts.GoesBack(learner, learner.Lines)}.",
+                + $"The claim is on {Text.Lines(learner.Lines)}.{Twins(learner)}",
+                $"Ask the adviser whether this learner ever came, and whether the attendance was entered for the right learner. If the learner never came, take the line off the billing{receipts.GoesBack(learner, learner.Lines)}.",
                 Ra12327.FalseClaims);
         }
     }
@@ -89,7 +89,7 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
             isCancelled
                 ? $"The enrolment of learner {learner.LearnerId} was cancelled, and the date is not recorded."
                 : $"Learner {learner.LearnerId} left the school, and the date is not recorded.",
-            $"Enrolment(s) {Text.Ids(undated.Select(e => e.Id))} {(isCancelled ? "were cancelled" : "say the learner left")}. Nobody can tell whether that was before the billing cut-off.",
+            $"{Text.Named("Enrolment", undated.Select(e => e.Id))} {(isCancelled ? Text.Verb(undated.Count, "was cancelled", "were cancelled") : Text.Verb(undated.Count, "says the learner left", "say the learner left"))}. Nobody can tell whether that was before the billing cut-off.",
             $"Enter the date {(isCancelled ? "it was cancelled" : "the learner left")}, then check again.");
     }
 
@@ -109,7 +109,7 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
             CutOffLabel,
             [.. Ref.Lines(lines), Ref.Learner(learner.LearnerId), .. Ref.Enrolments(learner.Enrolments)],
             problem,
-            $"{dates} and the cut-off is {Text.Day(cutOff)}. The billing line(s) are {Text.Lines(lines)}.",
+            $"{dates} and the cut-off is {Text.Day(cutOff)}. The claim is on {Text.Lines(lines)}.",
             $"Check the date. If it is right, take the line off the billing{receipts.GoesBack(learner, lines)}.");
     }
 
@@ -196,7 +196,7 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
                 FindingSeverity.Info,
                 Ref.Cases(section),
                 $"Attendance for section {section.Key} has not been supplied.",
-                $"It has {section.Count()} billed learner(s), so nobody can see yet whether they attended.",
+                $"It has {Text.Count(section.Count(), "billed learner")}, so nobody can see yet whether they attended.",
                 "Ask the adviser for the monthly summaries.");
         }
     }
@@ -213,8 +213,8 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
                 VoucherCodes.AttendanceNotPossible,
                 FindingSeverity.Warning,
                 Ref.Cases(section.Select(x => x.Learner)),
-                $"Attendance in section {section.Key} shows numbers that cannot be true for {section.Count()} billed learner(s).",
-                $"Learner(s) {Text.Ids(section.Select(x => x.Learner.LearnerId))}, month(s) {Text.Ids(section.SelectMany(x => x.Months).Select(Text.Month))}. "
+                $"Attendance in section {section.Key} shows numbers that cannot be true for {Text.Count(section.Count(), "billed learner")}.",
+                $"{Text.Named("Learner", section.Select(x => x.Learner.LearnerId))}, {Text.Named("month", section.SelectMany(x => x.Months).Select(Text.Month))}. "
                 + "There are more days present than school days, two different rows for one month, or a month outside the school year.",
                 "Ask the adviser for the sheet and correct the rows, then check again.");
         }
@@ -237,7 +237,7 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
                 [Ref.Learner(learner.LearnerId), .. Ref.Enrolments(overlapping)],
                 $"Learner {learner.LearnerId} is enrolled twice at the same time in {index.Year}.",
                 $"Enrolments {Text.Ids(overlapping.Select(e => e.Id))} overlap, in {learner.GradeText}.",
-                "Keep the right one and cancel the other, or enter the date the first one ended.");
+                "Look which one is right. Enter the date the first one ended, or cancel the one that was entered by mistake.");
         }
     }
 
@@ -267,8 +267,8 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
                 VoucherCodes.EnrolmentDateMissing,
                 FindingSeverity.Info,
                 Ref.Enrolments(undated),
-                $"{undated.Count} enrolment(s) of billed learners have no enrolment date.",
-                $"Enrolment(s) {Text.Ids(undated.Select(e => e.Id))}. Whether they enrolled before the cut-off cannot be checked.",
+                $"{Text.Count(undated.Count, "enrolment")} of billed learners {Text.Verb(undated.Count, "has", "have")} no enrolment date.",
+                $"{Text.Named("Enrolment", undated.Select(e => e.Id))}. Whether they enrolled before the cut-off cannot be checked.",
                 "Enter the dates.");
         }
     }
@@ -276,12 +276,12 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
     private string OtherYear(LearnerCase learner)
     {
         List<string> dated = [.. learner.Lines.Select(l => l.Id).Where(index.BillYears.IsAdopted)];
-        return dated.Count == 0 ? string.Empty : $" Line(s) {Text.Ids(dated)} are also dated another school year.";
+        return dated.Count == 0 ? string.Empty : $" {Text.Named("Line", dated)} {Text.Verb(dated.Count)} also dated another school year.";
     }
 
     private string Twins(LearnerCase learner)
     {
         List<string> twins = [.. index.BilledLookAlikes(learner).Select(c => c.LearnerId)];
-        return twins.Count == 0 ? string.Empty : $" Learner(s) {Text.Ids(twins)}, also billed, have the same name and birth date.";
+        return twins.Count == 0 ? string.Empty : $" {Text.Named("Learner", twins)}, also billed, {Text.Verb(twins.Count, "has", "have")} the same name and birth date.";
     }
 }

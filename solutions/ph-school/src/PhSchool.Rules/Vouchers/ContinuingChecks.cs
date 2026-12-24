@@ -160,19 +160,26 @@ internal sealed class ContinuingChecks(VoucherIndex index, FindingLog log, Grant
                 "rule on learners who transfer",
                 [.. Ref.Lines(learner.LinesOf(programmeId)), Ref.Learner(learner.LearnerId), .. records.Select(Ref.Transfer)],
                 $"Learner {learner.LearnerId} brought a grant from another school that may not move with the learner.",
-                $"Transfer record(s) {Text.Ids(records.Select(r => r.Id))} show the grant was held at school(s) {Text.Ids(records.Select(r => r.OtherSchoolId))}.",
+                $"{Text.Named("Transfer record", records.Select(r => r.Id))} {Text.Verb(records.Count, "shows", "show")} the grant was held at {Text.Named("school", records.Select(r => r.OtherSchoolId))}.",
                 "Check with the programme office whether the grant was moved to this school before billing it.");
         }
     }
 
-    private void ReportTwoSchools(LearnerCase learner, string programmeId, List<TransferRecord> records) =>
+    private void ReportTwoSchools(LearnerCase learner, string programmeId, List<TransferRecord> records)
+    {
+        IReadOnlyList<VoucherBillingLine> lines = learner.LinesOf(programmeId);
+        string schools = Text.Named("school", records.Select(r => r.OtherSchoolId));
         log.Add(
             VoucherCodes.BilledByTwoSchools,
             FindingSeverity.Warning,
-            [.. Ref.Lines(learner.LinesOf(programmeId)), Ref.Learner(learner.LearnerId), .. records.Select(Ref.Transfer)],
+            [.. Ref.Lines(lines), Ref.Learner(learner.LearnerId), .. records.Select(Ref.Transfer)],
             $"Learner {learner.LearnerId} is billed by two schools for {index.Year}.",
-            $"Transfer record(s) {Text.Ids(records.Select(r => r.Id))} say school(s) {Text.Ids(records.Select(r => r.OtherSchoolId))} already billed for this learner. This school's line(s) are {Text.Lines(learner.LinesOf(programmeId))}.",
-            "Agree with the other school and the programme office on who bills, before the bill goes out.");
+            $"{Text.Named("Transfer record", records.Select(r => r.Id))} {Text.Verb(records.Count, "says", "say")} that {schools} already billed for this learner. This school's claim is on {Text.Lines(lines)}.",
+            "Ask the other school whether it really billed. If it did, agree with it and the programme office on whose claim stands"
+            + (lines.Any(l => l.Status == BillingLineStatus.Paid) ? ". This school was already paid, so ask the programme office before any money is sent back."
+                : lines.Any(l => l.Status == BillingLineStatus.Sent) ? ", and tell the programme office about the bill that was already sent."
+                : ", before the bill goes out."));
+    }
 
     private void ReportUnknownBilling(LearnerCase learner, string programmeId, List<TransferRecord> records) =>
         log.Add(
@@ -180,6 +187,6 @@ internal sealed class ContinuingChecks(VoucherIndex index, FindingLog log, Grant
             FindingSeverity.Info,
             [.. Ref.Lines(learner.LinesOf(programmeId)), Ref.Learner(learner.LearnerId), .. records.Select(Ref.Transfer)],
             $"Nobody can tell yet whether another school also billed learner {learner.LearnerId} for {index.Year}.",
-            $"Transfer record(s) {Text.Ids(records.Select(r => r.Id))} do not say whether school(s) {Text.Ids(records.Select(r => r.OtherSchoolId))} billed for the learner.",
+            $"{Text.Named("Transfer record", records.Select(r => r.Id))} {Text.Verb(records.Count, "does", "do")} not say whether {Text.Named("school", records.Select(r => r.OtherSchoolId))} billed for the learner.",
             "Ask that school and note the answer on the transfer record.");
 }

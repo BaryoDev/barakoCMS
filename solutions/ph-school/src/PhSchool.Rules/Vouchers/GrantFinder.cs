@@ -42,6 +42,6 @@ internal sealed class GrantFinder
         _index.ExplainedGrants.UnionWith(found.Select(g => g.Id));
         return found.Count == 0
             ? string.Empty
-            : $" Grant(s) {Text.Ids(found.Select(g => g.Id))} of learner(s) {Text.Ids(found.Select(g => g.LearnerId))} match it and are not billed.";
+            : $" {Text.Named("Grant", found.Select(g => g.Id))} of {Text.Named("learner", found.Select(g => g.LearnerId))} {Text.Verb(found.Count, "matches it and is", "match it and are")} not billed.";
     }
 }

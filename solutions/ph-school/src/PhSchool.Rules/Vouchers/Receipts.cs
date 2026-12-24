@@ -79,11 +79,11 @@ internal sealed class Receipts
 
         if (received > 0)
         {
-            return $", and the money goes back: PHP {new Centavos(received)} was already received";
+            return $", and ask the programme office how the money goes back: PHP {new Centavos(received)} was already received";
         }
 
         return lines.Any(l => l.Status == BillingLineStatus.Paid && l.ReceivedAmount is null)
-            ? ", and the money goes back, because the line is marked paid"
+            ? ", and ask the programme office how the money goes back, because the line is marked paid"
             : string.Empty;
     }
 }

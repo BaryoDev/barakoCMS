@@ -38,6 +38,9 @@ public sealed record VoucherRecords(
     /// </summary>
     public IReadOnlyList<SubsidyPayment>? SubsidyPayments { get; init; }
 
+    /// <summary>Learners who look like one child, and somebody looked at the papers and says they are two.</summary>
+    public IReadOnlyList<TwoChildren> CheckedPairs { get; init; } = [];
+
     /// <summary>The day the check is made for. A date after it cannot have happened yet.</summary>
     public DateOnly? AsOf { get; init; }
 
@@ -54,7 +57,13 @@ public enum GrantStatus
     Ended,
 }
 
-/// <remarks><c>Amount</c>: For the whole school year, all instalments together.</remarks>
+/// <summary>Two learner records that a person compared and found to be two different children.</summary>
+public sealed record TwoChildren(string LearnerId, string OtherLearnerId, DateOnly CheckedOn);
+
+/// <remarks>
+/// <para><c>Amount</c>: For the whole school year, all instalments together.</para>
+/// <para><c>AwardedOn</c>: Null when nobody wrote it down.</para>
+/// </remarks>
 public sealed record VoucherGrant(
     string Id,
     string LearnerId,
@@ -63,7 +72,8 @@ public sealed record VoucherGrant(
     string? CertificateNumber,
     Centavos Amount,
     GrantStatus Status,
-    DateOnly? EndedOn = null);
+    DateOnly? EndedOn = null,
+    DateOnly? AwardedOn = null);
 
 public enum BillingLineStatus
 {
@@ -79,7 +89,8 @@ public enum BillingLineStatus
 /// <remarks>
 /// <para><c>BillingId</c>: The billing statement this line is part of.</para>
 /// <para><c>Instalment</c>: Null when the line bills the whole year.</para>
-/// <para><c>ReceivedAmount</c>: What the programme paid for this line. A paid line that was cancelled keeps it.</para>
+/// <para><c>ReceivedAmount</c>: What the programme paid for this line so far. On a line that is still sent, it is a part
+/// payment. A paid line that was cancelled keeps it.</para>
 /// </remarks>
 public sealed record VoucherBillingLine(
     string Id,
@@ -143,8 +154,9 @@ public sealed record SubsidyPayment(
 /// <remarks>
 /// <para><c>SchoolYear</c>: The year the document is for, null for one that does not change, such as a birth certificate.</para>
 /// <para><c>ReceivedOn</c>: The day the paper came in. Null when nobody wrote it down.</para>
+/// <para><c>IsWaived</c>: The school did without the paper, so it is not on file. The check says so when a programme needs it.</para>
 /// </remarks>
-public sealed record DocumentOnFile(string LearnerId, string Kind, SchoolYear? SchoolYear, DateOnly? ReceivedOn = null);
+public sealed record DocumentOnFile(string LearnerId, string Kind, SchoolYear? SchoolYear, DateOnly? ReceivedOn = null, bool IsWaived = false);
 
 public sealed record BillingSummaryLine(
     string BillingId,

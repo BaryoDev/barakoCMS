@@ -23,8 +23,8 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
                 "first school year of the programme",
                 [.. Ref.Lines(early), Ref.Programme(early.Key)],
                 $"Programme {early.Key} is billed for a school year before it began.",
-                $"It starts in {start.Value}. Line(s) {Text.Lines(early)} are for {string.Join(", ", early.Select(l => l.SchoolYear).Distinct().OrderBy(y => y.StartYear))}.",
-                "Take these lines off the billing, or correct the school year on them.");
+                $"It starts in {start.Value}. {Text.LinesFirst(early)} {Text.Verb(early.Count())} for {string.Join(" and ", early.Select(l => l.SchoolYear).Distinct().OrderBy(y => y.StartYear))}.",
+                "Check the school year on the lines and correct it if it is wrong. If it is right, take the lines off the billing.");
         }
     }
 
@@ -41,8 +41,8 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
                 VoucherCodes.SchoolYearDiffers,
                 isToCome ? FindingSeverity.Error : FindingSeverity.Warning,
                 [.. Ref.Lines(lines), .. lines.Select(l => Ref.Billing(l.BillingId)), .. lines.Select(l => Ref.Learner(l.LearnerId))],
-                $"{lines.Count()} billing line(s) are dated {lines.Key}, which does not fit the billing.",
-                $"Line(s) {Text.Lines(lines)}, on bill(s) {Text.Ids(lines.Select(l => l.BillingId))}. "
+                $"{Text.Count(lines.Count(), "billing line")} {Text.Verb(lines.Count())} dated {lines.Key}, which does not fit the billing.",
+                $"{Text.LinesFirst(lines)}, on {Text.Named("bill", lines.Select(l => l.BillingId))}. "
                 + (isToCome ? $"That year comes after {index.Year}." : "Most lines of the billing are for another school year."),
                 "Correct the school year on the line, or move the line to the billing of its own year.");
         }
@@ -64,7 +64,10 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
                 string? other = learner.ProgrammeIds.FirstOrDefault(p => index.GrantFor(learner, p) is not null);
                 string found = pending.Count == 0
                     ? $"No grant is on record{(other is null ? string.Empty : $" under {programme}")} for {index.Year}."
-                    : $"Grant(s) {Text.Ids(pending.Select(g => g.Id))} are still pending, not awarded.";
+                    : $"{Text.Named("Grant", pending.Select(g => g.Id))} {Text.Verb(pending.Count)} still pending, not awarded.";
+                string lookFirst = pending.Count == 0
+                    ? "Find the award notice and enter the grant. If there is none"
+                    : $"Look for the award notice. If the grant was awarded, mark it active. If it was not";
                 log.Add(
                     VoucherCodes.NoGrant,
                     FindingSeverity.Error,
@@ -72,10 +75,10 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
                     other is null
                         ? $"Learner {learner.LearnerId} is billed under {programme} without a grant."
                         : $"Learner {learner.LearnerId} is billed in two programmes, {other} and {programme}, and has a grant only in {other}.",
-                    $"{found} The billing line(s) {(other is null ? "are" : $"under {programme} are")} {Text.Lines(lines)}.{finder.Hint(learner)}",
+                    $"{found} {(other is null ? "The claim" : $"The claim under {programme}")} is on {Text.Lines(lines)}.{finder.Hint(learner)}",
                     other is null
-                        ? $"Find the award notice and enter the grant, or take the line off the billing{receipts.GoesBack(learner, lines)}."
-                        : $"Keep the programme the learner was awarded, {other}, and take the other line off the billing{receipts.GoesBack(learner, lines)}.",
+                        ? $"{lookFirst}, take the line off the billing{receipts.GoesBack(learner, lines)}."
+                        : $"Look at the award notice first. If the learner was awarded {other} only, keep that programme and take the other line off the billing{receipts.GoesBack(learner, lines)}.",
                     Ra12327.FalseClaims);
             }
         }
@@ -184,7 +187,7 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
                 group.Select(Ref.Grant).Append(Ref.Learner(group.Key.LearnerId)),
                 $"Learner {group.Key.LearnerId} has {group.Count()} active grants under {group.Key.ProgrammeId} for {index.Year}.",
                 $"The grants are {Text.Ids(group.Select(g => g.Id))}.",
-                "Keep the one on the award notice and end the other.");
+                "Look at the award notice. Keep the grant that is on it and end the other.");
         }
     }
 
@@ -215,8 +218,8 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
                     "rule that these programmes exclude each other",
                     Ref.Case(learner),
                     $"Learner {learner.LearnerId} is billed under two programmes in one school year.",
-                    $"Lines {Text.Lines([.. learner.LinesOf(first), .. learner.LinesOf(second)])} are under {first} and {second}.",
-                    "Keep the programme the learner was awarded and cancel the other line.");
+                    $"{Text.LinesFirst([.. learner.LinesOf(first), .. learner.LinesOf(second)])} are under {first} and {second}.",
+                    "Look at the award notice first. Keep the programme the learner was awarded, and cancel the line under the other.");
             }
         }
     }
@@ -251,7 +254,7 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
                 FindingSeverity.Error,
                 [.. Ref.Lines(different), Ref.Learner(learner.LearnerId), .. Ref.Enrolments(learner.Enrolments)],
                 $"Learner {learner.LearnerId} is billed in the wrong grade level.",
-                $"The enrolment says {learner.GradeText}. Line(s) {Text.Lines(different)} say {string.Join(" and ", different.Select(l => l.GradeLevel).Distinct())}.",
+                $"The enrolment says {learner.GradeText}. {Text.LinesFirst(different)} {Text.Verb(different.Count, "says", "say")} {string.Join(" and ", different.Select(l => l.GradeLevel).Distinct())}.",
                 "Check the grade level with the registrar, correct the wrong record, and check the amount for that grade.");
         }
 
@@ -265,7 +268,7 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
                     "list of grades",
                     [.. Ref.Lines(learner.LinesOf(programmeId)), Ref.Learner(learner.LearnerId)],
                     $"Learner {learner.LearnerId} is billed under a programme that does not cover the grade.",
-                    $"The learner is in {learner.GradeText}, which {programmeId} does not list. The billing line(s) are {Text.Lines(learner.LinesOf(programmeId))}.",
+                    $"The learner is in {learner.GradeText}, which {programmeId} does not list. The claim is on {Text.Lines(learner.LinesOf(programmeId))}.",
                     "Check which programme the learner was awarded and correct the line.");
             }
         }
@@ -292,7 +295,7 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
                 contradicts
                     ? $"The certificate number billed for learner {learner.LearnerId} is not the one on the grant."
                     : $"The certificate number for learner {learner.LearnerId} is on only one of the bill and the grant.",
-                $"Compare line(s) {Text.Lines(different)} with grant {grant.Id}.",
+                $"Compare {Text.Lines(different)} with grant {grant.Id}.",
                 "Copy the number from the certificate itself into both records.");
         }
     }
@@ -313,7 +316,7 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
             FindingSeverity.Warning,
             [.. Ref.Case(learner), Ref.Grant(grant), .. others.Select(Ref.Grant), .. others.Select(g => Ref.Learner(g.LearnerId))],
             $"The certificate number billed for learner {learner.LearnerId} is also on the grant of another learner.",
-            $"Grant(s) {Text.Ids(others.Select(g => g.Id))} of learner(s) {Text.Ids(others.Select(g => g.LearnerId))}, not billed, have the number of grant {grant.Id}.",
+            $"{Text.Named("Grant", others.Select(g => g.Id))} of {Text.Named("learner", others.Select(g => g.LearnerId))}, not billed, {Text.Verb(others.Count, "has", "have")} the number of grant {grant.Id}.",
             "Compare both with the certificates. Only one learner can hold it.");
     }
 

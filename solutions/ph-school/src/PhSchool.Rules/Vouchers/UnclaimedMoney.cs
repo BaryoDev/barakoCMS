@@ -52,10 +52,10 @@ internal sealed class UnclaimedMoney(VoucherIndex index, FindingLog log, Receipt
         ];
         string problem = $"The programme {programme} paid for learner {learner}, who is not on its bill.";
         string evidence = $"PHP {kept} was received and is still here. {reason.Text}"
-            + (cancelled.Count == 0 ? string.Empty : $" Line(s) {Text.Lines(cancelled)} were cancelled after they were paid.");
+            + (cancelled.Count == 0 ? string.Empty : $" {Text.LinesFirst(cancelled)} {Text.Verb(cancelled.Count, "was", "were")} cancelled after the money came.");
         string action = reason.IsOnlyMissing
-            ? $"Put the learner on the bill the payment was for. If there is none, the money goes back: PHP {kept}."
-            : $"Check the records. If they are right, the money goes back: PHP {kept}. Post the return with its day.";
+            ? $"Look first whether the payment belongs to another learner, and correct the entry if so. If it is for this learner, put the learner on the bill it was for. If there is no such bill, the money goes back: PHP {kept}."
+            : $"Look first whether the payment was posted to the right learner and programme, and correct the entry if not. If all of it is right, the money goes back: PHP {kept}. Post the return with its day.";
         if (reason.Rule is { } rule)
         {
             log.AddByRule(VoucherCodes.MoneyWithoutClaim, rule, "billing cut-off", records, problem, evidence, action, reason.Severity);
@@ -70,7 +70,7 @@ internal sealed class UnclaimedMoney(VoucherIndex index, FindingLog log, Receipt
         VoucherGrant? grant = grants.Where(g => g.Status != GrantStatus.Pending).OrderBy(g => g.Status == GrantStatus.Active ? 0 : 1).FirstOrDefault();
         if (grant is null)
         {
-            string found = grants.Count == 0 ? $"No grant is on record for {index.Year}." : $"Grant(s) {Text.Ids(grants.Select(g => g.Id))} are still pending, not awarded.";
+            string found = grants.Count == 0 ? $"No grant is on record for {index.Year}." : $"{Text.Named("Grant", grants.Select(g => g.Id))} {Text.Verb(grants.Count)} still pending, not awarded.";
             return new Reason(found, _billedProgrammes.Contains(programmeId) ? FindingSeverity.Error : FindingSeverity.Warning);
         }
 

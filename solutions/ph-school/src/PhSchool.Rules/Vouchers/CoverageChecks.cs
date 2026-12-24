@@ -25,7 +25,7 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, Continu
                     FindingSeverity.Info,
                     [Ref.Programme(programme.Key)],
                     $"Nothing has been billed under {programme.Key} for {index.Year}.",
-                    $"There are {programme.Count()} active grant(s).",
+                    $"There {Text.Verb(programme.Count())} {Text.Count(programme.Count(), "active grant")}.",
                     "Learners left off the bill are looked for once there is a bill.");
                 continue;
             }
@@ -66,9 +66,9 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, Continu
             FindingSeverity.Warning,
             grants.SelectMany(g => new[] { Ref.Grant(g), Ref.Learner(g.LearnerId) }),
             problem,
-            $"Grant(s) {Text.Ids(grants.Select(g => g.Id))} come to PHP {amount}, and the learner(s) are enrolled."
-            + (cancelled.Count == 0 ? string.Empty : $" Line(s) {Text.Ids(cancelled)} were cancelled and not replaced."),
-            "Add the learner(s) to the billing, or end the grant if they may not be billed.");
+            $"{Text.Named("Grant", grants.Select(g => g.Id))} {Text.Verb(grants.Count, "comes", "come")} to PHP {amount}, and {Text.Verb(grants.Count, "the learner is", "the learners are")} enrolled."
+            + (cancelled.Count == 0 ? string.Empty : $" {Text.Named("Line", cancelled)} {Text.Verb(cancelled.Count, "was", "were")} cancelled and not replaced."),
+            $"Look why {Text.Verb(grants.Count, "the learner was", "they were")} left off. Add {Text.Verb(grants.Count, "the learner", "them")} to the billing, or end the grant if {Text.Verb(grants.Count, "the learner", "they")} may not be billed.");
     }
 
     private bool ShouldBeBilled(VoucherGrant grant)
@@ -171,7 +171,7 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, Continu
                 continue;
             }
 
-            over.Add($"{part.Key?.ToString() ?? "All grades"} has {allotted} slot(s), {holders.Count} grantee(s) now enrolled and {lines.Count} billed");
+            over.Add($"{part.Key?.ToString() ?? "All grades"} has {Text.Count(allotted, "slot")}, {Text.Count(holders.Count, "grantee")} now enrolled and {lines.Count} billed");
             learners.UnionWith(lines.Count > allotted ? lines : holders);
             billedOver |= billed.Count(b => b.Stays && (part.Key is null || b.Grade == part.Key)) > allotted;
         }
@@ -238,7 +238,7 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, Continu
             List<Centavos> billed = [.. lines.Where(l => l.GradeLevel == grade).Select(l => l.Amount)];
             if (!index.Corrected.CanGive(billing, programme, lines, grade, learners, total.Value, isOnlyBill))
             {
-                different.Add($"{grade}: the summary says {learners} learner(s) and PHP {total}, the lines say {billed.Count} and PHP {Total(billed)}");
+                different.Add($"{grade}: the summary says {Text.Count(learners, "learner")} and PHP {total}, the lines say {billed.Count} and PHP {Total(billed)}");
             }
         }
 

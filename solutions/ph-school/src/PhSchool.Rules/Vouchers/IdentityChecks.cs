@@ -22,8 +22,8 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
                 FindingSeverity.Error,
                 Ref.Case(learner),
                 "A learner is billed who is not in the school's learner list.",
-                $"Line(s) {Text.Lines(learner.Lines)} name learner {learner.LearnerId}, and no such record exists.{finder.Hint(learner)}",
-                $"Find out who the line is for. Correct it, or take it off the billing{receipts.GoesBack(learner, learner.Lines)}.",
+                $"{Text.LinesFirst(learner.Lines)} {Text.Verb(learner.Lines.Count, "names", "name")} learner {learner.LearnerId}, and no such record exists.{finder.Hint(learner)}",
+                $"Find out who the line is for, and correct it. Only if it is for nobody in the school, take it off the billing{receipts.GoesBack(learner, learner.Lines)}.",
                 Ra12327.FalseClaims);
         }
     }
@@ -77,9 +77,9 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
             FindingSeverity.Error,
             Ref.Cases(group),
             $"The same {number} is billed for {group.Count} different learner records.",
-            $"Learners {Text.Ids(group.Select(c => c.LearnerId))}, on lines {Text.Lines(group.SelectMany(c => c.Lines))}. "
+            $"Learners {Text.Ids(group.Select(c => c.LearnerId))}, on {Text.Lines(group.SelectMany(c => c.Lines))}. "
             + (samePerson ? "Name and birth date also match, so this looks like one child entered twice." : whose ?? "Names or birth dates differ, so one number was probably typed wrong."),
-            samePerson ? $"Keep one record, cancel the other line, and check again. Learner {kept.LearnerId} is the more complete one."
+            samePerson ? $"Compare the birth certificates first. If it is one child, keep one record, cancel the other line, and check again. Learner {kept.LearnerId} is the more complete one. If they are two children, correct the number that is wrong."
             : whose is null ? "Compare each number with the original paper and correct the wrong one, then check again."
             : "Check it with each learner's official record. Then put the learner's own LRN on the line, and check again.");
     }
@@ -97,7 +97,7 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
                let owner = byRecord[billed].FirstOrDefault()
                where owner is not null
                group line.Id by (Learner: learner.LearnerId, Owner: owner.LearnerId) into lines
-               select $"Line(s) {Text.Ids(lines)} of learner {lines.Key.Learner} carry the LRN that is on record for learner {lines.Key.Owner}.",
+               select $"{Text.Named("Line", lines)} of learner {lines.Key.Learner} {Text.Verb(lines.Count(), "carries", "carry")} the LRN that is on record for learner {lines.Key.Owner}.",
         ];
         return sentences.Count switch
         {
@@ -147,6 +147,36 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
         return [.. lrns, .. certificates];
     }
 
+    /// <summary>One bill that asks again for what another asks for, said once and not for each learner.</summary>
+    public void BillsThatRepeat()
+    {
+        foreach (RepeatedBills.Repeat repeat in index.Repeated.Found)
+        {
+            index.Corrected.AlsoOnBill(repeat.SetAside);
+            foreach (VoucherBillingLine line in repeat.SetAside.Where(l => repeat.FitsTheGrants || l.Status == BillingLineStatus.Paid || l.ReceivedAmount > Centavos.Zero))
+            {
+                receipts.Report([(line.LearnerId, line.ProgrammeId)]);
+                index.CaseOf(line.LearnerId)!.BilledTwice |= repeat.FitsTheGrants;
+            }
+
+            Centavos received = repeat.SetAside.Aggregate(Centavos.Zero, (sum, l) => sum + (l.ReceivedAmount ?? Centavos.Zero));
+            string part = repeat.Lines.Select(l => l.Instalment).Distinct().ToList() is [{ } number] ? $"instalment {number}" : "the same part of the year";
+            log.Add(
+                VoucherCodes.BillRepeats,
+                FindingSeverity.Error,
+                [Ref.Billing(repeat.EarlierBill), Ref.Billing(repeat.LaterBill), .. Ref.Lines(repeat.Lines), .. repeat.Lines.Select(l => Ref.Learner(l.LearnerId))],
+                $"Bill {repeat.LaterBill} asks again for what bill {repeat.EarlierBill} asks for.",
+                $"Both bill {part} for {Text.Count(repeat.Learners, "learner")}. "
+                + (repeat.FitsTheGrants
+                    ? "The two together are no more than the grants, so one of the bills probably has the wrong instalment number."
+                    : "The two together are more than the grants, so this may be one bill that was made twice."),
+                repeat.FitsTheGrants
+                    ? $"Look at the instalment number of both bills and correct the wrong one. No money is given back for a wrong number. The other checks read bill {repeat.LaterBill} as the instalment that is missing."
+                    : "Look at both bills and at what was sent to the programme. If one bill was made twice, cancel the lines of the second one."
+                      + (received > Centavos.Zero ? $" Its lines say PHP {received} was received, so look at the bank record too, and ask the programme office before any money is sent back." : string.Empty));
+        }
+    }
+
     public void SameLearnerTwice()
     {
         foreach (LearnerCase learner in index.OpenCases)
@@ -157,7 +187,7 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
                 List<VoucherBillingLine> kept = [];
                 foreach (VoucherBillingLine line in learner.LinesOf(programme))
                 {
-                    List<VoucherBillingLine> same = [.. kept.Where(k => BillTheSamePart(k, line))];
+                    List<VoucherBillingLine> same = [.. kept.Where(k => RepeatedBills.BillTheSamePart(k, line))];
                     if (same.Count == 0)
                     {
                         kept.Add(line);
@@ -181,13 +211,12 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
                 FindingSeverity.Error,
                 Ref.Lines(repeated).Append(Ref.Learner(learner.LearnerId)),
                 $"Learner {learner.LearnerId} is billed more than once for the same part of the year.",
-                $"Lines {Text.Lines(repeated)} are for the same programme and the same instalment.",
-                $"Cancel the extra line{(paidAgain > Centavos.Zero ? $", and the money paid for it goes back: PHP {paidAgain}" : string.Empty)}. The amounts for this learner are checked after that.");
+                $"{Text.LinesFirst(repeated)} are for the same programme and the same instalment.",
+                "Look at the instalment number of each line first, and correct it if one is for another instalment. If the lines really bill the same part, cancel the extra one"
+                + (paidAgain > Centavos.Zero ? $", and once the bank record shows it was paid twice, the money for it goes back: PHP {paidAgain}." : ".")
+                + " The amounts for this learner are checked after that.");
         }
     }
-
-    private static bool BillTheSamePart(VoucherBillingLine a, VoucherBillingLine b) =>
-        a.Instalment is null || b.Instalment is null || a.Instalment == b.Instalment;
 
     public void ProbableDuplicates()
     {
@@ -274,7 +303,7 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
                 FindingSeverity.Error,
                 Ref.Lines(different).Append(Ref.Learner(learner.LearnerId)),
                 $"The LRN on the bill is not the LRN on record for learner {learner.LearnerId}.",
-                $"Line(s) {Text.Lines(different)} carry {OwnerOf(learner, different)}.",
+                $"{Text.LinesFirst(different)} {Text.Verb(different.Count, "carries", "carry")} {OwnerOf(learner, different)}.",
                 "Check the LRN against the learner's official record and correct the wrong one.");
             return;
         }
@@ -308,7 +337,7 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
         List<string> owners = [.. lines.SelectMany(l => _notBilledByLrn[Number.Normal(l.Lrn)!]).Distinct().Where(id => id != learner.LearnerId)];
         return owners.Count == 0
             ? "another number, and no other learner of the school has it"
-            : $"the LRN of learner(s) {Text.Ids(owners)}, who are not billed";
+            : $"the LRN of {Text.Named("learner", owners)}, who {Text.Verb(owners.Count)} not billed";
     }
 
     private void ReportLrnOnAnotherRecord(LearnerCase learner, string lrn)
@@ -326,7 +355,7 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
             FindingSeverity.Warning,
             others.Select(Ref.Learner).Concat(Ref.Case(learner)),
             $"The LRN billed for learner {learner.LearnerId} is also on another learner record.",
-            $"Learner(s) {Text.Ids(others)}, not billed, have the same LRN."
+            $"{Text.Named("Learner", others)}, not billed, {Text.Verb(others.Count, "has", "have")} the same LRN."
             + (looksSame ? " Name and birth date also match, so this looks like one child entered twice." : string.Empty),
             "Check the LRN against each learner's official record. Correct the wrong one, or keep one record if it is one child.");
     }
@@ -345,8 +374,13 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
         {
             (true, 0) => "The bill has one but the learner record does not.",
             (true, _) => "Neither the learner record nor the bill has one.",
-            _ => $"The learner record has one, but line(s) {Text.Lines(without)} do not.",
+            _ => $"The learner record has one, but {Text.Lines(without)} {Text.Verb(without.Count, "does", "do")} not.",
         };
+        bool isOnRecord = !notOnRecord;
+        bool isSent = without.Any(l => l.Status != BillingLineStatus.Draft);
+        string action = !isOnRecord
+            ? "Get the LRN from the learner's official record and enter it in both places."
+            : "Copy the LRN from the learner record to the line." + (isSent ? " Tell the programme office too, because the bill was sent without it." : string.Empty);
         log.AddByRule(
             VoucherCodes.LrnMissing,
             programme.LrnRequired,
@@ -354,7 +388,7 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
             Ref.Case(learner),
             $"Learner {learner.LearnerId} is billed without a complete LRN.",
             where,
-            "Get the LRN from the learner's official record and enter it in both places.");
+            action);
     }
 }
 

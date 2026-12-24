@@ -41,12 +41,14 @@ internal sealed class VoucherIndex
                 .OrderBy(l => l.Id, StringComparer.Ordinal),
         ];
         BillYears = new BillYears(records, AllLiveLines);
-        LiveLines =
-        [
-            .. AllLiveLines.Where(l => l.SchoolYear == Year)
-                .Concat(BillYears.Adopted.Select(l => l with { SchoolYear = Year }))
-                .OrderBy(l => l.Id, StringComparer.Ordinal),
-        ];
+        Repeated = new RepeatedBills(
+            this,
+            [
+                .. AllLiveLines.Where(l => l.SchoolYear == Year)
+                    .Concat(BillYears.Adopted.Select(l => l with { SchoolYear = Year }))
+                    .OrderBy(l => l.Id, StringComparer.Ordinal),
+            ]);
+        LiveLines = Repeated.Lines;
         _linesOf = LiveLines.ToLookup(l => (l.LearnerId, l.ProgrammeId));
         _programmesBilled = LiveLines.ToLookup(l => l.LearnerId, l => l.ProgrammeId, StringComparer.Ordinal);
         Cases =
@@ -72,6 +74,8 @@ internal sealed class VoucherIndex
     public IReadOnlyDictionary<string, PersonKey> People { get; }
 
     public BillYears BillYears { get; }
+
+    public RepeatedBills Repeated { get; }
 
     public IReadOnlyList<VoucherGrant> Grants { get; }
 

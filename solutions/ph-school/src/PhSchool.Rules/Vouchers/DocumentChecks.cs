@@ -90,7 +90,7 @@ internal sealed class DocumentChecks(VoucherIndex index, FindingLog log, GrantCh
                 VoucherCodes.PaperAfterCutOff,
                 FindingSeverity.Info,
                 Ref.Cases(programme.Select(l => l.Learner).Distinct()),
-                $"{programme.Select(l => l.Learner).Distinct().Count()} learner(s) billed under {programme.Key} have a paper that came in after the billing cut-off.",
+                $"{Text.Count(programme.Select(l => l.Learner).Distinct().Count(), "learner")} billed under {programme.Key} {Text.Verb(programme.Select(l => l.Learner).Distinct().Count(), "has", "have")} a paper that came in after the billing cut-off.",
                 $"{Some(programme.Select(l => (l.Learner, l.Document, l.CameOn)))} No official text that was read here says whether a paper may come after the cut-off.",
                 "Ask the programme office if you are not sure.");
         }
@@ -111,7 +111,7 @@ internal sealed class DocumentChecks(VoucherIndex index, FindingLog log, GrantCh
             VoucherCodes.PaperAfterBill,
             FindingSeverity.Warning,
             [Ref.Billing(late[0].BillingId), .. Ref.Cases(learners)],
-            $"Bill {late[0].BillingId} says its papers were complete, and papers of {learners.Count} learner(s) came in later.",
+            $"Bill {late[0].BillingId} says its papers were complete, and papers of {Text.Count(learners.Count, "learner")} came in later.",
             $"The bill says {Text.Day(late[0].Complete)}. {Some(late.Select(l => (l.Learner, l.Document, l.CameOn)))}{Doubt(programme, late.Select(l => l.Document))}",
             "Correct the day the paper came in, or the day on the bill. The government's time to pay runs from complete papers.");
     }
@@ -133,7 +133,7 @@ internal sealed class DocumentChecks(VoucherIndex index, FindingLog log, GrantCh
                     FindingSeverity.Warning,
                     Ref.Case(learner),
                     $"A paper of learner {learner.LearnerId} is dated after the day of this check.",
-                    $"{string.Join(", ", toCome.Select(d => $"{d.Kind} on {Text.Day(d.ReceivedOn!.Value)}"))}, and today is {Text.Day(today)}.",
+                    $"{string.Join(" and ", toCome.Select(d => $"{Text.Paper(d.Kind)} on {Text.Day(d.ReceivedOn!.Value)}"))}, and today is {Text.Day(today)}.",
                     "Look at the paper and correct the day it came in. If it has not come in, do not mark it received.");
             }
         }
@@ -141,8 +141,8 @@ internal sealed class DocumentChecks(VoucherIndex index, FindingLog log, GrantCh
 
     private static string Some(IEnumerable<(LearnerCase Learner, RequiredDocument Document, DateOnly CameOn)> papers)
     {
-        List<string> all = [.. papers.OrderBy(p => p.Learner.LearnerId, StringComparer.Ordinal).ThenBy(p => p.Document.Kind, StringComparer.Ordinal).Select(p => $"{p.Learner.LearnerId}: {p.Document.Kind} on {Text.Day(p.CameOn)}")];
-        return string.Join(", ", all.Take(EnoughToBlameTheFiling)) + (all.Count > EnoughToBlameTheFiling ? $" and {all.Count - EnoughToBlameTheFiling} more." : ".");
+        List<string> all = [.. papers.OrderBy(p => p.Learner.LearnerId, StringComparer.Ordinal).ThenBy(p => p.Document.Kind, StringComparer.Ordinal).Select(p => $"{p.Learner.LearnerId}: {Text.Paper(p.Document.Kind)} on {Text.Day(p.CameOn)}")];
+        return Text.List(all, EnoughToBlameTheFiling) + ".";
     }
 
     /// <summary>A paper that nobody has was never collected or never encoded. That is one job, not one per learner.</summary>
@@ -188,7 +188,7 @@ internal sealed class DocumentChecks(VoucherIndex index, FindingLog log, GrantCh
         document.LowestGrade is not { } lowest || learner.Grades.Any(g => g.Value >= lowest.Value);
 
     private static string Kinds(IEnumerable<RequiredDocument> documents) =>
-        string.Join(", ", documents.Select(d => d.Kind).Order(StringComparer.Ordinal));
+        Text.Ids(documents.Select(d => Text.Paper(d.Kind)));
 
     private static RuleSource SourceOf(VoucherProgramme programme, IEnumerable<RequiredDocument> documents) =>
         documents.Select(d => d.Source).OfType<RuleSource>().FirstOrDefault() ?? programme.RequiredDocuments.Source;

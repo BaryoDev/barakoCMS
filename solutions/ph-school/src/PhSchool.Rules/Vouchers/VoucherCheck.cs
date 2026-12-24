@@ -31,6 +31,7 @@ public static class VoucherCheck
         standing.NotEnrolled();
         grants.BeforeTheProgrammeBegan();
         grants.DatedAnotherYear();
+        identity.BillsThatRepeat();
         identity.SameLearnerTwice();
         standing.NeverAttended();
         standing.OnTheCutOff();
@@ -53,6 +54,7 @@ public static class VoucherCheck
         documents.WhenTheyCame();
         new UnclaimedMoney(index, log, receipts).Report();
         money.AgainstTheGrant();
+        money.OfTheProgrammeUnderTheFamily();
         received.AgainstTheLines();
         money.AgainstTheLedger();
         grants.EndedGrantsOnDrafts();
