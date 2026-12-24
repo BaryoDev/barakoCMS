@@ -158,7 +158,9 @@ worked out is empty, with the reason beside it.
 | --- | --- | --- |
 | Save scores | teacher of the class | `PUT /api/schools/classes/{id}/scores` |
 | See the grades of a class, with the steps | teacher, adviser, registrar, principal, auditor | `GET /api/schools/classes/{id}/grades?termId=` |
+| Fill the class screen: items, scores, excuses and ratings with their ids | teacher of the class, registrar, principal, auditor | `GET /api/schools/classes/{id}/records?termId=` |
 | See every learning area of a section | the same | `GET /api/schools/sections/{id}/grades?termId=` |
+| See the attendance marks of a section, 62 days at most | adviser, registrar, principal | `GET /api/schools/sections/{id}/attendance?from=2027-07-01&to=2027-07-31` |
 | Lock a term of a class | teacher of the class | `POST /api/schools/classes/{id}/terms/{termId}/lock` |
 | Open it again, with a reason | principal | `POST /api/schools/classes/{id}/terms/{termId}/reopening` |
 | Take back a score or a rating | teacher of the class | `POST /api/schools/scores/{id}/clear`, also `ratings` and `year-end-ratings` |

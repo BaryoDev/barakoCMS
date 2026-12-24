@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Features;
+using PhSchool.Module.Features.Forms;
 using PhSchool.Module.Features.Assessment.GradeLevel;
 using PhSchool.Module.Features.Classes;
 using PhSchool.Module.Features.Enrolments.List;
@@ -126,6 +127,7 @@ public sealed class PhSchoolModule : IBarakoModule
     public void ConfigureApp(IApplicationBuilder app)
     {
         NoStore.Use(app);
+        NoFile.Use(app);
         SchoolRecordRefusals.Use(app);
     }
 
