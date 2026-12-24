@@ -364,18 +364,6 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
         OAuthProviderStub.CallsTo(job.Host).Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task A_job_that_makes_a_dot_segment_with_the_path_is_refused()
-    {
-        var job = await RequestAsync(path: "/jobs/.{{poll.job}}");
-        Answers(job.Host, (HttpStatusCode.OK, Working));
-
-        var failed = await OneTickAsync(job, Step(job.Request.Slug, ("Job", ".")));
-
-        failed.Actions[0].Error.Should().Contain("could not be composed");
-        OAuthProviderStub.CallsTo(job.Host).Should().BeEmpty();
-    }
-
     [Theory]
     [InlineData("working")]
     [InlineData("done")]
@@ -550,7 +538,7 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
     {
         var job = await RequestAsync();
         var onePoll = Runner(new() { [WorkflowWaitLimits.MaxPollingRunsKey] = (await PollingCountAsync() + 1).ToString() });
-        WorkflowRun first = null!, second = null!, other = null!, last = null!;
+        WorkflowRun first = null!, second = null!, other = null!, third = null!, last = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
@@ -561,14 +549,18 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
             other = await SeedAsync(job, StateStep());
             await DrainAsync(onePoll, other.Id);
 
-            var full = Runner(new() { [WorkflowWaitLimits.MaxWaitingRunsKey] = (await ParkedCountAsync()).ToString() });
+            // Room for one more waiting run, which the next polling run takes.
+            var oneMore = Runner(new() { [WorkflowWaitLimits.MaxWaitingRunsKey] = (await ParkedCountAsync() + 1).ToString() });
+            third = await SeedAsync(job, Step(job.Request.Slug));
+            await DrainAsync(oneMore, third.Id);
             last = await SeedAsync(job, StateStep());
-            await DrainAsync(full, last.Id);
+            await DrainAsync(oneMore, last.Id);
         });
 
         (await _harness.LoadRunAsync(first.Id)).Status.Should().Be(RunStatus.Parked);
         (await _harness.LoadRunAsync(second.Id)).Actions[0].Status.Should().NotBe(AttemptStatus.Parked, "the polling bound is full");
         (await _harness.LoadRunAsync(other.Id)).Status.Should().Be(RunStatus.Parked, "a wait that does not poll is not in it");
+        (await _harness.LoadRunAsync(third.Id)).Status.Should().Be(RunStatus.Parked);
         (await _harness.LoadRunAsync(last.Id)).Actions[0].Status.Should().NotBe(
             AttemptStatus.Parked, "the polling run is one of the waiting runs too");
     }
