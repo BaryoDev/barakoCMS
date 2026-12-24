@@ -293,6 +293,19 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
     }
 
     [Fact]
+    public async Task An_output_reference_in_Job_is_not_reported_as_sent_as_written()
+    {
+        var job = await RequestAsync();
+        var workflow = Workflow(job.Subject.Type, Step(job.Request.Slug, ("Job", "{{actions.0.jobId}}")).Parameters);
+        workflow.Actions.Insert(0, new WorkflowAction { Type = "Wait", Parameters = StateStep().Parameters, Capture = ["jobId"] });
+        using var scope = fixture.Services.CreateScope();
+
+        var result = await scope.ServiceProvider.GetRequiredService<IWorkflowSchemaValidator>().ValidateAsync(workflow, Ct);
+
+        result.Warnings.Should().NotContain(w => w.Field == "actions[1].parameters.Job");
+    }
+
+    [Fact]
     public async Task A_saver_without_the_grants_of_the_requests_connector_cannot_save_the_wait()
     {
         var job = await RequestAsync(granted: ["Ssn"], path: "/jobs/{{Ssn}}/{{poll.job}}");
