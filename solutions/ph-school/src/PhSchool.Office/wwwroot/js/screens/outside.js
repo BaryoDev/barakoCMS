@@ -11,29 +11,43 @@ const HINTS = { School: 'As it is written on the report card.', Evidence: 'Such 
 const about = (field, label, value, max) => ({ name: field, label, value, max, required: true, hint: HINTS[field] });
 const gradeBox = (name, label, value, required) => ({ name, label, type: 'whole', value, required });
 
+// What a grade can be for: the subjects of the learner's section, and the terms of the year.
+async function yearOf(office, enrolment) {
+  const inYear = { SchoolYear: office.year.id };
+  const [every, subjects, terms, sections] = await Promise.all([kept('class'), kept('subject'), kept('school-term', inYear), kept('section', inYear)]);
+  const subjectOf = c => subjects.find(s => s.id === c?.Subject)?.Name ?? 'Unknown subject';
+  return {
+    subjectOf, terms: [...terms].sort((a, b) => a.Number - b.Number),
+    classes: every.filter(c => c.Section === enrolment.Section).sort((a, b) => byName(subjectOf(a), subjectOf(b))),
+    // A class of the section the learner was in before is named with it.
+    placeOf: id => { const c = every.find(x => x.id === id); return c?.Section === enrolment.Section ? subjectOf(c) : `${subjectOf(c)}, ${sectionName(sections.find(s => s.id === c?.Section))}`; },
+  };
+}
+
 // The term grades a learner brings from another school, typed from one report card at a time.
 export async function outsideGrades(office, learner) {
   const box = h('section', { id: 'outside-grades' });
   const enrolment = (await enrolmentsOf(learner, office.year.id)).find(e => ['Enrolled', 'Completed'].includes(e.state));
   if (!enrolment?.Section) return null;
-  const [every, subjects, years, sections] = await Promise.all([kept('class'), kept('subject'), kept('school-term', { SchoolYear: office.year.id }), kept('section', { SchoolYear: office.year.id })]);
-  const terms = [...years].sort((a, b) => a.Number - b.Number);
-  const subjectOf = c => subjects.find(s => s.id === c?.Subject)?.Name ?? 'Unknown subject';
-  const classes = every.filter(c => c.Section === enrolment.Section).sort((a, b) => byName(subjectOf(a), subjectOf(b)));
-  const termName = id => terms.find(t => t.id === id)?.Name ?? 'Another term';
   const load = () => all(TYPE, { Enrolment: enrolment.id });
   const mayAdd = office.me.creates(TYPE) && enrolment.state === 'Enrolled';
-  // A class of the section the learner was in before is named with it.
-  const place = g => { const c = every.find(x => x.id === g.Class); return c?.Section === enrolment.Section ? subjectOf(c) : `${subjectOf(c)}, ${sectionName(sections.find(s => s.id === c?.Section))}`; };
+  // Most learners have none, so the subjects and terms are read when they are needed.
+  let year = null;
+  const readYear = async () => { year ??= await yearOf(office, enrolment); };
+  const place = g => year.placeOf(g.Class);
+  const termName = id => year.terms.find(t => t.id === id)?.Name ?? 'Another term';
 
   async function draw(news, opened) {
-    const rows = (await load()).filter(g => !g.Cancelled).sort((a, b) => terms.findIndex(t => t.id === a.Term) - terms.findIndex(t => t.id === b.Term) || byName(place(a), place(b)));
+    const rows = (await load()).filter(g => !g.Cancelled);
+    if (rows.length) await readYear();
+    const turn = g => year.terms.findIndex(t => t.id === g.Term);
+    rows.sort((a, b) => turn(a) - turn(b) || byName(place(a), place(b)));
     if (!rows.length && !mayAdd) { fill(box); return; }
-    const show = node => async () => { await draw(null, node()); box.querySelector('.panel input,.panel select,.panel button').focus(); };
+    const show = node => async () => { await readYear(); await draw(null, node()); box.querySelector('.panel input,.panel select,.panel button')?.focus(); };
     fill(box, h('div.top', null, h('div', null, h('h3', null, 'Grades from another school this year'), h('p', null, 'They stand as the other school gave them.')),
-      mayAdd && !opened && classes.length > 0 && terms.length > 0 && button('Enter a report card', show(card), { id: 'enter-card' })),
+      mayAdd && !opened && button('Enter a report card', show(card), { id: 'enter-card' })),
       news && h('div.space-below', null, done(news)), opened,
-      (rows.length > 0 || !opened) && table({ id: 'outside', empty: classes.length ? 'None. Enter them for a learner who finished a term at another school.' : 'The section has no classes yet. The registrar adds them under School set-up.' }, [
+      (rows.length > 0 || !opened) && table({ id: 'outside', empty: 'None. Enter them for a learner who finished a term at another school.' }, [
         { label: 'Subject', cell: place }, { label: 'Term', cell: g => termName(g.Term) }, { label: 'Grade', num: true, cell: g => String(g.Grade) },
         { label: 'School', cell: g => [g.School, h('small', null, g.Evidence)] },
         ...(office.me.changes(TYPE) ? [{ label: '', cell: g => h('span.pair', null, linkButton('Change', show(() => correct(g)), { 'aria-label': `Change the grade in ${place(g)}, ${termName(g.Term)}` }), linkButton('Cancel it', show(() => cancel(g)), { 'aria-label': `Cancel the grade in ${place(g)}, ${termName(g.Term)}` })) }] : []),
@@ -41,16 +55,17 @@ export async function outsideGrades(office, learner) {
     if (news) box.querySelector('.done').focus();
   }
 
-  const card = () => panel('Grades of one term from another school', form({
+  const card = () => !year.classes.length || !year.terms.length ? panel('Grades of one term from another school', null, 'The school year needs its terms, and the section its classes, before grades can be entered. They are under School set-up.')
+    : panel('Grades of one term from another school', form({
     fields: [
-      { name: 'Term', label: 'Term', type: 'choice', options: terms.map(t => [t.id, t.Name]), required: true },
+      { name: 'Term', label: 'Term', type: 'choice', options: year.terms.map(t => [t.id, t.Name]), required: true },
       about('School', 'Name of the other school'), { ...about('Evidence', 'Where you saw the grades', undefined, 500), type: 'long' },
-      ...classes.map(c => gradeBox(c.id, subjectOf(c))),
+      ...year.classes.map(c => gradeBox(c.id, year.subjectOf(c))),
     ],
     wide: true, action: 'Save the grades', cancel: () => draw(),
-    check: typed => classes.some(c => typed[c.id] !== undefined) ? [] : [{ field: classes[0].id, text: 'Type at least one grade.' }],
+    check: typed => year.classes.some(c => typed[c.id] !== undefined) ? [] : [{ field: year.classes[0].id, text: 'Type at least one grade.' }],
     async save({ Term, School, Evidence, ...typed }) {
-      const changes = new Map(classes.filter(c => typed[c.id] !== undefined).map(c => [c.id, {
+      const changes = new Map(year.classes.filter(c => typed[c.id] !== undefined).map(c => [c.id, {
         was: '', now: String(typed[c.id]), data: { Class: c.id, Term, Enrolment: enrolment.id, School, Evidence, Grade: typed[c.id], Cancelled: false },
       }]));
       const { saved, problems } = await saveCells({

@@ -11,14 +11,28 @@ const HEADINGS = { Error: ['mistake', 'Mistakes to correct before an auditor fin
 // The answer names the records. An id is left where the role may not know the name.
 const say = text => text?.replace(GUID, 'a record your role cannot see').replace(/\b\d{4}-\d{2}-\d{2}\b/g, shortDate);
 
+// Until the check itself says what it looked at, the billings of the year are counted here.
+async function whatWasChecked(office, answer) {
+  if (answer.checked) return answer.checked;
+  const bills = await kept('billing-statement', { SchoolYear: office.year.id });
+  const lines = await Promise.all(bills.map(b => kept('billing-line', { Statement: b.id })));
+  return { billings: bills.length, billingLines: lines.flat().length };
+}
+
+const NOTHING = 'Nothing to check yet: no billing lines for this school year.';
+const saidOf = c => c.billingLines === 0 ? NOTHING
+  : `Checked ${count(c.billingLines, 'billing line')} of ${count(c.billings, 'bill')}${c.enrolments === undefined ? '' : ` against ${count(c.enrolments, 'enrolment')}`}.`;
+
 async function check(office) {
   const box = h('div', { id: 'check' });
   const day = h('input', { id: 'as-of', type: 'date', value: today(), onchange: e => { if (e.target.value) look(e.target.value); } });
   async function look(asOf) {
     box.classList.add('busy');
     const answer = await get(`/api/schools/vouchers/check?schoolYear=${office.year.StartYear}&asOf=${asOf}`);
+    const looked = await whatWasChecked(office, answer);
     box.classList.remove('busy');
-    fill(box, h('p.space-below', { role: 'status', id: 'check-counts' }, `${count(answer.errors, 'mistake')}, ${count(answer.warnings, 'warning')} and ${count(answer.notes, 'note')} on ${shortDate(answer.asOf)}.`),
+    const found = answer.findings.length || looked.billingLines ? ` ${count(answer.errors, 'mistake')}, ${count(answer.warnings, 'warning')} and ${count(answer.notes, 'note')} on ${shortDate(answer.asOf)}.` : '';
+    fill(box, h(looked.billingLines ? 'p.space-below' : 'p.note.space-below', { role: 'status', id: 'check-counts' }, saidOf(looked), found),
       Object.entries(HEADINGS).map(([severity, [, heading]]) => {
         const found = answer.findings.filter(f => f.severity === severity);
         return found.length > 0 && h('section', null, h('h3', { class: 'space-below' }, heading), found.map(f => finding(office, f)));
