@@ -109,6 +109,10 @@ extra or missing index or a changed column on it is left as it is and `db-assert
 That is real drift: fix it with a migration file or `db-patch`. A new document type in a release
 therefore no longer shows up as outstanding in `db-assert`.
 
+An extra column or index on `mt_doc_contents` is the exception to the last part. `db-patch`,
+`db-apply` and a start never drop one, so drop it by hand. `db-assert` names it and exits 1. The
+`slug_key` column and its index belong there.
+
 What commits together: a file and its row. If the file fails, or the process dies part way through
 it, the transaction rolls back, there is no row, and the next run starts that file from the top.
 Files before it stay applied and recorded.
@@ -294,14 +298,44 @@ built with `CONCURRENTLY`, so run it with the API stopped like every upgrade fil
 `migrations/6.0.0/content-slug-key.sql` adds the `slug_key` column to the content table, and the index that a read by slug
 and the slug check on create use. Adding the column rewrites the table and holds an exclusive lock until it is done, so stop
 the API first, leave free disk for a second copy of the table, and expect the time to grow with the number of entries.
-Without the file an upgraded database still answers, and each of those reads scans the type. The API decides at start which
-query to send, so restart it after applying the file. Its rollback drops the index, the column and the two functions. Run it
+Without the file an upgraded database still answers, and each of those reads scans the type. The API decides which query
+to send when `ApplyMartenSchemaAsync` runs, so restart it after applying the file. A host of your own whose `Program.cs`
+does not call `ApplyMartenSchemaAsync` keeps the old query, with or without the file. Its rollback drops the index, the column and the two functions. Run it
 before starting an older image, which refuses to start while the column is there, then remove the row with
 `db-migrate --forget core/6.0.0/content-slug-key`.
 
 Upgrade every node before a workflow with a `Wait` step is saved. A node from a release without the
 step cannot run one: the step fails with "No handler is registered for action type 'Wait'", and a
 run parked by a newer node is not resumed by it.
+
+## The slug key after a collation library upgrade
+
+`slug_key` holds the first 200 characters of the content type and of the slug, lower cased by Postgres when the entry
+was written. An upgrade of the collation library (a new base image under the same data volume, for one) can change what
+`lower()` answers for some characters. An entry whose stored key no longer matches is then not found by its slug until
+its row is written again. To recompute every key, stop the API and run this as the app role:
+
+```sql
+DO $refresh$
+DECLARE
+    walled boolean;
+BEGIN
+    LOCK TABLE public.mt_doc_contents IN ACCESS EXCLUSIVE MODE;
+    SELECT c.relforcerowsecurity INTO walled FROM pg_class c WHERE c.oid = 'public.mt_doc_contents'::regclass;
+    IF walled THEN
+        ALTER TABLE public.mt_doc_contents NO FORCE ROW LEVEL SECURITY;
+    END IF;
+    UPDATE public.mt_doc_contents SET data = data;
+    IF walled THEN
+        ALTER TABLE public.mt_doc_contents FORCE ROW LEVEL SECURITY;
+    END IF;
+END
+$refresh$;
+```
+
+The two `ALTER TABLE` lines are needed with [the tenant wall](tenancy-at-the-database.md): without them the statement
+runs outside any tenant, updates no rows and reports no error. The update writes a new copy of every row, so leave the
+free disk the file that added the column needed. A dump and restore computes the keys again by itself.
 
 ## Applying a file by hand
 

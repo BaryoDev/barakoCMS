@@ -17,7 +17,7 @@
 
 CREATE OR REPLACE FUNCTION public.barako_slug_key(content_type text, slug text) RETURNS text
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
-    AS $$ SELECT lower(content_type) || chr(31) || md5(lower(slug)) $$;
+    AS $$ SELECT left(lower(content_type), 200) || chr(31) || left(lower(slug), 200) $$;
 CREATE OR REPLACE FUNCTION public.barako_entry_slug_key(data jsonb) RETURNS text
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
     AS $$

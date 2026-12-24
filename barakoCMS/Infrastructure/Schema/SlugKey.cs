@@ -12,6 +12,7 @@ namespace barakoCMS.Infrastructure.Schema;
 /// <remarks>
 /// The column only narrows. The caller keeps its own predicate in the same WHERE, and both sides of
 /// the key are computed by <c>barako_slug_key</c> in the database, so neither side lower cases in C#.
+/// The key holds the first 200 characters of each part, so no value is too long for the index.
 /// </remarks>
 internal static class SlugKey
 {
@@ -36,7 +37,7 @@ internal static class SlugKey
     public static string CreateSql(string schema) => $$"""
         CREATE OR REPLACE FUNCTION {{schema}}.barako_slug_key(content_type text, slug text) RETURNS text
             LANGUAGE sql IMMUTABLE PARALLEL SAFE
-            AS $$ SELECT lower(content_type) || chr(31) || md5(lower(slug)) $$;
+            AS $$ SELECT left(lower(content_type), 200) || chr(31) || left(lower(slug), 200) $$;
         CREATE OR REPLACE FUNCTION {{schema}}.barako_entry_slug_key(data jsonb) RETURNS text
             LANGUAGE sql IMMUTABLE PARALLEL SAFE
             AS $$
@@ -62,11 +63,24 @@ internal static class SlugKey
     /// Marten does not declare the column, so left alone it would drop it under CreateOrUpdate, refuse
     /// to start under CreateOnly and report it to db-assert. Add only migrations leave it in place.
     /// </summary>
-    public static void KeepColumn(IDocumentStore store) =>
-        store.Storage.Database.AllObjects()
-            .OfType<Table>()
-            .Single(table => table.Identifier.Name == ContentTable)
-            .AddOnlyMigrations = true;
+    public static void KeepColumn(IDocumentStore store) => Contents(store).AddOnlyMigrations = true;
+
+    /// <summary>
+    /// Add only migrations leave every undeclared column and index in place and report none of them.
+    /// These are the ones that are not this class's own, which <c>db-assert</c> still has to fail on.
+    /// </summary>
+    public static async Task<IReadOnlyList<string>> OtherExtrasAsync(IDocumentStore store, CancellationToken ct)
+    {
+        await using var connection = store.Storage.Database.CreateConnection();
+        await connection.OpenAsync(ct);
+        var delta = await Contents(store).FindDeltaAsync(connection, ct);
+        return delta.WithheldDrops
+            .Except([$"column {Column}", $"index {Index}"], StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private static Table Contents(IDocumentStore store) =>
+        store.Storage.Database.AllObjects().OfType<Table>().Single(table => table.Identifier.Name == ContentTable);
 
     /// <summary>
     /// Reads from the catalog, once the schema has been applied, whether this database has the column

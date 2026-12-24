@@ -1,8 +1,10 @@
 using barakoCMS.Extensions;
 using barakoCMS.Features.Public;
 using barakoCMS.Infrastructure.Multitenancy;
+using barakoCMS.Infrastructure.Schema;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
+using System.Text.RegularExpressions;
 using FluentAssertions;
 using Marten;
 using Marten.Linq.MatchesSql;
@@ -176,11 +178,15 @@ public class SlugLookupIndexTests
     }
 
     [Fact]
-    public async Task An_entry_with_a_very_long_slug_is_saved_and_found()
+    public async Task An_entry_with_a_very_long_slug_and_type_is_saved_and_found()
     {
-        var type = Name("long-");
+        // Four bytes a character and nothing to compress: the most an index row can be asked to hold.
+        var random = new Random(1);
+        string Wide(int length) => string.Concat(Enumerable.Range(0, length)
+            .Select(_ => char.ConvertFromUtf32(random.Next(0x20000, 0x2A000))));
+        var type = Name("long-") + Wide(560);
+        var slug = Wide(1000);
         var tenant = Name("t-");
-        var slug = string.Concat(Enumerable.Range(0, 250).Select(_ => Guid.NewGuid().ToString("n")));
         var entry = Entry(type, Slug(slug));
 
         await SaveAsync(Store, tenant, entry);
@@ -188,6 +194,38 @@ public class SlugLookupIndexTests
         await using var session = Store.QuerySession(tenant);
         (await FindAsync(session, type, DeliveryQuery.EntryBySlugSql(session, type, "Slug", slug)))
             .Should().Equal(entry.Id);
+    }
+
+    [Fact]
+    public async Task Slugs_that_share_a_key_are_told_apart()
+    {
+        var type = await SeedTypeAsync(_factory.Services);
+        var shared = new string('a', 200);
+        var one = Entry(type, Slug(shared + "-one"));
+        var two = Entry(type, Slug(shared + "-two"));
+        await SaveAsync(Store, JasperFx.StorageConstants.DefaultTenantId, one, two);
+        await using (var connection = new NpgsqlConnection(_factory.ConnectionString))
+        {
+            await connection.OpenAsync(Ct);
+            await using var keys = new NpgsqlCommand(
+                "select count(distinct slug_key) from public.mt_doc_contents where data ->> 'ContentType' = @type", connection);
+            keys.Parameters.AddWithValue("type", type);
+            (await keys.ExecuteScalarAsync(Ct)).Should().Be(1L, "both entries have to sit under one key");
+        }
+
+        var client = _factory.CreateClient();
+        foreach (var (entry, slug) in new[] { (one, shared + "-one"), (two, shared + "-two") })
+        {
+            var response = await client.GetAsync($"/api/public/{type}/{slug}", Ct);
+
+            ((int)response.StatusCode).Should().Be(200);
+            (await response.Content.ReadAsStringAsync(Ct)).Should().Contain(entry.Id.ToString());
+        }
+
+        using var scope = _factory.Services.CreateScope();
+        var validator = scope.ServiceProvider.GetRequiredService<IContentValidatorService>();
+        (await validator.ValidateAsync(type, Slug(shared + "-three"))).IsValid.Should().BeTrue("no entry holds it");
+        (await validator.ValidateAsync(type, Slug(shared + "-two"))).IsValid.Should().BeFalse();
     }
 
     [Fact]
@@ -263,7 +301,8 @@ public class SlugLookupIndexTests
             Name = type,
             DisplayName = type,
             IsPubliclyDeliverable = true,
-            Fields = [new FieldDefinition { Name = "Slug", Type = "slug", Sensitivity = SensitivityLevel.Public }],
+            // A string, because the slug type takes lower case only and these probes are not.
+            Fields = [new FieldDefinition { Name = "Slug", DisplayName = "Slug", Type = "string", Sensitivity = SensitivityLevel.Public }],
         });
         await session.SaveChangesAsync(Ct);
         return type;
@@ -295,9 +334,11 @@ public class SlugLookupIndexTests
     [Fact]
     public async Task The_published_lookup_reads_through_the_index()
     {
-        var plan = await PublishedLookupPlanAsync(Store, Name("t-"));
+        var (plan, walled) = await PublishedLookupPlanAsync(Store, Name("t-"));
 
         AssertReadsTheKey(plan);
+        walled.Should().BeFalse("the fixture connects as a superuser, which no policy binds");
+        plan.Should().NotContain("app.tenant_id");
     }
 
     [Fact]
@@ -306,10 +347,11 @@ public class SlugLookupIndexTests
         await using var app = await EnforcedDatabaseHost.BuildAsync(
             _factory.ConnectionString, Ct, modules => modules.Discover = false);
 
-        var plan = await PublishedLookupPlanAsync(app.Services.GetRequiredService<IDocumentStore>(), Name("t-"));
+        var (plan, walled) = await PublishedLookupPlanAsync(app.Services.GetRequiredService<IDocumentStore>(), Name("t-"));
 
         AssertReadsTheKey(plan);
-        plan.Should().Contain("app.tenant_id", "the plan has to be one the policy applies to");
+        walled.Should().BeTrue("the policy has to bind the role that asked for the plan");
+        plan.Should().Contain("app.tenant_id", "the policy's condition has to be in the plan");
     }
 
     /// <summary>The index alone is not enough: its condition has to hold the tenant and the key.</summary>
@@ -324,7 +366,7 @@ public class SlugLookupIndexTests
     }
 
     /// <summary>The plan of the statement the slug route sends, over enough entries for the planner to choose.</summary>
-    private static async Task<string> PublishedLookupPlanAsync(IDocumentStore store, string tenant)
+    private static async Task<(string Plan, bool Walled)> PublishedLookupPlanAsync(IDocumentStore store, string tenant)
     {
         var type = Name("plan-");
         await SaveAsync(store, tenant, Enumerable.Range(0, 3000).Select(i => Entry(type, Slug($"post-{i}"))).ToArray());
@@ -350,7 +392,11 @@ public class SlugLookupIndexTests
             await prepare.ExecuteNonQueryAsync(Ct);
         }
 
-        await using var explain = new NpgsqlCommand("EXPLAIN " + sent.Sql, connection);
+        await using var bound = new NpgsqlCommand("select row_security_active('public.mt_doc_contents')", connection);
+        var walled = (bool)(await bound.ExecuteScalarAsync(Ct))!;
+
+        // VERBOSE, because the policy's setting is read once in an InitPlan that a plain plan does not show.
+        await using var explain = new NpgsqlCommand("EXPLAIN (VERBOSE) " + sent.Sql, connection);
         explain.Parameters.AddRange(sent.Parameters);
         var plan = new List<string>();
         await using var reader = await explain.ExecuteReaderAsync(Ct);
@@ -359,7 +405,7 @@ public class SlugLookupIndexTests
             plan.Add(reader.GetString(0));
         }
 
-        return string.Join('\n', plan);
+        return (string.Join('\n', plan), walled);
     }
 
     [Fact]
@@ -433,6 +479,87 @@ public class SlugLookupIndexTests
         (await database.IsTrueAsync(PublicMayCall)).Should().BeTrue("the migration grants it");
     }
 
+    [Fact]
+    public async Task Db_assert_still_fails_on_anything_else_added_to_the_content_table()
+    {
+        await using var database = await MigrationScratchDatabase.CreateAsync(_factory, started: false);
+        await using var app = await StartAsync(database.ConnectionString);
+        var store = app.Services.GetRequiredService<IDocumentStore>();
+        (await SlugKey.OtherExtrasAsync(store, Ct)).Should().BeEmpty("the slug column and its index belong there");
+
+        await database.ExecuteAsync("alter table public.mt_doc_contents add column extra text");
+        await database.ExecuteAsync("create index extra_idx on public.mt_doc_contents (id)");
+        (await SlugKey.OtherExtrasAsync(store, Ct)).Should().BeEquivalentTo("column extra", "index extra_idx");
+
+        var printed = new StringWriter();
+        var error = Console.Error;
+        Console.SetError(printed);
+        try
+        {
+            (await app.RunBarakoCommandsAsync(["db-assert"])).Should().Be(1);
+        }
+        finally
+        {
+            Console.SetError(error);
+        }
+
+        printed.ToString().Should().Contain("index extra_idx");
+    }
+
+    /// <summary>The refresh docs/migrations.md gives, run as the app role with the wall on and no tenant set.</summary>
+    [Fact]
+    public async Task The_documented_refresh_rewrites_the_key_in_every_tenant_with_the_wall_on()
+    {
+        var docs = await File.ReadAllTextAsync(Path.Combine(RepoPaths.Root, "docs", "migrations.md"), Ct);
+        var refresh = Regex.Match(docs, @"DO \$refresh\$.*?\$refresh\$;", RegexOptions.Singleline).Value;
+        refresh.Should().NotBeEmpty();
+        await using var app = await EnforcedDatabaseHost.BuildAsync(
+            _factory.ConnectionString, Ct, modules => modules.Discover = false);
+        var store = app.Services.GetRequiredService<IDocumentStore>();
+        var type = Name("refresh-");
+        var held = new[] { Name("t-"), Name("t-") }.Select(tenant => (Tenant: tenant, Entry: Entry(type, Slug("hello")))).ToList();
+        foreach (var (tenant, entry) in held)
+        {
+            await SaveAsync(store, tenant, entry);
+        }
+
+        await using var connection = store.Storage.Database.CreateConnection();
+        await connection.OpenAsync(Ct);
+        async Task<object?> RunAsync(string sql)
+        {
+            await using var command = new NpgsqlCommand(sql, connection);
+            return await command.ExecuteScalarAsync(Ct);
+        }
+
+        // A function that answers differently, as lower() may after a collation library upgrade.
+        var original = (string)(await RunAsync("select pg_get_functiondef('public.barako_entry_slug_key(jsonb)'::regprocedure)"))!;
+        await RunAsync("create or replace function public.barako_entry_slug_key(data jsonb) returns text "
+                       + "language sql immutable as 'select ''stale''::text'");
+        await using (var plain = new NpgsqlCommand("update public.mt_doc_contents set data = data", connection))
+        {
+            (await plain.ExecuteNonQueryAsync(Ct)).Should().Be(0, "the wall hides every row from a statement with no tenant");
+        }
+
+        await RunAsync(refresh);
+        foreach (var (tenant, _) in held)
+        {
+            await using var session = store.QuerySession(tenant);
+            (await FindAsync(session, type, DeliveryQuery.EntryBySlugSql(session, type, "Slug", "hello"))).Should().BeEmpty();
+        }
+
+        await RunAsync(original);
+        await RunAsync(refresh);
+        foreach (var (tenant, entry) in held)
+        {
+            await using var session = store.QuerySession(tenant);
+            (await FindAsync(session, type, DeliveryQuery.EntryBySlugSql(session, type, "Slug", "hello")))
+                .Should().Equal(entry.Id);
+        }
+
+        (await RunAsync("select relforcerowsecurity from pg_class where oid = 'public.mt_doc_contents'::regclass"))
+            .Should().Be(true, "the refresh puts the wall back");
+    }
+
     private static async Task<string> MigrationAsync(string file) =>
         await File.ReadAllTextAsync(Path.Combine(RepoPaths.Root, "migrations", "6.0.0", file), Ct);
 
@@ -496,7 +623,7 @@ public class SlugLookupIndexTests
         while (await reader.ReadAsync(Ct))
         {
             // The body keeps the line endings and indent of whoever wrote it, which says nothing.
-            shape.Add(System.Text.RegularExpressions.Regex.Replace(reader.GetString(0), @"\s+", " "));
+            shape.Add(Regex.Replace(reader.GetString(0), @"\s+", " "));
         }
 
         return [.. shape];

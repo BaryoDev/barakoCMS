@@ -16,7 +16,9 @@ namespace barakoCMS.Infrastructure.Migrations;
 /// every new table as drift and the upgrade notes said not to start. This is the same creation,
 /// done by <c>db-migrate</c>. Only deltas Marten classifies as <see cref="SchemaPatchDifference.Create"/>
 /// are applied. A table that exists with an extra or missing index, or a changed column, is an
-/// update delta, so it is left as it is and <c>db-assert</c> still fails on it.
+/// update delta, so it is left as it is and <c>db-assert</c> still fails on it. An extra column or
+/// index on the content table is no delta at all, because that table is add only, and
+/// <c>db-assert</c> fails on it through <c>SlugKey.OtherExtrasAsync</c>.
 /// </remarks>
 internal static class MissingSchemaObjects
 {

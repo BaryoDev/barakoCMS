@@ -68,7 +68,7 @@ public static class ServiceCollectionExtensions
         AddSecurityServices(services);
         AddCaches(services);
 
-        AddMartenStore(services, configuration, modules);
+        AddContentStore(services, configuration, modules);
         TenantDocumentServices.Add(services, configuration);
 
         AddOutboundHttp(services, configuration);
@@ -1138,6 +1138,8 @@ public static class ServiceCollectionExtensions
 
     private static void MapIdentityAndSettingsDocuments(StoreOptions options)
     {
+        options.Storage.Add(new barakoCMS.Infrastructure.Schema.SlugKeySchema(options));
+
         // Unique on the normalised values, because that is what every lookup compares. Indexed on
         // the stored Username and Email, two accounts could hold "A@example.com" and
         // "a@example.com": two values to the index, one to the query that checked first. An
@@ -1703,6 +1705,15 @@ public static class ServiceCollectionExtensions
         options.Listeners.Add(sp.GetRequiredService<barakoCMS.Infrastructure.Realtime.ContentTopicCatalog>());
     }
 
+    private static void AddContentStore(
+        IServiceCollection services,
+        IConfiguration configuration,
+        IReadOnlyList<IBarakoModule> modules)
+    {
+        AddMartenStore(services, configuration, modules);
+        KeepSlugKeyColumn(services);
+    }
+
     private static void AddMartenStore(
         IServiceCollection services,
         IConfiguration configuration,
@@ -1778,7 +1789,6 @@ public static class ServiceCollectionExtensions
             }
 
             MapContentDocuments(options);
-            options.Storage.Add(new barakoCMS.Infrastructure.Schema.SlugKeySchema(options));
             MapIdentityAndSettingsDocuments(options);
             MapTenantScopedDocuments(options, configuration);
             MapMissedWorkflowTriggers(options);
@@ -1821,8 +1831,6 @@ public static class ServiceCollectionExtensions
         // registers a hosted service that runs during app.Run(), but the seeders run before that, so
         // with CreateOnly's no-on-demand-DDL they'd hit tables that don't exist yet on a fresh
         // database.
-
-        KeepSlugKeyColumn(services);
     }
 
     /// <summary>

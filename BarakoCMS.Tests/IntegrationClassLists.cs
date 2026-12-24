@@ -779,6 +779,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.SignedLinkServiceTests"] = "SignedLinkServiceTests.cs",
         ["BarakoCMS.Tests.SiteShareLinksMigrationTests"] = "SiteShareLinksMigrationTests.cs",
         ["BarakoCMS.Tests.SitemapTests"] = "SitemapTests.cs",
+        ["BarakoCMS.Tests.SlugLookupIndexTests"] = "SlugLookupIndexTests.cs",
         ["BarakoCMS.Tests.SlugLookupPushdownTests"] = "SlugLookupPushdownTests.cs",
         ["BarakoCMS.Tests.SlugUniquenessTests"] = "SlugUniquenessTests.cs",
         ["BarakoCMS.Tests.StartupSeedReadinessTests"] = "StartupSeedReadinessTests.cs",
