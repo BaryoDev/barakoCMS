@@ -973,27 +973,30 @@ public class TenantImportEntryTests : IAsyncLifetime
 
         // The parent is saved here, by a person, so it is not the one the runner holds back: the guard under test is the target's.
         var run = WorkflowRunQueue.NewRun(parent, entry.Id, Type, WorkflowEvents.Manual, eventSequence: 0);
-        await using (var write = Store.LightweightSession(s.Handle))
+        await _fixture.WithWorkflowRunnersPausedAsync(async () =>
         {
-            write.Store(parent);
-            write.Insert(run);
-            await write.SaveChangesAsync(Ct);
-        }
-
-        for (var pass = 0; pass < 5; pass++)
-        {
-            await ActivatorUtilities.CreateInstance<WorkflowRunner>(Host.Services).RunOnceAsync(Ct);
-            await using var read = Store.QuerySession(s.Handle);
-            var stored = (await read.LoadAsync<WorkflowRun>(run.Id, Ct))!;
-            if (stored.Actions[0].Status == AttemptStatus.Failed)
+            await using (var write = Store.LightweightSession(s.Handle))
             {
-                stored.Actions[0].Error.Should().Contain($"The workflow '{target.Name}': {ScheduledRunIdentity.ImportedWorkflowRefusal}");
-                (await read.Query<WorkflowRun>().CountAsync(Ct)).Should().Be(1, "only the parent's run is there, no run was staged for the target");
-                return;
+                write.Store(parent);
+                write.Insert(run);
+                await write.SaveChangesAsync(Ct);
             }
-        }
 
-        Assert.Fail("the run was never attempted");
+            for (var pass = 0; pass < 5; pass++)
+            {
+                await ActivatorUtilities.CreateInstance<WorkflowRunner>(Host.Services).RunOnceAsync(Ct);
+                await using var read = Store.QuerySession(s.Handle);
+                var stored = (await read.LoadAsync<WorkflowRun>(run.Id, Ct))!;
+                if (stored.Actions[0].Status == AttemptStatus.Failed)
+                {
+                    stored.Actions[0].Error.Should().Contain($"The workflow '{target.Name}': {ScheduledRunIdentity.ImportedWorkflowRefusal}");
+                    (await read.Query<WorkflowRun>().CountAsync(Ct)).Should().Be(1, "only the parent's run is there, no run was staged for the target");
+                    return;
+                }
+            }
+
+            Assert.Fail("the run was never attempted");
+        }, Ct);
     }
 
     [Fact]
@@ -1004,25 +1007,28 @@ public class TenantImportEntryTests : IAsyncLifetime
         var s = await NewAsync([entry], enableWorkflows: true, workflows: [onCreated]);
         (await RunToEndAsync(s)).State.Should().Be(TenantImportState.Completed);
         var run = WorkflowRunQueue.NewRun(onCreated, entry.Id, Type, WorkflowEvents.Created, eventSequence: 0);
-        await using (var write = Store.LightweightSession(s.Handle))
+        await _fixture.WithWorkflowRunnersPausedAsync(async () =>
         {
-            write.Insert(run);
-            await write.SaveChangesAsync(Ct);
-        }
-
-        for (var pass = 0; pass < 5; pass++)
-        {
-            await ActivatorUtilities.CreateInstance<WorkflowRunner>(Host.Services).RunOnceAsync(Ct);
-            await using var read = Store.QuerySession(s.Handle);
-            var stored = (await read.LoadAsync<WorkflowRun>(run.Id, Ct))!;
-            if (stored.Actions[0].Status == AttemptStatus.Failed)
+            await using (var write = Store.LightweightSession(s.Handle))
             {
-                stored.Actions[0].Error.Should().Contain(ScheduledRunIdentity.ImportedWorkflowRefusal);
-                return;
+                write.Insert(run);
+                await write.SaveChangesAsync(Ct);
             }
-        }
 
-        Assert.Fail("the run was never attempted");
+            for (var pass = 0; pass < 5; pass++)
+            {
+                await ActivatorUtilities.CreateInstance<WorkflowRunner>(Host.Services).RunOnceAsync(Ct);
+                await using var read = Store.QuerySession(s.Handle);
+                var stored = (await read.LoadAsync<WorkflowRun>(run.Id, Ct))!;
+                if (stored.Actions[0].Status == AttemptStatus.Failed)
+                {
+                    stored.Actions[0].Error.Should().Contain(ScheduledRunIdentity.ImportedWorkflowRefusal);
+                    return;
+                }
+            }
+
+            Assert.Fail("the run was never attempted");
+        }, Ct);
     }
 
     // ---------------------------------------------------------------- origin numbers

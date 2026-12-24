@@ -651,17 +651,17 @@ public class WorkflowWaitTests(IntegrationTestFixture fixture)
             await runner.RunOnceAsync(Ct);
             await runner.RunOnceAsync(Ct);
             await runner.RunOnceAsync(Ct);
+
+            var all = new[] { await _harness.LoadRunAsync(first.Id), await _harness.LoadRunAsync(second.Id) };
+            all.Count(r => r.Status == RunStatus.Parked).Should().Be(1, "one of the two fits under the bound");
+
+            var refused = all.Single(r => r.Status != RunStatus.Parked).Actions[0];
+            refused.Status.Should().Be(AttemptStatus.Pending, "a refused park is tried again after the usual backoff");
+            refused.Error.Should().Contain("runs waiting");
+            refused.Attempts.Should().Be(1);
+            refused.NextAttemptAt.Should().BeAfter(DateTimeOffset.UtcNow);
+            refused.Wait.Should().BeNull("a refused park stores no wait");
         });
-
-        var all = new[] { await _harness.LoadRunAsync(first.Id), await _harness.LoadRunAsync(second.Id) };
-        all.Count(r => r.Status == RunStatus.Parked).Should().Be(1, "one of the two fits under the bound");
-
-        var refused = all.Single(r => r.Status != RunStatus.Parked).Actions[0];
-        refused.Status.Should().Be(AttemptStatus.Pending, "a refused park is tried again after the usual backoff");
-        refused.Error.Should().Contain("runs waiting");
-        refused.Attempts.Should().Be(1);
-        refused.NextAttemptAt.Should().BeAfter(DateTimeOffset.UtcNow);
-        refused.Wait.Should().BeNull("a refused park stores no wait");
     }
 
     [Fact]
@@ -856,13 +856,13 @@ public class WorkflowWaitTests(IntegrationTestFixture fixture)
 
             using var scope = fixture.Services.CreateScopeForTenant(other);
             woken = await scope.ServiceProvider.GetRequiredService<IWorkflowWaits>().SignalAsync("Iso.Kind", key, null, null, Ct);
+
+            woken.Should().Be(1, "the run on the key in the signal's own tenant is resumed");
+            (await _harness.LoadRunAsync(here.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked, "the same key in another tenant is another wait");
+
+            await using var session = _harness.Store.QuerySession(other);
+            (await session.LoadAsync<WorkflowRun>(there.Id, Ct))!.Actions[0].Status.Should().Be(AttemptStatus.Pending);
         });
-
-        woken.Should().Be(1, "the run on the key in the signal's own tenant is resumed");
-        (await _harness.LoadRunAsync(here.Id)).Actions[0].Status.Should().Be(AttemptStatus.Parked, "the same key in another tenant is another wait");
-
-        await using var session = _harness.Store.QuerySession(other);
-        (await session.LoadAsync<WorkflowRun>(there.Id, Ct))!.Actions[0].Status.Should().Be(AttemptStatus.Pending);
     }
 
     /// <summary>
