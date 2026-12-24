@@ -681,7 +681,7 @@
           "AspNetCore.HealthChecks.Npgsql": "[9.0.0, )",
           "AspNetCore.HealthChecks.System": "[9.0.0, )",
           "BCrypt.Net-Next": "[4.2.0, )",
-          "BarakoCMS.Abstractions": "[5.10.2, )",
+          "BarakoCMS.Abstractions": "[5.10.3, )",
           "Carom": "[2.1.0, )",
           "Carom.Extensions": "[2.1.0, )",
           "Cronos": "[0.13.0, )",
@@ -722,8 +722,8 @@
       "barakocms.ai": {
         "type": "Project",
         "dependencies": {
-          "BarakoCMS": "[5.10.2, )",
-          "BarakoCMS.Abstractions": "[5.10.2, )",
+          "BarakoCMS": "[5.10.3, )",
+          "BarakoCMS.Abstractions": "[5.10.3, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.23.0, )"
         }
@@ -731,8 +731,8 @@
       "barakocms.diagnostics": {
         "type": "Project",
         "dependencies": {
-          "BarakoCMS": "[5.10.2, )",
-          "BarakoCMS.Abstractions": "[5.10.2, )",
+          "BarakoCMS": "[5.10.3, )",
+          "BarakoCMS.Abstractions": "[5.10.3, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.23.0, )"
         }
@@ -740,15 +740,15 @@
       "barakocms.email.smtp": {
         "type": "Project",
         "dependencies": {
-          "BarakoCMS.Abstractions": "[5.10.2, )",
+          "BarakoCMS.Abstractions": "[5.10.3, )",
           "MailKit": "[4.18.2, )"
         }
       },
       "barakocms.externalauth": {
         "type": "Project",
         "dependencies": {
-          "BarakoCMS": "[5.10.2, )",
-          "BarakoCMS.Abstractions": "[5.10.2, )",
+          "BarakoCMS": "[5.10.3, )",
+          "BarakoCMS.Abstractions": "[5.10.3, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.23.0, )"
         }
@@ -756,8 +756,8 @@
       "barakocms.featureflags": {
         "type": "Project",
         "dependencies": {
-          "BarakoCMS": "[5.10.2, )",
-          "BarakoCMS.Abstractions": "[5.10.2, )",
+          "BarakoCMS": "[5.10.3, )",
+          "BarakoCMS.Abstractions": "[5.10.3, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.23.0, )"
         }
@@ -765,8 +765,8 @@
       "barakocms.files": {
         "type": "Project",
         "dependencies": {
-          "BarakoCMS": "[5.10.2, )",
-          "BarakoCMS.Abstractions": "[5.10.2, )",
+          "BarakoCMS": "[5.10.3, )",
+          "BarakoCMS.Abstractions": "[5.10.3, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
           "SkiaSharp": "[4.156.1, )",
           "SkiaSharp.NativeAssets.Linux.NoDependencies": "[4.156.1, )",
@@ -777,7 +777,7 @@
         "type": "Project",
         "dependencies": {
           "AWSSDK.S3": "[3.7.511.8, )",
-          "BarakoCMS.Abstractions": "[5.10.2, )",
+          "BarakoCMS.Abstractions": "[5.10.3, )",
           "BarakoCMS.Files": "[5.2.4, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.23.0, )"
@@ -786,8 +786,8 @@
       "barakocms.import": {
         "type": "Project",
         "dependencies": {
-          "BarakoCMS": "[5.10.2, )",
-          "BarakoCMS.Abstractions": "[5.10.2, )",
+          "BarakoCMS": "[5.10.3, )",
+          "BarakoCMS.Abstractions": "[5.10.3, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.23.0, )",
           "Talaan": "[0.4.0, )"
@@ -796,8 +796,8 @@
       "barakocms.pages": {
         "type": "Project",
         "dependencies": {
-          "BarakoCMS": "[5.10.2, )",
-          "BarakoCMS.Abstractions": "[5.10.2, )",
+          "BarakoCMS": "[5.10.3, )",
+          "BarakoCMS.Abstractions": "[5.10.3, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.23.0, )"
         }
@@ -805,8 +805,8 @@
       "barakocms.portability": {
         "type": "Project",
         "dependencies": {
-          "BarakoCMS": "[5.10.2, )",
-          "BarakoCMS.Abstractions": "[5.10.2, )",
+          "BarakoCMS": "[5.10.3, )",
+          "BarakoCMS.Abstractions": "[5.10.3, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.23.0, )",
           "System.IdentityModel.Tokens.Jwt": "[8.23.0, )"
         }

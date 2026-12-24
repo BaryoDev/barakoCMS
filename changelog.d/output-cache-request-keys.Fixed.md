@@ -1,1 +1,0 @@
-- **Requests that cannot be keyed skip the output cache.** They run as they would with no cache, on public delivery reads and on the redirect lookup. A repeated query parameter is now read in the order it was sent, and a request whose repeated values are not in sorted order is no longer cached.

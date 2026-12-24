@@ -1,1 +1,0 @@
-- **A request waiting on a large cached read gets the whole response.** When a public read or a redirect lookup was larger than the output cache keeps (`Delivery:ResponseCache:MaxBodyKilobytes`, 512 by default), a request made while it was being written could get an empty body.

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.10.3] - 2026-12-25
+
+This release fixes the output cache on public reads and redirect lookups and carries nothing else. The API contract version stays at 16 (`ApiContract.Version`), the delivery contract at 10 and the module contract at 1. There are no migrations. Only the core, the contract package, the testing package and the template package change version.
+
+### Fixed
+
+- **A request waiting on a large cached read gets the whole response.** When a public read or a redirect lookup was larger than the output cache keeps (`Delivery:ResponseCache:MaxBodyKilobytes`, 512 by default), a request made while it was being written could get an empty body.
+- **Requests that cannot be keyed skip the output cache.** They run as they would with no cache, on public delivery reads and on the redirect lookup. A repeated query parameter is now read in the order it was sent, and a request whose repeated values are not in sorted order is no longer cached.
+
 ## [5.10.2] - 2026-12-24
 
 This is a security release. It carries two fixes and nothing else. The API contract version stays at 16 (`ApiContract.Version`), the delivery contract at 10 and the module contract at 1. There are no migrations. Only the core, the contract package, the testing package and the template package change version.
