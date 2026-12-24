@@ -650,7 +650,9 @@ internal class ListPublishedEndpoint(
     {
         var plain = query is { Filters.Count: 0, Sort: null, Near: null } && req.ChangedSince is null;
         if (plain && barakoCMS.Infrastructure.Schema.ListColumns.IsReady(session.DocumentStore))
+        {
             return await PublicListSql.ReadAsync(session, type, member, req.Skip, req.Take, ct);
+        }
 
         var baseQuery = Matching(type, query, req.ChangedSince, member);
 
