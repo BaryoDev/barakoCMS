@@ -30,6 +30,9 @@ public sealed record ConnectorCallResult(bool Succeeded, int? StatusCode, long E
     /// </summary>
     public bool OutputsFailed { get; init; }
 
+    /// <summary>Nothing was sent: the connector's credential could not be put on the request.</summary>
+    public bool NotSent { get; init; }
+
     public string Describe() => StatusCode is { } code
         ? $"HTTP {code} in {ElapsedMs} ms"
         : $"{Error ?? "failed"} after {ElapsedMs} ms";
@@ -298,12 +301,14 @@ internal sealed class ConnectorSender(
         // when it is sent is the case a check here could not see.
         var client = httpClientFactory.CreateClient(HttpClientNames.ExternalApi);
 
-        using var request = BuildRequest(composed, target);
+        // A poll is one try (issue #1203): the next tick is its retry. The resend with a new token is built the same.
+        TimeSpan? oneTry = capture?.Status is null ? null : Features.Workflows.WorkflowWaitLimits.PollTryTimeLimit;
+        using var request = BuildRequest(composed, target, oneTry);
 
         var attached = await TryAttachAuthAsync(request, connector, ct);
         if (attached is not null)
         {
-            return new ConnectorCallResult(false, null, 0, attached);
+            return new ConnectorCallResult(false, null, 0, attached) { NotSent = true };
         }
 
         draft?.Sending(request);
@@ -319,7 +324,7 @@ internal sealed class ConnectorSender(
         {
             using var first = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             using var again = await RetryWithNewTokenAsync(client, connector, request, first,
-                () => BuildRequest(composed, target), HttpCompletionOption.ResponseHeadersRead, ct, draft);
+                () => BuildRequest(composed, target, oneTry), HttpCompletionOption.ResponseHeadersRead, ct, draft);
             var response = again ?? first;
 
             var answer = await ReadAnswerAsync(response, bounded, draft, ct);
@@ -825,9 +830,13 @@ internal sealed class ConnectorSender(
         return request;
     }
 
-    private HttpRequestMessage BuildRequest(ComposedRequest composed, Uri target)
+    private HttpRequestMessage BuildRequest(ComposedRequest composed, Uri target, TimeSpan? oneTry = null)
     {
         var request = Tagged(new HttpRequestMessage(new HttpMethod(composed.Method), target));
+        if (oneTry is { } within)
+        {
+            request.Options.Set(OutboundResilienceHandler.OneTry, within);
+        }
 
         foreach (var (name, value) in composed.Headers)
         {

@@ -341,7 +341,8 @@ internal sealed class PollWaitTrigger(
     {
         if (result.StatusCode is not { } status)
         {
-            return WorkflowPollResult.Bad(WorkflowPollOutcome.TimedOut);
+            // A request that never left is not a service that did not answer.
+            return WorkflowPollResult.Bad(result.NotSent ? WorkflowPollOutcome.Unknown : WorkflowPollOutcome.TimedOut);
         }
 
         if (status is < 200 or > 299)
