@@ -106,8 +106,7 @@ public class SchoolRecordTests(SchoolHost host)
         var learner = await school.AddLearnerAsync("Una");
         var enrolment = await school.ApplyAsync(learner);
 
-        var second = await CreateAsync(school.Registrar, SchoolTypes.Enrolment, new { Learner = learner, SchoolYear = school.Year, GradeLevel = 8 });
-        second.IsSuccessStatusCode.Should().BeFalse();
+        await ShouldBeAsync(await CreateAsync(school.Registrar, SchoolTypes.Enrolment, school.ApplicationData(learner)), HttpStatusCode.BadRequest);
         await ShouldBeAsync(await school.UpdateAsync(school.Registrar, enrolment, ("Learner", await school.AddLearnerAsync("Pangalawa"))), HttpStatusCode.BadRequest);
         await ShouldBeAsync(await school.UpdateAsync(school.Registrar, enrolment, ("GradeLevel", 8)), HttpStatusCode.BadRequest);
         (await ListIdsAsync(school.Registrar, SchoolTypes.Enrolment)).Should().Equal(enrolment);

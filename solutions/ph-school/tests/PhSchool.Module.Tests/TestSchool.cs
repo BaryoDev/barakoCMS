@@ -12,6 +12,8 @@ namespace PhSchool.Module.Tests;
 /// <summary>One invented school with its staff signed in, set up through the API the way a real one is.</summary>
 internal sealed class TestSchool
 {
+    private static int _references;
+
     private readonly SchoolHost _host;
 
     private TestSchool(SchoolHost host, string slug)
@@ -48,7 +50,7 @@ internal sealed class TestSchool
         school.Principal = await school.SignInAsync(SchoolRoles.Principal);
         school.Auditor = await school.SignInAsync(SchoolRoles.Auditor);
 
-        school.Year = await school.AddAsync(school.Registrar, SchoolTypes.SchoolYear, new { StartYear = 2027 });
+        school.Year = await school.AddAsync(school.Registrar, SchoolTypes.SchoolYear, new { StartYear = 2027, AgeCutOff = "2027-10-31" });
         school.Term = await school.AddAsync(school.Registrar, SchoolTypes.Term, new
         {
             SchoolYear = school.Year, Number = 1, Name = "First term", StartsOn = "2027-06-14", EndsOn = "2027-09-10",
@@ -60,9 +62,9 @@ internal sealed class TestSchool
 
     public Task<HttpClient> SignInAsync(SeededRole role) => _host.CreateClientAsync([role.Name], Slug, Ct);
 
-    public Task<Guid> AddSectionAsync(string name, HttpClient adviser, int gradeLevel = 7) => AddAsync(Registrar, SchoolTypes.Section, new
+    public Task<Guid> AddSectionAsync(string name, HttpClient adviser, int capacity = 40) => AddAsync(Registrar, SchoolTypes.Section, new
     {
-        Name = name, GradeLevel = gradeLevel, SchoolYear = Year, Adviser = UserIdOf(adviser),
+        Name = name, GradeLevel = 7, SchoolYear = Year, Adviser = UserIdOf(adviser), Capacity = capacity,
     });
 
     public async Task<Guid> AddClassAsync(Guid section, HttpClient teacher, string subjectCode)
@@ -93,18 +95,32 @@ internal sealed class TestSchool
         return data;
     }
 
-    public async Task<Guid> ApplyAsync(Guid learner, Guid? section = null) => await AddAsync(Registrar, SchoolTypes.Enrolment, new
+    public Task<Guid> ApplyAsync(Guid learner, Guid? section = null) =>
+        AddAsync(Registrar, SchoolTypes.Enrolment, ApplicationData(learner, section));
+
+    public Dictionary<string, object> ApplicationData(Guid learner, Guid? section = null) => new()
     {
-        Learner = learner, SchoolYear = Year, GradeLevel = 7, Section = section ?? Section,
-    });
+        ["Learner"] = learner, ["SchoolYear"] = Year, ["GradeLevel"] = 7, ["Section"] = section ?? Section, ["Origin"] = "new",
+    };
+
+    /// <summary>An enrolment with its fees charged and its assessment done, one step from being enrolled.</summary>
+    public async Task<Guid> AssessedAsync(Guid learner, Guid? section = null)
+    {
+        var enrolment = await ApplyAsync(learner, section);
+        await AddAsync(Cashier, SchoolTypes.LedgerEntry, Entry(enrolment, "charge", 1000.50m));
+        await ShouldBeAsync(await StepAsync(Registrar, enrolment, "Assessed", "2027-06-10"), HttpStatusCode.OK);
+        return enrolment;
+    }
 
     public async Task<Guid> EnrolAsync(Guid learner, Guid? section = null)
     {
-        var enrolment = await ApplyAsync(learner, section);
-        await ShouldBeAsync(await MoveAsync(Registrar, enrolment, "Assess"), HttpStatusCode.OK);
-        await ShouldBeAsync(await MoveAsync(Registrar, enrolment, "Enrol", new { EnrolledOn = "2027-06-14" }), HttpStatusCode.OK);
+        var enrolment = await AssessedAsync(learner, section);
+        await ShouldBeAsync(await StepAsync(Registrar, enrolment, "Enrolled", "2027-06-14"), HttpStatusCode.OK);
         return enrolment;
     }
+
+    public static Task<HttpResponseMessage> StepAsync(HttpClient caller, Guid enrolment, string to, string? on, string? reason = null, Guid? sectionId = null) =>
+        caller.PostAsJsonAsync($"/api/schools/enrolments/{enrolment}/steps", new { to, on, reason, sectionId }, Ct);
 
     public Task<Guid> AddItemAsync(decimal highest = 20, Guid? inClass = null) =>
         AddAsync(Teacher, SchoolTypes.ClassRecordItem, ItemData(inClass ?? Class, highest));
@@ -120,6 +136,11 @@ internal sealed class TestSchool
         {
             ["Enrolment"] = enrolment, ["Kind"] = kind, ["Amount"] = amount, ["EntryDate"] = "2027-06-15",
         };
+        if (kind != "payment")
+        {
+            data["ReferenceNumber"] = $"SAMPLE-{Interlocked.Increment(ref _references)}";
+        }
+
         if (voids is { } id)
         {
             data["Voids"] = id;

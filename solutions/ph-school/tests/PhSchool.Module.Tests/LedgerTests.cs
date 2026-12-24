@@ -90,6 +90,7 @@ public class LedgerTests(SchoolHost host)
             ["delete"] = (s, c) => s.Delete(c),
             ["delete by id"] = (s, c) => s.Delete<Content>(c.Id),
             ["unnumbered payment"] = (s, c) => s.Store(Copy(c, "payment", null)),
+            ["unplaced charge"] = (s, c) => { var copy = Copy(c, "charge", null); copy.Data.Remove("Sequence"); s.Store(copy); },
             ["numbered charge"] = (s, c) => s.Store(Copy(c, "charge", "PAY-000900")),
             ["misspelled type"] = (s, c) => s.Store(Copy(c, "charge", null, "Ledger-Entry")),
         };
@@ -109,7 +110,7 @@ public class LedgerTests(SchoolHost host)
     public async Task Payment_numbers_have_no_gap_after_refused_and_dry_run_payments()
     {
         var school = await OpenAsync(host);
-        var enrolment = await school.EnrolAsync(await school.AddLearnerAsync());
+        var enrolment = await school.ApplyAsync(await school.AddLearnerAsync());
         var good = Entry(enrolment, "payment", 100.25m);
 
         var first = await school.AddAsync(school.Cashier, SchoolTypes.LedgerEntry, good);
@@ -143,7 +144,7 @@ public class LedgerTests(SchoolHost host)
     public async Task A_cashier_cannot_choose_a_payment_number()
     {
         var school = await OpenAsync(host);
-        var enrolment = await school.EnrolAsync(await school.AddLearnerAsync());
+        var enrolment = await school.ApplyAsync(await school.AddLearnerAsync());
         var data = (Dictionary<string, object>)Entry(enrolment, "payment", 100m);
         data["Number"] = "PAY-999999";
 
@@ -156,8 +157,8 @@ public class LedgerTests(SchoolHost host)
     public async Task A_void_matches_the_entry_it_voids_and_happens_once()
     {
         var school = await OpenAsync(host);
-        var enrolment = await school.EnrolAsync(await school.AddLearnerAsync("Una"));
-        var other = await school.EnrolAsync(await school.AddLearnerAsync("Pangalawa"));
+        var enrolment = await school.ApplyAsync(await school.AddLearnerAsync("Una"));
+        var other = await school.ApplyAsync(await school.AddLearnerAsync("Pangalawa"));
         var charge = await school.AddAsync(school.Cashier, SchoolTypes.LedgerEntry, Entry(enrolment, "charge", 250.75m));
 
         foreach (var wrong in new[]
@@ -181,7 +182,7 @@ public class LedgerTests(SchoolHost host)
     }
 
     private static async Task<Guid> PostedChargeAsync(TestSchool school) =>
-        await school.AddAsync(school.Cashier, SchoolTypes.LedgerEntry, Entry(await school.EnrolAsync(await school.AddLearnerAsync()), "charge", 1000.50m));
+        await school.AddAsync(school.Cashier, SchoolTypes.LedgerEntry, Entry(await school.ApplyAsync(await school.AddLearnerAsync()), "charge", 1000.50m));
 
     private async Task<HttpClient> SuperAdminAsync(TestSchool school)
     {

@@ -21,7 +21,7 @@ public static class SchoolTypeDefinitions
     public static IReadOnlyList<ContentTypeDefinition> All() =>
     [
         Profile(), SchoolYear(), Term(), Section(), Subject(), Class(),
-        Learner(), Guardian(), LearnerDocument(), Enrolment(),
+        DocumentRequirement(), Learner(), Guardian(), LearnerDocument(), Enrolment(),
         ClassRecordItem(), Score(), AttendanceDay(),
         FeeScheduleLine(), SubsidyGrant(), BillingLine(), LedgerEntry(),
     ];
@@ -44,7 +44,7 @@ public static class SchoolTypeDefinitions
     private static ContentTypeDefinition SchoolYear() => Type(
         SchoolTypes.SchoolYear, "School year", "Named by the calendar year it starts in.",
         [OneEach("OneEntryPerYear", "StartYear")],
-        Whole("StartYear", 1900, 2200).Required(), Date("StartsOn"), Date("EndsOn"));
+        Whole("StartYear", 1900, 2200).Required(), Date("StartsOn"), Date("EndsOn"), Date("AgeCutOff").Required());
 
     private static ContentTypeDefinition Term() => Type(
         SchoolTypes.Term, "Term", "One term of a school year. How many there are is the number of entries.",
@@ -56,7 +56,8 @@ public static class SchoolTypeDefinitions
         SchoolTypes.Section, "Section", "A group of learners in one grade level for one school year.",
         [OneEach("OneSectionPerName", "SchoolYear", "GradeLevel", "Name")],
         Text("Name").Required(), Whole("GradeLevel", 0, 12).Required(),
-        Reference("SchoolYear", SchoolTypes.SchoolYear).Required(), UserId("Adviser"), Text("AdviserName"));
+        Reference("SchoolYear", SchoolTypes.SchoolYear).Required(), UserId("Adviser"), Text("AdviserName"),
+        Whole("Capacity", 1, 500));
 
     private static ContentTypeDefinition Subject() => Type(
         SchoolTypes.Subject, "Subject", "A learning area the school teaches.",
@@ -73,7 +74,7 @@ public static class SchoolTypeDefinitions
         SchoolTypes.Learner, "Learner", "A child the school keeps records for.",
         Text("Lrn", 12, "^[0-9]{12}$").OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal, SchoolRoles.Auditor),
         Text("LastName").Required(), Text("FirstName").Required(), Text("MiddleName"), Text("NameExtension", 20),
-        Choice("Sex", ("male", "Male"), ("female", "Female")).Required(),
+        Choice("Sex", Choices.Sexes.Keys).Required(),
         Date("BirthDate").Required().OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal),
         Text("Address", 500).OnlyFor(SchoolRoles.Registrar),
         Text("HealthNotes", 2000).OnlyFor(SchoolRoles.Registrar));
@@ -89,17 +90,30 @@ public static class SchoolTypeDefinitions
         SchoolTypes.LearnerDocument, "Learner document", "One item of a learner's document checklist.",
         [OneEach("OneItemPerKind", "Learner", "Kind")],
         Reference("Learner", SchoolTypes.Learner).Required(), Text("Kind", 60).Required(),
-        Choice("Status", ("pending", "Pending"), ("received", "Received"), ("waived", "Waived")).Required(),
+        Choice("Status", "pending", "received", "waived").Required(),
         Date("ReceivedOn"), Text("Remarks", 500));
+
+    private static ContentTypeDefinition DocumentRequirement() => Type(
+        SchoolTypes.DocumentRequirement, "Document requirement", "A paper the school asks for, and the step that waits for it.",
+        [OneEach("OneRequirementPerCode", "SchoolYear", "Code")],
+        Reference("SchoolYear", SchoolTypes.SchoolYear).Required(), Text("Code", 60).Required(), Text("Name").Required(),
+        Choice("NeededFor", Choices.DocumentSteps.Keys).Required(), YesNo("Blocks").Required(),
+        Whole("FromGrade", 0, 12), Whole("ToGrade", 0, 12), Choice("Origin", Choices.Origins.Keys));
 
     private static ContentTypeDefinition Enrolment()
     {
+        // A learner who left can enrol again in the same year, so EnrolmentHook decides whether the
+        // year is taken. This rule holds the part one state can say, whatever route a write takes.
+        var oneEnrolled = OneEach("OneEnrolledPerYear", "Learner", "SchoolYear");
+        oneEnrolled.WhenState = nameof(EnrolmentStatus.Enrolled);
+
         var type = Type(
             SchoolTypes.Enrolment, "Enrolment", "One learner in one school year.",
-            [OneEach("OneEnrolmentPerYear", "Learner", "SchoolYear")],
+            [oneEnrolled],
             Reference("Learner", SchoolTypes.Learner).Required(), Reference("SchoolYear", SchoolTypes.SchoolYear).Required(),
             Whole("GradeLevel", 0, 12).Required(), Reference("Section", SchoolTypes.Section),
-            Date("EnrolledOn"), Date("LeftOn"),
+            Choice("Origin", Choices.Origins.Keys).Required(),
+            Date("AssessedOn"), Date("EnrolledOn"), Date("CompletedOn"), Date("LeftOn"),
             Text("LeaveReason", 500).OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal));
         type.Lifecycle = new LifecycleDefinition
         {
@@ -128,7 +142,7 @@ public static class SchoolTypeDefinitions
         Reference("Enrolment", SchoolTypes.Enrolment).Required(), Reference("Section", SchoolTypes.Section).Required(),
         // Text and not a date: a uniqueness rule cannot compare a date field.
         Text("Day", 10, DayPattern).Required(),
-        Choice("Mark", ("present", "Present"), ("absent", "Absent"), ("late", "Late")).Required(), Text("Remarks", 500));
+        Choice("Mark", "present", "absent", "late").Required(), Text("Remarks", 500));
 
     private static ContentTypeDefinition FeeScheduleLine() => Type(
         SchoolTypes.FeeScheduleLine, "Fee", "One fee of a grade level in a school year.",
@@ -152,12 +166,11 @@ public static class SchoolTypeDefinitions
     {
         var type = Type(
             SchoolTypes.LedgerEntry, "Ledger entry", "One posted line of an enrolment's account. Never edited: a mistake is voided.",
-            [OneEach("OneVoidPerEntry", "Voids")],
+            [OneEach("OneVoidPerEntry", "Voids"), OneEach("OneEntryPerPlace", "Enrolment", "Sequence")],
             Reference("Enrolment", SchoolTypes.Enrolment).Required(),
-            Choice("Kind", ("charge", "Charge"), ("discount", "Discount"), ("subsidy", "Subsidy"),
-                ("payment", "Payment"), ("refund", "Refund"), ("void", "Void")).Required(),
+            Choice("Kind", Choices.LedgerKinds.Keys).Required(),
             Pesos("Amount", 0.01m).Required(), Date("EntryDate").Required(), Text("Description", 500),
-            Text("Number", 40), Text("Method", 40), Text("ReferenceNumber", 100),
+            Text("Number", 40), Whole("Sequence", 1, int.MaxValue), Text("Method", 40), Text("ReferenceNumber", 120), Text("Program", 60),
             Reference("Fee", SchoolTypes.FeeScheduleLine), Reference("Grant", SchoolTypes.SubsidyGrant),
             Reference("Voids", SchoolTypes.LedgerEntry), Text("Reason", 500));
 

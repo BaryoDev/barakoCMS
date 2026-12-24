@@ -1,5 +1,8 @@
 using barakoCMS.Models;
 using PhSchool.Module.ContentTypes;
+using PhSchool.Rules;
+using PhSchool.Rules.Enrolments;
+using PhSchool.Rules.Ledger;
 using PhSchool.Rules.Model;
 
 namespace PhSchool.Module.Mapping;
@@ -23,7 +26,7 @@ public static class SchoolMapper
     {
         var read = new EntryReader(entry, SchoolTypes.Learner);
         var lrn = read.Text("Lrn");
-        if (lrn is not null && !IsLrn(lrn))
+        if (lrn is not null && !Lrn.HasValidFormat(lrn))
         {
             throw read.Unreadable("Lrn", "is not 12 digits");
         }
@@ -35,7 +38,7 @@ public static class SchoolMapper
             read.RequiredText("FirstName"),
             read.Text("MiddleName"),
             read.Text("NameExtension"),
-            read.RequiredOneOf("Sex", ["male", "female"]) == "male" ? Sex.Male : Sex.Female,
+            read.RequiredChoice("Sex", Choices.Sexes),
             read.RequiredDate("BirthDate"));
     }
 
@@ -51,28 +54,95 @@ public static class SchoolMapper
 
     /// <param name="entry">The enrolment.</param>
     /// <param name="schoolYear">The school year entry the enrolment points at.</param>
-    public static Enrolment ToEnrolment(Content entry, Content schoolYear)
+    public static Enrolment ToEnrolment(Content entry, Content schoolYear) =>
+        ToEnrolment(new EntryReader(entry, SchoolTypes.Enrolment), entry.LifecycleState, schoolYear);
+
+    internal static Enrolment ToEnrolment(EntryReader read, string? state, Content schoolYear)
     {
-        var read = new EntryReader(entry, SchoolTypes.Enrolment);
         RefuseOther(read, "SchoolYear", schoolYear);
         return new Enrolment(
-            entry.Id.ToString(),
+            read.EntryId.ToString(),
             read.RequiredReference("Learner").ToString(),
             ToSchoolYear(schoolYear),
             read.RequiredGradeLevel("GradeLevel"),
             read.Reference("Section")?.ToString(),
-            ToStatus(entry, read),
+            ToStatus(read, state),
             read.Date("EnrolledOn"),
             read.Date("LeftOn"));
     }
 
-    internal static bool IsLrn(string text) => text.Length == 12 && text.All(char.IsAsciiDigit);
+    /// <param name="schoolYear">The school year entry.</param>
+    /// <param name="requirements">Every document requirement of that year.</param>
+    public static EnrolmentPolicy ToPolicy(Content schoolYear, IEnumerable<Content> requirements) => new(
+        ToSchoolYear(schoolYear),
+        [.. requirements.Select(ToRequirement)],
+        new AgeCutOff(new EntryReader(schoolYear, SchoolTypes.SchoolYear).RequiredDate("AgeCutOff"), SetBySchool));
+
+    /// <summary>A waived document counts as received: a person decided the school does not need it.</summary>
+    public static IReadOnlyCollection<string> ToDocumentsReceived(IEnumerable<Content> documents) =>
+    [
+        .. documents
+            .Select(d => new EntryReader(d, SchoolTypes.LearnerDocument))
+            .Where(d => d.RequiredText("Status") is "received" or "waived")
+            .Select(d => d.RequiredText("Kind")),
+    ];
+
+    /// <param name="entry">The ledger entry.</param>
+    /// <param name="enrolment">The enrolment it points at, which says whose account and which year.</param>
+    public static LedgerEntry ToLedgerEntry(Content entry, Enrolment enrolment) =>
+        ToLedgerEntry(new EntryReader(entry, SchoolTypes.LedgerEntry), enrolment, entry.Id.ToString());
+
+    internal static LedgerEntry ToLedgerEntry(EntryReader read, Enrolment enrolment, string id)
+    {
+        if (read.RequiredReference("Enrolment").ToString() != enrolment.Id)
+        {
+            throw read.Unreadable("Enrolment", "points at another entry than the one it was read with");
+        }
+
+        return new LedgerEntry(
+            id,
+            enrolment.LearnerId,
+            enrolment.SchoolYear,
+            read.RequiredDate("EntryDate"),
+            // A payment with no receipt number of its own goes by the number the system gave it.
+            read.Text("ReferenceNumber") ?? read.Text("Number") ?? string.Empty,
+            read.RequiredChoice("Kind", Choices.LedgerKinds),
+            read.RequiredPesos("Amount"),
+            read.Text("Description") ?? string.Empty)
+        {
+            SubsidyCode = read.Text("Program"),
+            VoidsEntryId = read.Reference("Voids")?.ToString(),
+            Reason = read.Text("Reason"),
+        };
+    }
+
+    private static readonly RuleSource SetBySchool = new("Set by the school for the year", null, null, RuleStatus.SchoolPolicy);
+
+    private static DocumentRequirement ToRequirement(Content entry)
+    {
+        var read = new EntryReader(entry, SchoolTypes.DocumentRequirement);
+        var from = read.Int("FromGrade") ?? 0;
+        var to = read.Int("ToGrade") ?? 12;
+        if (from < 0 || to > 12 || from > to)
+        {
+            throw read.Unreadable("ToGrade", "is not a grade level from FromGrade to 12");
+        }
+
+        return new DocumentRequirement(
+            read.RequiredText("Code"),
+            read.RequiredText("Name"),
+            read.RequiredChoice("NeededFor", Choices.DocumentSteps),
+            read.RequiredYesNo("Blocks"),
+            [.. Enumerable.Range(from, to - from + 1).Select(g => new GradeLevel(g))],
+            read.Choice("Origin", Choices.Origins) is { } origin ? [origin] : [],
+            SetBySchool);
+    }
 
     // Core reads an entry with no stored state as being in the type's initial state.
-    private static EnrolmentStatus ToStatus(Content entry, EntryReader read) => entry.LifecycleState switch
+    private static EnrolmentStatus ToStatus(EntryReader read, string? state) => state switch
     {
         null => EnrolmentStatus.Applied,
-        { } state when Enum.GetNames<EnrolmentStatus>().Contains(state) => Enum.Parse<EnrolmentStatus>(state),
+        _ when Enum.GetNames<EnrolmentStatus>().Contains(state) => Enum.Parse<EnrolmentStatus>(state),
         _ => throw read.Unreadable("LifecycleState", "is not an enrolment status"),
     };
 

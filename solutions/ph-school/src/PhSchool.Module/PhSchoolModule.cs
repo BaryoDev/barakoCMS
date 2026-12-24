@@ -5,10 +5,13 @@ using Marten;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Features;
+using PhSchool.Module.Features.Ledger;
 using PhSchool.Module.Guards;
 using PhSchool.Module.Hooks;
+using PhSchool.Module.Loading;
 using PhSchool.Module.Roles;
 
 namespace PhSchool.Module;
@@ -34,7 +37,16 @@ public sealed class PhSchoolModule : IBarakoModule
         services.AddScoped<IContentLifecycleHook, AttendanceHook>();
         services.AddScoped<IContentLifecycleHook, LedgerEntryHook>();
 
-        services.AddScoped<SchoolReads>();
+        services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.SchoolYear, "StartYear"));
+        services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.Section, "SchoolYear", "GradeLevel"));
+        services.AddScoped<IContentLifecycleHook>(_ => new FixedFieldsHook(SchoolTypes.Class, "Section", "Subject"));
+
+        services.AddScoped<EnrolmentChecks>();
+        services.AddScoped<LedgerPosting>();
+        services.AddScoped<SchoolEntries>();
+        services.AddScoped<SchoolCaller>();
+        services.AddScoped<LedgerPoster>();
+        services.TryAddSingleton(TimeProvider.System);
 
         services.ConfigureMarten(options => options.Listeners.Add(new SchoolRecordGuard()));
     }

@@ -3,15 +3,14 @@ using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Models;
 using FastEndpoints;
 using PhSchool.Module.ContentTypes;
+using PhSchool.Module.Loading;
 using PhSchool.Module.Mapping;
 
 namespace PhSchool.Module.Features.Learners.Record;
 
 /// <summary>GET /api/schools/learners/{id}/record. One learner with every enrolment, oldest year first.</summary>
-internal sealed class Endpoint(SchoolReads reads, ISensitivityService sensitivity) : Endpoint<Request, Response>
+internal sealed class Endpoint(SchoolCaller caller, SchoolEntries reads, ISensitivityService sensitivity) : Endpoint<Request, Response>
 {
-    private const int MostEnrolments = 50;
-
     public override void Configure()
     {
         Get("/api/schools/learners/{id}/record");
@@ -20,7 +19,7 @@ internal sealed class Endpoint(SchoolReads reads, ISensitivityService sensitivit
 
     public override async Task HandleAsync(Request req, CancellationToken ct)
     {
-        if (await reads.FindReadableAsync(User, SchoolTypes.Learner, req.Id, ct) is not { } entry)
+        if (await caller.FindReadableAsync(User, SchoolTypes.Learner, req.Id, ct) is not { } entry)
         {
             await Send.NotFoundAsync(ct);
             return;
@@ -56,13 +55,11 @@ internal sealed class Endpoint(SchoolReads reads, ISensitivityService sensitivit
 
     private async Task<IReadOnlyList<EnrolmentRow>> EnrolmentsAsync(Guid learner, CancellationToken ct)
     {
-        var entries = await reads.PointingAtAsync(SchoolTypes.Enrolment, "Learner", learner, MostEnrolments, ct);
-        var years = await reads.TargetsAsync(entries, "SchoolYear", ct);
+        var entries = await reads.PointingAtAsync(SchoolTypes.Enrolment, "Learner", learner, SchoolEntries.MostPerLearner, ct);
         var sections = await reads.SectionsAsync(entries, ct);
         return
         [
-            .. entries
-                .Select(e => SchoolMapper.ToEnrolment(e, years[new EntryReader(e, SchoolTypes.Enrolment).RequiredReference("SchoolYear")]))
+            .. (await reads.EnrolmentsAsync(entries, ct))
                 .OrderBy(e => e.SchoolYear.StartYear)
                 .Select(e => new EnrolmentRow(
                     Guid.Parse(e.Id), e.SchoolYear.ToString(), e.GradeLevel.Value,

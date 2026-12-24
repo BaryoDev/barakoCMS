@@ -54,10 +54,12 @@ internal static class FieldShapes
         return field;
     }
 
-    public static FieldDefinition Choice(string name, params (string Value, string Label)[] options)
+    public static FieldDefinition YesNo(string name) => Of(name, "bool");
+
+    public static FieldDefinition Choice(string name, params IEnumerable<string> values)
     {
         var field = Of(name, "choice");
-        field.Options = [.. options.Select(o => new FieldOption { Value = o.Value, Label = o.Label })];
+        field.Options = [.. values.Select(v => new FieldOption { Value = v, Label = $"{char.ToUpperInvariant(v[0])}{v[1..].Replace('-', ' ')}" })];
         return field;
     }
 

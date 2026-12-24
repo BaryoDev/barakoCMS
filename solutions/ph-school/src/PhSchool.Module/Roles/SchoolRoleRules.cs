@@ -24,19 +24,19 @@ internal static class SchoolRoleRules
     private static readonly TypeAccess[] SetupReads =
     [
         TypeAccess.Reads(SchoolTypes.Profile), TypeAccess.Reads(SchoolTypes.SchoolYear), TypeAccess.Reads(SchoolTypes.Term),
-        TypeAccess.Reads(SchoolTypes.Section), TypeAccess.Reads(SchoolTypes.Subject),
+        TypeAccess.Reads(SchoolTypes.Section), TypeAccess.Reads(SchoolTypes.Subject), TypeAccess.Reads(SchoolTypes.DocumentRequirement),
     ];
 
     private static readonly TypeAccess[] SetupWrites =
     [
         TypeAccess.Writes(SchoolTypes.SchoolYear), TypeAccess.Writes(SchoolTypes.Term), TypeAccess.Writes(SchoolTypes.Section),
-        TypeAccess.Writes(SchoolTypes.Subject), TypeAccess.Writes(SchoolTypes.Class),
+        TypeAccess.Writes(SchoolTypes.Subject), TypeAccess.Writes(SchoolTypes.Class), TypeAccess.Writes(SchoolTypes.DocumentRequirement),
     ];
 
     public static readonly IReadOnlyList<RoleDefaults> All =
     [
         new(SchoolRoles.Registrar, "Keeps learners, guardians, sections and enrolment.",
-            [SchoolCapabilities.ReadLearnerRecord, SchoolCapabilities.ReadClassList],
+            [SchoolCapabilities.TakeEnrolmentStep, SchoolCapabilities.ReadLearnerRecord, SchoolCapabilities.ReadClassList],
             [
                 TypeAccess.Reads(SchoolTypes.Profile), .. SetupWrites,
                 TypeAccess.Writes(SchoolTypes.Learner), TypeAccess.Writes(SchoolTypes.Guardian),
@@ -47,7 +47,7 @@ internal static class SchoolRoleRules
                 TypeAccess.Reads(SchoolTypes.BillingLine),
             ]),
         new(SchoolRoles.Cashier, "Posts charges and payments. Sees no grades.",
-            [],
+            [SchoolCapabilities.PostToLedger, SchoolCapabilities.ReadStatement],
             [
                 .. SetupReads,
                 TypeAccess.Reads(SchoolTypes.Learner), TypeAccess.Reads(SchoolTypes.Guardian), TypeAccess.Reads(SchoolTypes.Enrolment),
@@ -64,7 +64,7 @@ internal static class SchoolRoleRules
                 TypeAccess.Writes(SchoolTypes.AttendanceDay, "Section.Adviser"),
             ]),
         new(SchoolRoles.Principal, "Sets up the school year and fees, and reads everything.",
-            [SchoolCapabilities.ReadLearnerRecord, SchoolCapabilities.ReadClassList],
+            [SchoolCapabilities.ReadStatement, SchoolCapabilities.ReadLearnerRecord, SchoolCapabilities.ReadClassList],
             [
                 TypeAccess.Writes(SchoolTypes.Profile), .. SetupWrites, TypeAccess.Writes(SchoolTypes.FeeScheduleLine),
                 TypeAccess.Reads(SchoolTypes.Learner), TypeAccess.Reads(SchoolTypes.Guardian),
@@ -74,7 +74,7 @@ internal static class SchoolRoleRules
                 TypeAccess.Reads(SchoolTypes.BillingLine), TypeAccess.Reads(SchoolTypes.LedgerEntry),
             ]),
         new(SchoolRoles.Auditor, "Reads records, changes nothing, and sees no family contacts.",
-            [],
+            [SchoolCapabilities.ReadStatement],
             [
                 .. SetupReads, TypeAccess.Reads(SchoolTypes.Class),
                 TypeAccess.Reads(SchoolTypes.Learner), TypeAccess.Reads(SchoolTypes.LearnerDocument), TypeAccess.Reads(SchoolTypes.Enrolment),

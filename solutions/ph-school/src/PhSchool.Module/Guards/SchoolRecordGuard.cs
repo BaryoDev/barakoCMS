@@ -66,10 +66,12 @@ internal sealed class SchoolRecordGuard : DocumentSessionListenerBase
                 throw Refused(LedgerEntryHook.Posted);
             }
 
+            // LedgerPosting gives both, so an entry without them was never checked against the ledger.
             var numbered = entry.Data.GetValueOrDefault("Number") is string { Length: > 0 };
-            if (numbered != (entry.Data.GetValueOrDefault("Kind") as string == LedgerKinds.Payment))
+            var isPayment = entry.Data.GetValueOrDefault("Kind") as string == "payment";
+            if (!entry.Data.ContainsKey("Sequence") || numbered != isPayment)
             {
-                throw Refused("A payment is posted with a number and nothing else is. Post it through the entries route.");
+                throw Refused("A ledger entry has to be posted through the entries route, which checks and numbers it.");
             }
         }
     }

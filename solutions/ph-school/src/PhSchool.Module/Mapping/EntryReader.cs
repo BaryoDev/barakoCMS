@@ -41,9 +41,11 @@ public sealed class EntryReader
         _ => throw Unreadable(field, "is not text"),
     };
 
-    public int RequiredInt(string field) => Value(field) switch
+    public int RequiredInt(string field) => Int(field) ?? throw Missing(field);
+
+    public int? Int(string field) => Value(field) switch
     {
-        null => throw Missing(field),
+        null => null,
         long n when n is >= int.MinValue and <= int.MaxValue => (int)n,
         int n => n,
         _ => throw Unreadable(field, "is not a whole number"),
@@ -104,11 +106,26 @@ public sealed class EntryReader
         return level is >= 0 and <= 12 ? new GradeLevel(level) : throw Unreadable(field, "is not a grade level from 0 to 12");
     }
 
-    public string RequiredOneOf(string field, IReadOnlyCollection<string> allowed)
+    public T RequiredChoice<T>(string field, IReadOnlyDictionary<string, T> choices)
+        where T : struct => Choice(field, choices) ?? throw Missing(field);
+
+    public T? Choice<T>(string field, IReadOnlyDictionary<string, T> choices)
+        where T : struct => Text(field) switch
+        {
+            null => null,
+            { } s when choices.TryGetValue(s, out var choice) => choice,
+            _ => throw Unreadable(field, $"is none of {string.Join(", ", choices.Keys)}"),
+        };
+
+    public bool RequiredYesNo(string field) => Value(field) switch
     {
-        var value = RequiredText(field);
-        return allowed.Contains(value) ? value : throw Unreadable(field, $"is none of {string.Join(", ", allowed)}");
-    }
+        null => throw Missing(field),
+        bool b => b,
+        _ => throw Unreadable(field, "is not true or false"),
+    };
+
+    /// <summary>Whether both hold the same value. Numbers compare by value and text ignores case, as ids do.</summary>
+    internal bool SameAs(EntryReader other, string field) => string.Equals(Written(field), other.Written(field), StringComparison.OrdinalIgnoreCase);
 
     public EntryValueException Unreadable(string field, string problem) => new(EntryId, ContentType, field, problem);
 
@@ -116,6 +133,8 @@ public sealed class EntryReader
         DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
 
     private EntryValueException Missing(string field) => Unreadable(field, "is missing");
+
+    private string Written(string field) => Convert.ToString(Value(field), CultureInfo.InvariantCulture) ?? string.Empty;
 
     private object? Value(string field)
     {

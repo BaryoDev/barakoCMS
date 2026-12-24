@@ -42,12 +42,9 @@ public class SchoolIsolationTests(SchoolHost host)
         var two = await OpenAsync(host);
         var theirs = await one.AddLearnerAsync();
 
-        var enrolment = await CreateAsync(two.Registrar, SchoolTypes.Enrolment, new { Learner = theirs, SchoolYear = two.Year, GradeLevel = 7 });
+        var enrolment = await CreateAsync(two.Registrar, SchoolTypes.Enrolment, two.ApplicationData(theirs));
         var guardian = await CreateAsync(two.Registrar, SchoolTypes.Guardian, new { Learner = theirs, Name = "Sample Guardian" });
-        var section = await CreateAsync(two.Registrar, SchoolTypes.Enrolment, new
-        {
-            Learner = await two.AddLearnerAsync(), SchoolYear = two.Year, GradeLevel = 7, one.Section,
-        });
+        var section = await CreateAsync(two.Registrar, SchoolTypes.Enrolment, two.ApplicationData(await two.AddLearnerAsync(), one.Section));
 
         await ShouldBeAsync(enrolment, HttpStatusCode.BadRequest);
         await ShouldBeAsync(guardian, HttpStatusCode.BadRequest);
@@ -60,13 +57,22 @@ public class SchoolIsolationTests(SchoolHost host)
         var one = await OpenAsync(host);
         var two = await OpenAsync(host);
         var learner = await one.AddLearnerAsync();
-        await one.EnrolAsync(learner);
+        var enrolment = await one.EnrolAsync(learner);
+        var charge = (await ListIdsAsync(one.Cashier, SchoolTypes.LedgerEntry)).Should().ContainSingle().Subject;
 
-        foreach (var path in new[] { $"/api/schools/learners/{learner}/record", $"/api/schools/classes/{one.Class}/learners" })
+        foreach (var path in new[]
         {
-            await ShouldBeAsync(await one.Registrar.GetAsync(path, Ct), HttpStatusCode.OK);
-            await ShouldBeAsync(await two.Registrar.GetAsync(path, Ct), HttpStatusCode.NotFound);
+            $"/api/schools/learners/{learner}/record", $"/api/schools/classes/{one.Class}/learners",
+            $"/api/schools/learners/{learner}/statement?schoolYear=2027",
+        })
+        {
+            await ShouldBeAsync(await one.Principal.GetAsync(path, Ct), HttpStatusCode.OK);
+            await ShouldBeAsync(await two.Principal.GetAsync(path, Ct), HttpStatusCode.NotFound);
         }
+
+        await ShouldBeAsync(await StepAsync(two.Registrar, enrolment, "Completed", "2028-03-31"), HttpStatusCode.NotFound);
+        await ShouldBeAsync(await two.Cashier.PostAsJsonAsync($"/api/schools/enrolments/{enrolment}/payments", new { amount = 1, paidOn = "2027-06-20" }, Ct), HttpStatusCode.NotFound);
+        await ShouldBeAsync(await two.Cashier.PostAsJsonAsync($"/api/schools/ledger/{charge}/void", new { voidedOn = "2027-06-20", reason = "Sample" }, Ct), HttpStatusCode.NotFound);
     }
 
     [Fact]

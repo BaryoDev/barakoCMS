@@ -22,6 +22,7 @@ public class SchoolRoleTests(SchoolHost host)
         ("school-term",       "W", "R", "R", "W", "R"),
         ("section",           "W", "R", "R", "W", "R"),
         ("subject",           "W", "R", "R", "W", "R"),
+        ("document-requirement", "W", "R", "R", "W", "R"),
         ("class",             "W", "-", "R", "W", "R"),
         ("learner",           "W", "R", "R", "R", "R"),
         ("guardian",          "W", "R", "-", "R", "-"),
@@ -41,7 +42,7 @@ public class SchoolRoleTests(SchoolHost host)
     {
         var school = await OpenAsync(host);
         var entries = await OneOfEachAsync(school);
-        entries.Keys.Should().BeEquivalentTo(Matrix.Select(m => m.Type)).And.HaveCount(17);
+        entries.Keys.Should().BeEquivalentTo(Matrix.Select(m => m.Type)).And.HaveCount(18);
 
         var wrong = new List<string>();
         foreach (var row in Matrix)
@@ -97,14 +98,16 @@ public class SchoolRoleTests(SchoolHost host)
     {
         var school = await OpenAsync(host);
         var enrolment = await school.ApplyAsync(await school.AddLearnerAsync());
+        await school.AddAsync(school.Cashier, SchoolTypes.LedgerEntry, Entry(enrolment, "charge", 100m));
 
         foreach (var caller in new[] { school.Cashier, school.Teacher, school.Principal, school.Auditor })
         {
-            await ShouldBeAsync(await MoveAsync(caller, enrolment, "Assess"), HttpStatusCode.Forbidden);
+            await ShouldBeAsync(await MoveAsync(caller, enrolment, "Assess", new { AssessedOn = "2027-06-10" }), HttpStatusCode.Forbidden);
+            await ShouldBeAsync(await StepAsync(caller, enrolment, "Assessed", "2027-06-10"), HttpStatusCode.Forbidden);
         }
 
         (await school.StoredAsync(enrolment))!.LifecycleState.Should().NotBe("Assessed");
-        await ShouldBeAsync(await MoveAsync(school.Registrar, enrolment, "Assess"), HttpStatusCode.OK);
+        await ShouldBeAsync(await MoveAsync(school.Registrar, enrolment, "Assess", new { AssessedOn = "2027-06-10" }), HttpStatusCode.OK);
         (await school.StoredAsync(enrolment))!.LifecycleState.Should().Be("Assessed");
     }
 
@@ -231,6 +234,10 @@ public class SchoolRoleTests(SchoolHost host)
         await Existing("class", school.Class);
         await Add(school.Principal, "school-profile", new { Name = "Sample School of Kathang-isip" });
         await Add(school.Registrar, "subject", new { Code = "SAMPLE-9", Name = "Sample subject" });
+        await Add(school.Principal, "document-requirement", new
+        {
+            SchoolYear = school.Year, Code = "sample-form", Name = "Sample form", NeededFor = "enrolment", Blocks = false,
+        });
         var learner = await Add(school.Registrar, "learner", LearnerData());
         await Add(school.Registrar, "guardian", new { Learner = learner, Name = "Sample Guardian", Phone = "000-0000" });
         await Add(school.Registrar, "learner-document", new { Learner = learner, Kind = "sample-form", Status = "pending" });
@@ -242,7 +249,7 @@ public class SchoolRoleTests(SchoolHost host)
         await Add(school.Principal, "fee-schedule-line", new { SchoolYear = school.Year, GradeLevel = 7, Code = "TUITION", Name = "Sample tuition", Amount = 1000.50 });
         var grant = await Add(school.Registrar, "subsidy-grant", new { Enrolment = enrolment, Program = "sample-voucher", Amount = 500 });
         await Add(school.Cashier, "billing-line", new { Grant = grant, Batch = "SAMPLE-BATCH-1", Amount = 500 });
-        await Add(school.Cashier, "ledger-entry", Entry(enrolment, "charge", 1000.50m));
+        await Add(school.Cashier, "ledger-entry", Entry(enrolment, "charge", 20m));
         return made;
     }
 }
