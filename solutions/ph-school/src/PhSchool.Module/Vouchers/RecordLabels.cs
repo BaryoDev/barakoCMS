@@ -88,8 +88,9 @@ internal sealed partial class RecordLabels(IQuerySession session, SchoolEntries 
             case SchoolTypes.TransferRecord:
                 return Whose(read.RequiredReference("Learner"), $"Grade {read.RequiredInt("GradeLevel")} at another school");
             case SchoolTypes.BillingStatement:
-                var number = $"bill {read.Text("Number")}";
-                return (number, number);
+                // The sentences already say that it is a bill.
+                var number = read.RequiredText("Number");
+                return ($"bill {number}", number);
             default:
                 return (null, Unknown);
         }

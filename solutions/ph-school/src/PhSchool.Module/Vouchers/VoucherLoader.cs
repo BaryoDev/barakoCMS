@@ -51,11 +51,12 @@ internal sealed class VoucherLoader(IQuerySession session, SchoolEntries entries
             // A school that keeps no accounts here has not supplied them, which is not the same as having charged nobody.
             Charges = ledger.Count == 0 ? null : VoucherMapper.ToCharges(ledger, await entries.FeesAsync(ledger, ct)),
             SubsidyCredits = ledger.Count == 0 ? null : VoucherMapper.ToSubsidyCredits(ledger),
+            SubsidyPayments = ledger.Count == 0 ? null : VoucherMapper.ToSubsidyPayments(ledger),
             Documents = await DocumentsAsync(learnerIds, ct),
             Slots = await SlotsAsync(schoolYear, programmes, ct),
             BillingSummary = await SummaryAsync([.. statements.Where(s => PointsAt(s, year))], ct),
             TransferRecords = await TransfersAsync(learnerIds, [.. enrolmentEntries.Where(e => new EntryReader(e, SchoolTypes.Enrolment).RequiredReference("SchoolYear") == year.Id)], ct),
-            Receivables = [.. statements.Where(s => IsSent(s, lines) && PointsAt(s, year)).Select(VoucherMapper.ToReceivable)],
+            Receivables = [.. statements.Where(s => PointsAt(s, year) && (HasLines(s, lines) || new EntryReader(s, SchoolTypes.BillingStatement).Date("PaidOn") is not null)).Select(VoucherMapper.ToReceivable)],
             AsOf = asOf,
         };
         return new LoadedVouchers(records, statements.Count(s => PointsAt(s, year)));
@@ -118,6 +119,6 @@ internal sealed class VoucherLoader(IQuerySession session, SchoolEntries entries
     private static bool PointsAt(Content statement, Content year) =>
         new EntryReader(statement, SchoolTypes.BillingStatement).RequiredReference("SchoolYear") == year.Id;
 
-    private static bool IsSent(Content statement, IEnumerable<VoucherBillingLine> lines) =>
-        lines.Any(l => l.BillingId == statement.Id.ToString() && l.Status is BillingLineStatus.Sent or BillingLineStatus.Paid);
+    private static bool HasLines(Content statement, IEnumerable<VoucherBillingLine> lines) =>
+        lines.Any(l => l.BillingId == statement.Id.ToString() && l.Status != BillingLineStatus.Cancelled);
 }

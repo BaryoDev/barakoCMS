@@ -54,13 +54,13 @@ internal static class VoucherMapper
         return new VoucherBillingLine(
             entry.Id.ToString(), statement.Id.ToString(), ProgrammeId(bill.RequiredText("Program")), read.RequiredReference("Learner").ToString(), year,
             read.Text("Lrn"), read.Text("CertificateNumber"), read.RequiredGradeLevel("GradeLevel"), read.RequiredPesos("Amount"),
-            read.RequiredChoice("Status", Choices.BillingStatuses), bill.Int("Instalment"));
+            read.RequiredChoice("Status", Choices.BillingStatuses), bill.Int("Instalment"), read.Pesos("ReceivedAmount"), read.Date("ReceivedOn"));
     }
 
     public static BillingReceivable ToReceivable(Content statement)
     {
         var read = new EntryReader(statement, SchoolTypes.BillingStatement);
-        return new BillingReceivable(statement.Id.ToString(), ProgrammeId(read.RequiredText("Program")), read.Date("DocumentsCompleteOn"), read.Date("PaidOn"));
+        return new BillingReceivable(statement.Id.ToString(), ProgrammeId(read.RequiredText("Program")), read.Date("DocumentsCompleteOn"), read.Date("PaidOn"), read.Date("BilledOn"));
     }
 
     /// <param name="entry">The summary line.</param>
@@ -91,7 +91,8 @@ internal static class VoucherMapper
             .Select(d => new DocumentOnFile(
                 d.RequiredReference("Learner").ToString(),
                 d.RequiredText("Kind"),
-                d.Reference("SchoolYear") is { } year ? SchoolMapper.ToSchoolYear(years[year]) : null)),
+                d.Reference("SchoolYear") is { } year ? SchoolMapper.ToSchoolYear(years[year]) : null,
+                d.Date("ReceivedOn"))),
     ];
 
     /// <summary>What each learner was charged and paid in the year, voided entries left out.</summary>
@@ -104,7 +105,7 @@ internal static class VoucherMapper
             .Select(f => f.Id)
             .ToHashSet();
         var feeOf = ledger.ToDictionary(p => p.Entry.Id, p => p.Fee);
-        return [.. ledger.GroupBy(p => (p.Entry.LearnerId, p.Entry.SchoolYear)).Select(OfLearner).Where(c => c.Tuition + c.OtherFees > Centavos.Zero)];
+        return [.. ledger.GroupBy(p => (p.Entry.LearnerId, p.Entry.SchoolYear)).Select(OfLearner).Where(c => c.Tuition + c.OtherFees + c.NotLinkedToAFee > Centavos.Zero)];
 
         LearnerCharges OfLearner(IGrouping<(string Learner, SchoolYear Year), PostedEntry> own)
         {
@@ -113,10 +114,13 @@ internal static class VoucherMapper
                 own.Key.Learner,
                 own.Key.Year,
                 Sum(live, e => e.Kind == LedgerEntryKind.Charge && IsTuition(e)),
-                Sum(live, e => e.Kind == LedgerEntryKind.Charge && !IsTuition(e)),
+                Sum(live, e => e.Kind == LedgerEntryKind.Charge && feeOf[e.Id] is not null && !IsTuition(e)),
                 Sum(live, e => e.Kind == LedgerEntryKind.Discount),
                 Sum(live, e => e.Kind == LedgerEntryKind.Payment && e.SubsidyCode is null)
-                    - Sum(live, e => e.Kind == LedgerEntryKind.Refund && e.SubsidyCode is null));
+                    - Sum(live, e => e.Kind == LedgerEntryKind.Refund && e.SubsidyCode is null))
+            {
+                NotLinkedToAFee = Sum(live, e => e.Kind == LedgerEntryKind.Charge && feeOf[e.Id] is null),
+            };
         }
 
         bool IsTuition(LedgerEntry entry) => feeOf[entry.Id] is { } fee && tuition.Contains(fee);
@@ -135,6 +139,23 @@ internal static class VoucherMapper
 
         static SubsidyCredit Of(string id, LedgerEntry credit, Centavos amount) =>
             new(id, credit.LearnerId, ProgrammeId(credit.SubsidyCode!), credit.SchoolYear, amount);
+    }
+
+    /// <summary>What the programmes paid into the accounts. What went back to them, and what was voided, has the other sign.</summary>
+    public static IReadOnlyList<SubsidyPayment> ToSubsidyPayments(IReadOnlyList<PostedEntry> ledger)
+    {
+        var moved = ledger.Select(p => p.Entry)
+            .Where(e => e.Kind is LedgerEntryKind.Payment or LedgerEntryKind.Refund && e.SubsidyCode is not null)
+            .ToDictionary(e => e.Id);
+        var voids = ledger.Select(p => p.Entry).Where(e => e.Kind == LedgerEntryKind.Void && moved.ContainsKey(e.VoidsEntryId!));
+        return
+        [
+            .. moved.Values.Select(e => Of(e, e, isBack: e.Kind == LedgerEntryKind.Refund, null)),
+            .. voids.Select(e => Of(e, moved[e.VoidsEntryId!], isBack: moved[e.VoidsEntryId!].Kind == LedgerEntryKind.Payment, e.VoidsEntryId)),
+        ];
+
+        static SubsidyPayment Of(LedgerEntry entry, LedgerEntry payment, bool isBack, string? voids) => new(
+            entry.Id, payment.LearnerId, ProgrammeId(payment.SubsidyCode!), payment.SchoolYear, isBack ? -entry.Amount : entry.Amount, entry.Date, voids);
     }
 
     private static Centavos Sum(IEnumerable<LedgerEntry> entries, Func<LedgerEntry, bool> which) =>

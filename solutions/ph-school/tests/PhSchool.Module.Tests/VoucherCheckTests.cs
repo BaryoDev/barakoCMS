@@ -190,6 +190,118 @@ public class VoucherCheckTests(SchoolHost host)
     }
 
     [Fact]
+    public async Task Money_the_programme_paid_is_read_from_the_line_and_from_the_account()
+    {
+        var voucher = await VoucherSchool.OpenAsync(host, holders: 5);
+        var school = voucher.School;
+        async Task PaidAsync(int holder, decimal onLine, decimal onAccount, string on = "2027-10-08", string received = "2027-10-08")
+        {
+            await ShouldBeAsync(await school.UpdateAsync(school.Registrar, voucher.Holders[holder].Line, ("Status", "paid"), ("ReceivedAmount", onLine), ("ReceivedOn", received)), HttpStatusCode.OK);
+            await PostAsync(holder, "payment", onAccount, on);
+        }
+
+        Task<Guid> PostAsync(int holder, string kind, decimal amount, string on = "2027-10-08", Guid? voids = null) => school.AddAsync(
+            school.Cashier, SchoolTypes.LedgerEntry, Entry(voucher.Holders[holder].Enrolment, kind, amount, voids, kind == "payment" ? null : "Sample reason", on, kind == "void" ? null : VoucherSchool.Programme));
+
+        await PaidAsync(0, Grant, Grant);
+        var wrong = await PostAsync(0, "payment", Grant, "2027-06-20");
+        await PostAsync(0, "void", Grant, voids: wrong);
+        await PaidAsync(1, Grant - 0.01m, Grant - 0.01m);
+        await PaidAsync(2, Grant, Grant * 2);
+        await PaidAsync(3, Grant, Grant, received: "2027-09-01");
+        await PostAsync(4, "payment", Grant);
+
+        var found = Mistakes(await CheckAsync(school.Auditor));
+
+        found.Select(Code).Should().BeEquivalentTo("VCH-PAID-SHORT", "VCH-PAID-TOO-MUCH", "VCH-PAID-BEFORE-BILLED", "VCH-NOT-MARKED-PAID");
+        foreach (var (code, holder, words) in new[]
+        {
+            ("VCH-PAID-SHORT", 1, "PHP 0.01 is missing"), ("VCH-PAID-TOO-MUCH", 2, "PHP 18,000.50"), ("VCH-PAID-BEFORE-BILLED", 3, "2027-09-01"), ("VCH-NOT-MARKED-PAID", 4, "PHP 9,000.25"),
+        })
+        {
+            var finding = found.Single(f => Code(f) == code);
+            Records(finding).Should().Contain(("Learner", voucher.Holders[holder].Learner.ToString()), code);
+            finding.GetProperty("evidence").GetString().Should().Contain(words);
+        }
+
+        var payment = found.Single(f => Code(f) == "VCH-PAID-SHORT").GetProperty("records").EnumerateArray().Single(r => r.GetProperty("kind").GetString() == "SubsidyPayment");
+        payment.GetProperty("label").GetString().Should().StartWith(voucher.Holders[1].LastName);
+    }
+
+    [Fact]
+    public async Task A_bill_marked_paid_and_its_lines_not_is_found_and_called_a_bill_once()
+    {
+        var voucher = await VoucherSchool.OpenAsync(host);
+        var school = voucher.School;
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, voucher.Bill, ("PaidOn", "2027-10-08")), HttpStatusCode.OK);
+
+        var report = await CheckAsync(school.Auditor);
+
+        var found = Mistakes(report).Should().ContainSingle().Subject;
+        Code(found).Should().Be("VCH-NOT-MARKED-PAID");
+        found.GetProperty("problem").GetString().Should().Be("Bill SAMPLE-1 is marked paid and 2 of its 2 line(s) are not.");
+        report.GetRawText().Should().NotContainEquivalentOf("bill bill ").And.NotContainEquivalentOf("billing bill ");
+    }
+
+    [Theory]
+    [InlineData("2027-09-20", null)]
+    [InlineData("2027-09-10", "VCH-ENROLMENT-CANCELLED")]
+    public async Task An_enrolment_that_was_cancelled_is_judged_by_the_day_of_the_cut_off(string on, string? code)
+    {
+        var voucher = await VoucherSchool.OpenAsync(host);
+        var school = voucher.School;
+        await ShouldBeAsync(await StepAsync(school.Registrar, voucher.Holders[0].Enrolment, "Cancelled", on, "Sample"), HttpStatusCode.OK);
+
+        var found = Mistakes(await CheckAsync(school.Auditor));
+
+        found.Select(Code).Should().Equal(code is null ? [] : [code]);
+        found.Select(f => f.GetProperty("evidence").GetString()).Should().NotContain(e => e!.Contains("never became"));
+    }
+
+    [Fact]
+    public async Task Charges_typed_without_a_fee_are_said_to_point_at_none()
+    {
+        var voucher = await VoucherSchool.OpenAsync(host);
+        var school = voucher.School;
+        var enrolment = voucher.Holders[0].Enrolment;
+        var lines = (await StatementOfAsync(school, voucher.Holders[0].Learner)).GetProperty("lines").EnumerateArray().Where(l => l.GetProperty("kind").GetString() == "Charge").ToList();
+        lines.Should().HaveCount(2);
+        foreach (var line in lines)
+        {
+            var amount = line.GetProperty("amount").GetDecimal();
+            await school.AddAsync(school.Cashier, SchoolTypes.LedgerEntry, Entry(enrolment, "void", amount, line.GetProperty("entryId").GetGuid(), "Sample reason"));
+            await school.AddAsync(school.Cashier, SchoolTypes.LedgerEntry, Entry(enrolment, "charge", amount));
+        }
+
+        var found = Mistakes(await CheckAsync(school.Auditor)).Should().ContainSingle().Subject;
+
+        Code(found).Should().Be("VCH-CHARGES-NOT-LINKED");
+        Severity(found).Should().Be("Warning");
+        found.GetProperty("evidence").GetString().Should().Contain("PHP 21,500.15 of the charges is not linked to a fee");
+    }
+
+    [Fact]
+    public async Task The_day_a_paper_came_in_reaches_the_check()
+    {
+        var voucher = await VoucherSchool.OpenAsync(host);
+        var school = voucher.School;
+        async Task ReceivedAsync(int holder, string on)
+        {
+            var paper = (await ListIdsAsync(school.Auditor, SchoolTypes.LearnerDocument, $"&filter[Learner][eq]={voucher.Holders[holder].Learner}")).Should().ContainSingle().Subject;
+            await ShouldBeAsync(await school.UpdateAsync(school.Registrar, paper, ("ReceivedOn", on)), HttpStatusCode.OK);
+        }
+
+        await ReceivedAsync(0, "2027-10-05");
+        await ReceivedAsync(1, "2027-10-20");
+
+        var found = Mistakes(await CheckAsync(school.Auditor));
+
+        found.Select(Code).Should().BeEquivalentTo("VCH-PAPER-AFTER-BILL", "VCH-DATE-NOT-POSSIBLE");
+        Records(found.Single(f => Code(f) == "VCH-PAPER-AFTER-BILL")).Should().Contain(("Learner", voucher.Holders[0].Learner.ToString()));
+        Records(found.Single(f => Code(f) == "VCH-DATE-NOT-POSSIBLE")).Should().Contain(("Learner", voucher.Holders[1].Learner.ToString()));
+    }
+
+    [Fact]
     public async Task A_learner_another_school_already_billed_is_found()
     {
         var voucher = await VoucherSchool.OpenAsync(host);
