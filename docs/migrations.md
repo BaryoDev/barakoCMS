@@ -315,8 +315,8 @@ from the list index as before.
 
 The totals follow every write that fires triggers, `TRUNCATE` and `COPY` included. They do not follow writes made with
 triggers off: `session_replication_role = replica`, logical replication into this database, a data-only restore with
-`--disable-triggers`, or a trigger someone disabled. After any of those, count again with the writes stopped or not (the
-function makes writes wait), as the owner of the content table, then restart the API:
+`--disable-triggers`, or a trigger someone disabled. After any of those, count again as the owner of the content table,
+then restart the API. Writes of entries wait while it runs:
 
 ```sql
 select public.barako_list_counts_rebuild();
@@ -325,8 +325,8 @@ select public.barako_list_counts_rebuild();
 The API checks the table and the four triggers when `ApplyMartenSchemaAsync` runs, and counts as before when one is
 missing or disabled. It does not check again while it runs: a trigger disabled after the start leaves totals behind until
 the rebuild, and a table dropped after the start fails every plain public list until the API restarts. The role the API
-connects as needs `select`, `insert`, `update`, `delete` and `truncate` on `barako_list_counts`, or every write of a
-published entry fails. A migration of your own that lifts `FORCE ROW LEVEL SECURITY` on the content table to change the
+connects as needs `select`, `insert`, `update`, `delete` and `truncate` on `barako_list_counts`, or every write of an
+entry fails. A migration of your own that lifts `FORCE ROW LEVEL SECURITY` on the content table to change the
 type, status or sensitivity of entries across tenants has to lift it on `barako_list_counts` too, and force it again, or
 its write is refused by the policy of the totals table.
 
