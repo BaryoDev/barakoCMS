@@ -63,6 +63,17 @@ public sealed record ScorePool(
             scores.Any(score => score.Score == 0));
     }
 
+    /// <summary>The percentage as the school's steps take it. The exact one is <c>Percentage</c>.</summary>
+    public ExactNumber? PercentageFor(NumericalGrading rules) =>
+        Percentage is ExactNumber exact ? new Rounding(rules.IntermediateRounding.Value, rules.HalfRounding.Value).Step(exact) : null;
+
+    public IReadOnlyList<AssumptionInForce> AssumptionsFor(NumericalGrading rules) => AssumptionInForce.From(
+    [
+        HasExcused ? rules.MissingScores.Excused : null,
+        HasZero ? rules.MissingScores.Zero : null,
+        rules.IntermediateRounding,
+    ]);
+
     private static ScoreTreatment Treatment(RawScore score, MissingScoreRules rules) => score.Status switch
     {
         ScoreStatus.Blank => rules.Blank.Value,

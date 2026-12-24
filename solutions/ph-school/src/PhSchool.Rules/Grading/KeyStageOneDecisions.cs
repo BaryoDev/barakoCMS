@@ -15,19 +15,29 @@ public sealed record DescriptiveRecord(
 public static class KeyStageOne
 {
     /// <summary>What is missing from a decision before it can be recorded, or an empty list.</summary>
-    public static IReadOnlyList<string> Problems(GradingPolicy policy, KeyStageOneDecision decision)
+    /// <param name="policy">The rules of the grade level.</param>
+    /// <param name="decision">What the school wants to record.</param>
+    /// <param name="absence">The check of the learner's absences. Left out, absences are not looked at.</param>
+    public static IReadOnlyList<string> Problems(GradingPolicy policy, KeyStageOneDecision decision, AbsenceResult? absence = null)
     {
         if (policy.Descriptive is null)
         {
             return [$"{policy.GradeLevel} in school year {policy.SchoolYear} is graded with numbers."];
         }
 
+        List<string> problems = absence is { SchoolHeadMustDecide: true }
+            ? ["The learner is over the limit of absences, and the school head has not decided what that means."]
+            : [];
         if (!decision.Retain)
         {
-            return [];
+            if (absence is { NoCredit: true })
+            {
+                problems.Add("The school head decided on no credit because of absences, but this decision promotes the learner. Check both.");
+            }
+
+            return problems;
         }
 
-        List<string> problems = [];
         if (string.IsNullOrWhiteSpace(decision.Reason))
         {
             problems.Add("A retention needs a reason: serious difficulty in foundational skills. Age, one result or academic performance alone is not a reason.");

@@ -27,7 +27,11 @@ internal static class YearOperations
         IReadOnlyList<int>? terms = TermsTaught(given);
         if (parts.Any(part => part.Has("finalGrade")))
         {
-            List<(string, int)> finals = [.. parts.Select(part => (part.Text("name"), given.Grade(part, "finalGrade")))];
+            List<PartFinal> finals = [.. parts.Select(part =>
+            {
+                GivenGrade final = given.FinalOrNull(part, "finalGrade") ?? throw part.Missing("finalGrade");
+                return new PartFinal(part.Text("name"), final.Grade, final.Doubts);
+            })];
             RefuseTheRest(parts);
             return Output.Of(CompositeGrading.FromPartFinals(given.Policy, area, finals), "finalGrade", Final);
         }
@@ -51,39 +55,52 @@ internal static class YearOperations
         }
 
         IReadOnlyList<CaseInput> areas = given.Input.Objects("learningAreas");
-        List<GradedArea> read = [.. areas.Select(area => new GradedArea(
-            area.Text("name"), given.GradeOrNull(area, "finalGrade"), area.NumberOrNull("units")))];
+        List<GradedArea> read = [.. areas.Select(area =>
+        {
+            GivenGrade? final = given.FinalOrNull(area, "finalGrade");
+            return new GradedArea(area.Text("name"), final?.Grade, area.NumberOrNull("units"), final?.Doubts);
+        })];
         RefuseTheRest(areas);
         return Output.Of(GeneralAverages.Compute(given.Policy, read), "generalAverage", Average);
     }
 
-    public static JsonObject Remedial(CaseContext given) => Output.Of(
-        Remedials.Compute(given.Policy, given.Grade(given.Input, "finalGrade"), given.Grade(given.Input, "remedialClassMark")),
-        "recomputedFinalGrade",
-        Remedial);
+    public static JsonObject Remedial(CaseContext given)
+    {
+        GivenGrade final = given.FinalOrNull(given.Input, "finalGrade") ?? throw given.Input.Missing("finalGrade");
+        return Output.Of(
+            Remedials.Compute(given.Policy, final.Grade, given.Grade(given.Input, "remedialClassMark"), final.Doubts),
+            "recomputedFinalGrade",
+            Remedial);
+    }
 
     public static JsonObject Promotion(CaseContext given)
     {
         CaseInput input = given.Input;
         _ = input.NumberOrNull("generalAverage");
+        AbsenceResult? absence = input.ObjectOrNull("absence") is CaseInput counted ? CheckAbsence(given, counted) : null;
         if (given.Policy.Numerical is null)
         {
-            return RecordedDecision(given);
+            return RecordedDecision(given, absence);
         }
 
         if (input.WholeOrNull("failed") is int failed)
         {
-            return Output.Of(Promotions.FromCounts(given.Policy, failed, input.WholeOrNull("stillFailed")), "outcome", Promotion);
+            return Output.Of(Promotions.FromCounts(given.Policy, failed, input.WholeOrNull("stillFailed"), absence), "outcome", Promotion);
         }
 
         IReadOnlyList<CaseInput> areas = input.Objects("learningAreas");
-        List<YearEndArea> read = [.. areas.Select(area => new YearEndArea(
-            area.Text("name"),
-            given.GradeOrNull(area, "finalGrade"),
-            given.GradeOrNull(area, "remedialClassMark"),
-            area.Has("prerequisiteOf") ? area.Texts("prerequisiteOf") : null))];
+        List<YearEndArea> read = [.. areas.Select(area =>
+        {
+            GivenGrade? final = given.FinalOrNull(area, "finalGrade");
+            return new YearEndArea(
+                area.Text("name"),
+                final?.Grade,
+                given.GradeOrNull(area, "remedialClassMark"),
+                area.Has("prerequisiteOf") ? area.Texts("prerequisiteOf") : null,
+                final?.Doubts);
+        })];
         RefuseTheRest(areas);
-        return Output.Of(Promotions.Decide(given.Policy, read), "outcome", Promotion);
+        return Output.Of(Promotions.Decide(given.Policy, read, absence), "outcome", Promotion);
     }
 
     public static JsonObject Award(CaseContext given)
@@ -91,37 +108,56 @@ internal static class YearOperations
         AwardKind kind = given.Input.ChoiceOrNull<AwardKind>("award") ?? AwardKind.AcademicExcellence;
         if (kind == AwardKind.AcademicExcellence)
         {
-            return Output.Of(Awards.AcademicExcellence(given.Policy, Candidate(given, given.Input, "")), "qualifies", result => new JsonObject
-            {
-                ["qualifies"] = result.Qualifies,
-                ["schoolChooses"] = result.SchoolChooses,
-                ["reasons"] = Output.Texts(result.Reasons),
-                ["dependsOnRounding"] = result.DependsOnRounding,
-            });
+            return Output.Of(Awards.AcademicExcellence(given.Policy, Candidate(given, given.Input, "")), "qualifies", Award);
         }
 
         IReadOnlyList<CaseInput> learners = given.Input.Objects("learners");
-        IReadOnlyList<string> awardees;
+        JsonObject output;
         if (kind == AwardKind.LearningArea)
         {
-            Answer<IReadOnlyList<string>> batch = Awards.InLearningArea(
-                given.Policy, [.. learners.Select(learner => new AreaGrade(learner.Text("name"), given.Grade(learner, "finalGrade")))]);
-            awardees = batch.IsGiven ? batch.Value : throw new InputException(string.Join(" ", batch.Reasons));
+            List<AreaGrade> batch = [.. learners.Select(learner => new AreaGrade(learner.Text("name"), given.GradeOrNull(learner, "finalGrade")))];
+            output = Output.Of(Awards.InLearningArea(given.Policy, batch), "awardees", names => new JsonObject { ["awardees"] = Output.Texts(names) });
         }
         else
         {
-            awardees = Awards.AcademicExcellenceList(
+            AwardList list = Awards.AcademicExcellenceList(
                 given.Policy, [.. learners.Select(learner => Candidate(given, learner, learner.Text("name")))]);
+            output = new JsonObject
+            {
+                ["state"] = "given",
+                ["awardees"] = Output.Texts(list.Awardees),
+                ["notDecided"] = Output.List(list.NotDecided, one => new JsonObject { ["name"] = one.Name, ["reason"] = one.Reason }),
+                ["couldDiffer"] = Output.Texts(list.CouldDiffer),
+            };
         }
 
         RefuseTheRest(learners);
-        return new JsonObject { ["state"] = "given", ["awardees"] = Output.Texts(awardees) };
+        return output;
     }
 
     public static JsonObject Absence(CaseContext given)
     {
+        AbsenceResult result = CheckAbsence(given, given.Input);
+        return new JsonObject
+        {
+            ["state"] = "given",
+            ["overLimit"] = result.OverLimit,
+            ["percent"] = Output.Shown(result.Percent),
+            ["percentExact"] = result.Percent.ToString(),
+            ["limitPercent"] = given.Policy.Absences.LimitPercent.Value,
+            ["mostDaysAllowed"] = result.MostDaysAllowed,
+            ["schoolHeadMustDecide"] = result.SchoolHeadMustDecide,
+            ["contactParents"] = result.ContactParents,
+            ["automaticFailingGrade"] = given.Policy.Absences.FailsAutomatically.Value,
+            ["assumptions"] = Output.Assumptions(result.Assumptions),
+            ["warnings"] = Output.Texts(result.Warnings),
+        };
+    }
+
+    private static AbsenceResult CheckAbsence(CaseContext given, CaseInput from)
+    {
         AbsenceDecision? decision = null;
-        if (given.Input.ObjectOrNull("decision") is CaseInput read)
+        if (from.ObjectOrNull("decision") is CaseInput read)
         {
             decision = new AbsenceDecision(
                 read.FlagOrNull("exempted") ?? throw read.Missing("exempted"),
@@ -131,36 +167,35 @@ internal static class YearOperations
             read.RefuseTheRest();
         }
 
-        return Output.Of(
-            Absences.Check(given.Policy, given.Input.Whole("classDays"), given.Input.Number("daysAbsent"), decision),
-            "overLimit",
-            result => new JsonObject
-            {
-                ["overLimit"] = result.OverLimit,
-                ["percent"] = Output.Shown(result.Percent),
-                ["percentExact"] = result.Percent.ToString(),
-                ["limitPercent"] = given.Policy.Absences.LimitPercent.Value,
-                ["mostDaysAllowed"] = result.MostDaysAllowed,
-                ["schoolHeadMustDecide"] = result.SchoolHeadMustDecide,
-                ["contactParents"] = result.ContactParents,
-                ["automaticFailingGrade"] = given.Policy.Absences.FailsAutomatically.Value,
-                ["assumptions"] = Output.Assumptions(result.Assumptions),
-            });
+        Answer<AbsenceResult> answer = Absences.Check(given.Policy, from.Number("classDays"), from.Number("daysAbsent"), decision);
+        from.RefuseTheRest();
+        return answer.IsGiven ? answer.Value : throw new InputException(string.Join(" ", answer.Reasons));
     }
 
-    /// <summary>One mark for each item, in term order. A null is a term without a grade yet.</summary>
+    /// <summary>
+    /// One mark for each item, in term order. A null is a term without a grade yet, or one with a grade from
+    /// another school.
+    /// </summary>
     private static List<TermMark> Marks(CaseContext given, CaseInput from)
     {
+        List<TermMark> outside = from.Has("outsideGrades") ? [.. from.Objects("outsideGrades").Select(Outside)] : [];
         List<TermMark> marks = [];
         foreach (decimal? grade in from.Numbers("termGrades"))
         {
             int term = marks.Count + 1;
-            marks.Add(grade is decimal value
-                ? TermMark.From(term, given.Rounded($"term {term}", value), given.Rules)
-                : new TermMark(term, null));
+            _ = grade is decimal typed ? given.Rounded($"term {term}", typed) : 0;
+            marks.Add(grade is decimal value ? TermMark.From(term, value, given.Rules) : new TermMark(term, null));
         }
 
-        return marks;
+        return [.. marks.Where(mark => mark.Grade is not null || !outside.Exists(other => other.Term == mark.Term)), .. outside];
+    }
+
+    private static TermMark Outside(CaseInput from)
+    {
+        TermMark mark = TermMark.From(new OutsideGrade(
+            from.Text("school"), from.Whole("term"), from.Number("grade"), from.TextOrNull("evidence") ?? ""));
+        from.RefuseTheRest();
+        return mark;
     }
 
     private static IReadOnlyList<int>? TermsTaught(CaseContext given) => given.Input.Has("termsTaught")
@@ -178,9 +213,13 @@ internal static class YearOperations
             return new AwardCandidate(name, 0, [], record);
         }
 
-        IReadOnlyList<int> grades = [.. from.Numbers("finalGrades").Select(grade =>
-            given.Rounded("finalGrades", grade ?? throw new InputException("finalGrades has a grade that is missing.")))];
-        return new AwardCandidate(name, from.Number("generalAverage"), grades, record);
+        List<decimal> grades =
+            [.. from.Numbers("finalGrades").Select(grade => grade ?? throw new InputException("finalGrades has a grade that is missing."))];
+        return new AwardCandidate(
+            name, from.Number("generalAverage"), [.. grades.Select(grade => given.Rounded("finalGrades", grade))], record)
+        {
+            FinalDoubts = [.. grades.Select(grade => Doubts.OfTyped(given.Rules, grade))],
+        };
     }
 
     /// <summary>A sum with a count, given in place of the list, or null when the list is given.</summary>
@@ -209,6 +248,19 @@ internal static class YearOperations
         ["assumptions"] = Output.Assumptions(result.Assumptions),
     };
 
+    private static JsonObject Award(AwardResult result) => new()
+    {
+        ["qualifies"] = result.Qualifies,
+        ["schoolChooses"] = result.SchoolChooses,
+        ["reasons"] = Output.Texts(result.Reasons),
+        ["dependsOnRounding"] = result.DependsOnRounding,
+        ["couldDiffer"] = result.CouldDiffer,
+        ["assumptions"] = Output.Assumptions(result.Assumptions),
+        ["warnings"] = Output.Texts(result.Warnings),
+    };
+
+    private static JsonArray TermList(IEnumerable<int> terms) => Output.List(terms, term => JsonValue.Create(term));
+
     private static JsonObject Final(FinalGradeResult result) => new()
     {
         ["finalGrade"] = result.Grade,
@@ -219,7 +271,10 @@ internal static class YearOperations
         ["descriptor"] = result.Descriptor.English,
         ["termsAveraged"] = result.TermsAveraged.Count == 0
             ? null
-            : new JsonArray([.. result.TermsAveraged.Select(term => (JsonNode)term)]),
+            : TermList(result.TermsAveraged),
+        ["outsideTerms"] = TermList(result.OutsideTerms),
+        ["finalGradeWithoutFloor"] = result.WithoutFloor,
+        ["passedWithoutFloor"] = result.PassedWithoutFloor,
         ["couldDiffer"] = result.OtherReadings.Count > 0,
         ["otherReadings"] = Output.Readings(result.OtherReadings),
         ["assumptions"] = Output.Assumptions(result.Assumptions),
@@ -249,6 +304,8 @@ internal static class YearOperations
         ["meanExact"] = result.Mean.ToString(),
         ["passed"] = result.Passed,
         ["passDependsOnRounding"] = result.PassDependsOnRounding,
+        ["passDependsOnFloor"] = result.PassDependsOnFloor,
+        ["otherReadings"] = Output.Readings(result.OtherReadings),
         ["assumptions"] = Output.Assumptions(result.Assumptions),
     };
 
@@ -268,10 +325,18 @@ internal static class YearOperations
         ["termsForBackSubjects"] = result.TermsForBackSubjects,
         ["blockedSubjects"] = Output.Texts(result.BlockedSubjects),
         ["dependsOnRounding"] = result.DependsOnRounding,
+        ["dependsOnFloor"] = result.DependsOnFloor,
+        ["otherOutcomes"] = Output.List(result.OtherOutcomes, other => new JsonObject
+        {
+            ["key"] = other.Key,
+            ["choice"] = other.Choice,
+            ["outcome"] = Output.Word(other.Outcome),
+            ["notPassed"] = Output.Texts(other.NotPassed),
+        }),
         ["assumptions"] = Output.Assumptions(result.Assumptions),
     };
 
-    private static JsonObject RecordedDecision(CaseContext given)
+    private static JsonObject RecordedDecision(CaseContext given, AbsenceResult? absence)
     {
         if (given.Input.ObjectOrNull("decision") is not CaseInput read)
         {
@@ -290,7 +355,7 @@ internal static class YearOperations
             read.TextOrNull("interventions"),
             read.DateOrNull("parentsConsultedOn"));
         read.RefuseTheRest();
-        IReadOnlyList<string> problems = KeyStageOne.Problems(given.Policy, decision);
+        IReadOnlyList<string> problems = KeyStageOne.Problems(given.Policy, decision, absence);
         return new JsonObject
         {
             ["state"] = problems.Count == 0 ? "given" : "held",

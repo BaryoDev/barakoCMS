@@ -82,8 +82,10 @@ internal static class PolicyOperations
             return Rating(given, code);
         }
 
-        int grade = given.Grade(given.Input, "grade");
+        GivenGrade typed = given.FinalOrNull(given.Input, "grade") ?? throw given.Input.Missing("grade");
+        int grade = typed.Grade;
         DescriptorBand band = given.Rules.DescriptorOf(grade);
+        IEnumerable<string> others = typed.Doubts.OtherReadings.Select(other => given.Rules.DescriptorOf(other.Grade).English);
         return new JsonObject
         {
             ["grade"] = grade,
@@ -92,6 +94,7 @@ internal static class PolicyOperations
             ["lowest"] = band.Lowest,
             ["highest"] = band.Highest,
             ["meaning"] = band.Meaning,
+            ["couldDiffer"] = others.Any(other => other != band.English),
         };
     }
 

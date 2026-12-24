@@ -3,17 +3,22 @@ using PhSchool.Rules.Model;
 
 namespace PhSchool.Rules.Grading.ReportCard;
 
-/// <summary>Draws a report card on one A4 page with the forms engine.</summary>
+/// <summary>
+/// Draws a report card on one A4 page with the forms engine. Text that is too long for the page wraps, then gets
+/// smaller, then goes on to a second sheet.
+/// </summary>
 public static class ReportCardForm
 {
-    private const int MostNotes = 6;
-
     public static FormLayout NumericalLayout { get; } = FormLayout.Parse(ReportCardLayouts.Numerical);
 
     public static FormLayout DescriptiveLayout { get; } = FormLayout.Parse(ReportCardLayouts.Descriptive);
 
     public static DrawnForm Draw(ReportCard card) =>
-        FormDrawer.Draw(card.IsDescriptive ? DescriptiveLayout : NumericalLayout, Data(card));
+        CardFitting.Fit(
+            FormDrawer.Draw(card.IsDescriptive ? DescriptiveLayout : NumericalLayout, Data(card)),
+            card.IsDescriptive ? ReportCardLayouts.DescriptiveLongTexts : ReportCardLayouts.NumericalLongTexts,
+            $"{FullName(card.Learner)}, LRN {card.Learner.Lrn}, {card.Section.GradeLevel}, {card.Section.Name}, "
+                + $"school year {card.Section.SchoolYear}, through Term {card.ThroughTerm}");
 
     public static FormData Data(ReportCard card)
     {
@@ -72,18 +77,7 @@ public static class ReportCardForm
             ("late", Line(term => term.Late)));
     }
 
-    private static string Notes(IReadOnlyList<string> notes)
-    {
-        if (notes.Count == 0)
-        {
-            return "none";
-        }
-
-        IEnumerable<string> shown = notes.Take(MostNotes);
-        return string.Join("\n", notes.Count > MostNotes
-            ? shown.Append($"And {notes.Count - MostNotes} more. Ask the class adviser.")
-            : shown);
-    }
+    private static string Notes(IReadOnlyList<string> notes) => notes.Count == 0 ? "none" : string.Join("\n", notes);
 
     private static string FullName(Learner learner) => string.Join(
         " ",

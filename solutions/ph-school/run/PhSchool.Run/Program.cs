@@ -16,15 +16,13 @@ try
     AddSchoolSettings(builder);
     builder.Configuration.AddSecretFilesFromEnvironment();
 
-    Log.Logger = new LoggerConfiguration()
-        .ReadFrom.Configuration(builder.Configuration)
+    builder.Host.UseSerilog((context, services, configuration) => configuration
+        .ReadFrom.Configuration(context.Configuration)
+        .ReadFrom.Services(services)
         .Enrich.FromLogContext()
         .MaskRequestCredentials()
-        .WriteTo.Console()
-        .CreateLogger();
-    builder.Host.UseSerilog();
+        .WriteTo.Console());
 
-    builder.Services.AddHttpClient();
     builder.Services.AddBarakoCMS(builder.Configuration);
     builder.Services.AddHostedService<SampleSchools>();
 

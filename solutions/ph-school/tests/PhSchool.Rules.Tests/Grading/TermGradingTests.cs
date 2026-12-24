@@ -84,6 +84,41 @@ public class TermGradingTests
     }
 
     [Fact]
+    public void Two_decimals_at_every_step_round_the_weighted_score_as_well()
+    {
+        TermGradeResult result = Term(33.33m, 33.33m, 33.35m, new(IntermediateRounding: IntermediateRounding.TwoDecimals));
+
+        result.Components.Should().HaveCount(3);
+        result.Components[0].WeightedScore.Should().Be(ExactNumber.From(6.67m), "6.666 rounded");
+        result.Components[2].WeightedScore.Should().Be(ExactNumber.From(10.01m), "10.005 rounded");
+    }
+
+    [Theory]
+    [InlineData(HalfRounding.Up)]
+    [InlineData(HalfRounding.Down)]
+    public void The_other_way_a_half_goes_is_shown_whichever_the_school_chose(HalfRounding half)
+    {
+        SchoolChoices choices = new(HalfRounding: half);
+        TermGradeResult[] results = [FromInitial(84.5m, choices: choices), Term(84.5m, 84.5m, 84.5m, choices)];
+
+        results.Should().OnlyContain(result => result.OtherReadings.Any(other => other.Key == "rounding.half" && other.Grade == (half == HalfRounding.Up ? 84 : 85)));
+    }
+
+    [Theory]
+    [InlineData(2, 2, 1)]
+    [InlineData(3, 2, 0)]
+    [InlineData(5, 3, 0)]
+    [InlineData(6, 3, 1)]
+    [InlineData(5, 4, 1)]
+    [InlineData(5, 1, 1)]
+    public void A_number_of_scores_outside_the_usual_is_a_warning(int written, int performance, int warnings) =>
+        TermGrading.FromScores(Policy(), LearningAreaGroup.Academic, Scores() with
+        {
+            WrittenWorks = [.. Enumerable.Repeat(Of(8, 10), written)],
+            PerformanceTasks = [.. Enumerable.Repeat(Of(8, 10), performance)],
+        }).Warnings.Should().HaveCount(warnings);
+
+    [Fact]
     public void Both_answers_to_the_rounding_question_are_shown_when_they_differ()
     {
         TermGradeResult result = TermGrading.FromPercentages(
@@ -247,8 +282,17 @@ public class TermGradingTests
     }
 
     [Fact]
-    public void The_initial_grade_of_2026_is_rounded_to_two_decimals_before_the_table() =>
+    public void The_rows_of_2026_below_75_are_the_ones_the_source_has() =>
+        TransmutationTable.For2026.Rows.Where(row => row.Grade < 75).Select(row => row.LowestInitialGrade).Should().Equal(
+            65.34m, 60.67m, 56.01m, 51.34m, 46.67m, 42.01m, 37.34m, 32.68m, 28.01m, 23.35m, 18.68m, 14.01m, 9.35m, 4.68m, 0.00m);
+
+    [Fact]
+    public void The_initial_grade_of_2026_is_rounded_to_two_decimals_before_the_table()
+    {
         FromInitial(69.995m, 2026).TermGrade.Should().Be(75);
+        FromInitial(69.9946m, 2026).TermGrade.Should().Be(74, "it is 69.99, not 69.995 and then 70.00");
+        FromInitial(69.995m, 2026, new(HalfRounding: HalfRounding.Down)).TermGrade.Should().Be(74);
+    }
 
     [Theory]
     [InlineData(2027)]
@@ -276,6 +320,16 @@ public class TermGradingTests
 
         band.English.Should().Be(english);
         band.Filipino.Should().Be(filipino);
+    }
+
+    [Fact]
+    public void The_descriptors_follow_each_other_without_a_gap_or_an_overlap()
+    {
+        IReadOnlyList<DescriptorBand> bands = Policy().Numerical!.Descriptors.Value;
+
+        bands.Should().HaveCount(5);
+        bands.Select(band => band.Highest).Should().Equal([100, .. bands.Take(4).Select(band => band.Lowest - 1)]);
+        bands[^1].Lowest.Should().Be(0);
     }
 
     [Fact]

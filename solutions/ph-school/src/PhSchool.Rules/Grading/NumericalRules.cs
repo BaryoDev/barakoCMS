@@ -39,7 +39,8 @@ internal static class NumericalRules
             gradeLevel.Value >= 11
                 ? new("shs.units", true, GradingSources.NotFound, "The units of each subject are in DepEd Order 017, s. 2026, Annex E, which was not read.")
                 : null,
-            PromotionFor(gradeLevel));
+            PromotionFor(gradeLevel),
+            OutsideGrades);
         return Apply(asWritten, choices, changes, adoption);
     }
 
@@ -78,6 +79,12 @@ internal static class NumericalRules
         true,
         GradingSources.NotFound,
         "How a subject taught in fewer than three terms is averaged was not found.");
+
+    private static Setting<bool> OutsideGrades { get; } = new(
+        "transferee.outsideGrade",
+        true,
+        GradingSources.NotFound,
+        "How a term grade from another school enters the final grade was not found. It is averaged as it was given.");
 
     private static Setting<CompositeOrder> CompositeOrderRule { get; } = new(
         "mapeh.order",

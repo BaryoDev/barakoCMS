@@ -26,4 +26,5 @@ public sealed record AssumptionInForce(string Key, string Question)
 }
 
 /// <summary>A different whole grade that another answer to an open question gives for the same scores.</summary>
-public sealed record OtherReading(string Key, string Choice, int Grade);
+/// <param name="Passed">Whether that grade passes. Null for a grade that nobody passes or fails with, such as a term grade.</param>
+public sealed record OtherReading(string Key, string Choice, int Grade, bool? Passed = null);

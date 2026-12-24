@@ -11,7 +11,7 @@ public sealed record CellsToClear(string Sheet, CellRange Range);
 internal static class TemplateCleaner
 {
     /// <summary>
-    /// Empties the values in the ranges, and the text they pointed to: an emptied cell alone would leave its
+    /// Empties the values and links in the ranges, and the text they pointed to: an emptied cell alone would leave its
     /// text in the shared table of the file. Formulas stay, for the caller to refuse.
     /// </summary>
     public static void Clear(WorkbookPackage package, WorkbookMap map, IReadOnlyList<CellsToClear> ranges, Func<SheetEntry, TemplateSheet> open)
@@ -19,7 +19,10 @@ internal static class TemplateCleaner
         HashSet<int> removed = [];
         foreach (CellsToClear cells in ranges)
         {
-            removed.UnionWith(open(map.Find(cells.Sheet)).ClearValues(cells.Range));
+            SheetEntry entry = map.Find(cells.Sheet);
+            TemplateSheet sheet = open(entry);
+            removed.UnionWith(sheet.ClearValues(cells.Range));
+            RemoveTargets(package, WorkbookMap.RelationshipsOf(entry.Part), sheet.RemoveLinks(cells.Range));
         }
 
         if (removed.Count == 0 || map.SharedStringsPart is not string part)
@@ -43,24 +46,22 @@ internal static class TemplateCleaner
         package.ReplaceXml(part, strings);
     }
 
+    private static void RemoveTargets(WorkbookPackage package, string part, IReadOnlyList<string> ids)
+    {
+        if (ids.Count == 0 || !package.Has(part))
+        {
+            return;
+        }
+
+        XDocument links = package.ReadXml(part);
+        WorkbookMap.Relationships(links).Where(link => ids.Contains((string?)link.Attribute("Id"))).ToList().ForEach(link => link.Remove());
+        package.ReplaceXml(part, links);
+    }
+
     /// <summary>Takes out who made the file, for which company and in which folder, and who wrote its comments.</summary>
     public static void StripPersonalProperties(WorkbookPackage package, WorkbookMap map)
     {
-        foreach ((string part, string[] fields) in PersonalProperties.Where(properties => package.Has(properties.Part)))
-        {
-            XDocument document = package.ReadXml(part);
-            XElement[] filled = [.. document.Descendants().Where(element => fields.Contains(element.Name.LocalName) && element.Value.Length > 0)];
-            foreach (XElement field in filled)
-            {
-                field.Value = "";
-            }
-
-            if (filled.Length > 0)
-            {
-                package.ReplaceXml(part, document);
-            }
-        }
-
+        EmptyProperties(package);
         foreach (XElement path in map.Workbook.Descendants().Where(element => element.Name.LocalName == "absPath").ToList())
         {
             // The path sits in a pair of wrappers that mean nothing without it.
@@ -86,10 +87,30 @@ internal static class TemplateCleaner
         }
     }
 
+    /// <summary>The part of it that is the same in a Word file.</summary>
+    public static void EmptyProperties(WorkbookPackage package)
+    {
+        foreach ((string part, string[] fields) in PersonalProperties.Where(properties => package.Has(properties.Part)))
+        {
+            XDocument document = package.ReadXml(part);
+            XElement[] filled = [.. document.Descendants().Where(element => fields.Contains(element.Name.LocalName) && element.Value.Length > 0)];
+            foreach (XElement field in filled)
+            {
+                field.Value = "";
+            }
+
+            if (filled.Length > 0)
+            {
+                package.ReplaceXml(part, document);
+            }
+        }
+    }
+
     public static IReadOnlyList<(string Part, string[] Fields)> PersonalProperties { get; } =
     [
         ("docProps/core.xml", ["creator", "lastModifiedBy"]),
         ("docProps/app.xml", ["Company", "Manager", "HyperlinkBase"]),
+        ("docProps/custom.xml", ["lpwstr", "lpstr", "bstr"]),
     ];
 
     /// <summary>The parts that say in which folder a linked workbook was, which tends to hold a user name.</summary>

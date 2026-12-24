@@ -375,7 +375,8 @@
         { "at": "D56", "bind": "remediation.subjects.3.subject", "fits": 64 },
         { "at": "R56", "bind": "remediation.subjects.3.failedFinal" },
         { "at": "S56", "bind": "remediation.subjects.3.mark" },
-        { "at": "W56", "bind": "remediation.subjects.3.remark", "fits": 14 }
+        { "at": "W56", "bind": "remediation.subjects.3.remark", "fits": 14 },
+        { "at": "D58", "bind": "remediation.teacher", "replaces": "NAME", "fits": 64 }
       ]
     },
     {
@@ -450,11 +451,9 @@
     { "sheet": "FRONT", "range": "S15", "reason": "The blank comes with the first button, High School Completer, already chosen. Choose the right one in Excel on every copy." },
     { "sheet": "FRONT", "range": "R28:S41", "reason": "Two quarters in a semester. How three terms go here is not decided. The form works out the semestral grade, the action and the summary from them." },
     { "sheet": "FRONT", "range": "T28:V34", "reason": "What goes here for a core subject before the end of the year is not decided." },
-    { "sheet": "FRONT", "range": "D58:Q58", "reason": "The blank holds the word NAME here. Write the name over it." },
     { "sheet": "FRONT", "range": "T58:Y58", "reason": "A signature goes here." },
     { "sheet": "FRONT", "range": "R67:S80", "reason": "Two quarters in a semester. How three terms go here is not decided. The form works out the semestral grade, the action and the summary from them." },
     { "sheet": "FRONT", "range": "T67:V73", "reason": "What goes here for a core subject before the end of the year is not decided." },
-    { "sheet": "FRONT", "range": "D97:Q97", "reason": "The blank holds the word NAME here. Write the name over it." },
     { "sheet": "FRONT", "range": "T97:Y97", "reason": "A signature goes here." },
     { "sheet": "BACK", "range": "R9:S18", "reason": "Two quarters in a semester. How three terms go here is not decided. The form works out the semestral grade, the action and the summary from them." },
     { "sheet": "BACK", "range": "T35:Y35", "reason": "A signature goes here." },

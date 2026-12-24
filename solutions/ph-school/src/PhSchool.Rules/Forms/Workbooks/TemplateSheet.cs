@@ -6,6 +6,10 @@ namespace PhSchool.Rules.Forms.Workbooks;
 /// <summary>One sheet of a template while it is being filled.</summary>
 internal sealed class TemplateSheet
 {
+    // The order of the parts of a sheet is fixed.
+    private static readonly string[] BeforeMerges =
+        ["sheetData", "sheetCalcPr", "sheetProtection", "protectedRanges", "scenarios", "autoFilter", "sortState", "dataConsolidate", "customSheetViews"];
+
     private readonly string _name;
     private readonly XElement _root;
     private readonly XNamespace _ns;
@@ -120,6 +124,65 @@ internal sealed class TemplateSheet
         return texts;
     }
 
+    /// <summary>Takes out the links on the cells. Returns the ids of the ones that lead out of the file.</summary>
+    public IReadOnlyList<string> RemoveLinks(CellRange range)
+    {
+        List<string> ids = [];
+        foreach (XElement links in WorkbookMap.Children(_root, "hyperlinks").ToList())
+        {
+            foreach (XElement link in WorkbookMap.Children(links, "hyperlink").ToList())
+            {
+                if (CellRange.TryParse((string?)link.Attribute("ref"), out CellRange cells) && cells.Intersects(range))
+                {
+                    ids.AddRange(link.Attributes().Where(attribute => attribute.Name.LocalName == "id").Select(id => id.Value));
+                    link.Remove();
+                }
+            }
+
+            if (!links.HasElements)
+            {
+                links.Remove();
+            }
+        }
+
+        return ids;
+    }
+
+    /// <summary>
+    /// Makes one cell of each row of the range. Returns the rows that were not one cell yet. A row that would
+    /// hide something is refused.
+    /// </summary>
+    public IReadOnlyList<CellRange> MergeRows(CellRange range)
+    {
+        List<CellRange> added = [];
+        for (int number = range.From.Row; number <= range.To.Row; number++)
+        {
+            CellRange row = new(new CellAddress(range.From.Column, number), new CellAddress(range.To.Column, number));
+            if (_merges.Contains(row))
+            {
+                continue;
+            }
+
+            bool hides = CellsOf(number).Any(cell => cell.Key > row.From.Column && cell.Key <= row.To.Column && HoldsSomething(cell.Value));
+            if (row.IsSingleCell || hides || _merges.Exists(row.Intersects) || _formulaRanges.Exists(row.Intersects))
+            {
+                throw new WorkbookException($"{_name}!{row} cannot be made one cell.");
+            }
+
+            added.Add(row);
+        }
+
+        if (added.Count > 0)
+        {
+            _merges.AddRange(added);
+            XElement list = MergeList();
+            list.Add(added.Select(row => new XElement(_ns + "mergeCell", new XAttribute("ref", row.ToString()))));
+            list.SetAttributeValue("count", _merges.Count.ToString(CultureInfo.InvariantCulture));
+        }
+
+        return added;
+    }
+
     /// <summary>The shared texts the cells of this sheet point to.</summary>
     public IEnumerable<int> SharedTexts() => _cells.Values.SelectMany(row => row.Values).SelectMany(SharedText);
 
@@ -158,6 +221,21 @@ internal sealed class TemplateSheet
         && int.TryParse(WorkbookMap.Children(cell, "v").FirstOrDefault()?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out int index)
             ? [index]
             : [];
+
+    private static bool HoldsSomething(XElement cell) =>
+        cell.Elements().Any(element => element.Name.LocalName == "f" || (element.Name.LocalName is "v" or "is" && element.Value.Length > 0));
+
+    private XElement MergeList()
+    {
+        if (WorkbookMap.Children(_root, "mergeCells").FirstOrDefault() is XElement known)
+        {
+            return known;
+        }
+
+        XElement list = new(_ns + "mergeCells");
+        _root.Elements().Last(element => BeforeMerges.Contains(element.Name.LocalName)).AddAfterSelf(list);
+        return list;
+    }
 
     private static XElement? Formula(XElement cell) => WorkbookMap.Children(cell, "f").FirstOrDefault();
 

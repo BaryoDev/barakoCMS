@@ -5,6 +5,8 @@ using PhSchool.Rules.Model;
 
 namespace PhSchool.GradeRunner;
 
+internal sealed record GivenGrade(int Grade, Doubts Doubts);
+
 /// <summary>The parts every case has: the school year, the grade level and what the school decided.</summary>
 internal sealed class CaseContext
 {
@@ -41,6 +43,22 @@ internal sealed class CaseContext
 
     public int? GradeOrNull(CaseInput from, string name) => from.NumberOrNull(name) is decimal value ? Rounded(name, value) : null;
 
+    /// <summary>A grade with what is open about it: an exact half, and the lowest grade of a report card.</summary>
+    public GivenGrade? FinalOrNull(CaseInput from, string name)
+    {
+        decimal? typed = from.NumberOrNull(name);
+        int? withoutFloor = from.WholeOrNull(name + "WithoutFloor");
+        if (typed is not decimal value)
+        {
+            return null;
+        }
+
+        int grade = Rounded(name, value);
+        return withoutFloor < 0 || withoutFloor > grade
+            ? throw new InputException($"{name}WithoutFloor is 0 up to {name}, because the lowest grade only raises a grade.")
+            : new GivenGrade(grade, Doubts.OfTyped(Rules, value, withoutFloor));
+    }
+
     public int Rounded(string name, decimal value)
     {
         if (value is < 0 or > 100)
@@ -52,6 +70,10 @@ internal sealed class CaseContext
         if (whole != value)
         {
             _notes.Add(string.Create(CultureInfo.InvariantCulture, $"{name} {value} was rounded to {whole} first, because this grade is a whole number."));
+            if (Doubts.OfTyped(Rules, value).OtherReadings.FirstOrDefault(other => other.Key == Rules.HalfRounding.Key) is OtherReading other)
+            {
+                _notes.Add($"It is an exact half, and which way a half goes is an open question. The other way gives {other.Grade}.");
+            }
         }
 
         return whole;
