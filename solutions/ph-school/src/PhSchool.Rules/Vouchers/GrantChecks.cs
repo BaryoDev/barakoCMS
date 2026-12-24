@@ -5,10 +5,14 @@ namespace PhSchool.Rules.Vouchers;
 /// <summary>Whether the learner has the grant that is billed, and may use it in this grade and this school.</summary>
 internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinder finder)
 {
+    private readonly ILookup<(string Programme, string Certificate), VoucherGrant> _unbilledByCertificate = index.Grants
+        .Where(g => g.Status == GrantStatus.Active && Number.Normal(g.CertificateNumber) is not null && !index.IsBilled(g.LearnerId, g.ProgrammeId))
+        .ToLookup(g => (g.ProgrammeId, Number.Normal(g.CertificateNumber)!));
+
     public void BeforeTheProgrammeBegan()
     {
         foreach (IGrouping<string, VoucherBillingLine> early in index.AllLiveLines
-            .Where(index.BeganLater)
+            .Where(l => index.BeganLater(l) && !IsAlreadyRefused(l))
             .GroupBy(l => l.ProgrammeId, StringComparer.Ordinal))
         {
             PolicyValue<SchoolYear> start = index.StartOf(early.Key)!;
@@ -23,6 +27,29 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
                 "Take these lines off the billing, or correct the school year on them.");
         }
     }
+
+    public void DatedAnotherYear()
+    {
+        foreach (var lines in index.BillYears.Misdated
+            .Where(l => !index.BeganLater(l) && !IsAlreadyRefused(l))
+            .GroupBy(l => l.SchoolYear))
+        {
+            bool isToCome = lines.Key.StartYear > index.Year.StartYear;
+            index.Corrected.Drop(lines);
+            index.Corrected.AlsoOnBill(lines.Where(l => l.SchoolYear != index.Year && !index.BillYears.IsAdopted(l.Id)));
+            log.Add(
+                VoucherCodes.SchoolYearDiffers,
+                isToCome ? FindingSeverity.Error : FindingSeverity.Warning,
+                [.. Ref.Lines(lines), .. lines.Select(l => Ref.Billing(l.BillingId)), .. lines.Select(l => Ref.Learner(l.LearnerId))],
+                $"{lines.Count()} billing line(s) are dated {lines.Key}, which does not fit the billing.",
+                $"Line(s) {Text.Lines(lines)}, on billing(s) {Text.Ids(lines.Select(l => l.BillingId))}. "
+                + (isToCome ? $"That year comes after {index.Year}." : "Most lines of the billing are for another school year."),
+                "Correct the school year on the line, or move the line to the billing of its own year.");
+        }
+    }
+
+    private bool IsAlreadyRefused(VoucherBillingLine line) =>
+        index.BillYears.IsAdopted(line.Id) && index.CaseOf(line.LearnerId) is { Blocked: true };
 
     public void WithoutGrant()
     {
@@ -132,10 +159,7 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
             foreach ((string first, string second) in programmes.SelectMany((a, i) => programmes.Skip(i + 1).Select(b => (a, b))))
             {
                 List<VoucherProgramme> known = [.. new[] { first, second }.Select(p => index.Programmes.GetValueOrDefault(p)).OfType<VoucherProgramme>()];
-                VoucherProgramme? excluding = known
-                    .Where(p => p.MayNotCombineWith.IsKnown && p.MayNotCombineWith.Value.Any(other => other != p.Id && (other == first || other == second)))
-                    .OrderBy(p => p.MayNotCombineWith.MaySupportAnError ? 0 : 1)
-                    .FirstOrDefault();
+                VoucherProgramme? excluding = index.Excluding(first, second);
                 if (excluding is null)
                 {
                     foreach (VoucherProgramme programme in known.Where(p => !p.MayNotCombineWith.IsKnown))
@@ -219,6 +243,7 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
             List<VoucherBillingLine> different = [.. learner.LinesOf(programme).Where(l => Number.Normal(l.CertificateNumber) != granted)];
             if (different.Count == 0)
             {
+                ReportCertificateOnAnotherGrant(learner, grant);
                 continue;
             }
 
@@ -233,6 +258,26 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
                 $"Compare line(s) {Text.Lines(different)} with grant {grant.Id}.",
                 "Copy the number from the certificate itself into both records.");
         }
+    }
+
+    private void ReportCertificateOnAnotherGrant(LearnerCase learner, VoucherGrant grant)
+    {
+        List<VoucherGrant> others = Number.Normal(grant.CertificateNumber) is { } number
+            ? [.. _unbilledByCertificate[(grant.ProgrammeId, number)].Where(g => g.LearnerId != learner.LearnerId)]
+            : [];
+        if (others.Count == 0)
+        {
+            return;
+        }
+
+        index.ExplainedGrants.UnionWith(others.Select(g => g.Id));
+        log.Add(
+            VoucherCodes.CertificateOnAnotherGrant,
+            FindingSeverity.Warning,
+            [.. Ref.Case(learner), Ref.Grant(grant), .. others.Select(Ref.Grant), .. others.Select(g => Ref.Learner(g.LearnerId))],
+            $"The certificate number billed for learner {learner.LearnerId} is also on the grant of another learner.",
+            $"Grant(s) {Text.Ids(others.Select(g => g.Id))} of learner(s) {Text.Ids(others.Select(g => g.LearnerId))}, not billed, have the number of grant {grant.Id}.",
+            "Compare both with the certificates. Only one learner can hold it.");
     }
 
     /// <summary>Claims that stand: the learner is not blocked and has a grant under the programme.</summary>

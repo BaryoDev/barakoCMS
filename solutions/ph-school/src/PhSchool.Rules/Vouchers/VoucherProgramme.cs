@@ -54,8 +54,9 @@ public sealed record PublishedAmount(GradeLevel GradeLevel, Centavos Amount, str
 /// <para><c>Kind</c>: The same short code the school files the document under. It appears in messages.</para>
 /// <para><c>EveryYear</c>: True when a new one is needed each school year.</para>
 /// <para><c>Source</c>: Set when this document has a source of its own, better than the list it stands in.</para>
+/// <para><c>LowestGrade</c>: A learner below this grade cannot have it yet. Null when every grade needs it.</para>
 /// </remarks>
-public sealed record RequiredDocument(string Kind, bool EveryYear, RuleSource? Source = null);
+public sealed record RequiredDocument(string Kind, bool EveryYear, RuleSource? Source = null, GradeLevel? LowestGrade = null);
 
 public enum SubsidyCeiling
 {

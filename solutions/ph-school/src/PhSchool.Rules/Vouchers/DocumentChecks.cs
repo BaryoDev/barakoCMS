@@ -25,7 +25,7 @@ internal sealed class DocumentChecks(VoucherIndex index, FindingLog log, GrantCh
         [
             .. from claim in claims
                from document in claim.Programme.RequiredDocuments.Value
-               where !(document.EveryYear ? thisYear : once).Contains((claim.Learner.LearnerId, Fold(document.Kind)))
+               where Needs(claim.Learner, document) && !(document.EveryYear ? thisYear : once).Contains((claim.Learner.LearnerId, Fold(document.Kind)))
                select new Gap(claim.Learner, claim.Programme, document),
         ];
 
@@ -41,7 +41,7 @@ internal sealed class DocumentChecks(VoucherIndex index, FindingLog log, GrantCh
     {
         List<IGrouping<string, Gap>> everyone =
         [
-            .. gaps.GroupBy(g => Fold(g.Document.Kind)).Where(g => billed.Count >= EnoughToBlameTheFiling && g.Count() == billed.Count),
+            .. gaps.GroupBy(g => Fold(g.Document.Kind)).Where(g => g.Count() >= EnoughToBlameTheFiling && g.Count() == billed.Count(c => Needs(c, g.First().Document))),
         ];
         if (everyone.Count == 0)
         {
@@ -53,9 +53,9 @@ internal sealed class DocumentChecks(VoucherIndex index, FindingLog log, GrantCh
         log.Add(
             VoucherCodes.DocumentsMissing,
             FindingSeverity.Warning,
-            [Ref.Programme(programme.Id), .. Ref.Cases(billed)],
+            [Ref.Programme(programme.Id), .. Ref.Cases(everyone.SelectMany(g => g).Select(g => g.Learner).Distinct())],
             $"No learner billed under {programme.Id} has {Kinds(documents)} on file.",
-            $"All {billed.Count} are without it.{Doubt(programme, documents)}",
+            $"It is missing for all {everyone.Max(g => g.Count())} who need it.{Doubt(programme, documents)}",
             "Collect it, or enter it if the papers are already in the cabinet.",
             SourceOf(programme, documents));
         return everyone.SelectMany(g => g);
@@ -74,6 +74,9 @@ internal sealed class DocumentChecks(VoucherIndex index, FindingLog log, GrantCh
             $"Collect it before an auditor asks. A yearly paper must be the one for {index.Year}.",
             SourceOf(programme, documents));
     }
+
+    private static bool Needs(LearnerCase learner, RequiredDocument document) =>
+        document.LowestGrade is not { } lowest || learner.Grades.Any(g => g.Value >= lowest.Value);
 
     private static string Kinds(IEnumerable<RequiredDocument> documents) =>
         string.Join(", ", documents.Select(d => d.Kind).Order(StringComparer.Ordinal));

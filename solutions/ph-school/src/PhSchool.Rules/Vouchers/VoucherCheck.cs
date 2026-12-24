@@ -23,15 +23,18 @@ public static class VoucherCheck
         ReadinessChecks readiness = new(index, log);
 
         // The order is the rule for one cause, one finding: each check skips what an earlier one has explained.
-        grants.BeforeTheProgrammeBegan();
         identity.UnknownLearners();
         identity.SharedNumbers();
         standing.NotEnrolled();
+        grants.BeforeTheProgrammeBegan();
+        grants.DatedAnotherYear();
         identity.SameLearnerTwice();
         standing.NeverAttended();
         standing.OnTheCutOff();
         standing.AttendingUpToTheCutOff();
         standing.WithoutAttendanceRecord();
+        standing.AttendanceThatCannotBe();
+        standing.OverlappingEnrolments();
         grants.WithoutGrant();
         grants.EndedGrants();
         grants.TwoGrantsForOne();

@@ -54,7 +54,7 @@ public static class VoucherProgrammeTable
                 [
                     new RequiredDocument("proof-of-citizenship", EveryYear: false, Ra12327.WhoMayReceive),
                     new RequiredDocument("proof-of-income-class", EveryYear: false, Ra12327.WhoMayReceive),
-                    new RequiredDocument("previous-report-card", EveryYear: true),
+                    new RequiredDocument("previous-report-card", EveryYear: true, LowestGrade: new GradeLevel(1)),
                     new RequiredDocument("signed-grant-form", EveryYear: true),
                 ],
                 General),

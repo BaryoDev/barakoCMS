@@ -143,5 +143,37 @@ public class GrantCheckTests
         problems.Should().ContainSingle(f => f.Problem.Contains(_learner) && f.Rule == Ra12327.WhoMayReceive);
     }
 
+    [Theory]
+    [InlineData("a-grant", "b-grant")]
+    [InlineData("b-grant", "a-grant")]
+    public void Of_two_active_grants_the_one_the_bill_agrees_with_is_used(string right, string other)
+    {
+        TestSchool.Edit(_school.Grants, g => g.LearnerId == _learner, g => g with { Id = right });
+        _school.Grants.Add(_school.Grants.Single(g => g.Id == right) with { Id = other, Amount = Centavos.FromPesos(1m) });
+
+        Codes().Should().Equal(VoucherCodes.TwoGrants);
+    }
+
+    [Fact]
+    public void Kindergarten_entrants_are_not_asked_for_last_years_report_card_and_grade_one_is()
+    {
+        _school.EditProgramme(TestSchool.Elementary, p => p with { RequiredDocuments = VoucherProgrammeTable.For2027().Single(x => x.Id == p.Id).RequiredDocuments });
+        foreach (int grade in new[] { 0, 1 })
+        {
+            string id = _school.PlainBilled(TestSchool.Elementary).First(x => _school.GradeOf(x).Value == grade);
+            TestSchool.Remove(_school.Documents, d => d.LearnerId == id && d.Kind == "previous-report-card");
+            Codes().Should().Equal(grade == 0 ? [] : [VoucherCodes.DocumentsMissing]);
+        }
+    }
+
+    [Fact]
+    public void A_paper_every_learner_who_needs_it_lacks_is_one_warning_though_kindergarten_is_excused()
+    {
+        HashSet<string> elementary = [.. _school.Grants.Where(g => g.ProgrammeId == TestSchool.Elementary).Select(g => g.LearnerId)];
+        TestSchool.Remove(_school.Documents, d => elementary.Contains(d.LearnerId) && d.Kind == "previous-report-card");
+
+        Codes().Should().Equal(VoucherCodes.DocumentsMissing);
+    }
+
     private List<string> Codes() => [.. _school.Problems().Select(f => f.Code)];
 }

@@ -13,6 +13,8 @@ internal sealed class BillingCorrections
     private readonly HashSet<string> _dropped = new(StringComparer.Ordinal);
     private readonly Dictionary<string, GradeLevel> _grades = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Centavos> _amounts = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _asOthers = new(StringComparer.Ordinal);
+    private readonly List<VoucherBillingLine> _alsoOnBill = [];
     private readonly List<(string Programme, GradeLevel Grade, Centavos Amount)> _missing = [];
 
     public void Drop(IEnumerable<VoucherBillingLine> lines) => _dropped.UnionWith(lines.Select(l => l.Id));
@@ -21,10 +23,16 @@ internal sealed class BillingCorrections
 
     public void Pay(VoucherBillingLine line, Centavos amount) => _amounts[line.Id] = amount;
 
+    /// <summary>The right amount is not known, but it is probably one the bill has on other lines.</summary>
+    public void PayAsOthers(VoucherBillingLine line) => _asOthers.Add(line.Id);
+
+    /// <summary>Lines printed on a bill of this year that are not this year's.</summary>
+    public void AlsoOnBill(IEnumerable<VoucherBillingLine> lines) => _alsoOnBill.AddRange(lines);
+
     public void AddMissing(string programmeId, GradeLevel grade, Centavos amount) => _missing.Add((programmeId, grade, amount));
 
     /// <summary>True when the lines of this grade, with some of the reported corrections made, give this count and total.</summary>
-    public bool CanGive(string programmeId, IReadOnlyList<VoucherBillingLine> bill, GradeLevel grade, int learners, long total, bool isOnlyBill)
+    public bool CanGive(string billingId, string programmeId, IReadOnlyList<VoucherBillingLine> bill, GradeLevel grade, int learners, long total, bool isOnlyBill)
     {
         List<VoucherBillingLine> lines = [.. bill.Where(l => l.GradeLevel == grade)];
         long billed = lines.Sum(l => l.Amount.Value);
@@ -33,7 +41,10 @@ internal sealed class BillingCorrections
             (lines.Count, billed),
             (lines.Select(l => l.LearnerId).Distinct(StringComparer.Ordinal).Count(), billed),
         ];
-        foreach ((int count, long amount) in Changes(bill, grade).TakeWhile(_ => reachable.Count < MostStates))
+        IEnumerable<(int, long)> alsoOnBill = _alsoOnBill
+            .Where(l => l.BillingId == billingId && l.ProgrammeId == programmeId && l.GradeLevel == grade)
+            .Select(l => (1, l.Amount.Value));
+        foreach ((int count, long amount) in Changes(bill, grade).Concat(alsoOnBill).TakeWhile(_ => reachable.Count < MostStates))
         {
             reachable.UnionWith([.. reachable.Select(r => (r.Learners + count, r.Total + amount))]);
         }
@@ -48,8 +59,9 @@ internal sealed class BillingCorrections
         return reachable.Contains((learners, total));
     }
 
-    private IEnumerable<(int Learners, long Total)> Changes(IEnumerable<VoucherBillingLine> bill, GradeLevel grade)
+    private IEnumerable<(int Learners, long Total)> Changes(IReadOnlyList<VoucherBillingLine> bill, GradeLevel grade)
     {
+        List<long> usual = _asOthers.Count == 0 ? [] : [.. bill.Where(l => !_asOthers.Contains(l.Id)).Select(l => l.Amount.Value).Distinct()];
         foreach (VoucherBillingLine line in bill)
         {
             bool isHere = line.GradeLevel == grade;
@@ -67,6 +79,11 @@ internal sealed class BillingCorrections
             if (isHere && _amounts.TryGetValue(line.Id, out Centavos amount))
             {
                 yield return (0, amount.Value - line.Amount.Value);
+            }
+
+            foreach (long other in isHere && _asOthers.Contains(line.Id) ? usual : [])
+            {
+                yield return (0, other - line.Amount.Value);
             }
         }
     }
