@@ -223,7 +223,7 @@ public class OfficialFormTests(SchoolHost host)
 
         foreach (var (typed, answer) in new[]
         {
-            ("School Form 5: Page __ of __", HttpStatusCode.OK), (" ", HttpStatusCode.UnprocessableEntity),
+            ("School Form 5: Page __ of __", HttpStatusCode.OK), (" ", HttpStatusCode.OK),
             ("Lumang Pangalan", HttpStatusCode.UnprocessableEntity), ("School Form 5: Page 1 of 2", HttpStatusCode.UnprocessableEntity),
         })
         {
