@@ -57,10 +57,10 @@ static void AddSchoolSettings(WebApplicationBuilder builder)
     sources.Insert(after, settings);
 }
 
-// Added first, so it also reaches the answers core writes itself. An endpoint's own header stays.
+// Added first, so it also reaches the answers core writes itself. An endpoint's own header stays. The module does it for its own routes.
 static void KeepNoCopyOfRecords(WebApplication app) => app.Use((context, next) =>
 {
-    if (context.Request.Path.StartsWithSegments("/api/contents") || context.Request.Path.StartsWithSegments("/api/schools"))
+    if (context.Request.Path.StartsWithSegments("/api/contents"))
     {
         context.Response.OnStarting(() =>
         {
