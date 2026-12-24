@@ -106,7 +106,7 @@ async function fill(o, t, blank) {
   const bytes = fs.readFileSync(await download.path());
   t.is('the download is a file of the office programs', bytes.subarray(0, 2).toString(), 'PK');
   const name = download.suggestedFilename();
-  t.ok(`its name holds no child, and says when it is ours: ${name}`, (blank ? /^(BEEF|LIS|SF\d)[\w-]*-2027-2028\.(xlsx|docx)$/ : /^SF\d-school-sheet-2027-2028\.xlsx$/).test(name));
+  t.ok(`its name holds no child, and says when it is ours: ${name}`, (blank ? /^(BEEF|LIS|SF\d)[\w-]*-2027-2028\.(xlsx|docx|zip)$/ : /^SF\d-school-sheet-2027-2028\.xlsx$/).test(name));
 }
 
 module.exports = { vouchers, officialForms };

@@ -155,7 +155,8 @@ async function slowCharging(world, t) {
   const { api, made, year } = await hands(t);
   const principal = await t.signInToApi('sample-one', 'principal');
   const cashier = await t.signInToApi('sample-one', 'cashier');
-  const level = t.width < 600 ? 5 : 6;
+  const lost = t.width < 600;
+  const level = lost ? 5 : 6;
   for (const [i, Amount] of [1000.05, 250.5].entries()) await made(principal, 'fee-schedule-line', { SchoolYear: year, GradeLevel: level, Code: `B${i}${world.run}`, Name: 'Sample fee', Amount, Category: 'other' });
   const enrolments = [];
   for (let i = 0; i < 12; i++) {
@@ -176,7 +177,9 @@ async function slowCharging(world, t) {
   let sent = 0;
   let let_go;
   const held = new Promise(next => { let_go = next; });
-  await o.page.route('**/api/schools/assessments', async route => { sent++; await held; await route.continue(); });
+  // One walk closes the page while the server is at it. In the other the server has done it, and only the answer is lost.
+  let served;
+  await o.page.route('**/api/schools/assessments', async route => { sent++; await held; if (lost) served = (await route.fetch()).status(); else await route.continue(); });
   await o.page.click('#charge');
   const working = await t.text(o.page, '#working');
   t.ok('it says that it works and must not be closed', working.includes('Keep this page open') && working.includes('Nobody is ever charged twice'));
@@ -189,7 +192,8 @@ async function slowCharging(world, t) {
   t.ok('leaving asks first', asked?.includes('still being charged'));
   t.is('and staying stays', await o.page.locator('#working').count(), 1);
   let_go();
-  await new Promise(next => setTimeout(next, 150));
+  if (lost) while (!served) await new Promise(next => setTimeout(next, 100));
+  else await new Promise(next => setTimeout(next, 150));
   await o.page.context().close();
   t.is('it was sent once', sent, 1);
 
@@ -202,7 +206,7 @@ async function slowCharging(world, t) {
   }
   const charged = JSON.parse(before).filter(fees => fees.length).length;
   console.log(`${t.width} closed in the middle: ${charged} of ${enrolments.length} charged`);
-  t.ok('closed in the middle: all or nobody', charged === 0 || charged === enrolments.length);
+  t.ok('closed in the middle: all or nobody', charged === enrolments.length || (charged === 0 && !lost));
 
   const again = await t.office('cashier');
   await ask(again);
@@ -221,14 +225,14 @@ async function slowCharging(world, t) {
 async function enrolmentList(world, t) {
   const o = await t.office('registrar');
   const { page } = o;
-  const api = await t.signInToApi('sample-one', 'registrar');
-  await o.tab('Enrolment');
-  const said = await api.get('/api/schools/enrolments?schoolYear=2027&status=Enrolled&page=1&pageSize=100');
-  await t.press(page, '[data-show=Enrolled]');
+  // What the page itself was told, since the other walk enrols learners meanwhile.
+  const answerTo = async (which, act) => { const [got] = await Promise.all([page.waitForResponse(a => a.url().includes('/api/schools/enrolments?') && a.url().includes(which)), act()]); return got.json(); };
+  const year = await answerTo('page=1&pageSize=1', () => o.tab('Enrolment'));
+  const said = await answerTo('status=Enrolled', () => t.press(page, '[data-show=Enrolled]'));
   t.ok('somebody is enrolled', said.totalItems > 0);
   t.is('the counts are those of the server', await page.locator('[data-show]').evaluateAll(all => all.map(b => [b.dataset.show, Number(b.textContent.split(': ')[1])])), said.counts.filter(c => c.count).map(c => [c.status, c.count]));
   t.is('and so are the learners', await page.locator('#enrolments tbody tr').count(), said.items.length);
-  t.is('and the seats', await page.locator('#seats tbody tr').evaluateAll(all => all.map(r => Number(r.querySelector('td').textContent))), said.sections.map(s => s.enrolled));
+  t.is('and the seats', await page.locator('#seats tbody tr').evaluateAll(all => all.map(r => Number(r.querySelector('td').textContent))), year.sections.map(s => s.enrolled));
   await o.shot('enrolment-list');
   const born = said.items.filter(i => i.displayName.startsWith('Halimbawa'));
   const items = Array.from({ length: 130 }, (_, i) => ({ enrolmentId: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, learnerId: born[i % 2].learnerId, displayName: i < 2 ? `Iisa${t.NASTY}` : `Iba${i}`, gradeLevel: 7, sectionId: null, section: null, status: 'Enrolled' }));
