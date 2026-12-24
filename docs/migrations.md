@@ -343,7 +343,7 @@ upgraded database still answers, and each of those reads scans the type. The API
 `rollback-content-list-counts.sql` drops the totals table, its triggers and functions; alone it turns a public list
 back to counting. `rollback-content-slug-key.sql` drops the slug index, its column and two functions, and
 `rollback-content-list-columns.sql` drops the list index, the four columns, their function and the totals triggers, which
-read those columns. Run all three, in that order, before starting an older image, which refuses to start while any of the
+read those columns, along with the [fast search](#fast-search-tables) objects. Run all three, in that order, before starting an older image, which refuses to start while any of the
 columns is there. Then remove the rows from the 6.0 image with `db-migrate --forget` for
 `core/6.0.0/content-list-columns`, `core/6.0.0/content-list-counts`, `core/6.0.0/content-list-vacuum` and
 `core/6.0.0/content-slug-key`.
@@ -351,6 +351,63 @@ columns is there. Then remove the rows from the 6.0 image with `db-migrate --for
 Upgrade every node before a workflow with a `Wait` step is saved. A node from a release without the
 step cannot run one: the step fails with "No handler is registered for action type 'Wait'", and a
 run parked by a newer node is not resumed by it.
+
+## Fast search tables
+
+Fast public search is off until an operator runs the `search-signatures` command. No migration file creates its
+objects, `db-migrate` does not, and a new database starts without them. This release installs and fills the tables.
+Search does not read them yet, so answers are the same with or without them, and an entry saved after a run waits
+unsigned until the command runs again.
+
+```bash
+docker compose run --rm --no-deps app search-signatures
+```
+
+Run it after `db-migrate`, as the owner of the content table (`db-migrate` as the app role is) or a superuser. It
+refuses when the columns of `content-list-columns.sql` are missing, and when another run holds the database. It does
+this:
+
+1. Installs `barako_search_sigs` (one row per entry, with a signature of 8192 bits), `barako_search_state`, four
+   triggers on the content table and their functions. This is one transaction that locks out writes of contents while
+   it adds a row for every entry. With the tenant wall on it also lifts row security for that and puts it back before it
+   commits, which holds reads of contents until then. When everything is already there, it takes no such lock.
+2. Signs every row that has no signature or an old one, one row per transaction. Stop it at any point and run it again:
+   it carries on with what is left.
+3. Records that the fill finished, runs `VACUUM (ANALYZE)` on the signature table, and prints the entries, unsigned
+   rows and stale rows of each tenant.
+
+`search-signatures --status` prints which objects are there and the same counts, and changes nothing. Exit code 0 means
+ready, or for `--status` that it was read.
+
+With the tenant wall on, the tenants come from the tenant registry and the default tenant. Rows written under a tenant
+that is not registered stay unsigned.
+
+The triggers keep a row for every entry through each write, `TRUNCATE` and `COPY` included, and fire in the replica
+role too. They do not follow entries written by logical replication into this database, by a restore with
+`--disable-triggers`, or while someone disabled a trigger, nor rows deleted from `barako_search_sigs` by hand. After any
+of those, run this as the owner of the content table. Writes of entries wait while the rows are compared, and with the
+tenant wall on reads wait too:
+
+```bash
+docker compose run --rm --no-deps app search-signatures --repair
+```
+
+For a data only restore, leave out the data of both tables (`--exclude-table-data` for `barako_search_sigs` and
+`barako_search_state`), then run the command on the restored database.
+
+The role the API connects as needs `select`, `insert`, `update`, `delete` and `truncate` on `barako_search_sigs`, or
+every write of an entry fails, and `select` on `barako_search_state`. When that role owns the content table, as
+`db-migrate` leaves it, it has them. The API checks the objects when `ApplyMartenSchemaAsync` runs and logs a warning
+when they are there but cannot be used. A migration of your own that lifts `FORCE ROW LEVEL SECURITY` on the content
+table to change entries across tenants has to lift it on `barako_search_sigs` too, and force it again, or its write is
+refused by the policy of the signature table.
+
+To remove all of it, stop the API and run `rollback-content-search.sql`, then start it again. The entries are not
+touched:
+
+```bash
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f migrations/6.0.0/rollback-content-search.sql
+```
 
 ## The slug key after a collation library upgrade
 
@@ -363,21 +420,30 @@ its row is written again, and the uniqueness check can accept a second entry wit
 DO $refresh$
 DECLARE
     walled boolean;
+    searched boolean;
 BEGIN
     LOCK TABLE public.mt_doc_contents IN ACCESS EXCLUSIVE MODE;
     SELECT c.relforcerowsecurity INTO walled FROM pg_class c WHERE c.oid = 'public.mt_doc_contents'::regclass;
     IF walled THEN
         ALTER TABLE public.mt_doc_contents NO FORCE ROW LEVEL SECURITY;
     END IF;
+    -- The fast search table, when the database has it: the update fires its trigger.
+    SELECT c.relforcerowsecurity INTO searched FROM pg_class c WHERE c.oid = to_regclass('public.barako_search_sigs');
+    IF searched THEN
+        ALTER TABLE public.barako_search_sigs NO FORCE ROW LEVEL SECURITY;
+    END IF;
     UPDATE public.mt_doc_contents SET data = data;
     IF walled THEN
         ALTER TABLE public.mt_doc_contents FORCE ROW LEVEL SECURITY;
+    END IF;
+    IF searched THEN
+        ALTER TABLE public.barako_search_sigs FORCE ROW LEVEL SECURITY;
     END IF;
 END
 $refresh$;
 ```
 
-The two `ALTER TABLE` lines are needed with [the tenant wall](tenancy-at-the-database.md): without them the statement
+The `ALTER TABLE` lines are needed with [the tenant wall](tenancy-at-the-database.md): without them the statement
 runs outside any tenant, updates no rows and reports no error. The update writes a new copy of every row, so leave the
 free disk the file that added the column needed. A dump and restore computes the keys again by itself.
 
