@@ -42,8 +42,11 @@ public class PublicListTotalsTests
     /// <summary>Everything the table, its functions and its triggers are made of.</summary>
     private const string Shape = """
         select concat_ws(E'\n',
-            (select string_agg(pg_get_functiondef(oid) || coalesce(proacl::text, ''), E'\n' order by proname)
+            (select string_agg(pg_get_functiondef(oid) || pg_get_userbyid(proowner) || coalesce(proacl::text, ''),
+                    E'\n' order by proname)
              from pg_proc where proname like 'barako\_list\_counts%'),
+            (select string_agg(pg_get_triggerdef(oid) || ' ' || tgenabled::text, E'\n' order by tgname)
+             from pg_trigger where tgrelid = to_regclass('public.barako_list_counts') and not tgisinternal),
             (select string_agg(pg_get_triggerdef(oid) || ' ' || tgenabled::text, E'\n' order by tgname)
              from pg_trigger where tgrelid = 'public.mt_doc_contents'::regclass and tgname like 'barako\_list\_counts%'),
             (select string_agg(concat_ws(' ', attname, format_type(atttypid, atttypmod), attnotnull), ',' order by attnum)
@@ -146,6 +149,31 @@ public class PublicListTotalsTests
             .Should().Be(13);
     }
 
+    /// <summary>
+    /// A data-only restore writes the counts and then the entries, whose triggers count them. Only the
+    /// triggers and the rebuild write counts, so it adds up in either order.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Counts_written_past_the_triggers_are_left_out(bool walled)
+    {
+        await using var host = await HostAsync(walled);
+        var admin = AdminOf(host);
+        var load = $"insert into public.barako_list_counts values ('{Home}', '{Type}', 0, 0, 2)";
+
+        await Lists.RawAsync(host.Store, Home, load);
+        await Lists.SaveAsync(host.Store, Home, Entry(Type), Entry(Type));
+        (await TotalAsync(host.Store, Home)).Should().Be(2);
+
+        await Lists.RawAsync(host.Store, Home,
+            load + " on conflict (tenant_id, list_type, list_sensitivity, slot) do update set n = 9");
+        await Lists.RawAsync(host.Store, Home, "update public.barako_list_counts set n = n + 5");
+
+        (await TotalAsync(host.Store, Home)).Should().Be(2);
+        (await SameAsync(admin, "direct writes")).Should().NotBeEmpty();
+    }
+
     /// <summary>With one row for each type the two would wait for each other and one would be ended.</summary>
     [Fact]
     public async Task Two_transactions_publishing_two_types_in_opposite_orders_both_commit()
@@ -179,15 +207,17 @@ public class PublicListTotalsTests
         await using var host = await HostAsync(walled: false);
         var drafts = new[] { Entry(Type, ContentStatus.Draft), Entry(Type, ContentStatus.Draft) };
         await Lists.SaveAsync(host.Store, Home, drafts);
-        await Lists.RawAsync(host.Store, Home,
-            $"insert into public.barako_list_counts select '{Home}', '{Type}', 0, i, 0 from generate_series(0, 15) i");
+        await Lists.RawAsync(host.Store, Home, PastTheGuard(
+            $"insert into public.barako_list_counts select '{Home}', '{Type}', 0, i, 0 from generate_series(0, 15) i"));
+        var admin = AdminOf(host);
+        (await ScalarAsync(admin, "select count(*)::text from public.barako_list_counts")).Should().Be("16");
 
         await using (var repeatable = await OpenAsync(host.Store))
         {
             await using var transaction = await repeatable.BeginTransactionAsync(
                 System.Data.IsolationLevel.RepeatableRead, Ct);
             await RunAsync(repeatable, "select 1");
-            await Lists.RawAsync(host.Store, Home, "update public.barako_list_counts set n = n");
+            await Lists.RawAsync(host.Store, Home, PastTheGuard("update public.barako_list_counts set n = n"));
             await RunAsync(repeatable, Publish(drafts[0].Id));
             await transaction.CommitAsync(Ct);
         }
@@ -199,7 +229,6 @@ public class PublicListTotalsTests
             await RunAsync(holder, "select pg_advisory_unlock_all()");
         }
 
-        var admin = AdminOf(host);
         (await SameAsync(admin, "rows of their own")).Should().NotBeEmpty();
         (await ScalarAsync(admin, "select (count(*) > 0)::text from public.barako_list_counts where slot < 0"))
             .Should().Be("true");
@@ -278,6 +307,11 @@ public class PublicListTotalsTests
     [InlineData("drop trigger barako_list_counts_trunc on public.mt_doc_contents")]
     [InlineData("alter table public.mt_doc_contents disable trigger barako_list_counts_del")]
     [InlineData("drop table public.barako_list_counts")]
+    [InlineData("alter table public.barako_list_counts disable trigger barako_list_counts_guard")]
+    [InlineData("revoke select on public.barako_list_counts from current_user")]
+    [InlineData("revoke insert on public.barako_list_counts from current_user")]
+    [InlineData("revoke update on public.barako_list_counts from current_user")]
+    [InlineData("revoke delete on public.barako_list_counts from current_user")]
     [InlineData("revoke truncate on public.barako_list_counts from current_user")]
     [InlineData("revoke execute on function public.barako_list_counts_slot() from public, current_user")]
     public async Task The_start_check_refuses_totals_it_cannot_use(string broken)
@@ -355,7 +389,8 @@ public class PublicListTotalsTests
         await Lists.SaveAsync(host.Store, Home, Entry(Type), Entry(Type));
         await Lists.SaveAsync(host.Store, Other, Entry(Type));
         var fresh = await ScalarAsync(admin, Shape);
-        fresh.Should().Contain("CREATE TRIGGER barako_list_counts_ins").And.Contain("barako_list_counts_rebuild");
+        fresh.Should().Contain("CREATE TRIGGER barako_list_counts_ins")
+            .And.Contain("CREATE TRIGGER barako_list_counts_guard").And.Contain("barako_list_counts_rebuild");
 
         await RunFileAsync(host.Store, "rollback-content-list-counts.sql");
         (await ScalarAsync(admin, Shape)).Should().BeEmpty("the rollback removes all of it");
@@ -367,22 +402,50 @@ public class PublicListTotalsTests
         ListTotals.IsReady(host.Store).Should().BeTrue();
     }
 
-    /// <summary>A database whose wall was switched after its table was made.</summary>
+    /// <summary>The roles that own the totals table and its functions, and how many objects those are.</summary>
+    private const string Owners =
+        "select concat_ws('|', count(*), string_agg(distinct pg_get_userbyid(owner)::text, ',')) from ("
+        + "select relowner as owner from pg_class where oid = 'public.barako_list_counts'::regclass "
+        + "union all select proowner from pg_proc where proname like 'barako\\_list\\_counts%') o";
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Db_migrate_gives_the_totals_the_tenant_policy_the_wall_setting_asks_for(bool walled)
+    public async Task The_file_run_on_the_admin_connection_leaves_the_content_owner_owning_it_all(bool walled)
+    {
+        await using var host = await HostAsync(walled);
+        var admin = AdminOf(host);
+        var owner = await ScalarAsync(admin,
+            "select pg_get_userbyid(relowner)::text from pg_class where oid = 'public.mt_doc_contents'::regclass");
+        await RunFileAsync(host.Store, "rollback-content-list-counts.sql");
+
+        await using (var superuser = new NpgsqlConnection(admin))
+        {
+            await superuser.OpenAsync(Ct);
+            await RunFileAsync(superuser, "content-list-counts.sql");
+        }
+
+        (await ScalarAsync(admin, Owners)).Should().Be($"8|{owner}");
+        await RunFileAsync(host.Store, "content-list-counts.sql");
+    }
+
+    /// <summary>A database whose wall was switched after its table was made.</summary>
+    [Theory]
+    [InlineData(true, "drop policy marten_tenant_isolation on public.barako_list_counts;"
+        + "alter table public.barako_list_counts no force row level security;"
+        + "alter table public.barako_list_counts disable row level security")]
+    [InlineData(false, "alter table public.barako_list_counts enable row level security;"
+        + "alter table public.barako_list_counts force row level security;"
+        + "create policy marten_tenant_isolation on public.barako_list_counts using (false)")]
+    [InlineData(false, "alter table public.barako_list_counts enable row level security;"
+        + "alter table public.barako_list_counts force row level security")]
+    public async Task Db_migrate_gives_the_totals_the_tenant_policy_the_wall_setting_asks_for(
+        bool walled, string switched)
     {
         await using var host = await HostAsync(walled);
         var admin = AdminOf(host);
         var right = await ScalarAsync(admin, Shape);
-        await Lists.RawAsync(host.Store, Home, walled
-            ? "drop policy marten_tenant_isolation on public.barako_list_counts;"
-              + "alter table public.barako_list_counts no force row level security;"
-              + "alter table public.barako_list_counts disable row level security"
-            : "alter table public.barako_list_counts enable row level security;"
-              + "alter table public.barako_list_counts force row level security;"
-              + "create policy marten_tenant_isolation on public.barako_list_counts using (false)");
+        await Lists.RawAsync(host.Store, Home, switched);
         (await ScalarAsync(admin, Shape)).Should().NotBe(right);
 
         (await host.App.RunBarakoCommandsAsync(["db-migrate"])).Should().Be(0);
@@ -540,6 +603,10 @@ public class PublicListTotalsTests
     private static int Naming(Lists.Host host, string name) =>
         host.Log.Commands.Count(c => c.Sql.Contains(name, StringComparison.Ordinal));
 
+    /// <summary>A direct write to the totals table that the guard lets in, as it does the rebuild's.</summary>
+    private static string PastTheGuard(string sql) =>
+        $"begin; set local barako.list_count_rebuild = 'on'; {sql}; commit";
+
     private static string Publish(Guid id) =>
         $"update public.mt_doc_contents set data = jsonb_set(data, '{{Status}}', '1') where id = '{id}'";
 
@@ -640,6 +707,11 @@ public class PublicListTotalsTests
     private static async Task RunFileAsync(IDocumentStore store, string file)
     {
         await using var connection = await OpenAsync(store);
+        await RunFileAsync(connection, file);
+    }
+
+    private static async Task RunFileAsync(NpgsqlConnection connection, string file)
+    {
         await using var transaction = await connection.BeginTransactionAsync(Ct);
         await RunAsync(connection, await File.ReadAllTextAsync(PathOf(file), Ct));
         await transaction.CommitAsync(Ct);
