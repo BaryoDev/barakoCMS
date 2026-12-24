@@ -17,7 +17,7 @@ public class IdlePassQueryCountTests
     private static WebApplication? _host;
 
     [Fact]
-    public async Task An_idle_workflow_runner_pass_sends_more_commands_with_more_tenants()
+    public async Task An_idle_workflow_runner_pass_sends_the_same_commands_at_2_and_40_tenants()
     {
         var (few, many) = await CountAsync(async jobs =>
         {
@@ -25,11 +25,11 @@ public class IdlePassQueryCountTests
             return await DatabaseCommandCounter.RecordAsync(async () => (await runner.RunOnceAsync(Ct)).Should().BeFalse());
         });
 
-        many.Should().BeGreaterThan(few);
+        many.Should().Be(few);
     }
 
     [Fact]
-    public async Task An_idle_backlog_count_sends_more_commands_with_more_tenants()
+    public async Task An_idle_backlog_count_sends_the_same_commands_at_2_and_40_tenants()
     {
         var (few, many) = await CountAsync(async jobs =>
         {
@@ -38,7 +38,7 @@ public class IdlePassQueryCountTests
             return await DatabaseCommandCounter.RecordAsync(async () => (await runner.MeasureBacklogAsync(Ct)).Should().BeTrue());
         });
 
-        many.Should().BeGreaterThan(few);
+        many.Should().Be(few);
     }
 
     [Fact]

@@ -251,9 +251,12 @@ internal sealed partial class WorkflowRunner(
     /// cannot share one. Only the claiming loop of its pass reads or writes it. The actions it
     /// starts are handed what they need and never touch it.
     /// </remarks>
-    private sealed class Pass(int slots)
+    private sealed class Pass(int slots, string[] partitions)
     {
         public int Free = slots;
+
+        /// <summary>The partitions this pass visits, in the order of the kept list.</summary>
+        public readonly string[] Partitions = partitions;
 
         public readonly List<Task> Running = [];
 
@@ -281,7 +284,9 @@ internal sealed partial class WorkflowRunner(
     /// </remarks>
     private async Task<bool> RunDueAsync(IDocumentStore store, CancellationToken ct)
     {
-        var pass = new Pass(_concurrency);
+        // Asked every pass, not kept with the list, so work that became due since the last scan is seen.
+        var due = await WithDueWorkAsync(store, _partitions!, DateTimeOffset.UtcNow, ct);
+        var pass = new Pass(_concurrency, due.ToArray());
 
         try
         {
@@ -315,7 +320,7 @@ internal sealed partial class WorkflowRunner(
     /// </remarks>
     private async Task ClaimRoundAsync(IDocumentStore store, Pass pass, CancellationToken ct)
     {
-        var partitions = _partitions!;
+        var partitions = pass.Partitions;
         var start = 0;
 
         if (_lastServed is not null)
@@ -465,7 +470,7 @@ internal sealed partial class WorkflowRunner(
             var due = 0;
             DateTimeOffset? oldest = null;
 
-            foreach (var tenantId in partitions)
+            foreach (var tenantId in await WithDueWorkAsync(store, partitions, now, budget.Token))
             {
                 await using var query = store.QuerySession(tenantId);
 
@@ -525,6 +530,22 @@ internal sealed partial class WorkflowRunner(
 
         return true;
     }
+
+    private Task<IReadOnlyList<string>> WithDueWorkAsync(
+        IDocumentStore store, IReadOnlyList<string> partitions, DateTimeOffset now, CancellationToken ct) =>
+        TenantPartitions.NarrowToDueAsync(store, config, partitions, PartitionsWithDueWorkSql, now, logger, ct);
+
+    /// <summary>The partitions holding a run that <see cref="DueAt"/> matches at <c>@now</c>, whoever its executor is.</summary>
+    /// <remarks>
+    /// The Status test is the expression the Status indexes are declared on, so finished runs are not read.
+    /// The due test is the one of <see cref="DueAt"/>: a run with no NextDueAt is due when Pending or
+    /// Running, and a parked one only when its time has passed.
+    /// </remarks>
+    internal const string PartitionsWithDueWorkSql =
+        "select distinct tenant_id from public.mt_doc_workflow_runs "
+        + "where (data ->> 'Status')::integer in (0, 1, 6) "
+        + "and ((data ->> 'NextDueAt')::timestamptz <= @now "
+        + "or ((data ->> 'Status')::integer in (0, 1) and (data ->> 'NextDueAt') is null))";
 
     /// <summary>
     /// The partitions that actually hold unfinished work, when the rows can be asked directly.
