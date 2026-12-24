@@ -13,13 +13,19 @@ public static class LisReadiness
     private const string AskFamily = "Take it from the birth certificate or the enrolment form.";
     private const string AskDivision = "If the birth certificate has it this way, ask the Division Planning Officer: DepEd's guide sends these cases to the Central Office.";
 
+    // Younger than the youngest in kindergarten and older than any learner we would expect. Wide, so that only a typing error is met.
+    private const int YoungestYears = 3;
+    private const int OldestYears = 80;
+
     /// <summary>The findings in the order of the list. <paramref name="learners"/> is one school year, so nobody belongs in it twice.</summary>
-    public static IReadOnlyList<LisFinding> Check(IReadOnlyList<LisLearner> learners)
+    /// <param name="learners">The list.</param>
+    /// <param name="year">The school year of the list. Without it a first attendance is only compared with the birth date.</param>
+    public static IReadOnlyList<LisFinding> Check(IReadOnlyList<LisLearner> learners, SchoolYear? year = null)
     {
         List<LisFinding> findings = [];
         for (int i = 0; i < learners.Count; i++)
         {
-            findings.AddRange([.. Missing(learners[i], i + 1), .. OfNames(learners[i], i + 1), .. Odd(learners[i], i + 1)]);
+            findings.AddRange([.. Missing(learners[i], i + 1), .. OfNames(learners[i], i + 1), .. Unusual(learners[i], i + 1), .. OfLrn(learners[i], i + 1), .. OfDates(learners[i], i + 1, year)]);
         }
 
         findings.AddRange([.. SameLrn(learners), .. SamePerson(learners)]);
@@ -52,7 +58,7 @@ public static class LisReadiness
     {
         foreach ((string what, string? name) in new[] { ("last name", learner.LastName), ("first name", learner.FirstName), ("middle name", learner.MiddleName) })
         {
-            if (Blank(name))
+            if (Blank(name) || (what == "middle name" && LisNames.IsPlaceholder(name)))
             {
                 continue;
             }
@@ -76,7 +82,24 @@ public static class LisReadiness
         }
     }
 
-    private static IEnumerable<LisFinding> Odd(LisLearner learner, int place)
+    private static IEnumerable<LisFinding> Unusual(LisLearner learner, int place)
+    {
+        if (LisNames.IsPlaceholder(learner.MiddleName))
+        {
+            yield return Warning(LisCodes.NameIsPlaceholder, place, "The middle name is a word that stands for no name.",
+                "If the learner has a middle name, take it from the birth certificate. If not, ask the Division Planning Officer what to type.",
+                LisGuides.Ours("The guide marks the middle name as required and does not say what to type for a learner without one."));
+        }
+
+        if (LisNames.HasExtension(learner.FirstName))
+        {
+            yield return Warning(LisCodes.NameHasExtension, place, "The first name has a name extension in it, such as Jr. or III.",
+                "Keep the extension apart from the first name, and look where LIS asks for it.",
+                LisGuides.Ours("DepEd's enrolment form asks for the extension apart from the first name. No guide says how LIS compares the two."));
+        }
+    }
+
+    private static IEnumerable<LisFinding> OfLrn(LisLearner learner, int place)
     {
         if (Blank(learner.Lrn))
         {
@@ -88,10 +111,32 @@ public static class LisReadiness
             yield return Error(LisCodes.LrnMalformed, place, "The LRN is not 12 digits.", "Copy it again from the report card or the last school's record.", LisGuides.LrnLength);
         }
 
-        if (learner is { BirthDate: { } born, FirstAttendance: { } first } && born >= first)
+    }
+
+    private static IEnumerable<LisFinding> OfDates(LisLearner learner, int place, SchoolYear? year)
+    {
+        bool otherYear = learner.FirstAttendance is { } day && year is { } listed && (day.Year < listed.StartYear || day.Year > listed.StartYear + 1);
+        if (otherYear)
+        {
+            yield return Warning(LisCodes.FirstAttendanceUnlikely, place, "The date of first attendance is not in this school year.", "Check the year of the date.",
+                LisGuides.Ours("The date of first attendance belongs to the school year of the list. No guide says what LIS checks."));
+        }
+
+        DateOnly? start = otherYear || learner.FirstAttendance is null ? (year is { } known ? new DateOnly(known.StartYear, 12, 31) : null) : learner.FirstAttendance;
+        if (learner.BirthDate is not { } born || start is not { } first)
+        {
+            yield break;
+        }
+
+        if (born >= first)
         {
             yield return Warning(LisCodes.BirthDateTooLate, place, "The birth date is not before the first day in school.", "Check both dates. The day and the month may be switched.",
                 LisGuides.Ours("No guide says what LIS checks here. The two dates cannot both be right."));
+        }
+        else if (born.Year > first.Year - YoungestYears || born.Year < first.Year - OldestYears)
+        {
+            yield return Warning(LisCodes.BirthDateUnlikely, place, $"By these dates the learner would be younger than {YoungestYears} or older than {OldestYears} in this school year.",
+                "Check the years of the birth date and of the first attendance.", LisGuides.Ours("No guide says what LIS checks here. The limits are ours, and wide on purpose."));
         }
     }
 
@@ -103,16 +148,16 @@ public static class LisReadiness
 
     private static IEnumerable<LisFinding> SamePerson(IReadOnlyList<LisLearner> learners)
     {
-        IEnumerable<int[]> alike = Places(learners, learner => learner is { Sex: { } sex, BirthDate: { } born } && Plain(learner.LastName).Length > 0 && Plain(learner.FirstName).Length > 0
-            ? string.Create(CultureInfo.InvariantCulture, $"{Plain(learner.LastName)}|{Plain(learner.FirstName)}|{sex}|{born:yyyy-MM-dd}")
+        IEnumerable<int[]> alike = Places(learners, learner => learner is { Sex: { } sex, BirthDate: { } born } && LisNames.Loose(learner.LastName).Length > 0 && LisNames.Loose(learner.FirstName).Length > 0
+            ? string.Create(CultureInfo.InvariantCulture, $"{LisNames.Loose(learner.LastName)}|{LisNames.Loose(learner.FirstName)}|{sex}|{born:yyyy-MM-dd}")
             : null);
         foreach (int[] same in alike)
         {
             foreach (int place in same)
             {
-                string middle = Plain(learners[place - 1].MiddleName);
-                int[] equal = [.. same.Where(other => other != place && Plain(learners[other - 1].MiddleName) == middle)];
-                int[] unsure = [.. same.Where(other => Plain(learners[other - 1].MiddleName) != middle && (middle.Length == 0 || Blank(learners[other - 1].MiddleName)))];
+                LisLearner learner = learners[place - 1];
+                int[] equal = [.. same.Where(other => other != place && IsSame(learner, learners[other - 1]))];
+                int[] unsure = [.. same.Where(other => other != place && !IsSame(learner, learners[other - 1]) && MayShareMiddleName(learner, learners[other - 1]))];
                 if (equal.Length > 0)
                 {
                     yield return Error(LisCodes.SamePerson, place, $"The learner at {List(equal, place)} has the same name, sex and birth date.",
@@ -122,11 +167,23 @@ public static class LisReadiness
 
                 if (unsure.Length > 0)
                 {
-                    yield return Warning(LisCodes.MaybeSamePerson, place, $"The learner at {List(unsure, place)} may be the same one. Only the middle name is missing in one of them.",
-                        "Compare the two birth certificates.", LisGuides.Ours("A missing middle name can hide that two entries are one learner.")) with { Others = unsure };
+                    yield return Warning(LisCodes.MaybeSamePerson, place, $"The learner at {List(unsure, place)} may be the same one: same birth date, and nearly the same name.",
+                        "Compare the two birth certificates. Look for an accent, a dash, a short form such as MA. for MARIA, an extension, or a missing middle name.",
+                        LisGuides.Ours("Two spellings can hide that two entries are one learner.")) with { Others = unsure };
                 }
             }
         }
+    }
+
+    private static bool IsSame(LisLearner one, LisLearner other) =>
+        Plain(one.LastName) == Plain(other.LastName) && Plain(one.FirstName) == Plain(other.FirstName) && Plain(one.MiddleName) == Plain(other.MiddleName);
+
+    private static bool MayShareMiddleName(LisLearner one, LisLearner other)
+    {
+        (string first, string second) = (Middle(one), Middle(other));
+        return first == second || first.Length == 0 || second.Length == 0;
+
+        static string Middle(LisLearner learner) => LisNames.IsPlaceholder(learner.MiddleName) ? string.Empty : LisNames.Loose(learner.MiddleName);
     }
 
     private static IEnumerable<int[]> Places(IReadOnlyList<LisLearner> learners, Func<LisLearner, string?> key) =>

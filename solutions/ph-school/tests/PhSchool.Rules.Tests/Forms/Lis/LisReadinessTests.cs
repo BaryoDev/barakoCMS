@@ -11,6 +11,8 @@ public sealed class LisReadinessTests
         "999900000001", "HALIMBAWA", "ANA SUBOK", "KATHANG", Sex.Female, new DateOnly(2014, 3, 5), new GradeLevel(7), "Ilang-Ilang",
         new DateOnly(2027, 6, 7), "INA KATHANG", "LOLA KATHANG", "Relative");
 
+    private static readonly SchoolYear Year = new(2027);
+
     public static TheoryData<string, LisLearner> OneThingWrong => new()
     {
         { LisCodes.LrnMalformed, Complete with { Lrn = "99990000001" } },
@@ -37,6 +39,15 @@ public sealed class LisReadinessTests
         { LisCodes.LrnMissing, Complete with { Lrn = " " } },
         { LisCodes.NameHasMark, Complete with { LastName = "HALIM-BAWA" } },
         { LisCodes.BirthDateTooLate, Complete with { BirthDate = new DateOnly(2027, 6, 7) } },
+        { LisCodes.BirthDateUnlikely, Complete with { BirthDate = new DateOnly(1900, 3, 5) } },
+        { LisCodes.BirthDateUnlikely, Complete with { BirthDate = new DateOnly(2025, 3, 5) } },
+        { LisCodes.FirstAttendanceUnlikely, Complete with { FirstAttendance = new DateOnly(2099, 6, 7) } },
+        { LisCodes.FirstAttendanceUnlikely, Complete with { FirstAttendance = new DateOnly(2026, 6, 8) } },
+        { LisCodes.NameIsPlaceholder, Complete with { MiddleName = "None" } },
+        { LisCodes.NameIsPlaceholder, Complete with { MiddleName = "N/A" } },
+        { LisCodes.NameIsPlaceholder, Complete with { MiddleName = "n a" } },
+        { LisCodes.NameHasExtension, Complete with { FirstName = "ANA SUBOK JR" } },
+        { LisCodes.NameHasExtension, Complete with { FirstName = "ANA III" } },
     };
 
     [Theory]
@@ -93,6 +104,43 @@ public sealed class LisReadinessTests
             .Should().Equal((1, 2, LisSeverity.Warning), (2, 1, LisSeverity.Warning));
         findings.Should().NotContain(finding => finding.Code == LisCodes.SamePerson);
     }
+
+    [Theory]
+    [InlineData("PEÑA", "ANA", "KATHANG", "PENA", "ANA", "KATHANG")]
+    [InlineData("PEN\u0303A", "ANA", "KATHANG", "PENA", "ANA", "KATHANG")]
+    [InlineData("REYES-CRUZ", "ANA", "KATHANG", "REYES CRUZ", "ANA", "KATHANG")]
+    [InlineData("DELA CRUZ", "ANA", "KATHANG", "DE LA CRUZ", "ANA", "KATHANG")]
+    [InlineData("SUBOK", "MA. ANA", "KATHANG", "SUBOK", "MARIA ANA", "KATHANG")]
+    [InlineData("SUBOK", "MA ANA", "KATHANG", "SUBOK", "Maria Ana", "KATHANG")]
+    [InlineData("SUBOK", "ANA JR.", "KATHANG", "SUBOK", "ANA", "KATHANG")]
+    [InlineData("SUBOK", "ANA", "NONE", "SUBOK", "ANA", "KATHANG")]
+    [InlineData("SUBOK", "ANA", "N/A", "SUBOK", "ANA", null)]
+    [InlineData("SUBOK", "ANA", "KATHÁNG", "SUBOK", "ANA", "KATHANG")]
+    public void One_learner_under_two_LRNs_and_two_spellings_is_found(string last, string first, string? middle, string otherLast, string otherFirst, string? otherMiddle)
+    {
+        LisLearner one = Complete with { LastName = last, FirstName = first, MiddleName = middle };
+        LisLearner two = one with { Lrn = "999900000002", LastName = otherLast, FirstName = otherFirst, MiddleName = otherMiddle };
+
+        LisFinding[] alike = [.. LisReadiness.Check([one, two], Year).Where(finding => finding.Others.Count > 0)];
+
+        alike.Select(finding => (finding.Code, finding.Place, finding.Others.Single(), finding.Severity)).Should()
+            .Equal((LisCodes.MaybeSamePerson, 1, 2, LisSeverity.Warning), (LisCodes.MaybeSamePerson, 2, 1, LisSeverity.Warning));
+        LisReadiness.Check([one, two with { BirthDate = new DateOnly(2014, 3, 6) }], Year).Should().NotContain(finding => finding.Others.Count > 0);
+    }
+
+    [Theory]
+    [InlineData(1900, 2027)]
+    [InlineData(2014, 2099)]
+    public void An_impossible_year_is_found_without_the_school_year_too(int born, int first) =>
+        LisReadiness.Check([Complete with { BirthDate = new DateOnly(born, 3, 5), FirstAttendance = new DateOnly(first, 6, 7) }])
+            .Should().ContainSingle().Which.Code.Should().Be(LisCodes.BirthDateUnlikely);
+
+    [Theory]
+    [InlineData(2027, 6, 7, 2014)]
+    [InlineData(2028, 3, 1, 2024)]
+    [InlineData(2027, 6, 7, 1955)]
+    public void A_late_enrollee_a_small_child_and_an_old_learner_need_no_look(int year, int month, int day, int born) =>
+        LisReadiness.Check([Complete with { BirthDate = new DateOnly(born, 3, 5), FirstAttendance = new DateOnly(year, month, day) }], Year).Should().BeEmpty();
 
     [Fact]
     public void Learners_who_differ_in_one_part_are_two_learners()
@@ -152,12 +200,12 @@ public sealed class LisReadinessTests
 
     private static IEnumerable<LisFinding> AllKinds() =>
     [
-        .. LisReadiness.Check([.. OneThingWrong.Select(row => row.Data.Item2), .. OneThingToLookAt.Select(row => row.Data.Item2)]),
+        .. LisReadiness.Check([.. OneThingWrong.Select(row => row.Data.Item2), .. OneThingToLookAt.Select(row => row.Data.Item2)], Year),
     ];
 
     private static void OnlyFinding(LisLearner learner, string code, LisSeverity severity)
     {
-        LisFinding finding = LisReadiness.Check([Other(2), learner]).Should().ContainSingle().Subject;
+        LisFinding finding = LisReadiness.Check([Other(2), learner], Year).Should().ContainSingle().Subject;
 
         (finding.Code, finding.Severity, finding.Place).Should().Be((code, severity, 2));
         finding.Action.Should().NotBeEmpty();
@@ -165,5 +213,5 @@ public sealed class LisReadinessTests
     }
 
     private static LisLearner Other(int number) =>
-        Complete with { Lrn = $"9999000009{number:00}", FirstName = $"SUBOK {new string((char)('A' + number), 3)}" };
+        Complete with { Lrn = $"9999000009{number:00}", FirstName = $"SUBOK {new string((char)('A' + number), 5)}" };
 }
