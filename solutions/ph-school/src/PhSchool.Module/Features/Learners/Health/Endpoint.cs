@@ -25,14 +25,16 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolEntries reads) : Endpo
 
         try
         {
-            var years = (await reads.EnrolmentsOfAsync(req.Id, ct)).ToDictionary(e => Guid.Parse(e.Id), e => e.SchoolYear.ToString());
+            var left = new List<NotReadable>();
+            var years = (await reads.ReadableEnrolmentsOfAsync(req.Id, left, ct)).ToDictionary(e => Guid.Parse(e.Enrolment.Id), e => e.Enrolment.SchoolYear.ToString());
             await Send.OkAsync(
                 new Response(
                     req.Id,
                     [
-                        .. (await reads.HealthRecordsAsync(years.Keys, ct))
+                        .. (await reads.ReadableHealthRecordsAsync(years.Keys, left, ct))
                             .Select(r => new Measuring(r.Id, r.Enrolment, years[r.Enrolment], r.MeasuredOn, r.WeightKg, r.HeightCm, r.Remarks)),
-                    ]),
+                    ],
+                    left),
                 ct);
         }
         catch (UnreadableRecordException e)

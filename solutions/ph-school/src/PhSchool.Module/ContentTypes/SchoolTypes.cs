@@ -1,3 +1,4 @@
+using PhSchool.Module.Grading;
 using PhSchool.Rules;
 using PhSchool.Rules.Enrolments;
 using PhSchool.Rules.Grading;
@@ -48,6 +49,10 @@ public static class SchoolTypes
     public const string OutsideGrade = "outside-grade";
     public const string TermLock = "term-lock";
     public const string TermReopening = "term-reopening";
+    public const string MovedTermDecision = "moved-term-decision";
+
+    /// <summary>What a class has about one learner that a grade or rating is made of.</summary>
+    internal static readonly string[] RecordsOfLearners = [Score, ScoreExcuse, OutsideGrade, LearningRating, YearEndRating];
 }
 
 /// <summary>What the money of a tuition increase was spent on, as RA 12327 Sec. 4 divides it.</summary>
@@ -125,6 +130,9 @@ public static class Choices
         ["school-policy"] = RuleStatus.SchoolPolicy,
         ["assumption"] = RuleStatus.Assumption,
     };
+
+    /// <summary>What counts in a term in which a learner moved to another section.</summary>
+    internal static readonly IReadOnlyDictionary<string, MovedTermChoice> MovedTermChoices = Spelled<MovedTermChoice>();
 
     public static readonly IReadOnlyDictionary<string, AdoptionKind> Adoptions = Spelled<AdoptionKind>();
 

@@ -20,6 +20,7 @@ internal static class GradeRecords
     private static readonly string[] BehindAGrade =
     [
         SchoolTypes.ClassRecordItem, SchoolTypes.Score, SchoolTypes.ScoreExcuse, SchoolTypes.LearningRating, SchoolTypes.YearEndRating, SchoolTypes.OutsideGrade,
+        SchoolTypes.MovedTermDecision,
     ];
 
     public static bool IsKept(Content entry) => Kept.ContainsKey(entry.ContentType);

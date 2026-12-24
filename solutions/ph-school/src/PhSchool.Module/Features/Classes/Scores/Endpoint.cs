@@ -25,7 +25,7 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolWriter writer, IDocume
 
     public override async Task HandleAsync(Request req, CancellationToken ct)
     {
-        if (await caller.FindReadableAsync(User, SchoolTypes.Class, req.Id, ct) is null)
+        if (await caller.FindReadableAsync(User, SchoolTypes.Class, req.Id, ct) is not { } taught)
         {
             await Send.NotFoundAsync(ct);
             return;
@@ -33,7 +33,7 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolWriter writer, IDocume
 
         try
         {
-            await SaveAsync(req, ct);
+            await SaveAsync(req, new EntryReader(taught, SchoolTypes.Class), ct);
         }
         catch (UnreadableRecordException e)
         {
@@ -41,8 +41,10 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolWriter writer, IDocume
         }
     }
 
-    private async Task SaveAsync(Request req, CancellationToken ct)
+    private async Task SaveAsync(Request req, EntryReader taught, CancellationToken ct)
     {
+        var enrolments = (await new SchoolEntries(session).LoadAsync(req.Scores.Select(s => s.EnrolmentId), ct)).Values.Where(e => e.ContentType == SchoolTypes.Enrolment);
+        await new MovedLearners(session).HoldForAsync(taught, enrolments.Select(e => new EntryReader(e, SchoolTypes.Enrolment)), ct);
         // Before the read, so nothing changes between what is compared and what is written.
         await TermStates.HoldClassAsync(session, req.Id, ct);
         var held = (await new SchoolEntries(session).PointingAtAnyAsync(

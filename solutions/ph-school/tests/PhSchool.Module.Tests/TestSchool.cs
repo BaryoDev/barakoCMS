@@ -13,7 +13,7 @@ namespace PhSchool.Module.Tests;
 internal sealed class TestSchool
 {
     /// <summary>How many content types the module has, by hand, so a change is noticed.</summary>
-    public const int TypeCount = 38;
+    public const int TypeCount = 39;
 
     private static int _references;
 
@@ -137,10 +137,10 @@ internal sealed class TestSchool
         return enrolment;
     }
 
-    public async Task<Guid> EnrolAsync(Guid learner, Guid? section = null, int grade = 7)
+    public async Task<Guid> EnrolAsync(Guid learner, Guid? section = null, int grade = 7, string on = "2027-06-14")
     {
         var enrolment = await AssessedAsync(learner, section, grade);
-        await ShouldBeAsync(await StepAsync(Registrar, enrolment, "Enrolled", "2027-06-14"), HttpStatusCode.OK);
+        await ShouldBeAsync(await StepAsync(Registrar, enrolment, "Enrolled", on), HttpStatusCode.OK);
         return enrolment;
     }
 

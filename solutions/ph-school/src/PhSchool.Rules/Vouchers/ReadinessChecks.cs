@@ -126,7 +126,9 @@ internal sealed class ReadinessChecks(VoucherIndex index, FindingLog log)
             }
 
             int age = today.DayNumber - complete.DayNumber;
-            string evidence = $"Its documents were complete on {Text.Day(complete)}, {age} day(s) ago. "
+            string evidence = (age < 0
+                    ? $"Its documents are recorded as complete on {Text.Day(complete)}, which is after the day of this check, {Text.Day(today)}. "
+                    : $"Its documents were complete on {Text.Day(complete)}, {age} day(s) ago. ")
                 + (days is { IsKnown: true } ? Due(complete, age, days.Value) : "How long the government has to pay is not known.");
             log.Add(
                 VoucherCodes.AwaitingPayment,

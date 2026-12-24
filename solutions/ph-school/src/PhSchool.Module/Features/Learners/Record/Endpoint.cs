@@ -38,36 +38,31 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolEntries reads, ISensit
 
     private async Task<Response> ReadAsync(Content entry, CancellationToken ct)
     {
-        var learner = SchoolMapper.ToLearner(entry);
         var shown = new Dictionary<string, object>(entry.Data);
         await sensitivity.ApplyAsync(entry, shown, HttpContext, ct);
+        var left = new List<NotReadable>();
+        // A field the caller may not see is not read, so it is not told as broken either.
+        T? Seen<T>(string field, Func<EntryReader, T?> read) => shown.ContainsKey(field) ? ReadableEntries.Field(entry, read, left) : default;
+        string Name(string field) => ReadableEntries.Field(entry, r => SchoolMapper.ToName(r.RequiredText(field)), left) ?? string.Empty;
+        var (last, first) = (Name("LastName"), Name("FirstName"));
+        var middle = Seen("MiddleName", r => SchoolMapper.ToName(r.Text("MiddleName")));
+        var extension = Seen("NameExtension", r => SchoolMapper.ToName(r.Text("NameExtension")));
 
         return new Response(
             entry.Id,
-            shown.ContainsKey("Lrn") ? learner.Lrn : null,
-            learner.LastName,
-            learner.FirstName,
-            learner.MiddleName,
-            learner.NameExtension,
-            learner.Sex.ToString(),
-            shown.ContainsKey("BirthDate") ? learner.BirthDate : null,
-            await EnrolmentsAsync(entry.Id, ct),
-            PersonNames.Display(learner),
-            Flag.OfNames(new EntryReader(entry, SchoolTypes.Learner)));
-    }
-
-    private async Task<IReadOnlyList<EnrolmentRow>> EnrolmentsAsync(Guid learner, CancellationToken ct)
-    {
-        var entries = await reads.PointingAtAsync(SchoolTypes.Enrolment, "Learner", learner, SchoolEntries.MostPerLearner, ct);
-        var sections = await reads.SectionsAsync(entries, ct);
-        return
-        [
-            .. (await reads.EnrolmentsAsync(entries, ct))
-                .OrderBy(e => e.SchoolYear.StartYear)
-                .Select(e => new EnrolmentRow(
-                    Guid.Parse(e.Id), e.SchoolYear.ToString(), e.GradeLevel.Value,
-                    e.SectionId is null ? null : sections[Guid.Parse(e.SectionId)].Name,
-                    e.Status.ToString(), e.EnrolledOn, e.LeftOn)),
-        ];
+            Seen("Lrn", r => r.Text("Lrn")),
+            last,
+            first,
+            middle,
+            extension,
+            Seen("Sex", r => r.RequiredChoice("Sex", Choices.Sexes).ToString()) ?? string.Empty,
+            Seen("BirthDate", r => r.Date("BirthDate")),
+            [
+                .. (await reads.ReadableEnrolmentsOfAsync(entry.Id, left, ct)).OrderBy(e => e.Enrolment.SchoolYear.StartYear).Select(e => EnrolmentRow.From(e.Enrolment, e.Section)),
+            ],
+            // Only the names are read.
+            PersonNames.Display(new Learner(string.Empty, null, last, first, middle, extension, Sex.Female, default)),
+            left.Exists(l => l.Id == entry.Id) ? [] : Flag.OfNames(new EntryReader(entry, SchoolTypes.Learner)),
+            left);
     }
 }

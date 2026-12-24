@@ -224,6 +224,26 @@ public class ClassRecordTests(SchoolHost host)
     }
 
     [Fact]
+    public async Task An_assessment_of_another_kind_entered_before_the_kinds_were_fixed_is_named_and_not_left_out()
+    {
+        var (school, record, learner) = await StartedAsync();
+        await record.FillAsync(learner);
+        await using (var session = host.OpenSession(school.Slug))
+        {
+            var old = (await session.LoadAsync<Content>(record.Items[0], Ct))!;
+            old.Data["Component"] = "homework";
+            session.Store(old);
+            await session.SaveChangesAsync(Ct);
+        }
+
+        var grade = await record.GradeOfAsync(learner);
+
+        grade.GetProperty("grade").ValueKind.Should().Be(JsonValueKind.Null);
+        grade.GetProperty("state").GetString().Should().Be("Refused");
+        grade.GetProperty("reasons")[0].GetString().Should().Contain("'Sample written-work' counts for 'homework'").And.Contain("written-work, performance-task");
+    }
+
+    [Fact]
     public async Task A_grade_sent_by_a_caller_is_not_taken()
     {
         var (school, record, learner) = await StartedAsync();

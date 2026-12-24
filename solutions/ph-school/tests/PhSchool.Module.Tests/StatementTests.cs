@@ -23,11 +23,14 @@ public class StatementTests(SchoolHost host)
         var random = new Random(20270614);
         long family = 0, subsidy = 0;
         var lines = 0;
-        var voidable = new List<(Guid Id, long Family, long Subsidy)>();
+        var voidable = new List<(Guid Id, string Kind, long Family, long Subsidy)>();
 
         for (var i = 0; i < 40; i++)
         {
             long centavos = random.Next(1, 2_500_000);
+            // A refund is at most what the family paid, so it is a part of that here.
+            var refundable = voidable.Where(v => v.Kind is "payment" or "refund" && v.Subsidy == 0).Sum(v => -v.Family);
+            centavos = i % 7 == 6 ? 1 + (long)(random.NextDouble() * (refundable - 1)) : centavos;
             var (kind, program, toFamily, toSubsidy) = (i % 7) switch
             {
                 0 or 1 => ("charge", null, centavos, 0L),
@@ -46,7 +49,7 @@ public class StatementTests(SchoolHost host)
             var id = kind == "payment"
                 ? await PayAsync(school, enrolment, centavos / 100m, program)
                 : await school.AddAsync(school.Cashier, SchoolTypes.LedgerEntry, data);
-            voidable.Add((id, toFamily, toSubsidy));
+            voidable.Add((id, kind, toFamily, toSubsidy));
             (family, subsidy, lines) = (family + toFamily, subsidy + toSubsidy, lines + 1);
 
             if (i % 9 == 8)

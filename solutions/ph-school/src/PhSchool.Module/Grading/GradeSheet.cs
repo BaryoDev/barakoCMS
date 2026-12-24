@@ -7,12 +7,6 @@ namespace PhSchool.Module.Grading;
 
 internal sealed record SheetTerm(Guid Id, int Number, DateOnly StartsOn, DateOnly EndsOn, int? ClassDays);
 
-/// <summary>One learning area of a section.</summary>
-/// <param name="Group">The row of weights, or null when neither the class nor the name of the subject says it.</param>
-/// <param name="Whole">The area this is a part of, such as MAPEH.</param>
-internal sealed record SheetClass(
-    Guid Id, Content Entry, string Area, LearningAreaGroup? Group, decimal? Units, string? Whole, IReadOnlyList<int>? TermsTaught, string? TeacherName);
-
 internal sealed record SheetItem(Guid Id, Guid Class, Guid Term, string Title, string Component, decimal Highest, DateOnly GivenOn);
 
 internal sealed record SheetExcuse(string Reason, Guid ApprovedBy);
@@ -20,8 +14,24 @@ internal sealed record SheetExcuse(string Reason, Guid ApprovedBy);
 internal sealed record SheetRating(string Code, string? Narrative);
 
 /// <summary>What one learner has in one learning area for one term. Without a grade there is always a reason.</summary>
+/// <param name="Mark">The grade as the rules read it.</param>
+/// <param name="State">Whether there is one.</param>
+/// <param name="Reasons">Why there is none.</param>
 /// <param name="Result">The steps, when the grade was worked out from scores.</param>
-internal sealed record TermOutcome(TermMark Mark, AnswerState State, IReadOnlyList<string> Reasons, TermGradeResult? Result = null, SheetRating? Rating = null);
+/// <param name="Rating">The descriptive rating, where a grade level has one instead.</param>
+internal sealed record TermOutcome(TermMark Mark, AnswerState State, IReadOnlyList<string> Reasons, TermGradeResult? Result = null, SheetRating? Rating = null)
+{
+    /// <summary>The class the learner was in before, when the grade is from there.</summary>
+    public EarlierRecord? From { get; init; }
+
+    /// <summary>What the head decided about this term.</summary>
+    public MovedTermDecision? Decision { get; init; }
+
+    /// <summary>True when the learner moved and nobody has decided yet what counts.</summary>
+    public bool NeedsDecision { get; init; }
+
+    public bool HasMark => Mark.Grade is not null || Rating is not null;
+}
 
 /// <summary>The end of the year for one learner: a final grade for each area, or why there is none.</summary>
 internal sealed record YearEnd(IReadOnlyList<(string Area, Answer<FinalGradeResult> Final)> Areas, Answer<GeneralAverageResult> Average);
@@ -30,7 +40,7 @@ internal sealed record YearEnd(IReadOnlyList<(string Area, Answer<FinalGradeResu
 /// The records behind the grades of one section, and the grades worked out from them. Nothing computed is
 /// ever stored, so a grade cannot disagree with its scores.
 /// </summary>
-internal sealed class GradeSheet
+internal sealed partial class GradeSheet
 {
     public const string NoAdoption =
         "Nobody recorded whether the school adopted DepEd Order 015, s. 2026, so it is used as it is written. Enter a grading-policy for the school year.";
@@ -52,6 +62,14 @@ internal sealed class GradeSheet
 
     public required IReadOnlyList<SectionMember> Members { get; init; }
 
+    /// <summary>Those who are in another section now.</summary>
+    public required IReadOnlyList<SectionMember> Moved { get; init; }
+
+    /// <summary>What the members have in classes they are not in now, by their enrolment.</summary>
+    public required ILookup<Guid, EarlierRecord> Earlier { get; init; }
+
+    public required IReadOnlyDictionary<(Guid Class, Guid Term, Guid Enrolment), MovedTermDecision> Decisions { get; init; }
+
     public required ILookup<(Guid Class, Guid Term), SheetItem> Items { get; init; }
 
     public required IReadOnlyDictionary<(Guid Item, Guid Enrolment), decimal> Scores { get; init; }
@@ -70,41 +88,6 @@ internal sealed class GradeSheet
 
     public TermState StateOf(Guid taught, Guid term) => States.GetValueOrDefault((taught, term), TermState.NeverLocked);
 
-    public TermOutcome TermOf(SheetClass taught, Guid enrolment, SheetTerm term)
-    {
-        if (!Policy.IsGiven)
-        {
-            return None(term.Number, Policy.State, Policy.Reasons);
-        }
-
-        if (Policy.Value.Descriptive is not null)
-        {
-            var rating = Ratings.GetValueOrDefault((taught.Id, term.Id, enrolment));
-            return None(term.Number, AnswerState.Refused, [TermGrading.NotNumerical(Policy.Value)]) with { Rating = rating };
-        }
-
-        if (Outside.TryGetValue((taught.Id, term.Id, enrolment), out var brought))
-        {
-            var mark = TermMark.From(new OutsideGrade(brought.School, term.Number, brought.Grade, brought.Evidence));
-            return new TermOutcome(mark, mark.Grade is null ? AnswerState.Refused : AnswerState.Given, mark.Grade is null ? ["The grade from another school cannot be used as it is written."] : []);
-        }
-
-        if (taught.Group is not { } group)
-        {
-            return None(
-                term.Number, AnswerState.Refused,
-                [$"Which weights {taught.Area} uses is not known from its name. Set 'WeightGroup' on the class."]);
-        }
-
-        if (RecordProblem(taught, term) is { } problem)
-        {
-            return None(term.Number, AnswerState.Refused, [problem]);
-        }
-
-        var result = TermGrading.FromScores(Policy.Value, group, ScoresOf(taught, enrolment, term));
-        return new TermOutcome(TermMark.From(term.Number, result), result.State, result.Reasons, result);
-    }
-
     /// <summary>Every taught term of an area, held ones with their reason.</summary>
     public IReadOnlyList<TermMark> MarksOf(SheetClass taught, Guid enrolment) =>
     [
@@ -115,7 +98,7 @@ internal sealed class GradeSheet
     ];
 
     /// <summary>The areas in the order they are listed, each with its parts. An area taught as one class has none.</summary>
-    public IEnumerable<(string Area, IReadOnlyList<SheetClass> Classes, bool HasParts)> Areas() => Classes
+    public IEnumerable<(string Area, IReadOnlyList<SheetClass> Classes, bool HasParts)> Areas(Guid enrolment) => Classes.Concat(NotTaughtHere(enrolment))
         .GroupBy(c => c.Whole ?? c.Area, StringComparer.OrdinalIgnoreCase)
         .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
         .Select(g => (g.First().Whole ?? g.First().Area, (IReadOnlyList<SheetClass>)[.. g.OrderBy(c => c.Area, StringComparer.OrdinalIgnoreCase)], g.Any(c => c.Whole is not null)));
@@ -133,10 +116,15 @@ internal sealed class GradeSheet
     {
         var areas = new List<(string Area, Answer<FinalGradeResult> Final)>();
         var graded = new List<GradedArea>();
-        foreach (var (area, classes, hasParts) in Areas())
+        foreach (var (area, classes, hasParts) in Areas(enrolment))
         {
             var final = FinalOf(area, classes, hasParts, enrolment);
             areas.Add((area, final));
+            if (classes.All(c => IsLeftOut(c, enrolment)))
+            {
+                continue;
+            }
+
             graded.Add(final.IsGiven ? GradedArea.From(area, final.Value, UnitsOf(classes)) : new GradedArea(area, null, UnitsOf(classes)));
         }
 
@@ -161,34 +149,6 @@ internal sealed class GradeSheet
             Policy.Value, area, [.. classes.Select(c => new CompositePart(c.Area, MarksOf(c, enrolment)))], classes[0].TermsTaught);
         return whole.IsGiven ? whole.Value.Final : whole.NoAnswer<FinalGradeResult>();
     }
-
-    /// <summary>What an assessment entered before these were checked can still get wrong. Left out in silence, it would change every grade.</summary>
-    private string? RecordProblem(SheetClass taught, SheetTerm term)
-    {
-        var items = Items[(taught.Id, term.Id)].ToList();
-        return items.Find(i => !AssessmentComponents.All.Contains(i.Component)) is { } unknown
-            ? $"'{unknown.Title}' counts for '{unknown.Component}', which is not one of {string.Join(", ", AssessmentComponents.All)}."
-            : items.Where(i => AssessmentComponents.IsExam(i.Component)).GroupBy(i => i.Component).FirstOrDefault(g => g.Count() > 1) is { } twice
-                ? $"The class has {twice.Count()} of {twice.Key} for this term, and a term has one."
-                : null;
-    }
-
-    private TermScores ScoresOf(SheetClass taught, Guid enrolment, SheetTerm term)
-    {
-        var given = Items[(taught.Id, term.Id)].ToLookup(i => i.Component, i => ScoreOf(i, enrolment));
-        RawScore? One(string component) => given[component].FirstOrDefault();
-        return new TermScores(
-            [.. given[AssessmentComponents.Written]], [.. given[AssessmentComponents.Performance]],
-            One(AssessmentComponents.FirstSummative), One(AssessmentComponents.SecondSummative), One(AssessmentComponents.TermExam));
-    }
-
-    private RawScore ScoreOf(SheetItem item, Guid enrolment) =>
-        Excuses.TryGetValue((item.Id, enrolment), out var excuse) ? RawScore.Excused(item.Highest, excuse.Reason, excuse.ApprovedBy.ToString())
-        : Scores.TryGetValue((item.Id, enrolment), out var points) ? RawScore.Recorded(points, item.Highest)
-        : RawScore.Blank(item.Highest);
-
-    private static TermOutcome None(int term, AnswerState state, IReadOnlyList<string> reasons) =>
-        new(new TermMark(term, null, string.Join(" ", reasons)), state, reasons);
 }
 
 /// <summary>What an assessment counts for. The words are stored, and the rules know them by place.</summary>

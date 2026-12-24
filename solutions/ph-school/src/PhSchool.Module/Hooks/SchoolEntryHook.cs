@@ -7,8 +7,8 @@ using PhSchool.Rules.Model;
 namespace PhSchool.Module.Hooks;
 
 /// <summary>
-/// Keeps every school entry stored one way: the type and field names as declared, dates as yyyy-MM-dd,
-/// ids hyphenated in lower case, and the names of people cleaned.
+/// Keeps every school entry stored one way: the type and field names as declared, each value of the kind its
+/// field declares, dates as yyyy-MM-dd, ids hyphenated in lower case, and the names of people cleaned.
 /// </summary>
 /// <remarks>
 /// Core keeps what a caller typed, and later reads match it exactly. An entry spelled another way
@@ -49,9 +49,9 @@ internal sealed class SchoolEntryHook : IContentLifecycleHook
 
             context.Data.Remove(key);
             context.Data[field.Name] = Written(field.Type, value);
-            if (field.Type == "date" && value is string { Length: > 0 } day && !EntryReader.TryDate(day, out _))
+            if (FieldValues.Wants(field.Type, value) is { } wants)
             {
-                errors.Add($"Field '{field.Name}' takes a date written yyyy-MM-dd.");
+                errors.Add($"Field '{field.Name}' takes {wants}.");
             }
         }
 

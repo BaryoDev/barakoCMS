@@ -1,5 +1,6 @@
 using barakoCMS.Core.Interfaces;
 using PhSchool.Module.ContentTypes;
+using PhSchool.Module.Features;
 using PhSchool.Module.Mapping;
 using PhSchool.Rules.Enrolments;
 using PhSchool.Rules.Model;
@@ -14,7 +15,7 @@ namespace PhSchool.Module.Hooks;
 /// keeps two people from both taking the last seat: the second waits, then counts the first. A step
 /// that seats nobody leaves it alone, so assessing a grade level never waits on a section.
 /// </remarks>
-internal sealed class EnrolmentHook(EnrolmentChecks checks) : SchoolHook
+internal sealed class EnrolmentHook(EnrolmentChecks checks, TimeProvider clock) : SchoolHook
 {
     // Set by a step only, so an enrolment never says a learner left while its status says otherwise.
     private static readonly string[] SetByAStep = ["AssessedOn", "EnrolledOn", "CompletedOn", "LeftOn", "LeaveReason"];
@@ -33,6 +34,7 @@ internal sealed class EnrolmentHook(EnrolmentChecks checks) : SchoolHook
             ?? throw entry.Unreadable("SchoolYear", "points at no entry of this school");
         if (context.EntryId is not { } id)
         {
+            SectionChange.Keep(context, null);
             var application = SchoolMapper.ToEnrolment(entry, null, year);
             return
             [
@@ -53,6 +55,7 @@ internal sealed class EnrolmentHook(EnrolmentChecks checks) : SchoolHook
         };
         if (context.Transition is { } transition)
         {
+            SectionChange.Keep(context, before);
             errors.AddRange(await checks.TakeAsync(enrolment, ToStep(transition, entry), entry, ct));
             return errors;
         }
@@ -62,6 +65,8 @@ internal sealed class EnrolmentHook(EnrolmentChecks checks) : SchoolHook
         {
             errors.AddRange(await checks.SeatAsync(enrolment, entry, ct));
         }
+
+        errors.AddRange(SectionChange.Record(context, before, entry, enrolment.Status, clock.Today()));
 
         return errors;
     }

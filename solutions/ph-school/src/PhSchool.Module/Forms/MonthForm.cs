@@ -29,14 +29,15 @@ internal static class MonthForm
     private static readonly AttendancePolicy Policy = new(1, new RuleSource("Not used, because no half day is recorded here", null, null, RuleStatus.Assumption));
 
     /// <summary>One learner on the form. Somebody who left and came back is one row with two stays.</summary>
-    private sealed record Row(IReadOnlyList<SectionMember> Stays, RegisteredLearner Register, IReadOnlyDictionary<DateOnly, string> Marks);
+    private sealed record Row(IReadOnlyList<SectionMember> Stays, RegisteredLearner Register, IReadOnlyDictionary<DateOnly, string> Marks, string? Remark);
 
     /// <param name="profile">The school profile, or null.</param>
     /// <param name="section">The section.</param>
     /// <param name="month">The first day of the month.</param>
     /// <param name="members">Every enrolment in the section.</param>
+    /// <param name="transferredIn">Those of the enrolments that say the learner came from another school.</param>
     /// <param name="attendance">The attendance entries of the section in that month.</param>
-    public static FormContent Of(Content? profile, Section section, DateOnly month, IReadOnlyList<SectionMember> members, IReadOnlyList<Content> attendance)
+    public static FormContent Of(Content? profile, Section section, DateOnly month, IReadOnlyList<SectionMember> members, IReadOnlySet<string> transferredIn, IReadOnlyList<Content> attendance)
     {
         var school = SchoolHeading.Read(profile);
         var marks = attendance.Select(a => new EntryReader(a, SchoolTypes.AttendanceDay)).ToLookup(a => a.RequiredReference("Enrolment").ToString());
@@ -45,6 +46,7 @@ internal static class MonthForm
             .Where(m => WasHere(m.Enrolment, month))
             .GroupBy(m => m.Learner.Id)
             .Select(g => ToRow([.. g.OrderBy(m => m.Enrolment.EnrolledOn)], marks))
+            .Select(r => r with { Remark = Remark(r.Stays[^1].Enrolment, transferredIn, days.Length > 0 ? days[0] : month, month) })
             .ToList();
         var counted = AttendanceRegister.Compute(month.Year, month.Month, days, [.. rows.Select(r => r.Register)], Policy);
         if (counted.Month is not { } register)
@@ -96,7 +98,8 @@ internal static class MonthForm
         return new Row(
             stays,
             new RegisteredLearner(stays[0].Learner.Id, stays[0].Learner.Sex, [.. stays.Select(s => new RegisterStay(s.Enrolment.EnrolledOn!.Value, s.Enrolment.LeftOn))], [.. entries]),
-            marks);
+            marks,
+            null);
     }
 
     /// <summary>
@@ -118,12 +121,22 @@ internal static class MonthForm
             ("days", List(calendar.Select(d => row.Marks.GetValueOrDefault(d) == "absent" ? Text("x") : Blank))),
             ("absent", Number(counted.DaysAbsent)),
             ("tardy", Number(counted.DaysTardy)),
-            ("remarks", Text(Remark(row.Stays[^1].Enrolment, register))));
+            ("remarks", Text(row.Remark)));
     }
 
-    private static string? Remark(Enrolment last, MonthlyAttendance register) => last.LeftOn is { } on && on.Year == register.Year && on.Month == register.Month
-        ? $"{(last.Status == EnrolmentStatus.TransferredOut ? "Transferred out" : "No longer in school")}, last day {on:yyyy-MM-dd}"
-        : null;
+    /// <summary>Why the row of somebody who came or left within the month has days that are not theirs.</summary>
+    private static string? Remark(Enrolment last, IReadOnlySet<string> transferredIn, DateOnly firstSchoolDay, DateOnly month)
+    {
+        var came = last.EnrolledOn is { } from && from > firstSchoolDay && from < month.AddMonths(1) ? last.EnrolledOn : null;
+        var left = last.LeftOn is { } on && on >= month && on < month.AddMonths(1) ? last.LeftOn : null;
+        return (came, left) switch
+        {
+            (null, null) => null,
+            ({ } first, null) => $"{(transferredIn.Contains(last.Id) ? "Transferred in, first" : "First")} day {first:yyyy-MM-dd}",
+            (null, { } final) => $"{(last.Status == EnrolmentStatus.TransferredOut ? "Transferred out" : "No longer in school")}, last day {final:yyyy-MM-dd}",
+            ({ } first, { } final) => $"First day {first:yyyy-MM-dd}, last day {final:yyyy-MM-dd}",
+        };
+    }
 
     /// <summary>What the blank prints a formula for, and what is counted from the enrolments.</summary>
     private static FormData Summary(MonthlyAttendance register, IReadOnlyList<Row> rows, DateOnly month)
@@ -176,9 +189,9 @@ internal static class MonthForm
             yield return new("dates", $"{daysWithoutColumn} school day(s) have no column on the blank. They are in the totals.");
         }
 
-        if (rows.Any(r => Remark(r.Stays[^1].Enrolment, register) is not null))
+        if (rows.Any(r => r.Remark is not null))
         {
-            yield return new("boys", "For a learner who left, write the number of the reason or the name of the new school by hand.");
+            yield return new("boys", "For a learner who came from or went to another school the form asks for the name of that school, and for one who left, the number of the reason. An enrolment holds neither, so write them by hand.");
         }
     }
 
@@ -191,7 +204,7 @@ internal static class MonthForm
         new("dates", "These days are in another month."),
         new("daily", "No attendance was taken on these days."),
         .. SectionRoll.Each("days", "Blank is how the form marks a learner who is present. Days before a learner came or after one left are blank too."),
-        .. SectionRoll.Each("remarks", "There is nothing to say about these learners."),
+        .. SectionRoll.Each("remarks", "These learners neither came nor left within the month."),
         new("summary.enrolment", "It counts the first Friday of the semester, and semesters are not kept here."),
         new("summary.lateEnrolment", "The cut-off for late enrolment is not kept here."),
         new("summary.percentOfEnrolment", "It needs the enrolment on the first Friday of the semester."),

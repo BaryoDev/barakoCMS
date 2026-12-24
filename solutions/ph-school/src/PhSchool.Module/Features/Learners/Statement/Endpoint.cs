@@ -2,6 +2,7 @@ using barakoCMS.Infrastructure.Auth;
 using barakoCMS.Models;
 using FastEndpoints;
 using PhSchool.Module.ContentTypes;
+using PhSchool.Module.Hooks;
 using PhSchool.Module.Loading;
 using PhSchool.Module.Mapping;
 using PhSchool.Rules.Ledger;
@@ -35,7 +36,8 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolEntries entries, TimeP
             var year = new SchoolYear(req.SchoolYear);
             var plan = await entries.InstalmentPlanAsync([.. (await entries.EnrolmentsOfAsync(req.Id, ct)).Where(e => e.SchoolYear == year)], ct);
             // Unset leaves the amount a withdrawn subsidy puts back without a date, and the statement says so.
-            var restored = await entries.YearAsync(req.SchoolYear, ct) is { } entry ? SchoolMapper.ToRestoredSubsidy(entry) : null;
+            var ofYear = await entries.YearAsync(req.SchoolYear, ct) is { } entry ? new EntryReader(entry, SchoolTypes.SchoolYear) : null;
+            var restored = ofYear is null ? null : SchoolMapper.ToRestoredSubsidy(ofYear);
             var built = Statements.Build(ledger.Select(p => p.Entry), req.Id.ToString(), year, asOf, plan, restored);
             foreach (var problem in built.Problems.Where(p => p.Blocks))
             {
@@ -43,11 +45,23 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolEntries entries, TimeP
             }
 
             ThrowIfAnyErrors(409);
-            await Send.OkAsync(Response.From(req.Id, built.Value!, built.Problems), ct);
+            await Send.OkAsync(Response.From(req.Id, built.Value!, built.Problems, LastEntryOn(ledger, year, ofYear), AcceptedReceipts(ledger)), ct);
         }
         catch (UnreadableRecordException e)
         {
             ThrowError(e.Message, 409);
         }
     }
+
+    /// <summary>An entry dated outside the year's dates was stored before they were checked, and says nothing about the year.</summary>
+    private static DateOnly? LastEntryOn(IEnumerable<PostedEntry> ledger, SchoolYear year, EntryReader? ofYear)
+    {
+        var window = ofYear is null ? PostingWindow.For(year, null, null) : SchoolMapper.ToPostingWindow(ofYear);
+        return ledger
+            .Where(p => p.Entry.SchoolYear == year && p.Entry.Date >= window.From && p.Entry.Date <= window.Until)
+            .Max(p => (DateOnly?)p.Entry.Date);
+    }
+
+    private static HashSet<string> AcceptedReceipts(IEnumerable<PostedEntry> ledger) =>
+        ledger.Where(p => p.AcceptedUsedReceipt).Select(p => p.Entry.Id).ToHashSet(StringComparer.Ordinal);
 }

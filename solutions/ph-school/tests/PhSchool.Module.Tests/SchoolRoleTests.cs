@@ -39,6 +39,7 @@ public class SchoolRoleTests(SchoolHost host)
         ("outside-grade",     "W", "-", "R", "R", "R", "-"),
         ("term-lock",         "P", "-", "P", "P", "R", "-"),
         ("term-reopening",    "R", "-", "R", "P", "R", "-"),
+        ("moved-term-decision", "R", "-", "R", "W", "R", "-"),
         ("attendance-day",    "R", "-", "W", "R", "R", "-"),
         ("health-record",     "H", "-", "-", "-", "-", "H"),
         ("fee-schedule-line", "R", "R", "-", "W", "R", "-"),

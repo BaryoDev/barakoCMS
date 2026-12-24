@@ -65,10 +65,14 @@ internal sealed class ClassRecordItemHook(IDocumentSession session) : GradeHook(
 
 internal sealed class ScoreHook(IDocumentSession session, TimeProvider clock) : GradeHook(session)
 {
+    private readonly MovedLearners _moved = new(session);
+
     public override string ContentType => SchoolTypes.Score;
 
     protected override async Task<IReadOnlyList<string>> CheckAsync(IContentHookContext context, EntryReader entry, CancellationToken ct)
     {
+        var enrolment = await FollowAsync(context, entry, "Enrolment", SchoolTypes.Enrolment, ct);
+        await _moved.HoldForAsync(await FollowAsync(context, entry, "Class", SchoolTypes.Class, ct), [enrolment], ct);
         var taught = await HoldClassAsync(context, entry, ct);
         if (taught.RequiredReference("Teacher") != context.UserId)
         {
@@ -80,8 +84,12 @@ internal sealed class ScoreHook(IDocumentSession session, TimeProvider clock) : 
         [
             .. await SavedMeanwhileAsync(context, ct), .. Moved(context, entry, "Item", "Enrolment"), .. await TermProblemsAsync(context, taught, item, ct),
             .. Clearing.Apply(context, entry, "Points", clock.Now()),
-            .. await SeatProblemsAsync(context, taught, entry, ct),
         ];
+        if (await _moved.SeatProblemAsync(taught, enrolment, item, ct) is { } seat)
+        {
+            errors.Add(seat);
+        }
+
         if (item.RequiredReference("Class") != taught.EntryId)
         {
             errors.Add("The class record item belongs to another class.");
@@ -95,6 +103,11 @@ internal sealed class ScoreHook(IDocumentSession session, TimeProvider clock) : 
         if (Clearing.IsCleared(entry))
         {
             return errors;
+        }
+
+        if (await _moved.BroughtProblemAsync(taught, enrolment, item.RequiredReference("Term"), ct) is { } brought)
+        {
+            errors.Add(brought);
         }
 
         if ((await OfLearnerAsync(SchoolTypes.ScoreExcuse, entry, ct)).Any(e => e.RequiredReference("Item") == item.EntryId))
@@ -114,17 +127,25 @@ internal sealed class ScoreHook(IDocumentSession session, TimeProvider clock) : 
 /// <summary>Whoever records an excuse is the one who approved it. A score and an excuse for one assessment cannot both stand.</summary>
 internal sealed class ScoreExcuseHook(IDocumentSession session) : GradeHook(session)
 {
+    private readonly MovedLearners _moved = new(session);
+
     public override string ContentType => SchoolTypes.ScoreExcuse;
 
     protected override async Task<IReadOnlyList<string>> CheckAsync(IContentHookContext context, EntryReader entry, CancellationToken ct)
     {
+        var enrolment = await FollowAsync(context, entry, "Enrolment", SchoolTypes.Enrolment, ct);
+        await _moved.HoldForAsync(await FollowAsync(context, entry, "Class", SchoolTypes.Class, ct), [enrolment], ct);
         var taught = await HoldClassAsync(context, entry, ct);
         var item = await FollowAsync(context, entry, "Item", SchoolTypes.ClassRecordItem, ct);
         List<string> errors =
         [
             .. await SavedMeanwhileAsync(context, ct), .. Moved(context, entry, "Item", "Class", "Enrolment"), .. await TermProblemsAsync(context, taught, item, ct),
-            .. await SeatProblemsAsync(context, taught, entry, ct),
         ];
+        if (await _moved.SeatProblemAsync(taught, enrolment, item, ct) is { } seat)
+        {
+            errors.Add(seat);
+        }
+
         if (item.RequiredReference("Class") != taught.EntryId)
         {
             errors.Add("The class record item belongs to another class.");
@@ -136,6 +157,11 @@ internal sealed class ScoreExcuseHook(IDocumentSession session) : GradeHook(sess
             errors.Add("This learner already has a score for it.");
         }
 
+        if (stands && await _moved.BroughtProblemAsync(taught, enrolment, item.RequiredReference("Term"), ct) is { } brought)
+        {
+            errors.Add(brought);
+        }
+
         // Never the caller's to say.
         var before = context.Existing is { } held ? new EntryReader(entry.EntryId, ContentType, held) : null;
         context.Data["ApprovedBy"] = (stands ? context.UserId : before?.Reference("ApprovedBy") ?? context.UserId).ToString();
@@ -145,6 +171,8 @@ internal sealed class ScoreExcuseHook(IDocumentSession session) : GradeHook(sess
 
 internal sealed class OutsideGradeHook(IDocumentSession session) : GradeHook(session)
 {
+    private readonly MovedLearners _moved = new(session);
+
     public override string ContentType => SchoolTypes.OutsideGrade;
 
     protected override async Task<IReadOnlyList<string>> CheckAsync(IContentHookContext context, EntryReader entry, CancellationToken ct)
@@ -155,7 +183,14 @@ internal sealed class OutsideGradeHook(IDocumentSession session) : GradeHook(ses
             .. await SavedMeanwhileAsync(context, ct), .. Moved(context, entry, "Class", "Term", "Enrolment"), .. await TermProblemsAsync(context, taught, entry, ct),
             .. await SeatProblemsAsync(context, taught, entry, ct),
         ];
-        if (entry.YesNo("Cancelled") != true && await HasAScoreAsync(entry, ct))
+        var stands = entry.YesNo("Cancelled") != true;
+        if (stands && await _moved.BroughtProblemAsync(
+            taught, await FollowAsync(context, entry, "Enrolment", SchoolTypes.Enrolment, ct), entry.RequiredReference("Term"), ct) is { } brought)
+        {
+            errors.Add(brought);
+        }
+
+        if (stands && await HasAScoreAsync(entry, ct))
         {
             errors.Add("This learner already has scores in this class and term, so a grade from another school cannot stand for it.");
         }
