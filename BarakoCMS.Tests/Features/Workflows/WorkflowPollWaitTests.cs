@@ -242,11 +242,14 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
         var job = await RequestAsync();
         var post = await RequestAsync();
         await StoreMethodAsync(post.Request.Slug, "POST");
+        var taken = await RequestAsync(shape: r => r.Outputs = new() { ["status"] = "$.s" });
         var cases = new (string Key, string? Value, string Refusal)[]
         {
             ("Request", null, "Request is required"),
             ("Request", "https://marker.example/x", "Request must be the slug of a stored request"),
             ("Request", post.Request.Slug, "is not a GET request"),
+            ("Request", taken.Request.Slug, "which a polling step sets itself"),
+            ("Job", "{{query.marker}}", "Job does not read the request's query."),
             ("Status", "marker-state", "Status must be a path"),
             ("Done", "[\"error\"]", "both Done and Failed"),
             ("Interval", "7h", "Interval must not be longer than Timeout."),
@@ -752,6 +755,39 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
         });
 
         OAuthProviderStub.CallsTo(job.Host).Should().ContainSingle().Which.Path.Should().Be("/jobs/job-42");
+    }
+
+    [Fact]
+    public async Task A_job_that_reads_an_output_no_step_kept_is_tried_again_and_sends_nothing()
+    {
+        var job = await RequestAsync();
+        Answers(job.Host, (HttpStatusCode.OK, Working));
+        WorkflowRun run = null!;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await _harness.SeedRunAsync(Guid.NewGuid(), job.Subject.EntryId,
+                [WorkflowStopHarness.Finished(AttemptStatus.Succeeded), Step(job.Request.Slug, ("Job", "{{actions.0.jobId}}"))],
+                shape: r => r.ContentType = job.Subject.Type);
+            await DrainAsync(Runner(), run.Id);
+        });
+
+        var step = (await _harness.LoadRunAsync(run.Id)).Actions[1];
+        step.Status.Should().Be(AttemptStatus.Pending, "an earlier step can still be waiting on its retry");
+        step.Error.Should().Contain("jobId");
+        OAuthProviderStub.CallsTo(job.Host).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_request_that_reads_the_job_fails_a_step_that_gives_none_and_sends_nothing()
+    {
+        var job = await RequestAsync();
+        Answers(job.Host, (HttpStatusCode.OK, Working));
+
+        var run = await OneTickAsync(job, Step(job.Request.Slug, ("Job", null)));
+
+        run.Actions[0].Error.Should().Contain("the step gives no Job");
+        OAuthProviderStub.CallsTo(job.Host).Should().BeEmpty();
     }
 
     // ---- helpers -----------------------------------------------------------------------------------
