@@ -56,6 +56,10 @@ internal sealed class PollWaitTrigger(
     private const string BadJob =
         "Job is not a value a poll sends: 1 to 200 characters, letters, digits and _ - . : = ~ +, and not . or .. alone.";
 
+    // A run holds this, so it names no field and no value.
+    private const string JobNotSent =
+        "Job reads something this poll may not send for this entry: a field the connector is not granted, or more than a plain placeholder.";
+
     public string Kind => KindName;
 
     /// <summary>Whether this step is a Wait that polls, read as the step itself reads <c>Until</c>.</summary>
@@ -178,12 +182,59 @@ internal sealed class PollWaitTrigger(
         return trimmed is { Length: > 0 } && trimmed[0] is not ('+' or '-') && ScheduleOffset.TryParse(trimmed, out every);
     }
 
+    /// <summary>Whether this parameter of a step is a poll's <c>Job</c>, which the step reads itself.</summary>
+    internal static bool IsJobParameter(string? actionType, string parameter) =>
+        actionType == "Wait" && parameter.Equals(JobParameter, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
-    /// The reason the step's job is not sent, or null. A step with no <c>Job</c> at all is fine: its request
-    /// may ask about nothing in particular.
+    /// The step's Job with each <c>{{actions.N.name}}</c> taken out, so what an earlier step produced is never
+    /// read as a placeholder, and where to put each one back.
     /// </summary>
-    private static string? JobProblem(IReadOnlyDictionary<string, string> parameters) =>
-        WaitTargets.Get(parameters, JobParameter) is not { } job || IsJob(job) ? null : BadJob;
+    internal static (string Template, OutputSlots Slots) WithoutReferences(string job)
+    {
+        var (masked, slots) = ActionOutputs.Mask("Wait", new Dictionary<string, string> { [JobParameter] = job });
+        return (masked[JobParameter], slots);
+    }
+
+    /// <summary>Why the step cannot begin yet: Job reads an output no earlier step has kept. Null when it can.</summary>
+    internal static string? MissingOutput(WorkflowContext context)
+    {
+        if (WaitTargets.Get(context.Parameters, JobParameter) is not { } job)
+        {
+            return null;
+        }
+
+        var (template, slots) = WithoutReferences(job);
+        return ActionOutputs.Substitute("Wait", new() { [JobParameter] = template }, slots, context.Outputs);
+    }
+
+    /// <summary>
+    /// The job this step asks about for this entry, or why none is sent. The template is judged and rendered
+    /// under the grants and the content type as they stand now, and the earlier outputs are put in after, so
+    /// nothing in one is read. A step with no <c>Job</c> at all is fine: its request may ask about nothing in
+    /// particular.
+    /// </summary>
+    private async Task<(PollJobValue Job, string? Problem)> JobAsync(
+        WorkflowContext context, Connector connector, CancellationToken ct)
+    {
+        if (WaitTargets.Get(context.Parameters, JobParameter) is not { } written)
+        {
+            return (PollJobValue.None, null);
+        }
+
+        var (template, slots) = WithoutReferences(written);
+        var read = await ((IPollRequestComposer)composer!).ReadJobAsync(connector, context.Content, template, ct);
+        if (read is null)
+        {
+            return (PollJobValue.None, JobNotSent);
+        }
+
+        var filled = new Dictionary<string, string> { [JobParameter] = read.Value };
+        var missing = ActionOutputs.Substitute("Wait", filled, slots, context.Outputs);
+        var job = filled[JobParameter];
+
+        return missing is null && IsJob(job) ? (read with { Value = job }, null) : (PollJobValue.None, missing ?? BadJob);
+    }
 
     // The set a provider's job id is written in. Nothing that ends a path, a query, a header or a JSON string.
     private static bool IsJob(string job) =>
@@ -212,13 +263,18 @@ internal sealed class PollWaitTrigger(
         var parameters = context.Parameters;
 
         // The save checked these, and an import or a seeded workflow was never saved.
-        if ((Check(parameters).FirstOrDefault() ?? JobProblem(parameters)) is { } refused)
+        if (Check(parameters).FirstOrDefault() is { } refused)
         {
             return WorkflowWaitTarget.Refused(refused);
         }
 
         var slug = parameters[RequestParameter].Trim();
-        var (_, _, problem) = await LoadAsync(slug, ct);
+        var (_, connector, problem) = await LoadAsync(slug, ct);
+        if (problem is null)
+        {
+            (_, problem) = await JobAsync(context, connector!, ct);
+        }
+
         if (problem is not null)
         {
             return WorkflowWaitTarget.Refused(problem);
@@ -238,20 +294,26 @@ internal sealed class PollWaitTrigger(
     public async Task<WorkflowPollResult> PollAsync(WorkflowContext context, WorkflowWait wait, CancellationToken ct)
     {
         var parameters = context.Parameters;
-        if ((Check(parameters).FirstOrDefault() ?? JobProblem(parameters)) is { } refused)
+        if (Check(parameters).FirstOrDefault() is { } refused)
         {
             return WorkflowPollResult.Failed(refused);
         }
 
         var slug = wait.Key;
+        var job = PollJobValue.None;
         var (definition, connector, problem) = await LoadAsync(slug, ct);
+        if (problem is null)
+        {
+            (job, problem) = await JobAsync(context, connector!, ct);
+        }
+
         if (problem is not null)
         {
             return WorkflowPollResult.Failed(problem);
         }
 
         var composed = await ((IPollRequestComposer)composer!).ComposePollAsync(
-            definition!, connector!, context.Content, WaitTargets.Get(parameters, JobParameter) ?? string.Empty, ct);
+            definition!, connector!, context.Content, job, ct);
         if (!composed.Ok)
         {
             // A refusal can quote the path it built, query and all, so only the fixed one is repeated.

@@ -47,8 +47,9 @@ namespace barakoCMS.Features.Workflows.Actions;
     Group = WorkflowActionGroup.Flow,
     RequiredParameters = new[] { "Timeout", "Until" },
     OptionalParameters = new[] { "State", "Field", "Equals", "Transition", "Target", "ContentType", "Request", "Job", "Interval", "Status", "Done", "Failed", "Pending", "OnTimeout" },
-    // Request is read as written, so entry data never chooses which request a poll sends.
-    SelfResolvedParameters = new[] { "Request", "OnTimeout" },
+    // Request is read as written, so entry data never chooses which request a poll sends. Job is read by the poll,
+    // which judges it against the connector's grants before anything is resolved.
+    SelfResolvedParameters = new[] { "Request", "Job", "OnTimeout" },
     ExampleJson = @"{""Type"":""Wait"",""Parameters"":{""Until"":""EntryState"",""State"":""Approved"",""Timeout"":""48h"",""OnTimeout"":""[{\""Type\"":\""Email\"",\""Parameters\"":{\""To\"":\""admin@example.com\"",\""Subject\"":\""Still waiting\"",\""Body\"":\""No decision yet.\""}}]""}}")]
 internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
 {
@@ -112,6 +113,12 @@ internal sealed class WaitAction(IServiceProvider services) : IWorkflowAction
     /// <summary>The first call of the step: ask what to watch, end at once if it already happened, and otherwise park.</summary>
     private async Task<WorkflowActionResult> OpenAsync(WorkflowContext context, IWorkflowWaitTrigger trigger, TimeSpan timeout, CancellationToken ct)
     {
+        // Retryable, as the runner's own refusal is: an earlier step can still be waiting on its retry.
+        if (trigger is PollWaitTrigger && PollWaitTrigger.MissingOutput(context) is { } missing)
+        {
+            return WorkflowActionResult.Failure(missing);
+        }
+
         var target = await trigger.OpenAsync(context, ct);
         if (target.Problem is { } refused)
         {

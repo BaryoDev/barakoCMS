@@ -234,6 +234,14 @@ internal static class WorkflowSaveRights
             .Distinct(StringComparer.Ordinal)
             .ToList();
 
+    /// <summary>The Job of each polling Wait that sends this request, which is sent with it.</summary>
+    private static IEnumerable<string?> PollJobsOf(WorkflowDefinition workflow, string slug) =>
+        Flatten(workflow)
+            .Where(a => PollWaitTrigger.IsPoll(a) && a.Parameters.GetValueOrDefault("Request")?.Trim() == slug)
+            .Select(a => a.Parameters.GetValueOrDefault(PollWaitTrigger.JobParameter))
+            // One too long to scan is refused by the validator.
+            .Where(job => job is not { Length: > TemplateHoles.MaxScanLength });
+
     /// <summary>
     /// A Request step sends what its connector was granted, as the system, so the saver is asked
     /// then, as for a Query step: they must be able to read each granted field a template of the
@@ -259,7 +267,8 @@ internal static class WorkflowSaveRights
             if (request is null || connector?.AllowedFields is not { Count: > 0 }) continue;
 
             var grants = barakoCMS.Infrastructure.Connectors.ConnectorGrants.SetOf(connector.AllowedFields);
-            var templates = request.HeaderTemplates.Values.Append(request.PathTemplate).Append(request.BodyTemplate).ToList();
+            var templates = request.HeaderTemplates.Values.Append(request.PathTemplate).Append(request.BodyTemplate)
+                .Concat(PollJobsOf(workflow, slug)).ToList();
             missing.AddRange(await QueryRowsMissingAsync(session, permissions, sensitivity, user, request, connector, templates, ct));
             foreach (var type in types)
             {
