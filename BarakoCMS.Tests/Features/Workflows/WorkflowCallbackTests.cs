@@ -452,11 +452,12 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     {
         var (type, entry) = await StoreTicketAsync();
         var (host, slug) = await StoreProviderAsync(echo: true, ("plan", "$.plan"));
-        var run = await SeedRequestRunAsync(entry, type, slug, capture: ["plan"]);
+        WorkflowRun run = null!;
         string id = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
+            run = await SeedRequestRunAsync(entry, type, slug, capture: ["plan"]);
             await DriveAsync();
 
             var parked = await _harness.LoadRunAsync(run.Id);
@@ -494,10 +495,11 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
         var calls = 0;
         var (host, slug) = await StoreProviderAsync(
             echo: false, outputs: [], answer: () => ++calls == 1 ? HttpStatusCode.InternalServerError : HttpStatusCode.OK);
-        var run = await SeedRequestRunAsync(entry, type, slug);
+        WorkflowRun run = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
+            run = await SeedRequestRunAsync(entry, type, slug);
             await DriveAsync();
             await _harness.MakeDueAsync(run.Id);
             await DriveAsync();
@@ -526,10 +528,11 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     {
         var (type, entry) = await StoreTicketAsync();
         var (host, slug) = await StoreProviderAsync(echo: false, outputs: []);
-        var run = await SeedRequestRunAsync(entry, type, slug);
+        WorkflowRun run = null!;
 
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
+            run = await SeedRequestRunAsync(entry, type, slug);
             var runner = _harness.NewRunnerWith(new() { ["App:BaseUrl"] = "" });
             while (await runner.RunOnceAsync(Ct) && await IsDueAsync(run.Id)) { }
         });
@@ -1714,9 +1717,13 @@ public class WorkflowCallbackTests(IntegrationTestFixture fixture)
     {
         var (type, entry) = await StoreTicketAsync();
         var (host, slug) = await StoreProviderAsync(echo: false, [], null, plainHttp: true);
-        var run = await SeedRequestRunAsync(entry, type, slug);
+        WorkflowRun run = null!;
 
-        await _harness.WithHostedRunnerPausedAsync(DriveAsync);
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            run = await SeedRequestRunAsync(entry, type, slug);
+            await DriveAsync();
+        });
 
         OAuthProviderStub.CallsTo(host).Should().BeEmpty("no request was made");
         var done = await _harness.LoadRunAsync(run.Id);
