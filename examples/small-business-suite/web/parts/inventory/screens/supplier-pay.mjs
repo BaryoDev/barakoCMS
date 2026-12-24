@@ -1,11 +1,12 @@
 import { html, Checkbox, Choice, Columns, Dialog, Facts, Form, MoneyInput, Notice, Select, Stack, TextInput, checkMoney, dec, money, useForm } from '../../../shell/kit.mjs';
-import { useShift } from '../../hotel/screens/common.mjs';
+import { DrawerChoice, useShift } from '../../hotel/screens/drawer.mjs';
 import { paySupplier } from '../commands.mjs';
 import { above, runNumbered } from './common.mjs';
 
 /** Pays one bill, or whatever is owed, oldest first. The amount starts at what is owed and can be less. */
 export function PaySupplier({ store, ctx, run, supplier, methods, bill, onClose }) {
-  const { shift } = useShift(store, ctx);
+  const drawer = useShift(store, ctx);
+  const { shift } = drawer;
   const owed = dec(bill ? bill.balance : above(supplier.owed) ? supplier.owed : 0);
   const usable = methods.filter((m) => !['OnCredit', 'FromDeposit'].includes(m.Kind)).sort((a, b) => (a.Sort ?? 99) - (b.Sort ?? 99));
   const methodOf = (v) => usable.find((m) => m.id === v.method);
@@ -39,6 +40,7 @@ export function PaySupplier({ store, ctx, run, supplier, methods, bill, onClose 
     <${MoneyInput} label="Amount" big required min="0" ...${form.field('amount')} />
     ${more(v) && html`<${Checkbox} label="Pay ahead" hint=${`This is ${money(dec(v.amount).sub(owed), { currency: true })} more than is owed. It stays with the supplier for the next bill.`} ...${form.field('ahead')} />`}
     ${kind === 'Cash' && shift && html`<${Checkbox} label="Taken from the drawer" hint="Then the shift expects that much less cash." ...${form.field('drawer')} />`}
+    ${kind === 'Cash' && v.drawer && html`<${DrawerChoice} drawer=${drawer} label="From which drawer?" />`}
     ${kind === 'Cheque' && html`<${Columns} min=${170}><${TextInput} label="Bank" ...${form.field('bank')} /><${TextInput} label="Cheque number" required ...${form.field('chequeNumber')} /><//>`}
     ${kind && !['Cash', 'Cheque'].includes(kind) && html`<${TextInput} label="Reference number" required=${Boolean(methodOf(v).NeedsReference)} ...${form.field('reference')} />`}
     <${TextInput} label="Note" ...${form.field('note')} />
