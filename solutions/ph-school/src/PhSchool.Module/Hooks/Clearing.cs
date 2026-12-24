@@ -4,7 +4,7 @@ using PhSchool.Module.Mapping;
 namespace PhSchool.Module.Hooks;
 
 /// <summary>
-/// A score or a mark that was taken back. The entry stays with the value it had, why, by whom and when,
+/// A score, a mark or a rating that was taken back. The entry stays with the value it had, why, by whom and when,
 /// and counts for nothing until a value is entered again.
 /// </summary>
 internal static class Clearing
@@ -19,7 +19,7 @@ internal static class Clearing
     public static bool IsCleared(EntryReader entry) => entry.YesNo(Flag) == true;
 
     /// <summary>Holds a save to the way an entry is cleared, and writes who and when, which are never the caller's to say.</summary>
-    public static IReadOnlyList<string> Apply(IContentHookContext context, EntryReader entry, string valueField, string now)
+    public static IReadOnlyList<string> Apply(IContentHookContext context, EntryReader entry, string now, params string[] values)
     {
         if (!IsCleared(entry))
         {
@@ -39,10 +39,10 @@ internal static class Clearing
         var before = new EntryReader(entry.EntryId, entry.ContentType, held);
         if (IsCleared(before))
         {
-            return new[] { valueField, Reason, By, At }.All(f => before.SameAs(entry, f)) ? [] : [AlreadyCleared];
+            return new[] { Reason, By, At }.Concat(values).All(f => before.SameAs(entry, f)) ? [] : [AlreadyCleared];
         }
 
-        if (!before.SameAs(entry, valueField))
+        if (!values.All(f => before.SameAs(entry, f)))
         {
             return ["Clear it as it is. The value it had stays readable."];
         }

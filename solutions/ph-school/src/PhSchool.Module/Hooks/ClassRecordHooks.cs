@@ -83,7 +83,7 @@ internal sealed class ScoreHook(IDocumentSession session, TimeProvider clock) : 
         List<string> errors =
         [
             .. await SavedMeanwhileAsync(context, ct), .. Moved(context, entry, "Item", "Enrolment"), .. await TermProblemsAsync(context, taught, item, ct),
-            .. Clearing.Apply(context, entry, "Points", clock.Now()),
+            .. Clearing.Apply(context, entry, clock.Now(), "Points"),
         ];
         if (await _moved.SeatProblemAsync(taught, enrolment, item, ct) is { } seat)
         {

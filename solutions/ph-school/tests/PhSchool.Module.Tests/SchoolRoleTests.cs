@@ -16,7 +16,7 @@ public class SchoolRoleTests(SchoolHost host)
 
     // Written out by hand and not read from SchoolRoleRules, so a slip there shows up here.
     // R reads, W reads, creates and updates, P reads and creates, U reads and updates, H creates and updates
-    // and cannot read, a dash is nothing.
+    // and cannot read, N creates and cannot read, a dash is nothing.
     private static readonly (string Type, string Registrar, string Cashier, string Teacher, string Principal, string Auditor, string Health)[] Matrix =
     [
         ("school-profile",    "R", "R", "R", "W", "R", "R"),
@@ -41,6 +41,10 @@ public class SchoolRoleTests(SchoolHost host)
         ("term-lock",         "P", "-", "P", "P", "R", "-"),
         ("term-reopening",    "R", "-", "R", "P", "R", "-"),
         ("moved-term-decision", "R", "-", "R", "W", "R", "-"),
+        ("head-decision",     "R", "-", "-", "W", "R", "-"),
+        ("remedial-mark",     "W", "-", "-", "R", "R", "-"),
+        ("award-clearance",   "R", "-", "-", "W", "-", "-"),
+        ("report-card-issue", "N", "-", "-", "-", "-", "-"),
         ("attendance-day",    "R", "-", "W", "R", "R", "-"),
         ("health-record",     "H", "-", "-", "-", "-", "H"),
         ("fee-schedule-line", "R", "R", "-", "W", "R", "-"),
@@ -78,9 +82,9 @@ public class SchoolRoleTests(SchoolHost host)
             })
             {
                 var (id, data, _) = entries[row.Type];
-                await NoteAsync(wrong, $"{role} reading {row.Type}", may is not ("-" or "H"), await caller.GetAsync($"/api/contents/{id}", Ct), HttpStatusCode.Forbidden);
+                await NoteAsync(wrong, $"{role} reading {row.Type}", may is not ("-" or "H" or "N"), await caller.GetAsync($"/api/contents/{id}", Ct), HttpStatusCode.Forbidden);
                 // The same entry again: allowed means core got past the role and answered on the content.
-                await NoteAsync(wrong, $"{role} creating {row.Type}", may is "W" or "P" or "H", await CreateAsync(caller, row.Type, data), HttpStatusCode.Forbidden);
+                await NoteAsync(wrong, $"{role} creating {row.Type}", may is "W" or "P" or "H" or "N", await CreateAsync(caller, row.Type, data), HttpStatusCode.Forbidden);
                 await NoteAsync(wrong, $"{role} updating {row.Type}", may is "W" or "U" or "H",
                     await caller.PutAsJsonAsync($"/api/contents/{id}", new { data = Named(data) }, Ct), HttpStatusCode.Forbidden);
                 await NoteAsync(wrong, $"{role} erasing {row.Type}", false, await caller.DeleteAsync($"/api/contents/{id}/erase", Ct), HttpStatusCode.Forbidden);

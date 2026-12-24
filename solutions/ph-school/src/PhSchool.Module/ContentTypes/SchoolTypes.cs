@@ -50,6 +50,10 @@ public static class SchoolTypes
     public const string TermLock = "term-lock";
     public const string TermReopening = "term-reopening";
     public const string MovedTermDecision = "moved-term-decision";
+    public const string HeadDecision = "head-decision";
+    public const string RemedialMark = "remedial-mark";
+    public const string AwardClearance = "award-clearance";
+    public const string ReportCardIssue = "report-card-issue";
 
     /// <summary>What a class has about one learner that a grade or rating is made of.</summary>
     internal static readonly string[] RecordsOfLearners = [Score, ScoreExcuse, OutsideGrade, LearningRating, YearEndRating];
@@ -133,6 +137,12 @@ public static class Choices
 
     /// <summary>What counts in a term in which a learner moved to another section.</summary>
     internal static readonly IReadOnlyDictionary<string, MovedTermChoice> MovedTermChoices = Spelled<MovedTermChoice>();
+
+    /// <summary>What a decision of the school head is about.</summary>
+    internal static readonly IReadOnlyDictionary<string, DecisionSubject> DecisionSubjects = Spelled<DecisionSubject>();
+
+    /// <summary>How a school year ends for a learner whose grades leave it to the school head.</summary>
+    public static readonly IReadOnlyDictionary<string, PromotionOutcome> Outcomes = Spelled<PromotionOutcome>();
 
     public static readonly IReadOnlyDictionary<string, AdoptionKind> Adoptions = Spelled<AdoptionKind>();
 

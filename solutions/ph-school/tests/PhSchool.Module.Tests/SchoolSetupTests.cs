@@ -125,7 +125,7 @@ public class SchoolSetupTests(SchoolHost host)
 
         Texts(report, "created").Should().Equal("health-record", "billing-summary-line", "transfer-record", "tuition-increase", "tuition-increase-use",
             "grading-policy", "approved-weights", "score-excuse", "learning-rating", "year-end-rating", "outside-grade", "term-lock", "term-reopening",
-            "moved-term-decision");
+            "moved-term-decision", "head-decision", "remedial-mark", "award-clearance", "report-card-issue");
         Texts(report, "fieldsAdded").Should().Equal(
             "school-profile.SchoolHead", "school-year.EnrolmentOpensOn", "school-year.WithdrawnSubsidyDueDays", "school-year.WithdrawnSubsidyDueOn",
             "school-year.PostFrom", "school-year.PostUntil",

@@ -81,7 +81,7 @@ public class OtherSchoolIdTests(SchoolHost host)
         (type, field) is (SchoolTypes.ClassRecordItem, "Class") or (SchoolTypes.Score, "Class") or (SchoolTypes.AttendanceDay, "Section")
             or (SchoolTypes.LearningRating, "Class") or (SchoolTypes.YearEndRating, "Class")
         // Nobody updates these at all.
-        || type is SchoolTypes.TermLock or SchoolTypes.TermReopening;
+        || type is SchoolTypes.TermLock or SchoolTypes.TermReopening or SchoolTypes.ReportCardIssue;
 
     [Fact]
     public async Task No_route_for_one_entry_knows_an_id_of_another_school()
@@ -129,7 +129,13 @@ public class OtherSchoolIdTests(SchoolHost host)
         yield return new(scores, school.Teacher, "enrolment", Scores(id => (school.Class, row, id)), HttpStatusCode.BadRequest);
         yield return new("GET /api/schools/classes/{id}/grades", school.Principal, "class", (by, id) => by.GetAsync($"/api/schools/classes/{id}/grades", Ct));
         yield return new("GET /api/schools/classes/{id}/grades", school.Principal, "school-term", (by, id) => by.GetAsync($"/api/schools/classes/{school.Class}/grades?termId={id}", Ct));
-        foreach (var (what, type) in new[] { ("scores", "score"), ("attendance", "attendance-day") })
+        yield return new("GET /api/schools/sections/{id}/grades", school.Principal, "section", (by, id) => by.GetAsync($"/api/schools/sections/{id}/grades", Ct));
+        yield return new("GET /api/schools/sections/{id}/grades", school.Principal, "school-term", (by, id) => by.GetAsync($"/api/schools/sections/{school.Section}/grades?termId={id}", Ct));
+        yield return new("GET /api/schools/enrolments/{id}/report-card", school.Teacher, "enrolment", (by, id) => by.GetAsync($"/api/schools/enrolments/{id}/report-card?throughTerm=1", Ct));
+        yield return new("GET /api/schools/enrolments/{id}/report-cards", school.Principal, "enrolment", (by, id) => by.GetAsync($"/api/schools/enrolments/{id}/report-cards", Ct));
+        yield return new("POST /api/schools/enrolments/{id}/report-cards", school.Registrar, "enrolment", (by, id) => YearSchool.IssueAsync(by, id, 1));
+        yield return new("GET /api/schools/report-cards/{id}/file", school.Principal, "report-card-issue", (by, id) => by.GetAsync($"/api/schools/report-cards/{id}/file", Ct));
+        foreach (var (what, type) in new[] { ("scores", "score"), ("attendance", "attendance-day"), ("ratings", "learning-rating"), ("year-end-ratings", "year-end-rating") })
         {
             yield return new($"POST /api/schools/{what}/{{id}}/clear", school.Teacher, type, (by, id) => by.PostAsJsonAsync($"/api/schools/{what}/{id}/clear", new { reason = "Sample" }, Ct));
         }
