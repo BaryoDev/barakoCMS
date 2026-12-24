@@ -10,11 +10,7 @@ namespace PhSchool.Rules.Forms.Blanks;
 /// Where the copy is not as the official form has it: cells that were made one to have room for a value, and
 /// values written shorter than the form asks for.
 /// </param>
-public sealed record FilledBlank(IReadOnlyList<byte[]> Copies, IReadOnlyList<DrawProblem> Problems, IReadOnlyList<ChangedCells> Changed)
-{
-    /// <summary>Always true, because no other file is filled. The web API still answers with it.</summary>
-    public bool IsTheMappedBlank => true;
-}
+public sealed record FilledBlank(IReadOnlyList<byte[]> Copies, IReadOnlyList<DrawProblem> Problems, IReadOnlyList<ChangedCells> Changed);
 
 public static class BlankFiller
 {

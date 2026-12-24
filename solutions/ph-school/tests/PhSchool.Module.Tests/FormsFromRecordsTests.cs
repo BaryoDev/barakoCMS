@@ -53,7 +53,7 @@ public class FormsFromRecordsTests(SchoolHost host)
             ["J10"] = "1", ["K10"] = "2", ["L10"] = "3", ["M10"] = "5", ["O10"] = "6",
             ["C12"] = "Alpa, Subok", ["K12"] = "x", ["AR12"] = "1", ["AT12"] = "0", ["C30"] = "Beta, Subok", ["AT30"] = "1", ["C31"] = "Umalis, Subok", ["M31"] = "x",
             ["AV31"] = "Transferred out, last day 2027-07-05",
-            ["J29"] = "1", ["K29"] = "0", ["M29"] = "1", ["O29"] = "1", ["J57"] = "2", ["K57"] = "2", ["M57"] = "1", ["O57"] = "1", ["K58"] = "2",
+            ["J29"] = "1", ["K29"] = "0", ["M29"] = "1", ["O29"] = "1", ["J57"] = "2", ["K57"] = "2", ["M57"] = "1", ["O57"] = "1", ["K58"] = "2", ["O31"] = "N",
             // Three days in four, and six in four, over the four school days of the month.
             ["AW64"] = "1", ["AX64"] = "1", ["AY64"] = "2", ["AW66"] = "0.75", ["AX66"] = "1.5", ["AY66"] = "2.25", ["AW67"] = "75", ["AY67"] = "112.5",
             ["AX70"] = "0", ["AX71"] = "1", ["AW71"] = "0",
@@ -92,9 +92,49 @@ public class FormsFromRecordsTests(SchoolHost host)
         var (at, check) = await FillAsync(school, "sf2-shs", $"sectionId={section}&month=2027-07", blank);
 
         at.Should().Contain(new Dictionary<string, string> { ["C13"] = "Bago, Subok", ["AV13"] = "Transferred in, first day 2027-07-05", ["C14"] = "Kasunod, Subok", ["AV14"] = "First day 2027-07-06" });
-        at.Should().NotContainKeys("AV12", "AV15");
+        at.Should().Contain(new Dictionary<string, string> { ["J13"] = "N", ["J14"] = "N" }).And.NotContainKeys("AV12", "AV15", "J12", "J15", "M14", "O13", "O14");
         Reasons(check).Should().Contain("boys.remarks: These learners neither came nor left within the month.");
         Notes(check).Should().Contain(n => n.Contains("the name of that school") && n.Contains("An enrolment holds neither"));
+    }
+
+    [Fact]
+    public async Task SF2_has_a_learner_who_moved_in_both_sections_with_the_days_in_each()
+    {
+        var blank = Blank("sf2-shs", false);
+        var school = await SchoolAsync();
+        var from = await school.AddSectionAsync("Sample Yakal", school.Teacher, grade: 11);
+        var to = await school.AddSectionAsync("Sample Molave", school.Teacher, grade: 11);
+        var (stays, _) = await MemberAsync(school, "Alpa", "male", from, 11);
+        var (mover, _) = await MemberAsync(school, "Beta", "male", from, 11);
+        var (other, _) = await MemberAsync(school, "Gamma", "male", to, 11);
+        Task Mark(Guid who, Guid section, string day, string mark) =>
+            school.AddAsync(school.Teacher, SchoolTypes.AttendanceDay, new { Enrolment = who, Section = section, Day = day, Mark = mark });
+        foreach (var day in new[] { "2027-07-02", "2027-07-05", "2027-07-06" })
+        {
+            await Mark(stays, from, day, "present");
+            await Mark(mover, from, day, day == "2027-07-02" ? "absent" : "present");
+            await Mark(other, to, day, "present");
+        }
+
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, mover, ("Section", to), ("MovedOn", "2027-07-06")), HttpStatusCode.OK);
+        await Mark(mover, to, "2027-07-07", "absent");
+
+        var (old, oldCheck) = await FillAsync(school, "sf2-shs", $"sectionId={from}&month=2027-07", blank);
+        var (now, nowCheck) = await FillAsync(school, "sf2-shs", $"sectionId={to}&month=2027-07", blank);
+
+        // The register counts the learner for 2 and 5 July here and for 6 and 7 July there, and at the end of the month only there.
+        old.Should().Contain(new Dictionary<string, string>
+        {
+            ["C13"] = "Beta, Subok", ["K13"] = "x", ["O13"] = "N", ["AR13"] = "1", ["AV13"] = "Moved to another section, last day 2027-07-05",
+            ["K29"] = "1", ["M29"] = "2", ["O29"] = "1", ["AW64"] = "1", ["AW70"] = "0", ["AW71"] = "0",
+        }).And.NotContainKey("M13");
+        now.Should().Contain(new Dictionary<string, string>
+        {
+            ["C12"] = "Beta, Subok", ["K12"] = "N", ["M12"] = "N", ["AR12"] = "1", ["AV12"] = "Moved from another section, first day 2027-07-06", ["C13"] = "Gamma, Subok",
+            ["K29"] = "1", ["M29"] = "1", ["O29"] = "2", ["AW64"] = "2",
+        }).And.NotContainKey("O12");
+        Notes(oldCheck).Should().Contain(n => n.Contains("is listed in both")).And.Contain(n => n.StartsWith("1 mark(s) were made here"));
+        Notes(nowCheck).Should().Contain(n => n.Contains("is listed in both")).And.NotContain(n => n.Contains("were made here"));
     }
 
     [Theory]
@@ -228,7 +268,7 @@ public class FormsFromRecordsTests(SchoolHost host)
     [InlineData("sf5", "sectionId", "School Form 5 (SF5)", "L61")]
     [InlineData("sf8", "sectionId", "Nutritional Status", "C60")]
     [InlineData("sf6", "schoolYear", "School Form 6 (SF6) ", "J29")]
-    public async Task Text_typed_in_an_open_cell_of_the_official_blank_is_refused_by_its_place(string form, string field, string sheet, string at)
+    public async Task The_official_blank_with_text_typed_in_it_is_refused_as_another_file(string form, string field, string sheet, string at)
     {
         const string typed = "Lumang Pangalan";
         var blank = TemplateFiller.Fill(Blank(form, official: true), [CellFill.At(sheet, CellAddress.Parse(at), CellContent.Text(typed))], new FillOptions()).File;
@@ -236,7 +276,7 @@ public class FormsFromRecordsTests(SchoolHost host)
 
         var response = await SendAsync(school.Registrar, $"{form}/fill?{field}={(field == "schoolYear" ? "2027" : school.Section)}", blank);
 
-        (await ShouldBeAsync(response, HttpStatusCode.UnprocessableEntity)).Should().Contain(at).And.NotContain(typed);
+        (await ShouldBeAsync(response, HttpStatusCode.UnprocessableEntity)).Should().Contain("not the original file from DepEd").And.NotContain(typed);
     }
 
     /// <summary>What the filled copy has and the blank has not, by address. A form with two sheets says which.</summary>
@@ -310,7 +350,7 @@ public class FormsFromRecordsTests(SchoolHost host)
         var map = OfficialForms.Find(form)!.Map;
         if (!official)
         {
-            return MadeUpBlank.Of(map);
+            return MadeUpBlank.Of(form);
         }
 
         const string variable = "PHSCHOOL_BLANKS";

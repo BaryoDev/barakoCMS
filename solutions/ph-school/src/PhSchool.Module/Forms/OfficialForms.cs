@@ -41,6 +41,15 @@ internal sealed record OfficialForm(string Id, BlankMap Map, FormSource? Source)
     private static HashSet<string> Roots(IEnumerable<string> paths) => paths.Select(p => p.TrimStart('/').Split('.')[0]).ToHashSet(StringComparer.Ordinal);
 }
 
+/// <summary>
+/// The forms this system fills, with the files each map takes. It is a service only so that the tests can add files
+/// they made up. No setting reaches it: which file is the official one is not for a school to decide.
+/// </summary>
+internal sealed class FormCatalog(IReadOnlyList<OfficialForm> forms)
+{
+    public OfficialForm? Find(string id) => forms.FirstOrDefault(f => string.Equals(f.Id, id, StringComparison.OrdinalIgnoreCase));
+}
+
 /// <summary>The maps in <c>forms/maps</c>, built into this module. A new map is a new file there and no code.</summary>
 internal static class OfficialForms
 {

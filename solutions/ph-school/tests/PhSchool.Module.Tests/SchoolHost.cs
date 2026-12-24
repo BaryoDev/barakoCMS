@@ -8,6 +8,7 @@ namespace PhSchool.Module.Tests;
 public sealed class SchoolHost() : BarakoTestHost(options =>
 {
     options.Modules.Add(new PhSchoolModule());
+    options.Modules.Add(new MadeUpBlanksModule());
 
     // Every client of a test host shares one address, so the suite would wait in the limiter's queue.
     foreach (var window in new[] { "Global", "Batch" })

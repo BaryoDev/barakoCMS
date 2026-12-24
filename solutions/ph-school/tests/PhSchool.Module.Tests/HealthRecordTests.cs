@@ -65,7 +65,7 @@ public class HealthRecordTests(SchoolHost host)
 
         async Task<HttpResponseMessage> AskAsync(HttpClient caller, string form)
         {
-            var blank = new ByteArrayContent(MadeUpBlank.Of(OfficialForms.Find(form)!.Map));
+            var blank = new ByteArrayContent(MadeUpBlank.Of(form));
             blank.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
             return await caller.PostAsync($"/api/schools/forms/{form}/fill?sectionId={school.Section}", blank, Ct);
         }

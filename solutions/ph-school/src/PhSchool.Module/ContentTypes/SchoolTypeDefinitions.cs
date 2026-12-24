@@ -40,7 +40,7 @@ public static class SchoolTypeDefinitions
         [SchoolTypes.Profile] = ["SchoolHead"],
         [SchoolTypes.Section] = ["AdviserName"],
         [SchoolTypes.Class] = ["TeacherName"],
-        [SchoolTypes.Learner] = ["LastName", "FirstName", "MiddleName", "NameExtension"],
+        [SchoolTypes.Learner] = ["LastName", "FirstName", "MiddleName", "NameExtension", "MothersMaidenName"],
         [SchoolTypes.Guardian] = ["Name"],
     };
 
@@ -114,7 +114,10 @@ public static class SchoolTypeDefinitions
         Choice("Sex", Choices.Sexes.Keys).Required(),
         Date("BirthDate").Required().OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal),
         Text("Address", 500).OnlyFor(SchoolRoles.Registrar),
-        Text("HealthNotes", 2000).OnlyFor(SchoolRoles.Registrar));
+        Text("HealthNotes", 2000).OnlyFor(SchoolRoles.Registrar),
+        // The LIS asks for both, and no form of the school needs them, so both are optional.
+        Text("MothersMaidenName").OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal),
+        Text("MotherTongue", 100).OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal));
 
     private static ContentTypeDefinition Guardian() => Type(
         SchoolTypes.Guardian, "Guardian", "A parent or guardian of one learner.",
@@ -156,7 +159,9 @@ public static class SchoolTypeDefinitions
             Date("AssessedOn"), Date("EnrolledOn"), Date("CompletedOn"), Date("LeftOn"),
             Date(SectionMoves.Day), Text(SectionMoves.Before, 2000),
             Text("LeaveReason", 500).OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal),
-            Text(EnrolmentMoves.UndoReason, 500).OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal));
+            Text(EnrolmentMoves.UndoReason, 500).OnlyFor(SchoolRoles.Registrar, SchoolRoles.Principal),
+            // The first day the learner was present, which the LIS asks for. It is not the day of enrolment.
+            Date("FirstAttendance"));
         type.Lifecycle = new LifecycleDefinition
         {
             States = [.. Enum.GetNames<EnrolmentStatus>()],

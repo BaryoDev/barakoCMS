@@ -4,6 +4,8 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Forms;
 using PhSchool.Rules.Forms.Workbooks;
@@ -59,14 +61,11 @@ public class OfficialFormTests(SchoolHost host)
         var left = await MemberAsync(school, "Umalis", "999900000004", "female");
         await ShouldBeAsync(await StepAsync(school.Registrar, left.Enrolment, "TransferredOut", "2027-08-01", "Sample reason"), HttpStatusCode.OK);
         await school.ApplyAsync(await school.AddLearnerAsync("Aplikante"));
-        var map = OfficialForms.Find("sf5")!.Map;
-
-        var response = await SendAsync(school.Registrar, $"sf5/fill?sectionId={school.Section}", MadeUpBlank.Of(map));
+        var response = await SendAsync(school.Registrar, $"sf5/fill?sectionId={school.Section}", MadeUpBlank.Of("sf5"));
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(Ct));
         response.Content.Headers.ContentType!.MediaType.Should().Be(Xlsx);
         response.Headers.CacheControl!.NoStore.Should().BeTrue();
-        response.Headers.GetValues("X-Form-Blank").Should().Equal("another-version");
         var sheet = WorkbookContents.Read(await response.Content.ReadAsByteArrayAsync(Ct)).Sheets.Should().ContainSingle().Subject;
         string? At(string at) => sheet[at]?.ToString();
         foreach (var (at, value) in new[]
@@ -81,7 +80,7 @@ public class OfficialFormTests(SchoolHost host)
         }
 
         // The section's name is longer than its cell. It is written whole, and the check says so.
-        var report = await CheckAsync(school.Registrar, $"sf5/check?sectionId={school.Section}", MadeUpBlank.Of(map));
+        var report = await CheckAsync(school.Registrar, $"sf5/check?sectionId={school.Section}", MadeUpBlank.Of("sf5"));
         report.GetProperty("problems").EnumerateArray().Select(p => p.GetProperty("at").GetString()).Should().Contain("M7");
         report.GetProperty("problems").GetArrayLength().Should().Be(int.Parse(response.Headers.GetValues("X-Form-Problems").Single()));
         report.GetProperty("problems").EnumerateArray().Select(p => p.GetProperty("kind").GetString()).Should().OnlyContain(k => k == "DoesNotFit");
@@ -107,7 +106,7 @@ public class OfficialFormTests(SchoolHost host)
             await session.SaveChangesAsync(Ct);
         }
 
-        var response = await SendAsync(school.Registrar, $"sf5/fill?sectionId={school.Section}", MadeUpBlank.Of(OfficialForms.Find("sf5")!.Map));
+        var response = await SendAsync(school.Registrar, $"sf5/fill?sectionId={school.Section}", MadeUpBlank.Of("sf5"));
 
         response.Content.Headers.ContentType!.MediaType.Should().Be("application/zip");
         using var zip = new ZipArchive(await response.Content.ReadAsStreamAsync(Ct));
@@ -135,16 +134,13 @@ public class OfficialFormTests(SchoolHost host)
             await session.SaveChangesAsync(Ct);
         }
 
-        var map = OfficialForms.Find("sf10-jhs")!.Map;
-        var response = await SendAsync(school.Registrar, $"SF10-JHS/fill?learnerId={learner}", MadeUpBlank.Of(map));
-        var report = await CheckAsync(school.Registrar, $"sf10-jhs/check?learnerId={learner}", MadeUpBlank.Of(map));
+        var response = await SendAsync(school.Registrar, $"SF10-JHS/fill?learnerId={learner}", MadeUpBlank.Of("sf10-jhs"));
+        var report = await CheckAsync(school.Registrar, $"sf10-jhs/check?learnerId={learner}", MadeUpBlank.Of("sf10-jhs"));
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(Ct));
         var copy = await response.Content.ReadAsByteArrayAsync(Ct);
-        AllText(MadeUpBlank.Of(map)).Should().Contain(MadeUpBlank.Leftover);
+        AllText(MadeUpBlank.Of("sf10-jhs")).Should().Contain(MadeUpBlank.Leftover);
         AllText(copy).Should().NotContain(MadeUpBlank.Leftover, "what somebody left in the official file is not passed on");
-        var tidied = await SendAsync(school.Registrar, $"sf10-jhs/fill?learnerId={learner}", MadeUpBlank.WithoutHiddenSheets(map));
-        (await ShouldBeAsync(tidied, HttpStatusCode.UnprocessableEntity)).Should().Contain("Download the blank again");
         var book = WorkbookContents.Read(copy);
         string? At(string sheet, string at) => book.Sheet(sheet)![at]?.ToString();
         At("Front", "G7").Should().Be("Alpa");
@@ -162,90 +158,63 @@ public class OfficialFormTests(SchoolHost host)
     }
 
     [Fact]
-    public async Task A_file_that_is_not_the_blank_is_refused_without_repeating_what_it_holds()
+    public async Task A_file_that_is_not_the_blank_is_refused_with_where_to_get_it_and_without_repeating_what_it_holds()
     {
         const string secret = "LIHIM";
         var school = await OpenAsync(host);
         var map = OfficialForms.Find("sf5")!.Map;
-        var good = MadeUpBlank.Of(map);
-        var path = $"sf5/fill?sectionId={school.Section}";
+        var good = MadeUpBlank.Of("sf5");
         var files = new Dictionary<string, byte[]>
         {
             ["nothing"] = [],
             ["text"] = Encoding.UTF8.GetBytes($"{secret} is not a workbook"),
-            ["another workbook"] = MadeUpBlank.Of(OfficialForms.Find("sf10-jhs")!.Map, ("Front", "A200", secret)),
-            ["already filled"] = MadeUpBlank.Of(map, (map.Sheets[0].Name, "C7", secret)),
+            ["the blank of another form"] = MadeUpBlank.Of("sf10-jhs"),
+            ["already filled"] = MadeUpBlank.With("sf5", (map.Sheets[0].Name, "C7", secret)),
+            ["saved again with nothing typed"] = MadeUpBlank.With("sf5"),
             ["cut short"] = good[..(good.Length / 2)],
-            ["a part that is not XML"] = WithPart(good, "xl/worksheets/sheet1.xml", $"<{secret}"),
-            ["a sheet named after a child"] = WithPart(good, "xl/workbook.xml", $"""
-                <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="{secret}" sheetId="1" r:id="rId99"/></sheets></workbook>
-                """),
-            ["a sheet more named after a child"] = MadeUpBlank.WithSheet(map, secret, ("A1", "Sample"), ("A2", "999900000009")),
+            ["one byte more"] = [.. good, 0],
             ["a part named after a child"] = With(good, $"xl/embeddings/{secret}.bin", "x"),
             ["a bomb"] = Zip(("xl/workbook.xml", new byte[40 * 1024 * 1024])),
+            ["as large as is read"] = new byte[FormFilling.MostBytes],
         };
 
         foreach (var (what, file) in files)
         {
-            var response = await SendAsync(school.Registrar, path, file);
-            response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity, what);
-            var body = await response.Content.ReadAsStringAsync(Ct);
-            body.Should().NotContain(secret, what).And.NotContain("   at ", what).And.NotContain("Exception", what).And.NotContain(".cs", what);
-            JsonDocument.Parse(body).RootElement.TryGetProperty("errors", out _).Should().BeTrue(what);
-        }
-
-        (await ShouldBeAsync(await SendAsync(school.Registrar, path, files["already filled"]), HttpStatusCode.UnprocessableEntity)).Should().Contain("not blank").And.Contain("C7");
-    }
-
-    /// <summary>These cells are ones nothing would be written to, so only a look at the whole file finds them.</summary>
-    [Fact]
-    public async Task A_form_still_holding_somebody_elses_name_or_grade_is_not_taken_for_a_blank()
-    {
-        var school = await OpenAsync(host);
-        var learner = await school.AddLearnerAsync();
-        var sf5 = OfficialForms.Find("sf5")!.Map;
-        var sf10 = OfficialForms.Find("sf10-jhs")!.Map;
-        foreach (var (form, map, sheet, at, text) in new[]
-        {
-            ("sf5", sf5, sf5.Sheets[0].Name, "B32", "Lumang Pangalan"), ("sf5", sf5, sf5.Sheets[0].Name, "F59", "88"), ("sf5", sf5, sf5.Sheets[0].Name, "H33", "88"),
-            ("sf10-jhs", sf10, "Front", "U30", "88"), ("sf10-jhs", sf10, "Back", "AJ40", "88"),
-        })
-        {
-            var id = form == "sf5" ? $"sectionId={school.Section}" : $"learnerId={learner}";
-            var body = await ShouldBeAsync(await SendAsync(school.Registrar, $"{form}/fill?{id}", MadeUpBlank.Of(map, (sheet, at, text))), HttpStatusCode.UnprocessableEntity);
-            body.Should().Contain($"!{at}").And.NotContain("Lumang");
-        }
-
-        // The filler's own look finds a long number beside the form, and its place is told.
-        var beside = MadeUpBlank.Of(sf5, (sf5.Sheets[0].Name, "Z90", "999900000009"));
-        (await ShouldBeAsync(await SendAsync(school.Registrar, $"sf5/fill?sectionId={school.Section}", beside), HttpStatusCode.UnprocessableEntity))
-            .Should().Contain("Look at School Form 5 (SF5)!Z90.").And.NotContain("999900000009");
-
-        foreach (var (typed, answer) in new[]
-        {
-            ("School Form 5: Page __ of __", HttpStatusCode.OK), (" ", HttpStatusCode.UnprocessableEntity),
-            ("Lumang Pangalan", HttpStatusCode.UnprocessableEntity), ("School Form 5: Page 1 of 2", HttpStatusCode.UnprocessableEntity),
-        })
-        {
-            var body = await ShouldBeAsync(
-                await SendAsync(school.Registrar, $"sf5/check?sectionId={school.Section}", MadeUpBlank.Of(sf5, (sf5.Sheets[0].Name, "L61", typed))), answer, typed);
-            body.Contains("School Form 5 (SF5)!L61").Should().Be(answer != HttpStatusCode.OK, typed);
-            body.Should().NotContain("Lumang");
+            foreach (var action in new[] { "fill", "check" })
+            {
+                var body = await ShouldBeAsync(
+                    await SendAsync(school.Registrar, $"sf5/{action}?sectionId={school.Section}", file), HttpStatusCode.UnprocessableEntity, what);
+                body.Should().Contain("This is not the original file from DepEd").And.Contain(map.Blank.SourcePage, what);
+                body.Should().NotContain(secret, what).And.NotContain("   at ", what).And.NotContain("Exception", what).And.NotContain(".cs", what);
+            }
         }
     }
 
     [Fact]
     public void Only_a_heading_the_form_does_not_print_is_not_sent_and_anything_else_without_a_box_is_told()
     {
-        var map = OfficialForms.Find("sf5")!.Map;
+        var map = MadeUpBlank.Forms.Value.Find("sf5")!.Map;
         var row = FormData.Object(("number", FormData.Number(1)), ("name", FormData.Text("Halimbawa, Subok")), ("remarks", FormData.Text("Sample")));
         var sent = FormHeading.AskedBy(map, FormData.Object(
             ("school", FormData.Object(("name", FormData.Text("Sample School")), ("district", FormData.Text("Sample District")), ("telephone", FormData.Text("0")))),
             ("gradeLevel", FormData.Text("Grade 7")), ("track", FormData.Text("Sample track")), ("boys", FormData.List([row]))));
 
-        var left = BlankFiller.Fill(map, MadeUpBlank.Of(map), sent).Problems.Where(p => p.Kind == DrawProblemKind.NoBox).Select(p => p.Path);
+        var left = BlankFiller.Fill(map, MadeUpBlank.Of("sf5"), sent).Problems.Where(p => p.Kind == DrawProblemKind.NoBox).Select(p => p.Path);
 
         left.Should().Equal("boys.*.remarks", "track");
+    }
+
+    [Fact]
+    public void A_host_without_the_tests_takes_the_official_files_only()
+    {
+        var services = new ServiceCollection();
+
+        new PhSchoolModule().ConfigureServices(services, new ConfigurationBuilder().Build());
+
+        services.Where(s => s.ServiceType == typeof(FormCatalog)).Should().ContainSingle();
+        using var provider = services.BuildServiceProvider();
+        var forms = OfficialForms.All.Select(f => provider.GetRequiredService<FormCatalog>().Find(f.Id)!).ToList();
+        forms.Should().HaveCountGreaterThan(5).And.OnlyContain(f => !f.Map.Blank.Is(MadeUpBlank.Of(f.Id)));
     }
 
     [Fact]
@@ -260,15 +229,13 @@ public class OfficialFormTests(SchoolHost host)
         // The same without saying how long it is.
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/schools/forms/{path}") { Content = new UnsizedContent(large) };
         await ShouldBeAsync(await school.Registrar.SendAsync(request, Ct), HttpStatusCode.RequestEntityTooLarge);
-        (await ShouldBeAsync(await SendAsync(school.Registrar, path, large[..FormFilling.MostBytes]), HttpStatusCode.UnprocessableEntity))
-            .Should().Contain("not a workbook");
     }
 
     [Fact]
     public async Task Only_a_registrar_fills_a_form()
     {
         var school = await OpenAsync(host);
-        var blank = MadeUpBlank.Of(OfficialForms.Find("sf5")!.Map);
+        var blank = MadeUpBlank.Of("sf5");
         foreach (var caller in new[] { school.Cashier, school.Teacher, school.Principal, school.Auditor })
         {
             await ShouldBeAsync(await caller.GetAsync("/api/schools/forms", Ct), HttpStatusCode.Forbidden);
@@ -315,20 +282,6 @@ public class OfficialFormTests(SchoolHost host)
     {
         Id = Guid.NewGuid(), ContentType = type, LifecycleState = state, Data = data.ToDictionary(d => d.Field, d => d.Value),
     };
-
-    private static byte[] WithPart(byte[] workbook, string part, string text)
-    {
-        using var file = new MemoryStream();
-        file.Write(workbook);
-        using (var zip = new ZipArchive(file, ZipArchiveMode.Update, leaveOpen: true))
-        {
-            zip.GetEntry(part)!.Delete();
-            using var entry = zip.CreateEntry(part).Open();
-            entry.Write(Encoding.UTF8.GetBytes(text));
-        }
-
-        return file.ToArray();
-    }
 
     private static string AllText(byte[] workbook)
     {

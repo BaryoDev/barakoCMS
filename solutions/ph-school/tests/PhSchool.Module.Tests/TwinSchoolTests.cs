@@ -105,15 +105,16 @@ public class TwinSchoolTests(SchoolHost host)
         await Ask("search", school.Principal, "/api/schools/learners/search", JsonContent.Create(new { text = "paaralan", schoolYear = 2027 }));
         await Ask("assistance", school.Auditor, "/api/schools/assistance?schoolYear=2027&asOf=2027-09-01");
         await Ask("voucher check", school.Auditor, "/api/schools/vouchers/check?schoolYear=2027&asOf=2027-10-15");
+        await Ask("lis check", school.Registrar, "/api/schools/lis/check?schoolYear=2027");
         await Ask("increase", school.Auditor, "/api/schools/tuition-increase?schoolYear=2027");
         // The other forms are for grades that no section here has. They are read the same way, by the same loader.
-        foreach (var form in new[] { "sf5", "sf8", "sf6", "sf10-jhs", "sf10-es" }.Select(f => OfficialForms.Find(f)!))
+        foreach (var form in new[] { "sf5", "sf8", "sf6", "sf10-jhs", "sf10-es" })
         {
             foreach (var action in new[] { "check", "fill" })
             {
-                var blank = new ByteArrayContent(MadeUpBlank.Of(form.Map));
+                var blank = new ByteArrayContent(MadeUpBlank.Of(form));
                 blank.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-                await Ask($"{form.Id} {action}", school.Registrar, $"/api/schools/forms/{form.Id}/{action}?sectionId={ids["section"].Id}&learnerId={learner}&schoolYear=2027", blank);
+                await Ask($"{form} {action}", school.Registrar, $"/api/schools/forms/{form}/{action}?sectionId={ids["section"].Id}&learnerId={learner}&schoolYear=2027", blank);
             }
         }
 
