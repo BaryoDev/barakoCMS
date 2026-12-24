@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Security.Claims;
 using System.Text.Json;
@@ -1042,6 +1043,44 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
     }
 
     [Fact]
+    public async Task A_run_parked_on_a_poll_finishes_on_the_definition_it_was_queued_with()
+    {
+        var job = await RequestAsync();
+        Answers(job.Host, (HttpStatusCode.OK, Done));
+        var admin = await _harness.AdminAsync();
+        var (before, after, added) = (Address(), Address(), Address());
+        var queued = Step(job.Request.Slug).Parameters;
+        // Under these lists the job's answer of done is a failure.
+        var edited = Step(job.Request.Slug, ("Done", "[\"finished\"]"), ("Failed", "[\"done\"]")).Parameters;
+        var name = WorkflowStopHarness.NewName("1203-edit");
+        var type = job.Subject.Type;
+        var runner = Runner();
+        Guid workflow = default, run = default;
+
+        await _harness.WithHostedRunnerPausedAsync(async () =>
+        {
+            workflow = await IdOfAsync(admin.PostAsJsonAsync("/api/workflows", PollThenMail(name, type, queued, before), Ct));
+            run = await IdOfAsync(
+                admin.PostAsJsonAsync($"/api/workflows/{workflow}/run", new { entryId = job.Subject.EntryId }, Ct), "runId");
+            await DrainAsync(runner, run);
+            (await _harness.LoadRunAsync(run)).Status.Should().Be(RunStatus.Parked);
+
+            await IdOfAsync(admin.PutAsJsonAsync(
+                $"/api/workflows/{workflow}", PollThenMail(name, type, edited, after, added), Ct));
+            await TickAsync(runner, run);
+        });
+
+        var saved = (await _harness.LoadWorkflowAsync(workflow))!;
+        saved.Actions.Should().HaveCount(3, "the edit was saved while the run waited");
+        saved.Actions[0].Parameters["Failed"].Should().Be("[\"done\"]");
+        var done = await _harness.LoadRunAsync(run);
+        done.Status.Should().Be(RunStatus.Succeeded, done.Actions[0].Error);
+        done.Actions.Should().HaveCount(2, "a step added after the run was queued is not part of it");
+        Services.GetRequiredService<RecordingEmailService>().Messages.Select(m => m.To)
+            .Should().ContainSingle(to => to == before).And.NotContain(after).And.NotContain(added);
+    }
+
+    [Fact]
     public async Task A_done_job_fails_when_the_sender_leaves_out_an_output_the_request_keeps()
     {
         var job = await RequestAsync();
@@ -1360,6 +1399,34 @@ public class WorkflowPollWaitTests(IntegrationTestFixture fixture) : IAsyncDispo
                 Id = Guid.NewGuid(), Name = "Status", Slug = slug, ConnectorSlug = "jobs", Method = "GET",
                 PathTemplate = "/jobs/{{poll.job}}",
             });
+
+    private static string Address() => $"poll-{Guid.NewGuid():N}@example.com";
+
+    /// <summary>A poll, then one email to each address, in the shape the save routes take.</summary>
+    private static object PollThenMail(string name, string type, Dictionary<string, string> poll, params string[] to) => new
+    {
+        name,
+        triggerContentType = type,
+        triggerEvent = WorkflowEvents.Created,
+        actions = to
+            .Select(address => new
+            {
+                type = "Email",
+                parameters = new Dictionary<string, string> { ["To"] = address, ["Subject"] = "s", ["Body"] = "b" },
+            })
+            .Prepend(new { type = "Wait", parameters = poll })
+            .ToArray(),
+    };
+
+    /// <summary>The id a route answered with, after it accepted the request.</summary>
+    private static async Task<Guid> IdOfAsync(Task<HttpResponseMessage> sent, string property = "id")
+    {
+        var response = await sent;
+        var body = await response.Content.ReadAsStringAsync(Ct);
+        response.IsSuccessStatusCode.Should().BeTrue(body);
+        using var doc = JsonDocument.Parse(body);
+        return doc.RootElement.GetProperty(property).GetGuid();
+    }
 
     private static WorkflowDefinition Workflow(string type, Dictionary<string, string> parameters) => new()
     {
