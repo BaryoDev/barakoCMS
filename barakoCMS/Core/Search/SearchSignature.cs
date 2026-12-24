@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace barakoCMS.Core.Search;
@@ -47,6 +48,10 @@ internal static class SearchSignature
     /// <summary>The substrings a text must hold, each inside one word, to match the query.</summary>
     public static string[] Needles(string? query) =>
         Words(query).SelectMany(Pieces).Distinct(StringComparer.Ordinal).ToArray();
+
+    /// <summary>What Postgres <c>md5(text)::uuid</c> gives, stored beside a signature to tell a stale one.</summary>
+    // Postgres reads the digest in order, which is not the byte order Guid takes by default.
+    public static Guid TextMd5(string text) => new(MD5.HashData(Encoding.UTF8.GetBytes(text)), bigEndian: true);
 
     public static BitArray Sign(string? text)
     {

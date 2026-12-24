@@ -61,6 +61,15 @@ public class SearchSignatureTests
     }
 
     [Theory]
+    [InlineData("cat", "d077f244-def8-a70e-5ea7-58bd8352fcd8")]
+    [InlineData("", "d41d8cd9-8f00-b204-e980-0998ecf8427e")]
+    [InlineData("Caf\u00e9 \U0001F600", "9dca3591-7627-424b-578f-a298b1c6b3b5")]
+    public void Fixed_texts_have_this_md5(string text, string expected)
+    {
+        SearchSignature.TextMd5(text).Should().Be(Guid.Parse(expected));
+    }
+
+    [Theory]
     [InlineData("CAT Cat  cat", new[] { "cat" })]
     [InlineData("don't o\u2019brien e-mail", new[] { "dont", "obrien", "email" })]
     [InlineData("new\nline tab\there no\u00a0break", new[] { "newline", "tabhere", "nobreak" })]

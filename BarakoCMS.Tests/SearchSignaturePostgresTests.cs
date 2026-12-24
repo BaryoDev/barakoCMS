@@ -90,6 +90,20 @@ public class SearchSignaturePostgresTests
     }
 
     [Fact]
+    public async Task The_text_md5_is_the_uuid_postgres_md5_gives()
+    {
+        await using var connection = await OpenAsync();
+
+        foreach (var text in Texts)
+        {
+            await using var command = new NpgsqlCommand("SELECT md5(@text)::uuid", connection);
+            command.Parameters.AddWithValue("text", text);
+
+            SearchSignature.TextMd5(text).Should().Be((Guid)(await command.ExecuteScalarAsync(Ct))!);
+        }
+    }
+
+    [Fact]
     public async Task Words_give_the_grams_postgres_makes_of_the_same_text()
     {
         var sql = $"SELECT {Schema}.mt_grams_array(@text, false)";
@@ -174,7 +188,11 @@ public class SearchSignaturePostgresTests
         var missed = today.Where(pair => !Passes(signatures[pair.Text], picks[pair.Query]))
             .Select(pair => new { Text = texts[pair.Text], Query = queries[pair.Query] });
 
-        today.Should().HaveCountGreaterThan(1000, "the property says nothing without matches");
+        // A query with no word of three letters never reaches the hashed part, so each kind has its own floor.
+        var hashed = today.Count(pair => SearchSignature.Words(queries[pair.Query]).Any(word => word.Length >= 3));
+        hashed.Should().BeGreaterThan(2000, "the hashed three-letter bits are only tried by these pairs");
+        (today.Count - hashed).Should().BeGreaterThan(1000, "short words have bits of their own");
+        hashed.Should().BeGreaterThanOrEqualTo(today.Count - hashed, "half the pairs or more are of that kind");
         missed.Take(5).Should().BeEmpty("a text the bits turn away is a result the search loses");
 
         if (sameMatches)
@@ -226,6 +244,8 @@ public class SearchSignaturePostgresTests
         return pairs;
     }
 
+    private static readonly string[] Dropped = ["\u00e9", "\u00c9", "\u0301", "'", "\u2019", "-", "."];
+
     // Texts and queries are built from whole pieces, so a surrogate pair is never cut in half.
     private static (string[] Texts, string[] Queries) Generate(Random random)
     {
@@ -244,14 +264,45 @@ public class SearchSignaturePostgresTests
             return string.Concat(text.Skip(start).Take(random.Next(1, longest)));
         }
 
-        var queries = Enumerable.Range(0, 200).Select(_ => Slice(14))
-            .Concat(Enumerable.Range(0, 100).Select(_ => Slice(8) + " " + Slice(8)))
-            .Concat(Enumerable.Range(0, 50).Select(_ => Slice(14).ToUpperInvariant()))
-            .Concat(Enumerable.Range(0, 100).Select(_ => string.Concat(Draw(random.Next(1, 7)))))
+        var cut = Cutter(random, texts);
+
+        // Few of the first five kinds: a word of one or two letters is in a large share of all texts.
+        var queries = Enumerable.Range(0, 10).Select(_ => Slice(14))
+            .Concat(Enumerable.Range(0, 5).Select(_ => Slice(8) + " " + Slice(8)))
+            .Concat(Enumerable.Range(0, 5).Select(_ => Slice(14).ToUpperInvariant()))
+            .Concat(Enumerable.Range(0, 10).Select(_ => string.Concat(Draw(random.Next(1, 7)))))
             .Concat(Enumerable.Range(0, 5).Select(_ => Slice(300)))
+            .Concat(Enumerable.Range(0, 900).Select(_ => cut()))
+            .Concat(Enumerable.Range(0, 200).Select(_ => cut() + " " + cut()))
             .ToArray();
 
         return (texts.Select(pieces => string.Concat(pieces)).ToArray(), queries);
+    }
+
+    // Gives 3 to 12 letters out of a word of the texts, with the case changed and marks put in that the
+    // cleaning drops. The words are read by the test itself, so a fault in the class does not shape the
+    // queries that look for it.
+    private static Func<string> Cutter(Random random, string[][] texts)
+    {
+        var words = texts
+            .SelectMany(pieces => string.Concat(string.Concat(pieces)
+                .Where(c => c == ' ' || char.IsAsciiLetterOrDigit(c))).Split(' '))
+            .Where(word => word.Length >= 3)
+            .ToArray();
+
+        string Change(char letter)
+        {
+            var cased = random.Next(2) == 0 ? char.ToUpperInvariant(letter) : char.ToLowerInvariant(letter);
+            return random.Next(8) == 0 ? cased + Dropped[random.Next(Dropped.Length)] : cased.ToString();
+        }
+
+        return () =>
+        {
+            var word = words[random.Next(words.Length)];
+            var length = random.Next(3, Math.Min(word.Length, 12) + 1);
+            var piece = word.Substring(random.Next(word.Length - length + 1), length);
+            return string.Concat(piece.Select(letter => Change(letter)));
+        };
     }
 
     [Theory]
