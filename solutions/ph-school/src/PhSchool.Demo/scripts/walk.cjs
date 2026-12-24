@@ -580,7 +580,7 @@ async function story(browser, base, width, theme) {
   assert.ok(await on('#page-works li').count() > 5);
   const open = await on('#open').textContent();
   for (const words of [/107 hidden cases: 102 matched, 1 did not, 3 could not run and 1 was withdrawn/, /Nobody here has read the signed order/,
-    /No real school has used it yet/, /DepEd has not seen or approved/, /does not yet compare the money received with the bill/]) assert.match(open, words);
+    /No real school has used it yet/, /DepEd has not seen or approved/, /tried only on made-up schools where we planted the mistakes/]) assert.match(open, words);
   await shot('needs');
   await tab('home');
   assert.equal(await on('.steps [aria-label="Done"]').count(), 6);
