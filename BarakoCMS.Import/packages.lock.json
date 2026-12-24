@@ -658,7 +658,7 @@
           "WolverineFx": "6.68.4"
         }
       },
-      "barakocms": {
+      "BarakoCMS": {
         "type": "Project",
         "dependencies": {
           "AspNetCore.HealthChecks.Npgsql": "[9.0.0, )",
