@@ -15,20 +15,21 @@ using Xunit;
 
 namespace BarakoCMS.Tests.Features.Public;
 
-/// <summary>What the output cache does with a request it cannot give a key of its own.</summary>
+/// <summary>When the output cache does not let one request use what another one made.</summary>
 /// <remarks>
-/// The tests that hold one read while it writes its answer then make a different read, which runs on its
-/// own. A repeat that asks Postgres again shows that the request really could not be keyed.
+/// Some tests hold one read while it writes its answer and then make a second one. Where the two have
+/// no key, a repeat that asks Postgres again shows that the request really could not be keyed.
 /// </remarks>
 [Collection("Integration2")]
-public class OutputCacheUnkeyedRequestTests(IntegrationTestFixture fixture)
+public class OutputCacheSharingTests(IntegrationTestFixture fixture)
 {
     private const string Resolve = "/api/public/redirects/resolve?path=";
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(20);
 
     private static CancellationToken Ct => ShareLinkTestHost.Ct;
 
-    private sealed record Host(WebApplicationFactory<Program> Factory, CapturingMartenLogger Logger, Gate Gate)
+    private sealed record Host(
+        WebApplicationFactory<Program> Factory, CapturingMartenLogger Logger, Gate Gate, Arrival Arrival)
     {
         public IDocumentStore Store => Factory.Services.GetRequiredService<IDocumentStore>();
     }
@@ -168,12 +169,54 @@ public class OutputCacheUnkeyedRequestTests(IntegrationTestFixture fixture)
         }
     }
 
+    [Theory]
+    [InlineData("entry list")]
+    [InlineData("redirect")]
+    public async Task A_read_waiting_on_an_answer_over_the_size_limit_gets_the_whole_answer(string route)
+    {
+        var host = NewHost(
+            responseCache: true,
+            ("Delivery:ResponseCache:MaxBodyKilobytes", "1"),
+            // The private site answer is kept, so the second read reaches the output cache without waiting.
+            ("Delivery:PrivateSite:CacheSeconds", "3600"));
+        await using var factory = host.Factory;
+        var tenant = await TenantAsync();
+        var url = await LargeAnswerAsync(host, tenant, route);
+        using var client = In(host, tenant);
+        var whole = await ReadAsync(client, url);
+        whole.Length.Should().BeGreaterThan(1024, "the control: the answer is over the limit");
+
+        var first = ReadAsync(client, url, Gate.Header);
+        await host.Gate.Held.WaitAsync(Bound, Ct);
+        var second = ReadAsync(client, url, Arrival.Header);
+        await host.Arrival.Arrived.WaitAsync(Bound, Ct);
+        host.Gate.Release();
+
+        (await second).Should().Be(whole);
+        (await first).Should().Be(whole);
+    }
+
+    private static async Task<string> LargeAnswerAsync(Host host, string tenant, string route)
+    {
+        if (route == "redirect")
+        {
+            await RedirectAsync(host, tenant, "/long", $"/{new string('a', 1500)}");
+            return $"{Resolve}/long";
+        }
+
+        var type = $"big{Guid.NewGuid():n}"[..12];
+        await DefineAsync(host, tenant, type);
+        await EntryAsync(host, tenant, type, "first", new string('a', 900));
+        await EntryAsync(host, tenant, type, "second", new string('b', 900));
+        return $"/api/public/{type}";
+    }
+
     private static async Task ReadTogetherAsync(
         Gate gate,
         (HttpClient Client, string Url, string Answer) held,
         (HttpClient Client, string Url, string Answer) other)
     {
-        var first = ReadAsync(held.Client, held.Url, hold: true);
+        var first = ReadAsync(held.Client, held.Url, Gate.Header);
         await gate.Held.WaitAsync(Bound, Ct);
         var second = ReadAsync(other.Client, other.Url);
         var finishedWhileHeld = await Task.WhenAny(second, Task.Delay(Bound, Ct)) == second;
@@ -191,25 +234,28 @@ public class OutputCacheUnkeyedRequestTests(IntegrationTestFixture fixture)
         host.Logger.Commands.Should().Contain(c => c.Parameters.Contains(parameter), "a repeat asks Postgres again");
     }
 
-    private static async Task<string> ReadAsync(HttpClient client, string url, bool hold = false)
+    private static async Task<string> ReadAsync(HttpClient client, string url, string? mark = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        if (hold)
-            request.Headers.Add(Gate.Header, "1");
+        if (mark is not null)
+            request.Headers.Add(mark, "1");
         var response = await client.SendAsync(request, Ct);
         var body = await response.Content.ReadAsStringAsync(Ct);
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         return body;
     }
 
-    private Host NewHost(bool responseCache)
+    private Host NewHost(bool responseCache, params (string Key, string Value)[] more)
     {
         var logger = new CapturingMartenLogger(keepRaw: false);
         var gate = new Gate();
+        var arrival = new Arrival();
         var settings = new Dictionary<string, string?>
         {
             ["Delivery:ResponseCache:Enabled"] = responseCache ? "true" : "false",
         };
+        foreach (var (key, value) in more)
+            settings[key] = value;
         var factory = fixture.WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
@@ -217,9 +263,10 @@ public class OutputCacheUnkeyedRequestTests(IntegrationTestFixture fixture)
             {
                 services.ConfigureMarten(options => options.Logger(logger));
                 services.AddSingleton<IStartupFilter>(gate);
+                services.AddSingleton<IStartupFilter>(arrival);
             });
         });
-        return new Host(factory, logger, gate);
+        return new Host(factory, logger, gate, arrival);
     }
 
     private static HttpClient In(Host host, string tenant)
@@ -280,6 +327,27 @@ public class OutputCacheUnkeyedRequestTests(IntegrationTestFixture fixture)
             UpdatedAt = DateTime.UtcNow,
         });
         await session.SaveChangesAsync(Ct);
+    }
+
+    /// <summary>Completes once the request that asks for it has run as far as it can without waiting.</summary>
+    private sealed class Arrival : IStartupFilter
+    {
+        public const string Header = "X-Test-Arrive";
+        private readonly TaskCompletionSource _arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Arrived => _arrived.Task;
+
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(async (context, pipeline) =>
+            {
+                var running = pipeline();
+                if (context.Request.Headers.ContainsKey(Header))
+                    _arrived.TrySetResult();
+                await running;
+            });
+            next(app);
+        };
     }
 
     /// <summary>Holds the request that asks for it at its first write, until it is released.</summary>
