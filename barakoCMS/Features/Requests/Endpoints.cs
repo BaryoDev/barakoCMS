@@ -507,6 +507,13 @@ internal sealed class DryRunRequestQuery
     /// </summary>
     [QueryParam]
     public string? ResumeOn { get; set; }
+
+    /// <summary>
+    /// <c>true</c> shows the GET a polling <c>Wait</c> step sends, with <c>{{poll.job}}</c> filled with a
+    /// stand-in. Left out or <c>false</c>, the hole is shown as written. Any other value is a 400.
+    /// </summary>
+    [QueryParam]
+    public string? Poll { get; set; }
 }
 
 /// <summary>
@@ -540,7 +547,11 @@ internal sealed class DryRunRequestEndpoint(
     private sealed class QueryOnlyBinder : IRequestBinder<DryRunRequestQuery>
     {
         public ValueTask<DryRunRequestQuery> BindAsync(BinderContext ctx, CancellationToken ct) =>
-            ValueTask.FromResult(new DryRunRequestQuery { ResumeOn = ctx.HttpContext.Request.Query["resumeOn"].FirstOrDefault() });
+            ValueTask.FromResult(new DryRunRequestQuery
+            {
+                ResumeOn = ctx.HttpContext.Request.Query["resumeOn"].FirstOrDefault(),
+                Poll = ctx.HttpContext.Request.Query["poll"].FirstOrDefault(),
+            });
     }
 
     /// <summary>
@@ -575,6 +586,7 @@ internal sealed class DryRunRequestEndpoint(
         }
 
         var standInCallback = AsksForCallbackStandIn(req.ResumeOn);
+        var asPoll = AsksForPoll(req.Poll);
 
         var definition = await session.Query<RequestDefinition>().Live().FirstOrDefaultAsync(r => r.Slug == slug, ct);
         if (definition is null)
@@ -605,7 +617,7 @@ internal sealed class DryRunRequestEndpoint(
 
         // No workflow run behind a dry run, so no idempotency key exists to show: the preview
         // composes without one, the same as any other action invoked outside the runner.
-        var composed = await ComposeAsync(definition, connector, content, standInCallback, ct);
+        var composed = await ComposeAsync(definition, connector, content, standInCallback, asPoll, ct);
 
         await Send.ResponseAsync(new DryRunResponse
         {
@@ -639,17 +651,45 @@ internal sealed class DryRunRequestEndpoint(
         return false;
     }
 
+    /// <summary>Whether the caller asked for the GET a polling step sends, from <c>?poll=true</c>.</summary>
+    private bool AsksForPoll(string? poll)
+    {
+        if (string.IsNullOrWhiteSpace(poll))
+        {
+            return false;
+        }
+
+        if (bool.TryParse(poll.Trim(), out var asked))
+        {
+            return asked;
+        }
+
+        ThrowError("poll must be 'true' or 'false'.", 400);
+        return false;
+    }
+
     /// <summary>
     /// A granted value the caller may not read is masked where it lands, per hole. A composer that
     /// cannot mask does not preview a connector that has grants: showing it would show the value.
     /// </summary>
     private async Task<ComposedRequest> ComposeAsync(
-        RequestDefinition definition, Connector connector, barakoCMS.Models.Content content, bool standInCallback, CancellationToken ct)
+        RequestDefinition definition, Connector connector, barakoCMS.Models.Content content, bool standInCallback, bool asPoll,
+        CancellationToken ct)
     {
+        if (asPoll && !string.Equals(definition.Method, "GET", StringComparison.OrdinalIgnoreCase))
+        {
+            return ComposedRequest.Refused($"A poll sends only GET, and this request's method is {definition.Method}.");
+        }
+
         if (composer is IPreviewRequestComposer preview)
         {
             return await preview.PreviewAsync(definition, connector, content,
-                (type, field, entry) => sensitivity.MayReadFieldAsync(type, field, entry, User, ct), standInCallback, ct);
+                (type, field, entry) => sensitivity.MayReadFieldAsync(type, field, entry, User, ct), standInCallback, asPoll, ct);
+        }
+
+        if (asPoll)
+        {
+            return ComposedRequest.Refused("This host's composer cannot fill a poll job, so the preview is not shown.");
         }
 
         if (standInCallback)
