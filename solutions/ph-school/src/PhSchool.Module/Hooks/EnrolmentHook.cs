@@ -18,7 +18,7 @@ namespace PhSchool.Module.Hooks;
 internal sealed class EnrolmentHook(EnrolmentChecks checks, TimeProvider clock) : SchoolHook
 {
     // Set by a step only, so an enrolment never says a learner left while its status says otherwise.
-    private static readonly string[] SetByAStep = ["AssessedOn", "EnrolledOn", "CompletedOn", "LeftOn", "LeaveReason"];
+    private static readonly string[] SetByAStep = ["AssessedOn", "EnrolledOn", "CompletedOn", "LeftOn", "LeaveReason", EnrolmentMoves.UndoReason];
 
     public override string ContentType => SchoolTypes.Enrolment;
 
@@ -56,6 +56,12 @@ internal sealed class EnrolmentHook(EnrolmentChecks checks, TimeProvider clock) 
         if (context.Transition is { } transition)
         {
             SectionChange.Keep(context, before);
+            if (transition.Name == EnrolmentMoves.UndoCompletion)
+            {
+                context.Data.Remove("CompletedOn");
+                return [.. errors, .. await checks.UndoAsync(enrolment, entry, ct)];
+            }
+
             errors.AddRange(await checks.TakeAsync(enrolment, ToStep(transition, entry), entry, ct));
             return errors;
         }

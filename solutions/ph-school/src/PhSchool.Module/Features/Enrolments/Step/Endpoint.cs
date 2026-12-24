@@ -75,12 +75,6 @@ internal sealed class Endpoint(SchoolCaller caller, IContentTransitioner transit
             AddError(error);
         }
 
-        ThrowIfAnyErrors(result.Outcome switch
-        {
-            ContentTransitionOutcome.Forbidden => 403,
-            ContentTransitionOutcome.Conflict => 409,
-            ContentTransitionOutcome.RuleFailed => 422,
-            _ => 400,
-        });
+        ThrowIfAnyErrors(StepRefusal.StatusOf(result.Outcome));
     }
 }

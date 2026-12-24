@@ -17,9 +17,9 @@ public sealed class SchoolHost() : BarakoTestHost(options =>
 
     // Core refuses a transition by whoever created the entry. A school with one registrar has to
     // turn this on, and these tests are such a school.
-    foreach (var move in EnrolmentMoves.All)
+    foreach (var move in EnrolmentMoves.All.Select(m => m.Name).Append(EnrolmentMoves.UndoCompletion))
     {
-        options.Settings[$"Lifecycle:AllowSelfTransition:{SchoolTypes.Enrolment}:{move.Name}"] = "true";
+        options.Settings[$"Lifecycle:AllowSelfTransition:{SchoolTypes.Enrolment}:{move}"] = "true";
     }
 });
 

@@ -43,14 +43,15 @@ internal sealed class GradeAccess(SchoolCaller caller, IQuerySession session)
     /// <summary>The enrolment, or null when there is none here or not all grades of the learner are the caller's to read.</summary>
     public async Task<Content?> FindEnrolmentAsync(ClaimsPrincipal user, Guid id, CancellationToken ct)
     {
-        if (await caller.FindReadableAsync(user, SchoolTypes.Enrolment, id, ct) is not { } enrolment || !user.TryGetUserId(out var userId))
+        if (await session.LoadAsync<Content>(id, ct) is not { ContentType: SchoolTypes.Enrolment } enrolment || !user.TryGetUserId(out var userId))
         {
             return null;
         }
 
-        return await caller.HoldsAsync(userId, SchoolCapabilities.ReadAllGrades, ct)
-            || (new EntryReader(enrolment, SchoolTypes.Enrolment).Reference("Section") is { } section && await FindSectionAsync(user, section, ct) is not null)
-                ? enrolment
-                : null;
+        // An adviser has no rule for enrolments, so the section says it for them.
+        var may = await caller.HoldsAsync(userId, SchoolCapabilities.ReadAllGrades, ct)
+            ? await caller.MayAsync(user, "read", enrolment, ct)
+            : new EntryReader(enrolment, SchoolTypes.Enrolment).Reference("Section") is { } section && await FindSectionAsync(user, section, ct) is not null;
+        return may ? enrolment : null;
     }
 }

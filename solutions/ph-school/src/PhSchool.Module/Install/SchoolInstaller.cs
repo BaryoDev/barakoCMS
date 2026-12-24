@@ -14,7 +14,7 @@ internal sealed record InstallReport(
     IReadOnlyList<string> Refused);
 
 /// <summary>
-/// Adds the content types and fields this version needs and a school does not have yet. It never
+/// Adds the content types, fields and status steps this version needs and a school does not have yet. It never
 /// removes or changes what is stored: a difference is reported and left alone.
 /// </summary>
 internal sealed class SchoolInstaller(IDocumentSession session, IContentSourcingPolicy sourcing)
@@ -72,7 +72,8 @@ internal sealed class SchoolInstaller(IDocumentSession session, IContentSourcing
     private async Task<IReadOnlyList<string>> AddFieldsAsync(ContentTypeDefinition stored, ContentTypeDefinition wanted, CancellationToken ct)
     {
         var missing = wanted.Fields.Where(f => stored.Fields.All(s => s.Name != f.Name)).ToList();
-        if (missing.Count == 0)
+        var steps = MissingSteps(stored, wanted);
+        if (missing.Count + steps.Count == 0)
         {
             return [];
         }
@@ -89,8 +90,20 @@ internal sealed class SchoolInstaller(IDocumentSession session, IContentSourcing
             said.Add($"{stored.Name}.{field.Name}{(relaxed ? " (optional, because there are entries without it)" : string.Empty)}");
         }
 
+        foreach (var step in steps)
+        {
+            stored.Lifecycle!.Transitions.Add(step);
+            said.Add($"{stored.Name} step {step.Name}");
+        }
+
         stored.UpdatedAt = DateTime.UtcNow;
         session.Store(stored);
         return said;
     }
+
+    /// <summary>Steps with a name the type does not have, between states it does.</summary>
+    private static List<StateTransition> MissingSteps(ContentTypeDefinition stored, ContentTypeDefinition wanted) =>
+        stored.Lifecycle is { } held
+            ? [.. (wanted.Lifecycle?.Transitions ?? []).Where(w => held.Transitions.All(t => t.Name != w.Name) && held.States.Contains(w.From) && held.States.Contains(w.To))]
+            : [];
 }

@@ -130,7 +130,7 @@ public class SchoolSetupTests(SchoolHost host)
             "school-profile.SchoolHead", "school-year.EnrolmentOpensOn", "school-year.WithdrawnSubsidyDueDays", "school-year.WithdrawnSubsidyDueOn",
             "school-year.PostFrom", "school-year.PostUntil",
             "school-term.ClassDays", "class.WeightGroup", "class.Units", "class.PartOf", "class.TermsTaught",
-            "enrolment.MovedOn", "enrolment.SectionsBefore", "attendance-day.Cleared", "attendance-day.ClearReason", "attendance-day.ClearedBy", "attendance-day.ClearedAt",
+            "learner-document.Earlier", "enrolment.MovedOn", "enrolment.SectionsBefore", "enrolment.UndoReason", "enrolment step UndoCompletion", "attendance-day.Cleared", "attendance-day.ClearReason", "attendance-day.ClearedBy", "attendance-day.ClearedAt",
             "ledger-entry.AcceptUsedReceipt", "ledger-entry.RequestMark",
             "score.Cleared", "score.ClearReason", "score.ClearedBy", "score.ClearedAt");
         Texts(report, "leftAsIs").Should().BeEmpty();
@@ -177,7 +177,7 @@ public class SchoolSetupTests(SchoolHost host)
         var allowed = settings.GetProperty("Lifecycle").GetProperty("AllowSelfTransition").GetProperty(SchoolTypes.Enrolment).EnumerateObject().ToList();
 
         allowed.Should().OnlyContain(m => m.Value.GetBoolean());
-        allowed.Select(m => m.Name).Should().BeEquivalentTo(EnrolmentMoves.All.Select(m => m.Name).Distinct());
+        allowed.Select(m => m.Name).Should().BeEquivalentTo(EnrolmentMoves.All.Select(m => m.Name).Distinct().Append(EnrolmentMoves.UndoCompletion));
     }
 
     [Fact]

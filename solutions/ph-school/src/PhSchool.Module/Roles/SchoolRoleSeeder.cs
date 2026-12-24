@@ -6,7 +6,8 @@ namespace PhSchool.Module.Roles;
 
 /// <summary>
 /// Stores the school roles with their permission rules. A rule an operator changed since is kept:
-/// only a content type the role has no rule for is added.
+/// a content type the role has no rule for is added, a new status step too, and a rule of an earlier version
+/// that nobody changed is taken away when this one withdrew it.
 /// </summary>
 /// <remarks>
 /// Written here and not through <c>ContentPermissionDefaults</c>, which carries no conditions: a
@@ -22,6 +23,16 @@ internal static class SchoolRoleSeeder
             var stored = await session.LoadAsync<Role>(defaults.Role.Id, ct);
             var role = stored is { DeletedAt: null } ? stored : NewRole(defaults);
             role.SystemCapabilities = [.. role.SystemCapabilities.Union(defaults.Capabilities, StringComparer.OrdinalIgnoreCase)];
+            // Whatever fields it listed: those are the ones its own version had.
+            role.Permissions.RemoveAll(p =>
+                p is { Read: { Enabled: true, Conditions: null or { Count: 0 } }, Create.Enabled: false, Update.Enabled: false, Delete.Enabled: false }
+                && SchoolRoleRules.OpenReadWithdrawn.Contains((role.Id, p.ContentTypeSlug)));
+
+            foreach (var access in defaults.Access)
+            {
+                AddSteps(role.Permissions.Find(p => p.ContentTypeSlug == access.ContentType), access, types[access.ContentType]);
+            }
+
             foreach (var access in defaults.Access.Where(a => role.Permissions.All(p => p.ContentTypeSlug != a.ContentType)))
             {
                 role.Permissions.Add(ToPermission(access, types[access.ContentType], defaults.Role));
@@ -56,12 +67,16 @@ internal static class SchoolRoleSeeder
             Update = Rule(access.Update, owned: true),
         };
         permission.Read.ReadableFields = ShownTo(type, role);
-        if (access.Update && type.Lifecycle is { } lifecycle)
-        {
-            permission.Transitions = lifecycle.Transitions.ToDictionary(t => t.Name, _ => new PermissionRule { Enabled = true });
-        }
-
+        AddSteps(permission, access, type);
         return permission;
+    }
+
+    private static void AddSteps(ContentTypePermission? permission, TypeAccess access, ContentTypeDefinition type)
+    {
+        foreach (var step in (type.Lifecycle?.Transitions ?? []).Where(t => access.Update || access.Steps.Contains(t.Name)))
+        {
+            permission?.Transitions.TryAdd(step.Name, new PermissionRule { Enabled = true });
+        }
     }
 
     private static Dictionary<string, object> OwnedBy(string path) =>

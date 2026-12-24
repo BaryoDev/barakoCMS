@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using FluentAssertions;
+using barakoCMS.Models;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Roles;
 using Xunit;
@@ -25,10 +26,10 @@ public class SchoolRoleTests(SchoolHost host)
         ("subject",           "W", "R", "R", "W", "R", "R"),
         ("document-requirement", "W", "R", "R", "W", "R", "R"),
         ("class",             "W", "-", "R", "W", "R", "-"),
-        ("learner",           "W", "R", "R", "R", "R", "R"),
+        ("learner",           "W", "R", "-", "R", "R", "R"),
         ("guardian",          "W", "R", "-", "R", "-", "-"),
         ("learner-document",  "W", "-", "-", "R", "R", "-"),
-        ("enrolment",         "W", "R", "R", "R", "R", "R"),
+        ("enrolment",         "W", "R", "-", "R", "R", "R"),
         ("class-record-item", "R", "-", "W", "R", "R", "-"),
         ("score",             "R", "-", "W", "R", "R", "-"),
         ("grading-policy",    "R", "-", "R", "W", "R", "-"),
@@ -138,7 +139,6 @@ public class SchoolRoleTests(SchoolHost host)
     [InlineData("principal", true, true, false, false)]
     [InlineData("auditor", true, false, false, false)]
     [InlineData("cashier", false, false, false, false)]
-    [InlineData("teacher", false, false, false, false)]
     [InlineData("health officer", false, false, false, false)]
     public async Task A_role_sees_only_its_own_sensitive_fields_of_a_learner(string role, bool lrn, bool birthDate, bool address, bool health)
     {
@@ -223,6 +223,75 @@ public class SchoolRoleTests(SchoolHost host)
         // Moving the score to their own class is not a way in either.
         await ShouldBeAsync(await school.UpdateAsync(school.Teacher, score, ("Class", otherClass)), HttpStatusCode.Forbidden);
         (await school.StoredAsync(score))!.Data["Points"].Should().Be(15L);
+    }
+
+    [Fact]
+    public async Task A_teacher_reads_no_learner_enrolment_or_guardian_of_the_school_but_those_of_their_classes_and_section()
+    {
+        var school = await OpenAsync(host);
+        var colleague = await school.SignInAsync(SchoolRoles.Teacher);
+        var (mine, theirs) = (await school.AddLearnerAsync("Akin"), await school.AddLearnerAsync("Kanila"));
+        var (enrolment, other) = (await school.EnrolAsync(mine), await school.EnrolAsync(theirs, await school.AddSectionAsync("Sample Molave", colleague)));
+        var guardian = await school.AddAsync(school.Registrar, SchoolTypes.Guardian, new { Learner = mine, Name = "Sample Guardian" });
+
+        foreach (var type in new[] { SchoolTypes.Learner, SchoolTypes.Enrolment, SchoolTypes.Guardian })
+        {
+            var response = await school.Teacher.GetAsync($"/api/contents?contentType={type}&pageSize=100", Ct);
+            var body = await response.Content.ReadAsStringAsync(Ct);
+            foreach (var hidden in new[] { "Akin", "Kanila", "Sample Guardian", mine.ToString(), theirs.ToString(), other.ToString() })
+            {
+                body.Should().NotContain(hidden, type);
+            }
+        }
+
+        foreach (var id in new[] { mine, theirs, enrolment, other, guardian })
+        {
+            foreach (var path in new[] { $"/api/contents/{id}", $"/api/contents/{id}/history", $"/api/contents/{id}/runs", $"/api/contents/{id}/lines" })
+            {
+                (await school.Teacher.GetAsync(path, Ct)).StatusCode.Should().BeOneOf([HttpStatusCode.Forbidden, HttpStatusCode.NotFound], path);
+            }
+        }
+
+        foreach (var path in new[] { $"/api/schools/classes/{school.Class}/learners", $"/api/schools/sections/{school.Section}/learners" })
+        {
+            (await ReadAsync(school.Teacher, path)).GetProperty("items").EnumerateArray().Select(l => l.GetProperty("learnerId").GetGuid()).Should().Equal([mine], path);
+            await ShouldBeAsync(await colleague.GetAsync(path, Ct), HttpStatusCode.NotFound);
+        }
+
+        // They still mark and score them.
+        var item = await school.AddItemAsync();
+        await school.AddAsync(school.Teacher, SchoolTypes.Score, new { Item = item, school.Class, Enrolment = enrolment, Points = 15 });
+        await school.AddAsync(school.Teacher, SchoolTypes.AttendanceDay, new { Enrolment = enrolment, school.Section, Day = "2027-06-15", Mark = "present" });
+    }
+
+    [Fact]
+    public async Task A_start_of_this_version_takes_the_open_read_of_an_earlier_one_from_the_teacher_and_keeps_what_the_school_wrote()
+    {
+        await using var session = host.OpenSession();
+        var role = (await session.LoadAsync<Role>(SchoolRoles.Teacher.Id, Ct))!;
+        var now = role.Permissions.Select(p => p.ContentTypeSlug).ToList();
+        now.Should().HaveCountGreaterThan(10);
+        // As an earlier version stored it, with the fields it knew, and one the school narrowed itself.
+        role.Permissions.Add(new() { ContentTypeSlug = SchoolTypes.Learner, Read = { Enabled = true, ReadableFields = ["LastName"] } });
+        role.Permissions.Add(new() { ContentTypeSlug = SchoolTypes.Enrolment, Read = { Enabled = true, Conditions = new() { ["GradeLevel"] = new Dictionary<string, object> { ["_eq"] = 7 } } } });
+        session.Store(role);
+        await session.SaveChangesAsync(Ct);
+        try
+        {
+            await SchoolRoleSeeder.SeedAsync(session, Ct);
+            await session.SaveChangesAsync(Ct);
+
+            await using var fresh = host.OpenSession();
+            var after = (await fresh.LoadAsync<Role>(SchoolRoles.Teacher.Id, Ct))!;
+            after.Permissions.Select(p => p.ContentTypeSlug).Should().BeEquivalentTo([.. now, SchoolTypes.Enrolment]);
+        }
+        finally
+        {
+            // The role is every school's in this host.
+            role.Permissions.RemoveAll(p => p.ContentTypeSlug is SchoolTypes.Learner or SchoolTypes.Enrolment);
+            session.Store(role);
+            await session.SaveChangesAsync(Ct);
+        }
     }
 
     private static HttpClient Caller(TestSchool school, string role) => role switch

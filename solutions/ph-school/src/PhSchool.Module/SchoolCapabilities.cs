@@ -14,6 +14,9 @@ public static class SchoolCapabilities
     /// <summary>Move an enrolment on: assess, enrol, transfer out, drop, complete or cancel.</summary>
     public const string TakeEnrolmentStep = "take_enrolment_step";
 
+    /// <summary>Take back a completion made by mistake, with a reason on record.</summary>
+    public const string UndoCompletion = "undo_enrolment_completion";
+
     /// <summary>Post a payment and void an entry.</summary>
     public const string PostToLedger = "post_to_school_ledger";
 
@@ -72,6 +75,6 @@ public static class SchoolCapabilities
     [
         SetUp, ReadLearnerRecord, ReadClassList, TakeEnrolmentStep, PostToLedger, ReadStatement, AssessGradeLevel, CheckVouchers,
         FillOfficialForms, RecordGrades, ReadGrades, ReadAllGrades, LockTerm, LockAnyTerm, ReopenTerm, TakeAttendance,
-        ReadStaffList, SearchLearners, FindAnyLearner, ReadAnySectionList, ReadHealthRecords, ReadAssistance,
+        ReadStaffList, SearchLearners, FindAnyLearner, ReadAnySectionList, ReadHealthRecords, ReadAssistance, UndoCompletion,
     ];
 }

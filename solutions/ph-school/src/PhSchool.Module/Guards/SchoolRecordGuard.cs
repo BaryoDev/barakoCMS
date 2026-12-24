@@ -47,8 +47,33 @@ internal sealed class SchoolRecordGuard : DocumentSessionListenerBase
             }
         }
 
+        await RefusePublishingAsync(session, entries, token);
         await RefuseLedgerChangesAsync(session, entries.Where(IsLedger).ToList(), token);
         await RefuseKeptChangesAsync(session, entries.Where(GradeRecords.IsKept).ToList(), token);
+    }
+
+    /// <summary>
+    /// A school record is worked on and never published, so its publishing status stays and nothing about it is
+    /// scheduled. Core applies what is due without asking anybody, and one entry refused then stops the rest.
+    /// </summary>
+    private static async Task RefusePublishingAsync(IDocumentSession session, List<Content> entries, CancellationToken ct)
+    {
+        if (entries.Exists(e => e.ScheduledPublishAt is not null || e.ScheduledUnpublishAt is not null || e.ScheduledSensitivity is not null || e.ScheduledSensitivityAt is not null))
+        {
+            throw Refused("Nothing about a school record can be scheduled. Send an empty schedule to take an old one off.");
+        }
+
+        var published = entries.Where(e => e.Status != ContentStatus.Draft).ToList();
+        if (published.Count == 0)
+        {
+            return;
+        }
+
+        var stored = await CommittedAsync(session, [.. published.Select(e => e.Id)], ct);
+        if (published.Exists(e => stored.GetValueOrDefault(e.Id)?.Status != e.Status))
+        {
+            throw Refused("A school record is not published or archived. Leave its status out.");
+        }
     }
 
     private static async Task RefuseKeptChangesAsync(IDocumentSession session, List<Content> entries, CancellationToken ct)
