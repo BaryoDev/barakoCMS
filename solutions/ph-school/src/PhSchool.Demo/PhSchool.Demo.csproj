@@ -13,6 +13,8 @@
     <CompressionEnabled>false</CompressionEnabled>
     <WasmEmitSymbolMap>false</WasmEmitSymbolMap>
     <DebuggerSupport>false</DebuggerSupport>
+    <!-- Hot reload adds a package in Debug only, and one lock file cannot hold both. -->
+    <WasmEnableHotReload>false</WasmEnableHotReload>
     <EventSourceSupport>false</EventSourceSupport>
     <UseSystemResourceKeys>true</UseSystemResourceKeys>
   </PropertyGroup>
