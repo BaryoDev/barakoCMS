@@ -32,17 +32,6 @@ CREATE TABLE IF NOT EXISTS public.barako_list_counts (
     PRIMARY KEY (tenant_id, list_type, list_sensitivity, slot)
 ) WITH (fillfactor = 50);
 
--- A data-only restore loads the counts before the entries, whose triggers then count each again.
--- The depth is 0 for a statement sent to this table and 1 for the content triggers' own.
-CREATE OR REPLACE FUNCTION public.barako_list_counts_guard() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    RETURN NULL;
-END $$;
-DROP TRIGGER IF EXISTS barako_list_counts_guard ON public.barako_list_counts;
-CREATE TRIGGER barako_list_counts_guard BEFORE INSERT OR UPDATE ON public.barako_list_counts FOR EACH ROW
-    WHEN (pg_trigger_depth() = 0 AND current_setting('barako.list_count_rebuild', true) IS DISTINCT FROM 'on')
-    EXECUTE FUNCTION public.barako_list_counts_guard();
-
 CREATE OR REPLACE FUNCTION public.barako_list_counts_slot() RETURNS integer
     LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
@@ -122,6 +111,18 @@ CREATE TRIGGER barako_list_counts_del AFTER DELETE ON public.mt_doc_contents REF
 DROP TRIGGER IF EXISTS barako_list_counts_trunc ON public.mt_doc_contents;
 CREATE TRIGGER barako_list_counts_trunc AFTER TRUNCATE ON public.mt_doc_contents
     FOR EACH STATEMENT EXECUTE FUNCTION public.barako_list_counts_truncate();
+
+-- A data-only restore loads the counts before the entries, whose triggers then count each again.
+-- The depth is 0 for a statement sent to this table and 1 for the content triggers' own.
+-- After the content table's triggers, so a rerun locks content first, as readers and writers do.
+CREATE OR REPLACE FUNCTION public.barako_list_counts_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS barako_list_counts_guard ON public.barako_list_counts;
+CREATE TRIGGER barako_list_counts_guard BEFORE INSERT OR UPDATE ON public.barako_list_counts FOR EACH ROW
+    WHEN (pg_trigger_depth() = 0 AND current_setting('barako.list_count_rebuild', true) IS DISTINCT FROM 'on')
+    EXECUTE FUNCTION public.barako_list_counts_guard();
 
 CREATE OR REPLACE FUNCTION public.barako_list_counts_rebuild() RETURNS void LANGUAGE plpgsql AS $$
 DECLARE

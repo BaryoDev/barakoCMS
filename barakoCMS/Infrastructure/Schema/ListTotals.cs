@@ -47,8 +47,8 @@ internal static class ListTotals
     /// <param name="schema">The document schema.</param>
     /// <param name="tenantSetting">The setting the tenant policy reads, or null with the tenant wall off.</param>
     public static string CreateSql(string schema, string? tenantSetting) =>
-        TableSql(schema) + "\n" + GuardSql(schema) + "\n" + SlotSql(schema) + "\n" + AddSql(schema) + "\n" + UpdateSql(schema) + "\n"
-        + TruncateSql(schema) + "\n" + TriggerSql(schema) + "\n" + RebuildSql(schema)
+        TableSql(schema) + "\n" + SlotSql(schema) + "\n" + AddSql(schema) + "\n" + UpdateSql(schema) + "\n"
+        + TruncateSql(schema) + "\n" + TriggerSql(schema) + "\n" + GuardSql(schema) + "\n" + RebuildSql(schema)
         + (tenantSetting is null ? "" : "\n" + PolicySql(schema, tenantSetting));
 
     public static string DropSql(string schema) => $"""
@@ -96,6 +96,7 @@ internal static class ListTotals
     private static string GuardSql(string schema) => $$"""
         -- A data-only restore loads the counts before the entries, whose triggers then count each again.
         -- The depth is 0 for a statement sent to this table and 1 for the content triggers' own.
+        -- After the content table's triggers, so a rerun locks content first, as readers and writers do.
         CREATE OR REPLACE FUNCTION {{schema}}.{{Guard}}() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             RETURN NULL;

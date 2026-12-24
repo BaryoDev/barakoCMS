@@ -314,8 +314,8 @@ changes. A new database gets the same objects with its content table. Without th
 answers, and each total is counted from the list index as before.
 
 The totals follow every write that fires triggers, `TRUNCATE` and `COPY` included. Only those triggers and the rebuild
-write them: a row that anything else inserts or updates in `barako_list_counts` is skipped, so a data-only restore of
-both tables adds up without `--disable-triggers`. The totals do not follow entries written with triggers off:
+write them: a row that a statement sent to `barako_list_counts` itself inserts or updates is skipped, so a data-only
+restore of both tables adds up without `--disable-triggers`. The totals do not follow entries written with triggers off:
 `session_replication_role = replica`, logical replication into this database, a data-only restore of the content table
 alone with `--disable-triggers`, or a trigger someone disabled. Nor do they follow rows deleted from
 `barako_list_counts` by hand. After any of those, count again as the owner of the content table, then restart the API.
