@@ -67,8 +67,10 @@ internal sealed class TenantImportRefusals
 /// <param name="Inventory">Where this host's data lives and what its export and import do with each.</param>
 /// <param name="MaxBytes">The export's cap on an archive, which an archive an import reads is held to as well.</param>
 /// <param name="ImportMembers">Whether the request asks for the members of the archive. Off, the members are listed and skipped.</param>
+/// <param name="ImportFiles">Whether this host's file store imports files. Off, the files are listed and skipped with that reason.</param>
 internal sealed record TenantImportHost(
-    string Handle, string Version, TenantImportHandleState State, TenantDocumentInventory Inventory, long MaxBytes, bool ImportMembers = false);
+    string Handle, string Version, TenantImportHandleState State, TenantDocumentInventory Inventory, long MaxBytes, bool ImportMembers = false,
+    bool ImportFiles = false);
 
 /// <summary>
 /// Builds the plan from the manifest, the zip directory, this host's inventory and import decisions, and the state
@@ -231,7 +233,7 @@ internal static class TenantImportPlanner
     {
         var rows = ShownRows(source.Rows, refusals);
         var export = host.Inventory.ExportPolicyOf(hostSource);
-        var decision = CoreTenantImportPolicies.Decide(hostSource, export, host.ImportMembers);
+        var decision = CoreTenantImportPolicies.Decide(hostSource, export, host.ImportMembers, host.ImportFiles);
         CheckParts(source, hostSource, entries, refusals);
         if (hostSource.DocumentType == typeof(Membership))
         {

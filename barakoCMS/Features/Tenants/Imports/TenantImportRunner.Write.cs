@@ -129,6 +129,13 @@ internal sealed partial class TenantImportRunner
         return reader;
     }
 
+    /// <summary>
+    /// True when a chunk of files has taken what it may: the entries it opened add up to the part limit, or the slice is out of time after
+    /// at least one file. A chunk of rows that are not files is never full by this rule.
+    /// </summary>
+    private static bool FilesFull(TenantImportFileChunk? files, long rows, Run run) =>
+        files is not null && (files.Bytes >= run.Limits.PartMaxBytes || (rows > 0 && run.Clock.Elapsed >= run.Budget));
+
     private async Task ReadChunkAsync(
         Run run, IDocumentSession session, TenantImportJob job, TenantImportSourceProgress progress,
         (TenantRowSource Source, TenantImportPolicy Policy, TenantImportManifest.Part Part) target,
@@ -139,7 +146,12 @@ internal sealed partial class TenantImportRunner
         var chunk = new TenantImportChunk();
         var actor = PrincipalOf(job);
         var entries = TenantImportEntryStreams.IsEntries(source);
-        while (rows < run.Limits.BatchSize && !TenantImportEntryStreams.IsFull(entries, reader.Bytes - startBytes, run.Limits.PartMaxBytes))
+
+        // The scope of the file store lives as long as the chunk. The store commits on its own session, so the chunk's commit holds the job only.
+        using var files = TenantImportFiles.IsFiles(source) ? new TenantImportFileChunk(fileHost, run.Slug, run.Zip, run.FileEntries) : null;
+        chunk.Files = files;
+        while (rows < run.Limits.BatchSize && !TenantImportEntryStreams.IsFull(entries, reader.Bytes - startBytes, run.Limits.PartMaxBytes)
+               && !FilesFull(files, rows, run))
         {
             ct.ThrowIfCancellationRequested();
             if (!reader.TryRead(out var json))
@@ -176,6 +188,10 @@ internal sealed partial class TenantImportRunner
         {
             ClosePart(reader, part, progress);
             run.DropPart();
+            if (files is not null && progress.Finished)
+            {
+                TenantImportFiles.CountUnreferenced(job.Warnings, run.FileEntries.Count, progress.Done);
+            }
         }
     }
 

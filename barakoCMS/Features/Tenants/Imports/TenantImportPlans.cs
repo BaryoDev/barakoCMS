@@ -28,7 +28,7 @@ internal static class TenantImportPlans
 {
     public static async Task<TenantImportPlanned> PlanAsync(
         string path, string handle, TenantImportHandleState state, TenantExportOptions limits, TenantDocumentWalker walker, CancellationToken ct,
-        bool importMembers = false)
+        bool importMembers = false, bool importFiles = false)
     {
         var version = barakoCMS.Features.Monitoring.Meta.Endpoint.ReadVersion();
         TenantImportArchiveRead read;
@@ -56,7 +56,7 @@ internal static class TenantImportPlans
 
         using (read.Manifest)
         {
-            return PlanRead(read, length, handle, state, limits, walker, importMembers);
+            return PlanRead(read, length, handle, state, limits, walker, importMembers, importFiles);
         }
     }
 
@@ -66,7 +66,7 @@ internal static class TenantImportPlans
     /// </summary>
     public static TenantImportPlanned PlanRead(
         TenantImportArchiveRead read, long length, string handle, TenantImportHandleState state, TenantExportOptions limits, TenantDocumentWalker walker,
-        bool importMembers = false)
+        bool importMembers = false, bool importFiles = false)
     {
         var version = barakoCMS.Features.Monitoring.Meta.Endpoint.ReadVersion();
         if (!read.Readable)
@@ -75,7 +75,7 @@ internal static class TenantImportPlans
         }
 
         var manifest = TenantImportManifest.Parse(read.Manifest!.RootElement);
-        var host = new TenantImportHost(handle, version, state, walker.Inventory(), limits.MaxBytes, importMembers);
+        var host = new TenantImportHost(handle, version, state, walker.Inventory(), limits.MaxBytes, importMembers, importFiles);
         return new(TenantImportPlanner.Build(manifest, read.Entries, host), read.ManifestSha256, length, manifest);
     }
 }

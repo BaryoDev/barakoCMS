@@ -1,0 +1,1 @@
+- **The tenant import no longer says files are "not imported by this version".** On a host whose file store cannot import files, the `StoredFile` source is listed under `willSkip` with the reason "this host's file store cannot import files".

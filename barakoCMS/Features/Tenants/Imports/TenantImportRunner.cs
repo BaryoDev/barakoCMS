@@ -42,6 +42,7 @@ internal sealed partial class TenantImportRunner(
     TimeProvider clock,
     ITenantImportWriter writer,
     ITenantDomainSource domains,
+    TenantImportFileHost fileHost,
     ILogger<TenantImportRunner> logger)
 {
     public const string CompletedAction = "tenant.import.completed";
@@ -248,13 +249,17 @@ internal sealed partial class TenantImportRunner(
             throw new TenantImportStopException(TenantImportMessages.Changed);
         }
 
-        var planned = TenantImportPlans.PlanRead(read, stream.Length, run.Slug, TenantImportHandleState.Free, run.Limits, walker, run.Job.ImportMembers);
+        // Asked each run: a file store that stopped importing since the start fails a job that lists the files, and does not write them half way.
+        run.FilesImportable = fileHost.CanImport(run.Slug);
+        var planned = TenantImportPlans.PlanRead(
+            read, stream.Length, run.Slug, TenantImportHandleState.Free, run.Limits, walker, run.Job.ImportMembers, run.FilesImportable);
         if (!planned.Accepted || planned.Manifest is null)
         {
             throw new TenantImportStopException(TenantImportMessages.NotAccepted);
         }
 
         run.Manifest = planned.Manifest;
+        run.FileEntries = TenantImportFiles.EntriesOf(planned.Manifest);
         run.Inventory = walker.Inventory();
         ResolveSources(run);
         run.Zip = zip!;
@@ -295,7 +300,7 @@ internal sealed partial class TenantImportRunner(
         foreach (var progress in run.Job.Sources)
         {
             var source = run.Inventory!.Sources.FirstOrDefault(s => s.Name == progress.Name);
-            var policy = source is null ? null : CoreTenantImportPolicies.Decide(source, run.Inventory.ExportPolicyOf(source), run.Job.ImportMembers);
+            var policy = source is null ? null : CoreTenantImportPolicies.Decide(source, run.Inventory.ExportPolicyOf(source), run.Job.ImportMembers, run.FilesImportable);
             if (source is null || policy is not { WritesRows: true }
                 || !string.Equals(source.DocumentType?.FullName, progress.DocumentType, StringComparison.Ordinal))
             {
@@ -470,6 +475,12 @@ internal sealed partial class TenantImportRunner(
         public TenantExportOptions Limits { get; set; } = null!;
 
         public TenantImportManifest? Manifest { get; set; }
+
+        /// <summary>Whether this host's file store imports files, as asked when the run opened the archive.</summary>
+        public bool FilesImportable { get; set; }
+
+        /// <summary>The manifest's entries that hold file bytes, by path.</summary>
+        public Dictionary<string, TenantImportManifest.Entry> FileEntries { get; set; } = [];
 
         public TenantDocumentInventory? Inventory { get; set; }
 
