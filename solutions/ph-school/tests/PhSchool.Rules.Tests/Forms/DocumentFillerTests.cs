@@ -28,6 +28,7 @@ public sealed class DocumentFillerTests
     [Theory]
     [InlineData("123/4")]
     [InlineData("1234")]
+    [InlineData("12/34")]
     [InlineData("12")]
     public void A_value_that_does_not_go_in_its_boxes_is_left_out_whole_and_reported(string code)
     {
@@ -48,10 +49,12 @@ public sealed class DocumentFillerTests
         Said(filled.File).Should().Contain("\u25A1 Yes \u25A1 No");
     }
 
-    [Fact]
-    public void Several_answers_tick_their_own_boxes_in_any_order()
+    [Theory]
+    [InlineData("No", "Yes")]
+    [InlineData("Yes", "No")]
+    public void Several_answers_tick_their_own_boxes_in_any_order(string first, string second)
     {
-        FilledDocument filled = DocumentFiller.Fill(Map(), Blank, Data(answer: List([Text("No"), Text("Yes")])));
+        FilledDocument filled = DocumentFiller.Fill(Map(), Blank, Data(answer: List([Text(first), Text(second)])));
 
         filled.Problems.Should().BeEmpty();
         Said(filled.File).Should().Contain("\u25A0 Yes \u25A0 No");

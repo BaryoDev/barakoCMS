@@ -52,7 +52,7 @@ public sealed class OfficialDocumentTests
     {
         XElement[] after = Paragraphs(DocumentFiller.Fill(Map, Blank(), SampleEnrollmentData.Beef()).File);
 
-        string.Concat(after[at..(at + boxes)].Select(box => Own(box) is "\u00A0 " ? " " : Own(box).Trim())).Should().Be(expected);
+        string.Concat(after[at..(at + boxes)].Select(box => Own(box) switch { "" => "_", "\u00A0 " => " ", string letter => letter.Trim() })).Should().Be(expected.PadRight(boxes, '_'));
     }
 
     [Theory]

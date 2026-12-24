@@ -242,6 +242,33 @@ public sealed class OfficialBlankTests
 
     [Theory]
     [MemberData(nameof(Names))]
+    public void Every_learner_has_as_much_room_for_a_value_as_the_first(string name)
+    {
+        BlankMap map = BlankMapFiles.Map(name);
+        WorkbookContents copy = WorkbookContents.Read(BlankFiller.Fill(map, BlankMapFiles.Blank(map), Samples[name]).Copies[0]);
+
+        List<string> narrower = [];
+        foreach ((BlankSheet sheet, BlockLayout block) in map.Sheets.SelectMany(sheet => sheet.Blocks.Select(block => (sheet, block))))
+        {
+            SheetContents contents = copy.Sheet(sheet.Name)!;
+            block.ItemsPerPage.Should().BeGreaterThan(1);
+            narrower.AddRange(block.Cells.SelectMany(cell => Enumerable.Range(1, block.ItemsPerPage - 1).Select(item => Down(cell.At, item * block.RowsPerItem))
+                .Where(at => RoomAt(contents, at) < RoomAt(contents, cell.At) - 0.5)
+                .Select(at => $"{sheet.Name}!{at}")));
+        }
+
+        narrower.Should().BeEmpty();
+    }
+
+    private static double RoomAt(SheetContents sheet, string at)
+    {
+        CellAddress cell = CellAddress.Parse(at);
+        CellRange whole = sheet.Merges.FirstOrDefault(merge => merge.Contains(cell), new CellRange(cell, cell));
+        return Enumerable.Range(whole.From.Column, whole.To.Column - whole.From.Column + 1).Sum(sheet.WidthOf);
+    }
+
+    [Theory]
+    [MemberData(nameof(Names))]
     public void An_open_part_stays_exactly_as_printed(string name)
     {
         BlankMap map = BlankMapFiles.Map(name);
