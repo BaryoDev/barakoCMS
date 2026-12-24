@@ -169,17 +169,25 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
 
         foreach (IGrouping<string, (LearnerCase Learner, string Programme)> programme in Claims().Where(c => !c.Learner.TwoProgrammesReported).GroupBy(c => c.Programme, StringComparer.Ordinal))
         {
-            List<LearnerCase> sent = [.. programme.Select(c => c.Learner).Where(c => c.LinesOf(programme.Key).Any(l => l.Status is BillingLineStatus.Sent or BillingLineStatus.Paid))];
+            // What is already reported about the learner or the grant also explains a credit that is gone.
+            List<LearnerCase> open = [.. programme.Select(c => c.Learner).Where(c => !ExplainsALostCredit(c, programme.Key))];
+            List<LearnerCase> sent = [.. open.Where(c => c.LinesOf(programme.Key).Any(l => l.Status != BillingLineStatus.Draft))];
             List<LearnerCase> never = [.. sent.Where(c => !_posted[(c.LearnerId, programme.Key)].Any())];
             ReportNeverCredited(programme.Key, never, nobody: never.Count == sent.Count && never.Count >= EnoughToBlameThePosting);
             foreach (LearnerCase learner in programme.Select(c => c.Learner))
             {
                 List<SubsidyCredit> own = [.. _posted[(learner.LearnerId, programme.Key)]];
-                if (own.Count > 0)
+                if (ExplainsALostCredit(learner, programme.Key) && Total(own.Select(c => c.Amount)) == Centavos.Zero)
+                {
+                    learner.CreditReported = true;
+                }
+                else if (own.Count > 0)
                 {
                     CompareCredit(learner, programme.Key, own);
                 }
             }
+
+            ReportNotPosted(programme.Key, open);
         }
 
         HashSet<string> billedProgrammes = [.. index.LiveLines.Select(l => l.ProgrammeId)];
@@ -188,6 +196,9 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
             CheckCreditHasAReason(own, isBilling: billedProgrammes.Contains(own.Key.Programme));
         }
     }
+
+    private static bool ExplainsALostCredit(LearnerCase learner, string programme) =>
+        learner.StandingReported || learner.GrantEndReported.Contains(programme);
 
     private void ReportNeverCredited(string programme, List<LearnerCase> never, bool nobody)
     {
@@ -229,7 +240,24 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
         Centavos paid = Total(lines.Where(l => l.Status == BillingLineStatus.Paid).Select(l => l.Amount));
         Centavos sent = Total(lines.Where(l => l.Status != BillingLineStatus.Draft).Select(l => l.Amount));
         bool isPart = credited > Centavos.Zero && (credited == paid || credited == sent);
-        if (credited == billed || credited == grant.Amount || isPart)
+        if (credited == billed || credited == grant.Amount)
+        {
+            return;
+        }
+
+        Centavos reversed = -Total(own.Where(c => c.Amount.IsNegative).Select(c => c.Amount));
+        if (reversed > Centavos.Zero && (credited == Centavos.Zero || (credited == sent && reversed == billed - sent)))
+        {
+            learner.CreditReported = true;
+            if (!ExplainsALostCredit(learner, programme))
+            {
+                ReportVoided(learner, grant, lines, own, reversed);
+            }
+
+            return;
+        }
+
+        if (isPart)
         {
             return;
         }
@@ -242,6 +270,52 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
             $"The subsidy on the account of learner {learner.LearnerId} is not the amount billed.",
             $"The account shows PHP {credited} and line(s) {Text.Lines(lines)} come to PHP {billed}.",
             "Find which amount matches the award notice and correct the other with a dated entry.");
+    }
+
+    private void ReportVoided(LearnerCase learner, VoucherGrant grant, IReadOnlyList<VoucherBillingLine> lines, List<SubsidyCredit> own, Centavos reversed)
+    {
+        learner.CreditVoided.Add(grant.ProgrammeId);
+        List<VoucherBillingLine> drafts = [.. lines.Where(l => l.Status == BillingLineStatus.Draft)];
+        string grantNow = grant is { Status: GrantStatus.Ended, EndedOn: { } ended }
+            ? $"Grant {grant.Id} ended on {Text.Day(ended)}."
+            : $"Grant {grant.Id} is still marked active.";
+        log.Add(
+            VoucherCodes.CreditVoided,
+            FindingSeverity.Warning,
+            [.. Ref.Lines(lines), Ref.Learner(learner.LearnerId), Ref.Grant(grant), .. own.Select(c => new RecordRef(RecordKind.SubsidyCredit, c.Id))],
+            $"The subsidy of learner {learner.LearnerId} was taken off the account and is still on the bill.",
+            $"PHP {reversed} was reversed and not posted again, and line(s) {Text.Lines(lines)} still bill it. {grantNow}",
+            drafts.Count > 0
+                ? $"If the grant was taken back, take line(s) {Text.Lines(drafts)} off the draft and end the grant. If not, post the credit again."
+                : "If the grant was taken back, tell the programme office about the bill and end the grant. If not, post the credit again.");
+    }
+
+    /// <summary>A credit may wait until the bill is sent, so on a draft it is one note for the programme.</summary>
+    private void ReportNotPosted(string programme, List<LearnerCase> learners)
+    {
+        List<LearnerCase> onDraft = [.. learners.Where(c => c.LinesOf(programme).Any(l => l.Status == BillingLineStatus.Draft))];
+        List<LearnerCase> waiting = [.. onDraft.Where(c => !c.CreditReported && IsWaiting(c.LinesOf(programme), [.. _posted[(c.LearnerId, programme)]]))];
+        if (waiting.Count == 0)
+        {
+            return;
+        }
+
+        log.Add(
+            VoucherCodes.CreditNotPosted,
+            FindingSeverity.Info,
+            [
+                Ref.Programme(programme),
+                .. waiting.SelectMany(c => Ref.Lines(c.LinesOf(programme).Where(l => l.Status == BillingLineStatus.Draft)).Append(Ref.Learner(c.LearnerId))),
+            ],
+            $"{waiting.Count} learner(s) on a draft bill under {programme} have no subsidy credit for it yet.",
+            $"Learner(s) {Text.Ids(waiting.Select(c => c.LearnerId))}. The other {onDraft.Count - waiting.Count} on a draft have theirs.",
+            "This is fine if the credit is only waiting to be posted. If a grant was taken back, take the line off before the bill goes out.");
+    }
+
+    private static bool IsWaiting(IReadOnlyList<VoucherBillingLine> lines, List<SubsidyCredit> own)
+    {
+        Centavos sent = Total(lines.Where(l => l.Status != BillingLineStatus.Draft).Select(l => l.Amount));
+        return own.Count == 0 ? sent == Centavos.Zero : sent > Centavos.Zero && Total(own.Select(c => c.Amount)) == sent;
     }
 
     private void CheckCreditHasAReason(IGrouping<(string Learner, string Programme), SubsidyCredit> own, bool isBilling)

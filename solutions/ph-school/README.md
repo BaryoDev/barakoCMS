@@ -30,7 +30,8 @@ free disk space, and the internet for the first start. In a terminal, go to this
 | Check that it answers | `docker compose run --rm check` |
 | Stop it. Nothing is lost. | `docker compose stop` |
 
-The check signs in to both schools and runs the voucher check. School one has clean records and school
+On the first start the sample schools take about half a minute more to fill. A check before that fails or is
+incomplete, so run it again. The check signs in to both schools and runs the voucher check. School one has clean records and school
 two has one billed learner who was never enrolled, so it should say this.
 
 ```
@@ -53,6 +54,36 @@ Send that header and the token you get back with every request after it.
 - `admin` looks after the whole computer and can sign in to either school.
 
 Each computer makes its own passwords on the first start. They are kept by Docker and are in no file here.
+
+### Filling an official form
+
+Download the blank SF5 or SF10-JHS from DepEd yourself. It is not part of this system. As `registrar`:
+
+1. `GET /api/schools/forms` lists the forms this version can fill and where their blanks come from.
+2. `GET /api/contents?contentType=section` gives the id of a section, or use `learner` for SF10.
+3. Send the blank file itself as the body, for example
+
+```
+curl -H "X-Tenant: sample-one" -H "Authorization: Bearer $TOKEN" --data-binary @sf5.xlsx -o filled.xlsx \
+  -H "Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" \
+  "http://localhost:8080/api/schools/forms/sf5/fill?sectionId=SECTION-ID"
+```
+
+Send the same to `check` instead of `fill` first. It says what stays empty and what does not fit. Grades stay
+empty in this version. The blank is not kept, and a file larger than 2 MB is refused.
+
+### Recording a tuition increase
+
+As `principal`, enter one `tuition-increase` for the year and a `tuition-increase-use` for each thing its money
+was spent on. `GET /api/schools/tuition-increase?schoolYear=2027` then says what RA 12327 Sec. 4 asks for and is
+missing. It stops nothing.
+
+### Settings of a school year
+
+On the `school-year` entry, `EnrolmentOpensOn` and `EndsOn` are the days between which a learner may enrol or
+leave. Until both are set, each step is flagged. `WithdrawnSubsidyDueDays` or `WithdrawnSubsidyDueOn`, one of
+them, says when a family pays what a withdrawn subsidy puts back on it. Until then the statement says the due
+date is not decided.
 
 ### Backing up and restoring
 

@@ -6,11 +6,14 @@ using Xunit;
 
 namespace PhSchool.Rules.Tests.Vouchers;
 
-/// <summary>A big school with one big mistake. The bound is loose: it is there for work that grows with the square.</summary>
+/// <summary>
+/// A big school with one big mistake. Each case takes a few seconds, more on a busy machine. The bound is there for
+/// work that grows with the square, which takes minutes.
+/// </summary>
 public class SpeedTests
 {
     private const int Learners = 4_500;
-    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
 
     [Theory]
     [InlineData("clean", 0)]

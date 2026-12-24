@@ -353,5 +353,15 @@
     { "sheet": "Back", "range": "AW32:BC32", "reason": "The adviser signs here." },
     { "sheet": "Back", "range": "U64:AI77", "reason": "Four quarters. How three terms go here is not decided." },
     { "sheet": "Back", "range": "AW60:BC60", "reason": "The adviser signs here." }
+  ],
+  "clear": [
+    { "sheet": "#2", "range": "A11", "reason": "A name nothing reads." }
+  ],
+  "reviewed": [
+    { "sheet": "Front", "place": "U25 U53 Y25 Y53 AC25 AC53 AG25 AG53", "reason": "The printed numbers of the four quarters." },
+    { "sheet": "Front", "place": "BD43 BD71", "reason": "A printed heading that starts in a narrow column." },
+    { "sheet": "Back", "place": "U7 U35 U63 Y7 Y35 Y63 AC7 AC35 AC63 AG7 AG35 AG63", "reason": "The printed numbers of the four quarters." },
+    { "sheet": "Back", "place": "BD25 BD53 BD81", "reason": "A printed heading that starts in a narrow column." },
+    { "sheet": "#2", "place": "A1 B2:B7 A2:A7", "reason": "Notes on what changed in the form." }
   ]
 }

@@ -41,9 +41,11 @@ internal sealed record Response(
     IReadOnlyList<Due> Dues,
     decimal Overdue,
     Due? NextDue,
-    decimal FamilyCredit)
+    decimal FamilyCredit,
+    UndatedDue? DueDateNotDecided,
+    IReadOnlyList<Flag> Flags)
 {
-    public static Response From(Guid learner, StatementOfAccount s) => new(
+    public static Response From(Guid learner, StatementOfAccount s, IEnumerable<LedgerProblem> problems) => new(
         learner,
         s.SchoolYear.ToString(),
         s.AsOf,
@@ -57,7 +59,9 @@ internal sealed record Response(
         [.. s.Dues.Select(d => new Due(d.Due.DueDate, d.Remaining.Pesos))],
         s.Overdue.Pesos,
         s.NextDue is { } next ? new Due(next.DueDate, next.Amount.Pesos) : null,
-        s.FamilyCredit.Pesos);
+        s.FamilyCredit.Pesos,
+        s.DueDateNotDecided is { } undecided ? new UndatedDue(undecided.Remaining.Pesos, UndecidedDue.Message) : null,
+        Flag.From(problems.Where(p => !p.Blocks)));
 }
 
 internal sealed record Line(
@@ -83,3 +87,6 @@ internal sealed record Totals(
 internal sealed record Program(string Code, decimal Credited, decimal Received, decimal Returned, decimal Owes);
 
 internal sealed record Due(DateOnly DueOn, decimal Remaining);
+
+/// <summary>Owed again because a subsidy was withdrawn, and never overdue while the school has set no date for it.</summary>
+internal sealed record UndatedDue(decimal Remaining, string Message);

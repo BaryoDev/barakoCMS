@@ -103,6 +103,10 @@ public sealed record StyledRange(string Range, string Style);
 /// <param name="Style">Style names separated by spaces. A later one wins.</param>
 /// <param name="DateFormat">How a date is written, <c>yyyy-MM-dd</c> when left out. A date becomes text.</param>
 /// <param name="Fits">How many characters show when the form is printed. A longer value is written and reported.</param>
+/// <param name="Printed">
+/// The text an official blank already has in the cell, with gaps to fill in. The template then says the same words
+/// with values in the gaps, and the printed text stays when there is no value at all.
+/// </param>
 /// <param name="Across">Repeats the cell to the right, with <c>*</c> in a path counting 0, 1, 2 and so on.</param>
 public sealed record CellLayout(
     string At,
@@ -114,7 +118,8 @@ public sealed record CellLayout(
     string? DateFormat = null,
     int Across = 1,
     PagePart On = PagePart.Every,
-    int? Fits = null);
+    int? Fits = null,
+    string? Printed = null);
 
 /// <summary>A sum or a count over the items of one or more blocks.</summary>
 /// <param name="Field">The path in each item to add up. Left out for a count of the items.</param>

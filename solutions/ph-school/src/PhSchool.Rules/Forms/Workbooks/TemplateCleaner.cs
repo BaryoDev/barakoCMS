@@ -1,0 +1,135 @@
+#pragma warning disable CS1573 // Only a parameter that needs explaining has a param tag.
+
+using System.Xml.Linq;
+
+namespace PhSchool.Rules.Forms.Workbooks;
+
+/// <param name="Sheet">A sheet name, or <c>#2</c> for the second sheet, since the name itself may be a person's.</param>
+public sealed record CellsToClear(string Sheet, CellRange Range);
+
+/// <summary>Takes out of a workbook what somebody left in it.</summary>
+internal static class TemplateCleaner
+{
+    /// <summary>
+    /// Empties the values in the ranges, and the text they pointed to: an emptied cell alone would leave its
+    /// text in the shared table of the file. Formulas stay, for the caller to refuse.
+    /// </summary>
+    public static void Clear(WorkbookPackage package, WorkbookMap map, IReadOnlyList<CellsToClear> ranges, Func<SheetEntry, TemplateSheet> open)
+    {
+        HashSet<int> removed = [];
+        foreach (CellsToClear cells in ranges)
+        {
+            removed.UnionWith(open(map.Find(cells.Sheet)).ClearValues(cells.Range));
+        }
+
+        if (removed.Count == 0 || map.SharedStringsPart is not string part)
+        {
+            return;
+        }
+
+        foreach (SheetEntry entry in map.Sheets)
+        {
+            removed.ExceptWith(open(entry).SharedTexts());
+        }
+
+        XDocument strings = package.ReadXml(part);
+        XElement[] texts = [.. WorkbookMap.Children(strings.Root, "si")];
+        foreach (int index in removed.Where(index => index < texts.Length))
+        {
+            XNamespace ns = texts[index].Name.Namespace;
+            texts[index].ReplaceNodes(new XElement(ns + "t"));
+        }
+
+        package.ReplaceXml(part, strings);
+    }
+
+    /// <summary>Takes out who made the file, for which company and in which folder, and who wrote its comments.</summary>
+    public static void StripPersonalProperties(WorkbookPackage package, WorkbookMap map)
+    {
+        foreach ((string part, string[] fields) in PersonalProperties.Where(properties => package.Has(properties.Part)))
+        {
+            XDocument document = package.ReadXml(part);
+            XElement[] filled = [.. document.Descendants().Where(element => fields.Contains(element.Name.LocalName) && element.Value.Length > 0)];
+            foreach (XElement field in filled)
+            {
+                field.Value = "";
+            }
+
+            if (filled.Length > 0)
+            {
+                package.ReplaceXml(part, document);
+            }
+        }
+
+        foreach (XElement path in map.Workbook.Descendants().Where(element => element.Name.LocalName == "absPath").ToList())
+        {
+            // The path sits in a pair of wrappers that mean nothing without it.
+            XElement outer = path.AncestorsAndSelf().TakeWhile(element => element != map.Workbook.Root).Last();
+            outer.Remove();
+            package.ReplaceXml(map.WorkbookPart, map.Workbook);
+        }
+
+        foreach (string part in LinksToOtherWorkbooks(package).ToList())
+        {
+            XDocument links = package.ReadXml(part);
+            foreach (XAttribute target in Folders(links).ToList())
+            {
+                target.Value = "workbook.xlsx";
+            }
+
+            package.ReplaceXml(part, links);
+        }
+
+        foreach (string part in map.Sheets.SelectMany(sheet => CommentParts(package, sheet)).Distinct())
+        {
+            StripAuthors(package, part);
+        }
+    }
+
+    public static IReadOnlyList<(string Part, string[] Fields)> PersonalProperties { get; } =
+    [
+        ("docProps/core.xml", ["creator", "lastModifiedBy"]),
+        ("docProps/app.xml", ["Company", "Manager", "HyperlinkBase"]),
+    ];
+
+    /// <summary>The parts that say in which folder a linked workbook was, which tends to hold a user name.</summary>
+    public static IEnumerable<string> LinksToOtherWorkbooks(WorkbookPackage package) => package.Names
+        .Where(name => name.Contains("externalLinks/_rels/", StringComparison.OrdinalIgnoreCase) && Folders(package.ReadXml(name)).Any());
+
+    private static IEnumerable<XAttribute> Folders(XDocument links) => WorkbookMap.Relationships(links)
+        .Select(link => link.Attribute("Target"))
+        .OfType<XAttribute>()
+        .Where(target => target.Value.AsSpan().ContainsAny('/', '\\'));
+
+    public static IEnumerable<string> CommentParts(WorkbookPackage package, SheetEntry sheet)
+    {
+        string links = WorkbookMap.RelationshipsOf(sheet.Part);
+        return package.Has(links)
+            ? [.. WorkbookMap.Relationships(package.ReadXml(links))
+                .Where(link => WorkbookMap.IsType(link, "/comments"))
+                .Select(link => WorkbookMap.Resolve(sheet.Part, (string?)link.Attribute("Target")))]
+            : [];
+    }
+
+    /// <summary>Excel also starts the text of a comment with the name of its author.</summary>
+    private static void StripAuthors(WorkbookPackage package, string part)
+    {
+        XDocument comments = package.ReadXml(part);
+        XElement[] authors = [.. comments.Descendants().Where(element => element.Name.LocalName == "author" && element.Value.Trim().Length > 0)];
+        foreach (XElement author in authors)
+        {
+            string name = author.Value.Trim();
+            foreach (XElement text in comments.Descendants().Where(element => element.Name.LocalName == "t"))
+            {
+                text.Value = text.Value.Replace(name, "", StringComparison.OrdinalIgnoreCase);
+            }
+
+            author.Value = "";
+        }
+
+        if (authors.Length > 0)
+        {
+            package.ReplaceXml(part, comments);
+        }
+    }
+}

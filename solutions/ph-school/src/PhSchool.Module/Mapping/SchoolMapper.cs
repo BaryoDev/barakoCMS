@@ -34,13 +34,19 @@ public static class SchoolMapper
         return new Learner(
             entry.Id.ToString(),
             lrn,
-            read.RequiredText("LastName"),
-            read.RequiredText("FirstName"),
-            read.Text("MiddleName"),
-            read.Text("NameExtension"),
+            ToName(read.RequiredText("LastName"))!,
+            ToName(read.RequiredText("FirstName"))!,
+            ToName(read.Text("MiddleName")),
+            ToName(read.Text("NameExtension")),
             read.RequiredChoice("Sex", Choices.Sexes),
             read.RequiredDate("BirthDate"));
     }
+
+    /// <summary>
+    /// A name as it is shown. One stored before names were cleaned is cleaned here, and one that cannot be
+    /// is shown as it is, because leaving a child's name out would be worse.
+    /// </summary>
+    public static string? ToName(string? stored) => PersonNames.Clean(stored).Value ?? stored;
 
     /// <param name="entry">The section.</param>
     /// <param name="schoolYear">The school year entry the section points at.</param>
@@ -49,7 +55,7 @@ public static class SchoolMapper
         var read = new EntryReader(entry, SchoolTypes.Section);
         RefuseOther(read, "SchoolYear", schoolYear);
         return new Section(
-            entry.Id.ToString(), read.RequiredText("Name"), read.RequiredGradeLevel("GradeLevel"), ToSchoolYear(schoolYear), read.Text("AdviserName"));
+            entry.Id.ToString(), read.RequiredText("Name"), read.RequiredGradeLevel("GradeLevel"), ToSchoolYear(schoolYear), ToName(read.Text("AdviserName")));
     }
 
     /// <param name="entry">The enrolment.</param>
@@ -76,7 +82,28 @@ public static class SchoolMapper
     public static EnrolmentPolicy ToPolicy(Content schoolYear, IEnumerable<Content> requirements) => new(
         ToSchoolYear(schoolYear),
         [.. requirements.Select(ToRequirement)],
-        new AgeCutOff(new EntryReader(schoolYear, SchoolTypes.SchoolYear).RequiredDate("AgeCutOff"), SetBySchool));
+        new AgeCutOff(new EntryReader(schoolYear, SchoolTypes.SchoolYear).RequiredDate("AgeCutOff"), SetBySchool))
+    {
+        Dates = ToDates(new EntryReader(schoolYear, SchoolTypes.SchoolYear)),
+    };
+
+    /// <summary>When a withdrawn subsidy falls due on the family, or null while the school has not decided.</summary>
+    public static RestoredSubsidyPolicy? ToRestoredSubsidy(Content schoolYear) =>
+        ToRestoredSubsidy(new EntryReader(schoolYear, SchoolTypes.SchoolYear));
+
+    internal static RestoredSubsidyPolicy? ToRestoredSubsidy(EntryReader schoolYear) =>
+        (schoolYear.Int("WithdrawnSubsidyDueDays"), schoolYear.Date("WithdrawnSubsidyDueOn")) switch
+        {
+            (null, null) => null,
+            (>= 0 and <= 366 and var days, null) => RestoredSubsidyPolicy.DaysAfter(days),
+            (null, { } on) => RestoredSubsidyPolicy.OnDate(on),
+            (_, null) => throw schoolYear.Unreadable("WithdrawnSubsidyDueDays", "is not from 0 to 366 days"),
+            _ => throw schoolYear.Unreadable("WithdrawnSubsidyDueOn", "is set together with 'WithdrawnSubsidyDueDays', and only one of them can be"),
+        };
+
+    /// <summary>One date without the other says nothing about the year, so both or none count.</summary>
+    internal static SchoolYearDates? ToDates(EntryReader schoolYear) =>
+        (schoolYear.Date("EnrolmentOpensOn"), schoolYear.Date("EndsOn")) is ({ } opens, { } last) ? new SchoolYearDates(opens, last, SetBySchool) : null;
 
     /// <summary>A waived document counts as received: a person decided the school does not need it.</summary>
     /// <param name="documents">The learner's documents.</param>

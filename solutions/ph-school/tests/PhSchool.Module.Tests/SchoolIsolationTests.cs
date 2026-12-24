@@ -1,14 +1,17 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.RegularExpressions;
 using FluentAssertions;
 using PhSchool.Module.ContentTypes;
+using PhSchool.Module.Forms;
 using Xunit;
 using static PhSchool.Module.Tests.TestSchool;
 
 namespace PhSchool.Module.Tests;
 
 [Collection(nameof(SchoolCollection))]
-public class SchoolIsolationTests(SchoolHost host)
+public partial class SchoolIsolationTests(SchoolHost host)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -73,6 +76,121 @@ public class SchoolIsolationTests(SchoolHost host)
         await ShouldBeAsync(await StepAsync(two.Registrar, enrolment, "Completed", "2028-03-31"), HttpStatusCode.NotFound);
         await ShouldBeAsync(await two.Cashier.PostAsJsonAsync($"/api/schools/enrolments/{enrolment}/payments", new { amount = 1, paidOn = "2027-06-20" }, Ct), HttpStatusCode.NotFound);
         await ShouldBeAsync(await two.Cashier.PostAsJsonAsync($"/api/schools/ledger/{charge}/void", new { voidedOn = "2027-06-20", reason = "Sample" }, Ct), HttpStatusCode.NotFound);
+    }
+
+    /// <summary>Every type this version added, with one entry of school one and a reference to it that school two tries to use.</summary>
+    [Fact]
+    public async Task The_newer_records_of_a_school_cannot_be_read_counted_or_pointed_at_by_another()
+    {
+        var one = await OpenAsync(host);
+        var two = await OpenAsync(host);
+        var theirs = await AddNewerRecordsAsync(one);
+        var ours = await AddNewerRecordsAsync(two);
+        theirs.Should().HaveCount(4);
+
+        foreach (var (type, their) in theirs)
+        {
+            var our = ours[type];
+            foreach (var path in new[] { "", "/history" })
+            {
+                await ShouldBeAsync(await one.Principal.GetAsync($"/api/contents/{their.Id}{path}", Ct), HttpStatusCode.OK);
+                await SameAsNothingAsync(two, id => two.Principal.GetAsync($"/api/contents/{id}{path}", Ct), their.Id, HttpStatusCode.NotFound);
+            }
+
+            var writer = type is SchoolTypes.TuitionIncrease or SchoolTypes.TuitionIncreaseUse ? two.Principal : two.Registrar;
+            await SameAsNothingAsync(two, id => writer.PutAsJsonAsync($"/api/contents/{id}", new { data = Named(our.Data) }, Ct), their.Id, HttpStatusCode.NotFound);
+
+            // The list and its count hold school two's own entry, whatever is asked for.
+            var list = await ReadAsync(two.Principal, $"/api/contents?contentType={type}");
+            list.GetProperty("totalItems").GetInt32().Should().Be(1, type);
+            list.GetProperty("items")[0].GetProperty("id").GetGuid().Should().Be(our.Id, type);
+            (await ListIdsAsync(two.Principal, type, $"&filter[{our.Points}][eq]={their.Data[our.Points]}")).Should().BeEmpty(type);
+
+            // A reference to their entry answers as one to an entry that never was.
+            var stolen = new Dictionary<string, object>(our.Data);
+            await SameAsNothingAsync(
+                two,
+                id =>
+                {
+                    stolen[our.Points] = id;
+                    return CreateAsync(writer, type, stolen);
+                },
+                (Guid)their.Data[our.Points],
+                HttpStatusCode.BadRequest);
+        }
+    }
+
+    [Fact]
+    public async Task Forms_and_reports_say_nothing_of_another_school()
+    {
+        var one = await OpenAsync(host);
+        var two = await OpenAsync(host);
+        var learner = await one.AddLearnerAsync("Unangpaaralan");
+        await one.EnrolAsync(learner);
+        await AddNewerRecordsAsync(one);
+
+        foreach (var action in new[] { "fill", "check" })
+        {
+            foreach (var (form, field, id) in new[] { ("sf5", "sectionId", one.Section), ("sf10-jhs", "learnerId", learner) })
+            {
+                Task<HttpResponseMessage> AskAsync(HttpClient caller, Guid target) => caller.PostAsync(
+                    $"/api/schools/forms/{form}/{action}?{field}={target}", Blank(form), Ct);
+                await ShouldBeAsync(await AskAsync(one.Registrar, id), HttpStatusCode.OK);
+                await SameAsNothingAsync(two, target => AskAsync(two.Registrar, target), id, HttpStatusCode.NotFound);
+            }
+        }
+
+        // An id of another kind of entry in the caller's own school is no way round either.
+        await ShouldBeAsync(await two.Registrar.PostAsync($"/api/schools/forms/sf5/fill?sectionId={two.Class}", Blank("sf5"), Ct), HttpStatusCode.NotFound);
+
+        var report = await ReadAsync(two.Principal, "/api/schools/tuition-increase?schoolYear=2027");
+        report.GetProperty("isRecorded").GetBoolean().Should().BeFalse();
+        report.GetProperty("uses").GetArrayLength().Should().Be(0);
+        (await ReadAsync(one.Principal, "/api/schools/tuition-increase?schoolYear=2027")).GetProperty("used").GetDecimal().Should().Be(10m);
+    }
+
+    /// <summary>An entry of each newer type. <c>Points</c> is the field that refers to another entry.</summary>
+    private static async Task<Dictionary<string, (Guid Id, Dictionary<string, object> Data, string Points)>> AddNewerRecordsAsync(TestSchool school)
+    {
+        var made = new Dictionary<string, (Guid, Dictionary<string, object>, string)>();
+        async Task<Guid> Add(HttpClient by, string type, string points, Dictionary<string, object> data)
+        {
+            var id = await school.AddAsync(by, type, data);
+            made[type] = (id, data, points);
+            return id;
+        }
+
+        var bill = await school.AddAsync(school.Registrar, SchoolTypes.BillingStatement, new { SchoolYear = school.Year, Program = "sample-voucher", Number = "SAMPLE-1" });
+        await Add(school.Registrar, SchoolTypes.BillingSummaryLine, "Statement", new() { ["Statement"] = bill, ["GradeLevel"] = 7, ["Learners"] = 1, ["Total"] = 5 });
+        await Add(school.Registrar, SchoolTypes.TransferRecord, "Learner", new()
+        {
+            ["Learner"] = await school.AddLearnerAsync(), ["OtherSchoolId"] = "SAMPLE-9", ["LastSchoolYear"] = 2026, ["GradeLevel"] = 6,
+        });
+        var increase = await Add(school.Principal, SchoolTypes.TuitionIncrease, "SchoolYear", new() { ["SchoolYear"] = school.Year, ["AmountBroughtIn"] = 100 });
+        await Add(school.Principal, SchoolTypes.TuitionIncreaseUse, "Increase", new() { ["Increase"] = increase, ["Use"] = "other", ["Amount"] = 10, ["Description"] = "Sample use" });
+        return made;
+    }
+
+    /// <summary>The answer about another school's entry has to be the answer about one that never was, word for word.</summary>
+    private static async Task SameAsNothingAsync(TestSchool asker, Func<Guid, Task<HttpResponseMessage>> ask, Guid theirs, HttpStatusCode expected)
+    {
+        var never = Guid.NewGuid();
+        (await asker.StoredAsync(theirs)).Should().BeNull("it belongs to the other school");
+        var about = await ShouldBeAsync(await ask(theirs), expected);
+        var nothing = await ShouldBeAsync(await ask(never), expected);
+        Plain(about, theirs).Should().Be(Plain(nothing, never));
+    }
+
+    private static string Plain(string body, Guid id) => TraceId().Replace(body.Replace(id.ToString(), "ID", StringComparison.OrdinalIgnoreCase), "TRACE");
+
+    [GeneratedRegex("\"traceId\":\"[^\"]*\"")]
+    private static partial Regex TraceId();
+
+    private static ByteArrayContent Blank(string form)
+    {
+        var content = new ByteArrayContent(MadeUpBlank.Of(OfficialForms.Find(form)!.Map));
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        return content;
     }
 
     [Fact]

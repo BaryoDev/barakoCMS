@@ -1,12 +1,14 @@
 using barakoCMS.Core.Interfaces;
+using barakoCMS.Models;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Mapping;
+using PhSchool.Rules.Model;
 
 namespace PhSchool.Module.Hooks;
 
 /// <summary>
-/// Keeps every school entry stored one way: the type and field names as declared, dates as yyyy-MM-dd
-/// and ids hyphenated in lower case.
+/// Keeps every school entry stored one way: the type and field names as declared, dates as yyyy-MM-dd,
+/// ids hyphenated in lower case, and the names of people cleaned.
 /// </summary>
 /// <remarks>
 /// Core keeps what a caller typed, and later reads match it exactly. An entry spelled another way
@@ -53,7 +55,37 @@ internal sealed class SchoolEntryHook : IContentLifecycleHook
             }
         }
 
+        errors.AddRange(CleanNames(context.Data, definition));
         return errors;
+    }
+
+    private static IEnumerable<string> CleanNames(IDictionary<string, object> data, ContentTypeDefinition type)
+    {
+        foreach (var name in SchoolTypeDefinitions.NamesOfPeople.GetValueOrDefault(type.Name, []))
+        {
+            if (!data.TryGetValue(name, out var typed) || typed is not string text)
+            {
+                continue;
+            }
+
+            var clean = PersonNames.Clean(text);
+            if (clean.Value is not null)
+            {
+                data[name] = clean.Value;
+            }
+            else if (clean.Problems.Count > 0)
+            {
+                yield return $"Field '{name}': {string.Join(" ", clean.Problems.Where(p => p.Blocks).Select(p => p.Message))}";
+            }
+            else if (type.Fields.Any(f => f.Name == name && f.IsRequired))
+            {
+                yield return $"Field '{name}' is blank.";
+            }
+            else
+            {
+                data.Remove(name);
+            }
+        }
     }
 
     private static object Written(string type, object value) =>

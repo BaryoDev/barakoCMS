@@ -48,6 +48,7 @@ public static class VoucherCheck
         new DocumentChecks(index, log, grants).Missing();
         money.AgainstTheGrant();
         money.AgainstTheLedger();
+        grants.EndedGrantsOnDrafts();
         money.AgainstTheCharges();
         coverage.GranteesNotBilled();
         coverage.Slots();

@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <None Include="..\..\run\PhSchool.Run\school.json" Link="school.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures\*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

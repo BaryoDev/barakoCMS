@@ -23,7 +23,9 @@ internal sealed record Response(
     string? NameExtension,
     string Sex,
     DateOnly? BirthDate,
-    IReadOnlyList<EnrolmentRow> Enrolments);
+    IReadOnlyList<EnrolmentRow> Enrolments,
+    string DisplayName,
+    IReadOnlyList<Flag> Flags);
 
 internal sealed record EnrolmentRow(
     Guid Id, string SchoolYear, int GradeLevel, string? Section, string Status, DateOnly? EnrolledOn, DateOnly? LeftOn);

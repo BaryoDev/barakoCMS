@@ -43,6 +43,11 @@ internal sealed class LearnerCase(
 
     public bool CreditReported { get; set; }
 
+    /// <summary>Programmes whose ended grant is already reported, so a credit taken back for it is no second mistake.</summary>
+    public HashSet<string> GrantEndReported { get; } = new(StringComparer.Ordinal);
+
+    public HashSet<string> CreditVoided { get; } = new(StringComparer.Ordinal);
+
     public HashSet<string> WithoutGrant { get; } = new(StringComparer.Ordinal);
 
     public IEnumerable<string> ProgrammeIds =>

@@ -40,7 +40,14 @@ internal sealed class SampleSchoolData(SampleSchool school, SchoolCaller admin, 
             _staff[name] = await AddStaffAsync(name, role, ct);
         }
 
-        var year = await Registrar.EnsureAsync(SchoolTypes.SchoolYear, new() { ["StartYear"] = 2027, ["AgeCutOff"] = "2027-10-31" }, ["StartYear"], ct);
+        var year = await Registrar.EnsureAsync(SchoolTypes.SchoolYear, new()
+        {
+            ["StartYear"] = 2027, ["AgeCutOff"] = "2027-10-31", ["EnrolmentOpensOn"] = "2027-05-03", ["StartsOn"] = "2027-06-14", ["EndsOn"] = "2028-04-07",
+        }, ["StartYear"], ct);
+        await Principal.EnsureAsync(SchoolTypes.Profile, new()
+        {
+            ["Name"] = school.Name, ["SchoolId"] = "SAMPLE-1", ["Region"] = "Sample", ["Division"] = "Sample division", ["District"] = "Sample", ["SchoolHead"] = "Punong Halimbawa",
+        }, ["Name"], ct);
         var section = await AddClassesAsync(year, ct);
         var plan = await AddFeesAsync(year, ct);
         var programme = await AddProgrammeAsync(year, ct);
@@ -79,7 +86,7 @@ internal sealed class SampleSchoolData(SampleSchool school, SchoolCaller admin, 
         var teacher = _staff["teacher"].UserId;
         var section = await Registrar.EnsureAsync(SchoolTypes.Section, new()
         {
-            ["Name"] = "Sample Narra", ["GradeLevel"] = 7, ["SchoolYear"] = year, ["Adviser"] = teacher, ["Capacity"] = 40,
+            ["Name"] = "Sample Narra", ["GradeLevel"] = 7, ["SchoolYear"] = year, ["Adviser"] = teacher, ["AdviserName"] = "Guro Halimbawa", ["Capacity"] = 40,
         }, ["SchoolYear", "Name"], ct);
         foreach (var code in new[] { "SAMPLE-1", "SAMPLE-2" })
         {
@@ -217,6 +224,11 @@ internal sealed class SampleSchoolData(SampleSchool school, SchoolCaller admin, 
                 ["GradeLevel"] = 7, ["Amount"] = Voucher, ["Status"] = "sent",
             }, ["Statement", "Learner"], ct);
         }
+
+        await Registrar.EnsureAsync(SchoolTypes.BillingSummaryLine, new()
+        {
+            ["Statement"] = bill, ["GradeLevel"] = 7, ["Learners"] = billed.Count, ["Total"] = Voucher * billed.Count,
+        }, ["Statement", "GradeLevel"], ct);
     }
 
     private sealed record SampleLearner(Guid Id, Guid Enrolment, string Lrn, string? Certificate);

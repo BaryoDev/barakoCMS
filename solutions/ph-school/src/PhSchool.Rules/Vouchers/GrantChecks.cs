@@ -97,6 +97,7 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
         DateOnly? cutOff = lines.Max(index.CutOffFor);
         if (grant.EndedOn is not { } ended)
         {
+            learner.GrantEndReported.Add(programme);
             log.Add(
                 VoucherCodes.GrantEnded,
                 FindingSeverity.Warning,
@@ -108,6 +109,7 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
         }
         else if (learner.Enrolments.All(e => e.EnrolledOn > ended))
         {
+            learner.GrantEndReported.Add(programme);
             log.Add(
                 VoucherCodes.GrantEnded,
                 FindingSeverity.Error,
@@ -119,6 +121,7 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
         }
         else if (cutOff is { } date && ended < date)
         {
+            learner.GrantEndReported.Add(programme);
             log.AddByRule(
                 VoucherCodes.GrantEnded,
                 index.Programmes[programme].CutOffs,
@@ -128,11 +131,40 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
                 $"Grant {grant.Id} ended on {Text.Day(ended)} and the billing cut-off is {Text.Day(date)}.",
                 action);
         }
-        else if (cutOff is null && index.Programmes.TryGetValue(programme, out VoucherProgramme? known))
+        else if (cutOff is null && !IsOnADraft(lines) && index.Programmes.TryGetValue(programme, out VoucherProgramme? known))
         {
             log.Undecided(programme, known.CutOffs, "billing cut-off", records);
         }
     }
+
+    /// <summary>
+    /// A grant that ended late enough, or with no cut-off known, may still be billed. While the bill is a draft
+    /// somebody can still look, so it is said.
+    /// </summary>
+    public void EndedGrantsOnDrafts()
+    {
+        foreach ((LearnerCase learner, string programme) in Claims().Where(c =>
+            !c.Learner.StandingReported && !c.Learner.GrantEndReported.Contains(c.Programme) && !c.Learner.CreditVoided.Contains(c.Programme)))
+        {
+            VoucherGrant grant = index.GrantFor(learner, programme)!;
+            IReadOnlyList<VoucherBillingLine> lines = learner.LinesOf(programme);
+            if (grant is not { Status: GrantStatus.Ended, EndedOn: { } ended } || !IsOnADraft(lines))
+            {
+                continue;
+            }
+
+            log.Add(
+                VoucherCodes.GrantEnded,
+                FindingSeverity.Info,
+                [.. Ref.Lines(lines), Ref.Learner(learner.LearnerId), Ref.Grant(grant)],
+                $"Learner {learner.LearnerId} is on a draft bill and the grant has ended.",
+                $"Grant {grant.Id} ended on {Text.Day(ended)}. "
+                + (lines.Max(index.CutOffFor) is { } cutOff ? $"That is not before the billing cut-off of {Text.Day(cutOff)}." : "The billing cut-off is not known."),
+                "Make sure the learner may still be billed before the bill goes out. If not, take the line off.");
+        }
+    }
+
+    private static bool IsOnADraft(IEnumerable<VoucherBillingLine> lines) => lines.Any(l => l.Status == BillingLineStatus.Draft);
 
     public void TwoGrantsForOne()
     {

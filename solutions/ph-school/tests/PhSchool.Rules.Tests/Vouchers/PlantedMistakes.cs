@@ -231,6 +231,27 @@ internal static class PlantedMistakes
         })),
         new("subsidy credited wrong", VoucherCodes.CreditDiffers, Warning, OnBilled((s, id) =>
             TestSchool.Edit(s.Credits, c => c.LearnerId == id, c => c with { Amount = c.Amount - new Centavos(1) }))),
+        new("credit voided on a draft bill", VoucherCodes.CreditVoided, Warning, On(TestSchool.Esc, (s, id) =>
+        {
+            s.EditLines(id, l => l with { Status = BillingLineStatus.Draft });
+            s.ReverseCredit(id);
+        })),
+        new("credit voided after the bill was sent", VoucherCodes.CreditVoided, Warning, OnBilled((s, id) => s.ReverseCredit(id))),
+        new("credit of the draft instalment voided", VoucherCodes.CreditVoided, Warning, On(TestSchool.Senior, (s, id) =>
+        {
+            SubsidyCredit whole = s.Credits.Single(c => c.LearnerId == id);
+            Centavos draft = s.Lines.Single(l => l.LearnerId == id && l.Instalment == 2).Amount;
+            s.Credits.Remove(whole);
+            s.Credits.Add(whole with { Id = whole.Id + "-1", Amount = whole.Amount - draft });
+            s.Credits.Add(whole with { Id = whole.Id + "-2", Amount = draft });
+            s.Credits.Add(whole with { Id = whole.Id + "-2-void", Amount = -draft });
+        })),
+        new("grant ended early on a draft bill", VoucherCodes.GrantEnded, Error, On(TestSchool.Esc, (s, id) =>
+        {
+            s.EditLines(id, l => l with { Status = BillingLineStatus.Draft });
+            s.ReverseCredit(id);
+            TestSchool.Edit(s.Grants, g => g.LearnerId == id, g => g with { Status = GrantStatus.Ended, EndedOn = new DateOnly(2027, 7, 1) });
+        })),
         new("credit out of nowhere", VoucherCodes.CreditWithoutGrant, Warning, (s, random) =>
         {
             string id = Pick(s.PlainWithoutGrant(), random);

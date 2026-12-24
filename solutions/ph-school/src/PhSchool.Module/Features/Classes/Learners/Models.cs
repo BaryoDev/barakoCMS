@@ -15,4 +15,5 @@ internal sealed class RequestValidator : Validator<Request>
 }
 
 internal sealed record ClassLearner(
-    Guid EnrolmentId, Guid LearnerId, string LastName, string FirstName, string? MiddleName, string? NameExtension, string Sex, string Status);
+    Guid EnrolmentId, Guid LearnerId, string LastName, string FirstName, string? MiddleName, string? NameExtension, string Sex, string Status,
+    string DisplayName);

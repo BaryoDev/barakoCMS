@@ -64,7 +64,8 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolEntries reads) : Endpo
                 .ThenBy(r => r.Enrolment.Id, StringComparer.Ordinal)
                 .Select(r => new ClassLearner(
                     Guid.Parse(r.Enrolment.Id), Guid.Parse(r.Learner.Id), r.Learner.LastName, r.Learner.FirstName,
-                    r.Learner.MiddleName, r.Learner.NameExtension, r.Learner.Sex.ToString(), r.Enrolment.Status.ToString())),
+                    r.Learner.MiddleName, r.Learner.NameExtension, r.Learner.Sex.ToString(), r.Enrolment.Status.ToString(),
+                    PersonNames.Display(r.Learner))),
         ];
     }
 }

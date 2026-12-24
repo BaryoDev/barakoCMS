@@ -34,6 +34,18 @@ public static class SchoolTypes
     public const string ProgrammeTerm = "programme-term";
     public const string SlotAllotment = "slot-allotment";
     public const string BillingStatement = "billing-statement";
+    public const string BillingSummaryLine = "billing-summary-line";
+    public const string TransferRecord = "transfer-record";
+    public const string TuitionIncrease = "tuition-increase";
+    public const string TuitionIncreaseUse = "tuition-increase-use";
+}
+
+/// <summary>What the money of a tuition increase was spent on, as RA 12327 Sec. 4 divides it.</summary>
+public enum IncreaseUse
+{
+    PayAndBenefits,
+    FacilitiesAndOperatingCosts,
+    Other,
 }
 
 /// <summary>How the choice values of these types line up with the enums of <c>PhSchool.Rules</c>.</summary>
@@ -86,6 +98,13 @@ public static class Choices
         ["sent"] = BillingLineStatus.Sent,
         ["paid"] = BillingLineStatus.Paid,
         ["cancelled"] = BillingLineStatus.Cancelled,
+    };
+
+    public static readonly IReadOnlyDictionary<string, IncreaseUse> IncreaseUses = new Dictionary<string, IncreaseUse>
+    {
+        ["pay-and-benefits"] = IncreaseUse.PayAndBenefits,
+        ["facilities-and-operating-costs"] = IncreaseUse.FacilitiesAndOperatingCosts,
+        ["other"] = IncreaseUse.Other,
     };
 
     /// <summary>How sure the school is of a rule it entered.</summary>
