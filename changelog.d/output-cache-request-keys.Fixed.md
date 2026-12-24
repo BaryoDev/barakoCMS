@@ -1,0 +1,1 @@
+- **Requests that cannot be keyed skip the output cache.** They run as they would with no cache, on public delivery reads and on the redirect lookup.

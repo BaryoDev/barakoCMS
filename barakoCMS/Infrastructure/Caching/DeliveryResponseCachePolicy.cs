@@ -64,6 +64,7 @@ internal sealed class DeliveryResponseCachePolicy : IOutputCachePolicy
         // The built-in key upper-cases the path unless UseCaseSensitivePaths is set, so this keeps
         // /api/public/Post/x and /api/public/post/x apart.
         context.CacheVaryByRules.VaryByValues["path"] = http.Request.Path.Value ?? string.Empty;
+        KeyableRequestPolicy.SkipIfUnkeyable(context);
         return ValueTask.CompletedTask;
     }
 

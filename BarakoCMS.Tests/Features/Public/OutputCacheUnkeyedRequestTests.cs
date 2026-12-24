@@ -1,10 +1,13 @@
 using System.Net;
+using barakoCMS.Infrastructure.Caching;
 using barakoCMS.Models;
 using BarakoCMS.Tests.Features.Site;
 using FluentAssertions;
 using Marten;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -92,6 +95,39 @@ public class OutputCacheUnkeyedRequestTests(IntegrationTestFixture fixture)
             (client, $"/api/public/{type}/second{query}", "second-title"));
 
         await AssertNotKeptAsync(host, client, $"/api/public/{type}/second{query}", type);
+    }
+
+    [Theory]
+    [InlineData("nothing", true)]
+    [InlineData("path base", false)]
+    [InlineData("path", false)]
+    [InlineData("query value", false)]
+    [InlineData("query key", false)]
+    [InlineData("named query value", false)]
+    [InlineData("header", false)]
+    [InlineData("vary value", false)]
+    public void A_request_stays_in_the_output_cache_only_when_it_can_be_keyed(string part, bool cached)
+    {
+        const string separator = "\u001f";
+        var http = new DefaultHttpContext();
+        var context = new OutputCacheContext { HttpContext = http, EnableOutputCaching = true };
+        context.CacheVaryByRules.QueryKeys = part == "named query value" ? "path" : "*";
+        context.CacheVaryByRules.HeaderNames = "X-Tenant";
+        context.CacheVaryByRules.VaryByValues["tenant"] = part == "vary value" ? separator : "one";
+        http.Request.PathBase = part == "path base" ? $"/{separator}" : "/base";
+        http.Request.Path = part == "path" ? $"/{separator}" : "/read";
+        http.Request.QueryString = new QueryString(part switch
+        {
+            "query value" => "?a=%1F",
+            "query key" => "?%1F=1",
+            "named query value" => "?path=%1E",
+            _ => "?a=1",
+        });
+        http.Request.Headers["X-Tenant"] = part == "header" ? separator : "one";
+
+        KeyableRequestPolicy.SkipIfUnkeyable(context);
+
+        context.EnableOutputCaching.Should().Be(cached);
     }
 
     private static async Task ReadTogetherAsync(
