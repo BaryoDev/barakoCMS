@@ -143,34 +143,81 @@ public class ConfigTestModuleKindsTests
         failure.Actual.Should().NotBe(ConfigTestModuleKinds.TimedOut);
     }
 
-    [Fact]
-    public async Task The_calls_of_one_case_share_the_one_time_a_case_has()
+    private const int Three = 3;
+
+    /// <summary>Three kinds that each wait until they are cut off, and a case that names all of them.</summary>
+    private static (ConfigTestKinds Kinds, TestCaseExpect Expect) ThreeThatWait(Action onCall)
     {
-        var judged = 0;
         var registry = new ModuleConfigTestRegistry();
         var module = new Adds("Kit", t =>
         {
-            for (var i = 0; i < 3; i++)
+            for (var i = 0; i < Three; i++)
             {
                 t.AddExpectation($"Kit.k{i}", new Answers(async token =>
                 {
-                    Interlocked.Increment(ref judged);
+                    onCall();
                     await Task.Delay(Timeout.Infinite, token);
                     return [];
                 }));
             }
         });
         module.ConfigureConfigTests(registry.For(module));
-        var expect = new TestCaseExpect { Extra = Enumerable.Range(0, 3).ToDictionary(i => $"Kit.k{i}", _ => JsonSerializer.SerializeToElement(new { })) };
+        var expect = new TestCaseExpect { Extra = Enumerable.Range(0, Three).ToDictionary(i => $"Kit.k{i}", _ => JsonSerializer.SerializeToElement(new { })) };
+        return (registry.Kinds, expect);
+    }
 
-        var failures = await ConfigTestModuleKinds.JudgeAsync(registry.Kinds, expect, Nothing(), new CaseBudget(TimeSpan.FromMilliseconds(600)), NullLogger.Instance, Ct);
+    /// <summary>A clock that does not move, so a budget on it is used up only by a call that was cut off.</summary>
+    private sealed class StoppedClock : TimeProvider
+    {
+        public override long GetTimestamp() => 0;
+    }
 
-        // The first kind waits the whole time a case has and is cut off. The time is then used up, so the other two are not started.
-        // Each with its own 600 ms would start all three and time all three out. This holds on any machine speed: no time is measured.
-        failures.Should().HaveCount(3);
+    [Fact]
+    public async Task The_calls_of_one_case_share_the_one_time_a_case_has()
+    {
+        var judged = 0;
+        var total = TimeSpan.FromMilliseconds(100);
+        var budget = new CaseBudget(total, clock: new StoppedClock());
+        var (kinds, expect) = ThreeThatWait(() => Interlocked.Increment(ref judged));
+
+        var failures = await ConfigTestModuleKinds.JudgeAsync(kinds, expect, Nothing(), budget, NullLogger.Instance, Ct);
+
+        // The clock does not move, so only the cut-off of the first call can use the time up, and the other two are then not
+        // started. A thread pool that reaches the first call after its cut-off never runs the kind, so the count can be 0.
+        failures.Should().HaveCount(Three);
         failures.Count(f => f.Actual == ConfigTestModuleKinds.TimedOut).Should().Be(1);
         failures.Count(f => f.Actual == ConfigTestModuleKinds.NotStarted).Should().Be(2);
-        judged.Should().Be(1);
+        failures.Select(f => f.Actual).Should().Equal(ConfigTestModuleKinds.TimedOut, ConfigTestModuleKinds.NotStarted, ConfigTestModuleKinds.NotStarted);
+        Volatile.Read(ref judged).Should().BeLessThanOrEqualTo(1);
+        budget.Remaining.Should().Be(TimeSpan.Zero);
+
+        budget.Restart();
+
+        budget.Remaining.Should().Be(total);
+    }
+
+    [Fact]
+    public async Task A_kind_that_ends_its_own_wait_leaves_the_time_of_the_case()
+    {
+        var budget = new CaseBudget(Time, clock: new StoppedClock());
+
+        var failures = await JudgeWith(new Answers(_ => throw new OperationCanceledException()), budget);
+
+        failures.Should().ContainSingle().Which.Actual.Should().Be(ConfigTestModuleKinds.Threw);
+        budget.Remaining.Should().Be(Time);
+    }
+
+    [Fact]
+    public async Task A_run_that_is_stopped_during_a_call_leaves_the_time_of_the_case()
+    {
+        using var stopped = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var budget = new CaseBudget(Time, clock: new StoppedClock());
+        var (kinds, expect) = ThreeThatWait(stopped.Cancel);
+
+        var judge = () => ConfigTestModuleKinds.JudgeAsync(kinds, expect, Nothing(), budget, NullLogger.Instance, stopped.Token);
+
+        await judge.Should().ThrowAsync<OperationCanceledException>();
+        budget.Remaining.Should().Be(Time);
     }
 
     [Fact]

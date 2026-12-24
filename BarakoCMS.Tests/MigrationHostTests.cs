@@ -65,6 +65,10 @@ public class MigrationHostTests
         status.ExitCode.Should().Be(0, $"output:\n{Truncate(status.Output)}");
         (await database.IsTrueAsync("select to_regclass('public.mt_doc_users') is not null"))
             .Should().BeTrue("after recording the migrations the command creates the tables the build declares");
+        (await database.IsTrueAsync("select to_regclass('public.mt_doc_contents_idx_slug_key') is not null"))
+            .Should().BeTrue("a new content table gets the slug key index with it");
+        (await database.IsTrueAsync("select to_regclass('public.mt_doc_contents_idx_list') is not null"))
+            .Should().BeTrue("and the list index with it");
     }
 
     /// <summary>

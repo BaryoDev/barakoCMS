@@ -130,6 +130,17 @@ public class MigrationSkipQueryTests
             + ImmutableTimestamp,
             ValidIndex("mt_doc_contents_idx_content_type_created_at_tenant")),
 
+        // The content table with no slug key column, as 5.9 left it. The file adds the column and its index.
+        ["core/6.0.0/content-slug-key"] = (
+            "create table public.mt_doc_contents (tenant_id varchar not null default '*DEFAULT*', id uuid not null, data jsonb not null);",
+            ValidIndex("mt_doc_contents_idx_slug_key")),
+
+        // The same table. The file adds the slug key and the list columns, and skips only with both indexes valid.
+        ["core/6.0.0/content-list-columns"] = (
+            "create table public.mt_doc_contents (tenant_id varchar not null default '*DEFAULT*', id uuid not null, data jsonb not null);",
+            "select count(*) = 2 from pg_index where indisvalid and indexrelid in "
+            + "(to_regclass('public.mt_doc_contents_idx_slug_key'), to_regclass('public.mt_doc_contents_idx_list'))"),
+
         // The link mark table with no index on the entry a link moved, as 5.9 left it. The file adds it.
         ["core/6.0.0/action-link-use-content-id-index"] = (
             "create table public.mt_doc_action_link_uses (tenant_id varchar not null default '*DEFAULT*', id uuid not null, data jsonb not null);",

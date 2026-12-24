@@ -24,21 +24,28 @@ public class ServiceConformanceTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static ConformanceOptions OptionsFor(FakeBarako sink) => new()
+    // The check waits well past the reference service's own 2 second write timeout. A stall of over 2 seconds inside the
+    // service can still fail a run. A passing check does not wait this long: it ends when the reply or the write arrives.
+    private static readonly TimeSpan Patient = TimeSpan.FromSeconds(30);
+
+    // For the service with no write timeout, whose slow-write check ends only at the limit and so takes all of it.
+    private static readonly TimeSpan Reached = TimeSpan.FromSeconds(5);
+
+    private static ConformanceOptions OptionsFor(FakeBarako sink, ServiceDefect defect = ServiceDefect.None) => new()
     {
         Secret = ReferenceService.Secret,
         Tenant = ReferenceService.Tenant,
         MessageType = "pay.compute",
         Payload = { ["entryId"] = "e-1", ["hours"] = "10", ["rate"] = "100" },
         Sink = sink,
-        AttemptTimeout = TimeSpan.FromSeconds(5),
+        AttemptTimeout = defect == ServiceDefect.NoWriteTimeout ? Reached : Patient,
     };
 
     private static async Task<ConformanceReport> RunAgainstAsync(ServiceDefect defect, Action<ConformanceOptions>? tweak = null)
     {
         await using var sink = await FakeBarako.StartAsync();
         await using var service = await ReferenceService.StartAsync(sink, defect);
-        var options = OptionsFor(sink);
+        var options = OptionsFor(sink, defect);
         tweak?.Invoke(options);
         return await ServiceConformance.RunAsync(service.Client, options, cancellationToken: Ct);
     }

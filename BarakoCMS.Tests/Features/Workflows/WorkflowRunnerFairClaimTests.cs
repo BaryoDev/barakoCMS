@@ -334,6 +334,37 @@ public class WorkflowRunnerFairClaimTests
     [Fact]
     public async Task The_partition_scan_filter_uses_the_status_index()
     {
+        var plan = await PlanWithoutSeqScanAsync(WorkflowRunner.UnfinishedFilter);
+
+        WorkflowRunner.PartitionsWithWorkSql.Should().EndWith(WorkflowRunner.UnfinishedFilter,
+            "the plan above has to be for the filter the runner sends");
+        plan.Should().NotBeEmpty();
+        plan.Should().Contain(line => line.TrimStart().StartsWith("Index Cond:") && line.Contains("((data ->> 'Status'::text))::integer"),
+            "the Status cast in the filter has to be served as an index condition");
+    }
+
+    /// <summary>
+    /// The filter of the due query can be served by an index on Status, so finished runs need not be read.
+    /// </summary>
+    /// <remarks>
+    /// The filter alone, for the reason <see cref="The_partition_scan_filter_uses_the_status_index"/> gives,
+    /// and it says nothing about which plan a large table gets.
+    /// </remarks>
+    [Fact]
+    public async Task The_due_run_filter_uses_the_status_index()
+    {
+        var plan = await PlanWithoutSeqScanAsync(WorkflowRunner.DueWorkFilter, DateTimeOffset.UtcNow);
+
+        WorkflowRunner.PartitionsWithDueWorkSql.Should().EndWith(WorkflowRunner.DueWorkFilter,
+            "the plan above has to be for the filter the runner sends");
+        plan.Should().NotBeEmpty();
+        plan.Should().Contain(line => line.TrimStart().StartsWith("Index Cond:") && line.Contains("((data ->> 'Status'::text))::integer"),
+            "the Status cast in the filter has to be served as an index condition");
+    }
+
+    /// <summary>The plan of reading the runs that pass the filter, with sequential scans switched off.</summary>
+    private async Task<List<string>> PlanWithoutSeqScanAsync(string filter, DateTimeOffset? now = null)
+    {
         await using var conn = Store.Storage.Database.CreateConnection();
         await conn.OpenAsync(Ct);
         await using var tx = await conn.BeginTransactionAsync(Ct);
@@ -344,23 +375,21 @@ public class WorkflowRunnerFairClaimTests
             await off.ExecuteNonQueryAsync(Ct);
         }
 
-        var plan = new List<string>();
-        await using (var explain = conn.CreateCommand())
+        await using var explain = conn.CreateCommand();
+        explain.CommandText = "explain select id from public.mt_doc_workflow_runs where " + filter;
+        if (now is { } at)
         {
-            explain.CommandText =
-                "explain select id from public.mt_doc_workflow_runs where " + WorkflowRunner.UnfinishedFilter;
-            await using var reader = await explain.ExecuteReaderAsync(Ct);
-            while (await reader.ReadAsync(Ct))
-            {
-                plan.Add(reader.GetString(0));
-            }
+            explain.Parameters.Add(new Npgsql.NpgsqlParameter("now", at.ToUniversalTime()));
         }
 
-        WorkflowRunner.PartitionsWithWorkSql.Should().EndWith(WorkflowRunner.UnfinishedFilter,
-            "the plan above has to be for the filter the runner sends");
-        plan.Should().NotBeEmpty();
-        plan.Should().Contain(line => line.TrimStart().StartsWith("Index Cond:") && line.Contains("((data ->> 'Status'::text))::integer"),
-            "the Status cast in the filter has to be served as an index condition");
+        var plan = new List<string>();
+        await using var reader = await explain.ExecuteReaderAsync(Ct);
+        while (await reader.ReadAsync(Ct))
+        {
+            plan.Add(reader.GetString(0));
+        }
+
+        return plan;
     }
 
     /// <summary>

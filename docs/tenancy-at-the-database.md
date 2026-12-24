@@ -126,7 +126,9 @@ The workflow runner, the job queue worker, the workflow run and webhook delivery
 and the startup pass that encrypts stored workflow credentials work across every tenant. With
 enforcement off each of them starts from one query that reads across tenants: the job queue reads
 every tenant's rows in it, and the others use it to list the partitions that hold rows, then work
-through those one at a time. With it on they cannot, because that query runs outside any tenant and
+through those one at a time. The workflow runner and its backlog count, the outbox sender and the
+build hook sweep also ask once which tenants have work due, and visit only those, which keeps the number
+of queries flat as idle tenants are added, not their cost. With it on they cannot, because that query runs outside any tenant and
 the policy holds it to one, so they list tenants from the registry instead: every `Tenant`, active
 or not, plus the default partition. Two consequences:
 

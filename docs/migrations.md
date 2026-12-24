@@ -82,7 +82,8 @@ A host built from the NuGet packages answers the command when its `Program.cs` e
 `Environment.ExitCode = await app.RunBarakoCommandsAsync(args);`, as both hosts in this repository
 do. That call also runs `db-assert`, `db-patch` and `db-apply`, and serves when no command is named.
 A host that still ends with `app.RunJasperFxCommands(args)` has no `db-migrate`, though its start
-log will name the command: change that line first.
+log will name the command: change that line first. Its `db-assert` also does not report an extra column
+or index on `mt_doc_contents`.
 
 ## What a run does
 
@@ -108,6 +109,10 @@ Step 8 creates and nothing else. A table that exists is not read for change and 
 extra or missing index or a changed column on it is left as it is and `db-assert` still fails on it.
 That is real drift: fix it with a migration file or `db-patch`. A new document type in a release
 therefore no longer shows up as outstanding in `db-assert`.
+
+An extra column or index on `mt_doc_contents` is the exception to the last part. `db-patch`,
+`db-apply` and a start never drop one, so drop it by hand. `db-assert` names it and exits 1. The
+`slug_key` column and its index belong there.
 
 What commits together: a file and its row. If the file fails, or the process dies part way through
 it, the transaction rolls back, there is no row, and the next run starts that file from the top.
@@ -291,9 +296,90 @@ above.
 rollback only drops it. Without the file an upgraded database still answers, and each read scans the tenant's marks. It is
 built with `CONCURRENTLY`, so run it with the API stopped like every upgrade file.
 
+`migrations/6.0.0/content-slug-key.sql` adds the `slug_key` column to the content table, and the index that a read by slug
+and the slug check on create use. `migrations/6.0.0/content-list-columns.sql` adds the four `list_` columns and the index
+`mt_doc_contents_idx_list` that a plain public list (no filter, sort, near or `changedSince`) is read and counted from. It
+adds the slug key too when it is missing, so an upgrade from 5.x rewrites the table once: `db-migrate` runs it first and
+records `content-slug-key` as already done. By hand, apply `content-list-columns.sql` before the slug file, or the table
+is rewritten twice. `content-list-vacuum.sql` then runs `VACUUM (ANALYZE)` on the content table, outside a transaction, so
+the count of a list can be answered from the index.
+
+`migrations/6.0.0/content-list-counts.sql` adds `barako_list_counts`, the total of each plain public list: published
+Public and Members entries counted for each tenant, type and sensitivity. Triggers on the content table keep it in the
+transaction of each write, so a change is in the total on the next read. The file locks out writes of contents while it
+counts every entry once. With the tenant wall on it also lifts row security for that count and puts it back before it
+commits, which holds reads of contents until then. Run it after `content-list-columns.sql`, as the owner of the content
+table (`db-migrate` as the app role is). A role that cannot see every tenant's entries stops with an error and nothing
+changes. A new database gets the same objects with its content table. Without the file an upgraded database still
+answers, and each total is counted from the list index as before.
+
+The totals follow every write that fires triggers, `TRUNCATE` and `COPY` included. Only those triggers and the rebuild
+write them: a row that a statement sent to `barako_list_counts` itself inserts or updates is skipped, so a data-only
+restore of both tables adds up without `--disable-triggers`. The totals do not follow entries written with triggers off:
+`session_replication_role = replica`, logical replication into this database, a data-only restore of the content table
+alone with `--disable-triggers`, or a trigger someone disabled. Nor do they follow rows deleted from
+`barako_list_counts` by hand. After any of those, count again as the owner of the content table, then restart the API.
+Writes of entries wait while it runs, and with the tenant wall on reads wait too:
+
+```sql
+select public.barako_list_counts_rebuild();
+```
+
+The API checks the table, the four triggers on the content table and the guard on the totals table
+(`barako_list_counts_guard`) when `ApplyMartenSchemaAsync` runs, and counts as before when one is missing or disabled.
+It does not check again while it runs: a trigger disabled after the start leaves totals behind until the rebuild, a
+guard disabled after the start lets a restore or a write by hand change a total, and a table dropped after the start
+fails every plain public list until the API restarts. The role the API connects as needs `select`, `insert`, `update`,
+`delete` and `truncate` on `barako_list_counts`, or every write of an entry fails. A migration of your own that lifts
+`FORCE ROW LEVEL SECURITY` on the content table to change the type, status or sensitivity of entries across tenants has
+to lift it on `barako_list_counts` too, and force it again, or its write is refused by the policy of the totals table.
+
+Adding the columns rewrites the table and holds an exclusive lock until it is done, so stop the API first, leave free
+disk for a second copy of the table, and expect the time to grow with the number of entries. Without the files an
+upgraded database still answers, and each of those reads scans the type. The API decides which query to send when
+`ApplyMartenSchemaAsync` runs, so restart it after applying them. A host of your own whose `Program.cs` does not call
+`ApplyMartenSchemaAsync` keeps the old queries, with or without the files.
+
+`rollback-content-list-counts.sql` drops the totals table, its triggers and functions; alone it turns a public list
+back to counting. `rollback-content-slug-key.sql` drops the slug index, its column and two functions, and
+`rollback-content-list-columns.sql` drops the list index, the four columns, their function and the totals triggers, which
+read those columns. Run all three, in that order, before starting an older image, which refuses to start while any of the
+columns is there. Then remove the rows from the 6.0 image with `db-migrate --forget` for
+`core/6.0.0/content-list-columns`, `core/6.0.0/content-list-counts`, `core/6.0.0/content-list-vacuum` and
+`core/6.0.0/content-slug-key`.
+
 Upgrade every node before a workflow with a `Wait` step is saved. A node from a release without the
 step cannot run one: the step fails with "No handler is registered for action type 'Wait'", and a
 run parked by a newer node is not resumed by it.
+
+## The slug key after a collation library upgrade
+
+`slug_key` holds the first 200 characters of the content type and of the slug, lower cased by Postgres when the entry
+was written. An upgrade of the collation library (a new base image under the same data volume, for one) can change what
+`lower()` answers for some characters. An entry whose stored key no longer matches is then not found by its slug until
+its row is written again, and the uniqueness check can accept a second entry with that slug. To recompute every key, stop the API and run this as the app role:
+
+```sql
+DO $refresh$
+DECLARE
+    walled boolean;
+BEGIN
+    LOCK TABLE public.mt_doc_contents IN ACCESS EXCLUSIVE MODE;
+    SELECT c.relforcerowsecurity INTO walled FROM pg_class c WHERE c.oid = 'public.mt_doc_contents'::regclass;
+    IF walled THEN
+        ALTER TABLE public.mt_doc_contents NO FORCE ROW LEVEL SECURITY;
+    END IF;
+    UPDATE public.mt_doc_contents SET data = data;
+    IF walled THEN
+        ALTER TABLE public.mt_doc_contents FORCE ROW LEVEL SECURITY;
+    END IF;
+END
+$refresh$;
+```
+
+The two `ALTER TABLE` lines are needed with [the tenant wall](tenancy-at-the-database.md): without them the statement
+runs outside any tenant, updates no rows and reports no error. The update writes a new copy of every row, so leave the
+free disk the file that added the column needed. A dump and restore computes the keys again by itself.
 
 ## Applying a file by hand
 
