@@ -27,7 +27,8 @@ internal sealed class SampleSchools(
         try
         {
             await StartedAsync(ct);
-            using var http = new HttpClient { BaseAddress = OwnAddress() };
+            using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false };
+            using var http = new HttpClient(handler) { BaseAddress = OwnAddress() };
             foreach (var school in Schools)
             {
                 logger.LogInformation("{Outcome}", await FillAsync(http, school, password, ct));
