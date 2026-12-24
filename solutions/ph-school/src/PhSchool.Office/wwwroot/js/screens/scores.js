@@ -81,6 +81,8 @@ function grid(page, items, edit) {
   const send = once((rows, key) => put(`/api/schools/classes/${page.cls.id}/scores`, { scores: rows.map(({ itemId, enrolmentId, points, was }) => ({ itemId, enrolmentId, points, was })) }, key));
 
   const cameWithGrade = page.cameWithGrade();
+  // The section a learner left can still correct what was given before that day.
+  const wasHere = (learner, item) => learner.status !== 'Moved' || item.GivenOn < learner.leftOn;
   const excused = excusedCells(page.excuses, cellName);
 
   const showCount = () => {
@@ -94,7 +96,7 @@ function grid(page, items, edit) {
   const cell = (item, learner, c) => {
     const name = cellName(item.id, learner.enrolmentId);
     if (excused.has(name)) return h('td.excused', null, 'Excused');
-    if (!edit || learner.status === 'Moved' || cameWithGrade.has(learner.enrolmentId)) return h('td', null, were.get(name) ?? '');
+    if (!edit || !wasHere(learner, item) || cameWithGrade.has(learner.enrolmentId)) return h('td', null, were.get(name) ?? '');
     const box = h('input', {
       inputmode: 'decimal', autocomplete: 'off', value: were.get(name) ?? '', 'aria-label': `${learner.displayName}, ${item.Title}, out of ${item.HighestPossibleScore}`, 'data-c': c,
       oninput: () => { note(box, null); showCount(); },

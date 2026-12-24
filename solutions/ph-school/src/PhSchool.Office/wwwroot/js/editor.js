@@ -88,12 +88,13 @@ function blamed(problem, field, fields) {
 /*
  * A form for one entry of a type, drawn from what the server says the type holds.
  * `fixed` is set without asking, `leaveOut` is not shown, `lockedAfter` cannot be changed once saved, `onlyLater`
- * is shown only then, and `must` is needed here though the type can be saved without it.
+ * is shown only then, `onlyWhen` only when what is stored says so, and `must` is needed here though the type can be saved without it.
  * What the server refuses without naming a box is said at the box `blame`.
  */
-export async function editor({ type, id, fixed = {}, leaveOut = [], lockedAfter = [], onlyLater = [], must = [], values = {}, only, blame, action, after, cancel, ...words }) {
+export async function editor({ type, id, fixed = {}, leaveOut = [], lockedAfter = [], onlyLater = [], onlyWhen = {}, must = [], values = {}, only, blame, action, after, cancel, ...words }) {
   const [definition, existing] = await Promise.all([shape(type), id ? open(id) : null]);
-  const hidden = [...Object.keys(fixed), ...leaveOut, ...(id ? lockedAfter : onlyLater)];
+  const notNow = Object.keys(onlyWhen).filter(name => !existing || !onlyWhen[name](existing.data));
+  const hidden = [...Object.keys(fixed), ...leaveOut, ...notNow, ...(id ? lockedAfter : onlyLater)];
   const fields = await Promise.all(definition.fields
     .filter(f => !hidden.includes(f.name) && (!only || only.includes(f.name)))
     .map(f => must.includes(f.name) ? { ...f, isRequired: true } : f)

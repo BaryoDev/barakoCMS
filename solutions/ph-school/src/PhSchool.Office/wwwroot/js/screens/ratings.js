@@ -24,6 +24,9 @@ export async function ratingsPart(page) {
   const wholeYear = () => all('year-end-rating', { Class: cls.id });
   const [given, year] = (await Promise.all([termOnly(), isLast ? wholeYear() : []])).map(standing);
   const came = page.cameWithGrade();
+  // The section a learner left can still correct a rating of a term they were there in.
+  const wasHere = l => l.status !== 'Moved' || term.StartsOn < l.leftOn;
+  const cameWith = l => page.sheet.answer.learners.find(x => x.enrolmentId === l.enrolmentId)?.grades.find(g => g.term === term.Number)?.rating?.code;
   const mayWrite = page.mayWrite && page.office.me.creates('learning-rating') && !page.isLocked();
   const codes = page.sheet.answer.ratings;
   const wordsOf = code => code && `${code}, ${codes.find(c => c.code === code)?.words ?? ''}`;
@@ -33,7 +36,7 @@ export async function ratingsPart(page) {
   const rows = page.learners.map(l => {
     const own = given.find(r => r.Enrolment === l.enrolmentId);
     const end = year.find(r => r.Enrolment === l.enrolmentId);
-    return { l, code: own?.Code ?? '', narrative: own?.Narrative ?? '', end: end?.Code ?? '', was: spelled(own?.Code, own?.Narrative ?? ''), wasEnd: end?.Code ?? '', open: mayWrite && l.status !== 'Moved', came: came.has(l.enrolmentId) };
+    return { l, code: own?.Code ?? '', narrative: own?.Narrative ?? '', end: end?.Code ?? '', was: spelled(own?.Code, own?.Narrative ?? ''), wasEnd: end?.Code ?? '', open: mayWrite && wasHere(l), came: came.has(l.enrolmentId) };
   });
   const now = r => spelled(r.code.trim(), r.narrative.trim());
   const termDiffers = r => r.open && !r.came && (now(r) !== r.was || (!r.code.trim() && r.narrative.trim() !== ''));
@@ -53,8 +56,8 @@ export async function ratingsPart(page) {
   };
 
   const line = r => h('li.rated', { 'data-enrolment': r.l.enrolmentId },
-    h('span.name', null, r.l.displayName, r.l.status !== 'Enrolled' && h('small', null, statusWords(r.l.status)), r.came && h('small', null, 'Came with a rating')),
-    !r.open ? h('div', null, h('b', null, wordsOf(r.code) || 'No rating yet'), r.narrative && h('p', null, r.narrative), isLast && h('p', null, `For the whole year: ${wordsOf(r.end) || 'no rating yet'}`))
+    h('span.name', null, r.l.displayName, r.l.status !== 'Enrolled' && h('small', null, statusWords(r.l.status)), r.came && h('small', null, 'Came with a rating', cameWith(r.l) && [': ', h('b', null, wordsOf(cameWith(r.l)))])),
+    !r.open ? h('div', null, !r.came && h('b', null, wordsOf(r.code) || 'No rating yet'), r.narrative && h('p', null, r.narrative), isLast && h('p', null, `For the whole year: ${wordsOf(r.end) || 'no rating yet'}`))
       : h('div.rating', null,
         !r.came && [h('label', null, 'Rating', codeBox(r, 'code', 'Rating')),
           h('label.words', null, h('span', null, 'What the learner can do ', h('span.optional', null, '(if any)')), r.narrativeBox = h('textarea', { value: r.narrative, maxlength: 1000, 'aria-label': `What ${r.l.displayName} can do`, oninput: typed(r, 'narrative') }))],

@@ -104,6 +104,35 @@ async function rightChild(world, t) {
   await c.end();
 }
 
+async function correctedBill(world, t) {
+  const { api, made, year } = await start(world, t);
+  const [, second] = await twinsOf(world, t);
+  const statement = await made('billing-statement', { SchoolYear: year, Program: 'sample-voucher', Number: `TAMA-${world.run}`, BilledOn: '2027-08-02', PaidOn: '2027-09-06' });
+  const line = await made('billing-line', { Statement: statement, Learner: second.learner, GradeLevel: 9, Amount: 100, Status: 'paid', ReceivedAmount: 100, ReceivedOn: '2027-09-06' });
+  const o = await t.office('cashier');
+  const { page } = o;
+  await o.tab('Vouchers');
+  await t.press(page, '[data-part=billings]');
+  await t.press(page, `[data-billing="${statement}"]`);
+  await t.press(page, '#table-billing-line button');
+  t.is('what the server writes is not asked', await page.locator('[data-field=ReceivedBefore]').count(), 0);
+  await o.field('ReceivedAmount', '90.50');
+  await t.press(page, '.panel button[type=submit]');
+  t.ok('a paid line changes only with a reason', (await t.text(page, '.panel .message')).includes('changed only with a reason'));
+  t.is('and the amount stays typed', await page.inputValue('[data-field=ReceivedAmount]'), '90.50');
+  await o.field('CorrectionReason', 'Sample: the bank paper says less');
+  await o.shot('correct-a-paid-line');
+  await t.press(page, '.panel button[type=submit]');
+  await t.saved(page);
+  o.refusals++;
+  t.is('the new amount is saved', (await api.get(`/api/contents/${line}`)).data.ReceivedAmount, 90.5);
+  const before = await page.locator('[data-before]').allInnerTexts();
+  t.ok('with what it was before and why', before.length === 1 && before[0].includes('100') && before[0].includes('Sample: the bank paper says less'));
+  t.ok('and no id', !/[0-9a-f]{8}-[0-9a-f]{4}/.test(before.join()));
+  await o.shot('corrected-line');
+  await o.end();
+}
+
 // The server saves, the answer never arrives, the person changes something and presses again.
 async function postedOnce(world, t) {
   const { learner, enrolment } = (await twinsOf(world, t))[1];
@@ -386,4 +415,4 @@ async function tabLeftBehind(world, t) {
   t.is('and forgets the session', await page.evaluate(() => sessionStorage.length), 0);
 }
 
-module.exports = { keepsWhatIsStored, rightChild, postedOnce, usedReceipt, steppedOnce, strangeDates, busyOffice, fewRequests, measuredWrong, anotherPerson, tabLeftBehind };
+module.exports = { keepsWhatIsStored, rightChild, correctedBill, postedOnce, usedReceipt, steppedOnce, strangeDates, busyOffice, fewRequests, measuredWrong, anotherPerson, tabLeftBehind };
