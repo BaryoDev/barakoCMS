@@ -25,7 +25,7 @@ async function years(office) {
     office.year && await recordList(office, {
       type: 'school-term', title: `Terms of ${yearName(office.year.StartYear)}`, one: 'a term', ...inYear(office), sort: (a, b) => a.Number - b.Number,
       note: 'Teachers type scores for one term at a time.',
-      columns: [{ label: 'Term', cell: t => t.Name }, { label: 'Number', cell: t => String(t.Number) }, { label: 'First day', cell: t => shortDate(t.StartsOn) }, { label: 'Last day', cell: t => shortDate(t.EndsOn) }],
+      columns: [{ label: 'Term', cell: t => t.Name }, { label: 'Number', cell: t => String(t.Number) }, { label: 'First day', cell: t => shortDate(t.StartsOn) }, { label: 'Last day', cell: t => shortDate(t.EndsOn) }, { label: 'Class days', num: true, cell: t => t.ClassDays == null ? 'Not set' : String(t.ClassDays) }],
     }),
     office.year && office.me.reads('grading-policy') && await recordList(office, {
       type: 'grading-policy', title: `How grades are worked out in ${yearName(office.year.StartYear)}`, one: 'the grading rules', most: 1, ...inYear(office),

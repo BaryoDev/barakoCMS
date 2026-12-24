@@ -18,7 +18,8 @@ The second needs Docker running.
 This starts the whole system on one computer with two made-up schools in it, so you can try it. It is
 not ready for real learners. Classes, scores, term grades, report cards and awards work, but SF5 and SF10 have no
 grades yet, some grading rules are our reading of the DepEd order and are marked as such in every answer, and
-DepEd has not seen it. Please do not type in a real child's details.
+DepEd has not seen it. Please do not type in a real child's details. What a school settles first, and how it tries
+one class for one term, is in [docs/first-term.md](docs/first-term.md).
 
 You need Docker Desktop (Windows or Mac) or Docker with the compose plugin (Linux), about 5 GB of
 free disk space, and the internet for the first start. In a terminal, go to this folder's `run` folder.
@@ -41,8 +42,8 @@ sample-two "errors":1,"warnings":0
 
 Open http://localhost:8080 in a browser. Type `sample-one` as the short name of the school, a staff name from
 "Signing in" below such as `cashier@sample-one.example`, and the "sample staff" password. Each person sees only
-the screens of their role: learners and enrolment, payments and fees, classes and scores, attendance, vouchers,
-official forms and school set-up.
+the screens of their role: learners and enrolment, payments and fees, classes, scores and grades, report cards,
+attendance, vouchers, official forms and school set-up. `admin` also has Staff, and everybody has My account.
 
 The list of everything the server can do is at http://localhost:8080/swagger. If another program uses port
 8080, set `SCHOOL_PORT` to another number before you start it. It answers only on this computer. Do not
@@ -177,20 +178,41 @@ docker compose exec postgres pg_restore -U postgres -d school --clean --if-exist
 docker compose up --detach --wait
 ```
 
+The passwords of the people are in the copy, that of `admin` too. On another computer `docker compose run --rm
+passwords` shows a new password for `admin`, and after putting the copy back only the old one works. So keep the old one.
+
+To see whether a copy opens without touching the records, put it in a second database and count:
+
+```
+docker compose cp ./school.dump postgres:/tmp/school.dump
+docker compose exec postgres createdb -U postgres trial
+docker compose exec postgres pg_restore -U postgres -d trial --single-transaction /tmp/school.dump
+docker compose exec postgres psql -U postgres -d trial -c "select count(*) from mt_doc_contents"
+docker compose exec postgres psql -U postgres -d school -c "select count(*) from mt_doc_contents"
+docker compose exec postgres dropdb -U postgres trial
+docker compose exec postgres rm /tmp/school.dump
+```
+
+The two numbers are the same when nobody worked since the copy was made.
+
 ### Updating
 
 Back up, get the new version of this folder, and start it with the first command again. Then, signed in
 to each school as `admin`, send `POST /api/schools/setup`. It adds the record types and fields the new
 version needs, never changes or removes what is there, and answers with what it added and what it left.
+On the screen this is Staff, "Add what this version needs".
 
 ### A school of your own
 
-Set `SAMPLE_SCHOOLS` to `false` before the first start to leave the made-up schools out. Then as `admin`:
+Set `SAMPLE_SCHOOLS` to `false` before the first start to leave the made-up schools out. Then open the page and:
 
-1. `POST /api/tenants` with a `handle` (the short name for `X-Tenant`) and a `name`.
-2. Sign in again with that school in `X-Tenant`, and send `POST /api/schools/setup`.
-3. `GET /api/roles` shows the roles. `POST /api/tenants/members` with an `email` and `roleIds` adds a
-   person, and `POST /api/users/{id}/password` with a `newPassword` sets their first password.
+1. Sign in as `admin` with the short name you want for the school, such as `kunwari-school`. It says that there is
+   no such school yet. Type its full name and press "Make this school".
+2. Under Staff, press "Add a person" for each person, with a role and a first password. They change it under My account.
+
+A program does the same with `POST /api/tenants` (a `handle` and a `name`), `POST /api/schools/setup` with the new
+short name in `X-Tenant`, `POST /api/tenants/members` (an `email` and `roleIds` from `GET /api/tenants/members/roles`)
+and `POST /api/users/{id}/password`.
 
 ### One person taking both steps
 
@@ -208,3 +230,8 @@ the first command. `Enrol` and `CancelEnrolment` are the two that change who is 
 
 Sign-in is also looser than usual, 60 tries in 15 minutes instead of 5, because everyone in one office
 looks like the same computer to it. That is `RateLimiting:Auth` in the same file.
+
+A school with more than about 50 staff who sign in at about the same time should raise it, or some of them are
+told to wait. In `run/PhSchool.Run/school.json`, set `RateLimiting:Auth:PermitLimit` to 200, and add
+`RateLimiting:Refresh` with a `PermitLimit` of 200 and a `WindowSeconds` of 900, since each open page renews its
+sign-in about every 15 minutes. Then start it again with the first command.

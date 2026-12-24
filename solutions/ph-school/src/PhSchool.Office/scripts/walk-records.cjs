@@ -13,8 +13,7 @@ async function vouchers(world, t) {
     const answer = await api.get('/api/schools/vouchers/check?schoolYear=2027&asOf=2027-12-01');
     t.ok('the check finds something', answer.findings.length > 0);
     t.is(`${role}: findings`, await page.locator('.finding').evaluateAll(all => all.map(f => f.dataset.code).sort()), answer.findings.map(f => f.code).sort());
-    const lines = (await api.all('billing-line')).length;
-    t.ok(`${role}: what was checked, and the counts`, new RegExp(`^Checked ${lines} billing lines? of \\d+ bills?.*\\. ${answer.errors} mistake`).test(await t.text(page, '#check-counts')));
+    t.ok(`${role}: what was checked, and the counts`, (await t.text(page, '#check-counts')).startsWith(`Checked ${answer.checked.billingLines} billing line${answer.checked.billingLines === 1 ? '' : 's'} of ${answer.checked.billings} bill${answer.checked.billings === 1 ? '' : 's'} against ${answer.checked.enrolments} enrolment${answer.checked.enrolments === 1 ? '' : 's'}. ${answer.errors} mistake`));
     t.ok(`${role}: no ids in the sentences`, !/[0-9a-f]{8}-[0-9a-f]{4}/.test(await t.text(page, '#check')));
     await o.shot('check');
     if (role === 'registrar') {

@@ -3,7 +3,7 @@ async function teacher(world, t) {
   const o = await t.office('teacher');
   const { page } = o;
   const api = await t.signInToApi('sample-one', 'teacher');
-  t.is('tabs of a teacher', await page.locator('#tabs a').allInnerTexts(), ['Classes', 'Attendance']);
+  t.is('tabs of a teacher', await page.locator('#tabs a').allInnerTexts(), ['Classes', 'Attendance', 'Report cards']);
   await o.shot('classes');
   await t.press(page, '#classes tr:has-text("Sample Narra") button');
   await page.waitForSelector('[data-part=scores]');

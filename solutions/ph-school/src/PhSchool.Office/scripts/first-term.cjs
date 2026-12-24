@@ -136,7 +136,7 @@ PARTS.learners = async () => {
     await registrar.type('Find a learner by name or whole LRN', last);
     await registrar.sees('0 learners found.');
     await registrar.press('Add a learner');
-    for (const [label, value] of [['Last name', last], ['First name', first], ['Sex', sex], ['Birth date', '2015-03-04']]) await registrar.type(label, value);
+    for (const [label, value] of [['Last name', last], ['First name', first], ['Sex', sex], ['Birth date', '2015-03-04'], ['Middle name', 'Gitna'], ['Mother\u2019s maiden name', 'Kunwaring Dalaga']]) await registrar.type(label, value);
     await registrar.shot();
     await registrar.press('Add the learner', 0);
     await registrar.type('Grade level', 'Grade 7');
@@ -144,6 +144,7 @@ PARTS.learners = async () => {
     await registrar.type('The learner is', 'New to this school');
     await registrar.press('Save the application');
     await registrar.sees('The application is saved.');
+    await addTo(registrar, 'a parent or guardian', [['Name', `Kunwaring magulang ni ${last}`, 0], ['Relationship', 'Mother'], ['Phone', '0000 000 0000']]);
   }
   await registrar.shot();
   await registrar.leave();
@@ -260,7 +261,7 @@ PARTS.checks = async () => {
   await registrar.tab('Official forms');
   await registrar.press('Check for the LIS');
   await registrar.type('Learners of', 'Grade 7 Sampaguita');
-  await registrar.sees('3 learners looked at');
+  await registrar.sees('3 learners looked at: 0 mistakes');
   await registrar.shot();
   await registrar.tab('Vouchers');
   await registrar.sees('Nothing to check yet: no billing lines for this school year.');
@@ -299,7 +300,7 @@ PARTS.mistakes = async () => {
   it = await signIn(at('registrar'), PASSWORD);
   await it.tab('Report cards');
   await it.press(NAMES[0]);
-  await it.sees('The records changed after it was given out.');
+  await it.sees('1 thing in the records is not the same any more');
   await it.shot();
   await giveOut(it, 'First term', 2);
   await it.leave();
@@ -311,6 +312,47 @@ PARTS.mistakes = async () => {
   await it.type('Reason', 'Typed for the wrong learner.');
   await it.press('Void \u20b110,000.00');
   await it.sees('is voided. It stays in the list, crossed out.');
+  // A fee that was charged with a wrong amount: void it, and charge the right one.
+  await it.page.getByRole('button', { name: /^Void Charge/ }).last().click();
+  await it.type('Voided on', '2027-06-14');
+  await it.type('Reason', 'The amount was wrong.');
+  await it.page.locator('#working button[type=submit]').click();
+  await it.quiet();
+  await it.sees('is voided. It stays in the list, crossed out.');
+  await it.press('Add a discount, refund or extra charge');
+  for (const [label, value] of [['What it is', 'Extra charge'], ['Amount in pesos', '4400.50'], ['Date', '2027-06-14'], ['Reference number', 'MEMO-1'], ['What it is for', 'Books, right amount']]) await it.type(label, value);
+  await it.press('Post it');
+  await it.sees('4,400.50 is posted.');
+  await it.shot();
+  await it.leave();
+
+  it = await signIn(at('registrar'), PASSWORD);
+  await openLearner(it, 'Learners', LEARNERS[2][0]);
+  await it.press('Change the details');
+  await it.type('First name', 'Subok Tatlong');
+  await it.press('Save the change');
+  await it.sees('Panggap, Subok Tatlong');
+  await it.press('Finish the year');
+  await it.type('Last day', '2028-03-31');
+  await it.press('Mark the year as completed');
+  await it.press('It was completed by mistake');
+  await it.type('Why it was a mistake', 'Pressed for the wrong learner.');
+  await it.press('Take back the completion');
+  await it.sees('The learner is enrolled again.');
+  await it.press('Change the details');
+  await it.type('First name', LEARNERS[2][1]);
+  await it.press('Save the change');
+  await it.press('Back to all learners');
+  await it.press('Add a learner');
+  for (const [label, value] of [['Last name', 'Doble'], ['First name', 'Subok'], ['Sex', 'Male'], ['Birth date', '2015-03-04']]) await it.type(label, value);
+  await it.press('Add the learner');
+  await it.type('Grade level', 'Grade 7');
+  await it.type('The learner is', 'New to this school');
+  await it.press('Save the application');
+  await it.press('Cancel this');
+  await it.type('Reason', 'Entered twice.');
+  await it.press('Cancel it');
+  await it.sees('The learner is cancelled.');
   await it.leave();
 
   it = await signIn('admin', adminPassword);
@@ -327,7 +369,8 @@ PARTS.year = async () => {
     await it.page.locator('tr', { hasText: name }).getByRole('button', { name: /^Change/ }).click();
     await it.quiet();
     await it.type('Class days', '1');
-    await it.press('Save');
+    await it.press('Save the change');
+    await it.sees(/ is saved\./);
   }
   await it.leave();
   it = await signIn(at('teacher'), PASSWORD);
@@ -359,7 +402,7 @@ PARTS.year = async () => {
 (async () => {
   browser = await chromium.launch();
   let failed = null;
-  const only = process.env.GUIDE_PARTS?.split(',');
+  const only = process.env.GUIDE_PARTS ? process.env.GUIDE_PARTS.split(',') : null;
   for (const [name, part] of Object.entries(PARTS)) {
     if (failed || only && !only.includes(name)) continue;
     try { await part(); console.log(`${name}: as the guide says`); } catch (e) {
