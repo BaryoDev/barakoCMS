@@ -20,7 +20,14 @@ internal static class SheetViews
             drawn.Layout.ComparedWithOfficialBlank,
             [.. Enumerable.Range(1, columns).Select(c => sheet.Columns.FirstOrDefault(w => w.From <= c && c <= w.To)?.Width ?? 9)],
             [.. Enumerable.Range(1, sheet.Rows.Max(r => r.Number)).Select(n => Row(sheet, n, columns))],
-            [.. drawn.Problems.Select(p => $"{p.Kind} at {p.At}: {p.Path}")]);
+            [
+                .. drawn.Problems.Select(p => p.Kind switch
+                {
+                    DrawProblemKind.DoesNotFit => $"Box {p.At}: the text is too long for the box. Its end may not be shown.",
+                    DrawProblemKind.NoBox => $"This layout has no box for {p.Path}.",
+                    _ => $"Box {p.At} could not be filled.",
+                }),
+            ]);
     }
 
     private static SheetRow Row(SheetModel sheet, int number, int columns)

@@ -99,7 +99,8 @@ internal static class OfficialBlanks
             form.NeedsLearner ? learner.Id : null,
             form.Map.Clear.Count > 0,
             copies,
-            [.. values.Notes, .. Notes(filled, values.Data)]);
+            [.. values.Notes, .. Notes(filled, values.Data)],
+            [.. filled.Changed.Select(change => $"{change.Range} on sheet {change.Sheet}: {change.Reason}")]);
     }
 
     private static string[] Notes(FilledBlank filled, FormData data) =>

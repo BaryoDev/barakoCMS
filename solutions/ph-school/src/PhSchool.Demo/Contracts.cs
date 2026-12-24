@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using PhSchool.Rules;
 using PhSchool.Rules.Enrolments;
 using PhSchool.Rules.Forms;
+using PhSchool.Rules.Forms.Lis;
 using PhSchool.Rules.Ledger;
 using PhSchool.Rules.Model;
 using PhSchool.Rules.Vouchers;
@@ -288,6 +289,24 @@ public sealed record VoucherReport(
     string CutOff,
     IReadOnlyList<Finding> Findings);
 
+/// <summary>A form drawn in the school's own layout. It is never the official form.</summary>
+public sealed record SchoolFormChoice(string Code, string Name, bool IsMonthly);
+
+/// <summary><c>Problems</c> say what the drawing could not take. <c>Open</c> is what the layout leaves out or changes.</summary>
+public sealed record SchoolFormView(
+    string Code,
+    IReadOnlyList<SheetView> Sheets,
+    string FileName,
+    IReadOnlyList<string> Notes,
+    IReadOnlyList<EmptyPart> StaysEmpty,
+    IReadOnlyList<string> Open);
+
+public sealed record LisReport(int Learners, int Errors, int Warnings, IReadOnlyList<LisGroup> Groups);
+
+/// <summary>The findings of one code. <c>Everyone</c>: it is about the whole list. <c>People</c>: place in the list and name.</summary>
+public sealed record LisGroup(
+    string Code, LisSeverity Severity, string Heading, string Action, string RestsOn, bool Everyone, IReadOnlyList<string> People);
+
 public sealed record FormSlot(string Code, string Name, IReadOnlyList<string> Ready, IReadOnlyList<string> Missing, string Layout);
 
 /// <summary>What the page says about the official blanks before a file is picked.</summary>
@@ -300,11 +319,14 @@ public sealed record EmptyPart(string What, string Why);
 public sealed record FormProblem(string What, string ToDo);
 
 /// <summary>Either a problem, or the filled copies. <c>LearnerId</c> is set for a form about one learner.</summary>
-/// <remarks><c>HadLeftovers</c>: the official file came with something in it that is always emptied.</remarks>
+/// <remarks>
+/// <c>HadLeftovers</c>: the official file came with something in it that is always emptied.
+/// <c>Changed</c>: cells of the official file that were merged or printed smaller, and why.
+/// </remarks>
 public sealed record FilledForm(
-    FormProblem? Problem, string? Code, string? LearnerId, bool HadLeftovers, IReadOnlyList<FilledCopy> Copies, IReadOnlyList<string> Notes)
+    FormProblem? Problem, string? Code, string? LearnerId, bool HadLeftovers, IReadOnlyList<FilledCopy> Copies, IReadOnlyList<string> Notes, IReadOnlyList<string> Changed)
 {
-    public static FilledForm Refused(FormProblem problem) => new(problem, null, null, false, [], []);
+    public static FilledForm Refused(FormProblem problem) => new(problem, null, null, false, [], [], []);
 }
 
 /// <summary><c>Data</c> is the .xlsx file in base64. <c>Sheets</c> is the same file drawn for the page.</summary>
@@ -352,5 +374,7 @@ public sealed class SchoolYearConverter : JsonConverter<SchoolYear>
 [JsonSerializable(typeof(BlankChoices))]
 [JsonSerializable(typeof(FilledForm))]
 [JsonSerializable(typeof(MonthView))]
-[JsonSerializable(typeof(SheetView))]
+[JsonSerializable(typeof(SchoolFormChoice[]))]
+[JsonSerializable(typeof(SchoolFormView))]
+[JsonSerializable(typeof(LisReport))]
 internal sealed partial class Wire : JsonSerializerContext;
