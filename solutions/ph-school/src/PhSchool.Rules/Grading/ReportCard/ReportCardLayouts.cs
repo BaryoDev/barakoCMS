@@ -6,6 +6,17 @@ namespace PhSchool.Rules.Grading.ReportCard;
 /// </summary>
 internal static class ReportCardLayouts
 {
+    /// <summary>Cells whose text may go on to a second sheet, with the heading it gets there.</summary>
+    public static IReadOnlyList<LongText> NumericalLongTexts { get; } =
+        [new("A34", "Notes", "Notes: "), new("A35", "Adviser's comment", "Adviser's comment: ")];
+
+    public static IReadOnlyList<LongText> DescriptiveLongTexts { get; } =
+    [
+        new("A25", "Notes", "Notes: "),
+        new("A26", "Adviser's comment", "Adviser's comment: "),
+        .. Enumerable.Range(9, ReportCards.MostRatingRows).Select(row => new LongText($"F{row}", null, "")),
+    ];
+
     public const string Numerical = """
         {
           "id": "school-report-card-numerical",

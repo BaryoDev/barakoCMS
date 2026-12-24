@@ -73,7 +73,11 @@ public static class GradingPolicyTable
         };
         return new AwardRules(
             availability,
-            new("award.academicExcellence", new AcademicExcellenceRule(90, 80), GradingSources.AcademicExcellence),
+            new(
+                "award.academicExcellence",
+                new AcademicExcellenceRule(90, 80),
+                GradingSources.AcademicExcellence,
+                "The numbers are in the sources. That the rounded general average is tested is read from the definition."),
             new("award.subject", 90, GradingSources.Table13));
     }
 

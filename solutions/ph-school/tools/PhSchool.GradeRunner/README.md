@@ -40,7 +40,9 @@ cases failed, and with 2 when the file could not be read as a list of cases.
 - A percentage or an average is shown with two decimals. The field ending in `Exact` is the exact fraction, for
   example `"149/2"`. Rounding always starts from the exact number.
 - A grade that is a whole number by definition (term grade, final grade, remedial class mark) may be given with
-  decimals. It is rounded first, and `notes` says so.
+  decimals. It is rounded first, and `notes` says so. An exact half keeps its other whole grade in `otherReadings`.
+- `finalGradeWithoutFloor` in a result is the final grade when the lowest grade of 60 is applied nowhere. Wherever an
+  input takes `finalGrade`, it also takes `finalGradeWithoutFloor`, so the next result can show what 60 changed.
 
 ### Learning areas
 
@@ -48,10 +50,10 @@ Say which weights to use with `learningArea` or with `group`.
 
 | `group` | Grades | Names accepted as `learningArea` |
 | --- | --- | --- |
-| `academic` | 2 to 10 | English, Filipino, Mathematics, Math, Science, Araling Panlipunan, AP, GMRC, Values Education, GMRC / Values Education |
+| `academic` | 2 to 10 | English, Ingles, Filipino, Mathematics, Math, Matematika, Science, Agham, Araling Panlipunan, AP, GMRC, Good Manners and Right Conduct, Values Education, GMRC / Values Education |
 | `makabansa` | 2 and 3 | Makabansa |
 | `eppTle` | 2 to 10 | EPP, TLE, EPP / TLE |
-| `mapeh` | 2 to 10 | MAPEH, Music and Arts, PE and Health |
+| `mapeh` | 2 to 10 | MAPEH, Music and Arts, PE and Health, or one of the four parts |
 | `shsCore` | 11 and 12 | Core subjects |
 | `shsAcademicElective` | 11 and 12 | Other Academic electives |
 | `shsArtsSportsHealth` | 11 and 12 | Arts, Sports, Health and Wellness electives |
@@ -60,7 +62,7 @@ Say which weights to use with `learningArea` or with `group`.
 | `shsResearchDesign` | 11 and 12 | Research electives, Design and Innovation |
 | `shsWorkImmersion` | 11 and 12 | Work Immersion |
 
-These are the names the weight tables print. The name of one senior high core subject or elective does not say which
+These are the names the weight tables print, with other spellings of them. The name of one senior high core subject or elective does not say which
 row it uses, so give `group` for it.
 
 ### A score
@@ -129,7 +131,7 @@ The percentage score of one component. Input: `component` and
 - for `writtenWorks` or `performanceTasks`: `scores`, a list of scores
 - for `examinations`: `learningArea` or `group`, and `firstSummative`, `secondSummative`, `termExam`, one score each
 
-Output: `state`, `reasons`, `percentage`, `percentageExact`. For the first two also `rawTotal`, `highestTotal` and
+Output: `state`, `reasons`, `percentage`, `percentageExact`, `assumptions`. For the first two also `rawTotal`, `highestTotal` and
 `warnings`. For examinations also `examinations`, a list with `name`, `percent`, `percentage` and `percentageExact`.
 
 ```json
@@ -168,7 +170,8 @@ Output: `state`, `reasons`, `initialGrade`, `initialGradeExact`, `components` (e
 Input: `initialGrade`. Only school year 2026-2027 has a table. In later years `transmutationApplies` is false,
 `transmutedGrade` is null and `termGrade` is the rounded initial grade.
 
-Output: `state`, `reasons`, `transmutationApplies`, `transmutedGrade`, `termGrade`, `gradeBeforeFloor`, `floorUsed`.
+Output: `state`, `reasons`, `transmutationApplies`, `transmutedGrade`, `termGrade`, `gradeBeforeFloor`, `floorUsed`,
+`couldDiffer`, `otherReadings`, `assumptions`.
 
 ```json
 { "operation": "transmute", "schoolYear": 2026, "gradeLevel": 6, "input": { "initialGrade": 84.9 } }
@@ -205,9 +208,14 @@ Input: `termGrades`, a list in term order with null for a term that has no grade
 example `[1, 2]`. Without `termsTaught` all three terms are needed. Or `sum`, the sum of the printed term grades, with
 `count`, the number of terms taught.
 
+A grade a transferee brings goes into `outsideGrades`, a list of `{"school", "term", "grade", "evidence"}`, all four
+needed. The same term is null in `termGrades`. The grade must be whole. It is averaged as it was given and never
+rounded, raised to 60 or looked up in a table. `outsideTerms` in the result lists those terms.
+
 Output: `state`, `reasons` when held, `finalGrade`, `beforeRounding` (the same average before it became a whole number,
 to ten decimals), `mean` (to two), `meanExact`, `passed`, `descriptor`, `termsAveraged` (null when `count` is below 3),
-`couldDiffer`, `otherReadings`, `assumptions`.
+`outsideTerms`, `finalGradeWithoutFloor` and `passedWithoutFloor` (null with `sum`), `couldDiffer`, `otherReadings` (here
+each one also has `passed`), `assumptions`.
 
 ```json
 { "operation": "finalGrade", "schoolYear": 2027, "gradeLevel": 7, "input": { "termGrades": [82, 85, 87] } }
@@ -219,7 +227,7 @@ to ten decimals), `mean` (to two), `meanExact`, `passed`, `descriptor`, `termsAv
 ### compositeGrade
 
 A learning area graded in parts. Input: `area` (`"MAPEH"` when left out, or `"Effective Communication"`), optionally
-`termsTaught`, and `parts`, a list of `{"name", "termGrades"}`. When only final grades of the parts are known, use
+`termsTaught`, and `parts`, a list of `{"name", "termGrades", "outsideGrades"}`, the last one optional. When only final grades of the parts are known, use
 `{"name", "finalGrade"}` for every part instead. The order of averaging then cannot be compared.
 
 Output: as `finalGrade`, plus `termGrades` (the whole area for each term), `finalGradeInOtherOrder`, `ordersDiffer`,
@@ -238,7 +246,8 @@ Output: as `finalGrade`, plus `termGrades` (the whole area for each term), `fina
 ### generalAverage
 
 Input: `learningAreas`, a list of `{"name", "finalGrade", "units"}`. `units` is needed in Grades 11 and 12 and not used
-below. An area with parts is given once, by its own name. A missing unit or final grade holds the average.
+below. An area with parts is given once, by its own name: a list with Music, Arts, PE or Health is an error in Grades 2
+to 10, and so is one area under two names. A missing unit or final grade holds the average.
 Or `sum`, the sum of the final grades, with `count`, the number of learning areas. In Grades 11 and 12 that is held,
 because a sum does not say the units.
 
@@ -260,7 +269,8 @@ number, to ten decimals), `mean`, `meanExact`, `totalUnits`, `descriptor`, `coul
 Input: `grade` for a grade level with numbers. For a descriptive one: `code`, and optionally
 `numericEquivalentRequired: true` for a paper that formally requires numbers.
 
-Output for a number: `grade` (after rounding), `english`, `filipino`, `lowest`, `highest`, `meaning`. For a code: `code`,
+Output for a number: `grade` (after rounding), `english`, `filipino`, `lowest`, `highest`, `meaning`, `couldDiffer` (an
+exact half that would get other words the other way). For a code: `code`,
 `english`, `filipino`, `numericEquivalent` (`lowest`, `highest`, `mustSay`, or null).
 
 ```json
@@ -275,7 +285,7 @@ Output for a number: `grade` (after rounding), `english`, `filipino`, `lowest`, 
 Input: `finalGrade` (one that failed) and `remedialClassMark`.
 
 Output: `state`, `recomputedFinalGrade` (null when `remedialGradeIsRounded` is false), `mean`, `meanExact`, `passed`,
-`passDependsOnRounding`, `assumptions`.
+`passDependsOnRounding`, `passDependsOnFloor`, `otherReadings` (each with `passed`), `assumptions`.
 
 ```json
 { "operation": "remedial", "schoolYear": 2027, "gradeLevel": 8, "input": { "finalGrade": 68, "remedialClassMark": 80 } }
@@ -295,11 +305,15 @@ Input, one of these:
 - For a descriptive grade level: nothing, or `decision` with `retain`, `reason`, `interventions` and
   `parentsConsultedOn`.
 
+`absence` is optional with all three: `classDays`, `daysAbsent` and `decision`, the same as in the operation `absence`. Over
+the limit without a decision, `isFinal` is false. A decision of no credit gives `retained`.
+
 `generalAverage` is accepted and not used, because it does not promote anybody.
 
 Output: `state`, `outcome` (`promoted`, `summerRemedialClass`, `conditionallyPromoted`, `retained`, `schoolDecides`), `isFinal`
 (false when the school head must decide), `reason`, `failedAreas`, `remedials`, `backSubjects`, `termsForBackSubjects`,
-`blockedSubjects`, `dependsOnRounding`, `assumptions`. For a descriptive grade level only `state`, `outcome`, `isFinal`, and
+`blockedSubjects`, `dependsOnRounding`, `dependsOnFloor`, `otherOutcomes` (each with `key`, `choice`, `outcome` and
+`notPassed`), `assumptions`. For a descriptive grade level only `state`, `outcome`, `isFinal`, and
 `reason` or `reasons`.
 
 ```json
@@ -317,9 +331,12 @@ Input: `award`, one of
 
 - `academicExcellence` (used when left out): `generalAverage`, `finalGrades` (a list), `hasDerogatoryRecord` (`true` or `false`).
   Output: `state`, `qualifies`, `schoolChooses` (the award is given in this grade level only if the school wants to),
-  `reasons`, `dependsOnRounding`.
-- `academicExcellenceList`: `learners`, a list with `name` and the three fields above. Output: `awardees`, alphabetical.
-- `learningArea`: `learners`, the whole batch in one learning area, a list of `{"name", "finalGrade"}`. Output: `awardees`.
+  `reasons`, `dependsOnRounding`, `couldDiffer`, `assumptions`, `warnings`.
+- `academicExcellenceList`: `learners`, a list with `name` and the three fields above. Output: `awardees`,
+  alphabetical with ñ after n, `notDecided` (each with `name` and `reason`), and `couldDiffer`, the names whose result
+  another answer to an open question would change.
+- `learningArea`: `learners`, the whole batch in one learning area, a list of `{"name", "finalGrade"}`. Output:
+  `awardees`. One missing grade holds the award, because the highest grade is then not known.
 
 ```json
 { "operation": "award", "schoolYear": 2027, "gradeLevel": 6,
@@ -335,7 +352,8 @@ Input: `classDays` (of the whole school year), `daysAbsent` (half days allowed),
 `reason`, `document` and `decidedOn`.
 
 Output: `state`, `overLimit`, `percent`, `percentExact`, `limitPercent`, `mostDaysAllowed`, `schoolHeadMustDecide`,
-`contactParents` (the learner reached the early warning), `automaticFailingGrade` (always false), `assumptions`.
+`contactParents` (the learner reached the early warning), `automaticFailingGrade` (always false), `assumptions`,
+`warnings`.
 
 ```json
 { "operation": "absence", "schoolYear": 2027, "gradeLevel": 8, "input": { "classDays": 210, "daysAbsent": 45 } }
