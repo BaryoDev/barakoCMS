@@ -389,7 +389,7 @@ public class ContentValidatorService(
         if (string.IsNullOrWhiteSpace(slug))
             return null;
 
-        var (sql, parameters) = barakoCMS.Features.Public.DeliveryQuery.FieldEqualsIgnoreCaseSql(slugField, slug);
+        var (sql, parameters) = barakoCMS.Features.Public.DeliveryQuery.EntryBySlugSql(session, contentType, slugField, slug);
 
         var holders = session.Query<Models.Content>()
             .Where(c => c.ContentType == contentType && c.MatchesSql(sql, parameters));
