@@ -162,7 +162,7 @@ test('The discount register lists each discount with its ID and takes back the o
 test('Somebody whose sign-in is not linked to the staff list is told who can fix it and where', async () => {
   const shop = await openShop({ openingCash: null });
   shop.user = { id: 'u-new', name: 'New cashier', roles: ['Cashier'] };
-  await refuses(shop.run(till.openShift, { drawer: 'Store', openingCash: 0, businessDate: DAY }), /not linked to your name in the staff list.*The owner can link it in Setup, Staff\./);
+  await refuses(shop.run(till.openShift, { drawer: 'Store', openingCash: 0, businessDate: DAY }), /not linked to your name in the staff list.*Ask the owner: Setup, Staff says how it is linked\./);
   assert.equal((await shop.rows('shift')).length, 0);
 });
 

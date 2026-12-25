@@ -1,4 +1,4 @@
-import { html, useState, useEffect, useRef, useErrorBoundary } from './ui.mjs';
+import { html, useState, useEffect, useMemo, useRef, useErrorBoundary } from './ui.mjs';
 import { Button, Notice, Panel, Stack, classes } from './layout.mjs';
 import { Icon } from './icons.mjs';
 import { Dialog, ConfirmHost, askConfirm } from './dialog.mjs';
@@ -8,6 +8,7 @@ import { StatusTag, Facts } from './layout.mjs';
 import { useForm, Form, useAction, useLoad, Loading } from './form.mjs';
 import { visibleParts, findScreen, mayOpen } from './registry.mjs';
 import { makeHash } from './router.mjs';
+import { Visit, useScrollPlace } from './kept.mjs';
 import { session, useSession } from './session.mjs';
 import { errorText } from './errors.mjs';
 import { showTime, today } from './dates.mjs';
@@ -128,11 +129,21 @@ function QueueItem({ item, connection, busy, go }) {
   </li>`;
 }
 
-function Menu({ open, onClose, parts, route }) {
+/** A menu link opens its screen fresh. Ctrl, Shift or the middle button still open it in another tab. */
+const menuLink = (router, route, after) => ({
+  href: makeHash(route),
+  onClick: (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    if (router.menu(route)) e.preventDefault();
+    after?.();
+  },
+});
+
+function Menu({ open, onClose, parts, route, router }) {
   return html`<${Dialog} open=${open} title=${parts.length === 1 ? parts[0].title : 'Everything you can open'} onClose=${onClose}>
     ${parts.map((part) => html`<nav class="menu-part" key=${part.id} aria-label=${part.title}>
       ${parts.length > 1 && html`<h3><${Icon} name=${part.icon} />${part.title}</h3>`}
-      ${part.screens.map((s) => html`<a key=${s.route} href=${makeHash(s.route)} onClick=${onClose} aria-current=${s.route === route ? 'page' : undefined}>${s.title}</a>`)}
+      ${part.screens.map((s) => html`<a key=${s.route} ...${menuLink(router, s.route, onClose)} aria-current=${s.route === route ? 'page' : undefined}>${s.title}</a>`)}
     </nav>`)}
   <//>`;
 }
@@ -188,16 +199,15 @@ function useStatus(connection) {
   return status;
 }
 
-function useFocusOnMove(route, id) {
+function useFocusOnMove(visit) {
   const first = useRef(true);
   useEffect(() => {
     if (first.current) { first.current = false; return; }
     toasts.moved();
-    window.scrollTo(0, 0);
     if (document.querySelector('dialog[open]')) return;
     const field = document.querySelector('.content [autofocus]');
     (field ?? document.querySelector('.content h1'))?.focus({ preventScroll: true });
-  }, [route, id]);
+  }, [visit]);
 }
 
 export function App({ router, connection, run, ctx }) {
@@ -212,13 +222,18 @@ export function App({ router, connection, run, ctx }) {
   const part = parts.find((p) => p.id === screen?.part);
   const spare = parts.length > ON_PHONE + 1;
   const wrongClock = clockWords(status.clockAhead);
-  useFocusOnMove(route, at.params.id);
+  const visit = router.visit();
+  const view = router.view();
+  const owner = `${tenant.id}|${user.id}`;
+  const given = useMemo(() => ({ view, owner }), [view, owner]);
+  useScrollPlace(view);
+  useFocusOnMove(visit);
 
   const body = !screen
     ? html`<${Notice} tone="wait" title="There is no such screen" action=${html`<${Button} onClick=${() => show('menu')}>Choose a screen<//>`}>The address may be old, or that part is not installed here.<//>`
     : !mayOpen(screen, user.roles ?? user.role)
       ? html`<${Notice} tone="wait" title=${`${screen.title} is not open to your role`} action=${html`<${Button} onClick=${() => show('menu')}>Choose a screen<//>`}>You are working as ${user.role}. Ask the owner if you need it.<//>`
-      : html`<${ScreenHolder} key=${`${tenant.id}|${user.id}|${route}|${at.params.id ?? ''}`} screen=${screen} given=${{ store: connection.store, ctx, run, navigate: router.navigate, params: at.params }} />`;
+      : html`<${ScreenHolder} key=${`${owner}|${visit}`} screen=${screen} given=${{ store: connection.store, ctx, run, navigate: router.navigate, params: at.params }} />`;
 
   return html`<div class="app">
     <a class="skip" href="#main" onClick=${(e) => { e.preventDefault(); document.getElementById('main').focus(); }}>Skip to the screen</a>
@@ -230,8 +245,8 @@ export function App({ router, connection, run, ctx }) {
       <div class="rail-name"><strong>${tenant.name}</strong>${tenant.place && html`<span>${tenant.place}</span>`}</div>
       <nav class="parts" aria-label="Parts"><ul>
         ${parts.map((p, i) => html`<li key=${p.id} class=${classes(p === part && 'is-here', spare && i >= ON_PHONE && 'is-spare')}>
-          <a href=${makeHash(p.screens[0].route)} aria-current=${p === part ? 'true' : undefined}><${Icon} name=${p.icon} size=${22} />${p.title}</a>
-          ${p === part && html`<ul class="screens">${p.screens.map((s) => html`<li key=${s.route}><a href=${makeHash(s.route)} aria-current=${s.route === route ? 'page' : undefined}>${s.title}</a></li>`)}</ul>`}
+          <a ...${menuLink(router, p.screens[0].route)} aria-current=${p === part ? 'true' : undefined}><${Icon} name=${p.icon} size=${22} />${p.title}</a>
+          ${p === part && html`<ul class="screens">${p.screens.map((s) => html`<li key=${s.route}><a ...${menuLink(router, s.route)} aria-current=${s.route === route ? 'page' : undefined}>${s.title}</a></li>`)}</ul>`}
         </li>`)}
         ${spare && html`<li><button type="button" class=${classes('more', parts.indexOf(part) >= ON_PHONE && 'is-here')} onClick=${() => show('menu')}><${Icon} name="menu" size=${22} />More</button></li>`}
       </ul></nav>
@@ -245,12 +260,12 @@ export function App({ router, connection, run, ctx }) {
       <div class="content">
         ${(connection.notes ?? []).map((note) => html`<${Notice} tone="bad" title=${note.title}>${note.body}<//>`)}
         ${wrongClock && html`<${Notice} tone="bad" title=${wrongClock.title}>${wrongClock.body}<//>`}
-        ${body}
+        <${Visit.Provider} value=${given}>${body}<//>
       </div>
       <${ToastList} reserve />
     </main>
-    <${Menu} open=${showing === 'menu'} onClose=${hide} parts=${parts} route=${route} />
-    <${Menu} open=${showing === 'part'} onClose=${hide} parts=${part ? [part] : []} route=${route} />
+    <${Menu} open=${showing === 'menu'} onClose=${hide} parts=${parts} route=${route} router=${router} />
+    <${Menu} open=${showing === 'part'} onClose=${hide} parts=${part ? [part] : []} route=${route} router=${router} />
     <${StatusDialog} open=${showing === 'status'} onClose=${hide} status=${status} connection=${connection} />
     <${AccountDialog} open=${showing === 'account'} onClose=${hide} connection=${connection} />
     <${ConfirmHost} />

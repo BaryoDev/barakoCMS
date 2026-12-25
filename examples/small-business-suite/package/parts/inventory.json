@@ -1547,6 +1547,25 @@
      "message": "Opening stock is the first thing written for an item in a place. Write anything else as an adjustment, with its reason."
     },
     {
+     "name": "of-its-correction",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Adjust"},
+      {"kind":"field","field":"SourceId","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{SourceId}}","contentType":"stockCorrection","field":"Location","as":"place"},
+      {"kind":"field","ref":"{{SourceId}}","contentType":"stockCorrection","field":"BusinessDate","as":"date"},
+      {"kind":"field","ref":"{{SourceId}}","contentType":"stockCorrection","field":"Reason","as":"reason"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.place","op":"eq","value":"{{Location}}"},
+      {"kind":"field","field":"let.date","op":"eq","value":"{{BusinessDate}}"},
+      {"kind":"field","field":"let.reason","op":"eq","value":"{{Reason}}"}
+     ],
+     "message": "An adjustment that names a correction has its place, its date and its reason."
+    },
+    {
      "name": "of-its-transfer",
      "when": "Save",
      "if": [
@@ -1891,6 +1910,7 @@
     {"name":"ExpectedOn","displayName":"Expected on","type":"string"},
     {"name":"TermsDays","displayName":"Days to pay","type":"int"},
     {"name":"Note","displayName":"Note","type":"text"},
+    {"name":"BoughtFor","displayName":"For which project or site","type":"string"},
     {"name":"OrderedBy","displayName":"Ordered by","type":"reference","referenceType":"staff"},
     {"name":"ApprovedBy","displayName":"Approved by","type":"reference","referenceType":"staff"},
     {"name":"EndReason","displayName":"End reason","type":"text"}
@@ -2083,6 +2103,7 @@
     {"name":"SupplierInvoice","displayName":"Supplier invoice or delivery number","type":"string"},
     {"name":"ReceivedBy","displayName":"Received by","type":"reference","referenceType":"staff"},
     {"name":"Note","displayName":"Note","type":"text"},
+    {"name":"BoughtFor","displayName":"For which project or site","type":"string"},
     {"name":"Total","displayName":"Total billed","type":"decimal"},
     {"name":"Period","displayName":"Month","type":"string"}
    ],
@@ -2268,6 +2289,8 @@
     {"name":"BilledBack","displayName":"Billed amount that goes back","type":"decimal"},
     {"name":"VatBack","displayName":"VAT that goes back","type":"decimal"},
     {"name":"OverReason","displayName":"Why more than ordered","type":"text"},
+    {"name":"Lot","displayName":"Lot number","type":"string"},
+    {"name":"ExpiresOn","displayName":"Expires on","type":"string"},
     {
      "name": "Billed",
      "displayName": "Billed",
@@ -2321,6 +2344,22 @@
       }
      ],
      "message": "Check the date."
+    },
+    {
+     "name": "expiry-date",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"ExpiresOn","op":"notEmpty","value":""}
+     ],
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "ExpiresOn",
+       "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
+       "message": "The expiry date must be a real date, written year-month-day."
+      }
+     ],
+     "message": "Check the expiry date."
     },
     {
      "name": "some-quantity",
@@ -3148,6 +3187,55 @@
     }
    ]
   },
+  "stockCorrection": {
+   "displayName": "Correction of the stock",
+   "fields": [
+    {"name":"Number","displayName":"Number","type":"string"},
+    {"name":"Location","displayName":"Location","type":"reference","referenceType":"location","isRequired":true},
+    {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true},
+    {
+     "name": "Reason",
+     "displayName": "Reason",
+     "type": "choice",
+     "options": [
+      {"value":"Damaged","label":"Damaged"},
+      {"value":"Expired","label":"Expired"},
+      {"value":"Lost","label":"Lost"},
+      {"value":"Found","label":"Found"},
+      {"value":"OwnUse","label":"Own use"},
+      {"value":"Correction","label":"Correction"},
+      {"value":"Other","label":"Other"}
+     ],
+     "isRequired": true
+    },
+    {"name":"Note","displayName":"Note","type":"text"},
+    {"name":"Staff","displayName":"Staff","type":"reference","referenceType":"staff"}
+   ],
+   "rules": [
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "pattern",
+       "field": "BusinessDate",
+       "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
+       "message": "Business date must be a real date, written year-month-day."
+      }
+     ],
+     "message": "Check the date."
+    },
+    {
+     "name": "not-after-today",
+     "when": "Save",
+     "timeZone": "Asia/Manila",
+     "all": [
+      {"kind":"field","field":"BusinessDate","op":"lte","value":"$TODAY"}
+     ],
+     "message": "This is dated {{BusinessDate}}, and that day has not come yet. The clock of this device may be wrong: set its date and time to automatic, open the suite again, then enter this once more."
+    }
+   ]
+  },
   "stockTransfer": {
    "displayName": "Transfer between places",
    "fields": [
@@ -3282,6 +3370,7 @@
   "purchaseOrder": {"field":"Number","prefix":"PO-","padding":5,"reset":"yearly","timeZoneId":"Asia/Manila","strategy":"gapless"},
   "receipt": {"field":"Number","prefix":"RR-","padding":5,"reset":"yearly","timeZoneId":"Asia/Manila","strategy":"gapless"},
   "supplierPayment": {"field":"Number","prefix":"SP-","padding":5,"reset":"yearly","timeZoneId":"Asia/Manila","strategy":"gapless"},
+  "stockCorrection": {"field":"Number","prefix":"AJ-","padding":5,"reset":"yearly","timeZoneId":"Asia/Manila","strategy":"gapless"},
   "stockTransfer": {"field":"Number","prefix":"TR-","padding":5,"reset":"yearly","timeZoneId":"Asia/Manila","strategy":"gapless"},
   "stockCount": {"field":"Number","prefix":"SC-","padding":5,"reset":"yearly","timeZoneId":"Asia/Manila","strategy":"gapless"},
   "stockConversion": {"field":"Number","prefix":"PK-","padding":5,"reset":"yearly","timeZoneId":"Asia/Manila","strategy":"gapless"}
@@ -4004,6 +4093,35 @@
    }
   },
   "Bookkeeper/supplierPayment": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Owner/stockCorrection": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Supervisor/stockCorrection": {
+   "create": {
+    "enabled": true
+   },
+   "read": {
+    "enabled": true
+   }
+  },
+  "Bookkeeper/stockCorrection": {
+   "read": {
+    "enabled": true
+   }
+  },
+  "Stock clerk/stockCorrection": {
    "create": {
     "enabled": true
    },

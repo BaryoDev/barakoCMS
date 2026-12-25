@@ -24,7 +24,7 @@ at the hotel. Building the server the first time takes from several minutes to h
 | ---: | :--- | :--- | ---: |
 | 1 | Owner | Write the rooms in `rooms.csv`: number, type, floor, how many guests, price, price with breakfast, extra bed, extra breakfast | 15 |
 | 2 | Owner | Write the staff in `staff.csv`: name, position, sign-in name. Every person has a line, nobody shares one. The hotel positions are Owner, Supervisor, Front desk, Cashier, Housekeeping | 5 |
-| 3 | Installer | Run the setup tool with the two files. It makes the rooms, the prices, the ways to pay and the accounts. Only this tool makes accounts and new passwords, not the owner's screens. The first passwords are in a file it names: give each person their own on paper, then put the file away | 10 |
+| 3 | Installer | Run the setup tool with the two files. It makes the rooms, the prices, the ways to pay and the accounts. Only this tool makes accounts and new passwords, gives another role and locks somebody out (`--sign-in`, `--new-password`, `--role`, `--left`), not the owner's screens. The first passwords are in a file it names: give each person their own on paper, then put the file away | 10 |
 | 4 | Installer | Do the [phone check](phone-check.md) on every phone, tablet and computer the desk will use | 10 each |
 | 5 | Owner | **Setup, Business**: address, check-in and check-out times, the late check-out price, how much a clerk may pay out in a day | 5 |
 | 6 | Owner | **Setup, Tax and discounts**: read the rates it starts with. If the hotel is not registered for VAT, or has a service charge, press **Add rates**. New rates count from tomorrow at the earliest, so do this at least a day before. Leave **Confirmed by** empty until an accountant has agreed | 5 |
@@ -329,6 +329,7 @@ Fill this in before the first day and keep it at the desk.
 | I do not know which button to use | The other trained person | |
 | A wrong charge or payment I cannot void | The supervisor on duty | |
 | I forgot my password | The installer, who makes a new one with the setup tool. A supervisor or the owner cannot | |
+| Somebody left, or lost a phone | The installer, the same day. The setup tool locks the sign-in of who left (`--left`), and makes a new password for who lost a phone | |
 | The amounts differ | Nobody now. Write it on the sheet | |
 | The suite does not open, **Not accepted** stays, or the same message comes twice | The pilot contact. Give the time, the screen and the words of the message, without guest names | |
 | A guest complains about a bill | The supervisor, then the owner | |

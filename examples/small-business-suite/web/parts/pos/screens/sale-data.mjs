@@ -34,6 +34,28 @@ export async function salesOf(store, range) {
   return { rows, saysVat: await saysVat(store, range, lines), capped: Boolean(sales.capped || lines.capped || payments.capped) };
 }
 
+const YEARS_BACK = 5;
+
+/** What a typed sale number can stand for: as written, or only its last digits in one of the last years. */
+function numbersFor(typed, day) {
+  const text = typed.trim().toUpperCase();
+  const [digits] = text.match(/^(?:S-?)?(\d{1,6})$/)?.slice(1) ?? [];
+  if (!digits) return [text];
+  const year = Number(day.slice(0, 4));
+  return [text, ...Array.from({ length: YEARS_BACK }, (_, i) => `S-${year - i}-${digits.padStart(6, '0')}`)];
+}
+
+/** Whether what is typed can be a sale number at all, and not a name. */
+export const isNumberLike = (typed) => /^[a-z]{0,4}[-\s]?\d[\d-]*$/i.test(typed.trim());
+
+/** The sales with this number on any day, the newest first, as the list shows them. */
+export async function salesNumbered(store, typed, day) {
+  const found = (await Promise.all(numbersFor(typed, day).map((Number) => listAll(store, 'sale', { where: { Number } })))).flat().filter((sale) => sale.state !== 'Open');
+  const days = await Promise.all([...new Set(found.map((sale) => sale.BusinessDate))].map((date) => salesOf(store, { from: date, to: date })));
+  const wanted = new Set(found.map((sale) => sale.id));
+  return days.flatMap(({ rows }) => rows.filter((row) => wanted.has(row.id))).sort((a, b) => (a.at < b.at ? 1 : -1));
+}
+
 /** { count, total, methods: [[name, amount]] } of the sales that count. The methods add up to the total. */
 export function totalsOf(rows) {
   const counted = rows.filter(isCounted);

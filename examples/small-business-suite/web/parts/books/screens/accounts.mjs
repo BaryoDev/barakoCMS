@@ -1,4 +1,4 @@
-import { html, Screen, Button, Checkbox, Choice, Dialog, Empty, Form, Loading, Select, Stack, StatusTag, Tabs, TextInput, useAction, useForm, useLoad, useState, useToast } from '../../../shell/kit.mjs';
+import { html, Screen, Button, Checkbox, Choice, Dialog, Empty, Form, Loading, Select, Stack, StatusTag, Tabs, TextInput, useAction, useForm, useLoad, useKept, useState, useToast } from '../../../shell/kit.mjs';
 import { ACCOUNTS, CODES } from '../chart.mjs';
 import { addAccount, addFund, setUpChart } from '../commands.mjs';
 import { useBalances } from './common.mjs';
@@ -79,7 +79,7 @@ function Accounts({ store, run, rows, navigate, may, onOpen }) {
 
 /** The list of accounts, and the funds of a business that keeps gifts apart. */
 export function AccountsScreen({ store, run, navigate }) {
-  const [tab, setTab] = useState('accounts');
+  const [tab, setTab] = useKept('tab', 'accounts');
   const [editing, setEditing] = useState(null);
   const accounts = useEntries(store, 'account');
   const funds = useEntries(store, 'fund');

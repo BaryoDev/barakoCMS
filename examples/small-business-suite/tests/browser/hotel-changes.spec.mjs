@@ -133,3 +133,74 @@ await check('reopen', 'a room added from the calendar, a charge moved, and a bil
   await sees('In house');
   await keep('reopened');
 }, { role: 'Supervisor' });
+
+await check('dates', 'the dates of a booking changed before the guest is here, and rooms that stay longer', async (hotel) => {
+  const { page, main, dialog, keep, button, box, go, sees, closed } = hotel;
+  const save = async (name) => { await button(name, dialog).click(); await closed(); };
+  const settles = (line) => main.getByLabel('How the total is made up').getByText(line, { exact: true }).first().waitFor();
+  const [today, next, third, fourth, fifth] = await page.evaluate(() => [0, 1, 2, 3, 4].map((n) => new Date(Date.now() + (8 + n * 24) * 3600000).toISOString().slice(0, 10)));
+  await openShift(hotel);
+  await go('#hotel-new');
+  await main.getByRole('radio', { name: 'Coming later' }).check();
+  await box('Leave').fill(third);
+  await box('Arrive').fill(next);
+  await button(/^101/, main).click();
+  await button(/^102/, main).click();
+  await page.getByPlaceholder('Type a name or phone number').fill('Dina Ferrer');
+  await page.getByText('Add new guest').first().click();
+  await box('Phone').fill('0917 555 0104');
+  await sees('2,240.00');
+  await button('Save booking, 2 rooms').click();
+  await page.getByRole('heading', { name: 'Dina Ferrer' }).waitFor();
+
+  await button(/^Check in/, main).click();
+  await sees('Arriving early', dialog);
+  await button('Change the dates', dialog).click();
+  assert.equal(await box('Arrive', dialog).inputValue(), today);
+  await sees('4,480.00', dialog);
+  await keep('move-all');
+  await save('Save the new dates');
+  await settles('4,480.00');
+
+  await button('Change dates').click();
+  await button('Save the new dates', dialog).click();
+  await sees('These are the dates it already has.', dialog);
+  assert.equal(await box('Approved by', dialog).count(), 0, 'Nobody has to agree before anything is changed.');
+  await box('Which rooms?', dialog).selectOption({ label: 'Only room 102' });
+  await box('Leave', dialog).fill(next);
+  await sees('3,360.00', dialog);
+  await keep('move-one');
+  await save('Save the new dates');
+  await settles('3,360.00');
+
+  await button(/^Check in/, main).click();
+  await save(/^Check in/);
+  await button('Change dates').click();
+  await sees('All 2 rooms: 101, 102', dialog);
+  await dialog.getByRole('radio', { name: 'Only some' }).check();
+  await box('They leave on', dialog).fill(fourth);
+  await button('Save the new date', dialog).click();
+  await sees('Tick at least one room.', dialog);
+  await dialog.getByRole('checkbox', { name: /^Room 102, now until/ }).check();
+  await sees('5,600.00', dialog);
+  await keep('one-longer');
+  await save('Save the new date');
+  await settles('5,600.00');
+  await button('Change dates').click();
+  await box('They leave on', dialog).fill(fifth);
+  await sees('8,960.00', dialog);
+  await keep('all-longer');
+  await save('Save the new date');
+  await sees('Room 101, 102.', page.locator('body'));
+
+  await go('#hotel-calendar');
+  const cell = page.locator('[data-cell="2-1"]');
+  await cell.focus();
+  await page.keyboard.press('Enter');
+  await button('Add to a booking', dialog).click();
+  await dialog.getByPlaceholder(/^Type a name or booking/).fill('Dina');
+  const [, month, date] = fifth.split('-').map(Number);
+  const leaves = `${date} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][month - 1]}`;
+  await page.getByText(new RegExp(`in house until ${leaves}`)).first().waitFor();
+  await keep('true-leaving-date');
+});

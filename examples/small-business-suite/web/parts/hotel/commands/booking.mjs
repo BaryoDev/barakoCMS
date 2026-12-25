@@ -1,14 +1,14 @@
 import {
-  STEP_LIMIT, addDays, amountFrom, command, countFrom, create, dayFrom, dayOf, dayText, dec, fail, getOne, isBlank, listAll, nowText, stored, sumOf, today,
+  STEP_LIMIT, addDays, amountFrom, command, countFrom, create, dayFrom, dayOf, dayText, dec, fail, getOne, isBlank, listAll, nowText, peso, stored, sumOf, today,
 } from './common.mjs';
 import { approval, billOf, lowerPrice, manualIn, note } from './approvals.mjs';
-import { CUSTOMER_FIELDS, currentCustomer, nameOf } from './customers.mjs';
+import { CUSTOMER_FIELDS, currentCustomer, customerIds, nameOf } from './customers.mjs';
 import { choiceOf, chooseDiscount, discountsOf, isByLaw } from './discounts.mjs';
 import { changeState, holdNight } from './history.mjs';
 import { enterRooms } from './keys.mjs';
 import { newLine, withRates } from './lines.mjs';
 import { depositStep } from './payments.mjs';
-import { MOST_NIGHTS, getRoom, mustBeFree, mustBeReady, nightsOf, priceOn, rateFor } from './rooms.mjs';
+import { MOST_NIGHTS, getRoom, mustBeFree, mustBeReady, nightsOf, priceOn, rateFor, staffOf } from './rooms.mjs';
 import { taxTable } from './tax.mjs';
 
 const SOURCES = ['WalkIn', 'Phone', 'Online', 'Agent', 'Other'];
@@ -16,16 +16,16 @@ const SOURCES = ['WalkIn', 'Phone', 'Online', 'Agent', 'Other'];
 // A night is held and charged, which is two steps, and one more for each kind of extra.
 const stepsOf = ({ extraBeds, extraBreakfasts }) => 2 + (above(extraBeds) ? 1 : 0) + (above(extraBreakfasts) ? 1 : 0);
 const above = (count) => Number(count || 0) > 0;
-// The turn, the guest, the booking and a deposit.
+// The turn, the guest, the booking, a deposit, and a note with its approval.
 const AROUND = 6;
 
 /**
- * What to do when a booking is more than the store keeps in one save, or nothing when it fits: { rooms, arrival, departure, checkInNow }. The rooms
+ * What to do when a booking is more than the store keeps in one save, or nothing when it fits: { rooms, arrival, departure, checkInNow, discount }. The rooms
  * and the days are enough for it, so a screen can say it before the rest is typed. The bill can then grow, because each room added is a save of its own.
  */
-export function tooBig({ rooms, arrival, departure, checkInNow }) {
+export function tooBig({ rooms, arrival, departure, checkInNow, discount }) {
   const nights = nightsOf(arrival, departure).length;
-  const fits = (some, days) => some.length * days <= MOST_NIGHTS && AROUND + (checkInNow ? 1 + some.length : 0) + days * some.reduce((all, room) => all + stepsOf(room), 0) <= STEP_LIMIT;
+  const fits = (some, days) => some.length * days <= MOST_NIGHTS && AROUND + (discount ? 1 : 0) + (checkInNow ? 1 + some.length : 0) + days * some.reduce((all, room) => all + stepsOf(room), 0) <= STEP_LIMIT;
   if (rooms.length === 0 || fits(rooms, nights)) return '';
   const most = rooms.findLastIndex((_, i) => fits(rooms.slice(0, i + 1), nights)) + 1;
   if (most > 0) {
@@ -55,7 +55,7 @@ export async function book(store, input, ctx) {
   if (input.deposit && !isBlank(input.deposit.amount)) steps.push(await depositStep(store, { ...input.deposit, booking, customer: guest.id, seq: 1 }, ctx));
   const about = { id: booking, GuestName: guest.name };
   for (const wanted of rooms) steps.push(...await typedPrice(store, input, ctx, wanted, about));
-  steps.push(...await agreedDiscount(store, input, ctx, about));
+  steps.push(...await agreedDiscount(store, input, ctx, about), ...await givenDiscounts(store, input, ctx, about, nights));
   if (input.checkInNow) {
     const entering = nights.filter((s) => s.contentType === 'roomNight' && s.data.Night === stay.arrival).map((s) => ({ ...s.data, id: s.id }));
     const { steps: keys, first } = await enterRooms(store, ctx, { booking, nights: entering });
@@ -84,9 +84,24 @@ export async function agreedDiscount(store, input, ctx, booking) {
   return [note(ctx, { action: 'Discount agreed', ...billOf(booking), detail: `${size} off`, reason: input.reason }, who)];
 }
 
+const DISCOUNT_WORDS = { Senior: 'Senior', PWD: 'PWD', Athlete: 'Athlete', SoloParent: 'Solo parent', Promo: 'Promo' };
+
+/** A note for each discount by law or promo that these steps give, with what it takes off. One agreed by hand has its own note. */
+export async function givenDiscounts(store, input, ctx, booking, steps) {
+  const lines = steps.filter((s) => s.op === 'create' && s.contentType === 'folioLine' && DISCOUNT_WORDS[s.data.DiscountKind] && dec(s.data.Qty).cmp(0) > 0);
+  if (lines.length === 0) return [];
+  const [priced, staff] = await Promise.all([Promise.all(lines.map((s) => store.preview('folioLine', s.data))), staffOf(store, ctx)]);
+  return [...new Set(lines.map((s) => s.data.DiscountKind))].map((kind) => {
+    const own = priced.filter((_, i) => lines[i].data.DiscountKind === kind);
+    const off = ['LessVat', 'StatutoryDiscount', 'OtherDiscount'].reduce((all, field) => all.add(sumOf(own, field)), dec(0));
+    return note(ctx, { action: 'Discount given', ...billOf(booking), detail: `${DISCOUNT_WORDS[kind]}, ${own.length} ${own.length === 1 ? 'charge' : 'charges'}: ${peso(off)} off`, reason: input.reason }, { staff });
+  });
+}
+
 async function otherBookings(store, guest) {
   if (guest.steps.length > 0) return [];
-  const open = (await listAll(store, 'booking', { where: { Customer: guest.id } })).filter((b) => ['Reserved', 'InHouse'].includes(b.state));
+  const all = await Promise.all((await customerIds(store, guest.id)).map((Customer) => listAll(store, 'booking', { where: { Customer } })));
+  const open = all.flat().filter((b) => ['Reserved', 'InHouse'].includes(b.state));
   return open.length > 0 ? [`${guest.name} already has another booking: ${open.map((b) => b.Number || 'number follows').join(', ')}.`] : [];
 }
 
@@ -163,8 +178,8 @@ export const extrasOf = (room, rate, beds, breakfasts) => [
 
 export const roomLineText = (room, rateName, breakfast) => `Room ${room.Code}, ${rateName}${breakfast ? ', with breakfast' : ''}`;
 
-/** The held nights and their charges. */
-export async function nightSteps(store, { rooms, days, booking, discounts }, ctx) {
+/** The held nights and their charges. The name of an event stands on the nights of its hall. */
+export async function nightSteps(store, { rooms, days, booking, discounts, eventName }, ctx) {
   const tax = await taxTable(store);
   const byLaw = discounts.filter((d) => isByLaw(d.kind));
   const steps = [];
@@ -172,7 +187,7 @@ export async function nightSteps(store, { rooms, days, booking, discounts }, ctx
   for (const night of days) {
     for (const { room, rate, type, price, extraBeds, extraBreakfasts, breakfast } of rooms) {
       const held = ctx.id();
-      steps.push(holdNight(ctx, held, { Room: room.id, Night: night, Booking: booking, Hold: 'Guest', Rate: rate.id, RateName: rate.Name, Breakfast: breakfast }));
+      steps.push(holdNight(ctx, held, { Room: room.id, Night: night, Booking: booking, Hold: 'Guest', Rate: rate.id, RateName: rate.Name, Breakfast: breakfast, Note: type.Use === 'Function' ? eventName : null }));
       const base = withRates({ Booking: booking, Room: room.id, RoomNight: held, Night: night, BusinessDate: night, Qty: 1 }, tax);
       const kind = type.Use === 'Function' ? 'Function' : 'Room';
       const line = { ...base, Kind: kind, Description: roomLineText(room, rate.Name, breakfast), UnitPrice: price.toNumber() };

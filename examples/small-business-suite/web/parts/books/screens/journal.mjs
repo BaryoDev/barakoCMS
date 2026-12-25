@@ -1,4 +1,4 @@
-import { html, Button, Dialog, DataTable, Facts, Notice, Loading, Select, SheetRows, SheetTable, Stack, StatusTag, useAction, useConfirm, useLoad, useState, isDay, showDate, monthStart, addDays } from '../../../shell/kit.mjs';
+import { html, Button, Dialog, DataTable, Facts, Notice, Loading, Select, SheetRows, SheetTable, Stack, StatusTag, useAction, useConfirm, useLoad, useKept, useState, isDay, showDate, monthStart, addDays } from '../../../shell/kit.mjs';
 import { reverseEntry } from '../commands.mjs';
 import { hasWrongDate } from '../commands/common.mjs';
 import { journalList } from '../reports.mjs';
@@ -64,7 +64,7 @@ function NotPosted({ store, ctx, navigate }) {
 }
 
 export function JournalScreen({ store, ctx, run, navigate, params }) {
-  const [origin, setOrigin] = useState('');
+  const [origin, setOrigin] = useKept('origin', '');
   const [shown, setShown] = useShown(params, () => navigate('books-journal'));
   return html`<${ReportPage} ...${{ store, ctx }} title="Journal" sub="Every entry in the books. Nothing is changed or removed here: a mistake is reversed." name="journal-list"
     main=${html`<${Button} main icon="plus" onClick=${() => navigate('books-entry')}>Write an entry<//>`}

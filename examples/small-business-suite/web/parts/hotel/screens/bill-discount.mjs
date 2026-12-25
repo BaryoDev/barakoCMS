@@ -1,20 +1,22 @@
-import { html, Dialog, Form, Stack, Checkbox, TextInput, Panel, Notice, useForm, useEffect, useState, sum, money, showDate } from '../../../shell/kit.mjs';
+import { html, Dialog, Form, Stack, Checkbox, TextInput, Panel, Notice, useForm, useEffect, useState, sum, money } from '../../../shell/kit.mjs';
 import { applyDiscount } from '../commands.mjs';
 import { Approver, anyApprover, noApproval, runAgreed } from './approver.mjs';
 import { DiscountFields, checkDiscount, isByHand, noDiscount, toDiscount } from './discount.mjs';
 import { knownDiscount, withKnown } from './bill-charge.mjs';
 import { priceOf } from './price.mjs';
 import { Sums } from './sums.mjs';
-import { billOf } from './common.mjs';
+import { DISCOUNT_KINDS, billOf, dayText, plural } from './common.mjs';
 
 /** What the bill comes to once the new lines are in and the ones they replace are out. */
 async function change(store, input, ctx, lines) {
   const made = await priceOf(store, applyDiscount, input, ctx);
-  const { steps } = await applyDiscount(store, input, ctx);
+  const { steps, result } = await applyDiscount(store, input, ctx);
   const gone = new Set(steps.filter((s) => s.op === 'transition' && s.transition === 'Void').map((s) => s.id));
   const now = sum(lines.map((l) => l.LineTotal));
-  return { now, next: sum(lines.filter((l) => !gone.has(l.id)).map((l) => l.LineTotal)).add(sum(made.map((l) => l.LineTotal))) };
+  return { replaced: result.replaced ?? [], now, next: sum(lines.filter((l) => !gone.has(l.id)).map((l) => l.LineTotal)).add(sum(made.map((l) => l.LineTotal))) };
 }
+
+const oldText = (r) => `${DISCOUNT_KINDS[r.kind] ?? r.kind}${Number(r.percentOff) ? ` of ${r.percentOff} percent` : ''} on ${plural(r.charges, 'charge')}, ${money(r.off, { currency: true })}`;
 
 export function DiscountDialog({ store, ctx, run, data, lists, onClose }) {
   const { booking } = data;
@@ -45,8 +47,9 @@ export function DiscountDialog({ store, ctx, run, data, lists, onClose }) {
     ${lines.length === 0 ? html`<${Notice} tone="info" title="There is no charge to discount" />` : html`
     <${Form} form=${form} submitLabel="Save the discount" onCancel=${onClose}><${Stack}>
       <${DiscountFields} ...${discount} onValue=${(next) => discount.onValue(withKnown(known)(next))} />
+      ${price?.replaced?.length > 0 && html`<${Notice} tone="wait" title=${v.discount.kind === 'None' ? 'The discount already given is taken off' : 'This takes the place of the discount already given'}>${price.replaced.map(oldText).join('. ')}.<//>`}
       <fieldset><legend><strong>Which charges?</strong></legend>
-        ${lines.map((l) => html`<${Checkbox} key=${l.id} name="lines" label=${`${l.Description}, ${showDate(l.BusinessDate, 'short')}, ${money(l.Gross)}`} value=${v.lines.includes(l.id)} onValue=${(on) => tick(l.id, on)} />`)}
+        ${lines.map((l) => html`<${Checkbox} key=${l.id} name="lines" label=${`${l.Description}, ${dayText(l.BusinessDate)}, ${money(l.Gross)}`} value=${v.lines.includes(l.id)} onValue=${(on) => tick(l.id, on)} />`)}
         ${form.errors.lines && html`<p class="error">${form.errors.lines}</p>`}
       </fieldset>
       <${TextInput} label="Reason" required placeholder="Senior ID shown at check-in" ...${form.field('reason')} />

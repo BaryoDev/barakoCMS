@@ -120,12 +120,32 @@ export function folioOf({ booking, lines, payments, nights }) {
 }
 
 export const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+export function groupBy(rows, keyOf) {
+  const groups = new Map();
+  for (const row of rows) {
+    const key = typeof keyOf === 'function' ? keyOf(row) : row[keyOf];
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  return groups;
+}
+
 const byDay = (a, b) => cmp(a.BusinessDate, b.BusinessDate) || cmp(a.Night ?? '', b.Night ?? '');
+
+/** The name of the event: of the booking, or the one given with a hall that was added later. */
+export const eventNameOf = ({ booking, nights }) => booking.EventName || nights.find((night) => night.isDay && night.Note)?.Note || '';
 
 /** The nights that are slept. A function room is held by the day, and counts here only when the booking has nothing else. */
 export function sleptIn(nights) {
   const slept = nights.filter((n) => !n.isDay);
   return slept.length > 0 ? slept : nights;
+}
+
+/** The first night between the first and the last on which nobody of this stay has a room, or nothing. */
+export function openDay(nights) {
+  const days = [...new Set(sleptIn(nights).map((n) => n.Night))].sort();
+  const next = days.find((day, i) => i < days.length - 1 && days[i + 1] !== addDays(day, 1));
+  return next && addDays(next, 1);
 }
 
 /** The dates really held. A booking with no nights left (cancelled) shows the dates first booked. */

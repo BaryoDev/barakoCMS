@@ -3,7 +3,7 @@
 // OVERLAY=<folder> is searched before web/, for trying the shell with stand-in files.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { serve, WEB } from './server.mjs';
 
@@ -11,7 +11,14 @@ const root = process.env.PLAYWRIGHT_ROOT ?? execFileSync('npm', ['root', '-g'], 
 const { chromium } = createRequire(`${root}/`)('playwright');
 const roots = [process.env.OVERLAY, WEB].filter(Boolean);
 const browser = await chromium.launch();
-const site = await serve({ roots });
+// The product has no page with every piece of the kit, so it is put on the menu of this site only.
+const gallery = {
+  '/shell/gallery.mjs': readFileSync(new URL('./gallery.mjs', import.meta.url), 'utf8'),
+  '/shell/setup-part.mjs': `${readFileSync(new URL('../../web/shell/setup-part.mjs', import.meta.url), 'utf8')}
+import { Gallery } from './gallery.mjs';
+registerPart({ id: 'setup', screens: [{ id: 'gallery', title: 'Building blocks', roles: ['Owner'], component: Gallery, order: 99 }] });`,
+};
+const site = await serve({ roots, extra: gallery });
 const checks = [];
 // A part that is not written yet is a missing file. The shell carries on and shows it under This device.
 const NOT_INSTALLED = /\/parts\/[a-z]+\/index\.mjs$/;
@@ -423,6 +430,42 @@ check('On a phone a message leaves every control in reach', async () => {
   await done(page);
 });
 
+check('On a phone good news covers the list only until a finger moves it, and waits at the end of the page; an error stays in sight', async () => {
+  const page = await open('#setup-gallery', { viewport: { width: 390, height: 740 }, hasTouch: true, isMobile: true });
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x: 180, y }] });
+  const swipe = async () => {
+    const from = await page.evaluate(() => window.scrollY);
+    await touch('touchStart', 420);
+    for (let y = 400; y >= 200; y -= 20) await touch('touchMove', y);
+    await touch('touchEnd');
+    await page.waitForFunction((before) => window.scrollY > before + 50, from);
+  };
+  const say = (tone, title) => page.evaluate(async ([kind, words]) => (await import('./shell/kit.mjs')).toasts[kind]({ title: words, detail: 'Maria Reyes, Room 101' }), [tone, title]);
+  const strong = page.locator('.toast strong');
+  const inSight = () => strong.last().evaluate((el) => { const box = el.getBoundingClientRect(); return document.elementFromPoint(box.left + 5, (box.top + box.bottom) / 2) === el; }).catch(() => false);
+  const room = () => page.evaluate(() => document.documentElement.style.getPropertyValue('--messages'));
+  await page.getByRole('tab', { name: 'Long' }).click();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await say('good', 'Booking BK-000123 saved');
+  await strong.waitFor();
+  assert.equal(await inSight(), true, 'it is seen at once');
+  assert.notEqual(await room(), '0px');
+  await swipe();
+  assert.equal(await inSight(), false, 'it went out of the way');
+  assert.equal(await room(), '0px', 'no room is kept for it');
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  assert.equal(await inSight(), true, 'it is at the end of the page');
+  await say('good', 'Booking BK-000124 saved');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  assert.equal(await inSight(), true, 'newer news is seen again');
+  await say('bad', 'Booking BK-000125 was refused');
+  await strong.nth(1).waitFor();
+  await swipe();
+  assert.equal(await inSight(), true, 'an error stays');
+  await done(page);
+});
+
 check('On a phone the whole width of an A4 paper is seen, and it can be shown larger', async () => {
   const page = await open('#setup-gallery', { viewport: { width: 360, height: 740 } });
   await button(page, 'A4 sheet').click();
@@ -529,7 +572,7 @@ check('It runs in a sandboxed frame where storage, printing and downloads are re
 });
 
 check('Once kept, it opens without internet', async () => {
-  const own = await serve({ roots, extra: { '/config.json': '{ "baseUrl": null, "offline": true }' } });
+  const own = await serve({ roots, extra: { ...gallery, '/config.json': '{ "baseUrl": null, "offline": true }' } });
   const page = await open('#setup-device', { url: own.url });
   await page.getByText('Yes, opens without internet').waitFor({ timeout: 15000 });
   await own.close();

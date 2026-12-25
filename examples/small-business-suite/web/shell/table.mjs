@@ -1,10 +1,11 @@
-import { html, useState, useMemo, useId } from './ui.mjs';
+import { html, useMemo, useId } from './ui.mjs';
 import { dec } from '../engine/decimal.mjs';
 import { Button, Empty, Notice, classes } from './layout.mjs';
 import { Icon } from './icons.mjs';
 import { cellValue } from './csv.mjs';
 import { sum } from './numbers.mjs';
 import { showValue } from './show.mjs';
+import { useKept } from './kept.mjs';
 
 export const PAGE = 300;
 const NUMERIC = ['money', 'qty', 'number'];
@@ -60,9 +61,12 @@ function Pager({ page, pages, from, to, count, setPage }) {
   </nav>`;
 }
 
+const ORDERS = { date: ['earliest first', 'latest first'], number: ['smallest first', 'largest first'], text: ['A to Z', 'Z to A'] };
+export const orderWords = (column) => ORDERS[/^date/.test(column.type) ? 'date' : isNumeric(column) ? 'number' : 'text'];
+
 export function DataTable({ columns, rows, rowKey, caption, onOpen, openLabel = 'Open', sort: firstSort = '', empty, capped, phone, pageSize = PAGE, rowTone }) {
-  const [sort, setSort] = useState(firstSort);
-  const [wanted, setPage] = useState(0);
+  const [sort, setSort] = useKept(`sort ${caption}`, firstSort);
+  const [wanted, setPage] = useKept(`page ${caption}`, 0);
   const base = useId();
   const sorted = useMemo(() => sortRows(rows, columns, sort), [rows, columns, sort]);
   const totals = useMemo(() => (capped ? {} : totalsOf(columns, rows)), [rows, columns, capped]);
@@ -82,7 +86,7 @@ export function DataTable({ columns, rows, rowKey, caption, onOpen, openLabel = 
     ${capped && html`<${Notice} tone="wait" title=${`Only the first ${rows.length} rows are here`}>There are more. Choose fewer days or search to see the rest. Totals are left out because they would be wrong.<//>`}
     ${layout === 'cards' && html`<label class="sort-by">Sort by <select value=${sort} onChange=${(e) => reorder(e.currentTarget.value)}>
       ${!firstSort && html`<option value="">As listed</option>`}
-      ${columns.filter((c) => c.sort !== false).flatMap((c) => [html`<option value=${c.key}>${c.title}, ${isNumeric(c) ? 'smallest' : 'first'} first</option>`, html`<option value=${`-${c.key}`}>${c.title}, ${isNumeric(c) ? 'largest' : 'last'} first</option>`])}
+      ${columns.filter((c) => c.sort !== false).flatMap((c) => ['', '-'].map((way, i) => html`<option value=${`${way}${c.key}`}>${c.title}, ${orderWords(c)[i]}</option>`))}
     </select></label>`}
     <div class="table-scroll" tabindex="0" role="region" aria-labelledby=${`${base}-c`}>
       <table role="table">

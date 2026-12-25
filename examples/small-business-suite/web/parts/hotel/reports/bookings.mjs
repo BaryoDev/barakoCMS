@@ -1,18 +1,20 @@
 // Bookings as a list: every booking ever made, and what the ones that ended in a range came to.
 import { cmp, dayOf, fail, isBlank, listAll, orZero, stayOf, stored, sumOf } from '../commands/common.mjs';
+import { customerIds } from '../commands/customers.mjs';
 import { owedOn } from '../commands/money.mjs';
-import { foliosOf } from './many.mjs';
+import { arrivingBookings, foliosOf } from './many.mjs';
 import { aroundDays, byId, fromTill, lineTotals, rangeOf, saysVat, trueAmounts } from './reading.mjs';
 
 const REPORT_LIMIT = 20000;
 const ROWS_SHOWN = 200;
 
-/** Money by where it stands: paid (deposits used included), put on account, and given back. */
+/** Money by where it stands: received (deposits used included), given back, and `paid`, which is what is left of that. Put on account is apart. */
 function moneyOf(folio) {
   const amount = (kinds, onCredit) => sumOf(folio.payments.filter((p) => kinds.includes(p.Kind) && (p.MethodKind === 'OnCredit') === onCredit), 'Amount');
   const { balance, depositHeld } = owedOn(folio.lines, folio.payments);
+  const [received, refunds] = [amount(['Payment', 'DepositUse'], false), amount(['Refund'], false)];
   return {
-    paid: stored(amount(['Payment', 'DepositUse'], false)), onCredit: stored(amount(['Payment'], true).sub(amount(['Refund'], true))), refunds: stored(amount(['Refund'], false)),
+    received: stored(received), refunds: stored(refunds), paid: stored(received.sub(refunds)), onCredit: stored(amount(['Payment'], true).sub(amount(['Refund'], true))),
     depositHeld: stored(depositHeld), balance: stored(balance),
   };
 }
@@ -30,7 +32,7 @@ async function rowsOf(store, bookings) {
   }));
 }
 
-const SUMS = ['gross', 'lessVat', 'statutoryDiscount', 'otherDiscount', 'discounts', 'vat', 'charges', 'paid', 'onCredit', 'refunds', 'depositHeld', 'balance'];
+const SUMS = ['gross', 'lessVat', 'statutoryDiscount', 'otherDiscount', 'discounts', 'vat', 'charges', 'received', 'paid', 'onCredit', 'refunds', 'depositHeld', 'balance'];
 const totalsOf = (rows) => ({ bookings: rows.length, nights: rows.reduce((n, r) => n + r.nights, 0), ...Object.fromEntries(SUMS.map((name) => [name, stored(sumOf(rows, name))])) });
 
 const digits = (text) => String(text ?? '').replace(/\D/g, '');
@@ -42,16 +44,22 @@ function matcher(search) {
   return (b) => [b.Number, b.GuestName, b.Phone, b.EventName].some((text) => String(text ?? '').toLowerCase().includes(words)) || (number && digits(b.Phone).includes(number));
 }
 
+/** The bookings of one customer, those made for an entry that was merged into it as well. */
+async function ofCustomer(store, customer, read) {
+  if (isBlank(customer)) return read(null);
+  const found = await Promise.all((await customerIds(store, customer)).map(read));
+  return Object.assign(found.flat(), { capped: found.some((rows) => rows.capped) });
+}
+
 /**
- * Every booking, past ones included: { search, from, to, state, room, agent, limit }. from and to are about the arrival. `found` says how many there
+ * Every booking, past ones included: { search, from, to, state, room, agent, customer, limit }. from and to are about the arrival. `found` says how many there
  * are; the rows and totals are the newest `limit` of them, and `capped` is true when that is not all.
  */
-export async function pastBookings(store, { search, from, to, state, room, agent, limit = ROWS_SHOWN } = {}) {
+export async function pastBookings(store, { search, from, to, state, room, agent, customer, limit = ROWS_SHOWN } = {}) {
   if (from && to && to < from) fail('The last day must not be before the first.', 'to');
-  const arrived = { ...(from && { gte: from }), ...(to && { lte: to }) };
-  const where = { ...(!isBlank(agent) && { Agent: agent }), ...((from || to) && { Arrival: arrived }) };
+  const where = isBlank(agent) ? {} : { Agent: agent };
   const [all, inRoom] = await Promise.all([
-    listAll(store, 'booking', { where, limit: REPORT_LIMIT, ...(state && { state }) }), room ? listAll(store, 'roomNight', { where: { Room: room, Hold: 'Guest' }, limit: REPORT_LIMIT }) : null,
+    ofCustomer(store, customer, (Customer) => arrivingBookings(store, { from, to }, { where: { ...where, ...(Customer && { Customer }) }, state: state || undefined })), room ? listAll(store, 'roomNight', { where: { Room: room, Hold: 'Guest' }, limit: REPORT_LIMIT }) : null,
   ]);
   const ids = inRoom && new Set(inRoom.map((n) => n.Booking));
   const matches = matcher(search);

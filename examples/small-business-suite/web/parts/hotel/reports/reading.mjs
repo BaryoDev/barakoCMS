@@ -1,6 +1,8 @@
 // How the reports read the store: ranges of days, and names looked up once.
-import { LIST_LIMIT, addDays, dayFrom, daysBetween, dec, fail, flat, listAll, orZero, stored, sumOf } from '../commands/common.mjs';
+import { LIST_LIMIT, addDays, dayFrom, daysBetween, dec, fail, flat, groupBy, listAll, orZero, stored, sumOf } from '../commands/common.mjs';
 import { isReversal, mirrorId } from '../commands/lines.mjs';
+
+export { groupBy } from '../commands/common.mjs';
 
 export function rangeOf({ from, to }) {
   dayFrom(from, 'from', 'first');
@@ -48,21 +50,27 @@ const totalsOf = (lines) => ({
   exempt: stored(sumOf(lines, 'ExemptSales')), outsideVat: stored(sumOf(lines.filter((line) => !hasRate(line)), 'VatableSales')), serviceCharge: stored(sumOf(lines, 'ServiceCharge')), total: stored(sumOf(lines, 'LineTotal')),
 });
 
-export function groupBy(rows, keyOf) {
-  const groups = new Map();
-  for (const row of rows) {
-    const key = typeof keyOf === 'function' ? keyOf(row) : row[keyOf];
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(row);
-  }
-  return groups;
-}
-
 /** Entries by id, each read once. */
 export async function byId(store, ids) {
   const wanted = [...new Set(ids.filter(Boolean))];
   const found = await Promise.all(wanted.map((id) => store.get(id)));
   return new Map(found.filter(Boolean).map((entry) => [entry.id, flat(entry)]));
+}
+
+/**
+ * Who approved each charge: Map id -> staff id. A charge that took the place of an approved one keeps that approval without asking again, so the name
+ * is on the first of them. isKept(line, old) says whether what was approved is still the same thing.
+ */
+export async function approversOf(store, lines, isKept = () => true) {
+  const found = new Map(lines.filter((line) => line.ApprovedBy).map((line) => [line.id, line.ApprovedBy]));
+  let open = lines.filter((line) => !line.ApprovedBy && line.Replaces).map((line) => ({ id: line.id, last: line }));
+  for (let hops = 0; open.length > 0 && hops < 50; hops += 1) {
+    const before = await byId(store, open.map(({ last }) => last.Replaces));
+    open = open.map(({ id, last }) => ({ id, last: before.get(last.Replaces), from: last })).filter(({ last, from }) => last && isKept(from, last));
+    open.filter(({ last }) => last.ApprovedBy).forEach(({ id, last }) => found.set(id, last.ApprovedBy));
+    open = open.filter(({ last }) => !last.ApprovedBy && last.Replaces);
+  }
+  return found;
 }
 
 const LINE_KINDS = ['Room', 'ExtraBed', 'ExtraBreakfast', 'LateCheckOut', 'Item', 'Function', 'Package', 'Restaurant', 'Other', 'Deduction'];

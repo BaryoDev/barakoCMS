@@ -1,4 +1,4 @@
-import { html, Button, Choice, CsvExport, DateInput, KeyFigure, KeyFigures, Loading, Notice, Select, Stack, StatusTag, Tabs, matchOptions, showDate, qty, sum, useLoad, useState } from '../../../shell/kit.mjs';
+import { html, Button, Choice, CsvExport, DateInput, KeyFigure, KeyFigures, Loading, Notice, Select, Stack, StatusTag, Tabs, matchOptions, showDate, qty, sum, useLoad, useKept, useState } from '../../../shell/kit.mjs';
 import { NoPlaces, Page, PlaceSelect, asOptions, below, nameIn, plural, useNarrow } from './common.mjs';
 import { readStock } from './data.mjs';
 import { Filters } from './filters.mjs';
@@ -22,13 +22,16 @@ function quantityColumns(places, location, narrow, rows) {
 }
 const worthColumns = [itemColumn, { key: 'here', title: 'On hand', type: 'qty', render: (r) => amount(r, r.here, '') }, { key: 'value', title: 'Value at cost', type: 'money', total: true }, { key: 'priceValue', title: 'Value at price', type: 'money', total: true }, { key: 'cost', title: 'Average cost', type: 'money', desk: true }, { key: 'price', title: 'Price', type: 'money', desk: true }, code];
 
+/** On the screen the unit stands beside each amount. A spreadsheet needs it in a column of its own. */
+const withUnit = (columns) => columns.flatMap((c) => (c.key === 'here' ? [c, { key: 'unit', title: 'Unit' }] : [c]));
+
 export function Stock({ store, ctx, run, navigate }) {
-  const [location, setLocation] = useState('');
-  const [category, setCategory] = useState('');
-  const [date, setDate] = useState('');
-  const [show, setShow] = useState('all');
-  const [find, setFind] = useState('');
-  const [tab, setTab] = useState('many');
+  const [location, setLocation] = useKept('location', '');
+  const [category, setCategory] = useKept('category', '');
+  const [date, setDate] = useKept('date', '');
+  const [show, setShow] = useKept('show', 'all');
+  const [find, setFind] = useKept('find', '');
+  const [tab, setTab] = useKept('tab', 'many');
   const [dialog, setDialog] = useState('');
   const narrow = useNarrow();
   const past = date && date < ctx.businessDate ? date : undefined;
@@ -38,7 +41,7 @@ export function Stock({ store, ctx, run, navigate }) {
   const low = inCategory.filter((r) => r.isLow);
   const under = inCategory.filter((r) => below(r.here));
   const wanted = { all: inCategory, low, below: under }[show];
-  const rows = find.trim() ? matchOptions(wanted.map((row) => ({ id: row.id, title: row.name, code: row.code, search: `${row.barcode} ${row.category}`, row })), find).map((o) => o.row) : wanted;
+  const rows = find.trim() ? matchOptions(wanted.map((row) => ({ id: row.id, title: row.name, code: row.code, search: `${row.barcode} ${row.boxes} ${row.category}`, row })), find).map((o) => o.row) : wanted;
   const places = value?.lists.places ?? [];
   const columns = tab === 'many' ? quantityColumns(places, location, narrow, rows) : worthColumns;
   const placeName = location ? nameIn(places, location) : 'All places';
@@ -48,7 +51,7 @@ export function Stock({ store, ctx, run, navigate }) {
     more=${html`${mayMove && html`<${Button} onClick=${() => navigate('inventory-count')}>Count stock<//>`}<${Button} icon="print" disabled=${!value} onClick=${() => setDialog('print')}>Print<//>${store.can('create', 'item') && html`<${Button} icon="plus" disabled=${!value} onClick=${() => setDialog('item')}>New item<//>`}`}>
     <${Loading} of=${read}>${() => places.length === 0 ? html`<${NoPlaces} navigate=${navigate} />` : html`<${Stack}>
       <${SuggestedPrices} ...${{ store, ctx, run }} />
-      <${Filters} find=${find} setFind=${setFind} chosen=${[placeName, category && nameIn(value.categories, category), past && `at the end of ${showDate(past, 'short')}`].filter(Boolean).join(', ')} tools=${html`<${CsvExport} name=${`stock-list-${past ?? ctx.businessDate}`} columns=${columns} rows=${rows} capped=${value.capped} />`}>
+      <${Filters} find=${find} setFind=${setFind} chosen=${[placeName, category && nameIn(value.categories, category), past && `at the end of ${showDate(past, 'short')}`].filter(Boolean).join(', ')} tools=${html`<${CsvExport} name=${`stock-list-${past ?? ctx.businessDate}`} columns=${withUnit(columns)} rows=${rows} capped=${value.capped} />`}>
         <${PlaceSelect} all places=${places} value=${location} onValue=${setLocation} />
         <${Select} label="Category" value=${category} onValue=${setCategory} options=${[{ value: '', label: 'All categories' }, ...asOptions(value.categories)]} />
         <${DateInput} label="As it stood on" max=${ctx.businessDate} value=${date || ctx.businessDate} onValue=${setDate} />

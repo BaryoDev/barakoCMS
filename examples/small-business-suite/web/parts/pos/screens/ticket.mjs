@@ -1,5 +1,5 @@
 // The sale being rung up, before it is saved: plain data and functions, so that it can be kept as a draft and tested without a page.
-import { dec, matchOptions, checkQuantity, qty as showQty } from '../../../shell/kit.mjs';
+import { dec, matchOptions, checkQuantity, money, qty as showQty } from '../../../shell/kit.mjs';
 
 export const EMPTY = { lines: [], current: '', discount: null, customer: '', ticket: '', heldFor: '', heldDelivery: false, label: '', sale: '', approval: '', approved: '', delivery: null };
 
@@ -44,11 +44,25 @@ export function addLine(ticket, option, key) {
   return { lines: [...ticket.lines.filter((l) => l !== known), line], current: line.key };
 }
 
-export const changeLine = (ticket, key, patch) => ({ lines: ticket.lines.map((line) => (line.key === key ? { ...line, ...patch } : line)), current: key });
+/** The most there was of a line since it was typed or taken up. Only a changed quantity has to remember it. */
+const mostOf = ({ most, qty }) => (most !== undefined && dec(most).cmp(dec(qty)) > 0 ? most : qty);
+export const changeLine = (ticket, key, patch) => ({
+  lines: ticket.lines.map((line) => (line.key === key ? { ...line, ...(patch.qty === undefined ? {} : { most: mostOf(line) }), ...patch } : line)), current: key,
+});
 
-export function takeOffLine(ticket, key) {
+/** A mistyped quantity is daily work and asks nobody, but each line that ends lower than it was is listed in Reports, Activity. */
+export const loweredLog = ({ lines }) => lines.filter((line) => !dec(mostOf(line)).eq(dec(line.qty))).map((line) => {
+  const price = line.price ?? line.first;
+  const worth = dec(mostOf(line)).sub(dec(line.qty)).mul(dec(price)).round(2);
+  return { action: 'Quantity lowered on a sale', subject: line.name, detail: `${line.name}: from ${showQty(mostOf(line))} to ${showQty(line.qty)} ${line.unitName} at ${money(price)}. ${money(worth, { currency: true })} less` };
+});
+
+/** `sale` is the id the sale will have, so that what was noted about the line is found again with it. Nothing is left of a sale without lines, an approval included. */
+export function takeOffLine(ticket, key, sale = '') {
   const lines = ticket.lines.filter((line) => line.key !== key);
-  return { lines, current: lines.at(-1)?.key ?? '' };
+  const left = { lines, current: lines.at(-1)?.key ?? '' };
+  if (ticket.ticket) return left;
+  return lines.length > 0 ? { ...left, sale: ticket.sale || sale } : { ...left, sale: '', approval: '', approved: '' };
 }
 
 export const currentLine = (ticket) => ticket.lines.find((line) => line.key === ticket.current) ?? ticket.lines.at(-1) ?? null;

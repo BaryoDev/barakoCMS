@@ -4,7 +4,7 @@ import { Approver, noApproval, runAgreed } from './approver.mjs';
 import { LateCharge } from './bill-late.mjs';
 import { above, below, nightsText, said, stayText, named } from './common.mjs';
 
-export function CheckInDialog({ ctx, run, data, onClose }) {
+export function CheckInDialog({ ctx, run, data, open, onClose }) {
   const { booking } = data;
   const form = useForm({
     initial: { idShown: '' },
@@ -13,9 +13,13 @@ export function CheckInDialog({ ctx, run, data, onClose }) {
       onClose();
     },
   });
+  if (booking.Arrival > ctx.businessDate) {
+    return html`<${Dialog} open title="Arriving early" onClose=${onClose} footer=${html`<${Button} onClick=${onClose}>Go back<//><${Button} main onClick=${() => open('dates', { subject: ctx.businessDate })}>Change the dates<//>`}>
+      <p>${booking.GuestName} is booked from ${showDate(booking.Arrival)}. Change the dates first, so that the guest has the room from today. Then check them in.</p>
+    <//>`;
+  }
   return html`<${Dialog} open title=${`Check in ${booking.GuestName}`} onClose=${onClose}>
     <${Form} form=${form} big submitLabel="Check in" hotkey="F9" onCancel=${onClose}><${Stack}>
-      ${booking.Arrival > ctx.businessDate && html`<${Notice} tone="wait" title=${`This booking starts on ${showDate(booking.Arrival)}`}>Change the dates first if the guest is staying from today.<//>`}
       <${Facts} items=${[['Room', booking.rooms.join(', ')], ['Stay', stayText(booking.Arrival, booking.Departure)], ['Left to pay', money(data.totals.balance, { currency: true })]]} />
       <${TextInput} label="ID shown" placeholder="Passport, driver's licence" hint="The kind of ID and its number." ...${form.field('idShown')} />
     <//><//>

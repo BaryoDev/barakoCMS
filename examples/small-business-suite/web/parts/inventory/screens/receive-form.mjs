@@ -1,4 +1,4 @@
-import { html, Button, Checkbox, Choice, Columns, Form, MoneyInput, Notice, Panel, QuantityInput, Row, Select, Stack, TextInput, addDays, checkQuantity, dec, money, qty, showDate, sum, useForm, useLoad, useState } from '../../../shell/kit.mjs';
+import { html, Button, Checkbox, Choice, Columns, DateInput, Form, MoneyInput, Notice, Panel, QuantityInput, Row, Select, Stack, TextInput, addDays, checkQuantity, dec, money, qty, showDate, sum, useForm, useLoad, useState } from '../../../shell/kit.mjs';
 import { staffOf } from '../../hotel/commands/rooms.mjs';
 import { receiveDelivery } from '../commands.mjs';
 import { isBlank, taxOn } from '../commands/common.mjs';
@@ -10,11 +10,22 @@ import { ItemDialog } from './item-dialog.mjs';
 const read = (text) => (isBlank(text) || checkQuantity(text) ? dec(0) : dec(text));
 const cost2 = (cost) => (isBlank(cost) ? '' : dec(cost).toFixed(2));
 
-/** One line for each line of the order, then whatever else came. */
-const linesOf = (order, extra, lists) => [
+const nowOf = (v, row) => v[`now-${row.key}`] ?? (row.free || row.again ? '' : String(row.left));
+
+const itemLines = (order, extra, lists) => [
   ...(order?.lines ?? []).map((line) => ({ key: line.id, line, item: line.item, name: line.name, unit: line.Unit, ordered: line.Qty, before: line.received, left: line.left, cost: line.UnitCost })),
   ...extra.map((id) => lists.items.find((item) => item.id === id)).filter(Boolean).map((item) => ({ key: item.id, item, name: item.Name, unit: item.Unit, cost: item.Cost, free: true })),
 ];
+
+/** One line for each line of the order, then whatever else came. Goods that came in more than one lot have a line for each lot, and what is still to come goes down from line to line. */
+export const linesOf = (order, v, lists) => itemLines(order, v.extra, lists).flatMap((first) => {
+  const rows = [first];
+  for (const { key, of } of v.again ?? []) {
+    const before = rows.at(-1);
+    if (of === first.key) rows.push({ ...first, key, of, again: true, name: `${first.name}, lot ${rows.length + 1}`, ...(!first.free && { left: dec(before.left).sub(read(nowOf(v, before))).max(0).toNumber() }) });
+  }
+  return rows;
+});
 
 /** How a delivery is written down: what came of each line, next to what was ordered, what came before and what is still to come. */
 export function ReceiveForm({ store, ctx, run, navigate, order, lists }) {
@@ -22,16 +33,15 @@ export function ReceiveForm({ store, ctx, run, navigate, order, lists }) {
   const me = useLoad(() => staffOf(store, ctx), [store, ctx.user.id]);
   const registered = useLoad(async () => Boolean((await taxOn(store, ctx.businessDate)).VatRegistered), [store, ctx.businessDate]);
   const vat = useLoad(async () => vatFor(store, await taxOn(store, ctx.businessDate), { ChargesVat: true }, new Map(lists.items.map((item) => [item.id, item]))), [store, ctx.businessDate, lists.items]);
-  const nowOf = (v, row) => v[`now-${row.key}`] ?? (row.free ? '' : String(row.left));
   const costFor = (v, row) => v[`cost-${row.key}`] ?? cost2(row.cost);
   const overBy = (v, row) => (row.free ? dec(0) : read(nowOf(v, row)).sub(row.left));
   const amountOf = (v, row, vatOnTop) => lineTotal(store, nowOf(v, row), costFor(v, row), v.cheaper ? v[`off-${row.key}`] : '', vatOnTop);
   const atNoCost = (v, row) => above(read(nowOf(v, row))) && amountOf(v, row) !== '' && dec(amountOf(v, row)).isZero();
   const form = useForm({
     draft: `stock-receive-${order?.id ?? 'free'}`,
-    initial: { supplier: order?.Supplier ?? '', place: order?.Location ?? lists.home, extra: [], invoice: '', terms: order ? String(order.TermsDays ?? 0) : '', vat: 'yes', by: '', note: '', cheaper: false },
+    initial: { supplier: order?.Supplier ?? '', place: order?.Location ?? lists.home, extra: [], invoice: '', terms: order ? String(order.TermsDays ?? 0) : '', vat: 'yes', by: '', note: '', cheaper: false, lots: false, again: [] },
     check: (v) => {
-      const rows = linesOf(order, v.extra, lists);
+      const rows = linesOf(order, v, lists);
       const came = rows.filter((row) => above(read(nowOf(v, row))));
       return {
         supplier: !v.supplier && 'Choose the supplier.', lines: came.length === 0 && 'Type how many came of at least one item.',
@@ -39,8 +49,9 @@ export function ReceiveForm({ store, ctx, run, navigate, order, lists }) {
       };
     },
     submit: async (v) => {
-      const lines = linesOf(order, v.extra, lists).filter((row) => above(read(nowOf(v, row)))).map((row) => ({
+      const lines = linesOf(order, v, lists).filter((row) => above(read(nowOf(v, row)))).map((row) => ({
         ...(row.free ? { item: row.item.id, unit: v[`unit-${row.key}`] } : { orderLine: row.line.id }), qty: nowOf(v, row), unitCost: costFor(v, row), amountOff: (v.cheaper && v[`off-${row.key}`]) || undefined, overReason: overBy(v, row).cmp(0) > 0 ? v[`why-${row.key}`].trim() : undefined, free: Boolean(v[`gift-${row.key}`]),
+        ...(v.lots && { lot: v[`lot-${row.key}`], expiresOn: v[`expires-${row.key}`] }),
       }));
       const supplier = lists.suppliers.find((s) => s.id === v.supplier);
       const input = { order: order?.id, supplier: v.supplier, location: v.place, supplierInvoice: v.invoice.trim() || undefined, termsDays: v.terms === '' ? undefined : Number(v.terms), receivedBy: v.by || me.value?.id, note: v.note.trim() || undefined, includesVat: registered.value === false || v.vat === 'yes', lines };
@@ -53,7 +64,7 @@ export function ReceiveForm({ store, ctx, run, navigate, order, lists }) {
     },
   });
   const v = form.values;
-  const rows = linesOf(order, v.extra, lists);
+  const rows = linesOf(order, v, lists);
   const supplier = lists.suppliers.find((s) => s.id === v.supplier);
   const amount = (row) => amountOf(v, row);
   const isOnTop = Boolean(supplier?.ChargesVat && registered.value && v.vat === 'no');
@@ -64,21 +75,33 @@ export function ReceiveForm({ store, ctx, run, navigate, order, lists }) {
     if (!v.extra.includes(item.id)) form.set({ extra: [...v.extra, item.id], [`unit-${item.id}`]: item.Unit, [`now-${item.id}`]: '', [`cost-${item.id}`]: cost2(item.Cost) });
     focusLine(item.id);
   };
+  const addLot = (row) => {
+    const of = row.of ?? row.key;
+    const key = `${of}#${1 + Math.max(1, ...v.again.map((line) => Number(line.key.split('#')[1])))}`;
+    form.set({ again: [...v.again, { key, of }], [`unit-${key}`]: v[`unit-${row.key}`], [`cost-${key}`]: costFor(v, row) });
+    focusLine(key);
+  };
+  const takeOff = (row) => {
+    if (row.again) form.set({ again: v.again.filter((line) => line.key !== row.key) });
+    else if (row.free) form.set({ extra: v.extra.filter((id) => id !== row.key), again: v.again.filter((line) => line.of !== row.key) });
+    else form.set({ [`now-${row.key}`]: '' });
+  };
   const setUnit = (row, unit) => form.set({ [`unit-${row.key}`]: unit, ...(!isBlank(row.item.Cost) && { [`cost-${row.key}`]: dec(row.item.Cost).mul(factorOf(row.item, lists.units, unit)).toFixed(2) }) });
   const due = supplier && v.terms !== '' && !checkQuantity(v.terms, { places: 0 }) ? addDays(ctx.businessDate, Number(v.terms)) : '';
   return html`<${Wide}><${Form} form=${form} hotkey="F9" submitLabel="Save the delivery"><${Stack}>
     ${!order && html`<${Narrow}><${Select} label="Supplier" required options=${asOptions(inUse(lists.suppliers))} ...${form.field('supplier')} onValue=${(id) => form.set({ supplier: id, terms: String(lists.suppliers.find((s) => s.id === id)?.TermsDays ?? '') })} /><//>`}
     <${Panel} title="What came" action=${html`<strong>${money(net, { currency: true })}</strong>`}><${Stack}>
       ${order && html`<${Row}><${Button} onClick=${() => all((row) => String(row.left))}>All of it came<//><${Button} onClick=${() => all(() => '')}>Clear, I will type it<//><//>`}
-      <${LineList} title="What came" rows=${rows} columns=${columnsFor({ form, order, lists, nowOf, costFor, amount, setUnit })} name=${(row) => row.name} sub=${(row) => subOf(row, lists, v)} detail=${(row) => detailOf(row, { form, over: overBy(v, row), isFree: atNoCost(v, row) })}
-        onRemove=${rows.some((row) => row.free) ? (row) => (row.free ? form.set({ extra: v.extra.filter((id) => id !== row.key) }) : form.set({ [`now-${row.key}`]: '' })) : undefined} empty=${{ title: 'No items yet', body: 'Find the first one below.' }} />
+      <${LineList} title="What came" rows=${rows} columns=${columnsFor({ form, order, lists, costFor, amount, setUnit })} name=${(row) => row.name} sub=${(row) => subOf(row, lists, v)} detail=${(row) => detailOf(row, { form, over: overBy(v, row), isFree: atNoCost(v, row), today: ctx.businessDate, addLot })}
+        onRemove=${rows.some((row) => row.free || row.again) ? takeOff : undefined} empty=${{ title: 'No items yet', body: 'Find the first one below.' }} />
       ${form.errors.lines && html`<${Notice} tone="bad" live title=${form.errors.lines} />`}
       <${Narrow}><${ItemPicker} label=${order ? 'Something else came too' : 'Add an item'} items=${inUse(lists.items).filter((item) => !order?.lines.some((line) => line.Item === item.id))} units=${lists.units} onPick=${add} onNew=${store.can('create', 'item') && ((name) => setFresh(name))} />
-        <${Checkbox} label="The supplier took something off some lines" ...${form.field('cheaper')} /><//>
+        <${Stack} tight><${Checkbox} label="Write lot numbers and expiry dates" hint="The dates are listed under Expiry dates." ...${form.field('lots')} />
+        <${Checkbox} label="The supplier took something off some lines" ...${form.field('cheaper')} /><//><//>
     <//><//>
     <${Narrow}><${Panel} title="Their paper"><${Stack}>
       <${Columns} min=${220}><${TextInput} label="Their delivery or invoice number" ...${form.field('invoice')} /><${QuantityInput} label="Days to pay" unit="days" places=${0} hint=${due ? `To be paid by ${showDate(due)}` : ''} ...${form.field('terms')} />
-        <${PlaceSelect} label="Put into" places=${lists.places} ...${form.field('place')} /><${Select} label="Received by" options=${asOptions(lists.staff)} ...${form.field('by')} value=${v.by || (me.value?.id ?? '')} /><//>
+        <${PlaceSelect} label="Put into" places=${lists.places} ...${form.field('place')} /><${Select} label="Received by" options=${asOptions(inUse(lists.staff))} ...${form.field('by')} value=${v.by || (me.value?.id ?? '')} /><//>
       ${supplier?.ChargesVat && registered.value === false && html`<p class="hint">Type each cost with the VAT in it. Your business is not registered for VAT, so that VAT is part of what the goods cost you.</p>`}
       ${supplier?.ChargesVat && registered.value && html`<${Choice} label="Do the costs on it include VAT?" options=${[{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No, VAT is added' }]} ...${form.field('vat')} />`}
       ${isOnTop && vat.value && html`<p class="hint">VAT is ${money(dec(bill).sub(net), { currency: true })}, so the bill is <strong>${money(bill, { currency: true })}</strong>. Compare it with their paper.</p>`}
@@ -94,19 +117,32 @@ function subOf(row, lists, v) {
   return [row.item?.Code, row.free ? holds(row.item, lists.units, unit) : unit, !row.free && holds(row.item, lists.units, unit)].filter(Boolean).join(', ');
 }
 
-function detailOf(row, { form, over, isFree }) {
+function LotBoxes({ row, form, today, addLot }) {
+  const expires = form.values[`expires-${row.key}`];
+  return html`<${Stack} tight><${Columns} min=${170}><${TextInput} label=${`Lot number of ${row.name}`} ...${form.field(`lot-${row.key}`)} /><${DateInput} label=${`Expiry date of ${row.name}`} ...${form.field(`expires-${row.key}`)} /><//>
+    ${expires && expires < today && html`<${Notice} tone="wait" title="This date has passed already">Check the date. If it is right, do not take these goods.<//>`}
+    <${Row}><${Button} quiet icon="plus" onClick=${() => addLot(row)}>${row.name.replace(/, lot \d+$/, '')} came in another lot too<//><//><//>`;
+}
+
+function detailOf(row, { form, over, isFree, today, addLot }) {
+  const lots = form.values.lots && html`<${LotBoxes} ...${{ row, form, today, addLot }} />`;
+  const rest = overOf(row, { form, over, isFree });
+  return lots || rest ? html`<${Stack} tight>${rest}${lots}<//>` : null;
+}
+
+function overOf(row, { form, over, isFree }) {
   const gift = isFree && html`<${Checkbox} label=${`${row.name} came free`} hint="Free goods bring the average cost down." ...${form.field(`gift-${row.key}`)} />`;
   if (over.cmp(0) <= 0) return gift || null;
   return html`${gift}<${Notice} tone="wait" title=${`${qty(over)} more than was still to come`}><div style=${{ maxWidth: '460px' }}><${TextInput} label=${`Why take more ${row.name}?`} ...${form.field(`why-${row.key}`)} required /></div><//>`;
 }
 
-function columnsFor({ form, order, lists, nowOf, costFor, amount, setUnit }) {
+function columnsFor({ form, order, lists, costFor, amount, setUnit }) {
   const v = form.values;
   const box = (name, row, value) => ({ ...form.field(`${name}-${row.key}`), ...(value !== undefined && { value }), hideLabel: true });
   const costNote = (row) => (!row.free && !checkQuantity(costFor(v, row)) && costFor(v, row) !== '' && !dec(costFor(v, row)).eq(dec(row.cost)) ? html`<small class="hint">ordered at ${money(row.cost)}</small>` : null);
   const still = (row) => (row.free ? '' : qty(dec(row.left).sub(read(nowOf(v, row))).max(0)));
   return [
-    order && { key: 'ordered', title: 'Ordered', render: (row) => (row.free ? 'No' : qty(row.ordered)) }, order && { key: 'before', title: 'Came before', render: (row) => (row.free ? '' : qty(row.before)) },
+    order && { key: 'ordered', title: 'Ordered', render: (row) => (row.free ? 'No' : row.again ? '' : qty(row.ordered)) }, order && { key: 'before', title: 'Came before', render: (row) => (row.free || row.again ? '' : qty(row.before)) },
     !order && { key: 'unit', title: 'Unit', box: true, text: true, width: 160, phone: 'full', render: (row) => (unitOptions(row.item, lists.units).length > 1 ? html`<${Select} label=${`Unit of ${row.name}`} options=${unitOptions(row.item, lists.units)} ...${box('unit', row)} onValue=${(unit) => setUnit(row, unit)} />` : row.unit) },
     { key: 'now', title: 'Came now', box: true, phone: 'half', render: (row) => html`<${QuantityInput} label=${`Came now: ${row.name}`} onEnter=${toNextBox} ...${box('now', row, nowOf(v, row))} />` },
     order && { key: 'still', title: 'Still to come', render: (row) => html`<strong>${still(row)}</strong>` },

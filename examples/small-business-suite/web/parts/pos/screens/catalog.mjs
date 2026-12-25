@@ -51,10 +51,10 @@ const isAbout = (types, wanted) => !types?.length || types.some((type) => wanted
 const OLD_AFTER_MS = 10 * 60 * 1000;
 const WATCHED = new Set(KEPT.map((type) => type.toLowerCase()));
 
-/** { catalog, levels, onHand(item), afterSale(items), error, reload }. Stock on hand is read once, then only for what was just sold. */
+/** { catalog, levels, onHand(item), afterSale(items), error, reload }. Stock on hand is read once, then only for what was just sold. An item that never had stock has none; null means that nothing is known. */
 export function useCatalog(store) {
   const [state, setState] = useState({ catalog: null, error: null });
-  const [levels, setLevels] = useState(new Map());
+  const [levels, setLevels] = useState(null);
   const alive = useRef(true);
   const readAt = useRef(0);
   const reload = useCallback(() => readCatalog(store).then((catalog) => { readAt.current = Date.now(); if (alive.current) setState({ catalog, error: null }); }, (error) => alive.current && setState((old) => ({ ...old, error }))), [store]);
@@ -71,14 +71,14 @@ export function useCatalog(store) {
   }, [store, place]);
   const seeLevels = async (items) => {
     const now = await Promise.all(items.map(async (item) => [item, (await store.get(levelId(item, place)).catch(() => null))?.data.Balance]));
-    if (alive.current) setLevels((old) => new Map([...old, ...now.filter(([, balance]) => balance !== undefined)]));
+    if (alive.current) setLevels((old) => old && new Map([...old, ...now.filter(([, balance]) => balance !== undefined)]));
   };
   /** Between two customers is the time to look for new prices: never while a sale is on the screen. */
   const afterSale = (items) => {
     seeLevels([...new Set(items)].filter((item) => state.catalog?.items.get(item)?.TrackStock));
     if (Date.now() - readAt.current > OLD_AFTER_MS) reload();
   };
-  const onHand = (item) => (state.catalog?.items.get(item)?.TrackStock && levels.has(item) ? levels.get(item) : null);
+  const onHand = (item) => (state.catalog?.items.get(item)?.TrackStock && levels ? levels.get(item) ?? 0 : null);
   return { ...state, levels, onHand, afterSale, reload };
 }
 

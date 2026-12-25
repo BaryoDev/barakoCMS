@@ -39,11 +39,16 @@ export function makeRegistry() {
 
   const isUsed = (screen, only) => !only || !screen.for || [screen.for].flat().some((id) => only.includes(id));
 
+  /** A screen may have another name (`beside: { pos: 'Desk shift' }`) or no place in the menu (`notBeside: 'hotel'`) in a business that also uses that part. */
+  const uses = (only, id) => !only || only.includes(id);
+  const nameBeside = ({ beside = {}, title }, only) => Object.entries(beside).find(([id]) => uses(only, id))?.[1] ?? title;
+  const inMenu = (screen, roles, only) => !screen.hidden && mayOpen(screen, roles) && isUsed(screen, only) && !(screen.notBeside && uses(only, screen.notBeside));
+
   /** only: the ids of the parts a business uses, or nothing for all of them. Reports and Setup show what those parts put there. */
   function visibleParts(roles, only) {
     return [...parts.values()]
       .filter((part) => !only || only.includes(part.id) || ALWAYS.includes(part.id))
-      .map((part) => ({ ...part, screens: part.screens.filter((s) => !s.hidden && mayOpen(s, roles) && isUsed(s, only)) }))
+      .map((part) => ({ ...part, screens: part.screens.filter((s) => inMenu(s, roles, only)).map((s) => ({ ...s, title: nameBeside(s, only) })) }))
       .filter((part) => part.screens.length > 0)
       .sort((a, b) => a.order - b.order);
   }

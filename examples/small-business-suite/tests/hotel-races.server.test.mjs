@@ -15,12 +15,21 @@ const REFUSALS = [400, 409, 422];
 
 const plus = (day, count) => new Date(Date.parse(`${day}T00:00:00Z`) + count * 86_400_000).toISOString().slice(0, 10);
 const isIn = (state) => (entry) => entry.state === state;
+// A sign-in lasts a quarter of an hour, and on a busy computer the races together take longer. So a later race may begin with a hotel of its own.
+const FRESH = 7 * 60_000;
 let started;
-const start = () => (started ??= (async () => {
+let since = 0;
+function start() {
+  if (started && Date.now() - since < FRESH) return started;
+  since = Date.now();
+  started = open();
+  return started;
+}
+const open = async () => {
   const hotel = new Rush({ baseUrl: SUITE_SERVER, username: SUITE_USER, password: SUITE_PASSWORD, roomCount: 3 * ROUNDS + 1, sends: 6 });
   await hotel.start();
   return hotel;
-})());
+};
 
 /** Each act is [command, input, store, shift]. All are worked out first, and only then sent together. */
 async function race(hotel, round, acts) {
@@ -107,4 +116,35 @@ test('A check-in and a cancel at once never leave a guest in a room of a cancell
   const [{ state }, { nights }, uses] = [await hotel.owner.get(booking), await hotel.folio(booking), await hotel.owner.list('roomUse', { where: { Booking: booking }, state: 'In' })];
   const [held, should] = [nights.filter(isIn('Held')).length, state === 'InHouse' ? 1 : 0];
   return { answers, wrong: held !== should || uses.length !== should ? `the booking is ${state}, holds ${held} nights and is in ${uses.length} rooms` : null };
+}));
+
+/** Every stay still has all its nights, all of the old dates or all of the new ones, and only one of them has the room on the days both wanted. */
+async function whoHasTheRoom(hotel, stays, wanted) {
+  const held = await Promise.all(stays.map(async ({ booking, from }) => ({ from, nights: (await hotel.folio(booking)).nights.filter(isIn('Held')).map((n) => n.data.Night).sort() })));
+  const isOn = (nights, first) => nights.length === 2 && nights[0] === first && nights[1] === plus(first, 1);
+  const lost = held.filter(({ nights, from }) => !isOn(nights, wanted) && !isOn(nights, from));
+  if (lost.length > 0) return `a stay is left with the nights ${lost[0].nights.join(', ') || 'none'}`;
+  const there = held.filter(({ nights }) => isOn(nights, wanted)).length;
+  return there === 1 ? null : `${there} stays have the room on ${wanted}`;
+}
+const stayFrom = async (hotel, room, from) => ({ from, booking: await hotel.booking([room], 2, { input: { arrival: from, departure: plus(from, 2), checkInNow: false } }) });
+
+test('Two stays moved onto the same nights of one room at once: one has them, and the other keeps its own', live, () => rounds(async (hotel, round) => {
+  const room = hotel.rooms[2 * ROUNDS + 1 + round];
+  const wanted = plus(hotel.today, 60);
+  const stays = [await stayFrom(hotel, room, plus(hotel.today, 40)), await stayFrom(hotel, room, plus(hotel.today, 50))];
+  const answers = await race(hotel, round, stays.map(({ booking }) => ['moveStay', { booking, arrival: wanted }]));
+  return { answers, wrong: await whoHasTheRoom(hotel, stays, wanted) };
+}));
+
+test('A stay moved by one night while another stay moves onto its nights never leaves anybody without a room', live, () => rounds(async (hotel, round) => {
+  const room = hotel.rooms[2 * ROUNDS + 1 + round];
+  const [first, second] = [plus(hotel.today, 80), plus(hotel.today, 90)];
+  const stays = [await stayFrom(hotel, room, first), await stayFrom(hotel, room, second)];
+  // The first goes to the night after its own arrival, so it keeps one night and takes one. The second wants that same night.
+  const wanted = plus(first, 1);
+  const answers = await race(hotel, round, [['moveStay', { booking: stays[0].booking, arrival: wanted }], ['moveStay', { booking: stays[1].booking, arrival: plus(first, 2) }]]);
+  const nights = (await Promise.all(stays.map(({ booking }) => hotel.folio(booking)))).map((folio) => folio.nights.filter(isIn('Held')).map((n) => n.data.Night).sort());
+  const all = nights.flat();
+  return { answers, wrong: nights.some((own) => own.length !== 2) || new Set(all).size !== 4 ? `the two stays hold ${nights.map((own) => own.join(' and ')).join(', and ')}` : null };
 }));

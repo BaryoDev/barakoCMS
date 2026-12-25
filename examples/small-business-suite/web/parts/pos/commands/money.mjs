@@ -2,6 +2,7 @@
 import {
   ZERO, amountFrom, create, dec, fail, getOne, isBlank, listAll, nowText, peso, stored, sumOf,
 } from '../../inventory/commands/common.mjs';
+import { findMethod } from '../../shared/pay-methods.mjs';
 
 export async function openShiftOf(store, ctx) {
   const text = 'Open a shift first. The till sells only while a shift is open.';
@@ -18,7 +19,7 @@ export const methodName = (methods, { Method, MethodKind }) => methods.get(Metho
 export function methodIn(methods, wanted) {
   if (isBlank(wanted)) fail('Choose how it is paid.', 'method');
   if (wanted === TO_ROOM.Kind) return TO_ROOM;
-  return methods.find((m) => m.id === wanted) ?? methods.find((m) => m.Name === wanted) ?? methods.find((m) => m.Kind === wanted) ?? fail('Choose how it is paid.', 'method');
+  return findMethod(methods, wanted) ?? fail('Choose how it is paid.', 'method');
 }
 
 /**

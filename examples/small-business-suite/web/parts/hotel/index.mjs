@@ -8,7 +8,9 @@ import { Housekeeping } from './screens/housekeeping.mjs';
 import { Shift } from './screens/shift.mjs';
 import { DayReport } from './screens/day.mjs';
 import { AgentReport, RoomRevenue, SourceReport } from './screens/report-rooms.mjs';
-import { DiscountReport, KindReport, VoidReport } from './screens/report-sales.mjs';
+import { DiscountReport } from '../shared/discount-screen.mjs';
+import { SHIFT_NAMES } from '../shared/shift-name.mjs';
+import { KindReport, VoidReport } from './screens/report-sales.mjs';
 import { BookingSales, Bookings } from './screens/report-bookings.mjs';
 import { Activity } from './screens/report-activity.mjs';
 import { ShiftList } from './screens/report-shifts.mjs';
@@ -16,7 +18,8 @@ import { GuestLedger, GuestLists } from './screens/report-guests.mjs';
 import { Customers } from './screens/customers.mjs';
 import { SetupRooms } from './screens/setup-rooms.mjs';
 import { SetupAgents, SetupPackages, SetupRates } from './screens/setup-prices.mjs';
-import { SetupBusiness, SetupPayMethods, SetupTax } from './screens/setup-shared.mjs';
+import { SetupBusiness } from './screens/setup-business.mjs';
+import { SetupPayMethods, SetupTax } from './screens/setup-shared.mjs';
 import { SetupStaff } from './screens/setup-staff.mjs';
 import { MyAccount } from './screens/my-account.mjs';
 import { SetupItems } from './screens/setup-items.mjs';
@@ -29,7 +32,7 @@ registerPart({
     { id: 'new', title: 'New booking', roles: DESK, component: BookingForm, order: 30 },
     { id: 'bookings', title: 'All bookings', roles: [...DESK, 'Bookkeeper'], component: Bookings, order: 35 },
     { id: 'housekeeping', title: 'Housekeeping', roles: EVERYONE, component: Housekeeping, order: 40 },
-    { id: 'shift', title: 'Shift', roles: [...DESK, 'Bookkeeper'], component: Shift, order: 50 },
+    { id: 'shift', title: 'Shift', beside: { pos: SHIFT_NAMES.hotel }, roles: [...DESK, 'Bookkeeper'], component: Shift, order: 50 },
     { id: 'bill', title: 'Bill', roles: [...DESK, 'Bookkeeper'], component: Bill, order: 90, hidden: true },
   ],
 });
@@ -44,13 +47,17 @@ registerPart({
     { id: 'sales-kind', title: 'Sales by kind', roles: REPORT_READERS, component: KindReport, order: 16 },
     { id: 'booking-sales', title: 'Sales by booking', roles: REPORT_READERS, component: BookingSales, order: 18 },
     { id: 'guest-ledger', title: 'Guest ledger', roles: REPORT_READERS, component: GuestLedger, order: 20 },
-    { id: 'discounts', title: 'Discount register', roles: REPORT_READERS, component: DiscountReport, order: 22 },
     { id: 'voids', title: 'Voids', roles: REPORT_READERS, component: VoidReport, order: 24 },
     { id: 'agents', title: 'Agent commission', roles: REPORT_READERS, component: AgentReport, order: 26 },
     { id: 'sources', title: 'Where bookings come from', roles: REPORT_READERS, component: SourceReport, order: 28 },
-    { id: 'activity', title: 'Activity', roles: ['Supervisor'], component: Activity, order: 30 },
   ],
 });
+
+// A senior or PWD card is shown at the front desk and at the till, and the register is one.
+registerPart({ id: 'reports', for: ['hotel', 'pos'], screens: [{ id: 'discounts', title: 'Discount register', roles: REPORT_READERS, component: DiscountReport, order: 22 }] });
+
+// A shop and a builder want to know who did what as much as a hotel does.
+registerPart({ id: 'reports', screens: [{ id: 'activity', title: 'Activity', roles: ['Supervisor'], component: Activity, order: 30 }] });
 
 const setUp = (id, title, component, order, roles = ['Supervisor']) => ({ id, title, component, order, roles });
 const onlyHotel = (...screen) => ({ ...setUp(...screen), for: 'hotel' });

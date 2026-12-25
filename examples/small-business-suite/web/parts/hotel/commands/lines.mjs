@@ -55,6 +55,10 @@ export const postingDay = (night, ctx) => later(night, today(ctx));
 const lineStep = (id, data) => create('folioLine', id, { ...data, Key: id });
 export const newLine = (ctx, data) => lineStep(ctx.id(), { DiscountKind: 'None', ...data, MadeOn: today(ctx), Shift: ctx.shift });
 
+/** Charges for a later day that the guests are not here for any more, in words. They stay on the bill until somebody takes them off. */
+export const strayCharges = (lines, nights, ctx) => standing(lines).filter((line) => !line.RoomNight && line.BusinessDate > today(ctx) && !nights.some((night) => night.Night === line.BusinessDate))
+  .map((line) => `${line.Description} is still on the bill for ${dayText(line.BusinessDate)}. Void it, or charge it for another day.`);
+
 /** What a line keeps when it follows another one: its price and discount need no approval a second time. */
 export function following(line, ctx) {
   linesOf(ctx).set(line.id, line);

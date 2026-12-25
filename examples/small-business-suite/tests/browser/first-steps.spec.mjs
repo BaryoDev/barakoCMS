@@ -42,7 +42,7 @@ async function visit(browser, site, width) {
     async choose(business) {
       await page.locator('.rail-foot button:visible, .top button:visible').last().click();
       await dialog.getByLabel('Business').selectOption({ label: business });
-      await dialog.getByText(business).first().waitFor();
+      await dialog.getByText(business).first().waitFor({ timeout: 60000 });
       await page.waitForFunction(() => !document.querySelector('dialog select')?.disabled, null, { timeout: 60000 });
       assert.match((await dialog.innerText()).replace(/\s+/g, ' '), /Role Owner/);
       await page.keyboard.press('Escape');
@@ -92,7 +92,7 @@ async function hotel(at) {
 /** The first account that owes pays 100.00. */
 async function receive(at, method) {
   const { page, main, dialog, button, box, sees, closed, open } = at;
-  await open('Books', 'Customer accounts');
+  await open('Books', 'Owed by customers');
   await sees('Owed to the business');
   await main.getByRole('radio', { name: 'Those who owe' }).check();
   await main.locator('tbody tr').first().getByRole('button').first().click();

@@ -5,6 +5,8 @@ import { collectNoted } from './noted.mjs';
 const readable = (text) => Boolean(text) && !checkMoney(text, { min: 0 });
 
 export const moneyMethods = (methods) => methods.filter((m) => !m.Inactive && !['OnCredit', 'FromDeposit'].includes(m.Kind));
+/** Another way to pay asks other things, so what was wrong with the first one is no longer said. What was typed stays. */
+export const chooseWay = (form) => (method) => form.reset({ ...form.values, method });
 export const checkSlip = (method, v) => ({
   reference: v.reference.replace(/\D/g, '').length >= 12 && method?.Kind === 'Card' ? 'Never type the whole card number here. Type the approval code on the slip.' : method?.NeedsReference && !v.reference.trim() && 'Type the reference number.',
   chequeNumber: method?.Kind === 'Cheque' && !v.chequeNumber.trim() && 'Type the cheque number.',
@@ -41,7 +43,7 @@ export function CollectDialog({ run, me, methods, customer, sale, name, owed, on
   const change = method?.Kind === 'Cash' && readable(v.tendered) && readable(v.amount) ? dec(v.tendered).sub(dec(v.amount)) : null;
   return html`<${Dialog} open title=${`Collect from ${name}`} onClose=${onClose}><${Form} form=${form} big submitLabel="Save the payment" onCancel=${onClose}><${Stack}>
     <${Notice} tone="info" title=${`${money(owed, { currency: true })} is owed`}>${sale ? 'On this sale.' : 'The oldest sale is paid first.'}<//>
-    <${Choice} label="Paid by" required options=${offered.map((m) => ({ value: m.id, label: m.Name }))} ...${form.field('method')} />
+    <${Choice} label="Paid by" required options=${offered.map((m) => ({ value: m.id, label: m.Name }))} ...${form.field('method')} onValue=${chooseWay(form)} />
     <${MoneyInput} label="Amount to pay" big required min="0" ...${form.field('amount')} />
     ${method?.Kind === 'Cash' && html`<div><${MoneyInput} label="Cash received" big required autoFocus inputRef=${cashBox} min="0" ...${form.field('tendered')} />
       <div style=${{ marginTop: 'var(--gap)' }}><${Button} hotkey="F8" onClick=${exact}>Exact<//></div></div>`}

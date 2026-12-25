@@ -5,6 +5,7 @@ import { STEP_LIMIT, command, create, fail, isBlank, transition } from '../../in
 import { note } from '../../hotel/commands/approvals.mjs';
 import { approvalFor, isApproval } from '../../shared/approval.mjs';
 import { addLayawayDeposit, cancelLayaway, closeShift, collect, dropTicket, parkTicket, releaseLayaway, returnGoods, sell, startLayaway, voidSale } from '../commands.mjs';
+import { idsUntil } from '../commands/sell.mjs';
 import { quick } from './catalog.mjs';
 
 const mayLog = (store) => Boolean(store.definition('auditNote')) && store.can('create', 'auditNote');
@@ -20,11 +21,24 @@ async function agreement(store, made, { approved, approvedBy, subject, reason },
   return { steps: [step], given: { id: step.id, by: step.data.ApprovedBy } };
 }
 
+/** Notes that need nobody's approval, one for each action in place of many, for a sale so long that they would not fit beside it. Each detail names its goods. */
+function joined(about) {
+  const plain = about.filter((one) => !one.approved && !one.approvedBy);
+  const groups = [...new Set(plain.map((one) => one.action))].map((action) => {
+    const all = plain.filter((one) => one.action === action);
+    return all.length === 1 ? all[0] : { ...all[0], subject: `${all.length} items`, detail: all.map((one) => one.detail).join('; ') };
+  });
+  return [...about.filter((one) => !plain.includes(one)), ...groups];
+}
+/** A note is one step, and one more where its approval is made with it. */
+const stepsOf = (about) => about.length + about.filter((one) => one.approvedBy).length;
+
 const noted = (make) => async (store, { log, by, ...input }, ctx) => {
   const made = await make(store, input, ctx);
-  const about = [log].flat().filter(Boolean);
-  if (about.length === 0 || !mayLog(store)) return made;
-  if (made.steps.length + about.length * 2 > STEP_LIMIT) fail('This is too much for one step. Do it in smaller parts.');
+  const all = [log].flat().filter(Boolean);
+  if (all.length === 0 || !mayLog(store)) return made;
+  const about = made.steps.length + stepsOf(all) > STEP_LIMIT ? joined(all) : all;
+  if (made.steps.length + stepsOf(about) > STEP_LIMIT) fail('This is too much for one step. Do it in smaller parts.');
   const notes = [];
   for (const one of about) {
     const id = one.id ?? made.result?.id;
@@ -34,17 +48,19 @@ const noted = (make) => async (store, { log, by, ...input }, ctx) => {
   return { ...made, steps: [...made.steps, ...notes] };
 };
 
+const idsOf = async (store, ticket) => idsUntil({ ...(await store.get(ticket)).data, id: ticket });
+
 /** A held entry keeps the customer and the delivery it was held for, so a sale that no longer has them is saved as a new sale and the held entry is dropped with it. */
 export const sellNoted = noted(async (store, { asNew, ticket, ...input }, ctx) => {
   if (!asNew) return sell(quick(store), { ...input, ticket }, ctx);
-  const made = await sell(quick(store), { ...input, approval: undefined }, ctx);
+  const made = await sell(quick(store), { ...input, was: await idsOf(store, ticket), approval: undefined }, ctx);
   return { ...made, steps: [transition(ticket, 'Cancel', { EndReason: 'Finished as a new sale.' }), ...made.steps] };
 });
 /** A held sale that becomes a layaway is dropped with it. Its approval was for the held entry, so the layaway has its own. */
 export const layawayNoted = noted(async (store, { ticket, ...input }, ctx) => {
   if (!ticket) return startLayaway(quick(store), input, ctx);
   const lines = input.lines.map(({ keptPrice, ...line }) => line);
-  const made = await startLayaway(quick(store), { ...input, lines, approval: undefined, id: undefined }, ctx);
+  const made = await startLayaway(quick(store), { ...input, was: await idsOf(store, ticket), lines, approval: undefined, id: undefined }, ctx);
   return { ...made, steps: [transition(ticket, 'Cancel', { EndReason: 'Put aside as a layaway.' }), ...made.steps] };
 });
 export const depositNoted = noted(addLayawayDeposit);

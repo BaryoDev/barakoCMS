@@ -5,7 +5,7 @@ import { loadSale, methodName, positionOf } from '../commands/money.mjs';
 import { layaways } from '../reports.mjs';
 import { ApprovalFields, approve, noApproval, withApproval } from './approve.mjs';
 import { useCatalog } from './catalog.mjs';
-import { SlipFields, checkSlip, moneyMethods } from './collect.mjs';
+import { SlipFields, checkSlip, chooseWay, moneyMethods } from './collect.mjs';
 import { PAYMENT_KINDS, SALE_STATE, ShiftNotice, above, customerName, named, plural, said, useTill } from './common.mjs';
 import { DepositFields, blankDeposit, checkDeposit, toDeposit } from './layaway-start.mjs';
 import { cancelLayawayNoted, depositNoted, releaseNoted } from './noted.mjs';
@@ -132,7 +132,7 @@ function CancelDialog({ store, ctx, run, data, me, staff, catalog, onDone, onClo
   return html`<${Dialog} open title="Cancel the layaway?" onClose=${onClose}><${Form} form=${form} submitLabel=${back ? `Give back ${money(data.paid)}` : 'Cancel the layaway'} onCancel=${onClose} cancelLabel="Go back"><${Stack}>
     <p>${back ? `${money(data.paid, { currency: true })} was paid and is given back. ` : ''}The goods go back on the shelf.</p>
     <${TextInput} label="Why?" required autoFocus ...${form.field('reason')} />
-    ${back && html`<${Choice} label="Money given back by" options=${methods.map((m) => ({ value: m.id, label: m.Name }))} ...${form.field('method')} /><${SlipFields} form=${form} method=${methodOf(form.values.method)} />`}
+    ${back && html`<${Choice} label="Money given back by" options=${methods.map((m) => ({ value: m.id, label: m.Name }))} ...${form.field('method')} onValue=${chooseWay(form)} /><${SlipFields} form=${form} method=${methodOf(form.values.method)} />`}
     <${ApprovalFields} ...${{ store, ctx, staff, form }} />
   <//><//><//>`;
 }

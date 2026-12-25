@@ -89,7 +89,7 @@ export function SheetRows({ rows }) {
 
 export function SheetTable({ columns, rows, totals = true }) {
   const added = totals ? totalsOf(columns, rows) : {};
-  const look = (c) => classes(isNumeric(c) && 'is-number');
+  const look = (c) => classes(isNumeric(c) && 'is-number', (c.nowrap || c.type === 'date') && 'is-nowrap');
   return html`<table class="sheet-table">
     <thead><tr>${columns.map((c) => html`<th class=${look(c)}>${c.title}</th>`)}</tr></thead>
     <tbody>${rows.map((row) => html`<tr>${columns.map((c) => html`<td class=${look(c)}>${showValue(cellValue(c, row), c.type)}</td>`)}</tr>`)}</tbody>

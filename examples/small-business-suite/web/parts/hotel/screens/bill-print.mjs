@@ -1,5 +1,5 @@
 import { html, Dialog, Button, Stack, Loading, PrintSheet, SheetRows, SheetTable, dec, money, showDate, showTime, sum, useLoad, useState } from '../../../shell/kit.mjs';
-import { PAYMENT_KINDS, GIVEN_BACK, below, guestName, paidBy, stayText, numberColumn, NO_NUMBER } from './common.mjs';
+import { GIVEN_BACK, accountOf, below, guestName, paidBy, paperStay, paymentName, numberColumn, NO_NUMBER } from './common.mjs';
 import { eventContract, registrationCard } from '../reports.mjs';
 import { EventPaper } from './paper-event.mjs';
 import { RegistrationPaper } from './paper-registration.mjs';
@@ -10,22 +10,23 @@ import { useCopyMark, withCopy } from './printed.mjs';
 const some = (x) => !dec(x || 0).isZero();
 const shownIf = (label, value, look) => (some(value) ? [label, money(value), look] : null);
 
-function totalRows({ totals: t, saysVat }) {
+function totalRows({ totals: t, payments, saysVat }) {
+  const account = accountOf(payments);
   return [
-    ['Total', money(t.charges), 'strong'], shownIf('Paid', t.paid), shownIf('Deposit held', t.depositHeld),
-    [below(t.balance) ? 'To give back' : 'Left to pay', money(dec(t.balance).abs()), 'strong'],
+    ['Total', money(t.charges), 'strong'], shownIf('Paid', dec(t.paid).sub(account.charged)), shownIf('Charged to account', account.charged), shownIf('Deposit held', t.depositHeld),
+    [below(t.balance) ? 'To give back' : 'Left to pay', money(dec(t.balance).abs()), 'strong'], shownIf('Received on account since then', account.received, 'note'),
     shownIf('Sales with VAT', t.vatable, 'note'), shownIf('VAT', t.vat, 'note'), shownIf('Sales free of VAT', t.exempt, 'note'), saysVat && shownIf('Sales outside VAT', t.outsideVat, 'note'),
     shownIf('Senior and PWD discount', t.statutoryDiscount, 'note'), shownIf('Other discount', t.otherDiscount, 'note'), shownIf('Service charge', t.serviceCharge, 'note'), shownIf(saysVat ? 'From the till, VAT on its own slip' : 'From the till, on its own slip', t.fromTill, 'note')];
 }
 
-const paymentText = (p) => [PAYMENT_KINDS[p.Kind], paidBy(p), showDate(p.BusinessDate, 'short')].join(', ');
+const paymentText = (p) => [paymentName(p), p.MethodKind !== 'OnCredit' && paidBy(p), showDate(p.BusinessDate, 'plain')].filter(Boolean).join(', ');
 const signed = (p) => (GIVEN_BACK.includes(p.Kind) ? dec(p.Amount).neg() : dec(p.Amount));
 const cards = (lines) => [...new Set(lines.filter((l) => l.DiscountIds).map((l) => `${l.DiscountKind}: ${[l.DiscountIds, l.DiscountNames].filter(Boolean).join(', ')}`))];
 
 function Narrow({ data }) {
   const { booking, lines, payments } = data;
   return html`<${SheetRows} rows=${[
-    [booking.GuestName], [`Room ${booking.rooms.join(', ')}`], [stayText(booking.Arrival, booking.Departure)],
+    [booking.GuestName], [`Room ${booking.rooms.join(', ')}`], [paperStay(booking.Arrival, booking.Departure)],
     ...groupLines(lines).map((g) => [g.count > 1 ? `${g.title} x ${g.count}` : g.title, money(sum(g.lines.map((l) => l.LineTotal)))]),
     ...totalRows(data), ...payments.map((p) => [paymentText(p), money(signed(p)), 'note']), ...cards(lines).map((c) => [c, undefined, 'note'])]} />`;
 }
@@ -34,10 +35,10 @@ function Wide({ data }) {
   const { booking, customer, lines, payments } = data;
   const less = (l) => dec(l.LessVat || 0).add(dec(l.StatutoryDiscount || 0)).add(dec(l.OtherDiscount || 0));
   return html`<${Stack}>
-    <${SheetRows} rows=${[['Guest', guestName(customer) || booking.GuestName], customer?.Address && ['Address', customer.Address], ['Room', booking.rooms.join(', ')], ['Stay', stayText(booking.Arrival, booking.Departure)],
+    <${SheetRows} rows=${[['Guest', guestName(customer) || booking.GuestName], customer?.Address && ['Address', customer.Address], ['Room', booking.rooms.join(', ')], ['Stay', paperStay(booking.Arrival, booking.Departure)],
       booking.ActualIn && ['Checked in', showTime(booking.ActualIn)], booking.ActualOut && ['Checked out', showTime(booking.ActualOut)]]} />
     <${SheetTable} totals=${false} rows=${lines} columns=${[{ key: 'BusinessDate', title: 'Date', type: 'date' }, { key: 'Description', title: 'Charge' }, { key: 'Qty', title: 'Qty', type: 'qty' },
-      { key: 'Gross', title: 'Price', type: 'money' }, { key: 'less', title: 'Less', type: 'money', value: (l) => (some(less(l)) ? less(l).neg() : '') }, { key: 'LineTotal', title: 'Amount', type: 'money' }]} />
+      { key: 'UnitPrice', title: 'Price', type: 'money' }, { key: 'less', title: 'Less', type: 'money', value: (l) => (some(less(l)) ? less(l).neg() : '') }, { key: 'LineTotal', title: 'Amount', type: 'money' }]} />
     ${payments.length > 0 && html`<${SheetTable} totals=${false} rows=${payments} columns=${[numberColumn('Payment'), { key: 'what', title: 'What', value: paymentText }, { key: 'Amount', title: 'Amount', type: 'money', value: signed }]} />`}
     <${SheetRows} rows=${totalRows(data)} />
     ${cards(lines).length > 0 && html`<${SheetRows} rows=${cards(lines).map((c) => [c])} />`}

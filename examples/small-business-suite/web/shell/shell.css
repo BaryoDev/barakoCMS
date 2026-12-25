@@ -73,4 +73,5 @@
   .top button { padding: 8px 12px; }
   .main { grid-column: 1; padding: 8px 16px 0; margin-bottom: 64px; }
   .main > .toasts { margin: 0 -16px; padding: 8px 16px; }
+  .main > .toasts.is-aside { position: static; }
 }

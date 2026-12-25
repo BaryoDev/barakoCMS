@@ -7,7 +7,6 @@ import assert from 'node:assert/strict';
 import { ApiStore } from '../web/engine/api-store.mjs';
 import { run } from '../web/engine/run.mjs';
 import * as commands from '../web/parts/hotel/commands.mjs';
-import { mirrorId } from '../web/parts/hotel/commands/lines.mjs';
 import { inTurn } from '../web/parts/shared/turns.mjs';
 import { addDays } from '../web/shell/dates.mjs';
 import { CLERK, Hotel, OWNER, SUPERVISOR, day, packageDocument } from './hotel-helper.mjs';
@@ -217,8 +216,9 @@ async function goesWithItsCharge(desk) {
   const { ctx, boss } = desk;
   const plain = (more, id) => desk.line({ Kind: 'Other', UnitPrice: 900, ...more }, id);
   const off = (more, id) => desk.line({ Kind: 'Deduction', UnitPrice: -200, ExemptBack: 0, ...more }, id);
-  for (const BusinessDate of ['2025-01-15', ctx.tomorrow, '2099-12-31']) await desk.refuses(plain({ BusinessDate }), /day it is made|tax setting/, `a charge of ${BusinessDate}`);
-  await desk.refuses(desk.line({ Kind: 'ExtraBed', ...desk.night, UnitPrice: desk.rate.ExtraBed, BusinessDate: ctx.tomorrow }), /night it is for/, 'an extra bed on another day than its night');
+  for (const BusinessDate of ['2025-01-15', '2099-12-31']) await desk.refuses(plain({ BusinessDate }), /day it is made|tax setting/, `a charge of ${BusinessDate}`);
+  await desk.refuses(plain({ Kind: 'LateCheckOut', BusinessDate: ctx.tomorrow }), /day it is made/, 'a late check-out of a later day');
+  await desk.refuses(desk.line({ Kind: 'ExtraBed', ...desk.night, UnitPrice: desk.rate.ExtraBed, BusinessDate: ctx.tomorrow }), /day it is made/, 'an extra bed on another day than its night');
 
   const [dinner, first, next] = [ctx.id(), ctx.id(), ctx.id()];
   await desk.send(plain({}, dinner));

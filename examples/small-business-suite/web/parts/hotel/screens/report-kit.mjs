@@ -1,20 +1,13 @@
-import { html, Screen, Stack, Loading, DateRange, DateInput, Button, Tabs, PrintSheet, SheetRows, Notice, Dialog, KeyFigure, KeyFigures, useLoad, useState, showDate, money } from '../../../shell/kit.mjs';
+import { html, Screen, Stack, Loading, DateRange, DateInput, Button, Tabs, PrintSheet, SheetRows, Notice, Dialog, KeyFigure, KeyFigures, useLoad, useKept, useState, showDate, money } from '../../../shell/kit.mjs';
 import { PaperTable } from './paper-table.mjs';
 import { flat } from './common.mjs';
 import { ListTable } from './list-table.mjs';
 import { useCopyMark, withCopy } from './printed.mjs';
+import { monthSoFar, useReportDay, useReportRange } from '../../shared/report-days.mjs';
 
-// The dates last looked at, so that going from one report to the next keeps them.
-const kept = { range: null, day: null };
-
-export function useDays(ctx) {
-  const [range, setRange] = useState(kept.range ?? { from: `${ctx.businessDate.slice(0, 8)}01`, to: ctx.businessDate });
-  return [range, (next) => { kept.range = next; setRange(next); }];
-}
-export function useDay(ctx, first) {
-  const [day, setDay] = useState(first ?? kept.day ?? ctx.businessDate);
-  return [day, (next) => { kept.day = next; setDay(next); }];
-}
+/** The days of a list that is no report: this month, or today, until others are chosen. For a report see useReportRange and useReportDay. */
+export const useDays = (ctx) => useKept('days', () => monthSoFar(ctx));
+export const useDay = (ctx) => useKept('day', ctx.businessDate);
 
 /** The paper for any report. With `sizes` the size is asked first; children is a function of it. copyOf { id, stamp } is for a paper that says COPY the second time. */
 export function ReportPrint({ store, ctx, name, title, number, sizes, copyOf = null, onClose, children }) {
@@ -33,14 +26,14 @@ export function ReportPrint({ store, ctx, name, title, number, sizes, copyOf = n
 /**
  * One report: choose the days, see the figures, open a row, print or save.
  * load(store, options, ctx) is the report. figures(value) gives [{ label, value, type, note }]. Either columns and rows (both functions of
- * the value and of what the filters chose), or tabs [{ id, title, columns, rows, onOpen }] for more than one table. paper is a shorter list of column keys for the print.
+ * the value and of what the filters chose), or tabs [{ id, title, columns, rows, onOpen }] for more than one table. paper is a shorter list of column keys for the print, or a function of the value that gives other columns.
  */
 export function ReportScreen({ store, ctx, title, intro, name, load, by = 'range', figures, children, tabs, extra, filters, print, ...only }) {
-  const [range, setRange] = useDays(ctx);
-  const [day, setDay] = useDay(ctx);
-  const [tab, setTab] = useState(tabs?.[0].id ?? 'only');
+  const [range, setRange, rangeNote] = useReportRange(ctx);
+  const [day, setDay, dayNote] = useReportDay(ctx);
+  const [tab, setTab] = useKept('tab', tabs?.[0].id ?? 'only');
   const [printing, setPrinting] = useState(false);
-  const [chosen, setChosen] = useState({});
+  const [chosen, setChosen] = useKept('chosen', {});
   const options = { ...(by === 'range' ? range : { date: day }), ...chosen };
   const ready = by === 'range' ? range.from && range.to && range.from <= range.to : Boolean(day);
   const asked = JSON.stringify(options);
@@ -49,7 +42,7 @@ export function ReportScreen({ store, ctx, title, intro, name, load, by = 'range
   const table = tabs?.find((t) => t.id === tab) ?? only;
   const list = value ? (table.rows ?? ((v) => v.rows))(value, chosen) : [];
   const columns = value ? table.columns(value) : [];
-  const paper = table.paper ? columns.filter((c) => table.paper.includes(c.key)) : columns;
+  const paper = !value ? [] : typeof table.paper === 'function' ? table.paper(value) : table.paper ? columns.filter((c) => table.paper.includes(c.key)) : columns;
   const top = value && figures ? figures(value) : [];
   const capped = value?.capped;
   const when = by === 'range' ? `${showDate(range.from)} to ${showDate(range.to)}` : showDate(day);
@@ -58,6 +51,7 @@ export function ReportScreen({ store, ctx, title, intro, name, load, by = 'range
     empty=${table.empty ?? { title: 'Nothing on these days', body: 'Choose other days to see more.' }} />`;
   return html`<${Screen} title=${title} sub=${intro} more=${html`<${Button} icon="print" disabled=${value?.asked !== asked} onClick=${() => setPrinting(true)}>Print<//>`}>
     ${by === 'range' ? html`<${DateRange} value=${range} onValue=${setRange} label="Days" />` : html`<${DateInput} label="Day" buttons value=${day} onValue=${setDay} />`}
+    ${by === 'range' ? rangeNote : dayNote}
     ${filters?.({ chosen, value, set: (patch) => setChosen({ ...chosen, ...patch }) })}
     <${Loading} of=${read}>${() => value && html`<${Stack}>
       ${top.length > 0 && html`<${KeyFigures} label=${title}>${top.map((f) => html`<${KeyFigure} key=${f.label} ...${f} />`)}<//>`}

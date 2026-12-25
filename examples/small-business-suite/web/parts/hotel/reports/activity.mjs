@@ -1,6 +1,7 @@
 // The activity log, and several shifts side by side.
 import { drawerFigures } from '../../shared/drawer.mjs';
 import { cmp, dayOf, dec, fail, getOne, isBlank, listAll, stored, sumOf } from '../commands/common.mjs';
+import { countedOf, differencesOf } from './shift.mjs';
 import { aroundDays, byId, rangeOf } from './reading.mjs';
 
 const LOG_LIMIT = 20000;
@@ -33,10 +34,11 @@ export async function multiShiftSummary(store, { shifts: ids }) {
   const rows = shifts.map((shift, i) => {
     const { byMeans, byKind, deposits, refunds, openingCash, takenOutCash, expectedCash } = figures[i];
     const counted = shift.state === 'Closed' && !isBlank(shift.CountedCash) ? shift.CountedCash : null;
+    const differences = differencesOf(countedOf(shift), figures[i].expected);
     return {
       id: shift.id, number: shift.Number, date: shift.BusinessDate, drawer: shift.Drawer, cashier: cashiers.get(shift.Cashier)?.Name ?? '', state: shift.state, openedAt: shift.OpenedAt, closedAt: shift.ClosedAt ?? null,
       ...Object.fromEntries(Object.entries(MEANS).map(([name, means]) => [name, byMeans.find((m) => m.means === means)?.net ?? 0])), openingCash, takenOutCash, expectedCash,
-      countedCash: counted, overShort: counted === null ? null : stored(dec(counted).sub(expectedCash)), deposits: deposits.taken, refunds, onAccount: byKind.find((k) => k.kind === 'OnAccount')?.amount ?? 0,
+      countedCash: counted, overShort: counted === null ? null : stored(dec(counted).sub(expectedCash)), differences, expected: figures[i].expected, counted: countedOf(shift), deposits: deposits.taken, refunds, onAccount: byKind.find((k) => k.kind === 'OnAccount')?.amount ?? 0,
     };
   });
   return { rows, totals: Object.fromEntries(SUMS.map((name) => [name, stored(sumOf(rows, name))])), capped: figures.some((f) => f.capped) };

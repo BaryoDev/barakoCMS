@@ -3,8 +3,8 @@
 import { ZERO, addDays, between, byId, cmp, dec, has, listAll, orZero, sumOf } from './commands/common.mjs';
 import { leftMoving } from './commands/stock.mjs';
 
-/** Movements that belong to a numbered entry: a transfer, a pack opened or made, a count or a voided sale. */
-const NUMBERED = new Set(['TransferOut', 'TransferIn', 'ConvertOut', 'ConvertIn', 'Count', 'SaleVoid']);
+/** Movements that belong to a numbered entry: a transfer, a pack opened or made, a count, a correction or a voided sale. */
+const NUMBERED = new Set(['TransferOut', 'TransferIn', 'ConvertOut', 'ConvertIn', 'Count', 'Adjust', 'SaleVoid']);
 const SOURCES = [
   { type: 'stockMove', at: (row) => row.At, kind: (row) => row.Kind, parent: (row) => (NUMBERED.has(row.Kind) ? row.SourceId : null) },
   { type: 'saleLine', at: (row) => row.createdAt, kind: (row) => (row.ReturnOf ? 'SaleReturn' : 'Sale'), parent: (row) => row.Sale },

@@ -1,5 +1,6 @@
 import { html, useEffect, useState, Button, Notice, StatusTag, dec, showDate, today } from '../../../shell/kit.mjs';
 import { LocalStore } from '../../../engine/local-store.mjs';
+import { mayOpen } from '../../../shell/registry.mjs';
 import { DrawerChoice, NoShift, useShift } from '../../hotel/screens/drawer.mjs';
 
 export { NO_NUMBER, named } from '../../hotel/screens/common.mjs';
@@ -11,6 +12,8 @@ export { above, below, inUse, plural, said, useLists, METHOD_KINDS, PAYMENT_KIND
 export const SELLERS = ['Cashier', 'Front desk', 'Supervisor'];
 export const READERS = [...SELLERS, 'Bookkeeper'];
 export const MANAGERS = ['Supervisor', 'Bookkeeper'];
+/** Who sees the figures of the whole shop, its cost and its profit. Anybody else sees their own money. */
+export const seesShop = (user) => mayOpen({ roles: MANAGERS }, user?.roles?.length ? user.roles : user?.role);
 
 export const flat = (entry) => ({ ...entry.data, id: entry.id, state: entry.state, createdAt: entry.createdAt, createdBy: entry.createdBy, pending: entry.pending === true });
 export const isPractice = (store) => store instanceof LocalStore;

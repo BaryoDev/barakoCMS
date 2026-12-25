@@ -1,15 +1,8 @@
 import {
-  html, Screen, Stack, Row, Loading, DateRange, DateInput, Button, TextInput, DataTable, CsvExport, PrintSheet, SheetTable, SheetRows, Notice, KeyFigure, KeyFigures, useLoad, useState, showDate, money, isDay,
+  html, Screen, Stack, Row, Loading, DateRange, DateInput, Button, TextInput, DataTable, CsvExport, PrintSheet, SheetTable, SheetRows, Notice, KeyFigure, KeyFigures, useLoad, useKept, useState, showDate, money, isDay,
 } from '../../../shell/kit.mjs';
 import { cellValue } from '../../../shell/csv.mjs';
-
-// The dates last looked at, so that going from one report to the next keeps them.
-const kept = { range: null };
-
-export function useRange(ctx) {
-  const [range, setRange] = useState(kept.range ?? { from: `${ctx.businessDate.slice(0, 8)}01`, to: ctx.businessDate });
-  return [range, (next) => { kept.range = next; setRange(next); }];
-}
+import { useReportRange } from '../../shared/report-days.mjs';
 
 export const rangeText = ({ from, to }) => `${showDate(from)} to ${showDate(to)}`;
 const isRange = ({ from, to }) => isDay(from) && isDay(to) && from <= to;
@@ -31,20 +24,20 @@ export function searchRows(columns, rows, text) {
   return rows.filter((row) => { const line = columns.map((c) => cellValue(c, row) ?? '').join(' ').toLowerCase(); return words.every((word) => line.includes(word)); });
 }
 
-const SEARCH_FROM = 8;
+const SEARCH_FROM = 6;
 
-/** A table with a search box once it is long, and a button to save what is shown as a spreadsheet. */
-export function ListTable({ file, columns, rows, empty, capped, ...table }) {
-  const [find, setFind] = useState('');
+/** A table with a search box once it is long, and a button to save what is shown as a spreadsheet. `outOf` is how many there are when only some of them are shown, and `elsewhere` what to say when the one looked for is not among those. */
+export function ListTable({ file, columns, rows, empty, capped, outOf = rows.length, elsewhere, ...table }) {
+  const [find, setFind] = useKept(`find ${table.caption ?? file}`, '');
   const found = searchRows(columns, rows, find);
   // A total given by the report is of every row, so while searching the table adds up what it shows.
   const shown = find ? columns.map((c) => (c.total !== undefined && c.total !== false ? { ...c, total: true } : c)) : columns;
   return html`<${Stack}>
     ${rows.length > 0 && html`<${Row} end>
-      ${(rows.length >= SEARCH_FROM || find) && html`<div style=${{ flex: '1 1 240px', maxWidth: '420px', marginRight: 'auto' }}><${TextInput} label="Search" value=${find} onValue=${setFind} placeholder="Type any part" /></div>`}
+      ${(outOf >= SEARCH_FROM || find) && html`<div style=${{ flex: '1 1 240px', maxWidth: '420px', marginRight: 'auto' }}><${TextInput} label="Search" value=${find} onValue=${setFind} placeholder="Type any part" /></div>`}
       <${CsvExport} name=${file} columns=${shown} rows=${found} capped=${capped} />
     <//>`}
-    <${DataTable} ...${table} columns=${shown} rows=${found} capped=${capped} empty=${find ? { title: 'Nothing matches', body: 'Type less, or check the spelling.' } : empty} />
+    <${DataTable} ...${table} columns=${shown} rows=${found} capped=${capped} empty=${find ? { title: 'Nothing matches', body: elsewhere ?? 'Type less, or check the spelling.' } : empty} />
   <//>`;
 }
 
@@ -56,8 +49,8 @@ const figureText = (figure) => (figure.type === 'money' ? money(figure.value) : 
  * children(value) stands in for the table, and paper(value) for what is printed, when one table is not enough. warning(value) is shown on screen and on paper.
  */
 export function ReportPage({ store, ctx, title, sub, name, by = 'range', dayLabel = 'Day', load, deps = [], filters, figures, columns, rows = (v) => v.rows, warning, children, paper, main, more, printable = true, ...table }) {
-  const [range, setRange] = useRange(ctx);
-  const [date, setDate] = useState(ctx.businessDate);
+  const [range, setRange, rangeNote] = useReportRange(ctx);
+  const [date, setDate] = useKept('date', ctx.businessDate);
   const [printing, setPrinting] = useState(false);
   const chosen = by === 'range' ? range : { date };
   const ready = by === 'range' ? isRange(range) : isDay(date);
@@ -70,7 +63,7 @@ export function ReportPage({ store, ctx, title, sub, name, by = 'range', dayLabe
   const when = by === 'range' ? ['Dates', rangeText(range)] : ['As of', showDate(date)];
   return html`<${Screen} title=${title} sub=${sub} main=${main} more=${html`${more}${printable && html`<${Button} icon="print" disabled=${!value} onClick=${() => setPrinting(true)}>Print<//>`}`}>
     <${Stack}>
-      ${by === 'range' && html`<${DateRange} value=${range} onValue=${setRange} label="Dates" />`}
+      ${by === 'range' && html`<${DateRange} value=${range} onValue=${setRange} label="Dates" />${rangeNote}`}
       ${by === 'date' && html`<${DateInput} label=${dayLabel} buttons value=${date} onValue=${setDate} />`}
       ${filters}
     <//>

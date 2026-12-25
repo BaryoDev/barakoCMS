@@ -4,7 +4,7 @@ import { leftOf } from '../commands/after-sale.mjs';
 import { Sums } from '../../hotel/screens/sums.mjs';
 import { anyApprover } from '../../hotel/screens/approver.mjs';
 import { ApprovalFields, approve, noApproval, withApproval } from './approve.mjs';
-import { SlipFields, checkSlip, moneyMethods } from './collect.mjs';
+import { SlipFields, checkSlip, chooseWay, moneyMethods } from './collect.mjs';
 import { above, named } from './common.mjs';
 import { returnNoted } from './noted.mjs';
 
@@ -61,7 +61,7 @@ export function ReturnDialog({ store, ctx, run, staff, me, methods, data, onDone
           ${above(checkQuantity(v.back[line.id] ?? '') ? 0 : v.back[line.id] || 0) && html`<${Checkbox} label="Damaged, do not sell it again" value=${v.damaged[line.id]} onValue=${(on) => form.set({ damaged: { ...v.damaged, [line.id]: on } })} />`}</span></div>`)}
       ${form.errors.back && html`<p class="error">${form.errors.back}</p>`}</div>
     <${TextInput} label="Why does it come back?" required ...${form.field('reason')} />
-    ${(!refund.result || above(refund.result.refunded)) && html`<${Choice} label="Money given back by" options=${offered.map((m) => ({ value: m.id, label: m.Name }))} ...${form.field('method')} /><${SlipFields} form=${form} method=${method} />`}
+    ${(!refund.result || above(refund.result.refunded)) && html`<${Choice} label="Money given back by" options=${offered.map((m) => ({ value: m.id, label: m.Name }))} ...${form.field('method')} onValue=${chooseWay(form)} /><${SlipFields} form=${form} method=${method} />`}
     ${refund.error && html`<p class="hint">${refund.error}</p>`}
     ${refund.result && html`<${Panel} title="What the customer gets"><${Sums} rows=${[['Paid for these goods', refund.result.total], above(refund.result.offAccount) && ['Taken off what is owed', dec(refund.result.offAccount).neg()], above(refund.result.offBill) && ['Taken off the bill of the room', dec(refund.result.offBill).neg()], ['Give back', refund.result.refunded, 'total']]} /><//>`}
     ${refund.result?.warnings.map((text) => html`<${Notice} key=${text} tone="wait">${text}<//>`)}

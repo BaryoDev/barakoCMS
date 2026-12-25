@@ -1,4 +1,4 @@
-import { html, Screen, Tabs, TextInput, QuantityInput, StatusTag, Button, useState, dec, qty, sum } from '../../../shell/kit.mjs';
+import { html, Screen, Tabs, TextInput, QuantityInput, StatusTag, Button, useKept, useState, dec, qty, sum } from '../../../shell/kit.mjs';
 import { isManager } from './common.mjs';
 import { SetupList } from './setup-list.mjs';
 import { itemFields, itemForm, checkItem, saveItem } from './setup-item-form.mjs';
@@ -13,6 +13,9 @@ const onHand = (lists, item) => {
   const levels = (lists.stockLevel ?? []).filter((l) => l.Item === item.id);
   return sum(levels.map((l) => l.Balance ?? 0)).toString();
 };
+
+/** The barcode of a box finds the item in it. */
+const boxBarcodes = (item, lists) => (lists.itemUnit ?? []).filter((unit) => unit.Item === item.id).map((unit) => `${unit.Name} ${unit.Barcode ?? ''}`).join(' ');
 
 const columns = (lists) => {
   const profit = (r) => profitOf(r, lists);
@@ -42,15 +45,23 @@ const categories = {
   fields: (form) => html`<${TextInput} label="Name" required ...${form.field('Name')} /><${QuantityInput} label="Order in lists" places=${0} hint="A lower number comes first." ...${form.field('Sort')} />`,
 };
 
+/** Says only what this business has. One that does not say which parts it uses has all of them. */
+function subOf(parts = ['hotel', 'pos', 'inventory']) {
+  const [desk, till, stock] = ['hotel', 'pos', 'inventory'].map((part) => parts.includes(part));
+  const what = desk ? 'Everything you sell besides rooms' : till ? 'Everything you sell' : 'Everything you buy, use or sell';
+  const sharing = [desk && 'desk', till && 'till', stock && 'stock'].filter(Boolean);
+  return `${what}: goods, services and materials.${sharing.length > 1 ? ` One list for the ${sharing.join(', the ').replace(/, (?=[^,]*$)/, ' and ')}.` : ''}`;
+}
+
 export function SetupItems(props) {
   const { store, ctx, run } = props;
-  const [tab, setTab] = useState('items');
+  const [tab, setTab] = useKept('tab', 'items');
   const [loading, setLoading] = useState(null);
-  return html`<${Screen} title="Items" sub="Everything you sell besides rooms: goods, services and materials. The desk, the till and the stock share this list.">
+  return html`<${Screen} title="Items" sub=${subOf(ctx.tenant?.parts)}>
     <${Tabs} label="Items" value=${tab} onValue=${setTab} tabs=${[{ id: 'items', title: 'Items' }, { id: 'categories', title: 'Categories' }]}>
       ${tab === 'categories' ? html`<${SetupList} key="categories" embedded ...${props} ...${categories} />`
         : html`<${SetupList} key="items" embedded store=${store} ctx=${ctx} type="item" title="Item list" one="an item" sort="Name" size="large" print="item-list" printColumns=${paper} lists=${['itemCategory', 'itemUnit', 'itemTerms', 'taxSetting', 'stockLevel'].filter((t) => store.definition(t))}
-          columns=${columns} toForm=${itemForm} check=${checkItem} fields=${(form, lists, entry) => itemFields(form, lists, entry, store)} save=${(change) => saveItem({ store, ctx, run, ...change })}
+          columns=${columns} toForm=${itemForm} check=${checkItem} search=${boxBarcodes} fields=${(form, lists, entry, all) => itemFields(form, lists, entry, store, all)} save=${(change) => saveItem({ store, ctx, run, ...change })}
           more=${({ all, lists }) => isManager(ctx) && html`<${Button} disabled=${!lists} onClick=${() => setLoading({ all, lists })}>Load from a file<//>`} />`}
     <//>
     ${loading && html`<${LoadItems} ...${{ store, ctx, run }} items=${loading.all} lists=${loading.lists} onClose=${() => setLoading(null)} />`}

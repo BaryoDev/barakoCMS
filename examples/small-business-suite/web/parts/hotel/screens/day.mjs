@@ -1,7 +1,7 @@
-import { html, Screen, Panel, Stack, Columns, Row, DateInput, Choice, Loading, KeyFigures, KeyFigure, DataTable, Dialog, Button, CsvExport, useLoad, useState, dec, sum, money } from '../../../shell/kit.mjs';
+import { html, Screen, Panel, Stack, Columns, Row, DateInput, Choice, Loading, KeyFigures, KeyFigure, DataTable, Dialog, Button, Notice, CsvExport, useLoad, useKept, useState, dec, sum, money } from '../../../shell/kit.mjs';
 import { dayReport } from '../reports.mjs';
-import { CHARGE_KINDS, GIVEN_BACK, PAYMENT_KINDS, flat, plural, named } from './common.mjs';
-import { MoneySheet, cashRows, dayTitle, meansName, outsideVat, paymentColumns, percent } from './money-report.mjs';
+import { CHARGE_KINDS, GIVEN_BACK, flat, plural, named } from './common.mjs';
+import { MoneySheet, belowZero, cashRows, dayTitle, isMoney, kindRows, meansName, outsideVat, paymentColumns, percent, slipWords, slipsAreOff } from './money-report.mjs';
 import { ReportPrint as PrintSheet, useDay } from './report-kit.mjs';
 import { Sums } from './sums.mjs';
 
@@ -26,7 +26,6 @@ const whoColumns = [{ key: 'by', title: 'Written by', value: (p) => p.by || 'Not
 const typedColumns = [...priceColumns, { key: 'amount', title: 'Amount', type: 'money', total: true }, ...whoColumns];
 const cheaperColumns = [...priceColumns, { key: 'usual', title: 'Usual price', type: 'money' }, { key: 'below', title: 'Less than usual', type: 'money', total: true }, ...whoColumns];
 const unchargedColumns = [{ key: 'room', title: 'Room' }, { key: 'guest', title: 'Guest' }, { key: 'number', title: 'Bill' }];
-const isMoney = (p) => !['FromDeposit', 'OnCredit', 'ToRoom'].includes(p.MethodKind);
 const signed = (p) => (GIVEN_BACK.includes(p.Kind) ? dec(p.Amount).neg() : dec(p.Amount));
 
 async function readDay(store, day, shift, ctx) {
@@ -38,8 +37,8 @@ async function readDay(store, day, shift, ctx) {
 }
 
 export function DayReport({ store, ctx, navigate }) {
-  const [day, setDay] = useDay(ctx, ctx.businessDate);
-  const [shift, setShift] = useState('');
+  const [day, setDay] = useDay(ctx);
+  const [shift, setShift] = useKept('shift', '');
   const [entries, setEntries] = useState(null);
   const [printing, setPrinting] = useState(false);
   const read = useLoad(() => (day ? readDay(store, day, shift, ctx) : null), [store, day, shift]);
@@ -57,6 +56,7 @@ export function DayReport({ store, ctx, navigate }) {
       <${Figures} r=${r} see=${see} />
       <${Columns} min=${340}>
         <${Panel} title="Cash in the drawer"><${Sums} label="Cash" rows=${cashRows(r)} />
+          ${r.shifts.filter((s) => slipsAreOff(s) && (!shift || s.id === shift)).map((s) => html`<${Notice} key=${s.id} tone="wait" title=${named('Shift', s.number)}>${slipWords(s)}.<//>`)}
           <${Row}><${Button} onClick=${() => see.money('Cash received and paid out', (p) => p.MethodKind === 'Cash')}>See the cash entries<//><//><//>
         <${Panel} title="Rooms and guests"><${Rooms} r=${r} />
           <${Row}><${Button} onClick=${() => navigate('hotel-desk')}>Go to the front desk<//><//><//>
@@ -82,18 +82,20 @@ function Figures({ r, see }) {
 function Tables({ r, see }) {
   const kind = (names) => (k) => names[k.kind] ?? k.kind;
   return html`
-    <${Panel} title="Money by means"><${DataTable} caption="Money by means" rows=${r.byMeans} rowKey=${(m) => m.means} onOpen=${(m) => see.money(meansName(m), (p) => p.MethodKind === m.means)} empty=${{ title: 'No money on this day' }} columns=${[
+    <${Panel} title="Money by means"><${DataTable} caption="Money by means" rows=${r.byMeans.filter(isMoney)} rowKey=${(m) => m.means} onOpen=${(m) => see.money(meansName(m), (p) => p.MethodKind === m.means)} empty=${{ title: 'No money on this day' }} columns=${[
       { key: 'means', title: 'Paid by', value: meansName }, { key: 'count', title: 'Entries', type: 'number', total: true }, { key: 'received', title: 'Received', type: 'money', total: true },
       { key: 'paidOut', title: 'Paid out', type: 'money', total: true }, { key: 'net', title: 'Net', type: 'money', total: true }]} /><//>
-    <${Panel} title="Money by kind"><${DataTable} caption="Money by kind" rows=${r.byKind} rowKey=${(k) => k.kind} onOpen=${(k) => see.money(kind(PAYMENT_KINDS)(k), (p) => p.Kind === k.kind)} empty=${{ title: 'No money on this day' }} columns=${[
-      { key: 'kind', title: 'What', value: kind(PAYMENT_KINDS) }, { key: 'count', title: 'Entries', type: 'number' }, { key: 'amount', title: 'Amount', type: 'money' }]} /><//>
+    ${r.byMeans.some((m) => !isMoney(m)) && html`<${Panel} title="Paid without money"><p>These paid a bill, but no money came in or went out on this day.</p><${DataTable} caption="Paid without money" rows=${r.byMeans.filter((m) => !isMoney(m))} rowKey=${(m) => m.means} onOpen=${(m) => see.money(meansName(m), (p) => p.MethodKind === m.means)} columns=${[
+      { key: 'means', title: 'Paid by', value: meansName }, { key: 'count', title: 'Entries', type: 'number' }, { key: 'net', title: 'Amount', type: 'money' }]} /><//>`}
+    <${Panel} title="Money by kind"><${DataTable} caption="Money by kind" rows=${kindRows(r)} onOpen=${(k) => see.money(k.title, k.keep)} empty=${{ title: 'No money on this day' }} columns=${[
+      { key: 'title', title: 'What' }, { key: 'count', title: 'Entries', type: 'number' }, { key: 'amount', title: 'Amount', type: 'money' }]} /><//>
     <${Panel} title="Charges by kind"><${DataTable} caption="Charges by kind" rows=${r.chargesByKind} rowKey=${(k) => k.kind} onOpen=${(k) => see.charges(kind(CHARGE_KINDS)(k), (l) => l.Kind === k.kind)} empty=${{ title: 'No charges on this day' }} columns=${[
       { key: 'kind', title: 'Charge', value: kind(CHARGE_KINDS) }, { key: 'count', title: 'Entries', type: 'number', total: true }, { key: 'gross', title: 'Price', type: 'money', total: true },
       { key: 'lessVat', title: 'Less VAT', type: 'money', total: true }, { key: 'statutoryDiscount', title: 'Senior, PWD', type: 'money', total: true }, { key: 'otherDiscount', title: 'Other discount', type: 'money', total: true }, { key: 'vat', title: 'VAT', type: 'money', total: true },
       { key: 'total', title: 'Amount', type: 'money', total: true }].filter((c) => r.saysVat || !['vat', 'lessVat'].includes(c.key))} /><//>
     <${Panel} title=${r.saysVat ? 'VAT and discounts' : 'Charges and discounts'}><div style=${{ maxWidth: '460px' }}><${Sums} label=${r.saysVat ? 'VAT' : 'Charges'} rows=${[
       ...(r.saysVat ? [['Sales with VAT, without the VAT', r.vat.vatable], ['VAT', r.vat.vat], ['Sales free of VAT', r.vat.exempt]] : []), outsideVat(r), ['Service charge', r.vat.serviceCharge], ['Total charges', r.vat.total, 'total'],
-      r.saysVat && ['VAT taken off for seniors and PWD', r.vat.lessVat, 'note'], ['Senior and PWD discount', r.vat.statutoryDiscount, 'note'], !dec(r.fromTill || 0).isZero() && ['Also on the bills from the till, counted there', r.fromTill, 'note']]} /></div><//>`;
+      r.saysVat && ['VAT taken off for seniors and PWD', r.vat.lessVat, 'note'], ['Senior and PWD discount', r.vat.statutoryDiscount, 'note'], !dec(r.fromTill || 0).isZero() && ['Also on the bills from the till, counted there', r.fromTill, 'note']]} />${belowZero(r.vat, r.saysVat) && html`<p>${belowZero(r.vat, r.saysVat)}</p>`}</div><//>`;
 }
 
 /** The whole day, also when one shift is chosen: a price belongs to the bill and not to a drawer. */

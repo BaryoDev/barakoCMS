@@ -1,6 +1,6 @@
 // Reads what belongs to many bookings with a few lists over a range of days, because a request for each booking is slow on a server.
 // Whatever a range cannot be sure to hold is still asked for by booking, so the answer is the same as reading them one at a time.
-import { LIST_LIMIT, addDays, cmp, dayOf, folioOf, listAll } from '../commands/common.mjs';
+import { LIST_LIMIT, addDays, cmp, dayOf, folioOf, listAll, stayOf } from '../commands/common.mjs';
 import { rowsOn, stoodOn } from '../commands/history.mjs';
 import { byId, groupBy } from './reading.mjs';
 
@@ -51,16 +51,44 @@ export async function moneyOf(store, bookings) {
 }
 
 /**
- * Whole folios of these bookings, which are already read: Map id -> folio. No night of a booking is before its arrival. With asOf they are as they
+ * The bookings that got other dates before the guest came. The dates on the booking stay the first ones, and one night of each move is marked. A server
+ * with an older package does not know the mark and has none of them.
+ */
+async function movedOnes(store) {
+  try {
+    return new Set((await listAll(store, 'roomNight', { where: { MovedTo: { gte: '2000-01-01' } }, limit: MANY })).map((night) => night.Booking));
+  } catch (error) {
+    if (error.status === 400) return new Set();
+    throw error;
+  }
+}
+
+/** Bookings that arrive in the range { from, to }, either may be left out, each with the dates it has now. `where` and `state` narrow them down further. */
+export async function arrivingBookings(store, { from, to }, { where = {}, state } = {}) {
+  const Arrival = { ...(from && { gte: from }), ...(to && { lte: to }) };
+  const [booked, moved] = await Promise.all([listAll(store, 'booking', { where: { ...where, ...((from || to) && { Arrival }) }, state, limit: MANY }), movedOnes(store)]);
+  const ids = [...moved];
+  const [others, nights] = await Promise.all([byId(store, ids), Promise.all(ids.map((id) => listAll(store, 'roomNight', { where: { Booking: id }, state: 'Held' })))]);
+  const fits = (booking) => (!state || booking.state === state) && Object.entries(where).every(([name, value]) => booking[name] === value);
+  const now = ids.map((id, i) => {
+    const { arrival, departure } = stayOf(folioOf({ booking: others.get(id), lines: [], payments: [], nights: nights[i] }));
+    return { ...others.get(id), Arrival: arrival, Departure: departure };
+  }).filter((booking) => fits(booking) && (!from || booking.Arrival >= from) && (!to || booking.Arrival <= to));
+  return Object.assign([...booked.filter((booking) => !moved.has(booking.id)), ...now], { capped: Boolean(booked.capped) });
+}
+
+/**
+ * Whole folios of these bookings, which are already read: Map id -> folio. No night of a booking is before its arrival, unless it moved. With asOf they are as they
  * were at the end of that day.
  */
 export async function foliosOf(store, bookings, { asOf } = {}) {
   const each = [...new Map(bookings.map((booking) => [booking.id, booking])).values()];
   const last = each.map((b) => b.Departure).sort().at(-1);
   const until = last && addDays(last, AROUND);
+  const moved = each.length > FEW ? await movedOnes(store) : new Set();
   const [lines, payments, nights] = await Promise.all([
     linesOf(store, each), paymentsOf(store, each),
-    rowsOf(store, 'roomNight', 'Night', each, { startOf: (b) => b.Arrival, until, isWhole: (rows) => !rows.some((n) => n.Night === until) }),
+    rowsOf(store, 'roomNight', 'Night', each, { startOf: (b) => (moved.has(b.id) ? null : b.Arrival), until, isWhole: (rows) => !rows.some((n) => n.Night === until) }),
   ]);
   return new Map(each.map((booking) => {
     const rows = { booking, lines: lines.get(booking.id), payments: payments.get(booking.id), nights: nights.get(booking.id) };

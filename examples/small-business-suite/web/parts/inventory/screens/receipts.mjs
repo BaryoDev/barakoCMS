@@ -1,4 +1,4 @@
-import { html, Button, Choice, DateRange, Loading, Stack, StatusTag, useLoad, useState } from '../../../shell/kit.mjs';
+import { html, Button, Choice, DateRange, Loading, Stack, StatusTag, useLoad, useKept } from '../../../shell/kit.mjs';
 import { useDays } from '../../hotel/screens/report-kit.mjs';
 import { Page, numberColumn } from './common.mjs';
 import { readReceipts } from './data.mjs';
@@ -13,7 +13,7 @@ const columns = [
 
 export function Receipts({ store, navigate, ctx }) {
   const [range, setRange] = useDays(ctx);
-  const [kind, setKind] = useState('all');
+  const [kind, setKind] = useKept('kind', 'all');
   const read = useLoad(() => readReceipts(store), [store]);
   const rows = (read.value?.rows ?? []).filter((r) => r.BusinessDate >= range.from && r.BusinessDate <= range.to && (kind === 'all' || r.isReturn === (kind === 'back')));
   return html`<${Page} title="Deliveries" sub="What came in, and what was sent back" main=${store.can('create', 'receipt') && html`<${Button} main icon="plus" hotkey="F2" onClick=${() => navigate('inventory-receive')}>Receive a delivery<//>`}>

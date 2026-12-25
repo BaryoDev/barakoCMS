@@ -57,7 +57,7 @@ await run('collect', 'Enter right after the payment window opens saves nothing, 
   assert.equal(await box('Cash received', dialog).inputValue(), '100.00');
   await button('Save the payment', dialog).click();
   await closed();
-  await sees('Payment, thank you');
+  await sees('Received on account');
 });
 
 await run('second-shift', 'who has a shift open sees it in place of the form for another one', async ({ page, main, keep, go, sees, button }) => {

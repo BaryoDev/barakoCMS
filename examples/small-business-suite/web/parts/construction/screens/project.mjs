@@ -1,4 +1,4 @@
-import { html, Screen, Button, Dialog, Facts, KeyFigure, KeyFigures, Loading, Notice, Panel, Columns, Row, Stack, StatusTag, Tabs, useAction, useLoad, useState, dec, showDate, today, money, qty } from '../../../shell/kit.mjs';
+import { html, Screen, Button, Dialog, Facts, KeyFigure, KeyFigures, Loading, Notice, Panel, Columns, Row, Stack, StatusTag, Tabs, useAction, useLoad, useKept, useState, dec, showDate, today, money, qty } from '../../../shell/kit.mjs';
 import { budgetVsActual, contractLedger, estimateList, projectSummary } from '../reports.mjs';
 import { Bar, COST_KINDS, ENTRY_KINDS, EstimateTag, ListTable, MEANS, NotHere, ProjectTag, Steps, estimateState, isMine, percentOf } from './common.mjs';
 import { BudgetTable } from './budget.mjs';
@@ -146,7 +146,7 @@ export function ProjectScreen({ store, ctx, run, navigate, params }) {
 
 function ProjectPage({ store, ctx, run, navigate, data, first }) {
   const { summary } = data;
-  const [tab, setTab] = useState(first ?? 'overview');
+  const [tab, setTab] = useKept('tab', first ?? 'overview');
   const [asking, show] = useState('');
   const [printing, print] = useState('');
   const act = useAction();

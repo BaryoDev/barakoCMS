@@ -1,5 +1,5 @@
 // The reports that list entries: trial balance, ledger, cash book, general journal and the VAT figures.
-import { html, Columns, DataTable, Empty, Notice, Panel, SearchPicker, Select, SheetRows, SheetTable, Stack, money, useState } from '../../../shell/kit.mjs';
+import { html, Columns, DataTable, Empty, Notice, Panel, SearchPicker, Select, SheetRows, SheetTable, Stack, money, useKept, useState } from '../../../shell/kit.mjs';
 import { CODES } from '../chart.mjs';
 import { cashBook, journalList, ledger, trialBalance, vatSummary } from '../reports.mjs';
 import { ORIGINS, originOptions, useChart, useProjectNames } from './common.mjs';
@@ -28,7 +28,7 @@ const ledgerColumns = (projects) => [
 ];
 
 export function LedgerReport({ store, ctx, run, params }) {
-  const [account, setAccount] = useState(params.id ?? CODES.bank);
+  const [account, setAccount] = useKept('account', params.id ?? CODES.bank);
   const [shown, setShown] = useState('');
   const { options, nameOf } = useChart(store);
   const projects = useProjectNames(store);
@@ -46,7 +46,7 @@ const cashColumns = [
 
 export function CashBookReport({ store, ctx, run }) {
   const { cash } = useChart(store);
-  const [account, setAccount] = useState('');
+  const [account, setAccount] = useKept('account', '');
   const [shown, setShown] = useState('');
   const text = (book) => `${book.code} ${book.name}`;
   return html`<${ReportPage} ...${{ store, ctx }} deps=${[account]} title="Cash book" sub="Money in and out of the cash drawer, the bank and the rest, day by day." name="cash-book" load=${(range) => cashBook(store, { ...range, account: account || undefined })}
@@ -70,7 +70,7 @@ const flatLines = ({ rows }) => rows.flatMap((entry) => entry.lines.map((line, i
 })));
 
 export function JournalReport({ store, ctx, run }) {
-  const [origin, setOrigin] = useState('');
+  const [origin, setOrigin] = useKept('origin', '');
   const [shown, setShown] = useState('');
   return html`<${ReportPage} ...${{ store, ctx }} deps=${[origin]} title="Journal, line by line" sub="Every debit and credit in the order they were posted." name="journal" load=${(range) => journalList(store, { ...range, origin: origin || undefined })}
     filters=${html`<div style=${{ maxWidth: '280px' }}><${Select} label="Posted from" value=${origin} onValue=${setOrigin} options=${originOptions} /></div>`}

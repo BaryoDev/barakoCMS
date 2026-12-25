@@ -1,6 +1,7 @@
 // The hotel's commands. Each reads what it needs, checks it, and gives back one batch: (store, input, ctx) => { steps, key, result }.
 import * as booking from './commands/booking.mjs';
 import * as stay from './commands/stay.mjs';
+import { moveStay as moveDates } from './commands/move-stay.mjs';
 import * as changes from './commands/changes.mjs';
 import * as charges from './commands/charges.mjs';
 import * as payments from './commands/payments.mjs';
@@ -13,6 +14,7 @@ export const book = onBill(booking.book);
 export const [checkIn, checkOut, cancelBooking, markNoShow, reopenBooking, extendStay, shortenStay, moveRoom] = [
   stay.checkIn, stay.checkOut, stay.cancelBooking, stay.markNoShow, stay.reopenBooking, stay.extendStay, stay.shortenStay, stay.moveRoom,
 ].map(onBill);
+export const moveStay = onBill(moveDates);
 export const [addRoom, removeRoom, setBreakfast, changeRate, setExtras] = [
   changes.addRoom, changes.removeRoom, changes.setBreakfast, changes.changeRate, changes.setExtras,
 ].map(onBill);

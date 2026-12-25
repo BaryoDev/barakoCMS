@@ -86,7 +86,7 @@ function UnitCostForm({ store, ctx, run, navigate, data }) {
       await run(saveUnitCost, { ...values, minorTools: rateOf(minorTools), materials: lines(materials), labour: lines(labour), equipment: lines(equipment) }, {
         saved: ({ result }) => ({ title: `${values.name.trim()} costs ${php(result.directCost)} for one ${values.unit.trim()}`, detail: data ? 'New quotations use this cost. Those already made keep theirs.' : 'It can be used in quotations now.' }),
       });
-      navigate('construction-unit-costs');
+      navigate('construction-unit-costs', {}, { fresh: !data });
     },
   });
   const { values } = form;

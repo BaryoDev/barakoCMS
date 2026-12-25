@@ -9,6 +9,7 @@ import { overLimit, stayAccounts } from './accounts.mjs';
 import { approval, billOf, note } from './approvals.mjs';
 import { currentCustomer, nameOf } from './customers.mjs';
 import { creditLeft, owedOn, refundsOf } from './money.mjs';
+import { findMethod } from '../../shared/pay-methods.mjs';
 
 const NEEDS_SHIFT = 'Open a shift first. Money can be taken only while a shift is open.';
 
@@ -21,7 +22,7 @@ export async function openShiftOf(store, ctx) {
 export async function methodOf(store, wanted) {
   if (isBlank(wanted)) fail('Choose how it is paid.', 'method');
   const methods = await listAll(store, 'payMethod');
-  return methods.find((m) => m.id === wanted) ?? methods.find((m) => m.Name === wanted) ?? methods.find((m) => m.Kind === wanted) ?? fail('Choose how it is paid.', 'method');
+  return findMethod(methods, wanted) ?? fail('Choose how it is paid.', 'method');
 }
 
 const nextSeq = (payments) => payments.reduce((most, p) => Math.max(most, p.Seq ?? 0), 0) + 1;
@@ -32,8 +33,12 @@ function positive(value) {
   return amount;
 }
 
-function mustHaveReference(method, reference) {
-  if (method.NeedsReference && isBlank(String(reference ?? '').trim())) fail(`Write the reference number of the ${method.Name} payment.`, 'reference');
+/** The number of a cheque is its reference. */
+function mustHaveReference(method, { reference, chequeNumber }) {
+  const isMissing = (text) => isBlank(String(text ?? '').trim());
+  if (!method.NeedsReference || !isMissing(reference)) return;
+  if (method.Kind !== 'Cheque') fail(`Write the reference number of the ${method.Name} payment.`, 'reference');
+  if (isMissing(chequeNumber)) fail('Write the cheque number.', 'chequeNumber');
 }
 
 async function moneyStep(store, ctx, { shift, folio, method, kind, amount, ...more }) {
@@ -50,7 +55,7 @@ const typed = (input) => ({ Reference: input.reference, Bank: input.bank, Cheque
 export async function depositStep(store, { method: wanted, amount, booking, customer, seq, ...rest }, ctx) {
   const [shift, method] = await Promise.all([openShiftOf(store, ctx), methodOf(store, wanted)]);
   notADeposit(method);
-  mustHaveReference(method, rest.reference);
+  mustHaveReference(method, rest);
   const folio = { booking: { id: booking, Customer: customer }, allPayments: [] };
   return moneyStep(store, ctx, { shift, folio, method, kind: 'Deposit', amount: positive(amount), Seq: seq, ...typed(rest) });
 }
@@ -72,7 +77,7 @@ export async function takePayment(store, input, ctx) {
   const [shift, method, folio] = await Promise.all([openShiftOf(store, ctx), methodOf(store, input.method), loadFolio(store, input.booking)]);
   if (method.Kind === 'FromDeposit') return useDeposit(store, input, ctx);
   const notes = method.Kind === 'OnCredit' ? await withinLimit(store, input, ctx, folio.booking, positive(input.amount)) : [];
-  mustHaveReference(method, input.reference);
+  mustHaveReference(method, input);
   const amount = positive(input.amount);
   const { balance } = owedOn(folio.lines, folio.payments);
   if (amount.cmp(balance) > 0) {
@@ -104,7 +109,7 @@ async function withinLimit(store, input, ctx, booking, amount) {
 export async function collectAccount(store, input, ctx) {
   const [shift, method, customer] = await Promise.all([openShiftOf(store, ctx), methodOf(store, input.method), currentCustomer(store, input.customer)]);
   if (['OnCredit', 'FromDeposit'].includes(method.Kind)) fail('Choose how the money is received.', 'method');
-  mustHaveReference(method, input.reference);
+  mustHaveReference(method, input);
   const owing = (await stayAccounts(store, { customer: customer.id })).filter((row) => row.owed.cmp(0) > 0 && (!input.booking || row.booking.id === input.booking));
   const owed = sumOf(owing, 'owed');
   if (owed.isZero()) fail(`${nameOf(customer)} owes nothing on account.`, 'customer');
@@ -128,7 +133,7 @@ export async function takeDeposit(store, input, ctx) {
   const [shift, method, folio] = await Promise.all([openShiftOf(store, ctx), methodOf(store, input.method), loadFolio(store, input.booking)]);
   if (!open.slice(0, 2).includes(folio.booking.state)) fail('A deposit can be taken only before the guest leaves.', 'booking');
   notADeposit(method);
-  mustHaveReference(method, input.reference);
+  mustHaveReference(method, input);
   const amount = positive(input.amount);
   const change = changeFor(method, amount, input);
   const step = await moneyStep(store, ctx, { shift, folio, method, kind: 'Deposit', amount, ...change, ...typed(input) });

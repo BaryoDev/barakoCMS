@@ -394,7 +394,11 @@
    "fields": [
     {"name":"Name","displayName":"Name","type":"string","isRequired":true},
     {"name":"Position","displayName":"Position","type":"string"},
-    {"name":"UserId","displayName":"User id","type":"string"}
+    {"name":"UserId","displayName":"User id","type":"string"},
+    {"name":"Inactive","displayName":"Has left","type":"bool"},
+    {"name":"SignIn","displayName":"Sign-in name","type":"string"},
+    {"name":"Role","displayName":"Role on the server","type":"string"},
+    {"name":"SignInLockedAt","displayName":"Sign-in locked","type":"datetime"}
    ]
   },
   "customer": {
@@ -540,7 +544,8 @@
      "isRequired": true
     },
     {"name":"Sort","displayName":"Sort","type":"int"},
-    {"name":"NeedsReference","displayName":"Needs reference","type":"bool"}
+    {"name":"NeedsReference","displayName":"Needs reference","type":"bool"},
+    {"name":"Inactive","displayName":"Not in use","type":"bool"}
    ],
    "uniqueness": [
     {"name":"OneName","fields":["Name"]}
@@ -660,9 +665,21 @@
        "field": "let.cashier",
        "op": "eq",
        "value": "{{let.me}}",
-       "message": "A shift is opened by the person who works in it. Your sign-in must be linked to your name in the staff list. The owner does that in Setup, Staff.",
+       "message": "A shift is opened by the person who works in it. Your sign-in must be linked to your name in the staff list. Setup, Staff says who does that and how.",
        "if": [
         {"kind":"field","field":"let.approver","op":"ne","value":"{{let.me}}"}
+       ]
+      },
+      {
+       "kind": "field",
+       "ref": "{{Cashier}}",
+       "contentType": "staff",
+       "field": "Inactive",
+       "op": "ne",
+       "value": "true",
+       "message": "This person is marked as having left in the staff list, so no shift is opened in their name. The owner can change that in Setup, Staff.",
+       "if": [
+        {"kind":"field","field":"Approval","op":"empty","value":""}
        ]
       },
       {
@@ -1582,7 +1599,16 @@
      "when": "Save",
      "all": [
       {"kind":"field","ref":"{{ApprovedBy}}","contentType":"staff","field":"UserId","op":"eq","value":"$CURRENT_USER"},
-      {"kind":"field","ref":"{{ApprovedBy}}","contentType":"staff","field":"Position","op":"in","value":"Owner,Supervisor"}
+      {"kind":"field","ref":"{{ApprovedBy}}","contentType":"staff","field":"Position","op":"in","value":"Owner,Supervisor"},
+      {
+       "kind": "field",
+       "ref": "{{ApprovedBy}}",
+       "contentType": "staff",
+       "field": "Inactive",
+       "op": "ne",
+       "value": "true",
+       "message": "This person is marked as having left in the staff list, so they approve nothing. The owner can change that in Setup, Staff."
+      }
      ],
      "message": "An approval is given with your own sign-in, and your name must be in the staff list as Owner or Supervisor."
     }

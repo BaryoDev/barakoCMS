@@ -104,6 +104,15 @@ await check('bill', 'a booking from the calendar, changed and settled', async (h
   await keep('discount');
   await save('Save the discount');
   await settles('3,024.00');
+  await button('Give discount').click();
+  await dialog.getByRole('radio', { name: 'Other' }).check();
+  await box('Kind of discount', dialog).selectOption({ label: 'Agreed with the guest' });
+  await box('Percent off', dialog).fill('20');
+  await sees('This takes the place of the discount already given', dialog);
+  await sees(/of 10 percent on \d+ charges?, PHP 336.00/, dialog);
+  await keep('second-discount');
+  await button('Cancel', dialog).click();
+  await closed();
 
   await button('Use the deposit').click();
   await save(/^Use 500/);
@@ -133,4 +142,27 @@ await check('bill', 'a booking from the calendar, changed and settled', async (h
   await save(/^Check out/);
   await sees('Checked out');
   await keep('done');
+});
+
+await check('deposit-pays-all', 'a deposit by cheque that pays the bill to the last peso', async (hotel) => {
+  const { page, main, dialog, button, box, go, sees, closed } = hotel;
+  await openShift(hotel);
+  await go('#hotel-new');
+  await main.getByRole('radio', { name: 'Coming later' }).check();
+  await button(/^101/, main).click();
+  await page.getByPlaceholder('Type a name or phone number').fill('Luz Amoroso');
+  await page.getByText('Add new guest').first().click();
+  await box('Phone').fill('0917 555 0107');
+  await sees('1,120.00');
+  await box('Paid by').selectOption({ label: 'Cheque' });
+  await box('Deposit now').fill('1120');
+  await button(/^Save booking/).click();
+  await sees('Type the cheque number.');
+  await box('Cheque number').fill('004417');
+  await button(/^Save booking/).click();
+  await page.getByRole('heading', { name: 'Luz Amoroso' }).waitFor();
+  await button('Use the deposit').click();
+  await button(/^Use 1,120/, dialog).click();
+  await closed();
+  await sees('Nothing is left to pay.', page.locator('body'));
 });

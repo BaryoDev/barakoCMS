@@ -15,10 +15,10 @@ export function useAccount(store, id) {
     const [entry, { owed }] = await Promise.all([store.get(id), owedOnAccount(store, id)]);
     const { CreditLimit } = entry.data;
     const limit = CreditLimit === undefined || CreditLimit === null ? null : dec(CreditLimit);
-    return { id, name: customerName(entry.data), phone: entry.data.Phone ?? '', address: entry.data.Address ?? '', owed, limit, room: limit && limit.sub(owed) };
+    return { id, name: customerName(entry.data), phone: entry.data.Phone ?? '', address: entry.data.Address ?? '', owed, limit, room: limit && limit.sub(owed), days: entry.data.DaysToPay ?? null };
   }, [store, id]);
   const known = read.value?.id === id ? read.value : null;
-  return { name: '', address: '', owed: null, limit: null, room: null, ...known, loading: Boolean(id) && !known, error: read.error };
+  return { name: '', address: '', owed: null, limit: null, room: null, days: null, ...known, loading: Boolean(id) && !known, error: read.error };
 }
 
 export function creditText({ limit, room, owed }) {

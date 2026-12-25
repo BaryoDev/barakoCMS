@@ -1,4 +1,6 @@
-import { html, Screen, Tabs, TextInput, QuantityInput, Select, Choice, Checkbox, Columns, useState } from '../../../shell/kit.mjs';
+import { html, Screen, Tabs, TextInput, QuantityInput, Select, Choice, Checkbox, Columns, useKept } from '../../../shell/kit.mjs';
+import { flat } from './common.mjs';
+import { PriceGaps } from './price-gaps.mjs';
 import { SetupList } from './setup-list.mjs';
 
 const whole = (text) => (text === '' || text === undefined ? undefined : Number(text));
@@ -22,7 +24,8 @@ const rooms = {
 };
 
 const types = {
-  type: 'roomType', title: 'Types of room', one: 'a type of room', sort: 'Sort',
+  type: 'roomType', title: 'Types of room', one: 'a type of room', sort: 'Sort', lists: ['roomRate'],
+  note: (value) => value && html`<${PriceGaps} types=${value.entries.map(flat)} rates=${value.lists.roomRate} />`,
   columns: () => [{ key: 'Name', title: 'Type' }, { key: 'Use', title: 'For', value: (r) => (r.Use === 'Function' ? 'Functions' : 'Guests') }, { key: 'Capacity', title: 'Places', type: 'number' }, { key: 'Sort', title: 'Order', type: 'number' }, { key: 'Description', title: 'Description', wrap: true }],
   toForm: (r) => ({ Name: r?.Name ?? '', Use: r?.Use ?? 'Guest', Capacity: text(r?.Capacity), Sort: text(r?.Sort), Description: r?.Description ?? '' }),
   toData: (v) => ({ Name: v.Name.trim(), Use: v.Use, Capacity: whole(v.Capacity), Sort: whole(v.Sort), Description: v.Description.trim() }),
@@ -35,7 +38,7 @@ const types = {
 };
 
 export function SetupRooms(props) {
-  const [tab, setTab] = useState('rooms');
+  const [tab, setTab] = useKept('tab', 'rooms');
   const shown = tab === 'rooms' ? rooms : types;
   return html`<${Screen} title="Rooms" sub="The rooms you sell and their types. Prices are under Room prices.">
     <${Tabs} label="Rooms" value=${tab} onValue=${setTab} tabs=${[{ id: 'rooms', title: 'Rooms' }, { id: 'types', title: 'Types of room' }]}><${SetupList} key=${tab} embedded ...${props} ...${shown} /><//>

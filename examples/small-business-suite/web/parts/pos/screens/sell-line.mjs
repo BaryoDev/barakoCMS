@@ -14,7 +14,7 @@ function QuantityForm({ line, change, onPrice, onTakeOff, onClose }) {
     submit: (v) => { change((now) => changeLine(now, line.key, { qty: v.qty })); onClose(); },
   });
   return html`<${Dialog} open size="small" title=${line.name} onClose=${onClose}><${Form} form=${form} submitLabel="Save the quantity"><${Stack}>
-    <${QuantityInput} label="Quantity" unit=${line.unitName} buttons required autoFocus ...${form.field('qty')} />
+    <${QuantityInput} label="Quantity" hint="A lower quantity is listed in Reports, Activity." unit=${line.unitName} buttons required autoFocus ...${form.field('qty')} />
     <${Row}><${Button} onClick=${onPrice}>Change the price<//><${Button} danger icon="trash" onClick=${onTakeOff}>Take it off<//><//>
   <//><//><//>`;
 }

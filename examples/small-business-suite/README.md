@@ -53,7 +53,19 @@ node ../tools/setup-business.mjs
 It installs the package, the ways to pay, the chart of accounts, the tax settings (marked not confirmed), the rooms with their prices, and an
 account for each person. The staff passwords go into a file outside the repository, `suite-passwords.csv` in your home folder unless you name
 another. Nothing is printed. Run it again whenever there are new rooms or new people: what is there stays as it is.
-`--new-password maria` gives somebody a new password. `--help` lists the rest.
+
+One person at a time, with the same tool. It asks for the address of the server and the password of the administrator:
+
+| When | Add this to `node ../tools/setup-business.mjs` |
+| :--- | :--- |
+| Somebody on the list in Setup, Staff needs to sign in | `--sign-in "Maria Reyes=maria"` |
+| A forgotten password | `--new-password maria` |
+| Another role | `--role "maria=Front desk"` |
+| Somebody left: locked at once, on every device | `--left maria` |
+| Somebody is back | `--back maria` |
+
+The owner cannot do this on the screen, because the server lets only its administrator lock an account or give a role. Marking somebody as left in
+Setup, Staff only takes the name off the lists to choose from, and the screen says so until the sign-in is locked. `--help` lists the rest.
 
 **4. Trust the address.** See HTTPS below.
 
@@ -117,6 +129,7 @@ What a small hotel should do:
 - One person for each phone is best. On a shared one, everybody signs in with their own name.
 - Before handing over, going home, or lending a phone, wait for "Everything is sent", then sign out.
 - When a phone is lost, give its user a new password the same day: `node ../tools/setup-business.mjs --new-password maria`.
+- When somebody leaves, lock their sign-in the same day: `node ../tools/setup-business.mjs --left maria`.
 - Before you sell or give a phone away, clear the browser's data for this address, or reset the phone.
 
 ### A newer version

@@ -17,7 +17,7 @@ registerPart({
     { id: 'post', title: 'Post the day', roles: KEEPERS, component: PostScreen, order: 10 },
     { id: 'vouchers', title: 'Money paid out', roles: PAYERS, component: VouchersScreen, order: 20 },
     { id: 'deposits', title: 'Bank deposits', roles: KEEPERS, component: DepositsScreen, order: 30 },
-    { id: 'receivables', title: 'Customer accounts', roles: PAYERS, component: ReceivablesScreen, order: 35 },
+    { id: 'receivables', title: 'Owed by customers', roles: PAYERS, component: ReceivablesScreen, order: 35 },
     { id: 'journal', title: 'Journal', roles: KEEPERS, component: JournalScreen, order: 40 },
     { id: 'months', title: 'Close a month', roles: KEEPERS, component: MonthsScreen, order: 50 },
     { id: 'accounts', title: 'Accounts', roles: KEEPERS, component: AccountsScreen, order: 60 },

@@ -73,6 +73,7 @@ const RUNS = [
   { file: 'pos-guards-server.test.mjs', env: asAdmin },
   { file: 'pos-rooms-server.test.mjs', env: asAdmin },
   { file: 'pos-server.test.mjs', install: 'shop', env: asAdmin },
+  { file: 'setup-server.test.mjs', env: asAdmin },
   { file: 'upgrade-keeps-amounts-server.test.mjs', as: 'VAT', env: (given) => ({ ...upgraded(given), SUITE_VAT: 'yes' }) },
   { file: 'upgrade-keeps-amounts-server.test.mjs', as: 'no VAT', env: (given) => ({ ...upgraded(given), SUITE_VAT: 'no' }) },
   { file: 'browser/hotel-server.spec.mjs', kind: 'full', env: asStaff },

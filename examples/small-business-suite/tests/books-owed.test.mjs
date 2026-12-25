@@ -38,7 +38,7 @@ test('A hotel guest with two stays on account: ages, a part payment on the stay 
   await refused(pay({ amount: '1740.01' }), /Only 1740.00 is owed/);
   const statement = await accountStatement(hotel.store, { id: customer, from: day(1), to: day(1) }, hotel.ctx);
   assert.deepEqual([statement.opening, statement.closing], [1120, 1740]);
-  assert.deepEqual(statement.rows.map((row) => [row.what, row.charge, row.payment, row.balance]), [['Stay', 1120, null, 2240], ['Payment', null, 500, 1740]]);
+  assert.deepEqual(statement.rows.map((row) => [row.what, row.charge, row.payment, row.balance]), [['Stay, charged to account', 1120, null, 2240], ['Received on account', null, 500, 1740]]);
 });
 
 test('One client who bought at the till and has a project pays both at once, and the drawer takes only its own part', async () => {

@@ -64,7 +64,7 @@ await check('walkin', 'a walk-in from count to report', async (hotel) => {
   await box(/^Note/).fill('Ten pesos missing from the change.');
   await keep('shift-close');
   await button(/^Close the shift/).click();
-  await sees('The cash was short by PHP 10.00');
+  await sees('The cash is short by PHP 10.00');
   await keep('shift-closed');
 
   await go('#reports-hotel-day');

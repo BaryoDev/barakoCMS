@@ -40,7 +40,8 @@
       "min": 0
      }
     },
-    {"name":"ConfirmedBy","displayName":"Confirmed by (accountant)","type":"string"}
+    {"name":"ConfirmedBy","displayName":"Confirmed by (accountant)","type":"string"},
+    {"name":"UnsavedNeedsApproval","displayName":"Taking goods off a sale that is not saved yet needs a supervisor","type":"bool"}
    ],
    "isSingleton": true
   },

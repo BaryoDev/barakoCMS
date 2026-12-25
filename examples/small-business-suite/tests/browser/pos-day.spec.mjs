@@ -12,7 +12,7 @@ await check('day', 'a senior sale, a return, the shift and the report of the day
   const panel = (name) => main.getByLabel(name, { exact: true }).first();
 
   await go('#reports-till-day');
-  await panel('Sales and profit').waitFor();
+  await panel('Your sales').waitFor();
   const before = await inSums(main.getByLabel('How the sales were paid', { exact: true }).last(), 'Sales');
   await go('#pos-sell');
   await shop.scanBox.waitFor();
@@ -108,14 +108,33 @@ await check('day', 'a senior sale, a return, the shift and the report of the day
   await closed();
 
   await go('#reports-till-day');
-  await panel('Sales and profit').waitFor();
+  await panel('Your sales').waitFor();
   const after = await inSums(main.getByLabel('How the sales were paid', { exact: true }).last(), 'Sales');
   assert.equal(Math.round((after - before) * 100), Math.round((total - back) * 100));
   assert.equal(after, shiftSales, 'the day and its only shift sold the same');
   await sees('Exact');
   await keep('day');
+  /** The page of the day and then its paper, as whoever is signed in reads them. */
+  const pageAndPaper = async () => {
+    const screen = await text();
+    await button(/^Print/, main).click();
+    const paper = await text(page.locator('[data-print="till-day"]'));
+    await page.keyboard.press('Escape');
+    await closed();
+    return [screen, paper];
+  };
+  for (const read of await pageAndPaper()) {
+    assert.match(read, /Net sales/);
+    assert.doesNotMatch(read, /cost|profit/i, 'a cashier reads no cost and no profit');
+  }
 
   await go('#pos-sell');
   await sees('You have no open shift');
   await keep('no-shift');
+
+  await go('#reports-till-day');
+  await panel('Your sales').waitFor();
+  await shop.signAs('Owner');
+  await panel('Sales and profit').waitFor({ timeout: 40000 });
+  for (const read of await pageAndPaper()) assert.match(read, /Cost of goods.*Gross profit/s, 'the owner reads both');
 });

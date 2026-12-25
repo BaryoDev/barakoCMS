@@ -5,7 +5,7 @@ import { readReorder } from './data.mjs';
 import { LineList, Narrow, Wide, focusLine, lineTotal, toNextBox } from './lines.mjs';
 import { placeOrder } from './together.mjs';
 
-const paper = [{ key: 'supplierName', title: 'Supplier' }, { key: 'code', title: 'Code' }, { key: 'name', title: 'Item' }, { key: 'unit', title: 'Unit' }, { key: 'qty', title: 'On hand', type: 'qty' }, { key: 'onOrder', title: 'On order', type: 'qty' }, { key: 'reorderLevel', title: 'Low at', type: 'qty' }, { key: 'order', title: 'To order', type: 'qty' }, { key: 'cost', title: 'Cost each', type: 'money' }];
+const paper = [{ key: 'supplierName', title: 'Supplier' }, { key: 'code', title: 'Code', nowrap: true }, { key: 'name', title: 'Item' }, { key: 'unit', title: 'Unit' }, { key: 'qty', title: 'On hand', type: 'qty' }, { key: 'onOrder', title: 'On order', type: 'qty' }, { key: 'reorderLevel', title: 'Low at', type: 'qty' }, { key: 'order', title: 'To order', type: 'qty' }, { key: 'cost', title: 'Cost each', type: 'money' }];
 
 export function Reorder({ store, ctx, run, navigate }) {
   const read = useLoad(() => readReorder(store), [store]);
@@ -42,7 +42,7 @@ function ReorderForm({ store, ctx, run, navigate, rows, lists, costs, lastSuppli
         } });
       }
       if (suppliers.length === 1) navigate('inventory-order', { id: made.result.id });
-      else navigate('inventory-orders');
+      else navigate('inventory-orders', {}, { fresh: true });
     },
   });
   const lines = linesOf(form.values);

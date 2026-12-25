@@ -1,4 +1,4 @@
-import { html, Screen, Button, DataTable, Dialog, Form, Stack, Row, Loading, StatusTag, TextInput, useForm, useLoad, useState, useToast, matchOptions, CsvExport } from '../../../shell/kit.mjs';
+import { html, Screen, Button, DataTable, Dialog, Form, Stack, Row, Loading, StatusTag, TextInput, useForm, useLoad, useKept, useState, useToast, matchOptions, CsvExport } from '../../../shell/kit.mjs';
 import { PaperTable } from './paper-table.mjs';
 import { flat } from './common.mjs';
 import { ReportPrint as PrintSheet } from './report-kit.mjs';
@@ -15,28 +15,28 @@ export async function saveEntry(store, ctx, type, entry, data) {
 /**
  * One list in Setup: a table, a search box, and a dialog to add or change a row.
  * toForm(row or null, lists) gives the boxes, toData(values) what is stored, fields(form, lists, entry) the boxes on screen.
- * view({ row, close, change, reload }) shows an entry first, before it is changed. query narrows what is listed.
- * save({ entry, values, lists }) replaces the plain save of one entry, saved runs after it. print is the id of the paper, more adds buttons above the list, after is what stands below it.
+ * view({ row, close, change, reload }) shows an entry first, before it is changed. query narrows what is listed, search(row, lists) gives more words that find a row.
+ * save({ entry, values, lists }) replaces the plain save of one entry, saved runs after it, before(...) makes room for it and gives back what undoes that. print is the id of the paper, more adds buttons above the list, after is what stands below it, useWords are the words for in use and not in use.
  */
-export function SetupList({ store, ctx, type, title, intro, one, columns, lists: needed = [], toForm, toData, check, fields, sort, note, canEdit = true, embedded, save, saved, size, print, printColumns, more, query, view, after }) {
+export function SetupList({ store, ctx, type, title, intro, one, columns, lists: needed = [], toForm, toData, check, fields, sort, note, canEdit = true, embedded, save, before, saved, size, print, printColumns, more, query, search, view, after, useWords: [inUse, notInUse] = ['In use', 'Not in use'] }) {
   const read = useLoad(async () => {
     const [entries, ...others] = await Promise.all([[type, query], ...needed.map((t) => [t])].map(([t, only]) => store.list(t, only)));
     return { entries, lists: Object.fromEntries(needed.map((t, i) => [t, others[i].map(flat)])) };
   }, [store, type]);
-  const [find, setFind] = useState('');
+  const [find, setFind] = useKept('find', '');
   const [editing, setEditing] = useState(null);
   const [printing, setPrinting] = useState(false);
   const [viewing, setViewing] = useState(null);
   const may = canEdit && store.can('create', type);
   const all = (read.value?.entries ?? []).map(flat);
   const shown = columns(read.value?.lists ?? {});
-  const textOf = (row) => shown.map((c) => (c.value ? c.value(row) : row[c.key])).join(' ');
+  const textOf = (row) => [...shown.map((c) => (c.value ? c.value(row) : row[c.key])), search?.(row, read.value?.lists ?? {})].join(' ');
   const found = find ? matchOptions(all.map((row) => ({ id: row.id, title: textOf(row), row })), find).map((o) => o.row) : all;
-  const withUse = [...shown, { key: 'Inactive', title: 'In use', value: (r) => (r.Inactive ? 'No' : 'Yes'), render: (r) => (r.Inactive ? html`<${StatusTag}>Not in use<//>` : 'Yes') }];
+  const withUse = [...shown, { key: 'Inactive', title: inUse, value: (r) => (r.Inactive ? 'No' : 'Yes'), render: (r) => (r.Inactive ? html`<${StatusTag}>${notInUse}<//>` : 'Yes') }];
   const table = read.value?.entries.some((e) => e.data.Inactive) ? withUse : shown;
   const change = (row) => { setViewing(null); setEditing({ entry: read.value.entries.find((e) => e.id === row.id) }); };
   const seen = viewing && all.find((row) => row.id === viewing);
-  const add = may && html`<${Button} main icon="plus" onClick=${() => setEditing({ entry: null })}>Add ${one}<//>`;
+  const add = may && html`<${Button} main icon="plus" disabled=${!read.value} onClick=${() => setEditing({ entry: null })}>Add ${one}<//>`;
   const tools = html`${more?.({ all, lists: read.value?.lists, reload: read.reload })}${print && html`<${Button} icon="print" disabled=${!read.value} onClick=${() => setPrinting(true)}>Print<//>`}<${CsvExport} name=${title.toLowerCase().replace(/\W+/g, '-')} columns=${table} rows=${found} />`;
   const body = html`<${Stack}>
     ${note?.(read.value)}
@@ -47,14 +47,14 @@ export function SetupList({ store, ctx, type, title, intro, one, columns, lists:
     <//>`}<//>
     ${after}
     ${seen && view({ row: seen, close: () => setViewing(null), change: may && (() => change(seen)), reload: read.reload })}
-    ${editing && html`<${Editor} key=${editing.entry?.id ?? 'new'} ...${{ store, ctx, type, one, toForm, toData, check, fields, save, saved, size, lists: read.value.lists, all, entry: editing.entry, onClose: () => setEditing(null) }} />`}
+    ${editing && html`<${Editor} key=${editing.entry?.id ?? 'new'} ...${{ store, ctx, type, one, toForm, toData, check, fields, save, before, saved, size, lists: read.value.lists, all, entry: editing.entry, onClose: () => setEditing(null) }} />`}
     ${printing && html`<${PrintSheet} name=${print} store=${store} ctx=${ctx} title=${title} onClose=${() => setPrinting(false)}>${() => html`<${PaperTable} columns=${printColumns?.(read.value.lists) ?? table} rows=${sortRows(found, table, sort)} />`}<//>`}
   <//>`;
   if (embedded) return html`<${Stack}><${Row}>${add}${tools}<//>${body}<//>`;
   return html`<${Screen} title=${title} sub=${intro} more=${html`${add}${tools}`}>${body}<//>`;
 }
 
-function Editor({ store, ctx, type, one, toForm, toData, check, fields, lists, all, entry, save, saved, size, onClose }) {
+function Editor({ store, ctx, type, one, toForm, toData, check, fields, lists, all, entry, save, before, saved, size, onClose }) {
   const toast = useToast();
   const form = useForm({
     initial: toForm(entry ? flat(entry) : null, lists),
@@ -63,7 +63,8 @@ function Editor({ store, ctx, type, one, toForm, toData, check, fields, lists, a
       if (save) await save({ entry, values: v, lists });
       else {
         const data = toData(v, lists);
-        await saveEntry(store, ctx, type, entry, data);
+        const undo = await before?.({ store, ctx, data, others: all.filter((r) => r.id !== entry?.id) });
+        try { await saveEntry(store, ctx, type, entry, data); } catch (error) { await undo?.(); throw error; }
         await saved?.({ store, ctx, entry, data, lists });
       }
       toast.good({ title: `${String(v.Name ?? v.Code ?? v.LastName ?? '').trim() || 'The entry'} is saved` });

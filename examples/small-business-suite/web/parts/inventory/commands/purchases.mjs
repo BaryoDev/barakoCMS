@@ -6,6 +6,8 @@ import {
 } from './common.mjs';
 import { bringIn, openLevels, placeFor, takeOut } from './stock.mjs';
 import { balanceDue, supplierBills } from '../payables.mjs';
+import { isDay } from '../../../shell/dates.mjs';
+import { findMethod } from '../../shared/pay-methods.mjs';
 
 const TOO_MANY = 'This is too many items for one delivery. Save it as two deliveries.';
 const supplierOf = (store, id) => getOne(store, 'supplier', id, 'Choose the supplier.', 'supplier');
@@ -30,7 +32,15 @@ function discountFrom(value) {
   return off ? notMore(off, MOST.price, 'The discount', 'amountOff').toNumber() : undefined;
 }
 
-/** { supplier, location, lines: [{ item, unit, qty, unitCost }], expectedOn, termsDays, note, orderedBy, approvedBy }. With approvedBy it is approved at once. */
+const textFrom = (value) => String(value ?? '').trim() || undefined;
+
+function expiryFrom(value, item) {
+  const day = textFrom(value);
+  if (day && !isDay(day)) fail(`The expiry date of ${item.Name} is not a date.`, 'expiresOn');
+  return day;
+}
+
+/** { supplier, location, lines: [{ item, unit, qty, unitCost }], expectedOn, termsDays, note, boughtFor, orderedBy, approvedBy }. With approvedBy it is approved at once. `boughtFor` is a note of the project or site; it charges nothing. */
 export async function createOrder(store, input, ctx) {
   const [supplier, place] = await Promise.all([supplierOf(store, input.supplier), placeFor(store, input.location)]);
   if (!input.lines?.length) fail('Add at least one item.', 'lines');
@@ -38,7 +48,7 @@ export async function createOrder(store, input, ctx) {
   const id = ctx.id();
   const head = create('purchaseOrder', id, {
     Supplier: supplier.id, Location: place.id, OrderDate: today(ctx), ExpectedOn: input.expectedOn, TermsDays: daysFrom(input.termsDays ?? supplier.TermsDays),
-    Note: input.note, OrderedBy: input.orderedBy,
+    Note: input.note, BoughtFor: textFrom(input.boughtFor), OrderedBy: input.orderedBy,
   });
   const lines = await Promise.all(input.lines.map(async (line) => {
     const item = items.get(line.item);
@@ -91,7 +101,7 @@ export async function vatFor(store, tax, supplier, items) {
 
 /**
  * { supplier or order, location, supplierInvoice, termsDays, receivedBy, note, includesVat,
- *   lines: [{ orderLine, or item and unit, qty, unitCost, amountOff, overReason, free }] }. `free` says that a line without a cost came free.
+ *   lines: [{ orderLine, or item and unit, qty, unitCost, amountOff, overReason, free, lot, expiresOn }] }. `free` says that a line without a cost came free.
  * Costs are taken as written on the supplier's paper, VAT included unless includesVat is false. A business that is not registered cannot claim that VAT
  * back, so it writes what it pays.
  */
@@ -112,7 +122,7 @@ export async function receiveDelivery(store, input, ctx) {
 
   const receipt = create('receipt', ctx.id(), {
     Kind: 'Receipt', Supplier: supplier.id, Order: order?.id, Location: place.id, BusinessDate: today(ctx), Period: monthOf(today(ctx)), DueDate: dueAfter(ctx, daysFrom(input.termsDays ?? order?.TermsDays ?? supplier.TermsDays)),
-    SupplierInvoice: input.supplierInvoice?.trim(), ReceivedBy: input.receivedBy, Note: input.note,
+    SupplierInvoice: input.supplierInvoice?.trim(), ReceivedBy: input.receivedBy, Note: input.note, BoughtFor: order?.BoughtFor,
   });
   const steps = [];
   const billed = [];
@@ -138,6 +148,7 @@ async function deliveryLine({ store, ctx, supplier, place, items, levels, includ
     Receipt: receipt, OrderLine: from?.id, Supplier: supplier.id, Item: item.id, Location: place.id, BusinessDate: today(ctx), Unit: unit.name, Factor: unit.factor,
     Qty: qty.toNumber(), UnitCost: costOf(line.unitCost ?? from?.UnitCost ?? usual, item), AmountOff: discountFrom(line.amountOff),
     PriceIncludesVat: includesVat || !(vat[item.id] > 0), VatRate: vat[item.id], TaxSetting: vat[item.id] > 0 ? tax.id : undefined, OverReason: line.overReason,
+    Lot: textFrom(line.lot), ExpiresOn: expiryFrom(line.expiresOn, item),
   });
   const shown = store.preview('receiptLine', step.data);
   if (dec(shown.Billed).cmp(0) < 0) fail(`The discount on ${item.Name} is more than its cost.`, 'amountOff');
@@ -183,7 +194,7 @@ export async function returnToSupplier(store, input, ctx) {
     const amount = shareOf(line.LineTotal, line.Qty, ZERO, before.add(qty)).add(sumOf(back, 'LineTotal')).max(0);
     const step = create('receiptLine', ctx.id(), {
       Receipt: head.id, ReturnOf: line.id, Supplier: line.Supplier, Item: line.Item, Location: line.Location, BusinessDate: today(ctx), Unit: line.Unit, Factor: line.Factor,
-      Qty: qty.neg().toNumber(), ...costForAmount(amount, qty), PriceIncludesVat: true, VatRate: line.VatRate,
+      Qty: qty.neg().toNumber(), ...costForAmount(amount, qty), PriceIncludesVat: true, VatRate: line.VatRate, Lot: line.Lot, ExpiresOn: line.ExpiresOn,
     });
     billed.push(store.preview('receiptLine', step.data));
     steps.push(...(line.Level ? takeOut(levels, item, line.Location, qty.mul(line.Factor), step) : [step]));
@@ -198,7 +209,7 @@ export async function returnToSupplier(store, input, ctx) {
 export async function paySupplier(store, input, ctx) {
   const supplier = await supplierOf(store, input.supplier);
   const methods = await listAll(store, 'payMethod');
-  const method = methods.find((row) => [row.id, row.Name, row.Kind].includes(input.method)) ?? fail('Choose how it is paid.', 'method');
+  const method = findMethod(methods, input.method) ?? fail('Choose how it is paid.', 'method');
   if (['OnCredit', 'FromDeposit'].includes(method.Kind)) fail('Choose money that leaves the business now.', 'method');
   const amount = amountFrom(input.amount) ?? fail('Write the amount.', 'amount');
   if (amount.cmp(0) <= 0) fail('The amount must be more than zero.', 'amount');

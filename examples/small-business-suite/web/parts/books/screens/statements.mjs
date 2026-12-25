@@ -1,5 +1,5 @@
 // The statements that are read from top to bottom: groups of accounts with their totals.
-import { html, DataTable, Notice, Panel, Select, SheetRows, SheetTable, Stack, Columns, dec, money, useState } from '../../../shell/kit.mjs';
+import { html, DataTable, Notice, Panel, Select, SheetRows, SheetTable, Stack, Columns, dec, money, useKept } from '../../../shell/kit.mjs';
 import { useChart, useProjectNames } from './common.mjs';
 import { activitiesByFund, balanceSheet, incomeStatement } from '../reports.mjs';
 import { ReportPage, ListTable } from './report.mjs';
@@ -26,8 +26,8 @@ const onPaper = (title, rows) => [[title, undefined, 'strong'], ...rows.map((row
 function useFilters({ store }) {
   const { funds } = useChart(store);
   const projects = [...useProjectNames(store)].map(([value, label]) => ({ value, label }));
-  const [project, setProject] = useState('');
-  const [fund, setFund] = useState('');
+  const [project, setProject] = useKept('project', '');
+  const [fund, setFund] = useKept('fund', '');
   const pick = (label, all, value, onValue, options) => options.length > 0 && html`<${Select} label=${label} value=${value} onValue=${onValue} options=${[{ value: '', label: all }, ...options]} />`;
   const boxes = (projects.length > 0 || funds.length > 0) && html`<${Columns} min=${220}>${pick('Project', 'The whole business', project, setProject, projects)}${pick('Fund', 'Every fund', fund, setFund, funds)}<//>`;
   return { boxes, chosen: { project: project || undefined, fund: fund || undefined }, deps: [project, fund] };

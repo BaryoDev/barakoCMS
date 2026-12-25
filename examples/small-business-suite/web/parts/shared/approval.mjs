@@ -18,6 +18,7 @@ export async function approvalFor(store, input, ctx, what) {
   if (!named && !store.can('create', 'approval')) fail(`${what} needs the approval of the owner or a supervisor.`, 'approvedBy');
   const approver = named ?? staff;
   if (!mayGive(approver)) fail(`${what} is kept with the name of who approved it. Your name must be on the staff list with the position Owner or Supervisor.`, 'approvedBy');
+  if (approver.Inactive) fail(`${approver.Name} is marked as having left in the staff list, so they approve nothing. The owner can change that in Setup, Staff.`, 'approvedBy');
   const approve = ({ action, subject, amount, reason }) => create('approval', ctx.id(), {
     Action: action, Subject: subject, Amount: isBlank(amount) ? null : stored(amount), RequestedBy: staff?.id, ApprovedBy: approver.id,
     Reason: String(reason ?? '').trim() || fail('Write the reason.', 'reason'), BusinessDate: today(ctx),

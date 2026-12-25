@@ -1,4 +1,4 @@
-import { html, Screen, Stack, Columns, Row, Button, DateRange, Select, TextInput, Loading, SheetRows, useEffect, useLoad, useState, money, showDate } from '../../../shell/kit.mjs';
+import { html, Screen, Stack, Columns, Row, Button, DateRange, Select, TextInput, Loading, SheetRows, useEffect, useLoad, useKept, useState, dec, money, showDate } from '../../../shell/kit.mjs';
 import { PaperTable } from './paper-table.mjs';
 import { pastBookings, salesByBooking } from '../reports.mjs';
 import { BOOKING_STATUS, inUse, plural, useLists, numberColumn } from './common.mjs';
@@ -17,10 +17,10 @@ const columns = (totals) => [
 /** Every booking ever made. Without dates it shows the newest ones, and a search looks through all of them. */
 export function Bookings({ store, ctx, navigate }) {
   const lists = useLists(store, ['room', 'agent']);
-  const [only, setOnly] = useState(blank);
-  const [typed, setTyped] = useState('');
-  const [search, setSearch] = useState('');
-  const [many, setMany] = useState(false);
+  const [only, setOnly] = useKept('only', blank);
+  const [typed, setTyped] = useKept('typed', '');
+  const [search, setSearch] = useKept('search', '');
+  const [many, setMany] = useKept('many', false);
   const [printing, setPrinting] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setSearch(typed.trim()), 300); return () => clearTimeout(timer); }, [typed]);
   const wrongWay = only.from && only.to && only.to < only.from;
@@ -54,11 +54,20 @@ export function Bookings({ store, ctx, navigate }) {
   <//>`;
 }
 
+const isSome = (amount) => !dec(amount || 0).isZero();
+const negative = (key, title, valueOf, total) => ({ key, title, type: 'money', value: (r) => valueOf(r).neg(), total: valueOf(total).neg() });
+const givenBack = (v) => negative('refunds', 'Given back', (r) => dec(r.refunds), v.totals);
+/** Few enough to be read on paper: what was taken off is one column, added up by kind below the table, and a column without any amount is left out. */
+const paperColumns = (v) => [
+  { key: 'GuestName', title: 'Guest' }, { ...numberColumn('Bill'), nowrap: true, paperWidth: 3 }, { key: 'checkedOut', title: 'Checked out', type: 'date' }, added('gross', 'Price', v.totals),
+  negative('less', 'Less', (r) => dec(r.lessVat).add(dec(r.statutoryDiscount)).add(dec(r.otherDiscount)), v.totals), added('charges', 'Charges', v.totals), added('received', 'Received', v.totals),
+  isSome(v.totals.refunds) && givenBack(v), v.rows.some((r) => isSome(r.onCredit)) && added('onCredit', 'On account', v.totals), v.rows.some((r) => isSome(r.balance)) && added('balance', 'Left to pay', v.totals)].filter(Boolean);
+
 export const BookingSales = ({ store, ctx, navigate }) => html`<${ReportScreen} ...${{ store, ctx }} title="Sales by booking" name="booking-sales" load=${salesByBooking} intro="Guests who checked out on these days, each once with the whole bill."
   print=${(p) => html`<${PrintSheet} name="booking-sales" ...${p} />`}
-  figures=${(v) => [{ label: 'Charges', value: v.totals.charges, type: 'money', note: plural(v.totals.bookings, 'booking') }, v.saysVat && { label: 'VAT', value: v.totals.vat, type: 'money' }, { label: 'Discount by law', value: v.totals.statutoryDiscount, type: 'money' }, { label: 'Paid', value: v.totals.paid, type: 'money' }].filter(Boolean)}
+  figures=${(v) => [{ label: 'Charges', value: v.totals.charges, type: 'money', note: plural(v.totals.bookings, 'booking') }, v.saysVat && { label: 'VAT', value: v.totals.vat, type: 'money' }, { label: 'Discount by law', value: v.totals.statutoryDiscount, type: 'money' }, { label: 'Paid', value: v.totals.paid, type: 'money', note: isSome(v.totals.refunds) ? `${money(v.totals.refunds)} given back is taken off` : undefined }].filter(Boolean)}
   onOpen=${(r) => navigate('hotel-bill', { id: r.id })} openLabel="Open the bill of" empty=${{ title: 'Nobody checked out on these days', body: 'Choose other days to see more.' }}
-  paper=${['GuestName', 'Number', 'checkedOut', 'nights', 'gross', 'lessVat', 'statutoryDiscount', 'otherDiscount', 'vat', 'charges', 'paid', 'onCredit', 'balance']} columns=${(v) => [
+  extra=${(v) => html`<${SheetRows} rows=${[v.saysVat && ['VAT taken off', money(v.totals.lessVat)], ['Discount by law', money(v.totals.statutoryDiscount)], ['Other discount', money(v.totals.otherDiscount)]]} />`} paper=${paperColumns} columns=${(v) => [
     { key: 'GuestName', title: 'Guest' }, numberColumn('Bill'), { key: 'checkedOut', title: 'Checked out', type: 'date' }, { key: 'nights', title: 'Nights', type: 'number', total: v.totals.nights }, added('gross', 'Price', v.totals),
-    added('lessVat', 'VAT taken off', v.totals), added('statutoryDiscount', 'Discount by law', v.totals), added('otherDiscount', 'Other discount', v.totals), added('vat', 'VAT', v.totals), added('charges', 'Charges', v.totals), added('paid', 'Paid', v.totals),
-    added('onCredit', 'On account', v.totals), added('refunds', 'Given back', v.totals), added('balance', 'Left to pay', v.totals)].filter((c) => v.saysVat || !['vat', 'lessVat'].includes(c.key))} />`;
+    added('lessVat', 'VAT taken off', v.totals), added('statutoryDiscount', 'Discount by law', v.totals), added('otherDiscount', 'Other discount', v.totals), added('vat', 'VAT', v.totals), added('charges', 'Charges', v.totals), added('received', 'Received', v.totals),
+    givenBack(v), added('onCredit', 'On account', v.totals), added('balance', 'Left to pay', v.totals)].filter((c) => v.saysVat || !['vat', 'lessVat'].includes(c.key))} />`;

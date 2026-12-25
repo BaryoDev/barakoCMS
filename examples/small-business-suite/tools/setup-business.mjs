@@ -5,7 +5,13 @@
 //   node tools/setup-business.mjs
 //   node tools/setup-business.mjs --server http://127.0.0.1:5005 --kind hotel --name "Example Inn" --vat yes \
 //        --rooms rooms.csv --staff staff.csv --passwords ~/suite-passwords.csv
-//   node tools/setup-business.mjs --server ... --new-password maria      a new password for somebody who forgot theirs
+//
+// One thing about one person, each with a command of its own:
+//   node tools/setup-business.mjs --sign-in "Maria Reyes=maria"    lets somebody sign in who is on the staff list. Their position there says as what
+//   node tools/setup-business.mjs --new-password maria             a new password for somebody who forgot theirs
+//   node tools/setup-business.mjs --role "maria=Front desk"        what somebody may do from now on
+//   node tools/setup-business.mjs --left maria                     locks the sign-in of somebody who left, and marks the name on the staff list
+//   node tools/setup-business.mjs --back maria                     undoes --left
 //
 //   --server      the server, best reached from the same computer
 //   --kind        hotel, shop, construction or full
@@ -30,18 +36,17 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { ApiStore } from '../web/engine/api-store.mjs';
 import { ACCOUNTS } from '../web/parts/books/chart.mjs';
+import { SetupError, giveRole, giveSignIn, isSignInName, letGo, newPassword, recordAccess, staffAccounts, takeBack } from './staff-access.mjs';
 import { UpgradeStopped, upgradePackage } from './upgrade-package.mjs';
 import { readCsv } from '../web/parts/hotel/screens/csv-read.mjs';
 
+export { STAFF_DOMAIN, SetupError, newPassword } from './staff-access.mjs';
+
 const REPOSITORY = fileURLToPath(new URL('../../../', import.meta.url));
-export const STAFF_DOMAIN = 'staff.invalid';
 // Office is how a business with every line is stored: the menu then shows every part.
 export const KINDS = { hotel: 'Hotel', shop: 'Shop', construction: 'Construction', full: 'Office' };
 const METHODS = [['Cash', 'Cash'], ['Card', 'Card', true], ['Cheque', 'Cheque'], ['E-wallet', 'EWallet', true], ['Bank transfer', 'BankTransfer', true], ['Charge to account', 'OnCredit'], ['From deposit', 'FromDeposit']];
 const HOTEL_ONLY = ['FromDeposit'];
-
-/** A mistake in what was asked for: shown as one line, without a trace. */
-export class SetupError extends Error {}
 
 export const packageFor = (kind) => JSON.parse(readFileSync(new URL(`../package/dist/${kind}.json`, import.meta.url), 'utf8'));
 
@@ -101,7 +106,7 @@ export function readStaff(text, roles) {
   const staff = rows.map((row) => {
     const role = roles.find((name) => name.toLowerCase() === row.Position.toLowerCase());
     if (!role) throw new SetupError(`Line ${row.line}: '${row.Position}' is not a position. Use one of ${roles.join(', ')}.`);
-    if (row.SignIn !== '' && !/^[a-z0-9._-]+(@[a-z0-9.-]+)?$/i.test(row.SignIn)) throw new SetupError(`Line ${row.line}: the sign-in name '${row.SignIn}' may hold letters, digits, dots and dashes, or be an e-mail address.`);
+    if (row.SignIn !== '' && !isSignInName(row.SignIn)) throw new SetupError(`Line ${row.line}: the sign-in name '${row.SignIn}' may hold letters, digits, dots and dashes, or be an e-mail address.`);
     return { ...row, Position: role };
   });
   once(staff.filter((row) => row.SignIn !== ''), 'SignIn');
@@ -252,44 +257,6 @@ async function fillRooms(store, { rooms, types }, tell) {
   })), tell);
 }
 
-const emailOf = (signIn) => (signIn.includes('@') ? signIn : `${signIn}@${STAFF_DOMAIN}`);
-
-/** An account counts as finished when the staff entry names it, so a run that was cut short is picked up where it stopped. */
-async function staffAccounts(server, store, staff, passwords, tell) {
-  const entries = new Map((await store.list('staff')).map((entry) => [entry.data.Name.toLowerCase(), entry]));
-  const roles = await server.call('GET', '/api/tenants/members/roles');
-  const roleId = (name) => (roles.items ?? roles).find((role) => role.name === name)?.id;
-  for (const { Name, Position, SignIn } of staff) {
-    const entry = entries.get(Name.toLowerCase());
-    if (entry && (SignIn === '' || entry.data.UserId)) {
-      tell('kept', `${Name}, ${entry.data.Position ?? Position}`);
-      continue;
-    }
-    const UserId = SignIn === '' ? undefined : await makeAccount(server, { Name, SignIn, roleId: roleId(Position) }, passwords());
-    if (entry) await store.update(entry.id, { ...entry.data, UserId });
-    else await store.batch([{ op: 'create', contentType: 'staff', id: randomUUID(), data: { Name, Position, UserId } }], { key: randomUUID() });
-    tell('added', `${Name}, ${Position}${UserId ? `, signs in as ${SignIn}` : ''}`);
-  }
-}
-
-async function makeAccount(server, { Name, SignIn, roleId }, passwords) {
-  if (!roleId) throw new SetupError(`The server has no role for ${Name}.`);
-  const email = emailOf(SignIn);
-  const { userId } = await server.call('POST', '/api/tenants/members', { email, roleIds: [roleId] });
-  const password = passwords.for(SignIn);
-  await server.call('POST', `/api/users/${userId}/password`, { newPassword: password });
-  const person = await server.signIn(email, password);
-  await person.call('PUT', '/api/me/profile', { displayName: Name });
-  return userId;
-}
-
-export async function newPassword(server, signIn, passwords) {
-  const members = await server.call('GET', '/api/tenants/members?pageSize=100');
-  const member = (members.items ?? members).find((candidate) => candidate.email?.toLowerCase() === emailOf(signIn));
-  if (!member) throw new SetupError(`Nobody signs in as ${signIn}.`);
-  await server.call('POST', `/api/users/${member.userId}/password`, { newPassword: passwords.for(signIn, { fresh: true }) });
-}
-
 /** The settings a server needs so that whoever wrote an entry may also void or close it. They cannot be set over the network. */
 export function lifecycleSettings(packageDocument) {
   const lines = readFileSync(new URL('../package/dist/self-transitions.example.txt', import.meta.url), 'utf8').trim().split('\n');
@@ -310,6 +277,7 @@ export async function setUpBusiness(plan, tell) {
   await store.login(plan.admin, plan.password);
   await starterData(store, has, { ...plan, rooms }, tell);
   await staffAccounts(server, store, staff, plan.passwords, tell);
+  await recordAccess(server, store);
   return packageDocument;
 }
 
@@ -334,7 +302,8 @@ export function asker() {
   };
 }
 
-const OPTIONS = Object.fromEntries(['server', 'kind', 'name', 'address', 'phone', 'tin', 'vat', 'rooms', 'staff', 'passwords', 'admin', 'new-password'].map((name) => [name, { type: 'string' }]));
+const ABOUT_ONE_PERSON = ['sign-in', 'new-password', 'role', 'left', 'back'];
+const OPTIONS = Object.fromEntries(['server', 'kind', 'name', 'address', 'phone', 'tin', 'vat', 'rooms', 'staff', 'passwords', 'admin', ...ABOUT_ONE_PERSON].map((name) => [name, { type: 'string' }]));
 
 async function gather(values, questions) {
   const need = async (name, question, fallback) => {
@@ -350,7 +319,7 @@ async function gather(values, questions) {
 
   const server = new URL(await need('server', 'Address of the server', 'http://127.0.0.1:5005')).href.replace(/\/$/, '');
   const plan = { server, admin: values.admin ?? 'admin', upgrade: values.upgrade, replace: values.replace };
-  if (values['new-password'] === undefined) Object.assign(plan, await gatherBusiness({ need, may, oneOf }));
+  if (!ABOUT_ONE_PERSON.some((name) => values[name] !== undefined)) Object.assign(plan, await gatherBusiness({ need, may, oneOf }));
   const path = values.passwords ?? join(homedir(), 'suite-passwords.csv');
   let passwords;
   plan.passwords = () => (passwords ??= new PasswordFile(path));
@@ -387,15 +356,33 @@ async function main() {
   const questions = flags.yes || !process.stdin.isTTY ? null : asker();
   try {
     const plan = await gather(flags, questions);
-    if (flags['new-password'] !== undefined) {
-      await newPassword(await new Server(plan.server).signIn(plan.admin, plan.password), flags['new-password'].toLowerCase(), plan.passwords());
-      console.log(`A new password for ${flags['new-password']} is the last line of ${plan.passwords().path}`);
-      return;
-    }
-    await report(plan);
+    const asked = ABOUT_ONE_PERSON.filter((name) => flags[name] !== undefined);
+    if (asked.length > 1) throw new SetupError(`Ask one thing at a time: --${asked.join(' or --')}.`);
+    if (asked.length === 1) (await aboutOnePerson(plan, asked[0], flags[asked[0]])).forEach((line) => console.log(line));
+    else await report(plan);
   } finally {
     questions?.close();
   }
+}
+
+/** Does the one thing and gives the lines to say. */
+export async function aboutOnePerson(plan, what, text) {
+  const server = await new Server(plan.server).signIn(plan.admin, plan.password);
+  const packageDocument = packageFor('full');
+  const store = new ApiStore({ baseUrl: plan.server, packageDocument });
+  await store.login(plan.admin, plan.password);
+  const known = Object.keys(packageDocument.roles);
+  const does = {
+    'sign-in': () => giveSignIn(server, store, text, known, plan.passwords()),
+    'new-password': async () => {
+      await newPassword(server, text.toLowerCase(), plan.passwords());
+      return [`A new password for ${text} is the last line of ${plan.passwords().path}`];
+    },
+    role: () => giveRole(server, store, text, known),
+    left: () => letGo(server, store, text),
+    back: () => takeBack(server, store, text),
+  };
+  return does[what]();
 }
 
 async function report(plan) {

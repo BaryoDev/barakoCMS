@@ -47,7 +47,7 @@ function addCharge(entry, line) {
 function addPayment(entry, payment) {
   const amount = isPaidOut(payment) ? dec(payment.Amount).neg() : dec(payment.Amount);
   const isDeposit = ['Deposit', 'DepositReturn'].includes(payment.Kind);
-  if (payment.Kind === 'OnAccount') entry.add(CODES.receivable, 'Paid on account', amount.neg());
+  if (payment.Kind === 'OnAccount') entry.add(CODES.receivable, 'Received on account', amount.neg());
   else if (isDeposit) entry.add(CODES.depositsHeld, 'Guest deposits', amount.neg());
   else entry.add(CODES.guestLedger, 'Payments of guests', amount.neg());
 

@@ -1,4 +1,4 @@
-import { html, CsvExport, DataTable, Row, Stack, TextInput, matchOptions, useState } from '../../../shell/kit.mjs';
+import { html, CsvExport, DataTable, Row, Stack, TextInput, matchOptions, useKept } from '../../../shell/kit.mjs';
 import { cellValue } from '../../../shell/csv.mjs';
 import { useNarrow } from './common.mjs';
 
@@ -10,7 +10,7 @@ export function ShortTable({ columns, ...table }) {
 
 /** The same with a search box over every column, and a button that saves every column of what was found. */
 export function List({ rows, columns, file, empty, ...table }) {
-  const [find, setFind] = useState('');
+  const [find, setFind] = useKept(`find ${table.caption ?? file}`, '');
   const textOf = (row) => columns.map((c) => cellValue(c, row)).filter((x) => x !== null && x !== undefined).join(' ');
   const found = find.trim() ? matchOptions(rows.map((row, i) => ({ id: row.id ?? i, title: textOf(row), row })), find).map((o) => o.row) : rows;
   return html`<${Stack}>

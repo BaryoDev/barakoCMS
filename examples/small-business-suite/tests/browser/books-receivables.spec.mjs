@@ -49,7 +49,7 @@ const steps = ({ method, drawer }) => async (at) => {
   await closed();
   await page.getByText(/PHP 100\.00 received from/).first().waitFor();
   await page.waitForFunction((want) => document.querySelector('main').innerText.replaceAll(',', '').includes(want), (owed - 100).toFixed(2));
-  assert.match(await text(), /Payment/);
+  assert.match(await text(), method === 'Cheque' ? /Payment/ : /Received on account/);
   await button('Print the statement').click();
   await sees('Statement of account', dialog);
   await sees('Amount owed on', dialog);

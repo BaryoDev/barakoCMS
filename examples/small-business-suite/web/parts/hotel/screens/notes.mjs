@@ -8,8 +8,15 @@ export async function keepNote(store, ctx, { action, subject, id, detail }) {
   await store.batch([{ op: 'create', contentType: 'auditNote', id: ctx.id(), data }], { key: ctx.id() });
 }
 
-const words = (x) => (x === undefined || x === null || x === '' ? 'no price' : `PHP ${money(x)}`);
-export async function priceNote(store, ctx, { subject, id, from, to }) {
-  if (words(from) === words(to) || (from !== undefined && to !== undefined && dec(from).eq(dec(to)))) return;
-  await keepNote(store, ctx, { action: 'Price changed', subject, id, detail: `From ${words(from)} to ${words(to)}` });
+const amount = (x, none) => (x === undefined || x === null || x === '' ? none : `PHP ${money(x)}`);
+
+async function changeNote(store, ctx, { action, subject, id, from, to }) {
+  if (from !== to) await keepNote(store, ctx, { action, subject, id, detail: `From ${from} to ${to}` });
 }
+const amountNote = (action, none) => (store, ctx, { subject, id, from, to }) => changeNote(store, ctx, { action, subject, id, from: amount(from, none), to: amount(to, none) });
+
+export const priceNote = amountNote('Price changed', 'no price');
+export const limitNote = amountNote('Credit limit changed', 'no limit');
+
+const share = ({ Percent, Amount }) => [Percent && `${dec(Percent)} percent`, Amount && `${amount(Amount)} a booking`].filter(Boolean).join(' and ') || 'nothing';
+export const commissionNote = (store, ctx, { subject, id, from, to }) => changeNote(store, ctx, { action: 'Commission changed', subject, id, from: share(from), to: share(to) });

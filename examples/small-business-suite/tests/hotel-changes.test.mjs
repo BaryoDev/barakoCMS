@@ -189,5 +189,7 @@ test('A price at or above the list, a senior discount and more of an item need n
   const booking = await hotel.book({ rooms: [{ room: '101', price: 1500 }], discount: senior() });
   const { line } = await hotel.do('addCharge', { booking, kind: 'Item', item: hotel.ids.towel });
   await hotel.do('correctCharge', { line, change: { qty: 2 }, reason: 'One more' });
-  assert.equal(await hotel.lastNote(), null);
+  const { action, approvedBy } = await hotel.lastNote();
+  assert.deepEqual([action, approvedBy], ['Discount given', '']);
+  assert.equal((await hotel.store.list('approval')).length, 0);
 });

@@ -1,15 +1,15 @@
 // Changes to a booking that is already made: another room, a room less, and the price, breakfast and extras of the nights to come.
 import {
-  amountFrom, clockDay, command, countFrom, dayFrom, dayText, dec, fail, isBlank, later, loadFolio, mustBe, peso, reasonOf, stayOf, stored, today,
+  amountFrom, clockDay, command, countFrom, dayFrom, dayText, dec, fail, isBlank, later, loadFolio, mustBe, peso, reasonOf, stayOf, stored, sumOf, today,
 } from './common.mjs';
-import { agreedDiscount, extrasOf, mustHaveExtras, nightSteps, priceAll, roomLineText, roomsFor, typedPrice } from './booking.mjs';
-import { lowerPrice } from './approvals.mjs';
+import { agreedDiscount, extrasOf, givenDiscounts, mustHaveExtras, nightSteps, priceAll, roomLineText, roomsFor, typedPrice } from './booking.mjs';
+import { billOf, changeText, lowerPrice, note } from './approvals.mjs';
 import { choiceOf, discountsOf, isByLaw, plainLine } from './discounts.mjs';
 import { holdNight, releaseNight } from './history.mjs';
 import { enterRooms, leaveRooms } from './keys.mjs';
 import { lineFacts, newLine, replacement, standing, undoLine, withRates } from './lines.mjs';
 import { owedOn } from './money.mjs';
-import { MOST_NIGHTS, getRoom, markRoom, mustBeFree, mustBeReady, nightsOf, priceOn, rateFor, rateOfNight } from './rooms.mjs';
+import { MOST_NIGHTS, getRoom, markRoom, mustBeFree, mustBeReady, nightsOf, priceOn, rateFor, rateOfNight, staffOf } from './rooms.mjs';
 import { dropNights, owedWithout } from './stay.mjs';
 import { taxTable } from './tax.mjs';
 
@@ -30,7 +30,7 @@ export async function addRoom(store, input, ctx) {
   const from = dayFrom(isBlank(input.from) ? later(stay.arrival, today(ctx)) : input.from, 'from', 'first');
   const to = dayFrom(isBlank(input.to) ? stay.departure : input.to, 'to', 'last');
   if (from < today(ctx)) fail(`${dayText(from)} is already over. Choose today or a later day.`, 'from');
-  if (from < booking.Arrival) fail(`The booking starts on ${dayText(booking.Arrival)}. A room before that needs its own booking.`, 'from');
+  if (from < stay.arrival) fail(`The booking starts on ${dayText(stay.arrival)}. A room before that needs its own booking.`, 'from');
   if (to <= from) fail('The last day must be after the first.', 'to');
   const days = nightsOf(from, to);
   if (days.length > MOST_NIGHTS) fail(`Add at most ${MOST_NIGHTS} nights at a time.`, 'to');
@@ -39,13 +39,13 @@ export async function addRoom(store, input, ctx) {
   if (booking.state === 'InHouse' && from <= clockDay(ctx)) await mustBeReady(store, [rooms[0].room]);
 
   const people = Number(booking.Adults ?? 1) + Number(booking.Children ?? 0);
-  const { steps, chosen } = await nightSteps(store, { rooms, days, booking: booking.id, discounts: discountsOf(input.discount ?? input.discounts, { people }) }, ctx);
+  const { steps, chosen } = await nightSteps(store, { rooms, days, booking: booking.id, discounts: discountsOf(input.discount ?? input.discounts, { people }), eventName: String(input.eventName ?? '').trim() }, ctx);
   const total = await priceAll(store, steps);
   if (booking.state === 'InHouse' && from <= clockDay(ctx)) {
     const { id, data } = steps.find((s) => s.contentType === 'roomNight');
     steps.push(...(await enterRooms(store, ctx, { booking: booking.id, nights: [{ ...data, id }] })).steps);
   }
-  steps.push(...await typedPrice(store, input, ctx, rooms[0], booking), ...await agreedDiscount(store, input, ctx, booking));
+  steps.push(...await typedPrice(store, input, ctx, rooms[0], booking), ...await agreedDiscount(store, input, ctx, booking), ...await givenDiscounts(store, input, ctx, booking, steps));
   const hasDiscount = standing(folio.lines).some((line) => line.RoomNight && (line.DiscountKind ?? 'None') !== 'None');
   const warnings = hasDiscount && !input.discount ? ['The discount on this bill is not given on the new room. Add it if it applies.'] : [];
   return command(ctx, steps, { id: booking.id, booking: booking.id, room: rooms[0].room.id, nights: days.length, total, choice: choiceOf(chosen), warnings }, TOO_MANY);
@@ -89,9 +89,12 @@ export async function removeRoom(store, input, ctx) {
   const dropped = dropNights(folio, chosen, ctx, reason);
   const { balance } = owedWithout(folio, dropped.lines);
   const wasUsed = booking.state === 'InHouse' && !rest.some((n) => n.Room === room.id && n.Night >= today(ctx)) && folio.nights.some((n) => n.Room === room.id && n.Night <= today(ctx));
+  const from = chosen.map((n) => n.Night).sort();
+  const detail = `Room ${room.Code}, ${from.length === 1 ? dayText(from[0]) : `${from.length} nights from ${dayText(from[0])}`}${changeText(sumOf(dropped.lines, 'LineTotal').neg())}`;
+  const kept = note(ctx, { action: 'Room taken off', ...billOf(booking), detail, reason }, { staff: await staffOf(store, ctx) });
   const steps = wasUsed ? [...dropped.steps, ...await leaveRooms(store, ctx, booking.id, room.id), markRoom(ctx, room.id, 'Dirty', { Note: 'Guest gave up this room' })] : dropped.steps;
   const warnings = balance.cmp(0) < 0 ? [`${peso(balance.neg())} was paid too much. Give it back.`] : [];
-  return command(ctx, steps, { id: booking.id, booking: booking.id, room: room.id, nightsReleased: chosen.length, balance: stored(balance), warnings }, TOO_MANY);
+  return command(ctx, [...steps, kept], { id: booking.id, booking: booking.id, room: room.id, nightsReleased: chosen.length, balance: stored(balance), warnings }, TOO_MANY);
 }
 
 /** Each night to change with its standing charges. A night whose room charge was taken off has no price to change. */
@@ -113,7 +116,7 @@ function holdAgain({ night, own }, facts, changeOf, ctx, reason) {
   const held = ctx.id();
   return [
     releaseNight(ctx, night),
-    holdNight(ctx, held, { Room: night.Room, Night: night.Night, Booking: night.Booking, Hold: 'Guest', Rate: night.Rate, RateName: night.RateName, RateFrom: facts.Rate ? null : night.id, Breakfast: Boolean(night.Breakfast), ...facts }),
+    holdNight(ctx, held, { Room: night.Room, Night: night.Night, Booking: night.Booking, Hold: 'Guest', Rate: night.Rate, RateName: night.RateName, RateFrom: facts.Rate ? null : night.id, Breakfast: Boolean(night.Breakfast), Note: night.Note, ...facts }),
     ...own.flatMap((line) => [...undoLine(line, ctx, reason), replacement(line, ctx, { RoomNight: held, ...changeOf(line) })]),
   ];
 }
@@ -175,7 +178,12 @@ export async function changeRate(store, input, ctx) {
     steps.push(...holdAgain(one, { Rate: rate.id, RateName: rate.Name }, changeOf, ctx, reason));
   }
   if (count === 0) fail('These nights already have this price.', 'rate');
-  return changed(store, folio, [...steps, ...notes], ctx, { nights: count });
+  const made = await changed(store, folio, steps, ctx, { nights: count });
+  if (notes.length === 0) {
+    const what = typed ? peso(typed) : `price ${(await rateFor(store, room, input.rate)).Name}`;
+    notes.push(note(ctx, { action: 'Price changed', ...billOf(folio.booking), detail: `Room ${room.Code}, ${count} ${count === 1 ? 'night' : 'nights'}: ${what}${changeText(made.result.change)}`, reason }, { staff: await staffOf(store, ctx) }));
+  }
+  return command(ctx, [...steps, ...notes], made.result, TOO_MANY);
 }
 
 /** Extra beds and extra breakfasts for the nights to come. A number that is left out stays as it is. */

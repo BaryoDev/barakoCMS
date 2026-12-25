@@ -7,6 +7,7 @@ import * as desk from '../web/parts/hotel/commands.mjs';
 import { guestsInHouse } from '../web/parts/pos/commands/room-charge.mjs';
 import { dayReport, salesByMeans, ticket } from '../web/parts/pos/reports.mjs';
 import { bill, dayReport as hotelDay, guestLedger, salesByKind } from '../web/parts/hotel/reports.mjs';
+import { allDiscounts } from '../web/parts/shared/discount-register.mjs';
 import { listAll } from '../web/parts/inventory/commands/common.mjs';
 
 const GOODS = { soap: { price: 112, cost: 60, opening: 20 }, water: { price: 56, cost: 20, opening: 20 } };
@@ -43,6 +44,8 @@ test('A sale charged to a room is one line on the bill with the number of the sa
   assert.equal(shown.totals.vat, 120);
   assert.equal(shown.totals.fromTill, 224);
   assert.equal(shown.lines.find((row) => row.id === line.id).canChange, false);
+  const cashier = (await listAll(shop.store, 'staff')).find((person) => person.UserId === shop.store.user.id);
+  assert.deepEqual(shown.lines.filter((row) => row.Sale).map((row) => [row.saleNumber, row.postedBy, row.approvedBy]), [[number, cashier.Name, '']]);
   const day = await dayReport(shop.store, { date: DAY });
   assert.deepEqual([day.total, day.toRooms, day.money, day.check, day.drawers[0].expected], [224, 224, 0, 0, 1000]);
   assert.deepEqual((await salesByMeans(shop.store, { from: DAY, to: DAY })).rows.map((row) => [row.name, row.net]), [['To a room', 224]]);
@@ -132,4 +135,17 @@ test('A layaway deposit and money on an account cannot be charged to a room', as
   const customer = await shop.add('customer', { LastName: 'Digal' });
   shop.as('cashier');
   await refuses(shop.run(till.startLayaway, { customer, lines: [shop.line('soap', 1)], deposit: { method: 'ToRoom', booking, amount: 50 } }), /money received now/);
+});
+
+test('One register holds the senior discount of a room and the one of the till, side by side', async () => {
+  const { shop, booking } = await inn();
+  shop.as('owner');
+  await shop.run(desk.applyDiscount, { booking, discount: { kind: 'Senior', ids: ['OSCA-7'], names: ['Mila Santos'], people: 1, entitled: 1 } });
+  shop.as('cashier');
+  await shop.sell([shop.line('soap', 1)], { discount: { kind: 'Manual', amountOff: 12, reason: 'Dented' }, approvedBy: shop.staff.Owner });
+  const v = await allDiscounts(shop.store, { from: DAY, to: DAY });
+  assert.equal(v.rows.length, 2);
+  // The room is 1,120.00: 1,000.00 without VAT, less 20 percent, 800.00.
+  assert.deepEqual(v.rows.map((r) => [r.where, r.kind, r.guest, r.discount, r.total]), [['Hotel', 'Senior', 'Mila Santos', 200, 800], ['Till', 'Manual', 'Walk-in', 12, 100]]);
+  assert.deepEqual(v.totals.map((t) => [t.kind, t.discount]), [['Senior', 200], ['Manual', 12]]);
 });

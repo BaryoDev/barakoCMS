@@ -60,7 +60,7 @@ const practising = (store, person) => {
 export async function approve({ approver, password } = {}, { store, ctx, staff, second = false }) {
   if (mayApprove(ctx.user) && !second) {
     const me = staffOf(staff, ctx.user);
-    if (!mayGive(me)) fail('To approve, your own name must be in the staff list as Owner or Supervisor. Add it in Setup, Staff.');
+    if (!mayGive(me)) fail('To approve, your own name must be in the staff list as Owner or Supervisor, and linked to your sign-in. Setup, Staff says how.');
     return { approvedBy: me.id, name: me.Name, as: null };
   }
   if (isPractice(store)) {

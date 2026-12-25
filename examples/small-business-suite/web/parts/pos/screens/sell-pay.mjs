@@ -1,6 +1,8 @@
 // Taking the money. One way to pay is one line of typing; for several, each is added until nothing is left.
-import { html, Button, Choice, Columns, DateInput, Dialog, Form, MoneyInput, Notice, Row, Stack, TextInput, addDays, checkMoney, dec, money, sum, useForm, useRef, useState } from '../../../shell/kit.mjs';
+import { html, Button, Choice, Columns, DateInput, Dialog, Form, MoneyInput, Notice, Row, Stack, TextInput, checkMoney, dec, money, sum, useForm, useRef, useState } from '../../../shell/kit.mjs';
+import { dueAfter } from '../../inventory/commands/common.mjs';
 import { ApprovalFields, approve, isManager, noApproval } from './approve.mjs';
+import { chooseWay } from './collect.mjs';
 import { above } from './common.mjs';
 import { RoomField, TO_ROOM_CHOICE, isCutOff, sellsToRooms } from './room-pick.mjs';
 import { creditText } from './sell-parts.mjs';
@@ -54,6 +56,9 @@ function toPayment(method, v, { amount }) {
   return { ...base, reference: v.reference.trim(), ...(method.Kind === 'Card' && { note: `Card ending ${v.last4.trim()}` }) };
 }
 
+/** When the customer has to pay: after their own days, or else after those of the shop. */
+export const dueFor = ({ ctx, account, catalog }) => dueAfter(ctx, account.days ?? catalog.settings.CreditDays);
+
 /** The ways to pay that can still be used. One sale goes to one room, and an unreachable server cannot say who is staying. */
 function waysToPay({ store, ctx, catalog, rooms }, paid) {
   const own = catalog.methods.filter((m) => m.Kind !== 'FromDeposit');
@@ -74,7 +79,7 @@ export function PayDialog(props) {
   const asks = !isManager(ctx) && needsApproval(ticket, sums.value?.cut);
   const nameOf = (id) => [...methods, TO_ROOM_CHOICE].find((m) => m.id === id)?.Name ?? '';
   const form = useForm({
-    initial: { method: cash?.id ?? '', ...blankEntry, dueDate: addDays(ctx.businessDate, Number(catalog.settings.CreditDays ?? 0)), ...noApproval },
+    initial: { method: cash?.id ?? '', ...blankEntry, dueDate: null, ...noApproval },
     after: 'keep',
     check: (v) => checkEntry(methods.find((m) => m.id === v.method), v, left, { account, catalog }),
     submit: async (v) => {
@@ -93,7 +98,7 @@ export function PayDialog(props) {
     const over = Kind === 'OnCredit' ? overBy(account, entry.amount) : null;
     const { approvedBy, as } = over || asks ? await approve(v, { store, ctx, staff }) : {};
     return {
-      approvedBy, as, dueDate: Kind === 'OnCredit' ? v.dueDate : undefined,
+      approvedBy, as, dueDate: Kind === 'OnCredit' ? v.dueDate ?? dueFor({ ctx, account, catalog }) : undefined,
       log: over ? [{ ...creditNote(account, money(over, { currency: true })), subject: account.name, approved: 'Credit' }] : [],
     };
   };
@@ -107,17 +112,17 @@ export function PayDialog(props) {
     <div><span class="hint">${paid.length ? 'Left to pay' : 'To pay'}</span><strong style=${{ display: 'block', fontSize: '2.75rem', lineHeight: 1.05, fontVariantNumeric: 'tabular-nums' }}>${money(left)}</strong></div>
     ${paid.length > 0 && html`<ul aria-label="Paid so far" style=${{ listStyle: 'none', margin: 0, padding: 0 }}>${paid.map((p, i) => html`<li key=${i} style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--line)' }}>
       <span>${nameOf(p.method)} <strong>${money(p.amount)}</strong></span><${Button} quiet icon="close" aria-label=${`Take off ${nameOf(p.method)} ${money(p.amount)}`} onClick=${() => setPaid(paid.filter((_, n) => n !== i))} /></li>`)}</ul>`}
-    <${Choice} label="Paid by" options=${methods.map((m) => ({ value: m.id, label: m.Name }))} hint=${rooms && sellsToRooms(store, ctx) && isCutOff(store) ? 'A room can be charged only with internet.' : undefined} ...${form.field('method')} />
+    <${Choice} label="Paid by" options=${methods.map((m) => ({ value: m.id, label: m.Name }))} hint=${rooms && sellsToRooms(store, ctx) && isCutOff(store) ? 'A room can be charged only with internet.' : undefined} ...${form.field('method')} onValue=${chooseWay(form)} />
     ${method?.Kind === 'Cash' ? html`<div><${MoneyInput} key=${paid.length} label="Cash received" big autoFocus inputRef=${cashBox} min="0" ...${form.field('tendered')} form=${undefined} />
       <div style=${{ marginTop: 'var(--gap)' }}><${Row}><${Button} hotkey="F8" onClick=${exact}>Exact<//>${likelyNotes(left).map((x) => html`<${Button} key=${x} onClick=${() => { form.set({ tendered: x }); cashBox.current?.focus(); }}>${money(x).replace('.00', '')}<//>`)}<//></div></div>`
-      : html`<${OtherMeans} ...${{ store, ctx, staff, form, method, left, account, onCustomer, asks, amount: now.amount }} />`}
+      : html`<${OtherMeans} ...${{ store, ctx, staff, form, method, left, account, catalog, onCustomer, asks, amount: now.amount }} />`}
     ${asks && html`<${Notice} tone="wait" title="The lower price needs an approval">${money(sums.value.cut, { currency: true })} is taken off this sale. A supervisor has to agree.<//><${ApprovalFields} ...${{ store, ctx, staff, form }} />`}
     ${method?.Kind === 'Cash' && above(v.tendered) && html`<div role="status" style=${{ background: 'var(--sunk)', borderRadius: 'var(--radius)', padding: '12px 16px' }}><span class="hint">${partly ? 'Still to pay after this' : 'Change'}</span>
       <strong style=${{ display: 'block', fontSize: '2.5rem', lineHeight: 1.05, fontVariantNumeric: 'tabular-nums' }}>${money(partly ? now.left : now.change)}</strong></div>`}
   <//><//><//>`;
 }
 
-function OtherMeans({ store, ctx, staff, form, method, left, account, amount, asks, onCustomer }) {
+function OtherMeans({ store, ctx, staff, form, method, left, account, catalog, amount, asks, onCustomer }) {
   const kind = method?.Kind;
   const over = kind === 'OnCredit' ? overBy(account, amount) : null;
   const label = { Card: 'Approval code on the slip', EWallet: 'Reference number', BankTransfer: 'Reference number' }[kind];
@@ -128,7 +133,7 @@ function OtherMeans({ store, ctx, staff, form, method, left, account, amount, as
     ${label && html`<${Columns} min=${170}><${TextInput} label=${label} required=${Boolean(method.NeedsReference) || kind === 'Card'} autoFocus autoComplete="off" ...${form.field('reference')} />
       ${kind === 'Card' && html`<${TextInput} label="Last four digits" required autoComplete="off" placeholder="1234" ...${form.field('last4')} />`}<//>`}
     ${kind === 'Cheque' && html`<${Columns} min=${170}><${TextInput} label="Bank" ...${form.field('bank')} /><${TextInput} label="Cheque number" required ...${form.field('chequeNumber')} /><//>`}
-    ${kind === 'OnCredit' && account.id && html`<${DateInput} label="To be paid by" required min=${ctx.businessDate} ...${form.field('dueDate')} />`}
+    ${kind === 'OnCredit' && account.id && html`<${DateInput} label="To be paid by" required min=${ctx.businessDate} ...${form.field('dueDate')} value=${form.values.dueDate ?? dueFor({ ctx, account, catalog })} />`}
     ${over && html`<${Notice} tone="wait" title=${account.limit ? `${money(over, { currency: true })} over the credit limit` : `${account.name} has no credit limit yet`}>The owner or a supervisor has to agree.<//>${!asks && html`<${ApprovalFields} ...${{ store, ctx, staff, form }} />`}`}
   <//>`;
 }

@@ -126,10 +126,12 @@ export async function salesByMeans(store, range) {
 
 /** Every discount given, line by line, with the ID it was given on: { from, to }. A returned line takes its discount back. */
 export async function discountRegister(store, range) {
-  const { lines, capped } = await soldIn(store, range);
+  const [{ lines, capped }, staff, customers] = await Promise.all([soldIn(store, range), listAll(store, 'staff'), listAll(store, 'customer')]);
+  const [people, buyers] = [byId(staff), byId(customers)];
   const rows = lines.filter((line) => !discountOf(line).isZero() || !orZero(line.LessVat).isZero()).sort((a, b) => cmp(a.BusinessDate, b.BusinessDate) || cmp(a.sale.Number, b.sale.Number) || a.LineNo - b.LineNo).map((line) => ({
     id: line.id, date: line.BusinessDate, sale: line.Sale, number: line.sale.Number, kind: line.DiscountKind, idNumber: line.DiscountIds ?? '', customer: line.DiscountNames ?? '', name: line.Description, qty: line.Qty,
     gross: line.Gross, lessVat: line.LessVat, discount: stored(discountOf(line)), basicCovered: line.BasicCovered ?? null, reason: line.PriceReason ?? '', total: line.LineTotal,
+    buyer: customerName(buyers.get(line.sale.Customer)) || line.sale.CustomerName || '', approvedBy: people.get(line.ApprovedBy)?.Name ?? '',
   }));
   const totals = group(rows, (row) => row.kind).map(([kind, list]) => ({ kind, count: list.length, gross: stored(sumOf(list, 'gross')), lessVat: stored(sumOf(list, 'lessVat')), discount: stored(sumOf(list, 'discount')) }));
   return { rows, totals, capped };

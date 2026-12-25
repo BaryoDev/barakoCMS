@@ -8,6 +8,7 @@ import { Order } from './screens/order.mjs';
 import { Receive } from './screens/receive.mjs';
 import { Receipts } from './screens/receipts.mjs';
 import { Receipt } from './screens/receipt.mjs';
+import { Expiry } from './screens/expiry.mjs';
 import { Transfer } from './screens/transfer.mjs';
 import { Packs } from './screens/packs.mjs';
 import { Count } from './screens/count.mjs';
@@ -25,6 +26,7 @@ registerPart({
     { id: 'orders', title: 'Purchase orders', roles: READERS, component: Orders, order: 30 },
     { id: 'receive', title: 'Receive a delivery', roles: KEEPERS, component: Receive, order: 40 },
     { id: 'receipts', title: 'Deliveries', roles: READERS, component: Receipts, order: 50 },
+    { id: 'expiry', title: 'Expiry dates', roles: READERS, component: Expiry, order: 55 },
     { id: 'transfer', title: 'Move stock', roles: KEEPERS, component: Transfer, order: 60 },
     { id: 'packs', title: 'Open a pack', roles: KEEPERS, component: Packs, order: 65 },
     { id: 'count', title: 'Count stock', roles: KEEPERS, component: Count, order: 70 },

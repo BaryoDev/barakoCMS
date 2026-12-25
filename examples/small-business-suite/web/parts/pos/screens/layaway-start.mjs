@@ -1,10 +1,10 @@
 // Putting the goods of a sale aside for a customer, with or without a first deposit.
 import { html, Button, Choice, Columns, DateInput, Dialog, Form, MoneyInput, Notice, Stack, checkMoney, dec, money, useForm } from '../../../shell/kit.mjs';
 import { ApprovalFields, approve, isManager, noApproval, withApproval } from './approve.mjs';
-import { SlipFields, checkSlip, moneyMethods } from './collect.mjs';
+import { SlipFields, checkSlip, chooseWay, moneyMethods } from './collect.mjs';
 import { above } from './common.mjs';
 import { layawayNoted } from './noted.mjs';
-import { needsApproval, toInput } from './ticket.mjs';
+import { loweredLog, needsApproval, toInput } from './ticket.mjs';
 
 export const blankDeposit = (methods) => ({ method: methods[0]?.id ?? '', amount: '', tendered: '', reference: '', bank: '', chequeNumber: '' });
 const readable = (text) => Boolean(text) && !checkMoney(text, { min: 0 });
@@ -26,7 +26,7 @@ export function DepositFields({ form, methods, label, required = false }) {
   const method = methods.find((m) => m.id === v.method);
   const change = method?.Kind === 'Cash' && readable(v.tendered) && readable(v.amount) ? dec(v.tendered).sub(dec(v.amount)) : null;
   return html`<${Stack}>
-    <${Choice} label="Paid by" options=${methods.map((m) => ({ value: m.id, label: m.Name }))} ...${form.field('method')} />
+    <${Choice} label="Paid by" options=${methods.map((m) => ({ value: m.id, label: m.Name }))} ...${form.field('method')} onValue=${chooseWay(form)} />
     <${Columns} min=${170}><${MoneyInput} label=${label} required=${required} min="0" ...${form.field('amount')} />
       ${method?.Kind === 'Cash' && html`<${MoneyInput} label="Cash received" min="0" hint="Fill this in to see the change." ...${form.field('tendered')} />`}<//>
     <${SlipFields} form=${form} method=${method} />
@@ -46,7 +46,7 @@ export function LayawayDialog({ store, ctx, run, staff, me, ticket, sums, catalo
     submit: async (v) => {
       const { approvedBy, as } = asks ? await approve(v, { store, ctx, staff }) : {};
       const done = await run(withApproval(layawayNoted, as ?? null), {
-        ...toInput(ticket, me?.id), ticket: ticket.ticket || undefined, by: me?.id, approvedBy, pickUpBy: v.pickUpBy || undefined, deposit: v.amount ? toDeposit(methodOf(v.method), v) : undefined,
+        ...toInput(ticket, me?.id), ticket: ticket.ticket || undefined, by: me?.id, log: loweredLog(ticket), approvedBy, pickUpBy: v.pickUpBy || undefined, deposit: v.amount ? toDeposit(methodOf(v.method), v) : undefined,
       }, { saved: ({ result: r }) => ({ title: `Put aside for ${account.name}`, detail: [above(r.change) && `Give ${money(r.change, { currency: true })} change.`, `${money(r.left, { currency: true })} is left to pay.`].filter(Boolean).join(' ') }) });
       onSaved(done.result.id);
     },

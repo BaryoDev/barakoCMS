@@ -14,7 +14,7 @@ const personId = (role) => `00000000-0000-4000-8000-${String(PEOPLE.indexOf(role
 export const barcode = (index) => `200000${String(index).padStart(6, '0')}`;
 
 // The sample hotel with a till added, for what only a business with both can do.
-const HOTEL_PARTS = "parts: ['hotel', 'books']";
+const HOTEL_PARTS = "parts: ['hotel', 'pos', 'books']";
 async function addTill(context, site) {
   await context.route('**/demo/index.mjs', async (route) => {
     const text = await (await fetch(`${site.url}/demo/index.mjs`)).text();

@@ -14,12 +14,12 @@ export function StockValue(props) {
   const open = (r) => props.navigate('inventory-item', { id: r.item, location: r.location });
   return html`<${ReportScreen} ...${props} by="day" name="stock-value" title="Value of the stock" intro="What was on the shelves at the end of a day, at average cost" load=${load}
     figures=${(v) => [{ label: 'Value at cost', type: 'money', value: v.total }, { label: 'Items', type: 'number', value: v.rows.length }]}
-    tabs=${[{ id: 'items', title: 'By item', count: (v) => v.rows.length, sort: 'name', onOpen: open, openLabel: 'Open the stock card of', columns: () => [{ key: 'name', title: 'Item', wrap: true }, { key: 'place', title: 'Place' }, count('qty', 'On hand'), { key: 'unit', title: 'Unit' }, { key: 'average', title: 'Average cost', type: 'money' }, money('value', 'Value at cost'), { key: 'code', title: 'Code' }], empty: { title: 'No stock on this day', body: 'Choose a later day.' } },
+    tabs=${[{ id: 'items', title: 'By item', count: (v) => v.rows.length, sort: 'name', onOpen: open, openLabel: 'Open the stock card of', columns: () => [{ key: 'name', title: 'Item', wrap: true }, { key: 'place', title: 'Place' }, count('qty', 'On hand'), { key: 'unit', title: 'Unit' }, { key: 'average', title: 'Average cost', type: 'money' }, money('value', 'Value at cost'), { key: 'code', title: 'Code', nowrap: true }], empty: { title: 'No stock on this day', body: 'Choose a later day.' } },
       { id: 'category', title: 'By category', rows: (v) => v.byCategory, columns: () => kinds }]} />`;
 }
 
 export function StockMovement(props) {
-  const columns = () => [{ key: 'name', title: 'Item', wrap: true }, count('start', 'At the start'), count('bought', 'Bought'), count('sold', 'Sold'), count('other', 'Other changes'), count('end', 'At the end'), { key: 'unit', title: 'Unit' }, money('value', 'Value at the end'), { key: 'code', title: 'Code' }];
+  const columns = () => [{ key: 'name', title: 'Item', wrap: true }, count('start', 'At the start'), count('bought', 'Bought'), count('sold', 'Sold'), count('other', 'Other changes'), count('end', 'At the end'), { key: 'unit', title: 'Unit' }, money('value', 'Value at the end'), { key: 'code', title: 'Code', nowrap: true }];
   return html`<${ReportScreen} ...${props} name="stock-movement" title="Movement of the stock" intro="What came, what went, and what did not move" load=${stockMovement}
     figures=${(v) => [{ label: 'Items that moved', type: 'number', value: v.moved }, { label: 'Items that did not', type: 'number', value: v.rows.length - v.moved }]}
     tabs=${[{ id: 'moved', title: 'Moved', rows: (v) => v.rows.filter((r) => r.moves > 0), count: (v) => v.moved, columns, sort: '-sold', onOpen: (r) => props.navigate('inventory-item', { id: r.id }) },
@@ -32,7 +32,7 @@ export function Purchases(props) {
   return html`<${ReportScreen} ...${props} name="purchases" title="Purchases" intro="Deliveries, less what was sent back" load=${load}
     figures=${(v) => [{ label: 'Bought', type: 'money', value: v.total.total }, { label: 'VAT in it', type: 'money', value: v.total.inputVat }, { label: 'Without VAT', type: 'money', value: v.total.net }]}
     tabs=${[{ id: 'supplier', title: 'By supplier', rows: (v) => v.suppliers, count: (v) => v.suppliers.length, sort: '-total', columns: () => [{ key: 'name', title: 'Supplier', wrap: true }, { key: 'deliveries', title: 'Deliveries', type: 'number', total: true }, ...sums], onOpen: (r) => props.navigate('inventory-supplier', { id: r.supplier }) },
-      { id: 'item', title: 'By item', rows: (v) => v.items, count: (v) => v.items.length, sort: '-total', columns: () => [{ key: 'name', title: 'Item', wrap: true }, count('qty', 'Quantity'), { key: 'unit', title: 'Unit' }, ...sums, { key: 'code', title: 'Code' }], onOpen: (r) => props.navigate('inventory-item', { id: r.item }) }]} />`;
+      { id: 'item', title: 'By item', rows: (v) => v.items, count: (v) => v.items.length, sort: '-total', columns: () => [{ key: 'name', title: 'Item', wrap: true }, count('qty', 'Quantity'), { key: 'unit', title: 'Unit' }, ...sums, { key: 'code', title: 'Code', nowrap: true }], onOpen: (r) => props.navigate('inventory-item', { id: r.item }) }]} />`;
 }
 
 const AGES = [['notDue', 'Not due'], ['days30', '1 to 30 late'], ['days60', '31 to 60 late'], ['days90', '61 to 90 late'], ['over90', 'Over 90 late']];

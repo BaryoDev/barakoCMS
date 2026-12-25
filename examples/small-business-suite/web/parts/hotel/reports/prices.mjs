@@ -5,7 +5,7 @@ import { cmp, dec, isBlank, listAll, orZero, stored, sumOf } from '../commands/c
 import { stoodOn } from '../commands/history.mjs';
 import { isReversal } from '../commands/lines.mjs';
 import { unchargedOn } from '../commands/posting.mjs';
-import { byId, groupBy } from './reading.mjs';
+import { approversOf, byId, groupBy } from './reading.mjs';
 
 const NEVER_LISTED = ['LateCheckOut', 'Restaurant', 'Other'];
 const BY_THE_NIGHT = ['Room', 'Function', 'ExtraBed', 'ExtraBreakfast'];
@@ -31,9 +31,9 @@ export async function unusualPrices(store, date, staff) {
   const lines = written.filter((line) => !isReversal(line) && !line.Sale && line.Kind !== 'Deduction' && stoodOn(line, date) && (isTyped(line) || isCheaper(line)));
   const before = await byId(store, lines.map((line) => line.Replaces));
   const shown = lines.filter((line) => !saysNothingNew(line, before.get(line.Replaces)));
-  const bookings = await byId(store, shown.map((line) => line.Booking));
+  const [bookings, approvers] = await Promise.all([byId(store, shown.map((line) => line.Booking)), approversOf(store, shown, (line, old) => isCheaper(old))]);
   const [bySignIn, byEntry] = [new Map(staff.map((p) => [p.UserId, p.Name])), new Map(staff.map((p) => [p.id, p.Name]))];
-  const alike = groupBy(shown, (line) => [line.Booking, line.Kind, line.Room, line.Description, line.UnitPrice, line.UsualPrice, line.EnteredBy, line.ApprovedBy].join('|'));
+  const alike = groupBy(shown, (line) => [line.Booking, line.Kind, line.Room, line.Description, line.UnitPrice, line.UsualPrice, line.EnteredBy, approvers.get(line.id)].join('|'));
   const rows = [...alike.values()].map((same) => {
     const [line] = same.sort((a, b) => cmp(a.Night ?? a.BusinessDate, b.Night ?? b.BusinessDate));
     const booking = bookings.get(line.Booking);
@@ -42,7 +42,7 @@ export async function unusualPrices(store, date, staff) {
     return {
       id: line.id, Booking: line.Booking, number: booking?.Number ?? '', guest: booking?.GuestName ?? '', kind: line.Kind, description: line.Description, first: line.Night ?? line.BusinessDate, count: same.length,
       qty: qty.toNumber(), price: line.UnitPrice, usual: usual.isZero() ? null : stored(usual), amount: stored(qty.mul(line.UnitPrice)), below: isCheaper(line) ? stored(usual.sub(line.UnitPrice).mul(qty)) : 0,
-      by: bySignIn.get(line.EnteredBy) ?? '', approvedBy: byEntry.get(line.ApprovedBy) ?? '', at: line.createdAt, typed: isTyped(line),
+      by: bySignIn.get(line.EnteredBy) ?? '', approvedBy: byEntry.get(approvers.get(line.id)) ?? '', at: line.createdAt, typed: isTyped(line),
     };
   }).sort((a, b) => cmp(a.at, b.at) || cmp(a.first, b.first) || cmp(a.description, b.description));
   const cheaper = rows.filter((row) => !row.typed);

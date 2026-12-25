@@ -4,6 +4,7 @@ export * from './show.mjs';
 export { TextInput, MoneyInput, QuantityInput, DateInput, DateRange, Select, Choice, Checkbox } from './fields.mjs';
 export { SearchPicker, matchOptions } from './picker.mjs';
 export { useForm, Form, useAction, useLoad, useList, Loading } from './form.mjs';
+export { useKept } from './kept.mjs';
 export { Dialog, ConfirmDialog, useConfirm } from './dialog.mjs';
 export { useToast, toasts } from './notices.mjs';
 export { DataTable } from './table.mjs';

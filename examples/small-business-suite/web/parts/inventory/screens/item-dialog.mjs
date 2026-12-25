@@ -44,5 +44,5 @@ function ItemForm({ store, ctx, run, entry, all, lists, name, onSaved, onClose }
   });
   return html`<${Form} form=${form} submitLabel="Save the item" onCancel=${onClose}><${Stack}>
     ${!maySetPrice && html`<${Notice} tone="info" title="The price is only suggested">The owner or a supervisor sets it. Other units with a price are theirs to add too.<//>`}
-    ${itemFields(form, lists, entry, store)}<//><//>`;
+    ${itemFields(form, lists, entry, store, all)}<//><//>`;
 }

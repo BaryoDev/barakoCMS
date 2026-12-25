@@ -1,4 +1,4 @@
-import { html, Button, Checkbox, Columns, Dialog, Facts, Form, KeyFigure, KeyFigures, Loading, Notice, QuantityInput, SheetRows, SheetTable, Stack, StatusTag, Tabs, TextInput, money, showDate, sum, useAction, useConfirm, useForm, useLoad, useState, useToast } from '../../../shell/kit.mjs';
+import { html, Button, Checkbox, Columns, Dialog, Facts, Form, KeyFigure, KeyFigures, Loading, Notice, QuantityInput, SheetRows, SheetTable, Stack, StatusTag, Tabs, TextInput, money, showDate, sum, useAction, useConfirm, useForm, useLoad, useKept, useState, useToast } from '../../../shell/kit.mjs';
 import { ReportPrint } from '../../hotel/screens/report-kit.mjs';
 import { saveEntry } from '../../hotel/screens/setup-list.mjs';
 import { addSupplier, voidSupplierPayment } from '../commands.mjs';
@@ -84,7 +84,7 @@ const statementColumns = [
 export function Supplier({ store, ctx, run, navigate, params }) {
   const read = useLoad(() => readSupplier(store, ctx, params.id), [store, params.id, ctx.businessDate]);
   const [dialog, setDialog] = useState(null);
-  const [tab, setTab] = useState('');
+  const [tab, setTab] = useKept('tab', '');
   const back = html`<${Button} icon="left" onClick=${() => navigate('inventory-suppliers')}>All suppliers<//>`;
   if (!read.value) return html`<${Page} title="Supplier" more=${back}>${read.loading || read.error ? html`<${Loading} of=${read}>${() => null}<//>` : html`<${Notice} tone="wait" title="This supplier is not here">It may belong to another business.<//>`}<//>`;
   const { supplier, seesMoney, orders, receipts, statement, payments, methods, capped } = read.value;
@@ -93,7 +93,7 @@ export function Supplier({ store, ctx, run, navigate, params }) {
   const chosen = tab || tabs[0].id;
   const pay = (bill) => setDialog({ pay: bill ?? 'all' });
   return html`<${Page} title=${supplier.Name} sub=${[supplier.Contact, supplier.Phone].filter(Boolean).join(', ')} main=${mayPay && html`<${Button} main onClick=${() => pay()}>Pay the supplier<//>`}
-    more=${html`${back}${store.can('update', 'supplier') && html`<${Button} icon="edit" onClick=${() => setDialog({ edit: true })}>Change<//>`}${store.can('create', 'purchaseOrder') && !supplier.Inactive && html`<${Button} icon="plus" onClick=${() => navigate('inventory-order', { copy: { from: supplier.id, supplier: supplier.id, terms: supplier.TermsDays ?? 0, lines: [] } })}>New order<//>`}`}>
+    more=${html`${back}${store.can('update', 'supplier') && html`<${Button} icon="edit" onClick=${() => setDialog({ edit: true })}>Change<//>`}${store.can('create', 'purchaseOrder') && !supplier.Inactive && html`<${Button} icon="plus" onClick=${() => navigate('inventory-order', { copy: { from: supplier.id, supplier: supplier.id, terms: supplier.TermsDays ?? 0, lines: [] } }, { once: true })}>New order<//>`}`}>
     <${Stack}>
       <${KeyFigures} label="Money and goods">${seesMoney && html`<${KeyFigure} label=${below(supplier.owed) ? 'Paid ahead' : 'We owe'} type="money" value=${below(supplier.owed) ? -supplier.owed : supplier.owed} note="For what was received" /><${KeyFigure} label="Of that late" type="money" value=${supplier.late} tone=${above(supplier.late) ? 'bad' : undefined} />`}<${KeyFigure} label="Goods still to come" type="money" value=${supplier.toCome} note="Ordered, not owed yet" /><//>
       <${Facts} items=${[['Days to pay', supplier.TermsDays ? plural(supplier.TermsDays, 'day') : 'On delivery'], supplier.Email && ['Email', supplier.Email], supplier.Address && ['Address', supplier.Address], supplier.TaxId && ['Tax number', supplier.TaxId], ['VAT', supplier.ChargesVat ? 'It charges VAT' : 'It does not charge VAT'], supplier.Inactive && ['In use', 'No']]} />

@@ -13,6 +13,9 @@ export async function currentCustomer(store, id, field = 'customer') {
   return found;
 }
 
+/** The customer to show for a booking: the entry that stands for them now, or nothing. */
+export const customerNow = async (store, id) => (isBlank(id) || !await store.get(id) ? null : currentCustomer(store, id));
+
 /** This customer and everyone merged into them, so that nothing booked under an old entry is lost. */
 export async function customerIds(store, id) {
   const ids = new Set([id]);

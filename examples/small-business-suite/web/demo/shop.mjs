@@ -161,7 +161,7 @@ export async function setUpShop(store, { day, id, vat = true, belowZero = 'Warn'
   const ways = [['Cash', 'Cash'], ['GCash', 'EWallet', true], ['Card', 'Card', true], ['Cheque', 'Cheque'], ['Bank transfer', 'BankTransfer', true], ['On account', 'OnCredit']];
   ways.forEach(([Name, Kind, NeedsReference = false], index) => { methods[Kind] ??= add('payMethod', { Name, Kind, Sort: index + 1, NeedsReference }); });
   const staff = Object.fromEntries([['Nena Bautista', 'Owner'], ['Luis Amper', 'Supervisor'], ['Joy Salcedo', 'Cashier'], ['Ramil Ocampo', 'Stock clerk']]
-    .map(([Name, Position]) => [Position, add('staff', { Name, Position, UserId: signInOf(users, Position) })]));
+    .map(([Name, Position]) => [Position, add('staff', { Name, Position, UserId: signInOf(users, Position), Role: Position, SignIn: Name.split(' ')[0].toLowerCase() })]));
   const store1 = add('location', { Name: 'Store', Kind: 'Store', Address: '14 Mabini Street' });
   const warehouse = add('location', { Name: 'Stock room', Kind: 'Warehouse', Address: 'Behind the store' });
   add('stockSetting', { BelowZero: belowZero, Location: store1 });

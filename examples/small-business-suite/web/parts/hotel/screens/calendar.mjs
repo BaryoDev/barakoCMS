@@ -1,15 +1,18 @@
-import { html, Screen, Row, Choice, Loading, TimelineGrid, DayNav, StatusTag, Button, Dialog, Facts, Stack, Empty, Notice, useLoad, useState, useAction, useToast, addDays, showDate, money } from '../../../shell/kit.mjs';
+import { html, Screen, Row, Choice, Loading, TimelineGrid, DayNav, StatusTag, Button, Dialog, Facts, Stack, Empty, Notice, useLoad, useKept, useState, useAction, useToast, DateInput, addDays, isDay, showDate, money } from '../../../shell/kit.mjs';
 import { calendar } from '../reports.mjs';
 import { unblockRoom } from '../commands.mjs';
 import { BOOKING_STATUS, ROOM_STATE, above, flat, stayText } from './common.mjs';
 import { AddToBooking } from './add-to-booking.mjs';
 import { CloseRoomDialog } from './room-dialogs.mjs';
 
-const TOOLS = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 'calc(var(--gap) * 2)' };
+const TOOLS = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'calc(var(--gap) * 1) calc(var(--gap) * 4)' };
 const LEGEND = [['info', 'Reserved'], ['good', 'In house'], ['wait', 'Leaves today'], ['neutral', 'Checked out'], ['bad', 'Room closed']];
 
+// A year typed digit by digit is a day in the year 2 at first.
+const FIRST_DAY = '2000-01-01';
 // Kept while the page is open, so that coming back from a bill shows the same days.
-const kept = { start: null, days: '14', use: 'Guest' };
+// How many days a person likes to see stays as chosen. Where the calendar starts does not: from the menu it shows today.
+let daysLiked = '14';
 
 function toBar(bar, today) {
   const leaving = bar.status === 'InHouse' && bar.to <= today;
@@ -23,13 +26,13 @@ const toBlock = (block) => ({ id: `closed-${block.room}-${block.from}`, rowId: b
 
 export function Calendar({ store, ctx, run, navigate }) {
   const today = ctx.businessDate;
-  const [view, setView] = useState({ ...kept, start: kept.start ?? addDays(today, -1) });
+  const [view, setView] = useKept('view', () => ({ start: addDays(today, -1), days: daysLiked, use: 'Guest' }));
   const [closed, setClosed] = useState(null);
   const [closing, setClosing] = useState(null);
   const [picked, setPicked] = useState(null);
   const [adding, setAdding] = useState(null);
   const toast = useToast();
-  const change = (patch) => { Object.assign(kept, view, patch); setView({ ...view, ...patch }); };
+  const change = (patch) => { daysLiked = patch.days ?? daysLiked; setView({ ...view, ...patch }); };
   const days = Number(view.days);
   const read = useLoad(async () => {
     const [grid, types] = await Promise.all([calendar(store, { from: view.start, days }, ctx), store.list('roomType')]);
@@ -45,6 +48,7 @@ export function Calendar({ store, ctx, run, navigate }) {
     more=${html`<${Button} main icon="plus" hotkey="F2" onClick=${() => navigate('hotel-new')}>New booking<//><${Button} icon="lock" onClick=${() => setClosing({})}>Close a room<//>`}>
     <div style=${TOOLS}>
       <${DayNav} start=${view.start} days=${days} today=${today} onStart=${(start) => change({ start })} />
+      <div style=${{ flex: '0 1 190px' }}><${DateInput} label="Go to a day" value=${view.start} onValue=${(day) => { if (isDay(day) && day > FIRST_DAY) change({ start: day }); }} /></div>
       <div style=${{ flex: '1 1 300px', maxWidth: '380px' }}><${Choice} label="Days shown" hideLabel value=${view.days} onValue=${(next) => change({ days: next })} options=${['7', '14', '30'].map((n) => ({ value: n, label: `${n} days` }))} /></div>
     </div>
     <${Loading} of=${read}>${() => {
@@ -65,9 +69,9 @@ export function Calendar({ store, ctx, run, navigate }) {
       <//>`;
     }}<//>
     <${ClosedRoom} bar=${closed} rooms=${read.value?.rooms ?? []} run=${run} onClose=${() => setClosed(null)} />
-    <${Picked} picked=${picked} today=${today} onClose=${() => setPicked(null)} onBook=${() => navigate('hotel-new', { room: picked.room.id, from: picked.from, to: picked.to })}
+    <${Picked} picked=${picked} today=${today} onClose=${() => setPicked(null)} onBook=${() => navigate('hotel-new', { room: picked.room.id, from: picked.from, to: picked.to }, { once: true })}
       onAdd=${() => { setAdding(picked); setPicked(null); }} onCloseRoom=${() => { setClosing({ room: picked.room.id, from: picked.from, to: picked.to }); setPicked(null); }} />
-    ${adding && html`<${AddToBooking} store=${store} picked=${adding} onClose=${() => setAdding(null)} onChoose=${(id) => navigate('hotel-bill', { id, add: adding.room.id, from: adding.from, to: adding.to })} />`}
+    ${adding && html`<${AddToBooking} store=${store} today=${today} picked=${adding} onClose=${() => setAdding(null)} onChoose=${(id) => navigate('hotel-bill', { id, add: adding.room.id, from: adding.from, to: adding.to }, { once: true })} />`}
     <${CloseRoomDialog} open=${closing !== null} ...${closing ?? {}} rooms=${read.value?.rooms ?? []} today=${today} run=${run} onClose=${() => setClosing(null)} />
   <//>`;
 }

@@ -2,7 +2,7 @@
 import { dec } from '../../../shell/kit.mjs';
 import { saysVat } from '../../hotel/reports/reading.mjs';
 import { shiftReport } from '../reports.mjs';
-import { figures, soldIn, vatSummary } from '../reports/sales.mjs';
+import { soldIn, vatSummary } from '../reports/sales.mjs';
 import { METHOD_KINDS, PAYMENT_KINDS, above, vatRows } from './common.mjs';
 
 export async function readShift(store, id) {
@@ -10,7 +10,7 @@ export async function readShift(store, id) {
   const day = report.shift.BusinessDate;
   const sold = await soldIn(store, { from: day, to: day });
   const lines = sold.lines.filter((line) => line.sale.Shift === id);
-  return { ...report, vat: vatSummary(lines), figures: figures(lines), saysVat: await saysVat(store, { from: day, to: day }, lines), capped: sold.capped };
+  return { ...report, vat: vatSummary(lines), saysVat: await saysVat(store, { from: day, to: day }, lines), capped: sold.capped };
 }
 
 export const overShortWords = (x) => { const d = dec(x || 0); return d.isZero() ? 'Exact' : d.cmp(0) > 0 ? 'Over' : 'Short'; };

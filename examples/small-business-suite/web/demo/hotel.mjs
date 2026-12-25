@@ -15,7 +15,7 @@ const BUSINESS = {
 const TAX = {
   EffectiveFrom: '2024-01-01', VatRegistered: true, VatRate: 0.12, PricesIncludeVat: true, SeniorRate: 0.2, PwdRate: 0.2, ServiceRate: 0, RoomShare: 'OwnShare',
 };
-const STAFF = [['Liza Ramos', 'Owner'], ['Noel Baguio', 'Supervisor'], ['Carla Dizon', 'Front desk'], ['Jun Abella', 'Front desk'], ['Mercy Olan', 'Housekeeping']];
+const STAFF = [['Liza Ramos', 'Owner'], ['Noel Baguio', 'Supervisor'], ['Carla Dizon', 'Front desk'], ['Jun Abella', 'Front desk'], ['Mercy Olan', 'Housekeeping'], ['Rowena Palma', 'Cashier']];
 const METHODS = [['Cash', 'Cash'], ['Card', 'Card', true], ['Cheque', 'Cheque'], ['E-wallet', 'EWallet', true], ['Bank transfer', 'BankTransfer', true], ['Charge to account', 'OnCredit'], ['From deposit', 'FromDeposit']];
 const TYPES = [
   ['Standard', 'Guest', 2, 'One double bed, fan and aircon', 1500, 1750, 400], ['Twin', 'Guest', 2, 'Two single beds', 1800, 2100, 400],
@@ -129,7 +129,7 @@ class Desk {
     if ((await this.store.list('business')).length === 0) await this.fill('business', 'Name', [BUSINESS]);
     await this.fill('taxSetting', 'EffectiveFrom', [TAX]);
     await this.fill('account', 'Code', ACCOUNTS.map((account) => ({ ...account })));
-    this.staff = await this.fill('staff', 'Name', STAFF.map(([Name, Position], i) => ({ Name, Position, UserId: this.signInOf(Position, i) })));
+    this.staff = await this.fill('staff', 'Name', STAFF.map(([Name, Position], i) => ({ Name, Position, UserId: this.signInOf(Position, i), Role: Position, SignIn: Name.split(' ')[0].toLowerCase() })));
     this.methods = await this.fill('payMethod', 'Name', METHODS.map(([Name, Kind, NeedsReference = false], Sort) => ({ Name, Kind, Sort, NeedsReference })));
     this.types = await this.fill('roomType', 'Name', TYPES.map(([Name, Use, Capacity, Description], Sort) => ({ Name, Use, Capacity, Sort, Description })));
     this.rooms = await this.fill('room', 'Code', ROOMS.map(([Code, type], Sort) => ({ Code, RoomType: this.types.get(type), Floor: Code === 'HALL' ? 'Ground' : `Floor ${Code[0]}`, Sort, Inactive: false })));

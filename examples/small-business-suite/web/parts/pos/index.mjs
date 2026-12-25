@@ -1,4 +1,5 @@
 import { registerPart } from '../../shell/registry.mjs';
+import { SHIFT_NAMES } from '../shared/shift-name.mjs';
 import { MANAGERS, READERS, SELLERS } from './screens/common.mjs';
 import { Sell } from './screens/sell.mjs';
 import { Sales } from './screens/sales.mjs';
@@ -16,7 +17,7 @@ registerPart({
     { id: 'sales', title: 'Sales', roles: READERS, component: Sales, order: 20 },
     { id: 'layaways', title: 'Layaways', roles: SELLERS, component: Layaways, order: 25 },
     { id: 'accounts', title: 'Customer accounts', roles: READERS, component: Accounts, order: 30 },
-    { id: 'shift', title: 'Shift', roles: READERS, component: Shift, order: 40 },
+    { id: 'shift', title: 'Shift', beside: { hotel: SHIFT_NAMES.pos }, roles: READERS, component: Shift, order: 40 },
     { id: 'sale', title: 'Sale', roles: READERS, component: Sale, order: 90, hidden: true },
     { id: 'layaway', title: 'Layaway', roles: SELLERS, component: Layaway, order: 92, hidden: true },
     { id: 'account', title: 'Customer account', roles: READERS, component: Account, order: 91, hidden: true },
@@ -27,7 +28,7 @@ registerPart({
   id: 'reports', for: 'pos',
   screens: [
     { id: 'till-day', title: 'Till day', roles: [...MANAGERS, 'Cashier'], component: TillDay, order: 30 },
-    { id: 'till-shifts', title: 'Shifts', roles: MANAGERS, component: TillShifts, order: 31 },
+    { id: 'till-shifts', title: 'Shifts', notBeside: 'hotel', roles: MANAGERS, component: TillShifts, order: 31 },
     { id: 'till-sales', title: 'Till sales', roles: MANAGERS, component: TillSales, order: 32 },
   ],
 });

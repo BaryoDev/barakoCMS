@@ -8,7 +8,7 @@ export function PaySupplier({ store, ctx, run, supplier, methods, bill, onClose 
   const drawer = useShift(store, ctx);
   const { shift } = drawer;
   const owed = dec(bill ? bill.balance : above(supplier.owed) ? supplier.owed : 0);
-  const usable = methods.filter((m) => !['OnCredit', 'FromDeposit'].includes(m.Kind)).sort((a, b) => (a.Sort ?? 99) - (b.Sort ?? 99));
+  const usable = methods.filter((m) => !m.Inactive && !['OnCredit', 'FromDeposit'].includes(m.Kind)).sort((a, b) => (a.Sort ?? 99) - (b.Sort ?? 99));
   const methodOf = (v) => usable.find((m) => m.id === v.method);
   const more = (v) => !checkMoney(v.amount) && dec(v.amount || 0).cmp(owed) > 0;
   const form = useForm({

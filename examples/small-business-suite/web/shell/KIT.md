@@ -1,6 +1,6 @@
 # The UI kit
 
-Everything a screen needs comes from one import. See every piece working at `#setup-gallery`.
+Everything a screen needs comes from one import. `tests/browser/gallery.mjs` shows every piece at work. It is not in the product: `SHOTS=<folder> node tests/browser/shell.spec.mjs` opens it and keeps pictures of it.
 
 ```js
 import { html, useState, Screen, DataTable, Button } from '../../../shell/kit.mjs';   // from web/parts/<part>/screens/x.mjs
@@ -48,7 +48,7 @@ export function Calendar({ store, ctx, run, navigate, params }) { ... }
 | `store` | as in DESIGN.md |
 | `ctx` | as in DESIGN.md, always current: `now`, `businessDate`, `user { id, name, role }`, `shift`, `settings`, `id()`. Also `tenant { id, name, address }` and `ctx.update({ shift, businessDate })`, which every screen then sees. `settings` is the data of the `business` entry |
 | `run` | `await run(command, input, options)`. Submits the command and returns what the engine returns. Throws `StoreError` |
-| `navigate` | `navigate('hotel-folio', { id })`. `id` is kept in the address (`#hotel-folio--<id>`) and survives a reload; other values are kept for the Back button |
+| `navigate` | `navigate('hotel-folio', { id })`. `id` is kept in the address (`#hotel-folio--<id>`) and survives a reload; other values are kept for the Back button and a reload. `navigate(route, values, { once: true })` gives them to this opening only: always use it for what fills in a form. A menu link gives nothing but the address |
 | `params` | what `navigate` passed, `{}` when nothing was |
 
 Say what was saved, every time:
@@ -70,6 +70,17 @@ const { value, loading, error, reload } = useLoad(() => dayReport(store, day), [
 ```
 
 `<${Loading} of=${guests}>${() => html`<${DataTable} .../>`}<//>` shows a waiting line, the error with a Try again button, or the content.
+
+What a person looks at, such as a filter, a search or a tab, goes in `useKept` and not in `useState`:
+
+```js
+const [tab, setTab] = useKept('tab', 'open');
+```
+
+It is there again after Back and after going from an entry back to its list, with the place on the page. A menu link opens the screen without it, and so does `navigate(route, values, { fresh: true })`: use that after a save, when the filter could hide what was just made. `DataTable`
+keeps its sort order and page the same way, by its `caption`, so give each table on a screen its own. Never use `useKept` for what gets saved: a form has its draft.
+The days of a report come from `useReportRange(ctx)` or `useReportDay(ctx)` in `parts/shared/report-days.mjs`: `[value, set, note]`. The next report starts with
+the days chosen last, so put `note` under the boxes: it says so and leads back to the usual days.
 
 ## Screen, Button and layout
 
@@ -192,7 +203,7 @@ html`<${PrintSheet} open=${printing} onClose=${close} name="sale-slip" size="80m
 <//>`
 ```
 
-`name` ends up in the page as `data-print="sale-slip"`, so a check can find the paper. `size` is `'80mm'` or `'A4'`. The preview shrinks to the width of the screen and can be shown larger. It is a preview with a Print button. "Not an official receipt" is printed on every sheet and no prop removes it. `SheetTable { columns, rows, totals }` prints
+`name` ends up in the page as `data-print="sale-slip"`, so a check can find the paper. `size` is `'80mm'` or `'A4'`. The preview shrinks to the width of the screen and can be shown larger. It is a preview with a Print button. "Not an official receipt" is printed on every sheet and no prop removes it. A column with `nowrap: true` never breaks inside a cell, and a date never does. `SheetTable { columns, rows, totals }` prints
 a table with the same columns as `DataTable`. `CsvExport { name, columns, rows }` is a button; where saving a file is not allowed it offers the text to copy.
 
 ## Values

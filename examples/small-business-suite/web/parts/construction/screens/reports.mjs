@@ -1,4 +1,4 @@
-import { html, Columns, SearchPicker, Select, SheetRows, SheetTable, money, sum, useState } from '../../../shell/kit.mjs';
+import { html, Columns, SearchPicker, Select, SheetRows, SheetTable, money, sum, useKept, useState } from '../../../shell/kit.mjs';
 import { budgetVsActual, costLedger, labourSummary, projectList, receivables } from '../reports.mjs';
 import { BudgetTable, budgetFigures, budgetRows, onPaper } from './budget.mjs';
 import { CostDialog, costColumns } from './cost-list.mjs';
@@ -42,8 +42,8 @@ export function ReceivablesReport({ store, ctx, navigate }) {
 
 export function CostsReport({ store, ctx, run }) {
   const projects = useProjects(store);
-  const [project, setProject] = useState('');
-  const [kind, setKind] = useState('');
+  const [project, setProject] = useKept('project', '');
+  const [kind, setKind] = useKept('kind', '');
   const [shown, setShown] = useState(null);
   const names = new Map(projects.rows.map((row) => [row.id, row.title]));
   const withProject = ([what, ...others]) => [{ ...what, value: (row) => [row.description, names.get(row.project)].filter(Boolean).join(', '), render: (row) => html`${what.render(row)}<br /><span class="hint">${names.get(row.project)}</span>` }, ...others];
@@ -59,7 +59,7 @@ const labourColumns = [
 
 export function LabourReport({ store, ctx }) {
   const projects = useProjects(store);
-  const [project, setProject] = useState('');
+  const [project, setProject] = useKept('project', '');
   return html`<${ReportPage} ...${{ store, ctx }} title="Labour by worker" sub="Days worked and pay, for the payroll." name="project-labour" deps=${[project]} load=${(range) => labourSummary(store, { ...range, project: project || undefined })}
     filters=${html`<div style=${{ maxWidth: '360px' }}><${Select} label="Project" value=${project} onValue=${setProject} options=${[{ value: '', label: 'Every project' }, ...projects.rows.map((row) => ({ value: row.id, label: row.title }))]} /></div>`}
     columns=${() => labourColumns} rowKey=${(row) => row.worker || row.name} empty=${{ title: 'No labour on these days' }} />`;

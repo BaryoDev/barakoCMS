@@ -28,6 +28,8 @@ async function openHotel(browser, site, name, width, role, signIn) {
   const picture = (label) => process.env.SHOTS && dialog.count().then((open) => page.screenshot({ path: `${process.env.SHOTS}/${name}-${width}-${label}.png`, fullPage: !open }));
   await page.goto(`${site.url}/index.html#hotel-desk`);
   if (signIn) await signIn(page);
+  // The two weeks of the demo hotel are made while it opens, which is slow on a busy machine.
+  else await page.getByText('Opening the suite').waitFor({ state: 'detached', timeout: 60000 });
   return {
     page, main, dialog, problems, picture,
     keep: async (label) => {

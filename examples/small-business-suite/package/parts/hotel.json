@@ -464,6 +464,7 @@
     {"name":"Breakfast","displayName":"Breakfast","type":"bool"},
     {"name":"ChargeDue","displayName":"Has to be charged, written by the server","type":"string"},
     {"name":"Unused","displayName":"Given up before it was used, written by the server","type":"string"},
+    {"name":"MovedTo","displayName":"First night after the stay moved","type":"string"},
     {"name":"Note","displayName":"Note","type":"text"}
    ],
    "lifecycle": {
@@ -473,7 +474,7 @@
     ],
     "initialState": "Held",
     "transitions": [
-     {"name":"Release","from":"Held","to":"Released","optionalFields":["EndedOn","ReleaseApproval"]}
+     {"name":"Release","from":"Held","to":"Released","optionalFields":["EndedOn","ReleaseApproval","MovedTo"]}
     ]
    },
    "uniqueness": [
@@ -1267,14 +1268,20 @@
      "name": "day-of-the-charge",
      "when": "Save",
      "let": [
-      {"kind": "field", "ref": "{{RoomNight}}", "contentType": "roomNight", "field": "Night", "as": "night"}
+      {"kind": "field", "ref": "{{RoomNight}}", "contentType": "roomNight", "field": "Night", "as": "night"},
+      {"kind": "value", "value": "{{= ifeq(TakesBack, '', ifeq(Sale, '', ifeq(Kind, 'Item', 1, ifeq(Kind, 'Package', 1, ifeq(Kind, 'Restaurant', 1, ifeq(Kind, 'Other', 1, 0)))), 0), 0) }}", "as": "canBeLater"},
+      {"kind": "field", "ref": "{{Replaces}}", "contentType": "folioLine", "field": "BusinessDate", "as": "oldDay"},
+      {"kind": "count", "contentType": "roomNight", "where": "Booking={{Booking}};Night={{BusinessDate}}", "state": "Held", "as": "here"},
+      {"kind": "value", "value": "{{= ifeq(let.oldDay, BusinessDate, 1, let.here) }}", "as": "ofTheStay"}
      ],
      "all": [
-      {"kind": "field", "field": "BusinessDate", "op": "eq", "value": "{{MadeOn}}", "if": [{"kind": "field", "field": "RoomNight", "op": "empty", "value": ""}]},
+      {"kind": "field", "field": "BusinessDate", "op": "eq", "value": "{{MadeOn}}", "if": [{"kind": "field", "field": "RoomNight", "op": "empty", "value": ""}, {"kind": "field", "field": "let.canBeLater", "op": "eq", "value": "0"}]},
+      {"kind": "field", "field": "BusinessDate", "op": "gte", "value": "{{MadeOn}}", "if": [{"kind": "field", "field": "RoomNight", "op": "empty", "value": ""}]},
+      {"kind": "field", "field": "BusinessDate", "op": "eq", "value": "{{MadeOn}}", "if": [{"kind": "field", "field": "RoomNight", "op": "empty", "value": ""}, {"kind": "field", "field": "let.ofTheStay", "op": "lte", "value": "0"}]},
       {"kind": "field", "field": "BusinessDate", "op": "eq", "value": "{{MadeOn}}", "if": [{"kind": "field", "field": "RoomNight", "op": "notEmpty", "value": ""}, {"kind": "field", "field": "let.night", "op": "lte", "value": "{{MadeOn}}"}]},
       {"kind": "field", "field": "BusinessDate", "op": "eq", "value": "{{let.night}}", "if": [{"kind": "field", "field": "RoomNight", "op": "notEmpty", "value": ""}, {"kind": "field", "field": "let.night", "op": "gt", "value": "{{MadeOn}}"}]}
      ],
-     "message": "A charge belongs to the day it is made, or to the night it is for when that is still to come."
+     "message": "A charge belongs to the day it is made, or to a later day of the stay it is for."
     },
     {
      "name": "moves-to-an-open-bill",

@@ -1,4 +1,5 @@
 import { dec } from '../engine/decimal.mjs';
+import { stampOf } from './dates.mjs';
 
 const NUMBER = /^-?\d+(\.\d+)?$/;
 
@@ -19,6 +20,7 @@ function exportValue(column, row) {
   const value = cellValue(column, row);
   if (value === null || value === undefined || value === '') return '';
   if (column.type === 'money') return dec(value).toFixed(2);
+  if (column.type === 'datetime') return stampOf(value) || value;
   return typeof value === 'object' && !value.toFixed ? JSON.stringify(value) : value;
 }
 

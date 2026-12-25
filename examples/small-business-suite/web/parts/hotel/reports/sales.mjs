@@ -3,8 +3,8 @@ import { addDays, cmp, dayFrom, daysBetween, dec, listAll, orZero, stored, sumOf
 import { bookingOn, stoodOn } from '../commands/history.mjs';
 import { isReversal } from '../commands/lines.mjs';
 import { owedOn } from '../commands/money.mjs';
-import { postedLines } from './many.mjs';
-import { between, byId, EXTRAS, extrasMoney, fromTill, groupBy, guestRooms, kindRows, lineTotals, rangeOf, roomMoney, saysVat, share, trueAmounts } from './reading.mjs';
+import { arrivingBookings, postedLines } from './many.mjs';
+import { approversOf, between, byId, EXTRAS, extrasMoney, fromTill, groupBy, guestRooms, kindRows, lineTotals, rangeOf, roomMoney, saysVat, share, trueAmounts } from './reading.mjs';
 
 const REPORT_LIMIT = 20000;
 
@@ -25,8 +25,13 @@ async function withRooms(store, lines) {
   });
 }
 
-export async function roomRevenue(store, options) {
+/**
+ * What the rooms earn by the night each charge is for. Days to come are in it as they are booked now, and `toCome` says how much that is.
+ * Function rooms are sold by the day and stand beside it, in `functions`: they are in no other figure here.
+ */
+export async function roomRevenue(store, options, ctx) {
   const range = rangeOf(options);
+  const now = ctx ? today(ctx) : null;
   const [found, { all, guest }] = await Promise.all([linesIn(store, range), guestRooms(store)]);
   const lines = await withRooms(store, found.filter((l) => l.Kind === 'Room' || EXTRAS.includes(l.Kind)));
   const groups = groupBy(lines, 'Room');
@@ -38,7 +43,10 @@ export async function roomRevenue(store, options) {
     byRoom.push({ id: 'none', room: NO_ROOM, type: '', ...figures(nowhere, 0) });
     byType.push({ type: NO_ROOM, rooms: 0, ...figures(nowhere, 0) });
   }
-  return { ...range, ...figures(lines, range.days * guest.length), byRoom, byType, saysVat: await saysVat(store, range, lines), capped: found.capped };
+  const later = roomMoney(now ? lines.filter((l) => l.BusinessDate > now) : []);
+  const halls = found.filter((l) => l.Kind === 'Function');
+  const functions = { days: sumOf(halls, 'Qty').toNumber(), revenue: roomMoney(halls.map((l) => ({ ...l, Kind: 'Room' }))).revenue };
+  return { ...range, ...figures(lines, range.days * guest.length), toCome: { nights: later.nightsSold, revenue: later.revenue }, functions, byRoom, byType, saysVat: await saysVat(store, range, lines), capped: found.capped };
 }
 
 const figures = (lines, nightsToSell) => {
@@ -57,10 +65,11 @@ export async function discountRegister(store, options) {
   const range = rangeOf(options);
   const found = await linesIn(store, range);
   const lines = (await trueAmounts(store, found)).filter((l) => (l.DiscountKind ?? 'None') !== 'None');
-  const named = await byId(store, lines.flatMap((l) => [l.Booking, l.ApprovedBy]));
+  const approvers = await approversOf(store, lines, (line, old) => line.DiscountKind === old.DiscountKind);
+  const named = await byId(store, lines.flatMap((l) => [l.Booking, approvers.get(l.id)]));
   const rows = lines.sort((a, b) => cmp(a.Seq ?? 0, b.Seq ?? 0)).map((l) => ({
     id: l.id, date: l.BusinessDate, night: l.Night ?? null, ...bookingFacts(named, l), description: l.Description,
-    kind: l.DiscountKind, ids: l.DiscountIds ?? '', names: l.DiscountNames ?? '', approvedBy: named.get(l.ApprovedBy)?.Name ?? '', people: l.People ?? null, entitled: l.Entitled ?? null,
+    kind: l.DiscountKind, ids: l.DiscountIds ?? '', names: l.DiscountNames ?? '', approvedBy: named.get(approvers.get(l.id))?.Name ?? '', people: l.People ?? null, entitled: l.Entitled ?? null,
     gross: stored(l.Gross), lessVat: stored(orZero(l.LessVat)), discount: stored(orZero(l.StatutoryDiscount).add(orZero(l.OtherDiscount))), total: stored(l.LineTotal),
   })).sort(byDateAndBooking);
   const totals = [...groupBy(rows, 'kind')].map(([kind, of]) => ({ kind, count: of.length, ...Object.fromEntries(['gross', 'lessVat', 'discount', 'total'].map((name) => [name, stored(sumOf(of, name))])) }));
@@ -86,7 +95,7 @@ export async function voidRegister(store, options) {
 }
 
 async function arrivingIn(store, range) {
-  const bookings = await between(store, 'booking', 'Arrival', range);
+  const bookings = await arrivingBookings(store, range);
   const lines = await postedLines(store, bookings);
   const rows = bookings.map((booking) => ({ booking, charges: sumOf(lines.get(booking.id), 'LineTotal'), nights: sumOf(lines.get(booking.id).filter((l) => l.Kind === 'Room'), 'Qty').toNumber() }));
   rows.capped = bookings.capped;

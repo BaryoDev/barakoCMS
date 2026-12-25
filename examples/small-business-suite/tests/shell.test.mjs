@@ -212,6 +212,103 @@ test('Moving to a screen passes its values on, also in a frame that refuses hist
   }
 });
 
+/** A window with a history like that of a browser: a link adds an entry without state, and Back returns to an entry with its own. */
+function browserWindow({ refuse = false } = {}) {
+  const on = {};
+  const entries = [{ hash: '', state: null }];
+  let at = 0;
+  const fire = (name) => on[name]?.();
+  const add = (hash, state) => { entries.splice(at + 1, entries.length, { hash, state }); at += 1; };
+  const allowed = (fn) => (state, _, hash) => { if (refuse) throw new Error('refused'); fn(state, hash); };
+  const link = (hash) => { if (hash === entries[at].hash) return; add(hash, null); fire('popstate'); fire('hashchange'); };
+  return {
+    location: { get hash() { return entries[at].hash; }, set hash(hash) { link(hash); } },
+    history: { get state() { return entries[at].state; }, pushState: allowed((state, hash) => add(hash, state)), replaceState: allowed((state, hash) => { entries[at] = { hash, state }; }) },
+    addEventListener: (name, fn) => { on[name] = fn; },
+    link,
+    move(by) { at += by; fire('popstate'); fire('hashchange'); },
+    get length() { return entries.length; },
+  };
+}
+const clickMenu = (win, router, route) => { if (!router.menu?.(route)) win.link(makeHash(route)); };
+
+test('A menu link opens a screen without what an earlier visit was given', () => {
+  for (const refuse of [false, true]) {
+    const win = browserWindow({ refuse });
+    const router = makeRouter(win);
+    router.navigate('hotel-new', { room: 'r1', from: '2026-01-02' });
+    assert.deepEqual(router.current().params, { room: 'r1', from: '2026-01-02' });
+    clickMenu(win, router, 'hotel-desk');
+    clickMenu(win, router, 'hotel-new');
+    assert.deepEqual(router.current(), { route: 'hotel-new', params: {} }, `refuse ${refuse}`);
+  }
+});
+
+test('The menu link of the open screen opens it again without what was passed or chosen, and otherwise leaves it as it is', () => {
+  for (const refuse of [false, true]) {
+    const win = browserWindow({ refuse });
+    const router = makeRouter(win);
+    router.navigate('inventory-receive', { free: true });
+    const first = router.visit();
+    assert.equal(router.menu('inventory-receive'), true);
+    assert.deepEqual(router.current(), { route: 'inventory-receive', params: {} });
+    assert.notEqual(router.visit(), first);
+    const fresh = router.visit();
+    router.menu('inventory-receive');
+    assert.equal(router.visit(), fresh, 'nothing was passed or chosen, so what was typed stays');
+    router.view().kept.set('find', 'rice');
+    router.menu('inventory-receive');
+    assert.notEqual(router.visit(), fresh);
+    assert.equal(router.view().kept.size, 0);
+  }
+});
+
+test('Back brings what a screen was given to look at, and not what was for filling in a form once', () => {
+  const win = browserWindow();
+  const router = makeRouter(win);
+  router.navigate('construction-project', { id: 'p1', tab: 'billings' });
+  router.navigate('hotel-new', { room: 'r1' }, { once: true });
+  assert.deepEqual(router.current().params, { room: 'r1' });
+  router.navigate('hotel-desk');
+  win.move(-1);
+  assert.deepEqual(router.current(), { route: 'hotel-new', params: {} });
+  win.move(-1);
+  assert.deepEqual(router.current(), { route: 'construction-project', params: { tab: 'billings', id: 'p1' } });
+  win.move(1);
+  assert.deepEqual(router.current(), { route: 'hotel-new', params: {} });
+});
+
+test('Back and the way from an entry to its list keep the filter and the place; the menu does not', () => {
+  for (const refuse of [false, true]) {
+    const win = browserWindow({ refuse });
+    const router = makeRouter(win);
+    const filter = () => [router.view().kept.get('find'), router.view().scroll];
+    const openEntry = () => {
+      clickMenu(win, router, 'hotel-desk');
+      clickMenu(win, router, 'inventory-orders');
+      assert.deepEqual(filter(), [undefined, 0], 'the menu starts clean');
+      router.view().kept.set('find', 'rice');
+      router.view().scroll = 900;
+      router.navigate('inventory-order', { id: 'o1' });
+      assert.deepEqual(filter(), [undefined, 0], 'the entry has its own');
+    };
+    openEntry();
+    win.move(-1);
+    assert.deepEqual(filter(), ['rice', 900], `Back, refuse ${refuse}`);
+    openEntry();
+    router.navigate('inventory-receive', { id: 'o1' });
+    router.navigate('inventory-orders');
+    assert.deepEqual(filter(), ['rice', 900], 'from the entry to its list');
+    openEntry();
+    router.navigate('inventory-orders', {}, { fresh: true });
+    assert.deepEqual(filter(), [undefined, 0], 'after a save, so that no filter hides what is new');
+    router.view().kept.set('find', 'salt');
+    openEntry();
+    clickMenu(win, router, 'inventory-orders');
+    assert.deepEqual(filter(), [undefined, 0], 'from the entry by the menu');
+  }
+});
+
 test('A business sees only the reports of the parts it uses', () => {
   const r = makeRegistry();
   const component = () => null;
@@ -223,6 +320,19 @@ test('A business sees only the reports of the parts it uses', () => {
   assert.deepEqual(seen(['pos', 'books']), ['pos-sell', 'reports-day', 'setup-staff']);
   assert.deepEqual(seen(['hotel']), ['hotel-desk', 'reports-rooms', 'reports-day', 'setup-staff']);
   assert.equal(seen().length, 5);
+});
+
+test('A screen has another name, or no place in the menu, only beside the part that makes it unclear', () => {
+  const r = makeRegistry();
+  const component = () => null;
+  r.registerPart({ id: 'hotel', screens: [{ id: 'shift', title: 'Shift', beside: { pos: 'Desk shift' }, component }] });
+  r.registerPart({ id: 'pos', screens: [{ id: 'shift', title: 'Shift', beside: { hotel: 'Till shift' }, component }, { id: 'list', title: 'List', notBeside: 'hotel', component }] });
+  const seen = (only) => r.visibleParts('Owner', only).flatMap((p) => p.screens.map((s) => s.title));
+  assert.deepEqual(seen(['hotel', 'books']), ['Shift']);
+  assert.deepEqual(seen(['pos', 'inventory']), ['Shift', 'List']);
+  assert.deepEqual(seen(['hotel', 'pos']), ['Desk shift', 'Till shift']);
+  assert.deepEqual(seen(), ['Desk shift', 'Till shift'], 'a business that names no parts uses them all');
+  assert.deepEqual([r.findScreen('hotel-shift').title, r.findScreen('pos-list').title], ['Shift', 'List'], 'what was registered stays, and the address works');
 });
 
 test('After a lost answer the same command is sent again with the same ids and time', async () => {

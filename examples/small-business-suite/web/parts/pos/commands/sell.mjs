@@ -44,7 +44,7 @@ function remembered(input, priced, agreed) {
     return { ...line, price: UnitPrice, keptPrice: ListPrice, pieces: stored(orZero(Qty).mul(Factor)) };
   });
   const promised = priced.lines.map(({ data }) => data).filter((data) => !isBlank(data.ListPrice)).map(({ Item, Unit, ListPrice }) => ({ Item, Unit, Price: ListPrice, As: `${Item}|${Unit}|${ListPrice}` }));
-  const kept = { lines, discount: input.discount ?? null, approval: agreed.id ? { id: agreed.id, by: agreed.by, amount: agreed.amount } : null, total: stored(priced.total) };
+  const kept = { lines, discount: input.discount ?? null, approval: agreed.id ? { id: agreed.id, by: agreed.by, amount: agreed.amount } : null, total: stored(priced.total), was: input.was };
   return { Basket: JSON.parse(JSON.stringify(kept)), Promised: promised.length > 0 ? promised : undefined };
 }
 
@@ -65,6 +65,10 @@ export async function sell(store, input, ctx) {
   return complete(store, at, shift, whole, { id: ticket.id, saved: ticket });
 }
 
+/** The ids a sale had before: one that is held again, or finished as a new sale, gets a new id, and what was noted about it is under the old ones. */
+export const idsUntil = (ticket) => [...(ticket.Basket?.was ?? []), ticket.id];
+const basketOf = (input, priced) => (input.was ? { Basket: { lines: input.lines.map(({ item, qty }) => ({ item, qty })), total: stored(priced.total), was: input.was } } : {});
+
 /** Finishes a ticket. `before` is what was already paid on it, and `seq` the place of the next payment. */
 async function complete(store, at, shift, input, { id, saved = null, before = ZERO, seq = 1 }) {
   const priced = await priceTicket(store, input, at);
@@ -83,7 +87,7 @@ async function complete(store, at, shift, input, { id, saved = null, before = ZE
   await heedLayaways(store, { stocked, place, settings, levels, except: id });
   const gone = levels.refuses ? await letGoOfEnded(store, stocked.map(({ item }) => item), place) : [];
 
-  const head = saved ? [] : [newSale(at, shift, input, { Key: id, Kind: 'Sale', Location: place?.id })];
+  const head = saved ? [] : [newSale(at, shift, input, { Key: id, Kind: 'Sale', Location: place?.id, ...basketOf(input, priced) })];
   const use = priced.basic ? [create('basicGoodsUse', at.id(), { Sale: id, IdNumber: priced.basic.id, Week: priced.basic.week, Amount: stored(priced.basic.amount) })] : [];
   const tenders = tenderSteps(at, shift, paid, { sale: id, customer: input.customer, seq });
   const lines = priced.lines.flatMap(({ data, item }, index) => {
@@ -120,12 +124,13 @@ async function creditApproval(store, input, at, { sale, amount, text }) {
 export async function parkTicket(store, input, ctx) {
   const { shift, at } = await atTill(store, ctx);
   if (isBlank(input.label)) fail('Write a name or number to find this ticket by.', 'label');
-  const today = input.ticket ? { ...input, lines: input.lines.map(({ keptPrice, ...line }) => line) } : input;
+  const before = input.ticket ? await parked(store, input.ticket) : null;
+  const today = before ? { ...input, was: idsUntil(before), lines: input.lines.map(({ keptPrice, ...line }) => line) } : input;
   const priced = await priceTicket(store, today, at);
   const id = input.id ?? at.id();
   // The one who agreed may be gone by now. Then the ticket waits without an approval, and is not sold before it has one.
   const agreed = await mayAgree(store, input, { sale: id, priced }) ? await agreedCut(store, input, at, { sale: id, priced }) : { steps: [] };
-  const old = input.ticket ? [transition((await parked(store, input.ticket)).id, 'Cancel', { EndReason: 'Parked again.' })] : [];
+  const old = before ? [transition(before.id, 'Cancel', { EndReason: 'Parked again.' })] : [];
   return command(at, [...agreed.steps, ...old, newSale(at, shift, input, { Key: id, Kind: 'Sale', Label: String(input.label).trim(), ...remembered(today, priced, agreed) })], { id, total: stored(priced.total), warnings: priced.warnings });
 }
 

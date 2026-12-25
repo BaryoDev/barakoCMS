@@ -1,6 +1,8 @@
-import { html, Screen, Panel, Stack, Columns, Form, Loading, Notice, TextInput, MoneyInput, QuantityInput, Checkbox, Select, Choice, DateInput, StatusTag, useForm, useLoad, useToast, dec, qty, showDate, addDays } from '../../../shell/kit.mjs';
-import { METHOD_KINDS, options } from './common.mjs';
+import { html, Columns, Notice, TextInput, QuantityInput, Checkbox, Select, Choice, DateInput, StatusTag, useLoad, dec, qty, showDate, addDays } from '../../../shell/kit.mjs';
+import { fail } from '../commands/common.mjs';
+import { METHOD_KINDS, flat, options } from './common.mjs';
 import { SetupList, saveEntry } from './setup-list.mjs';
+import { mustStay } from '../../shared/pay-methods.mjs';
 import { inForce, saveTaxRates } from '../../shared/tax-rates.mjs';
 
 const same = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
@@ -10,43 +12,21 @@ const percent = (part) => qty(dec(part ?? 0).mul(100));
 const methods = {
   type: 'payMethod', title: 'Ways to pay', one: 'a way to pay', intro: 'What the desk and the till can choose when money is taken.', sort: 'Sort',
   columns: () => [{ key: 'Name', title: 'Name' }, { key: 'Kind', title: 'Counts as', value: (r) => METHOD_KINDS[r.Kind] }, { key: 'NeedsReference', title: 'Asks for a reference', value: (r) => (r.NeedsReference ? 'Yes' : 'No') }, { key: 'Sort', title: 'Order', type: 'number' }],
-  toForm: (r) => ({ Name: r?.Name ?? '', Kind: r?.Kind ?? 'Cash', NeedsReference: Boolean(r?.NeedsReference), Sort: String(r?.Sort ?? '') }),
-  toData: (v) => ({ Name: v.Name.trim(), Kind: v.Kind, NeedsReference: v.NeedsReference, Sort: v.Sort === '' ? undefined : Number(v.Sort) }),
+  toForm: (r) => ({ Name: r?.Name ?? '', Kind: r?.Kind ?? 'Cash', NeedsReference: Boolean(r?.NeedsReference), Sort: String(r?.Sort ?? ''), inUse: !r?.Inactive }),
   check: (v, { all }) => ({ Name: all.some((r) => same(r.Name, v.Name)) && 'Another way to pay has this name.' }),
-  fields: (form) => html`<${Columns} min=${200}><${TextInput} label="Name" required ...${form.field('Name')} /><${Select} label="Counts as" required options=${options(METHOD_KINDS).filter((kind) => kind.value !== 'ToRoom')} ...${form.field('Kind')} />
+  fields: (form, lists, entry) => html`<${Columns} min=${200}><${TextInput} label="Name" required ...${form.field('Name')} /><${Select} label="Counts as" required options=${options(METHOD_KINDS).filter((kind) => kind.value !== 'ToRoom')} ...${form.field('Kind')} />
     <${QuantityInput} label="Order in lists" places=${0} ...${form.field('Sort')} /><//><${Checkbox} label="Ask for a reference number" ...${form.field('NeedsReference')} />
+    ${entry && html`<${Checkbox} label="In use" hint="When this is off, nobody can choose it for new money. What was paid with it stays as it is." ...${form.field('inUse')} />`}
     <p class="hint">Payments already taken keep the kind they had.</p>`,
 };
-export const SetupPayMethods = (props) => html`<${SetupList} ...${props} ...${methods} />`;
 
-export function SetupBusiness({ store, ctx }) {
-  const read = useLoad(async () => ({ entry: (await store.list('business'))[0] ?? null }), [store]);
-  return html`<${Screen} title="Business" sub="These details go on every print."><${Loading} of=${read}>${() => html`<${BusinessForm} key=${read.value.entry?.id ?? 'new'} store=${store} ctx=${ctx} entry=${read.value.entry} />`}<//><//>`;
+async function saveMethod(store, ctx, entry, v, all) {
+  const data = { Name: v.Name.trim(), Kind: v.Kind, NeedsReference: v.NeedsReference, Sort: v.Sort === '' ? undefined : Number(v.Sort), Inactive: !v.inUse };
+  const why = entry && await mustStay(store, { before: flat(entry), after: data, others: all.map(flat).filter((m) => m.id !== entry.id) });
+  if (why) fail(why, data.Inactive ? 'inUse' : 'Kind');
+  await saveEntry(store, ctx, 'payMethod', entry, data);
 }
-
-const BUSINESS = ['Name', 'Address', 'Phone', 'TaxId', 'PrintFooter', 'HouseRules', 'CheckInTime', 'CheckOutTime', 'LateUntil', 'EventTerms'];
-
-function BusinessForm({ store, ctx, entry }) {
-  const toast = useToast();
-  const old = entry?.data ?? { Kind: 'Hotel' };
-  const form = useForm({
-    after: 'keep', initial: { ...Object.fromEntries(BUSINESS.map((name) => [name, old[name] ?? ''])), late: old.LateRate === undefined || old.LateRate === null ? '' : percent(old.LateRate), voucher: String(old.VoucherLimit ?? '') },
-    submit: async (v) => {
-      await saveEntry(store, ctx, 'business', entry, { ...Object.fromEntries(BUSINESS.map((name) => [name, v[name].trim()])), Kind: old.Kind, LateRate: v.late === '' ? undefined : share(v.late), VoucherLimit: v.voucher === '' ? undefined : dec(v.voucher).toNumber() });
-      toast.good({ title: 'Business details saved', detail: 'New prints use them from now on.' });
-    },
-  });
-  return html`<${Form} form=${form} submitLabel="Save the details"><${Stack}>
-    <${Panel} title="Name and address"><${Columns} min=${240}><${TextInput} label="Name" required ...${form.field('Name')} /><${TextInput} label="Phone" type="tel" ...${form.field('Phone')} /><${TextInput} label="Tax number (TIN)" ...${form.field('TaxId')} /><//>
-      <${TextInput} label="Address" multiline ...${form.field('Address')} /><//>
-    <${Panel} title="Check-in and check-out"><${Columns} min=${200}>
-      <${TextInput} label="Check-in time" type="time" ...${form.field('CheckInTime')} /><${TextInput} label="Check-out time" type="time" ...${form.field('CheckOutTime')} />
-      <${QuantityInput} label="Late check-out costs" unit="% of a night" places=${2} max="100" ...${form.field('late')} /><${TextInput} label="After this time, a full night" type="time" ...${form.field('LateUntil')} /><//><//>
-    <${Panel} title="Cash paid out"><${Columns} min=${240}><${MoneyInput} label="A clerk may pay out in a day" hint="By voucher, without the owner or a supervisor. All vouchers of the day count together. Empty means PHP 1,000.00, and 0 means always ask." ...${form.field('voucher')} /><//><//>
-    <${Panel} title="On paper"><${TextInput} label="Words at the foot of a bill" ...${form.field('PrintFooter')} /><${TextInput} label="House rules, on the registration card" multiline ...${form.field('HouseRules')} />
-      <${TextInput} label="Terms for events, on the event contract" multiline placeholder="When the deposit is due, what happens when the event is cancelled"  ...${form.field('EventTerms')} /><//>
-  <//><//>`;
-}
+export const SetupPayMethods = (props) => html`<${SetupList} ...${props} ...${methods} save=${async ({ entry, values }) => saveMethod(props.store, props.ctx, entry, values, await props.store.list('payMethod'))} />`;
 
 const taxData = (v) => ({ EffectiveFrom: v.EffectiveFrom, VatRegistered: v.VatRegistered === 'yes', VatRate: share(v.VatRate), PricesIncludeVat: v.PricesIncludeVat === 'yes', SeniorRate: share(v.SeniorRate), PwdRate: share(v.PwdRate), ServiceRate: share(v.ServiceRate), RoomShare: v.RoomShare, ConfirmedBy: v.ConfirmedBy.trim() });
 

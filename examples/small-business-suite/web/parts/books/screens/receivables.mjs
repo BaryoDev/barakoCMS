@@ -1,54 +1,40 @@
 import {
   html, Screen, Button, Checkbox, Choice, Columns, DataTable, DateInput, DateRange, Dialog, Empty, Form, KeyFigure, KeyFigures, Loading, MoneyInput, Notice, Panel, SheetRows, SheetTable, Stack, TextInput,
-  useForm, useLoad, useState, checkMoney, dec, isDay, money, showDate, today,
+  useForm, useLoad, useKept, useState, checkMoney, dec, isDay, money, showDate, today,
 } from '../../../shell/kit.mjs';
 import { PaperTable } from '../../hotel/screens/paper-table.mjs';
+import { owedColumns, owedPaper } from '../../shared/owed-columns.mjs';
 import { plural, typed } from './common.mjs';
 import { DrawerChoice, DrawerNeeded, useShift } from './drawer.mjs';
 import { accountStatement, collectOwed, owedAccount, owedAccounts, partsOf, payable, shareOut } from './owed.mjs';
 import { ListTable, Paper as PrintSheet, rangeText } from './report.mjs';
 
 const php = (value) => money(value, { currency: true });
-const AGES = [['notDue', 'Not due'], ['days30', '1 to 30 days late'], ['days60', '31 to 60'], ['days90', '61 to 90'], ['over90', 'Over 90']];
 const SHOWN = { owing: 'Those who owe', late: 'Late only', all: 'Every customer' };
+const ELSEWHERE = { owing: 'They may owe nothing. Choose Every customer to look for them there.', late: 'They may not be late. Choose Every customer to look for them there.' };
 const FITS = { owing: (row) => !dec(row.owed).isZero(), late: (row) => dec(row.late).cmp(dec(0)) > 0, all: () => true };
-
-const amountColumn = (totals) => (key, title) => ({ key, title, type: 'money', total: totals?.[key] ?? true });
-const more = (row) => [row.phone, row.due && `oldest due ${showDate(row.due, 'plain')}`].filter(Boolean).join(', ');
-const nameAndMore = (row) => html`${row.name}${more(row) && html`<span class="hint" style=${{ display: 'block' }}>${more(row)}</span>`}`;
-// Most ages are empty, and a zero in each would hide the few that count.
-const age = (amount) => ([key, title]) => ({ ...amount(key, title), value: (row) => row[key] || null });
-function listColumns(totals) {
-  const amount = amountColumn(totals);
-  return [{ key: 'name', title: 'Customer', wrap: true, value: (row) => row.name, render: nameAndMore }, amount('owed', 'Owed'), ...AGES.map(age(amount))];
-}
-/** The paper has room for what the list leaves to the page of each customer. */
-function paperColumns() {
-  const amount = amountColumn();
-  return [{ key: 'name', title: 'Customer', value: (row) => [row.name, row.phone].filter(Boolean).join(', ') }, { key: 'limit', title: 'Credit limit', type: 'money' }, amount('charged', 'Charged'), amount('paid', 'Paid'), amount('owed', 'Owed'), { key: 'due', title: 'Oldest due', type: 'date' }, ...AGES.map(age(amount))];
-}
 
 const NotSeen = ({ hidden }) => hidden.length > 0 && html`<${Notice} tone="wait" title="Not everything is in here">You may not see what is owed for: ${hidden.join(', ')}. Ask the owner.<//>`;
 
 export function ReceivablesScreen({ store, ctx, navigate }) {
-  const [date, setDate] = useState(ctx.businessDate);
-  const [show, setShow] = useState('owing');
+  const [date, setDate] = useKept('date', ctx.businessDate);
+  const [show, setShow] = useKept('show', 'owing');
   const [printing, setPrinting] = useState(false);
   const read = useLoad(() => (isDay(date) ? owedAccounts(store, { date }, ctx) : null), [store, date]);
   const { value } = read;
   const rows = value ? value.rows.filter(FITS[show]) : [];
   const owing = value ? value.rows.filter(FITS.owing).length : 0;
   const none = { owing: { title: 'Nobody owes anything', body: 'A stay, a sale or work that is billed and paid later shows here until it is paid.' }, late: { title: 'Nobody is late', body: 'What is owed is not due yet.' }, all: { title: 'No customers yet', body: 'They are added when somebody books, buys on account or gets a quotation.' } }[show];
-  return html`<${Screen} title="Customer accounts" wide sub="What customers still owe the business, and for how long." more=${html`<${Button} icon="print" disabled=${!value} onClick=${() => setPrinting(true)}>Print<//>`}>
+  return html`<${Screen} title="Owed by customers" wide sub="What customers still owe the business, and for how long." more=${html`<${Button} icon="print" disabled=${!value} onClick=${() => setPrinting(true)}>Print<//>`}>
     <${Columns} min=${280}><${DateInput} label="Owed at the end of" buttons value=${date} max=${ctx.businessDate} onValue=${setDate} />
       <${Choice} label="Show" value=${show} onValue=${setShow} options=${Object.entries(SHOWN).map(([id, label]) => ({ value: id, label }))} /><//>
     <${Loading} of=${read}>${() => value && html`<${Stack}><${NotSeen} hidden=${value.hidden} />
       <${KeyFigures} label="What is owed"><${KeyFigure} label="Owed to the business" type="money" value=${value.totals.owed} note=${plural(owing, 'customer')} /><${KeyFigure} label="Of that, late" type="money" value=${value.totals.late} tone=${dec(value.totals.late).isZero() ? undefined : 'wait'} /><//>
-      <${ListTable} key=${show} caption="Customer accounts" file=${`customer-accounts-${date}`} columns=${listColumns(show === 'late' ? null : value.totals)} rows=${rows} capped=${value.capped} sort=${show === 'all' ? 'name' : '-owed'} onOpen=${(row) => navigate('books-receivable', { id: row.id })} empty=${none} />
+      <${ListTable} key=${show} caption="Owed by customers" file=${`owed-by-customers-${date}`} columns=${owedColumns(show === 'late' ? null : value.totals)} rows=${rows} capped=${value.capped} outOf=${value.rows.length} elsewhere=${ELSEWHERE[show]} sort=${show === 'all' ? 'name' : '-owed'} onOpen=${(row) => navigate('books-receivable', { id: row.id })} empty=${none} />
     <//>`}<//>
-    ${printing && value && html`<${PrintSheet} name="receivables" ...${{ store, ctx }} title="Customer accounts" onClose=${() => setPrinting(false)}>
+    ${printing && value && html`<${PrintSheet} name="receivables" ...${{ store, ctx }} title="Owed by customers" onClose=${() => setPrinting(false)}>
       <${SheetRows} rows=${[['Owed at the end of', showDate(date)], ['Shown', SHOWN[show]], ['Customers', String(rows.length)]]} /><${NotSeen} hidden=${value.hidden} />
-      <${PaperTable} columns=${paperColumns()} rows=${rows} totals=${!value.capped} />
+      <${PaperTable} columns=${owedPaper()} rows=${rows} totals=${!value.capped} />
     <//>`}
   <//>`;
 }
@@ -133,7 +119,7 @@ function StatementPaper({ store, ctx, account, range, statement, onClose }) {
 }
 
 function Statement({ store, ctx, account, navigate, printing, onClose }) {
-  const [range, setRange] = useState({ from: `${ctx.businessDate.slice(0, 4)}-01-01`, to: ctx.businessDate });
+  const [range, setRange] = useKept('range', { from: `${ctx.businessDate.slice(0, 4)}-01-01`, to: ctx.businessDate });
   const ready = isDay(range.from) && isDay(range.to) && range.from <= range.to;
   const read = useLoad(() => (ready ? accountStatement(store, { id: account.id, ...range }, ctx) : null), [store, account.id, range.from, range.to]);
   const { value } = read;
@@ -169,11 +155,11 @@ function AccountPage({ store, ctx, run, navigate, data, back }) {
   const [asking, show] = useState('');
   const drawer = useShift(store, ctx);
   const takes = mine.length > 0;
-  const facts = [account.phone, account.address, account.limit !== null && `credit limit ${php(account.limit)}`].filter(Boolean).join(', ');
+  const facts = [account.phone, account.address, account.limit !== null && `credit limit ${php(account.limit)}, ${dec(account.left).cmp(dec(0)) < 0 ? `${php(dec(account.left).neg())} over it` : `${php(account.left)} left`}`].filter(Boolean).join(', ');
   return html`<${Screen} title=${account.name} sub=${facts} more=${html`<${Button} icon="print" onClick=${() => show('print')}>Print the statement<//>${back}`}
     main=${takes && html`<${Button} main disabled=${data.drawer && !drawer.shift} onClick=${() => show('collect')}>Receive a payment<//>`}><${Stack}>
     <${NotSeen} hidden=${hidden} />
-    ${(takes ? data.drawer : data.forCashier && payable(account).length > 0) && html`<${DrawerNeeded} ...${{ drawer, navigate, store }} />`}
+    ${(takes ? data.drawer : data.forCashier && payable(account).length > 0) && html`<${DrawerNeeded} ...${{ ctx, drawer, navigate }} />`}
     <${KeyFigures} label="This account"><${KeyFigure} label="Owed now" type="money" value=${account.owed} /><${KeyFigure} label="Of that, late" type="money" value=${account.late} tone=${dec(account.late).cmp(dec(0)) > 0 ? 'wait' : undefined} note=${account.due && `Oldest due ${showDate(account.due)}`} /><//>
     ${account.items.length > 0 && html`<${Panel} title="Not paid yet"><${DataTable} caption="Not paid yet" columns=${itemColumns} rows=${account.items} rowKey=${(item) => item.key} capped=${capped} onOpen=${(item) => navigate(...item.go)} /><//>`}
     <${Statement} ...${{ store, ctx, account, navigate }} printing=${asking === 'print'} onClose=${() => show('')} />

@@ -38,7 +38,7 @@ function useSteps({ run, navigate, act, sheet }) {
     send: step({ title: `Give ${sheet.title} to the client?`, body: `The price is ${php(sheet.totals.total)}. The work items cannot be changed after this. For another price you make a new version.`, confirmLabel: 'It goes to the client' }, sendEstimate, of, { title: `${sheet.title} is ready for the client`, detail: 'Print it, and record the answer here when it comes.' }),
     decline: step({ title: 'The client said no?', body: 'You can still make a new version.', confirmLabel: 'The client said no', reason: 'What was the reason?' }, declineEstimate, of, { title: 'Marked as declined' }),
     drop: step({ title: 'Set this draft aside?', body: 'It stays in the list as replaced and cannot be changed any more.', confirmLabel: 'Set it aside', danger: true }, dropEstimate, of, { title: 'The draft is set aside' }, toProject),
-    revise: step(null, reviseEstimate, { ...of, refreshCosts: true }, ({ result }) => ({ title: 'New version started', detail: result.left > 0 ? 'The work items are being copied into it.' : 'It has the same work items at the unit costs of today. Change what is needed.' }), (result) => navigate('construction-estimate', draftParams(result))),
+    revise: step(null, reviseEstimate, { ...of, refreshCosts: true }, ({ result }) => ({ title: 'New version started', detail: result.left > 0 ? 'The work items are being copied into it.' : 'It has the same work items at the unit costs of today. Change what is needed.' }), (result) => navigate('construction-estimate', draftParams(result), { once: true })),
     remove: (row) => step({ title: `Remove ${row.description}?`, body: `${php(row.amount)} is taken off the quotation.`, confirmLabel: 'Remove it', danger: true }, removeItem, { item: row.id }, { title: `${row.description} is removed` })(),
   };
 }
@@ -129,8 +129,8 @@ function EstimatePage({ store, ctx, run, navigate, data, fill }) {
         <p>${sheet.validUntil ? `The price is good until ${showDate(sheet.validUntil)}.` : 'No last day is given for this price.'}</p><p style=${{ whiteSpace: 'pre-line' }}>${sheet.terms || 'No terms are written yet.'}</p><//><//>
     <//>`}
     ${asking === 'item' && html`<${ItemDialog} key=${item?.id ?? 'new'} ...${{ store, run, unitCosts, item }} estimate=${entry} onClose=${() => { hide(); setItem(null); }} />`}
-    ${asking === 'rates' && html`<${RatesDialog} ...${{ run }} estimate=${entry} onClose=${hide} onSaved=${(result) => navigate('construction-estimate', draftParams(result))} />`}
-    ${asking === 'accept' && html`<${AcceptDialog} ...${{ ctx, run, sheet }} onClose=${hide} onSaved=${() => navigate('construction-project', { id: sheet.project.id })} />`}
+    ${asking === 'rates' && html`<${RatesDialog} ...${{ run }} estimate=${entry} onClose=${hide} onSaved=${(result) => navigate('construction-estimate', draftParams(result), { once: true })} />`}
+    ${asking === 'accept' && html`<${AcceptDialog} ...${{ ctx, run, sheet }} onClose=${hide} onSaved=${() => navigate('construction-project', { id: sheet.project.id }, { fresh: true })} />`}
     ${asking === 'print' && html`<${QuotationPaper} ...${{ store, ctx }} estimate=${sheet.id} onClose=${hide} />`}
   <//>`;
 }

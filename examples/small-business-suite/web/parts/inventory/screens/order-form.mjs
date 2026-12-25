@@ -7,7 +7,7 @@ import { ItemDialog } from './item-dialog.mjs';
 import { LineList, Narrow, Wide, focusLine, lineTotal, toNextBox } from './lines.mjs';
 import { placeOrder } from './together.mjs';
 
-/** A new order. `copy` is an order to start from: { supplier, place, terms, note, lines: [{ item, unit, qty, cost }] }. */
+/** A new order. `copy` is an order to start from: { supplier, place, terms, note, boughtFor, lines: [{ item, unit, qty, cost }] }. */
 export function NewOrder(props) {
   const { store, navigate, params } = props;
   const read = useLoad(async () => {
@@ -22,7 +22,7 @@ export function NewOrder(props) {
 function startFrom(copy, lists) {
   const lines = copy?.lines ?? [];
   return {
-    supplier: copy?.supplier ?? '', place: copy?.place ?? lists.home, terms: copy?.terms === undefined ? '' : String(copy.terms), expected: '', note: copy?.note ?? '', lines: lines.map((line) => line.item),
+    supplier: copy?.supplier ?? '', place: copy?.place ?? lists.home, terms: copy?.terms === undefined ? '' : String(copy.terms), expected: '', note: copy?.note ?? '', boughtFor: copy?.boughtFor ?? '', lines: lines.map((line) => line.item),
     ...Object.fromEntries(lines.flatMap((line) => [[`unit-${line.item}`, line.unit], [`qty-${line.item}`, String(line.qty)], [`cost-${line.item}`, dec(line.cost).toFixed(2)]])),
   };
 }
@@ -40,7 +40,7 @@ function OrderForm({ store, ctx, run, navigate, copy, lists, costs }) {
     submit: async (v) => {
       const lines = v.lines.map((id) => ({ item: id, unit: v[`unit-${id}`], qty: v[`qty-${id}`], unitCost: v[`cost-${id}`] }));
       const approve = v.approve && mayApprove;
-      const done = await runNumbered({ run, store }, placeOrder, { supplier: v.supplier, location: v.place, termsDays: v.terms === '' ? undefined : Number(v.terms), expectedOn: v.expected || undefined, note: v.note.trim() || undefined, lines, approve }, (number, r) => ({
+      const done = await runNumbered({ run, store }, placeOrder, { supplier: v.supplier, location: v.place, termsDays: v.terms === '' ? undefined : Number(v.terms), expectedOn: v.expected || undefined, note: v.note.trim() || undefined, boughtFor: v.boughtFor.trim() || undefined, lines, approve }, (number, r) => ({
         title: `${TheOne('Order', number)} saved, ${money(r.result.total, { currency: true })}`, detail: approve ? 'It is approved: print it, send it, and receive it here.' : 'It waits for approval by the owner or a supervisor.',
         undoLabel: 'Cancel this order', undo: () => run(cancelOrder, { order: r.result.id, reason: 'Made by mistake.' }, { saved: `${TheOne('Order', number)} is cancelled` }),
       }));
@@ -81,6 +81,7 @@ function OrderForm({ store, ctx, run, navigate, copy, lists, costs }) {
     <${Narrow}><${Panel} title="Terms"><${Stack}>
       <${Columns} min=${200}><${QuantityInput} label="Days to pay" unit="days" places=${0} ...${form.field('terms')} /><${DateInput} label="Expected on" min=${ctx.businessDate} ...${form.field('expected')} /><//>
       <${TextInput} label="Note for the supplier" multiline ...${form.field('note')} />
+      <${TextInput} label="For which project or site" hint="Only a note, and it is printed on the order. The cost of a project is entered in the project." ...${form.field('boughtFor')} />
       ${mayApprove ? html`<${Checkbox} label="Approve it now" hint="An approved order can be received. It is not changed afterwards: cancel it and copy it instead." ...${form.field('approve')} />` : html`<p class="hint">The owner or a supervisor approves it before goods can be received.</p>`}
       <p class="hint">Costs are taken as the supplier writes them, VAT included.</p>
     <//><//><//>

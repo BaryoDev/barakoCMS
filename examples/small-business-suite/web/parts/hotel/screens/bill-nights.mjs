@@ -88,7 +88,7 @@ export function BreakfastDialog({ store, ctx, run, data, lists, onClose }) {
     <${Choice} label="Breakfast in the room price" ...${form.field('breakfast')} options=${[{ value: 'yes', label: 'With breakfast' }, { value: 'no', label: 'Without breakfast' }]} />
     <${Columns} min=${200}><${QuantityInput} label="Extra beds" places=${0} min="0" max="5" buttons hint=${rate.ExtraBed ? `${money(rate.ExtraBed)} each, a night.` : undefined} ...${form.field('extraBeds')} />
       <${QuantityInput} label="Extra breakfasts" places=${0} min="0" max="5" buttons hint=${rate.ExtraBreakfast ? `${money(rate.ExtraBreakfast)} each. For the people in the extra beds.` : undefined} ...${form.field('extraBreakfasts')} /><//>
-    <${Approver} ...${{ store, ctx, form, staff: lists.staff }} when=${change?.asks} />
+    <${Approver} ...${{ store, ctx, form, staff: lists.staff }} when=${Boolean(change?.asks)} />
     ${steps.length === 2 ? html`<p class="hint">Both changes are saved one after the other. The bill then shows the new total.</p>` : html`<${Change} change=${change} />`}
   <//><//><//>`;
 }

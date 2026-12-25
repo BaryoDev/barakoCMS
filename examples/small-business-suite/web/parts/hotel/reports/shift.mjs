@@ -2,19 +2,24 @@
 import { drawerFigures } from '../../shared/drawer.mjs';
 import { dec, flat, getOne, listAll, orZero, stored } from '../commands/common.mjs';
 import { isPaidOut } from '../commands/money.mjs';
+import { differencesInWords, differencesOf as compare } from '../commands/shifts.mjs';
 
 export { MEANS, byKind, byMeans, moneyFigures } from '../../shared/drawer.mjs';
 
 const difference = (counted, expected) => (counted === undefined || counted === null ? null : stored(dec(counted).sub(orZero(expected))));
 
+/** What was counted at closing, or nothing while the shift is open. A slip that was not counted is null. */
+export const countedOf = (shift) => (shift.state !== 'Closed' ? null : { cash: shift.CountedCash ?? null, card: shift.CountedCard ?? null, cheque: shift.CountedCheque ?? null, other: shift.CountedOther ?? null });
+export const differencesOf = (counted, expected) => counted && compare(counted, expected);
+
 export async function shiftReport(store, { shift: id }) {
   const shift = await getOne(store, 'shift', id, 'Choose a shift.', 'shift');
   const [{ payments, ...figures }, cashier] = await Promise.all([drawerFigures(store, shift), shift.Cashier ? store.get(shift.Cashier) : null]);
-  const counted = shift.state === 'Closed' ? { cash: shift.CountedCash, card: shift.CountedCard ?? null, cheque: shift.CountedCheque ?? null, other: shift.CountedOther ?? null } : null;
+  const counted = countedOf(shift);
   return {
     shift, cashier: cashier ? flat(cashier).Name : '', opening: { cash: shift.OpeningCash, count: shift.OpeningCount ?? null }, ...figures, counted,
     countedCash: counted ? counted.cash : null, overShort: counted ? difference(counted.cash, figures.expected.cash) : null,
-    differences: counted && { cash: difference(counted.cash, figures.expected.cash), card: difference(counted.card, figures.expected.card), cheque: difference(counted.cheque, figures.expected.cheque), other: difference(counted.other, figures.expected.other) },
+    differences: differencesOf(counted, figures.expected), differenceWords: differencesInWords(differencesOf(counted, figures.expected)),
     payments: await withNames(store, payments), saved: shift.Report ?? null,
   };
 }

@@ -45,7 +45,7 @@ await check('novat', 'a hotel that is not registered shows no VAT', async ({ pag
   await clean('a shift on paper', dialog);
   await page.keyboard.press('Escape');
   await go('#reports-discounts');
-  await main.getByRole('button', { name: /^Open the bill of/ }).first().click();
+  await main.getByRole('button', { name: /^Open the bill (or sale )?of/ }).first().click();
   await page.getByText('How the total is made up').waitFor();
   await clean('the bill');
   await keep('bill');

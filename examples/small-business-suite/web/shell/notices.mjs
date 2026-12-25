@@ -57,14 +57,16 @@ function Toast({ toast, close }) {
 }
 
 /** Tells the style sheet how high the messages are, so that whatever sticks to the bottom moves up and nothing stays under them. */
-function useReservedRoom(holder, wanted, shown) {
-  const measure = () => document.documentElement.style.setProperty('--messages', `${holder.current?.offsetHeight ?? 0}px`);
+function useReservedRoom(holder, wanted, shown, aside) {
+  const height = () => (holder.current && getComputedStyle(holder.current).position === 'sticky' ? holder.current.offsetHeight : 0);
+  const measure = () => document.documentElement.style.setProperty('--messages', `${height()}px`);
   useLayoutEffect(() => {
     if (!wanted) return;
     measure();
     const at = document.activeElement;
     if (at?.closest('.content') && !document.querySelector('dialog[open]')) at.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [shown.length, shown.at(-1)?.id]);
+  useLayoutEffect(() => { if (wanted) measure(); }, [aside]);
   useEffect(() => {
     if (!wanted) return undefined;
     const watch = new ResizeObserver(measure);
@@ -73,12 +75,26 @@ function useReservedRoom(holder, wanted, shown) {
   }, []);
 }
 
+/** Good news has been seen once somebody moves the page with a finger. On a phone it then waits at the end of the page, off the list they read. An error stays where it is. */
+function useSteppedAside(holder, wanted, shown) {
+  const [seen, setSeen] = useState(0);
+  const last = shown.at(-1)?.id ?? 0;
+  useEffect(() => {
+    if (!wanted || last === 0) return undefined;
+    const moved = (event) => { if (!holder.current?.contains(event.target)) setSeen(last); };
+    window.addEventListener('touchmove', moved, { passive: true });
+    return () => window.removeEventListener('touchmove', moved);
+  }, [last]);
+  return last > 0 && seen === last && shown.every((toast) => toast.tone !== 'bad');
+}
+
 /** reserve: this is the list at the foot of the page, not one inside a dialog. */
 export function ToastList({ since = 0, reserve = false }) {
   const [list, setList] = useState(toasts.list());
   useEffect(() => { setList(toasts.list()); return toasts.subscribe(setList); }, []);
   const shown = list.filter((t) => t.id > since);
   const holder = useRef(null);
-  useReservedRoom(holder, reserve, shown);
-  return html`<ul class="toasts" ref=${holder} aria-label="Messages">${shown.map((t) => html`<${Toast} key=${t.id} toast=${t} close=${() => toasts.close(t.id)} />`)}</ul>`;
+  const aside = useSteppedAside(holder, reserve, shown);
+  useReservedRoom(holder, reserve, shown, aside);
+  return html`<ul class=${aside ? 'toasts is-aside' : 'toasts'} ref=${holder} aria-label="Messages">${shown.map((t) => html`<${Toast} key=${t.id} toast=${t} close=${() => toasts.close(t.id)} />`)}</ul>`;
 }

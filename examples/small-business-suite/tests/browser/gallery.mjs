@@ -1,3 +1,4 @@
+// Every piece of the kit on one page, with made-up guests and amounts. Only shell.spec.mjs serves it, as /shell/gallery.mjs: it is no part of the product.
 import * as kit from './kit.mjs';
 
 const {

@@ -1,6 +1,6 @@
 // Who may take money off a bill, and the note every such change leaves in the activity log, saved together with the change itself.
 import { approvalFor, mayGive } from '../../shared/approval.mjs';
-import { create, mayApprove, nowText, peso } from './common.mjs';
+import { create, dec, mayApprove, nowText, peso } from './common.mjs';
 import { staffOf } from './rooms.mjs';
 
 /** Who approves, and approve() for the entry the store asks for: see web/parts/shared/APPROVAL.md. */
@@ -23,6 +23,9 @@ export function note(ctx, { action, subject, id, detail, reason }, { staff, appr
 /** For notes that hold who approved as a last line of text. */
 export const approverIn = (detail) => String(detail ?? '').split('\n').find((part) => part.startsWith(APPROVED))?.slice(APPROVED.length) ?? '';
 export const withoutApprover = (detail) => String(detail ?? '').split('\n').filter((part) => !part.startsWith(APPROVED)).join('. ');
+
+/** What the guest pays more or less, as the end of a note. */
+export const changeText = (change) => (dec(change).isZero() ? '' : `. ${peso(dec(change).abs())} ${dec(change).cmp(0) > 0 ? 'more' : 'less'}`);
 
 export const billOf = (booking) => ({ subject: ['Bill', booking.Number, booking.GuestName].filter(Boolean).join(' '), id: booking.id });
 

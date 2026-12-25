@@ -1,4 +1,4 @@
-import { html, Screen, Button, Dialog, Form, KeyFigure, KeyFigures, Loading, SearchPicker, Stack, Tabs, TextInput, DateInput, useForm, useList, useLoad, useState, sum } from '../../../shell/kit.mjs';
+import { html, Screen, Button, Dialog, Form, KeyFigure, KeyFigures, Loading, SearchPicker, Stack, Tabs, TextInput, DateInput, useForm, useList, useLoad, useKept, useState, sum } from '../../../shell/kit.mjs';
 import { useWhileReading } from '../../shared/while-reading.mjs';
 import { createProject } from '../commands.mjs';
 import { projectList } from '../reports.mjs';
@@ -14,7 +14,7 @@ export const projectColumns = [
 
 export function ProjectsScreen({ store, run, navigate }) {
   const read = useLoad(() => projectList(store), [store]);
-  const [tab, setTab] = useState('open');
+  const [tab, setTab] = useKept('tab', 'open');
   const [adding, setAdding] = useState(false);
   const rows = read.value?.rows ?? [];
   const inTab = (id) => rows.filter((row) => GROUPS[id].includes(row.state));

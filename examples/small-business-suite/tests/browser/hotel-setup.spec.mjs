@@ -37,9 +37,31 @@ await check('setup', 'Setting up the hotel', async (h) => {
   await sees('2,500.00');
   await button('Change Deluxe, Long stay').click();
   await dialog.getByLabel('Use this price first').check();
-  await button('Save', dialog).click();
-  await sees(/Normal price is used first now/, dialog);
-  await button('Cancel', dialog).click();
+  await sees('Normal price was used first until now', dialog);
+  await keep('mark-moves');
+  await save();
+  const first = async (name) => (await main.getByRole('row', { name: new RegExp(`Deluxe, ${name}`) }).innerText()).includes('Yes');
+  assert.equal(await first('Long stay'), true, 'The price marked last is used first.');
+  assert.equal(await first('Normal price'), false, 'The mark has left the other price by itself.');
+  await button('Change Deluxe, Long stay').click();
+  await dialog.getByLabel('Use this price first').uncheck();
+  await sees('No price is used first for Deluxe', dialog);
+  await save();
+  await sees('No price is used first: Deluxe');
+  await keep('no-first-price');
+  await button('Change Deluxe, Normal price').click();
+  await dialog.getByLabel('Use this price first').check();
+  await save();
+  await main.getByText('No price is used first: Deluxe').waitFor({ state: 'detached' });
+
+  await open('rooms', 'Rooms');
+  await page.getByRole('tab', { name: 'Types of room' }).click();
+  await button('Add a type of room').click();
+  await box('Name', dialog).fill('Garden hall');
+  await dialog.getByRole('radio', { name: 'Functions' }).check();
+  await save();
+  await sees('No price yet: Garden hall');
+  await keep('type-without-price');
 
   await open('packages', 'Packages');
   await button('Add a package').click();
@@ -51,7 +73,7 @@ await check('setup', 'Setting up the hotel', async (h) => {
   await open('agents', 'Agents');
   await button('Add an agent').click();
   await box('Name', dialog).fill('Blue Coast Travel');
-  await box('Percent of the room charges', dialog).fill('8');
+  await box('Percent of the whole bill', dialog).fill('8');
   await save();
   await sees('Blue Coast Travel');
 

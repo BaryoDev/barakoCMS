@@ -4,7 +4,7 @@ import { saysVat } from '../../hotel/reports/reading.mjs';
 import { byId, listAll } from '../../inventory/commands/common.mjs';
 import { cashierName, figures, group, soldIn, typedBy, vatSummary } from '../reports/sales.mjs';
 import { dayReport } from '../reports.mjs';
-import { itemsIn } from './common.mjs';
+import { itemsIn, seesShop, staffOf } from './common.mjs';
 import { salesOf } from './sale-data.mjs';
 
 /** What goods cost before any discount, after returns. A returned line holds only what was given back, so its discount is added to it. */
@@ -34,6 +34,15 @@ export async function tillDay(store, { date, cashier }) {
     date, cashier: name ?? null, ...all, vatSummary: vatSummary(lines), saysVat: day.saysVat, cash: cashier ? null : day.cash, ways: [...ways], rest, returns: counted.filter((s) => s.Kind === 'Return').length,
     voided: { count: voided.length, amount: sum(voided.map((s) => s.total)) }, shifts: day.drawers.filter((d) => !name || d.cashier === name), collected: cashier ? null : day.account.collected, capped: Boolean(sold.capped || list.capped || day.capped),
   };
+}
+
+/** The day as somebody may see it: a cashier gets only their own sales and drawer, without what the goods cost. `isOwn` says so, and `isLinked` whether they are known at all. */
+export async function dayFor(store, user, { date, cashier }) {
+  if (seesShop(user)) return { ...await tillDay(store, { date, cashier }), isOwn: false, isLinked: true };
+  const me = staffOf((await listAll(store, 'staff')), user);
+  if (!me) return { isOwn: true, isLinked: false };
+  const { cost, profit, margin, noCost, ...own } = await tillDay(store, { date, cashier: me.id });
+  return { ...own, isOwn: true, isLinked: true };
 }
 
 const unit = (line) => dec(line.Qty).mul(dec(line.Factor));

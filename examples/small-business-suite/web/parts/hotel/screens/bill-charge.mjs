@@ -1,6 +1,6 @@
-import { html, Dialog, Form, Stack, Columns, SearchPicker, Select, TextInput, MoneyInput, QuantityInput, Panel, useForm, useMemo, dec, money, showDate } from '../../../shell/kit.mjs';
+import { html, Dialog, Form, Stack, Columns, SearchPicker, Select, TextInput, MoneyInput, QuantityInput, DateInput, Panel, useForm, useMemo, dec, money, showDate } from '../../../shell/kit.mjs';
 import { addCharge } from '../commands.mjs';
-import { inUse, said, billOf } from './common.mjs';
+import { dayText, inUse, said, billOf } from './common.mjs';
 import { AgreedBox, anyApprover, noApproval, runAgreed } from './approver.mjs';
 import { DiscountFields, checkDiscount, isByHand, isByLaw, noDiscount, toDiscount } from './discount.mjs';
 import { PricePreview, usePrice } from './price.mjs';
@@ -10,6 +10,8 @@ const FREE = [
   { id: 'kind:LateCheckOut', title: 'Late check-out', kind: 'LateCheckOut' }, { id: 'kind:Restaurant', title: 'Restaurant bill', kind: 'Restaurant' },
   { id: 'kind:Other', title: 'Other charge', kind: 'Other', sub: 'Type what it is and the price' }, { id: 'kind:Deduction', title: 'Deduction', kind: 'Deduction', sub: 'Takes an amount off the bill' },
 ];
+
+const DATED = ['Item', 'Package', 'Other', 'Restaurant'];
 
 /** Everything that can be charged, in one list to search. */
 function chargeables(lists, rooms) {
@@ -38,7 +40,7 @@ function toInput(v, found, booking, draft, staff) {
   return {
     booking, kind: found.kind, item: found.kind === 'Item' ? found.id : null, package: found.kind === 'Package' ? found.id : null,
     description: v.description.trim() || found.title, qty: minus ? '1' : v.qty || '1', unitPrice: minus ? dec(price).neg().toFixed(2) : found.kind === 'LateCheckOut' ? v.unitPrice || null : price,
-    guests: found.kind === 'Package' && v.guests ? Number(v.guests) : null,
+    ...(v.date && DATED.includes(found.kind) && { date: v.date }), guests: found.kind === 'Package' && v.guests ? Number(v.guests) : null,
     takenFrom: minus ? v.takenFrom || null : null, discount: minus ? null : toDiscount(v.discount, { draft }),
     reason: v.reason.trim() || (draft ? 'Preview' : ''), ...(draft && { approvedBy: anyApprover(staff) }),
   };
@@ -50,12 +52,13 @@ export function ChargeDialog({ store, ctx, run, data, lists, onClose }) {
   const { booking } = data;
   const list = useMemo(() => chargeables(lists, lists.room.filter((r) => (booking.rooms ?? []).includes(r.Code))), [lists]);
   const known = knownDiscount(data.lines);
+  const eventDay = data.nights.filter((n) => n.isDay && n.Night >= ctx.businessDate).map((n) => n.Night).sort()[0];
   const charges = data.lines.filter((l) => l.Kind !== 'Deduction' && !l.Sale && !l.isReversal && !l.isReversed);
   const fill = withKnown(known);
   const pick = (id) => list.find((c) => c.id === id);
   const isAgreed = (v) => { const one = pick(v.what); return Boolean(one) && (one.kind === 'Deduction' || isLower(v, one) || isByHand(v.discount)); };
   const form = useForm({
-    initial: { what: '', description: '', qty: '1', unitPrice: '', guests: '', takenFrom: '', reason: '', ...noApproval, discount: noDiscount },
+    initial: { what: '', date: eventDay ?? '', description: '', qty: '1', unitPrice: '', guests: '', takenFrom: '', reason: '', ...noApproval, discount: noDiscount },
     check: (v) => ({
       description: pick(v.what)?.id === 'kind:Other' && !v.description.trim() && 'Type what the charge is for.',
       discount: pick(v.what)?.kind !== 'Deduction' && checkDiscount(v.discount),
@@ -83,7 +86,8 @@ export function ChargeDialog({ store, ctx, run, data, lists, onClose }) {
           ${found.kind === 'Package' && html`<${QuantityInput} label="Number of guests" places=${0} min="1" hint="Guests above the number in the package are added." ...${form.field('guests')} />`}
         <//>
         <${TextInput} label=${found.id === 'kind:Other' || found.id === 'kind:Deduction' ? 'What is it?' : 'Words on the bill'} placeholder=${found.title} required=${found.id === 'kind:Other'} ...${form.field('description')} />
-        ${found.kind === 'Deduction' && data.saysVat && charges.length > 1 && html`<${Select} label="Taken from" hint="The deduction has the VAT of what it is taken from." options=${[{ value: '', label: 'The whole bill' }, ...charges.map((l) => ({ value: l.id, label: `${l.Description}${l.Night ? `, ${showDate(l.Night, 'short')}` : ''}, ${money(l.LineTotal)}` }))]} ...${form.field('takenFrom')} />`}
+        ${eventDay && DATED.includes(found.kind) && html`<${DateInput} label="Day it is for" required min=${ctx.businessDate} hint=${v.date === eventDay ? 'The day of the event.' : `The event is on ${showDate(eventDay)}.`} ...${form.field('date')} />`}
+        ${found.kind === 'Deduction' && data.saysVat && charges.length > 1 && html`<${Select} label="Taken from" hint="The deduction has the VAT of what it is taken from." options=${[{ value: '', label: 'The whole bill' }, ...charges.map((l) => ({ value: l.id, label: `${l.Description}${l.Night ? `, ${dayText(l.Night)}` : ''}, ${money(l.LineTotal)}` }))]} ...${form.field('takenFrom')} />`}
         ${found.kind !== 'Deduction' && html`<${DiscountFields} ...${discount} onValue=${(next) => discount.onValue(fill(next))} />`}
         <${AgreedBox} ...${{ store, ctx, form, staff: lists.staff }} when=${isAgreed(v)} reasonLabel=${found.kind === 'Deduction' ? 'Why is it taken off?' : 'Why is the price lower?'} />
         <${Panel} title="Price"><${PricePreview} price=${price} waiting="Type the price to see the amount." /><//>`}

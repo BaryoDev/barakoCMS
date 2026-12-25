@@ -9,6 +9,22 @@ Three habits catch most of it:
 2. Give every person their own sign-in. Never share a password, above all not the one of a supervisor.
 3. Now and then, compare one bill with what the guest really had.
 
+## What the "Activity" report lists
+
+"Reports", "Activity" is there for the owner and the supervisors of every business. It lists who did what that takes or may take money from
+you: discounts, lower prices, cancelled bookings, no-shows, changed dates, voids, refunds, goods taken back, quantities lowered on a sale
+before it was paid, drawers that were over or short, stock written off, supplier payments, money paid out, entries by hand in the books, and
+changed prices and credit limits. Most of it is read from the records themselves, so it also shows what was done before this edition, or
+with another program.
+
+It does not list:
+
+- **What somebody tried and was refused.** The suite says no and keeps nothing of it. Ask your staff now and then whether something did not work.
+- **Everyday work:** a sale at the list price, a stay at the usual price, stock moved between two places, opening stock, a bank deposit, and the
+  daily costs and wages of a project. Each has its own list or report.
+- **What a price, a commission or a credit limit was before,** when it was changed before this edition or with another program. Only the last one
+  is kept. Prices of items with a cost are the exception: each change is kept.
+
 ## Hotel
 
 **Where to look first.** Open the report "Hotel day" and go to "Prices typed by hand and cheaper than usual". It lists every such price
@@ -31,7 +47,8 @@ they were written. The server itself writes down the usual price and the sign-in
 | **A guest put in one room of two.** The screens note every room of a booking. Another program could note only one. | Nothing directly. A second guest could be sent to the other room. | Front desk: the room is booked, but nobody is shown in it. |
 
 "Another program" means one that signs in with a clerk's name and password and does not use our screens. Someone needs computer skills
-for that. Change the password when a person leaves, and switch their sign-in off.
+for that. When a person leaves, lock their sign-in the same day: `node tools/setup-business.mjs --left maria`. Marking them as left in Setup, Staff
+only takes the name off the lists. The screen says so until the sign-in is locked.
 
 **When you change your prices.** The usual price is the one of the day a charge was written. A new price list does not change
 what an earlier day report shows.
@@ -50,6 +67,8 @@ with "Add another room", or make the stay longer there. Each of these saves is c
 room, somebody else can still book it. For a group, add the rooms right away.
 
 - **Calling off a large group** also takes several steps. Take rooms off the bill first, then cancel the rest. The screen says so.
+- **Other dates before the guest comes** work for 24 nights of one room, or 12 nights of two rooms, at a time. Move one room at a time when there are
+  more, or make the stay shorter first. All of a step is saved together, so the guest always has the old nights or the new ones.
 - **Moving a guest to another room** works for 22 nights at a time without extras. Move the last nights first. The screen names the day.
 
 **Leaving early.** Once a guest has checked in, tonight counts as used, also in the morning. Giving it back needs the owner or a supervisor, tomorrow
@@ -76,6 +95,9 @@ shifts". The suite does not know where it went. Compare it with your bank slips.
 | **A customer who buys on account and has no credit limit yet.** Since edition 0.3.40 every such sale or stay needs the owner or a supervisor. | A cashier who could sell on account before has to ask now. | Open the customer in "Customer accounts" and write a credit limit. Up to it no approval is needed. |
 | **A sale voided by another program without its payments.** The screens void both together. | The payment stays in the drawer figures although the sale is gone. | When the shift is closed, the drawer is short by that amount. |
 | **A second shift of the same person for yesterday.** One shift per person and day can be open, one per drawer. A shift for yesterday needs no approval, because sales made without internet before midnight arrive after it. | Somebody could open one for yesterday beside the one of today. | "Entered late" in the list of shifts and on the shift report. New sales never go into it by themselves. |
+| **A sale that was only typed.** It is not on the server until it is paid or held. The screens ask why a line is taken off or the sale is cancelled, and for a supervisor unless you switched that off in Setup, Business. Another program could leave the note out, with the setting on or off, and so could a cashier who clears the browser before the note is sent. | Goods could be handed over and the money kept, and "Activity" would not say so. | Count the stock often. With the setting off, read "Line taken off a sale" and "Sale cancelled before payment" in "Activity" every day. |
+| **A smaller quantity on a sale that is not paid yet.** The till asks for no reason and no approval, because a mistyped quantity is daily work. It lists every line that ends lower than it was, with the cashier, the goods, from, to and the worth, when the sale is paid, held, put aside or cancelled. Another program could leave the note out, and so could a cashier who clears the browser before that. | The same as above, for part of a line. | "Quantity lowered on a sale" in "Activity". Many of one person are a reason to ask, and to count the stock. |
+| **What goods cost can be read by a cashier who knows how.** No till screen or print shows it, but the server gives the cost of items, sale lines and stock to the till, which needs it to write the value of what leaves the stock. | A cashier with another program could see what you paid for the goods. | Nowhere in the suite. |
 | **A sale to a room when the guest has checked out.** It cannot be voided any more, because the guest paid it with the stay. | - | Take the goods back and give the money back. |
 
 ## Stock
@@ -89,7 +111,8 @@ shifts". The suite does not know where it went. Compare it with your bank slips.
 | **A stock entry with a wrong day.** It is refused when the day does not exist, is later than today, or is in a month that is closed. A day in the past, in an open month, is accepted: an entry made yesterday without internet has to come in. | The entry is in the report of that day. | Post the days of the month again before you close it. |
 | **A device whose clock is wrong and that has had no internet since it was opened.** It cannot know that its clock is wrong. | An entry of a day that is still to come is refused when it is sent, and waits under "Not accepted". A clock that runs behind is only seen when it is a day or more. | Set date and time to automatic. Take the entry out and enter it again. |
 | **Goods moved to another place, or a pack opened, and only the first half was saved.** The screens save both in one step. Another program may leave one half. | The next movement of that item at that place finishes the first half, so that the till can go on. The report of adjustments shows it with "Nothing explains it". | Count the item at both places. |
-| **A sign-in that no staff entry names.** The server cannot see its position. Its permissions still hold. | It can post the difference of a count, when its role may write stock. | Link every sign-in in Setup, Staff. |
+| **A sign-in that no staff entry names.** The server cannot see its position. Its permissions still hold. | It can post the difference of a count, when its role may write stock. | Setup, Staff shows who is linked. `node tools/setup-business.mjs --sign-in "Maria Reyes=maria"` links one. |
+| **Which pieces of a lot were sold.** Stock is not kept by lot. | "Expiry dates" lists what was delivered, with the days left. It cannot say how many of a lot are still on the shelf. | Look at the dates on the shelf, and sell the oldest first. |
 
 ## Books
 
@@ -119,6 +142,7 @@ The program never does what is in the next table. Somebody who knows how to send
 | **An older day rate of the same worker.** The screens take the rate in force on the day. The server checks that the rate is the worker's own and had started, but not that no newer one replaced it. | Another program could pay an older rate. | The labour report shows the days and the wages of each worker. |
 | **A cost and a billing at the very moment a project is closed.** Somebody closes it while somebody else saves. | One entry can stand in a closed project. | The owner opens the project again with a reason, and closes it when it is right. |
 | **Goods taken from the stock for a project, and no cost written for it.** The two are separate entries, and there is no button yet that writes both. A cost "from stock" is refused without its movement. | The project looks cheaper than it was, and the books show the goods as still there. | For now, write what a project uses as a cost bought on account, and take only other goods from the stock. |
+| **Goods bought for a project are not charged to it by themselves.** "For which project or site" on a purchase order is a note. | The order, its paper and the delivery show the name, and the project shows no cost of them. | Enter the cost in the project, under its costs. |
 | **What a payment was for.** A payment pays the oldest billing first. Another program could name another billing of the same project that is not later than the payment. | Only the name differs. What the client owes stays right. | - |
 | **Projects from before this edition** keep their amounts. A job that asked for more than its contract shows how much, and "Give it back" on its page. Payments made before name no billing. | The date of an old payment was never checked. | Look at the billings of the project. |
 | **An entry of an earlier edition dated in the future**, such as 2062 for 2026. New ones are refused. | It is in no report of today, and a payment of today cannot be for it. The page of the project says so. | Cancel it, the newest first. It is cancelled on its own date. Then enter it again. |
@@ -132,6 +156,7 @@ the person who closed it has to open it.
 
 | What is not tried, or cannot be stopped | What it means for you | What to do |
 | :--- | :--- | :--- |
+| **About two hundred people who save a booking in the same second.** Every booking takes the next number, so they wait in line, and the last ones can wait longer than the 30 seconds the server allows. | A few are told that nothing was saved. No room is booked twice, no money is lost and no number is used twice. | Press save again. A business with a few desks does not get there. |
 | **No real phone was tried yet.** Only a desktop browser at the size of a phone. | A phone may ask for something else, keep less, or print differently. | Do the [ten-minute check](phone-check.md) on one Android phone and one iPhone first. |
 | **A name of your own with a public certificate was not tried.** The certificate made on the shop's computer was. | The first start with such a name may need help. | Try it some days before you need it, or use the certificate made here. |
 | **Entries waiting on a device are not encrypted by the suite.** They can hold a guest's name and the ID number of a senior or PWD discount, until they are sent. | Somebody who gets into an unlocked phone could read them. | Screen lock, one person for each phone, wait for "Everything is sent" before handing it over. The README says why. |

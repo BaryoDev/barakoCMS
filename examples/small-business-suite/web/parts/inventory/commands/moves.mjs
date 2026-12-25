@@ -1,6 +1,6 @@
 // Stock that moves without a sale or a delivery: opening stock, adjustments, own use, transfers and counts.
 import {
-  MOST, STEP_LIMIT, cmp, command, create, dec, exactCostFrom, fail, getOne, isBlank, itemsFor, listAll, monthOf, notMore, nowText, numberFrom, priceFrom, qtyFrom, reasonOf, shareOf, sumOf, today,
+  MOST, STEP_LIMIT, cmp, command, create, dec, exactCostFrom, fail, getOne, has, isBlank, itemsFor, listAll, monthOf, notMore, nowText, numberFrom, priceFrom, qtyFrom, reasonOf, shareOf, sumOf, today,
   transition, ZERO,
 } from './common.mjs';
 import { approvalFor } from '../../shared/approval.mjs';
@@ -80,7 +80,17 @@ export async function adjustStock(store, input, ctx) {
   }
   steps.push(...levels.finishLeft());
   if (steps.length === 0) fail('Nothing would change.', 'lines');
-  return finish(ctx, steps, levels, { id: place.id });
+  const paper = correctionPaper(store, ctx, input, place, steps);
+  return finish(ctx, [...paper, ...steps], levels, { id: place.id, correction: paper[0]?.id });
+}
+
+/** The entry that gives a correction its number. A server of an earlier edition has no such paper, and the correction is saved without one. */
+function correctionPaper(store, ctx, input, place, steps) {
+  const moves = steps.filter((step) => step.contentType === 'stockMove' && step.data.Kind === 'Adjust');
+  if (moves.length === 0 || !has(store, 'stockCorrection') || !store.can('create', 'stockCorrection')) return [];
+  const paper = create('stockCorrection', ctx.id(), { Location: place.id, BusinessDate: today(ctx), Reason: input.reason, Note: input.note, Staff: input.staff });
+  for (const move of moves) move.data.SourceId = paper.id;
+  return [paper];
 }
 
 function changeFrom(value, level) {

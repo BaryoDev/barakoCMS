@@ -104,7 +104,7 @@ class Site {
 
   async setUp() {
     const create = (contentType, data) => ({ op: 'create', contentType, id: this.ctx.id(), data });
-    const steps = [create('taxSetting', TAX), ...STAFF.map(([Name, Position], i) => create('staff', { Name, Position, UserId: this.signInOf(Position, i) }))];
+    const steps = [create('taxSetting', TAX), ...STAFF.map(([Name, Position], i) => create('staff', { Name, Position, UserId: this.signInOf(Position, i), Role: Position, SignIn: Name.split(' ')[0].toLowerCase() }))];
     if ((await this.store.list('business')).length === 0) steps.unshift(create('business', BUSINESS));
     await this.store.batch(steps, { key: this.ctx.id() });
     await this.run(setUpChart);

@@ -81,7 +81,13 @@ async function withApprovals(store, input, ctx, book, steps) {
   const { approver, approve } = await approvalFor(store, approverIn(input), ctx, 'Taking money off a bill');
   const why = String(input.reason ?? '').trim() || steps.find((s) => isNew(s, 'auditNote'))?.data.Action || 'Agreed at the desk';
   const given = new Map([...bills].map(([bill, amount]) => [bill, approve({ action: 'Bill', subject: bill, amount: stored(amount), reason: why })]));
-  const sign = (step, i) => (named.includes(step) ? { ...step, data: { ...step.data, Approval: given.get(step.data.SubjectId).id } } : signed(step, needs[i], given.get(needs[i]?.bill), approver));
+  // The activity log says who agreed to it, also where the command could not know yet that somebody had to.
+  const isOpen = (step) => isNew(step, 'auditNote') && !step.data.ApprovedBy && given.has(step.data.SubjectId);
+  const sign = (step, i) => {
+    if (named.includes(step)) return { ...step, data: { ...step.data, Approval: given.get(step.data.SubjectId).id } };
+    if (isOpen(step)) return { ...step, data: { ...step.data, ApprovedBy: approver.id, Approval: given.get(step.data.SubjectId).id } };
+    return signed(step, needs[i], given.get(needs[i]?.bill), approver);
+  };
   return [[...given.values()], steps.map(sign)];
 }
 

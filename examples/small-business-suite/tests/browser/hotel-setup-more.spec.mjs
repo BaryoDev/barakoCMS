@@ -31,12 +31,49 @@ await check('more', 'terms for events, days to pay and sign-ins', async (hotel) 
 
   await go('#setup-staff');
   await sees('Who can sign in');
-  assert.equal(await main.locator('ol li').count(), 3, 'A step for each thing the administrator does.');
+  assert.equal(await main.locator('ol li').count(), 6, 'A step for each thing the administrator does.');
   assert.match(await text(), /not from this page/);
   await keep('staff');
   await go('#setup-my-account');
   await sees('The practice copy has no passwords');
   await keep('my-account');
+}, { role: 'Owner' });
+
+await check('staff', 'the staff list says who can sign in and what is still needed, and who left is not chosen any more', async (hotel) => {
+  const { main, dialog, keep, button, box, go, sees, closed, text } = hotel;
+  await openShift(hotel);
+  await go('#setup-staff');
+  await button('Add a person').click();
+  await box('Name', dialog).fill('Dan Lim');
+  await sees('must be one of these', dialog);
+  await box('Position', dialog).fill('cashier');
+  await sees('A name on this list cannot sign in yet', dialog);
+  await sees('--sign-in "Dan Lim=dan"', dialog);
+  await button('Save', dialog).click();
+  await closed();
+  await sees('Cannot sign in');
+
+  const change = (name) => main.getByText(name, { exact: true }).first().click();
+  await change('Liza Santos');
+  await box('Works here', dialog).uncheck();
+  await button('Save', dialog).click();
+  await sees('This is you', dialog);
+  await button('Cancel', dialog).click();
+  await closed();
+
+  await change('Mark Rivera');
+  assert.equal(await dialog.getByText('can still sign in').count(), 0);
+  await box('Works here', dialog).uncheck();
+  await sees('Mark Rivera has left but can still sign in', dialog);
+  await sees(/--left/, dialog);
+  await keep('leaves');
+  await button('Save', dialog).click();
+  await closed();
+  await sees('Mark Rivera has left but can still sign in');
+  await sees('Has left');
+  await sees('Can still sign in');
+  assert.doesNotMatch(await text(), /Locked on|no longer sign in/);
+  await keep('left');
 }, { role: 'Owner' });
 
 await check('copy', 'a second print says COPY, and a payment is voided by a supervisor', async (hotel) => {

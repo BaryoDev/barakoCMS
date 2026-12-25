@@ -1,39 +1,40 @@
-import { html, Button, Choice, DataTable, Facts, Form, KeyFigure, KeyFigures, Loading, Notice, SheetRows, SheetTable, Stack, TextInput, qty, showDate, useAction, useConfirm, useForm, useLoad, useState } from '../../../shell/kit.mjs';
+import { html, Button, Choice, DataTable, Facts, Form, KeyFigure, KeyFigures, Loading, Notice, SheetRows, SheetTable, Stack, TextInput, qty, showDate, useAction, useConfirm, useForm, useLoad, useKept, useState } from '../../../shell/kit.mjs';
 import { ReportPrint } from '../../hotel/screens/report-kit.mjs';
 import { cancelCount } from '../commands.mjs';
 import { countReport } from '../reports.mjs';
 import { CountTag, Page, nameIn, plural, readLists, NO_NUMBER, named, theOne, TheOne } from './common.mjs';
+import { readPosting } from './data.mjs';
 import { Signatures } from './order.mjs';
 import { postCountWithNote } from './together.mjs';
 
 const signed = (n) => (n === 0 ? 'None' : `${n > 0 ? '+' : ''}${qty(n)}`);
 const columns = [
-  { key: 'name', title: 'Item', wrap: true }, { key: 'expected', title: 'The list said', type: 'qty' }, { key: 'counted', title: 'Counted', type: 'qty' }, { key: 'difference', title: 'Difference', type: 'qty', render: (r) => html`<strong>${signed(r.difference)}</strong>` }, { key: 'unit', title: 'Unit' }, { key: 'value', title: 'Value', type: 'money', total: true }, { key: 'code', title: 'Code' },
+  { key: 'name', title: 'Item', wrap: true }, { key: 'expected', title: 'The list said', type: 'qty' }, { key: 'counted', title: 'Counted', type: 'qty' }, { key: 'difference', title: 'Difference', type: 'qty', render: (r) => html`<strong>${signed(r.difference)}</strong>` }, { key: 'unit', title: 'Unit' }, { key: 'value', title: 'Value', type: 'money', total: true }, { key: 'code', title: 'Code', nowrap: true },
 ];
 
 async function readCount(store, id) {
   if ((await store.get(id))?.type?.toLowerCase() !== 'stockcount') return null;
   const [report, lists] = await Promise.all([countReport(store, { count: id }), readLists(store)]);
-  return { ...report, rows: report.rows.map((r) => ({ ...r, id: r.item })), lists };
+  return { ...report, rows: report.rows.map((r) => ({ ...r, id: r.item })), lists, posting: await readPosting(store, report.count, lists.staff) };
 }
 
 /** One saved count: what differs, why, and the button that puts it right. */
 export function OneCount({ store, ctx, run, navigate, params }) {
   const read = useLoad(() => readCount(store, params.id), [store, params.id]);
-  const [show, setShow] = useState('');
+  const [show, setShow] = useKept('show', '');
   const [printing, setPrinting] = useState(false);
   const { busy, go } = useAction();
   const ask = useConfirm();
   const back = html`<${Button} icon="left" onClick=${() => navigate('inventory-count')}>Count stock<//>`;
   if (!read.value) return html`<${Page} title="Count" more=${back}>${read.loading || read.error ? html`<${Loading} of=${read}>${() => null}<//>` : html`<${Notice} tone="wait" title="This count is not here">It may belong to another business.<//>`}<//>`;
-  const { count, rows, differences, total, lists } = read.value;
+  const { count, rows, differences, total, lists, posting } = read.value;
   const wrong = rows.filter((r) => r.difference !== 0);
   const view = show || (wrong.length ? 'wrong' : 'all');
   const cancel = async () => {
     const yes = await ask({ title: `Cancel ${theOne('count', count.Number)}?`, body: 'Stock stays as it is. Count again when you are ready.', confirmLabel: 'Cancel the count', danger: true, reason: 'Why?' });
     if (yes) await go(() => run(cancelCount, { count: count.id, reason: yes.reason }, { saved: { title: `${TheOne('Count', count.Number)} is cancelled`, detail: 'Stock did not change.' } }));
   };
-  const facts = [['Place', nameIn(lists.places, count.Location)], ['Day', showDate(count.BusinessDate)], ['Counted by', nameIn(lists.staff, count.CountedBy) || '-'], count.Note && ['Note', count.Note], count.EndReason && ['Why cancelled', count.EndReason]];
+  const facts = [['Place', nameIn(lists.places, count.Location)], ['Day', showDate(count.BusinessDate)], ['Counted by', nameIn(lists.staff, count.CountedBy) || '-'], count.state === 'Posted' && ['Posted by', posting.by || '-'], posting.note && ['Note', posting.note], count.EndReason && ['Why cancelled', count.EndReason]];
   return html`<${Page} title=${named('Count', count.Number)} sub=${html`<${CountTag} state=${count.state} />`}
     more=${html`${back}<${Button} icon="print" onClick=${() => setPrinting(true)}>Print<//>${count.state === 'Open' && store.can('transition', 'stockCount', 'Cancel') && html`<${Button} danger busy=${busy} onClick=${cancel}>Cancel the count<//>`}`}>
     <${Stack}>
@@ -44,7 +45,7 @@ export function OneCount({ store, ctx, run, navigate, params }) {
       ${count.state === 'Open' && html`<${PostForm} key=${count.id} ...${{ store, run, count, differences }} />`}
     <//>
     ${printing && html`<${ReportPrint} name="stock-count" store=${store} ctx=${ctx} title=${count.state === 'Open' ? 'Stock count, not posted yet' : 'Stock count'} number=${count.Number || NO_NUMBER} onClose=${() => setPrinting(false)}>${() => html`<${Stack}>
-      <${SheetRows} rows=${facts} /><${SheetTable} columns=${columns.map((c) => (c.key === 'difference' ? { ...c, render: undefined } : c))} rows=${rows} totals /><${Signatures} who=${[['Counted by', nameIn(lists.staff, count.CountedBy)], ['Approved by', '']]} /><//>`}<//>`}
+      <${SheetRows} rows=${facts} /><${SheetTable} columns=${columns.map((c) => (c.key === 'difference' ? { ...c, render: undefined } : c))} rows=${rows} totals /><${Signatures} who=${[['Counted by', nameIn(lists.staff, count.CountedBy)], count.state === 'Posted' ? ['Posted by', posting.by] : ['Approved by', '']]} /><//>`}<//>`}
   <//>`;
 }
 
@@ -60,6 +61,6 @@ function PostForm({ store, run, count, differences }) {
   });
   if (!store.can('transition', 'stockCount', 'Post')) return html`<${Notice} tone="wait" title="A supervisor or the owner posts this count">Stock changes after that. If a number looks wrong, cancel the count and count again.<//>`;
   return html`<${Form} form=${form} hotkey="F9" submitLabel=${differences === 0 ? 'Finish the count' : `Post ${plural(differences, 'difference')}`}>
-    ${differences > 0 ? html`<${TextInput} label="What explains the differences?" required multiline hint="Check the largest ones again before you post. It is kept in the activity log." ...${form.field('why')} />` : html`<p>Nothing needs to change.</p>`}
+    ${differences > 0 ? html`<${TextInput} label="What explains the differences?" required multiline hint="Check the largest ones again before you post. It is kept in Reports, Activity." ...${form.field('why')} />` : html`<p>Nothing needs to change.</p>`}
   <//>`;
 }

@@ -142,7 +142,7 @@ if ('shift'.includes(wanted)) {
     await box('Pieces of 1000', main).fill('1');
     await read('open, counted');
     await go('#reports-till-day');
-    await sees('Sales and profit');
+    await sees('Your sales');
     await read('day');
     finish(7);
   });
@@ -152,7 +152,7 @@ if ('reports'.includes(wanted)) {
   await check('no-number-reports', 'the reports of the till name what has no number yet in words', async ({ page, main, keep, go, sees }) => {
     await noNumbers(page);
     const { read, finish } = reader(page);
-    for (const [report, seen] of [['till-shifts', 'Open one to see its report. Tick several to add them up.'], ['till-day', 'Sales and profit'], ['till-sales', 'By item']]) {
+    for (const [report, seen] of [['till-shifts', 'Open one to see its report. Tick several to add them up.'], ['till-day', 'How the sales were paid'], ['till-sales', 'By item']]) {
       await go(`#reports-${report}`);
       await sees(seen);
       if (report === 'till-shifts') {

@@ -99,9 +99,9 @@ test('A charge is not taken off while a deduction made from it stays', async () 
   assert.equal(await charges(hotel), 2140);
 });
 
-test('A charge belongs to the day it is made, or to the night it is for', async () => {
+test('A charge belongs to the day it is made, or to a later night of the stay', async () => {
   const hotel = await open();
-  for (const BusinessDate of ['2025-01-15', day(-1), day(1), '2099-12-31', '9999-99-99']) await said(send(hotel, [line(hotel, { BusinessDate })]), 422, /day it is made|tax setting/);
+  for (const BusinessDate of ['2025-01-15', day(-1), day(30), '2099-12-31', '9999-99-99']) await said(send(hotel, [line(hotel, { BusinessDate })]), 422, /day it is made|tax setting/);
   await send(hotel, [line(hotel, {})]);
   const [night] = (await hotel.store.list('roomNight', { where: { Booking: hotel.booking, Night: day(1) } }));
   const bed = { Kind: 'ExtraBed', UnitPrice: 350, Room: hotel.ids['101'], RoomNight: night.id };

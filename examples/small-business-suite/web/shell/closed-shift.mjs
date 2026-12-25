@@ -46,7 +46,7 @@ export function placesFor(day, shifts, today) {
 export async function openLateShift(store, { from, day, now = new Date(), id = crypto.randomUUID(), approval, steps = [] }) {
   const [closed, staff] = await Promise.all([store.get(from).catch(() => null), store.list('staff')]);
   const me = staff.find((person) => person.data.UserId === store.user.id);
-  if (!me) throw new Error('Your sign-in is not linked to a name in the staff list, so you cannot open a shift. The owner can link it in Setup, Staff.');
+  if (!me) throw new Error('Your sign-in is not linked to a name in the staff list, so you cannot open a shift. Ask the owner: Setup, Staff says how it is linked.');
   await store.batch([...steps, { op: 'create', contentType: 'shift', id, data: { Key: id, Cashier: me.id, Drawer: `${closed?.data.Drawer ?? 'Drawer'}, late entries of ${day}`, BusinessDate: day, OpenedAt: now.toISOString(), OpeningCash: 0, ...(approval && { Approval: approval }) } }], { key: id });
   return id;
 }

@@ -24,7 +24,7 @@ async function withNote(store, made, ctx, about) {
 }
 
 export async function adjustWithNote(store, input, ctx) {
-  const made = await adjustStock(store, input, ctx);
+  const made = await adjustStock(store, { ...input, staff: input.staff ?? (await staffOf(store, ctx))?.id }, ctx);
   const moves = made.steps.filter((step) => step.contentType === 'stockMove');
   return withNote(store, { ...made, result: { ...made.result, changed: moves.length } }, ctx, {
     action: 'Stock adjusted', subject: `${moves.length} ${moves.length === 1 ? 'item' : 'items'}`, id: moves[0].id, detail: [reasonText(input.reason), input.note?.trim()].filter(Boolean).join(': '),

@@ -172,7 +172,7 @@ await check('adjust', 'broken goods are taken off, seen on the stock card, and p
   await go('#inventory-adjustments');
   await button('Print the list').click();
   await sheet(shop, 'adjustments-list', /Bleach 500 ml.*Damaged/);
-  await main.getByText(/^Correction, /).first().click();
+  await main.getByText(/^AJ-\d{4}-\d+/).first().click();
   await button('Print', dialog).click();
   await sheet(shop, 'adjustment', new RegExp(`Bleach 500 ml.*${before}.*${before - 3}.*Done by`));
 });

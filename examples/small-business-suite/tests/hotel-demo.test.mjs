@@ -4,6 +4,7 @@ import { LocalStore } from '../web/engine/local-store.mjs';
 import { buildHotel } from '../web/demo/hotel.mjs';
 import { CODES } from '../web/parts/books/chart.mjs';
 import { agentCommission, bookingsBySource, calendar, dayReport, discountRegister, guestLedger, roomRevenue, salesByKind, voidRegister } from '../web/parts/hotel/reports.mjs';
+import { demoUsers } from '../web/shell/connect.mjs';
 import { addDays, eachDay } from '../web/shell/dates.mjs';
 import { OWNER, packageDocument, selfTransitions } from './hotel-helper.mjs';
 
@@ -49,6 +50,16 @@ test('The owner, who is the person that starts in the practice hotel, has a draw
   assert.equal((await store.get(office.Cashier)).data.UserId, OWNER.id);
   // 5,000.00 at the front desk, and 1,000.00 in the office.
   assert.deepEqual([office.OpeningCash, (await dayReport(store, { date: TODAY })).openingCash], [1000, 6000]);
+});
+
+test('Everybody in the practice hotel who may hold a drawer is linked to a name on the staff list, so each can open a shift', async () => {
+  const users = demoUsers().map((user) => (user.role === 'Owner' ? { ...user, id: OWNER.id } : user));
+  const own = newStore();
+  await buildHotel(own, { today: TODAY, users });
+  const staff = (await own.list('staff')).map(({ data }) => data);
+  const holders = users.filter(({ role }) => ['Owner', 'Supervisor', 'Front desk', 'Cashier'].includes(role));
+  assert.equal(holders.length, 4);
+  for (const { id, role } of holders) assert.deepEqual(staff.filter((one) => one.UserId === id).map((one) => one.Position), [role]);
 });
 
 test('The guest ledger in the books is the sum of the open bills at the end of every finished day', async () => {

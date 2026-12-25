@@ -2,13 +2,13 @@ import { html, Button, Dialog, Empty, Form, Notice, Row, Stack, TextInput, money
 import { dropNoted, parkNoted } from './noted.mjs';
 import { useAsking, withApproval } from './approve.mjs';
 import { plural } from './common.mjs';
-import { toInput } from './ticket.mjs';
+import { loweredLog, toInput } from './ticket.mjs';
 
 export function HoldDialog({ run, me, ticket, account, sums, onHeld, onClose }) {
   const form = useForm({
     initial: { label: ticket.label || account.name || '' },
     submit: async (v) => {
-      await run(parkNoted, { ...toInput(ticket, me?.id), ticket: ticket.ticket || undefined, label: v.label.trim() }, { saved: { title: `On hold: ${v.label.trim()}`, detail: 'Press On hold to take it up again.' } });
+      await run(parkNoted, { ...toInput(ticket, me?.id), ticket: ticket.ticket || undefined, label: v.label.trim(), by: me?.id, log: loweredLog(ticket) }, { saved: { title: `On hold: ${v.label.trim()}`, detail: 'Press On hold to take it up again.' } });
       onHeld();
     },
   });

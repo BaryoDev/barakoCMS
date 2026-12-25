@@ -1,12 +1,12 @@
 // Charges on a bill: adding, voiding, correcting, discounting and moving them to another bill.
 import {
-  addDays, amountFrom, cmp, command, countFrom, dayOf, dec, fail, getBooking, getOne, isBlank, listAll, loadFolio, mustBe, numberFrom, peso, reasonOf, stored, sumOf,
+  addDays, amountFrom, cmp, command, countFrom, dayFrom, dayOf, dayText, dec, fail, getBooking, getOne, groupBy, isBlank, listAll, loadFolio, mustBe, numberFrom, peso, reasonOf, stored, sumOf,
   today,
 } from './common.mjs';
 import { DISCOUNT_FIELDS, choiceOf, chooseDiscount, discountFields, discountsOf, discountWord, isByLaw, lowest, plainLine } from './discounts.mjs';
 import { isReversal, lineFacts, newLine, replacement, reversedIds, standing, undoLine, withRates } from './lines.mjs';
-import { approval, billOf, lowerPrice, note } from './approvals.mjs';
-import { agreedDiscount, priceAll } from './booking.mjs';
+import { approval, billOf, changeText, lowerPrice, note } from './approvals.mjs';
+import { agreedDiscount, givenDiscounts, priceAll } from './booking.mjs';
 import { chargeNamed, dividedOver, isDeduction, madeFrom, vatShare } from './deductions.mjs';
 import { rateOfNight, staffOf } from './rooms.mjs';
 import { taxTable } from './tax.mjs';
@@ -30,8 +30,9 @@ export async function addCharge(store, input, ctx) {
   if (qty.cmp(0) <= 0) fail('The quantity must be above zero.', 'qty');
   mustBeWhole({ Kind: kind, Qty: qty });
 
+  const date = dateFrom(input, kind, folio, ctx);
   const tax = await taxTable(store);
-  const base = withRates({ Booking: folio.booking.id, Kind: kind, BusinessDate: today(ctx), Room: input.room, Qty: qty.toNumber() }, tax);
+  const base = withRates({ Booking: folio.booking.id, Kind: kind, BusinessDate: date, Room: input.room, Qty: qty.toNumber() }, tax);
   const priced = await PRICED[kind === 'Item' || kind === 'Package' || kind === 'LateCheckOut' ? kind : 'Typed'](store, input, folio, ctx);
   const line = { ...base, ...priced.line };
   const [first, ...rest] = isDeduction(line) ? deductionLines(folio, { ...line, ...chargeNamed(folio, input.takenFrom) }) : [line];
@@ -44,7 +45,20 @@ export async function addCharge(store, input, ctx) {
   const steps = [newLine(ctx, chosen.line), ...rest.map((part) => newLine(ctx, part)), ...(priced.more ?? []).map((extra) => newLine(ctx, { ...base, ...extra }))];
   const total = await priceAll(store, steps);
   const notes = await notesFor(store, input, ctx, { line, listed: priced.listed, booking: folio.booking });
+  notes.push(...await givenDiscounts(store, input, ctx, folio.booking, steps));
   return command(ctx, [...steps, ...notes], { id: steps[0].id, line: steps[0].id, booking: folio.booking.id, total, choice: choiceOf([chosen]) });
+}
+
+const FOR_LATER = ['Item', 'Package', 'Restaurant', 'Other'];
+
+/** Something ordered for a later day of the stay counts as a sale of that day. */
+function dateFrom({ date }, kind, folio, ctx) {
+  if (isBlank(date)) return today(ctx);
+  const day = dayFrom(date, 'date', 'charge');
+  if (day < today(ctx)) fail(`${dayText(day)} is already over. Choose today or a later day.`, 'date');
+  if (day > today(ctx) && !FOR_LATER.includes(kind)) fail('Only an item, a package, a restaurant bill or another charge can be for a later day.', 'date');
+  if (day > today(ctx) && !folio.nights.some((night) => night.Night === day)) fail(`The guests have no room on ${dayText(day)}. Choose a night of their stay.`, 'date');
+  return day;
 }
 
 /** One line, or one for each setting of rates on the bill when the deduction is from all of it. */
@@ -292,8 +306,22 @@ export async function applyDiscount(store, input, ctx) {
   if (steps.length === 0) fail(chosen.length > 0 ? 'These charges already have the better discount.' : 'There is no charge here that this discount applies to.', 'lines');
   const added = steps.filter((s) => s.op === 'create');
   const change = dec(await priceAll(store, added)).sub(sumOf(lines.filter((l) => steps.some((s) => s.op === 'transition' && s.id === l.id)), 'LineTotal'));
-  steps.push(...await agreedDiscount(store, { ...input, reason }, ctx, folio.booking));
-  return command(ctx, steps, { id: folio.booking.id, booking: folio.booking.id, lines: lines.length, change: stored(change), choice: choiceOf(chosen) }, TOO_MANY);
+  steps.push(...await agreedDiscount(store, { ...input, reason }, ctx, folio.booking), ...await givenDiscounts(store, input, ctx, folio.booking, added));
+  if (discounts.length === 0) steps.push(note(ctx, { action: 'Discount taken off', ...billOf(folio.booking), detail: `${added.length} ${added.length === 1 ? 'charge' : 'charges'}${changeText(change)}`, reason: input.reason }, { staff: await staffOf(store, ctx) }));
+  return command(ctx, steps, {
+    id: folio.booking.id, booking: folio.booking.id, lines: lines.length, change: stored(change), choice: choiceOf(chosen), replaced: replacedDiscounts(lines, steps),
+  }, TOO_MANY);
+}
+
+/** The discounts these charges had until now and lose: [{ kind, percentOff, amountOff, charges, off }], so that a new one is never put in their place unseen. */
+function replacedDiscounts(lines, steps) {
+  const next = new Map(steps.filter((s) => s.op === 'create').map((s) => [s.data.Replaces, s.data]));
+  const lost = lines.filter((line) => next.has(line.id) && (line.DiscountKind ?? 'None') !== 'None');
+  const groups = groupBy(lost, (line) => [line.DiscountKind, line.PercentOff ?? '', line.AmountOff ?? ''].join('|'));
+  return [...groups.values()].map((same) => ({
+    kind: same[0].DiscountKind, percentOff: same[0].PercentOff ?? null, amountOff: same[0].AmountOff ?? null, charges: same.length,
+    off: stored(sumOf(same, 'LessVat').add(sumOf(same, 'StatutoryDiscount')).add(sumOf(same, 'OtherDiscount'))),
+  }));
 }
 
 /** The new discounts, plus the one of the other family the line already has: a senior who shows a card late may have a promo. */

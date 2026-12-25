@@ -188,7 +188,7 @@ await run('account', 'a customer buys now, pays later, and gets a statement', as
   await keep('accounts');
   await button(/^Open .*Marites|^Open Marites/, main).click();
   await sees('Sales not paid yet');
-  await sees('Bought on account');
+  await sees('Goods, charged to account');
   const owed = async () => Number((await main.getByText(/^Owed at the end:/).innerText()).replace(/[^\d.]/g, ''));
   await main.getByText(/^Owed at the end:/).waitFor();
   const before = await owed();
@@ -201,7 +201,7 @@ await run('account', 'a customer buys now, pays later, and gets a statement', as
   await keep('collect');
   await button('Save the payment', dialog).click();
   await closed();
-  await sees('Payment, thank you');
+  await sees('Received on account');
   await page.waitForFunction((was) => { const p = [...document.querySelectorAll('main p')].find((x) => x.textContent.startsWith('Owed at the end:')); return p && Number(p.textContent.replace(/[^\d.]/g, '')) !== was; }, before);
   assert.equal(Math.round((before - await owed()) * 100), 10000);
   await button('Print the statement').click();

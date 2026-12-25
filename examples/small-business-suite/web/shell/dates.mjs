@@ -47,6 +47,12 @@ export function showTime(instant, style = 'both') {
   return style === 'time' ? clock : `${showDate(dayOf(at), 'short')}, ${clock}`;
 }
 
+/** The time in the shop as a spreadsheet reads it, "2026-12-25 18:00". */
+export function stampOf(instant) {
+  const at = new Date(instant ?? NaN);
+  return Number.isNaN(at.getTime()) ? '' : new Date(at.getTime() + MANILA).toISOString().slice(0, 16).replace('T', ' ');
+}
+
 export const weekdayName = (day) => WEEKDAYS[weekdayOf(day)];
 
 export function datePresets(day) {

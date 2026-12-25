@@ -1,10 +1,9 @@
-import { html, Screen, Stack, Tabs, Button, Notice, Loading, KeyFigures, KeyFigure, useLoad, useState, dec, showDate, addDays, daysBetween } from '../../../shell/kit.mjs';
+import { html, Screen, Stack, Tabs, Button, Notice, Loading, KeyFigures, KeyFigure, useLoad, useKept, dec, showDate, addDays, daysBetween } from '../../../shell/kit.mjs';
 import { arrivals, bill, departures, housekeeping, inHouse } from '../reports.mjs';
 import { ListTable } from './list-table.mjs';
 import { NoShift, useShift } from './drawer.mjs';
-import { BOOKING_STATUS, BookingTag, flat, plural, named, numberColumn } from './common.mjs';
+import { BOOKING_STATUS, BookingTag, flat, plural, named, needsWork, numberColumn } from './common.mjs';
 
-const isReady = (r) => ['Clean', 'Inspected'].includes(r.state);
 const status = { key: 'state', title: 'Status', value: (r) => BOOKING_STATUS[r.state]?.label ?? r.state, render: (r) => html`<${BookingTag} state=${r.state} />` };
 const guest = { key: 'GuestName', title: 'Guest' };
 const room = { key: 'rooms', title: 'Room', value: (r) => (r.rooms ?? []).join(', ') };
@@ -43,7 +42,7 @@ export function Desk({ store, ctx, navigate }) {
   const read = useLoad(() => readDesk(store, day, ctx), [store, day]);
   const drawer = useShift(store, ctx);
   const { shift, own, loading } = drawer;
-  const [tab, setTab] = useState('coming');
+  const [tab, setTab] = useKept('tab', 'coming');
   return html`<${Screen} title="Front desk" sub=${`${showDate(day)}${shift ? `. ${named('Shift', shift.Number)}, drawer ${shift.Drawer}${shift.id === own?.id ? '' : ', of somebody else'}` : ''}`}
     more=${html`<${Button} main icon="plus" hotkey="F2" onClick=${() => navigate('hotel-new')}>New booking<//><${Button} icon="calendar" onClick=${() => navigate('hotel-calendar')}>Room calendar<//>`}>
     ${!loading && !shift && html`<${NoShift} drawer=${drawer} navigate=${navigate} />`}
@@ -56,7 +55,7 @@ function Today({ day, coming, leaving, staying, rooms, open, tab, setTab, naviga
   const going = leaving.filter((r) => r.state === 'InHouse');
   const late = staying.filter((r) => r.Departure < day);
   const paid = going.filter((r) => dec(r.balance || 0).isZero());
-  const toClean = rooms.filter((r) => !isReady(r)).length;
+  const toClean = rooms.filter(needsWork).length;
   const lists = {
     coming: [expected, [guest, number, room, leaves, nights, people, breakfast, owed], 'Nobody else is expected today'],
     leaving: [going, [guest, number, room, arrives, nights, breakfast, owed], 'Nobody else is leaving today'],

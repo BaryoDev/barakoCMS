@@ -2,7 +2,8 @@
 import { cmp, dayFrom, dec, fail, getOne, listAll, stored, today } from '../commands/common.mjs';
 import { dayFigures, drawerFigures } from '../../shared/drawer.mjs';
 import { unusualPrices } from './prices.mjs';
-import { withNames } from './shift.mjs';
+import { differencesInWords } from '../commands/shifts.mjs';
+import { countedOf, differencesOf, withNames } from './shift.mjs';
 import { dayOfStays } from './stays.mjs';
 import { fromTill, kindRows, lineTotals, roomMoney, saysVat, share, trueAmounts } from './reading.mjs';
 
@@ -32,10 +33,11 @@ async function moneyOf(store, shifts) {
   const payments = figures.flatMap((f) => f.payments);
   return {
     shifts: ordered.map((shift, i) => {
+      const differences = differencesOf(countedOf(shift), figures[i].expected);
       const counted = shift.state === 'Closed' ? shift.CountedCash : null;
       return {
         id: shift.id, number: shift.Number, drawer: shift.Drawer, cashier: named.get(shift.Cashier) ?? '', state: shift.state, openingCash: shift.OpeningCash,
-        expectedCash: figures[i].expectedCash, countedCash: counted, overShort: counted === null ? null : stored(dec(counted).sub(figures[i].expectedCash)),
+        expectedCash: figures[i].expectedCash, countedCash: counted, overShort: counted === null ? null : stored(dec(counted).sub(figures[i].expectedCash)), differences, expected: figures[i].expected, counted: countedOf(shift), differenceWords: differencesInWords(differences),
       };
     }),
     ...dayFigures(ordered, figures),

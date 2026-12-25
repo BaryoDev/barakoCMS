@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PasswordFile, SetupError, lifecycleSettings, makePassword, readRooms, readStaff, setUpBusiness } from '../tools/setup-business.mjs';
+import { PasswordFile, SetupError, aboutOnePerson, lifecycleSettings, makePassword, readRooms, readStaff, setUpBusiness } from '../tools/setup-business.mjs';
 import { UpgradeStopped, upgradePackage } from '../tools/upgrade-package.mjs';
 import { FakeServer } from './fixtures/fake-server.mjs';
 
@@ -39,8 +39,9 @@ function fakeServer(kind) {
   const admin = { id: '99999999-9999-4999-8999-999999999999', name: 'admin', roles: ['Owner'] };
   const packageDocument = packageOf(kind);
   const server = new FakeServer(packageDocument, { users: [admin], selfTransitions: {} });
-  const seen = { types: storedTypes(packageDocument), blockers: [], changes: [], refuseInstall: false, state: null, installed: null, members: new Map(), passwords: new Map(), names: new Map(), writes: 0 };
+  const seen = { types: storedTypes(packageDocument), blockers: [], changes: [], refuseInstall: false, state: null, installed: null, members: new Map(), locked: new Set(), passwords: new Map(), names: new Map(), writes: 0 };
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
+  const idOf = (email) => server.users.find((candidate) => candidate.name === email)?.id;
   const routes = {
     'POST /api/config/packages/plan': ({ document }) => json({
       package: { hash: 'h1', state: seen.state ?? (seen.installed === null ? 'none' : seen.installed === document.package.name ? 'same' : 'other-package') },
@@ -54,6 +55,8 @@ function fakeServer(kind) {
     },
     'GET /api/content-types': () => json({ items: structuredClone(seen.types), hasNextPage: false }),
     'GET /api/tenants/members/roles': () => json({ items: Object.keys(packageDocument.roles).map((name) => ({ id: `role-${name}`, name })) }),
+    'GET /api/tenants/members': () => json({ items: [...seen.members].map(([email, roleIds]) => ({ userId: idOf(email), email, roleIds })) }),
+    'GET /api/users': () => json({ items: [...seen.members.keys()].map((email) => ({ id: idOf(email), email, ...(seen.locked.has(idOf(email)) && { blocked: true }) })) }),
     'POST /api/tenants/members': ({ email, roleIds }) => {
       seen.writes++;
       seen.members.set(email, roleIds);
@@ -69,6 +72,8 @@ function fakeServer(kind) {
     if (route) return route(options.body && JSON.parse(options.body));
     const change = /^\/api\/content-types\/([^/]+)\/(lifecycle|fields)$/.exec(url.pathname);
     if (change) return changeType(seen, change, options, json);
+    const lock = /^\/api\/users\/([^/]+)\/(block|unblock)$/.exec(url.pathname);
+    if (lock) { seen.locked[lock[2] === 'block' ? 'add' : 'delete'](lock[1]); return json({}); }
     if (/^\/api\/users\/[^/]+\/password$/.test(url.pathname)) {
       seen.writes++;
       seen.passwords.set(url.pathname.split('/')[3], JSON.parse(options.body).newPassword);
@@ -149,6 +154,26 @@ test('A run that stopped before the staff entry was made finishes that account n
   assert.equal(rest.length, 6);
   const liza = server.users.find((user) => user.name === 'liza@staff.invalid');
   assert.equal(first, `liza,${seen.passwords.get(liza.id)}`);
+}));
+
+test('Somebody who left is locked out with one command, and only the staff list of a server that has the fields says so', () => withServer('hotel', async ({ server, seen, plan, tell }) => {
+  await setUpBusiness(plan, tell);
+  const carla = async () => (await server.store.list('staff')).find(({ data }) => data.SignIn === 'carla').data;
+  assert.deepEqual([(await carla()).Role, seen.locked.size], ['Front desk', 0]);
+  const told = await aboutOnePerson(plan, 'left', 'Carla');
+  assert.equal(seen.locked.size, 1);
+  assert.match(told.join(' '), /can no longer sign in as carla.*marked as having left/);
+  assert.equal((await carla()).Inactive, true);
+  assert.ok((await carla()).SignInLockedAt);
+  await aboutOnePerson(plan, 'back', 'carla');
+  assert.deepEqual([seen.locked.size, (await carla()).Inactive, (await carla()).SignInLockedAt], [0, false, undefined]);
+
+  const staff = seen.types.find(({ name }) => name === 'staff');
+  staff.fields = staff.fields.filter(({ name }) => name !== 'SignInLockedAt');
+  assert.match((await aboutOnePerson(plan, 'left', 'carla')).join(' '), /can no longer sign in as carla.*older edition, so Setup, Staff cannot show this/);
+  assert.deepEqual([seen.locked.size, (await carla()).Inactive], [1, false]);
+  await assert.rejects(aboutOnePerson(plan, 'left', 'liza'), stops(/liza is the only owner who can sign in/));
+  await assert.rejects(aboutOnePerson(plan, 'left', 'nobody'), stops(/Nobody signs in as nobody/));
 }));
 
 test('A server with another package is left alone, and a shop has no rooms', () => withServer('shop', async ({ seen, server, plan, tell }) => {

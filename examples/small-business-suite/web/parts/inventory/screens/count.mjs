@@ -1,4 +1,4 @@
-import { html, Button, Checkbox, Choice, Columns, DataTable, Form, Loading, Notice, QuantityInput, Row, Select, Stack, Tabs, TextInput, checkQuantity, qty, useForm, useLoad, useState } from '../../../shell/kit.mjs';
+import { html, Button, Checkbox, Choice, Columns, DataTable, Form, Loading, Notice, QuantityInput, Row, Select, Stack, Tabs, TextInput, checkQuantity, qty, useForm, useLoad, useKept, useState } from '../../../shell/kit.mjs';
 import { staffOf } from '../../hotel/commands/rooms.mjs';
 import { recordCount } from '../commands.mjs';
 import { isBlank, listAll } from '../commands/common.mjs';
@@ -19,7 +19,7 @@ export const Count = (props) => (props.params.id ? html`<${OneCount} key=${props
 
 function CountStart(props) {
   const { store, navigate } = props;
-  const [tab, setTab] = useState('now');
+  const [tab, setTab] = useKept('tab', 'now');
   const read = useLoad(() => readCounts(store), [store]);
   const waiting = read.value?.open ?? 0;
   return html`<${Page} title="Count stock" sub="Count what is on the shelf and type it. Only what you typed is saved, so you can count a part at a time.">

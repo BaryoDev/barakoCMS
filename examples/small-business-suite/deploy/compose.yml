@@ -119,7 +119,8 @@ services:
     env_file: ../package/dist/self-transitions.example.txt
     environment:
       ASPNETCORE_ENVIRONMENT: Production
-      ConnectionStrings__DefaultConnection: Host=postgres;Database=barako_cms;Username=barako_app;Password=${DB_APP_PASSWORD:?set DB_APP_PASSWORD in settings.txt}
+      # PostgreSQL takes 100 connections. Below that, a crowd of requests waits a moment instead of failing.
+      ConnectionStrings__DefaultConnection: Host=postgres;Database=barako_cms;Username=barako_app;Password=${DB_APP_PASSWORD:?set DB_APP_PASSWORD in settings.txt};Maximum Pool Size=80
       JWT__Key: ${JWT_SECRET:?set JWT_SECRET in settings.txt}
       InitialAdmin__Username: admin
       InitialAdmin__Password: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in settings.txt}

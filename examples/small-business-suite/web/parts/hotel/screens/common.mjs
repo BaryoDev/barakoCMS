@@ -1,4 +1,4 @@
-import { html, useList, useLoad, StatusTag, dec, showDate, daysBetween } from '../../../shell/kit.mjs';
+import { html, useList, useLoad, StatusTag, dec, sum, showDate, daysBetween, today } from '../../../shell/kit.mjs';
 
 export const DESK = ['Front desk', 'Supervisor'];
 export const MANAGERS = ['Supervisor'];
@@ -19,6 +19,8 @@ export const ROOM_STATE = {
   Cleaning: { label: 'Being cleaned', tone: 'info' },
   OutOfOrder: { label: 'Out of order', tone: 'bad' },
 };
+/** Work for housekeeping: a room that is not ready, or one whose guest slept there and stays on. */
+export const needsWork = (room) => !['Clean', 'Inspected'].includes(room.state) || Boolean(room.stayClean);
 export const SOURCES = [
   { value: 'WalkIn', label: 'Walk in' }, { value: 'Phone', label: 'Phone' }, { value: 'Online', label: 'Online' },
   { value: 'Agent', label: 'Agent' }, { value: 'Other', label: 'Other' },
@@ -28,11 +30,14 @@ export const CHARGE_KINDS = {
   Function: 'Function room', Package: 'Package', Restaurant: 'Restaurant', Other: 'Other', Deduction: 'Deduction',
 };
 export const DISCOUNT_KINDS = { None: 'None', Senior: 'Senior', PWD: 'PWD', Athlete: 'Athlete', SoloParent: 'Solo parent', Promo: 'Promo', Manual: 'Other discount' };
-export const PAYMENT_KINDS = { Payment: 'Payment', Deposit: 'Deposit', DepositUse: 'Deposit used', DepositReturn: 'Deposit returned', Refund: 'Refund', OnAccount: 'Charged to account' };
+export const PAYMENT_KINDS = { Payment: 'Payment', Deposit: 'Deposit', DepositUse: 'Deposit used', DepositReturn: 'Deposit returned', Refund: 'Refund', OnAccount: 'Received on account' };
 export const GIVEN_BACK = ['DepositReturn', 'Refund'];
 export const METHOD_KINDS = {
   Cash: 'Cash', Card: 'Card', Cheque: 'Cheque', EWallet: 'E-wallet', BankTransfer: 'Bank transfer', OnCredit: 'On credit', FromDeposit: 'From the deposit', ToRoom: 'To a room',
 };
+const ON_CREDIT = { Payment: 'Charged to account', Refund: 'Taken off the account' };
+/** No money changes hands when a bill goes on account. It comes in later, and is then received on account. */
+export const paymentName = (p) => (p.MethodKind === 'OnCredit' && ON_CREDIT[p.Kind]) || PAYMENT_KINDS[p.Kind] || p.Kind;
 export const paidBy = (p) => (p.methodName && p.methodName !== p.MethodKind ? p.methodName : METHOD_KINDS[p.MethodKind] ?? p.MethodKind);
 
 const tag = (map, value) => {
@@ -44,7 +49,20 @@ export const RoomTag = ({ state }) => tag(ROOM_STATE, state);
 
 export const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 export const nightsText = (from, to) => plural(daysBetween(from, to), 'night');
-export const stayText = (from, to) => (from === to ? `${showDate(from, 'short')}, left the same day` : `${showDate(from, 'short')} to ${showDate(to, 'short')}, ${nightsText(from, to)}`);
+/** What the payments of a bill put on the guest's account, and what came in for it since. Nothing of this is money in the drawer on the day of the bill. */
+export function accountOf(payments) {
+  const all = (test) => sum(payments.filter(test).map((p) => p.Amount));
+  const owed = (kind) => all((p) => p.Kind === kind && p.MethodKind === 'OnCredit');
+  return { charged: owed('Payment').sub(owed('Refund')), received: all((p) => p.Kind === 'OnAccount') };
+}
+
+const yearOf = (day) => String(day).slice(0, 4);
+/** The year is said only when it is not this one. */
+export const dayText = (day) => showDate(day, yearOf(day) === yearOf(today()) ? 'short' : 'plain');
+export const daysText = (from, to) => (yearOf(from) === yearOf(to) ? `${showDate(from, 'short')} to ${dayText(to)}` : `${showDate(from, 'plain')} to ${showDate(to, 'plain')}`);
+export const stayText = (from, to) => (from === to ? `${dayText(from)}, left the same day` : `${daysText(from, to)}, ${nightsText(from, to)}`);
+/** On paper, which is kept for years. */
+export const paperStay = (from, to) => (from === to ? `${showDate(from, 'plain')}, left the same day` : `${showDate(from, 'plain')} to ${showDate(to, 'plain')}, ${nightsText(from, to)}`);
 export const above = (x) => dec(x || 0).cmp(0) > 0;
 export const below = (x) => dec(x || 0).cmp(0) < 0;
 export const isManager = (ctx) => ['owner', 'admin', 'supervisor'].includes(String(ctx.user.role ?? '').toLowerCase());
