@@ -356,8 +356,12 @@ run parked by a newer node is not resumed by it.
 
 Fast public search is off until an operator runs the `search-signatures` command. No migration file creates its
 objects, `db-migrate` does not, and a new database starts without them. This release installs and fills the tables.
-Search does not read them yet, so answers are the same with or without them, and an entry saved after a run waits
-unsigned until the command runs again.
+Search does not read them yet, so answers are the same with or without them.
+
+An API started after a run signs each entry as it saves it, in the same transaction. It looks for the tables when
+`ApplyMartenSchemaAsync` runs at start, so restart it after the first run. An entry saved by a process that has not
+made that check waits unsigned for the next run. So does an entry that code saves for a tenant other than its
+session's (`ForTenant`). Run the command again after the restart to sign what was saved in between.
 
 ```bash
 docker compose run --rm --no-deps app search-signatures
@@ -416,8 +420,10 @@ when they are there but cannot be used. A migration of your own that lifts `FORC
 table to change entries across tenants has to lift it on `barako_search_sigs` too, and force it again, or its write is
 refused by the policy of the signature table.
 
-To remove all of it, stop the API and run `rollback-content-search.sql`, then start it again. The entries are not
-touched:
+To remove all of it, stop the API and run `rollback-content-search.sql`, then start it again. Stop it first: if the
+file runs while an API that found the tables at start is up, every save that creates or changes an entry fails until
+that API is restarted. `rollback-content-list-columns.sql` drops these tables too, with the same effect. The entries
+are not touched:
 
 ```bash
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f migrations/6.0.0/rollback-content-search.sql

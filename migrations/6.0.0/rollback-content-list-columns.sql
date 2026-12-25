@@ -13,7 +13,9 @@
 -- rollback-content-search.sql drops.
 --
 -- LOCK: dropping the columns takes an exclusive lock for a moment. It does not rewrite the table. Stop
--- the API first.
+-- the API first, every node of it. This file drops the fast search tables, so if it runs while an API
+-- that found them at start is up, every save that creates or changes an entry fails until that API is
+-- restarted.
 --
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f migrations/6.0.0/rollback-content-list-columns.sql
 --
