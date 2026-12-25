@@ -48,7 +48,9 @@ internal sealed record PersonKey(string Key, string MiddleName, string Suffix, D
         };
     }
 
-    private string LastName { get; init; } = string.Empty;
+    public string LastName { get; private init; } = string.Empty;
+
+    public string FirstName => string.Concat(FirstNames);
 
     private IReadOnlyList<string> FirstNames { get; init; } = [];
 
@@ -63,8 +65,8 @@ internal sealed record PersonKey(string Key, string MiddleName, string Suffix, D
             return null;
         }
 
-        string mine = string.Concat(FirstNames);
-        string theirs = string.Concat(other.FirstNames);
+        string mine = FirstName;
+        string theirs = other.FirstName;
         bool sameFirst = mine == theirs;
         if (BirthDate != other.BirthDate)
         {
@@ -134,6 +136,9 @@ internal sealed record PersonKey(string Key, string MiddleName, string Suffix, D
     /// <summary>The later dates that one wrong day, month, year or tenth year makes of this one.</summary>
     public static IEnumerable<DateOnly> OneStepLater(DateOnly date) =>
         new[] { date.AddDays(1), date.AddMonths(1), date.AddYears(1), date.AddYears(Decade) }.Where((d, i) => i == 0 || d.Day == date.Day);
+
+    public static IEnumerable<DateOnly> OneStepEarlier(DateOnly date) =>
+        new[] { date.AddDays(-1), date.AddMonths(-1), date.AddYears(-1), date.AddYears(-Decade) }.Where((d, i) => i == 0 || d.Day == date.Day);
 
     /// <summary>True when the shorter list is the longer one with some names left out.</summary>
     private static bool IsPartOf(IReadOnlyList<string> some, IReadOnlyList<string> all)

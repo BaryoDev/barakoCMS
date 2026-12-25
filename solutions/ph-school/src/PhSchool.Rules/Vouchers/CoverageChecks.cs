@@ -13,6 +13,8 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, GrantCh
         .Where(l => l.Status == BillingLineStatus.Cancelled && l.SchoolYear == index.Year)
         .ToLookup(l => (l.LearnerId, l.ProgrammeId), l => l.Id);
 
+    private Birthdays? _birthdays;
+
     public void GranteesNotBilled()
     {
         foreach (IGrouping<string, VoucherGrant> programme in index.Grants
@@ -214,10 +216,15 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, GrantCh
 
     /// <summary>Billed learners who may be the child of this grant under another record.</summary>
     private IEnumerable<string> BilledAlike(string learner) =>
-        index.OpenCases
+        index.BilledLookAlikes(learner).Where(c => !c.Blocked)
+            .Concat(Birthdays.Near(index.People[learner].BirthDate).Where(c =>
+                !index.AreTwoChildren(c.LearnerId, learner) && index.People[c.LearnerId].AlmostLike(index.People[learner]) is { IsStrong: true }))
             .Select(c => c.LearnerId)
-            .Where(id => id != learner && !index.AreTwoChildren(id, learner)
-                && (index.LooksLikeOneChild(id, learner) || index.People[id].AlmostLike(index.People[learner]) is { IsStrong: true }));
+            .Where(id => id != learner)
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal);
+
+    private Birthdays Birthdays => _birthdays ??= new Birthdays(index);
 
     private void AddNotBilled(string programme, List<VoucherGrant> grants, string problem)
     {

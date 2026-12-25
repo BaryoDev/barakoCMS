@@ -49,6 +49,7 @@ public static class VoucherCheck
         grants.GradeLevels();
         grants.CertificateNumbers();
         identity.LearnerReferenceNumbers();
+        identity.BirthDatesFilledIn();
         identity.BirthDates();
         identity.ProbableDuplicates();
         identity.LookAlikes();

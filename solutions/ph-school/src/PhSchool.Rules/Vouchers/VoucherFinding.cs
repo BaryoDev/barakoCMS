@@ -58,6 +58,7 @@ public static class VoucherCodes
     public const string PresentAfterLeaving = "VCH-PRESENT-AFTER-LEAVING";
     public const string GradeDoesNotFollow = "VCH-GRADE-DOES-NOT-FOLLOW";
     public const string BirthDateNotPossible = "VCH-BIRTH-DATE-NOT-POSSIBLE";
+    public const string ManyBornOnOneDay = "VCH-MANY-BORN-ON-ONE-DAY";
     public const string TwoEnrolments = "VCH-TWO-ENROLMENTS";
     public const string AttendanceNotPossible = "VCH-ATTENDANCE-NOT-POSSIBLE";
 

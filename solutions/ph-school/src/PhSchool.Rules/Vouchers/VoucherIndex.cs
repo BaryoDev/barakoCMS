@@ -100,9 +100,11 @@ internal sealed class VoucherIndex
 
     public IEnumerable<string> ProgrammesBilledFor(string learnerId) => _programmesBilled[learnerId];
 
-    /// <summary>Other billed learners who may be the same child.</summary>
-    public IEnumerable<LearnerCase> BilledLookAlikes(LearnerCase learner) =>
-        _casesByPerson[People[learner.LearnerId].Key].Where(c => c != learner && LooksLikeOneChild(c.LearnerId, learner.LearnerId));
+    /// <summary>Other billed learners who may be the same child, or nobody when so many share the name and birth date that it says nothing.</summary>
+    public IEnumerable<LearnerCase> BilledLookAlikes(string learnerId) =>
+        _casesByPerson[People[learnerId].Key] is var same && same.Count() > Birthdays.MostOfOneName
+            ? []
+            : same.Where(c => c.LearnerId != learnerId && LooksLikeOneChild(c.LearnerId, learnerId));
 
     /// <summary>Somebody compared the two and wrote down that they are two children.</summary>
     public bool AreTwoChildren(string learner, string other) => _twoChildren.Contains((learner, other));

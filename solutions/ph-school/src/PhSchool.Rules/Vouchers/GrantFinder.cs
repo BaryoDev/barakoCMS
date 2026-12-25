@@ -27,6 +27,9 @@ internal sealed class GrantFinder
             .ToLookup(g => index.WellFormedLrn(g.LearnerId)!, StringComparer.Ordinal);
     }
 
+    /// <summary>A number or a person that so many grants share was filled in for all of them, and points at none.</summary>
+    private static IEnumerable<VoucherGrant> Few(IEnumerable<VoucherGrant> grants) => grants.Count() > Birthdays.MostOfOneName ? [] : grants;
+
     public string Hint(LearnerCase learner) => Hint(Matching(learner));
 
     public static string Hint(IReadOnlyList<VoucherGrant> found) => found.Count == 0
@@ -37,12 +40,12 @@ internal sealed class GrantFinder
     public IReadOnlyList<VoucherGrant> Matching(LearnerCase learner)
     {
         IEnumerable<VoucherGrant> candidates = _byLearner[learner.LearnerId]
-            .Concat(learner.Lines.Select(l => Number.Normal(l.CertificateNumber)).OfType<string>().Distinct().SelectMany(n => _byCertificate[n]));
+            .Concat(learner.Lines.Select(l => Number.Normal(l.CertificateNumber)).OfType<string>().Distinct().SelectMany(n => Few(_byCertificate[n])));
         if (_index.People.TryGetValue(learner.LearnerId, out PersonKey? person))
         {
             candidates = candidates
-                .Concat(_byPerson[person.Key].Where(g => _index.LooksLikeOneChild(g.LearnerId, learner.LearnerId)))
-                .Concat(_index.WellFormedLrn(learner.LearnerId) is { } lrn ? _byLrn[lrn] : []);
+                .Concat(Few(_byPerson[person.Key]).Where(g => _index.LooksLikeOneChild(g.LearnerId, learner.LearnerId)))
+                .Concat(_index.WellFormedLrn(learner.LearnerId) is { } lrn ? Few(_byLrn[lrn]) : []);
         }
 
         List<VoucherGrant> found = [.. candidates.Distinct()];
