@@ -10,6 +10,7 @@ namespace PhSchool.Rules.Vouchers;
 /// <remarks><c>Key</c>: Name and birth date, with day and month in one order so that a swap still matches.</remarks>
 internal sealed record PersonKey(string Key, string MiddleName, string Suffix, DateOnly BirthDate)
 {
+    private const int Decade = 10;
     private const int LongEnoughForATypingError = 4;
 
     private static readonly Dictionary<string, string> Spellings = new(StringComparer.Ordinal)
@@ -83,6 +84,8 @@ internal sealed record PersonKey(string Key, string MiddleName, string Suffix, D
             return !Agree(Initial(MiddleName), Initial(other.MiddleName)) ? null
                 : IsPartOf(FirstNames, other.FirstNames) || IsPartOf(other.FirstNames, FirstNames)
                     ? new Likeness("One of them has a first name more than the other, and the rest of the name is the same.", IsStrong: true)
+                : FirstNames.Order(StringComparer.Ordinal).SequenceEqual(other.FirstNames.Order(StringComparer.Ordinal))
+                    ? new Likeness("Their first names are the same in another order, and the rest of the name is the same.", IsStrong: true)
                 : IsOneLetterApart(mine, theirs) ? new Likeness("Their first names are one letter apart, and the rest of the name is the same. Twins can have names this close.", IsStrong: false)
                 : null;
         }
@@ -116,20 +119,21 @@ internal sealed record PersonKey(string Key, string MiddleName, string Suffix, D
             return null;
         }
 
-        string apart = later == first.AddDays(1) ? "day" : first.Year == later.Year ? "month" : "year";
+        bool isTenYears = later == first.AddYears(Decade);
+        string apart = isTenYears ? "ten years" : later == first.AddDays(1) ? "one day" : first.Year == later.Year ? "one month" : "one year";
         if (LastName == other.LastName && mine == theirs)
         {
-            return new Likeness($"Their names are the same, and their birth dates are one {apart} apart.", IsStrong: MiddleName.Length > 0 && MiddleName == other.MiddleName);
+            return new Likeness($"Their names are the same, and their birth dates are {apart} apart.", IsStrong: MiddleName.Length > 0 && MiddleName == other.MiddleName);
         }
 
-        return (LastName == other.LastName && IsOneLetterApart(mine, theirs)) || (mine == theirs && IsOneLetterApart(LastName, other.LastName))
-            ? new Likeness($"Their names are one letter apart, and their birth dates are one {apart} apart.", IsStrong: false)
+        return !isTenYears && ((LastName == other.LastName && IsOneLetterApart(mine, theirs)) || (mine == theirs && IsOneLetterApart(LastName, other.LastName)))
+            ? new Likeness($"Their names are one letter apart, and their birth dates are {apart} apart.", IsStrong: false)
             : null;
     }
 
-    /// <summary>The later dates that one wrong day, month or year makes of this one.</summary>
+    /// <summary>The later dates that one wrong day, month, year or tenth year makes of this one.</summary>
     public static IEnumerable<DateOnly> OneStepLater(DateOnly date) =>
-        new[] { date.AddDays(1), date.AddMonths(1), date.AddYears(1) }.Where((d, i) => i == 0 || d.Day == date.Day);
+        new[] { date.AddDays(1), date.AddMonths(1), date.AddYears(1), date.AddYears(Decade) }.Where((d, i) => i == 0 || d.Day == date.Day);
 
     /// <summary>True when the shorter list is the longer one with some names left out.</summary>
     private static bool IsPartOf(IReadOnlyList<string> some, IReadOnlyList<string> all)

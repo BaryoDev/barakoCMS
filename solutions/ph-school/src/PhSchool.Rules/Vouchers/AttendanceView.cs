@@ -52,6 +52,23 @@ internal sealed class AttendanceView
             ? months.Where(m => m.Value.Present > 0).Select(m => (DateOnly?)m.Key).LastOrDefault()
             : null;
 
+    public DateOnly? FirstMonthPresent(string learnerId) =>
+        _own.TryGetValue(learnerId, out SortedDictionary<DateOnly, (int SchoolDays, int Present)>? months)
+            ? months.Where(m => m.Value.Present > 0).Select(m => (DateOnly?)m.Key).FirstOrDefault()
+            : null;
+
+    /// <summary>Months with a day present that lie wholly after the learner left.</summary>
+    public IReadOnlyList<DateOnly> MonthsPresentAfter(string learnerId, DateOnly left) =>
+        _own.TryGetValue(learnerId, out SortedDictionary<DateOnly, (int SchoolDays, int Present)>? months)
+            ? [.. months.Where(m => m.Value.Present > 0 && m.Key > left).Select(m => m.Key)]
+            : [];
+
+    /// <summary>School days recorded while enrolled before the first month with a day present, up to <paramref name="until"/>.</summary>
+    public int DaysBeforeFirstPresent(string learnerId, DateOnly until) =>
+        FirstMonthPresent(learnerId) is { } first
+            ? DaysFiled(learnerId).Where(m => m.Key < first && m.Key <= until).Sum(m => m.Value)
+            : 0;
+
     /// <summary>School days the section or the learner's own rows record while enrolled, when no day present is recorded.</summary>
     public int DaysWithoutEverAttending(string learnerId) =>
         !HasRows(learnerId) || LastMonthPresent(learnerId) is not null

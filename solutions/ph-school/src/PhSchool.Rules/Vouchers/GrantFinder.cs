@@ -27,7 +27,14 @@ internal sealed class GrantFinder
             .ToLookup(g => index.WellFormedLrn(g.LearnerId)!, StringComparer.Ordinal);
     }
 
-    public string Hint(LearnerCase learner)
+    public string Hint(LearnerCase learner) => Hint(Matching(learner));
+
+    public static string Hint(IReadOnlyList<VoucherGrant> found) => found.Count == 0
+        ? string.Empty
+        : $" {Text.Named("Grant", found.Select(g => g.Id))} of {Text.Named("learner", found.Select(g => g.LearnerId))} {Text.Verb(found.Count, "matches it and is", "match it and are")} not billed.";
+
+    /// <summary>Grants that nobody billed and that are probably the one behind these lines.</summary>
+    public IReadOnlyList<VoucherGrant> Matching(LearnerCase learner)
     {
         IEnumerable<VoucherGrant> candidates = _byLearner[learner.LearnerId]
             .Concat(learner.Lines.Select(l => Number.Normal(l.CertificateNumber)).OfType<string>().Distinct().SelectMany(n => _byCertificate[n]));
@@ -40,8 +47,6 @@ internal sealed class GrantFinder
 
         List<VoucherGrant> found = [.. candidates.Distinct()];
         _index.ExplainedGrants.UnionWith(found.Select(g => g.Id));
-        return found.Count == 0
-            ? string.Empty
-            : $" {Text.Named("Grant", found.Select(g => g.Id))} of {Text.Named("learner", found.Select(g => g.LearnerId))} {Text.Verb(found.Count, "matches it and is", "match it and are")} not billed.";
+        return found;
     }
 }

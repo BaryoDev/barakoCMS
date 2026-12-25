@@ -52,6 +52,7 @@ public class WhatWasSilentTests
         TestSchool school = WithTwoCutOffs(new DateOnly(2027, 10, 20));
         school.Lines.RemoveAll(l => l.Instalment == 2);
         school.Summarise();
+        school.AsOf = new DateOnly(2027, 11, 20);
 
         VoucherFinding finding = Only(school, VoucherCodes.InstalmentNotBilled);
 
@@ -83,6 +84,8 @@ public class WhatWasSilentTests
         TestSchool.Remove(school.Lines, l => l.LearnerId == id && l.Instalment == 2);
         TestSchool.Remove(school.Attendance, a => a.LearnerId == id && a.Month.Month == 10);
         school.EditEnrolment(id, e => e with { Status = EnrolmentStatus.TransferredOut, LeftOn = new DateOnly(2027, 10, 5) });
+        Centavos billed = school.Lines.Single(l => l.LearnerId == id).Amount;
+        TestSchool.Edit(school.Credits, c => c.LearnerId == id, c => c with { Amount = billed });
         school.Summarise();
 
         school.Problems().Should().BeEmpty();

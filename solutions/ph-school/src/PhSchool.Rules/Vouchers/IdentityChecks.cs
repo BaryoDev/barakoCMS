@@ -249,7 +249,7 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
                 $"{Text.LinesFirst(repeated)} are for the same programme and the same instalment.",
                 (tooEarly is { } cutOff
                     ? $"Look at the bills the lines are on and at the programme's list first. The cut-off of the other instalment is {Text.Day(cutOff)}, so a wrong number is not likely, and changing it would hide a double claim. If the lines really bill the same part, cancel the extra one"
-                    : "Look at the instalment number of each line first, and correct it if one is for another instalment. If the lines really bill the same part, cancel the extra one")
+                    : "Look at the instalment number of each bill first, and correct it if the whole bill is for another instalment. If the lines really bill the same part, cancel the extra one")
                 + (paidAgain > Centavos.Zero ? $", and once the bank record shows it was paid twice, the money for it goes back: PHP {paidAgain}." : ".")
                 + " The amounts for this learner are checked after that.");
         }
@@ -277,7 +277,7 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
                 Ref.Cases(group),
                 $"{group.Count} billed learner records may be the same child.",
                 $"Learners {Text.Ids(group.Select(c => c.LearnerId))} have the same name and birth date, or day and month swapped, but different numbers.",
-                "Compare the birth certificates. If it is one child, keep one record and cancel the other line. If they are two children, write on the learner record who checked it and when, and this is not asked again.");
+                IfItIsOneChild(group));
         }
     }
 
@@ -288,13 +288,13 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
     public void LookAlikes()
     {
         // Records with one name are already one finding, so one of them is enough here.
-        Dictionary<(DateOnly Born, Sex Sex), List<LearnerCase>> byDay = index.OpenCases
+        Dictionary<DateOnly, List<LearnerCase>> byDay = index.OpenCases
             .Where(c => !c.NeverAttended && !c.CountedElsewhere)
-            .GroupBy(c => (c.Learner!.BirthDate, c.Learner.Sex))
+            .GroupBy(c => c.Learner!.BirthDate)
             .ToDictionary(g => g.Key, g => g.DistinctBy(c => (index.People[c.LearnerId].Key, index.People[c.LearnerId].MiddleName)).ToList());
-        foreach (((DateOnly born, Sex sex), List<LearnerCase> learners) in byDay)
+        foreach ((DateOnly born, List<LearnerCase> learners) in byDay)
         {
-            foreach (LearnerCase other in PersonKey.OneStepLater(born).SelectMany(d => byDay.GetValueOrDefault((d, sex)) ?? []))
+            foreach (LearnerCase other in PersonKey.OneStepLater(born).SelectMany(d => byDay.GetValueOrDefault(d) ?? []))
             {
                 learners.ForEach(l => AskAbout(l, other));
             }
@@ -316,13 +316,53 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
             return;
         }
 
+        // Sex is one letter and often mistyped, but a boy and a girl with names this close are mostly brother and sister.
+        bool isSameSex = a.Learner!.Sex == b.Learner!.Sex;
+        if (!isSameSex && !likeness.IsStrong)
+        {
+            return;
+        }
+
         log.Add(
             VoucherCodes.MaybeSameChild,
-            likeness.IsStrong ? FindingSeverity.Warning : FindingSeverity.Info,
+            likeness.IsStrong && isSameSex ? FindingSeverity.Warning : FindingSeverity.Info,
             Ref.Cases([a, b]),
             $"Are learners {Text.Ids([a.LearnerId, b.LearnerId])} the same child?",
-            $"Both are billed, with the same sex{(a.Learner!.BirthDate == b.Learner!.BirthDate ? " and birth date" : string.Empty)}. {likeness.Words}",
-            "Compare the birth certificates. If it is one child, keep one record and cancel the other line. If they are two children, write on the learner record who checked it and when, and this is not asked again.");
+            $"Both are billed, with {(isSameSex ? "the same sex" : "another sex")}{(a.Learner.BirthDate == b.Learner.BirthDate ? " and the same birth date" : string.Empty)}. {likeness.Words}",
+            IfItIsOneChild([a, b]));
+    }
+
+    private string IfItIsOneChild(List<LearnerCase> records)
+    {
+        List<long> kept = [.. records.Select(c => Math.Max(c.ProgrammeIds.Sum(p => receipts.Kept(c.LearnerId, p, c.LinesOf(p)).Value), 0))];
+        Centavos again = new(kept.Sum() - kept.Max());
+        return "Compare the birth certificates. If it is one child, keep one record. Cancel the other line, end the other grant, and take its subsidy credit off the account with a dated entry"
+            + (again > Centavos.Zero ? $". The programme then paid PHP {again} twice, so ask the programme office how it goes back" : string.Empty)
+            + ". If they are two children, write on the learner record who checked it and when, and this is not asked again.";
+    }
+
+    /// <summary>A birth date that no learner can have. The finding never repeats the date.</summary>
+    public void BirthDates()
+    {
+        PolicyValue<AgeRange> ages = index.Records.Settings.LearnerAges;
+        foreach (LearnerCase learner in index.OpenCases)
+        {
+            int age = index.Year.StartYear - learner.Learner!.BirthDate.Year;
+            if (age >= ages.Value.Youngest && age <= ages.Value.Oldest)
+            {
+                continue;
+            }
+
+            log.AddByRule(
+                VoucherCodes.BirthDateNotPossible,
+                ages,
+                "range of ages",
+                [Ref.Learner(learner.LearnerId)],
+                $"The birth date of learner {learner.LearnerId} cannot be right.",
+                $"It would make the learner {(age < ages.Value.Youngest ? $"younger than {ages.Value.Youngest}" : $"older than {ages.Value.Oldest}")} in the year the school year starts.",
+                "Compare it with the birth certificate and correct the year.",
+                FindingSeverity.Warning);
+        }
     }
 
     public void LearnerReferenceNumbers()

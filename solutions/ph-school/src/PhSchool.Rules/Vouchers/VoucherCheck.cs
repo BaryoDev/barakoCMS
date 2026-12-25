@@ -36,7 +36,9 @@ public static class VoucherCheck
         identity.BilledInParts();
         standing.NeverAttended();
         standing.OnTheCutOff();
+        standing.PresentAfterLeaving();
         standing.AttendingUpToTheCutOff();
+        standing.AttendingOnlyAfterTheCutOff();
         standing.WithoutAttendanceRecord();
         standing.AttendanceThatCannotBe();
         standing.OverlappingEnrolments();
@@ -47,6 +49,7 @@ public static class VoucherCheck
         grants.GradeLevels();
         grants.CertificateNumbers();
         identity.LearnerReferenceNumbers();
+        identity.BirthDates();
         identity.ProbableDuplicates();
         identity.LookAlikes();
         continuing.Repeaters();

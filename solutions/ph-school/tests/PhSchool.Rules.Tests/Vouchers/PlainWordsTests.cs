@@ -93,4 +93,24 @@ public class PlainWordsTests
 
         _school.Problems().Should().ContainSingle().Which.Action.Should().StartWith("Copy the LRN from the learner record").And.NotContain("Get the LRN");
     }
+
+    [Fact]
+    public void What_was_not_supplied_is_said_with_a_verb_that_fits()
+    {
+        VoucherRecords bare = _school.ToRecords() with
+        {
+            Attendance = null, Charges = null, SubsidyCredits = null, Documents = null, BillingSummary = null, Slots = null, TransferRecords = null, SubsidyPayments = null, Receivables = null,
+        };
+
+        VoucherCheck.Run(bare).Where(f => f.Code == VoucherCodes.InputMissing && f.Records.Count == 0).Select(f => $"{f.Problem} {f.Action}").Should().BeEquivalentTo(
+            "Attendance for 2027-2028 has not been supplied. Add it and check again.",
+            "Tuition charges for 2027-2028 have not been supplied. Add them and check again.",
+            "Subsidy credits for 2027-2028 have not been supplied. Add them and check again.",
+            "The list of documents on file for 2027-2028 has not been supplied. Add it and check again.",
+            "The billing summary by grade for 2027-2028 has not been supplied. Add it and check again.",
+            "The slot allotment for 2027-2028 has not been supplied. Add it and check again.",
+            "Transfer records from other schools for 2027-2028 have not been supplied. Add them and check again.",
+            "Payments of the programmes on the accounts for 2027-2028 have not been supplied. Add them and check again.",
+            "Unpaid billings for 2027-2028 have not been supplied. Add them and check again.");
+    }
 }

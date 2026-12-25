@@ -70,6 +70,14 @@ public sealed record VoucherCheckSettings
     public PolicyValue<int> LrnDigits { get; init; } = PolicyValue<int>.Assumed(
         12, "Learner reference numbers are taken to have 12 digits.");
 
+    /// <summary>How many days after a cut-off a school has to make the bill, before the check asks where it is.</summary>
+    public PolicyValue<int> DaysToBill { get; init; } = PolicyValue<int>.Assumed(
+        30, "No official text that was read here says how soon after the cut-off a bill must be made.");
+
+    /// <summary>Outside these ages a birth date was probably typed wrong. It is no rule on who may enrol.</summary>
+    public PolicyValue<AgeRange> LearnerAges { get; init; } = PolicyValue<AgeRange>.Assumed(
+        new AgeRange(3, 50), "The ages are only a guess at what a typing mistake looks like.");
+
     /// <summary>
     /// How many recorded school days in a row, without one day present, count as not attending. It keeps a
     /// sick week, or a month that has only started, from being reported.
@@ -79,3 +87,6 @@ public sealed record VoucherCheckSettings
         new RuleSource("School setting", null, null, RuleStatus.SchoolPolicy),
         "The school may change this.");
 }
+
+/// <summary>Ages in years that a learner can have in the year the school year starts, both included.</summary>
+public sealed record AgeRange(int Youngest, int Oldest);

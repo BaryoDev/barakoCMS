@@ -54,6 +54,10 @@ public static class VoucherCodes
     public const string LeftDateMissing = "VCH-LEFT-DATE-MISSING";
     public const string EnrolmentCancelled = "VCH-ENROLMENT-CANCELLED";
 
+    public const string AttendanceStartsLate = "VCH-ATTENDANCE-STARTS-LATE";
+    public const string PresentAfterLeaving = "VCH-PRESENT-AFTER-LEAVING";
+    public const string GradeDoesNotFollow = "VCH-GRADE-DOES-NOT-FOLLOW";
+    public const string BirthDateNotPossible = "VCH-BIRTH-DATE-NOT-POSSIBLE";
     public const string TwoEnrolments = "VCH-TWO-ENROLMENTS";
     public const string AttendanceNotPossible = "VCH-ATTENDANCE-NOT-POSSIBLE";
 
@@ -110,10 +114,12 @@ public static class VoucherCodes
     public const string PaymentIncomplete = "VCH-PAYMENT-INCOMPLETE";
     public const string PaidBeforeBilled = "VCH-PAID-BEFORE-BILLED";
     public const string NotMarkedPaid = "VCH-NOT-MARKED-PAID";
+    public const string PaidBillWithoutLines = "VCH-PAID-BILL-WITHOUT-LINES";
     public const string PaidLineCancelled = "VCH-PAID-LINE-CANCELLED";
     public const string MoneyWithoutClaim = "VCH-MONEY-WITHOUT-CLAIM";
 
     public const string NotBilled = "VCH-NOT-BILLED";
+    public const string ProgrammeNotBilled = "VCH-PROGRAMME-NOT-BILLED";
     public const string InstalmentNotBilled = "VCH-INSTALMENT-NOT-BILLED";
     public const string OverSlots = "VCH-OVER-SLOTS";
     public const string SummaryDiffers = "VCH-SUMMARY-DIFFERS";

@@ -130,6 +130,61 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
             : (VoucherCodes.LeftEarly, $"Learner {learner.LearnerId} had left before the billing cut-off.", $"The learner left on {on}");
     }
 
+    public void PresentAfterLeaving()
+    {
+        foreach (LearnerCase learner in index.OpenCases.Where(c => !c.StandingReported && c.Enrolments.All(e => e.LeftOn is not null)))
+        {
+            Enrolment last = learner.Enrolments.MaxBy(e => e.LeftOn)!;
+            IReadOnlyList<DateOnly> months = attendance.MonthsPresentAfter(learner.LearnerId, last.LeftOn!.Value);
+            if (months.Count == 0)
+            {
+                continue;
+            }
+
+            learner.StandingReported = true;
+            log.Add(
+                VoucherCodes.PresentAfterLeaving,
+                FindingSeverity.Warning,
+                [.. Ref.Case(learner), .. Ref.Enrolments([last])],
+                $"Learner {learner.LearnerId} is marked as left and is on later attendance sheets.",
+                $"Enrolment {last.Id} ended on {Text.Day(last.LeftOn.Value)}, and days present are recorded in {Text.Ids(months.Select(Text.Month))}.",
+                "Ask the adviser whether the learner is still here. If so, take the leaving date off the enrolment. If not, correct the sheets, and look whether the days belong to another learner.",
+                Ra12327.FalseClaims);
+        }
+    }
+
+    /// <summary>The section filed its months up to the cut-off, and this learner first came after it.</summary>
+    public void AttendingOnlyAfterTheCutOff()
+    {
+        foreach (LearnerCase learner in index.OpenCases.Where(c => !c.StandingReported && attendance.FirstMonthPresent(c.LearnerId) is not null))
+        {
+            DateOnly first = attendance.FirstMonthPresent(learner.LearnerId)!.Value;
+            List<VoucherBillingLine> early = [.. learner.Lines.Where(l => index.CutOffFor(l) < first)];
+            if (early.Count == 0)
+            {
+                continue;
+            }
+
+            DateOnly cutOff = early.Max(l => index.CutOffFor(l)!.Value);
+            int days = attendance.DaysBeforeFirstPresent(learner.LearnerId, cutOff);
+            if (days < DaysThatCount)
+            {
+                continue;
+            }
+
+            learner.StandingReported = true;
+            log.AddByRule(
+                VoucherCodes.AttendanceStartsLate,
+                index.Programmes[early[0].ProgrammeId].CutOffs,
+                CutOffLabel,
+                Ref.Case(learner),
+                $"Learner {learner.LearnerId} is billed for a cut-off before the first day present.",
+                $"The first month with a day present is {Text.Month(first)}. No day present is recorded in the {days} school days before it, and the cut-off is {Text.Day(cutOff)}. The claim is on {Text.Lines(early)}.",
+                $"Ask the adviser when the learner first came. If it was after the cut-off, correct the enrolment date and take the line off the billing{receipts.GoesBack(learner, early)}. If the learner was here before, add the missing attendance.",
+                FindingSeverity.Warning);
+        }
+    }
+
     public void AttendingUpToTheCutOff()
     {
         if (!attendance.HasAnyRow)
