@@ -32,6 +32,20 @@ public class RecordsThatCannotBeTests
         school.Problems().Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(9, false)]
+    [InlineData(10, true)]
+    public void A_few_days_missed_before_the_cut_off_are_not_asked_about(int daysInJune, bool isReported)
+    {
+        TestSchool school = TestSchool.Clean();
+        string id = school.PlainBilled(TestSchool.Esc)[0];
+        school.EditProgramme(TestSchool.Esc, p => p with { CutOffs = PolicyValue<IReadOnlyList<BillingCutOff>>.Known([new BillingCutOff(null, new DateOnly(2027, 6, 30))], p.CutOffs.Source) });
+        TestSchool.Edit(school.Attendance, a => a.Month.Month == 6, a => a with { SchoolDays = daysInJune, DaysPresent = 5 });
+        TestSchool.Remove(school.Attendance, a => a.LearnerId == id && a.Month.Month == 6);
+
+        school.Problems().Where(f => f.Records.Any(r => r.Id == id)).Select(f => f.Code).Should().Equal(isReported ? [VoucherCodes.AttendanceStartsLate] : []);
+    }
+
     [Fact]
     public void The_credit_of_a_whole_year_for_a_learner_who_left_between_the_halves_is_asked_about()
     {
