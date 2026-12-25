@@ -34,6 +34,9 @@ public class PublicListColumnsTests
     /// <summary>Only the statement over the list columns names this.</summary>
     private const string Marker = "list_created";
 
+    /// <summary>The type condition on the list columns.</summary>
+    private const string Narrowing = "list_type = ";
+
     /// <summary>Lists that are not plain. Each matches at least one seeded entry.</summary>
     private static readonly string[] Filtered =
     [
@@ -230,13 +233,21 @@ public class PublicListColumnsTests
         await SeedFilterableAsync(host.Store, Other);
         var asks = FilteredAsks(host.App);
 
-        var narrowed = await AnswersAsync(host, asks);
+        var narrowed = new List<Answer>();
+        foreach (var ask in asks)
+        {
+            var before = host.Log.Commands.Count;
+            narrowed.AddRange(await AnswersAsync(host, [ask]));
+            var asked = $"{ask.Url} tenant {ask.Tenant} member {ask.Viewer is not null} has to read the columns";
+            ContentSince(host, before).Should().NotBeEmpty(asked)
+                .And.OnlyContain(sql => sql.Contains(Narrowing, StringComparison.Ordinal), asked);
+        }
+
         var sentNarrowed = Narrowed(host);
         await ColumnsOffAsync(host.Store);
         var plain = await AnswersAsync(host, asks);
 
-        sentNarrowed.Should().BeGreaterThanOrEqualTo(asks.Count, "every ask has to have read the columns");
-        Narrowed(host).Should().Be(sentNarrowed);
+        Narrowed(host).Should().Be(sentNarrowed, "without the columns no statement names them");
         for (var i = 0; i < asks.Count; i++)
         {
             var what = $"{asks[i].Url} tenant {asks[i].Tenant} member {asks[i].Viewer is not null}";
@@ -561,7 +572,7 @@ public class PublicListColumnsTests
 
     /// <summary>The statements sent so far that match on the list columns.</summary>
     private static int Narrowed(Host host) =>
-        host.Log.Commands.Count(c => c.Sql.Contains("list_type = ", StringComparison.Ordinal));
+        host.Log.Commands.Count(c => c.Sql.Contains(Narrowing, StringComparison.Ordinal));
 
     internal static async Task<List<Answer>> AnswersAsync(Host host, IReadOnlyList<Ask> asks)
     {
@@ -606,11 +617,14 @@ public class PublicListColumnsTests
         var before = host.Log.Commands.Count;
         using var response = await host.Client.GetAsync(url, Ct);
         response.IsSuccessStatusCode.Should().BeTrue(await response.Content.ReadAsStringAsync(Ct));
-        return host.Log.Commands.Skip(before)
-            .Where(c => c.Sql.Contains("mt_doc_contents ", StringComparison.Ordinal) && c.Parameters.Contains(Type))
-            .Select(c => c.Sql)
-            .ToList();
+        return ContentSince(host, before);
     }
+
+    /// <summary>The statements on entries of the listed type, after the first <paramref name="before"/>.</summary>
+    private static List<string> ContentSince(Host host, int before) => host.Log.Commands.Skip(before)
+        .Where(c => c.Sql.Contains("mt_doc_contents ", StringComparison.Ordinal) && c.Parameters.Contains(Type))
+        .Select(c => c.Sql)
+        .ToList();
 
     internal static Content Entry(
         string type, DateTime createdAt, ContentStatus status = ContentStatus.Published,
