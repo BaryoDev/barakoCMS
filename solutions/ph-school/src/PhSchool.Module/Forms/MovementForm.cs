@@ -13,7 +13,7 @@ internal sealed record SectionMonth(Section Section, IReadOnlyList<MonthStay> St
 /// <summary>The values of the report on movement and attendance of a whole school in one month, SF4.</summary>
 internal static class MovementForm
 {
-    private const string NoTrack = "The track and strand of a section are not kept here. The totals of each grade level are filled in.";
+    private const string NoTrack = "The counts are not divided by track and strand here. The totals of each grade level are filled in.";
 
     /// <summary>What <see cref="Of"/> gives, also as an empty value. A map that asks for anything else cannot be filled yet.</summary>
     public static readonly IReadOnlySet<string> Known = new HashSet<string>(
@@ -107,8 +107,8 @@ internal static class MovementForm
                 yield return new($"{part}.attendance", "There was no school day in the month, or nobody was registered at its end.");
                 yield return new($"{part}.transferredIn", "The form does not say whether it counts those who came before classes began.");
                 yield return new($"{part}.mortality", "The death of a learner is not kept here as such.");
-                yield return new($"{part}.shiftedIn", "The track and strand are not kept here.");
-                yield return new($"{part}.shiftedOut", "The track and strand are not kept here.");
+                yield return new($"{part}.shiftedIn", "Moves from one track or strand to another are not counted here.");
+                yield return new($"{part}.shiftedOut", "Moves from one track or strand to another are not counted here.");
             }
         }
     }

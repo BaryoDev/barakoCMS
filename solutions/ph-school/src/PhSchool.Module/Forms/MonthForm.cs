@@ -44,7 +44,7 @@ internal static class MonthForm
 {
     private const int Weeks = 5;
 
-    private const string NoTrack = "The track, strand and course are not kept here.";
+    private const string NoShifts = "Moves from one track or strand to another are not counted here.";
 
     /// <summary>What <see cref="Of"/> gives, also as an empty value. A map that asks for anything else cannot be filled yet.</summary>
     public static readonly IReadOnlySet<string> Known = new HashSet<string>(StringComparer.Ordinal)
@@ -263,7 +263,7 @@ internal static class MonthForm
         SectionRoll.NoAdviser,
         new("semester", "The school keeps terms, and which semester a month belongs to is not kept here."),
         new("trackStrand", SeniorStatus.NoTrack),
-        new("course", NoTrack),
+        new("course", SeniorStatus.NoCourse),
         new("dates", "These days are in another month."),
         new("daily", "No attendance was taken on these days."),
         .. SectionRoll.Each("days", "Blank is how the form marks a learner who is present. N marks a day on which the learner was not in the section. The form has no mark for that, so N is ours."),
@@ -273,7 +273,7 @@ internal static class MonthForm
         new("summary.percentOfAttendance", "There was no school day, or nobody was registered at the end of the month."),
         new("summary.absentFiveDays", "The form does not say whether days of the month before count."),
         new("summary.transferredIn", "The form does not say whether it counts those who came before classes began."),
-        new("summary.shiftedOut", NoTrack),
-        new("summary.shiftedIn", NoTrack),
+        new("summary.shiftedOut", NoShifts),
+        new("summary.shiftedIn", NoShifts),
     ];
 }
