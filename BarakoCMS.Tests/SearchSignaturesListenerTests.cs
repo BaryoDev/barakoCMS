@@ -44,7 +44,9 @@ public class SearchSignaturesListenerTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    /// <summary>The tenant import writes its rows this way.</summary>
+    /// <summary>
+    /// The tenant import writes its rows this way. A guard on Marten: it passes without the listener.
+    /// </summary>
     [Fact]
     public async Task Rows_inserted_without_a_store_are_listed_in_PendingChanges()
     {
@@ -57,6 +59,7 @@ public class SearchSignaturesListenerTests
         session.PendingChanges.InsertsFor<Content>().Should().ContainSingle().Which.Should().BeSameAs(entry);
     }
 
+    /// <summary>A guard on Marten: it passes without the listener.</summary>
     [Fact]
     public async Task A_before_save_listener_can_queue_a_write_that_runs_after_the_document()
     {
@@ -94,6 +97,10 @@ public class SearchSignaturesListenerTests
         await AssertRebuildAsync(host, admin, written);
     }
 
+    /// <summary>
+    /// With the wall off the write goes through and the listener leaves the other tenant's row unsigned.
+    /// With it on Postgres refuses the whole save, and the entry is then written by its own tenant.
+    /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -104,26 +111,39 @@ public class SearchSignaturesListenerTests
         await ReadyAsync(host);
         var mine = Search.Entry("words of the default tenant");
         await Search.SaveAsync(host.Store, Home, mine);
-        var theirs = Search.Entry("words of the other tenant");
-        theirs.Id = mine.Id;
+        Content Theirs()
+        {
+            var entry = Search.Entry("words of the other tenant");
+            entry.Id = mine.Id;
+            return entry;
+        }
+
+        // Each tenant that has a row for the id, and whether that row is signed.
+        var rows = "select string_agg(tenant_id || ':' || (sig_version is not null)::text, ' ' "
+            + $"order by tenant_id collate \"C\") from public.barako_search_sigs where id = '{mine.Id}'";
 
         await using var session = host.Store.LightweightSession(Home);
-        session.ForTenant(Other).Store(theirs);
+        session.ForTenant(Other).Store(Theirs());
         var failure = await Record.ExceptionAsync(() => session.SaveChangesAsync(Ct));
 
-        await AssertSignedAsync(admin, "a write for another tenant", Home, mine.Id);
-        (await Search.ScalarAsync(admin, Stale)).Should().Be("0");
-        (await Search.ScalarAsync(admin,
-            "select count(*)::text from public.barako_search_sigs s where not exists (select 1 from "
-            + "public.mt_doc_contents c where c.tenant_id = s.tenant_id and c.id = s.id)")).Should().Be("0");
-        if (!walled)
+        if (walled)
+        {
+            failure.Should().NotBeNull();
+            failure!.ToString().Should().Contain("row-level security policy");
+            (await Search.ScalarAsync(admin, rows)).Should().Be($"{Home}:true", "the refused save left no row");
+            await Search.SaveAsync(host.Store, Other, Theirs());
+            await AssertSignedAsync(admin, "a write by the other tenant's session", Other, mine.Id);
+        }
+        else
         {
             failure.Should().BeNull();
-            (await Search.ScalarAsync(admin,
-                $"select count(*)::text from public.barako_search_sigs where id = '{mine.Id}' "
-                + $"and tenant_id = '{Other}' and sig_version is null"))
-                .Should().Be("1", "the listener names the session's tenant, so this row waits for the command");
         }
+
+        // Wall off, the listener names the session's tenant, so the other row waits for the command.
+        (await Search.ScalarAsync(admin, rows))
+            .Should().Be($"{Home}:true {Other}:{(walled ? "true" : "false")}");
+        await AssertSignedAsync(admin, "a write for another tenant", Home, mine.Id);
+        (await Search.ScalarAsync(admin, Stale)).Should().Be("0");
     }
 
     [Theory]
@@ -143,9 +163,13 @@ public class SearchSignaturesListenerTests
             + "for each row execute function public.refuse_signature()");
         var refused = Search.Entry("never kept");
 
-        await FluentActions.Awaiting(() => Search.SaveAsync(host.Store, Home, refused)).Should().ThrowAsync<Exception>();
-        await FluentActions.Awaiting(() => Lists.EditAsync(host.Store, entries[0].Id, c => c.SearchText = "nor this"))
+        var created = await FluentActions.Awaiting(() => Search.SaveAsync(host.Store, Home, refused))
             .Should().ThrowAsync<Exception>();
+        created.Which.ToString().Should().Contain("signature refused");
+        var edited = await FluentActions
+            .Awaiting(() => Lists.EditAsync(host.Store, entries[0].Id, c => c.SearchText = "nor this"))
+            .Should().ThrowAsync<Exception>();
+        edited.Which.ToString().Should().Contain("signature refused");
 
         (await Search.ScalarAsync(admin,
             $"select count(*)::text from public.mt_doc_contents where id = '{refused.Id}'")).Should().Be("0");
@@ -159,13 +183,18 @@ public class SearchSignaturesListenerTests
             entry.SearchText = "rolled back";
             session.Store(entry);
             session.Listeners.Add(new Queued("update public.no_such_table set nothing = 1"));
-            await FluentActions.Awaiting(() => session.SaveChangesAsync(Ct)).Should().ThrowAsync<Exception>();
+            var failed = await FluentActions.Awaiting(() => session.SaveChangesAsync(Ct))
+                .Should().ThrowAsync<Exception>();
+            failed.Which.ToString().Should().Contain("no_such_table");
         }
 
         (await TextAsync(admin, entries[0].Id)).Should().Be("hello world");
         await AssertSignedAsync(admin, "a save that failed", Home, entries[0].Id);
     }
 
+    /// <summary>
+    /// A guard: it passes without the listener. It catches a listener that rewrites a current row.
+    /// </summary>
     [Fact]
     public async Task A_save_of_the_same_text_does_not_rewrite_the_signature_row()
     {
@@ -181,6 +210,9 @@ public class SearchSignaturesListenerTests
         (await Search.ScalarAsync(admin, version)).Should().Be(before);
     }
 
+    /// <summary>
+    /// A guard: it passes without the listener. It catches a listener that writes before it may.
+    /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -224,22 +256,31 @@ public class SearchSignaturesListenerTests
         await AssertSignedAsync(admin, "the restart", Home, entries[0].Id);
     }
 
+    /// <summary>
+    /// A guard: it passes without the listener. It catches a listener that takes the side rows in another
+    /// order than the triggers do.
+    /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Saves_and_truncate_beside_searches_do_not_deadlock(bool walled)
     {
-        await using var host = await Lists.HostAsync(_factory, walled);
-        var admin = Search.AdminOf(_factory, host);
-        await ReadyAsync(host);
-        var entries = Enumerable.Range(0, 20).Select(i => Search.Entry($"start {i}")).ToArray();
-        await Search.SaveAsync(host.Store, Home, entries);
-        var ids = entries.Select(e => e.Id).Order().ToArray();
+        string admin;
+        await using (var host = await Lists.HostAsync(_factory, walled))
+        {
+            admin = Search.AdminOf(_factory, host);
+            await ReadyAsync(host);
+            var entries = Enumerable.Range(0, 20).Select(i => Search.Entry($"start {i}")).ToArray();
+            await Search.SaveAsync(host.Store, Home, entries);
+            var ids = entries.Select(e => e.Id).Order().ToArray();
 
-        var writers = Enumerable.Range(0, 4).Select(writer => WriteAsync(host.Store, ids, writer));
-        await Task.WhenAll([.. writers, ReadAsync(admin), TruncateAsync(admin)]);
+            var writers = Enumerable.Range(0, 4).Select(writer => WriteAsync(host.Store, ids, writer));
+            await Task.WhenAll([.. writers, ReadAsync(admin), TruncateAsync(admin)]);
 
-        (await Search.ScalarAsync(admin, Stale)).Should().Be("0");
+            (await Search.ScalarAsync(admin, Stale)).Should().Be("0");
+            await host.App.StopAsync(Ct);
+        }
+
         (await DeadlocksAsync(admin)).Should().Be("0");
     }
 
@@ -470,8 +511,9 @@ public class SearchSignaturesListenerTests
     }
 
     /// <summary>
-    /// Marten retries a save that deadlocked, so only the server's count shows one. A backend hands its
-    /// counts over by the time it has exited, so the others are ended first.
+    /// Marten retries a save that deadlocked, so only the server's count shows one. Call it once the host
+    /// is disposed. A backend hands its counts over by the time it has exited, so any connection still
+    /// open to the database is ended and waited for.
     /// </summary>
     private static async Task<string> DeadlocksAsync(string admin)
     {
