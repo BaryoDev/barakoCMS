@@ -336,7 +336,7 @@ internal sealed class StandingChecks(VoucherIndex index, FindingLog log, GrantFi
 
     private string Twins(LearnerCase learner)
     {
-        List<string> twins = [.. index.BilledLookAlikes(learner).Select(c => c.LearnerId)];
+        List<string> twins = [.. index.BilledLookAlikes(learner.LearnerId).Select(c => c.LearnerId)];
         return twins.Count == 0 ? string.Empty : $" {Text.Named("Learner", twins)}, also billed, {Text.Verb(twins.Count, "has", "have")} the same name and birth date.";
     }
 }

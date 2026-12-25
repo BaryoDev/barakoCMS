@@ -10,6 +10,10 @@ internal sealed class BillDayChecks(VoucherIndex index, FindingLog log, GrantChe
         .Where(l => l.Status != BillingLineStatus.Draft)
         .ToLookup(l => l.BillingId, StringComparer.Ordinal);
 
+    private readonly ILookup<string, string> _billsOf = index.LiveLines
+        .Where(l => l.Status != BillingLineStatus.Draft)
+        .ToLookup(l => l.LearnerId, l => l.BillingId, StringComparer.Ordinal);
+
     public void Report()
     {
         ReportAwardsToCome();
@@ -67,8 +71,9 @@ internal sealed class BillDayChecks(VoucherIndex index, FindingLog log, GrantChe
         }
 
         int learners = lines.Select(l => l.LearnerId).Distinct(StringComparer.Ordinal).Count();
-        return (index.Records.Receivables ?? [])
-            .Where(b => b.BillingId != billing && b.BilledOn < billed)
+        HashSet<string> alsoThere = [.. lines.SelectMany(l => _billsOf[l.LearnerId])];
+        return (learners < 2 ? [] : index.Records.Receivables ?? [])
+            .Where(b => alsoThere.Contains(b.BillingId) && b.BillingId != billing && b.BilledOn < billed)
             .OrderByDescending(b => b.BilledOn)
             .ThenBy(b => b.BillingId, StringComparer.Ordinal)
             .Select(b => b.BillingId)
