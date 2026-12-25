@@ -18,8 +18,9 @@ using Xunit;
 namespace BarakoCMS.Tests;
 
 /// <summary>
-/// A plain public list read from the list columns, and a filtered one narrowed on them, answer what the
-/// plain query answers, and a database without the columns keeps the plain query.
+/// A plain public list read from the list columns, and a filtered one narrowed on them with the tenant
+/// wall on, answer what the plain query answers. A database without the columns keeps the plain query,
+/// and so does a filtered list with the wall off.
 /// </summary>
 [Collection("Integration2")]
 public class PublicListColumnsTests
@@ -223,6 +224,9 @@ public class PublicListColumnsTests
         plan.Contains("app.tenant_id", StringComparison.Ordinal).Should().Be(walled, "plan was:\n{0}", plan);
     }
 
+    /// <summary>
+    /// Only the wall adds the conditions. Without it the columns have to leave each statement as it was.
+    /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -233,36 +237,46 @@ public class PublicListColumnsTests
         await SeedFilterableAsync(host.Store, Other);
         var asks = FilteredAsks(host.App);
 
-        var narrowed = new List<Answer>();
+        var ready = new List<Answer>();
+        var sent = new List<string>();
         foreach (var ask in asks)
         {
             var before = host.Log.Commands.Count;
-            narrowed.AddRange(await AnswersAsync(host, [ask]));
-            var asked = $"{ask.Url} tenant {ask.Tenant} member {ask.Viewer is not null} has to read the columns";
-            ContentSince(host, before).Should().NotBeEmpty(asked)
-                .And.OnlyContain(sql => sql.Contains(Narrowing, StringComparison.Ordinal), asked);
+            ready.AddRange(await AnswersAsync(host, [ask]));
+            var statements = ContentSince(host, before);
+            var asked = $"{ask.Url} tenant {ask.Tenant} member {ask.Viewer is not null} with the wall {walled}";
+            statements.Should().NotBeEmpty(asked)
+                .And.OnlyContain(sql => sql.Contains(Narrowing, StringComparison.Ordinal) == walled, asked);
+            sent.AddRange(statements);
         }
 
-        var sentNarrowed = Narrowed(host);
         await ColumnsOffAsync(host.Store);
+        var beforePlain = host.Log.Commands.Count;
         var plain = await AnswersAsync(host, asks);
+        var plainSent = ContentSince(host, beforePlain);
 
-        Narrowed(host).Should().Be(sentNarrowed, "without the columns no statement names them");
+        plainSent.Should().NotBeEmpty()
+            .And.OnlyContain(sql => !sql.Contains(Narrowing, StringComparison.Ordinal));
+        if (!walled)
+        {
+            sent.Should().Equal(plainSent);
+        }
+
         for (var i = 0; i < asks.Count; i++)
         {
             var what = $"{asks[i].Url} tenant {asks[i].Tenant} member {asks[i].Viewer is not null}";
-            narrowed[i].Head.Should().Be(plain[i].Head, what);
-            narrowed[i].Body.Should().Equal(plain[i].Body, what);
+            ready[i].Head.Should().Be(plain[i].Head, what);
+            ready[i].Body.Should().Equal(plain[i].Body, what);
             // An empty answer on both sides would prove nothing.
-            (Total(narrowed[i]) > 0).Should().Be(!asks[i].Url.Contains("nobody", StringComparison.Ordinal), what);
+            (Total(ready[i]) > 0).Should().Be(!asks[i].Url.Contains("nobody", StringComparison.Ordinal), what);
         }
 
         // Nine published public entries of the type, and one more for a viewer.
         var all = asks.FindIndex(a => a.Url.EndsWith("?sort=Price", StringComparison.Ordinal));
         var viewed = asks.FindIndex(
             a => a.Url.EndsWith("?sort=Price", StringComparison.Ordinal) && a.Viewer is not null);
-        Total(narrowed[all]).Should().Be(9);
-        Total(narrowed[viewed]).Should().Be(10);
+        Total(ready[all]).Should().Be(9);
+        Total(ready[viewed]).Should().Be(10);
     }
 
     /// <summary>
@@ -569,10 +583,6 @@ public class PublicListColumnsTests
 
         return asks;
     }
-
-    /// <summary>The statements sent so far that match on the list columns.</summary>
-    private static int Narrowed(Host host) =>
-        host.Log.Commands.Count(c => c.Sql.Contains(Narrowing, StringComparison.Ordinal));
 
     internal static async Task<List<Answer>> AnswersAsync(Host host, IReadOnlyList<Ask> asks)
     {
