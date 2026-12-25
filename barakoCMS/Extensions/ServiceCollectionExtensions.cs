@@ -1094,11 +1094,8 @@ public static class ServiceCollectionExtensions
             .Index(x => x.Status)
             .Index(x => new { x.ContentType, x.CreatedAt })
             .Index(x => new { x.ContentType, x.Status }); // Composite for status filtering
-            // NOTE: no dedicated index on ScheduledPublishAt/ScheduledUnpublishAt. The scheduler
-            // sweep leads with Status (indexed above), which is the selective predicate; the
-            // schedule-time comparison is a cheap secondary filter. Adding indexes here would be a
-            // delta on the existing mt_doc_contents table, which the prod/playground AutoCreate.
-            // CreateOnly policy refuses at startup (there is no online-migration step yet — H.40).
+            // The schedule times have no Marten index here: the sweep reads ScheduledEntryIndex, which
+            // SlugKeySchema creates with a new content table.
 
         // The name is the lookup key for a content type: ContentValidatorService, SensitivityService
         // and the search-text backfill all resolve a definition by it, and each resolved a
