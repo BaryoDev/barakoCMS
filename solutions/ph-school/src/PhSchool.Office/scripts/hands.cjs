@@ -1,3 +1,13 @@
+// Charges these enrolments and nobody else, since the walk of the other width has learners in the same grade level.
+async function chargeOnly(t, cashier, enrolments, schoolYear, gradeLevel) {
+  const ask = { schoolYear, gradeLevel, on: `${schoolYear}-06-10` };
+  const preview = (await cashier.ask('POST', '/api/schools/assessments', { ...ask, dryRun: true })).body.assessed.map(a => a.enrolmentId);
+  const answer = await cashier.ask('POST', '/api/schools/assessments', { ...ask, leaveOut: preview.filter(id => !enrolments.includes(id)) });
+  // Already done when the other width pressed Charge in between.
+  const charged = [...(answer.body.assessed ?? []).map(a => a.enrolmentId), ...(answer.body.alreadyDone ?? [])];
+  t.is('charged', [answer.status, enrolments.filter(id => !charged.includes(id))], [200, []]);
+}
+
 // Who does the set-up of a part, and a way to add an entry that must work.
 async function hands(t, school = 'sample-one', starts = 2027) {
   const api = await t.signInToApi(school, 'registrar');
@@ -16,7 +26,7 @@ async function hands(t, school = 'sample-one', starts = 2027) {
       const learner = await made(api, 'learner', { LastName, FirstName: 'Subok', Sex: 'male', BirthDate: `${starts - 12}-03-04` });
       learners.push(await made(api, 'enrolment', { Learner: learner, SchoolYear: year, GradeLevel: level, Origin: 'new', Section: section }));
     }
-    t.is('charged', (await cashier.ask('POST', '/api/schools/assessments', { schoolYear: starts, gradeLevel: level, on: `${starts}-06-10` })).status, 200);
+    await chargeOnly(t, cashier, learners, starts, level);
     for (const id of learners) t.is('enrolled', (await api.ask('POST', `/api/schools/enrolments/${id}/steps`, { to: 'Enrolled', on: `${starts}-06-14`, sectionId: section })).status, 200);
     return learners;
   };
@@ -49,4 +59,4 @@ async function schoolOfToday(world, t) {
   return school;
 }
 
-module.exports = { hands, schoolOfToday };
+module.exports = { hands, chargeOnly, schoolOfToday };

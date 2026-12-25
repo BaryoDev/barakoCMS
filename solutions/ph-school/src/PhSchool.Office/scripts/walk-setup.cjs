@@ -1,4 +1,4 @@
-const { hands } = require('./hands.cjs');
+const { hands, chargeOnly } = require('./hands.cjs');
 
 // The principal and the registrar: a second section and a fee, and moving, transferring, dropping and completing.
 async function add(o, t, type, fields) {
@@ -56,8 +56,7 @@ async function principal(world, t) {
 // A learner with an application, made through the API so the walk is about the steps that follow.
 async function applied(api, name, level, section, year) {
   const learner = (await api.ask('POST', '/api/contents', { contentType: 'learner', data: { LastName: name, FirstName: 'Subok', Sex: 'male', BirthDate: '2015-03-04' } })).body.id;
-  await api.ask('POST', '/api/contents', { contentType: 'enrolment', data: { Learner: learner, SchoolYear: year, GradeLevel: level, Origin: 'new', Section: section } });
-  return learner;
+  return (await api.ask('POST', '/api/contents', { contentType: 'enrolment', data: { Learner: learner, SchoolYear: year, GradeLevel: level, Origin: 'new', Section: section } })).body.id;
 }
 
 async function leaving(world, t) {
@@ -68,8 +67,9 @@ async function leaving(world, t) {
   const other = await api.ask('POST', '/api/contents', { contentType: 'section', data: { Name: `Moved ${world.run}`, GradeLevel: 7, SchoolYear: year } });
   t.is('a second section', other.status, 200);
   const names = ['Una', 'Dalawa', 'Tatlo', 'Apat'].map(n => `Kunwari${n}${world.run}`);
-  for (const name of names) await applied(api, name, 7, narra, year);
-  t.is('charged', (await cashier.ask('POST', '/api/schools/assessments', { schoolYear: 2027, gradeLevel: 7, on: '2027-06-10' })).status, 200);
+  const enrolments = [];
+  for (const name of names) enrolments.push(await applied(api, name, 7, narra, year));
+  await chargeOnly(t, cashier, enrolments, 2027, 7);
 
   const o = await t.office('registrar');
   const { page } = o;

@@ -170,7 +170,7 @@ async function walkAt(width, index) {
   const name = [...run].map(d => 'abcdefghij'[d]).join('');
   const world = { browser, width, run: name, lrn: `9999${run}`, lastName: `Kunwari${name}`, URL: URL_, password };
   const state = { width, is, ok, last: null };
-  const tools = { width, office: (role, school, who) => office(browser, state, role, school, who), signInToApi, staffPassword: password, is, ok, peso, quiet, text, press, offered, saved, spoil, NASTY };
+  const tools = { width, shots, office: (role, school, who) => office(browser, state, role, school, who), signInToApi, staffPassword: password, is, ok, peso, quiet, text, press, offered, saved, spoil, NASTY };
   const all = Object.entries(parts).filter(([part]) => !only || only.includes(part));
   // The second width begins in the middle, so the two seldom wait for each other.
   const from = Math.floor(all.length / 2) * (index % 2);

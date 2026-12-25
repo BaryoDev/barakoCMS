@@ -1,3 +1,4 @@
+const { chargeOnly } = require('./hands.cjs');
 // What went wrong once: a value lost by a change, the wrong one of two children, money posted twice, a session left behind, a year typed wrong.
 async function start(world, t) {
   const api = await t.signInToApi('sample-one', 'registrar');
@@ -116,7 +117,7 @@ async function twoChildren(world, t) {
     const learner = await made('learner', { LastName: `Pareho${world.run}`, FirstName: 'Ana', MiddleName, Sex: 'female', BirthDate: '2015-02-03' });
     pair.push({ learner, enrolment: await made('enrolment', { Learner: learner, SchoolYear: year, GradeLevel: 7, Origin: 'new', Section: section }) });
   }
-  t.is('charged', (await (await t.signInToApi('sample-one', 'cashier')).ask('POST', '/api/schools/assessments', { schoolYear: 2027, gradeLevel: 7, on: '2027-06-10' })).status, 200);
+  await chargeOnly(t, await t.signInToApi('sample-one', 'cashier'), pair.map(p => p.enrolment), 2027, 7);
   for (const { learner, enrolment } of pair) {
     t.is('enrolled', (await api.ask('POST', `/api/schools/enrolments/${enrolment}/steps`, { to: 'Enrolled', on: '2027-06-14', sectionId: section })).status, 200);
     await made('billing-line', { Statement: statement, Learner: learner, GradeLevel: 7, Amount: 9000, Status: 'sent' });
@@ -510,6 +511,21 @@ async function tabLeftBehind(world, t) {
   await page.waitForSelector('#search, [data-field=password]');
   t.is('a tab opened again later asks for the password', await page.locator('[data-field=password]').count(), 1);
   t.is('and forgets the session', await page.evaluate(() => sessionStorage.length), 0);
+  await fileLost(world, t, page);
+}
+
+// The page is made of many files, and none of it runs when one of them never arrives.
+async function fileLost(world, t, page) {
+  await page.route('**/js/screens/learner.js', route => route.abort());
+  await page.goto(world.URL);
+  t.is('it does not cry at once', await page.locator('#stuck').isVisible(), false);
+  await page.waitForSelector('#stuck', { state: 'visible', timeout: 30_000 });
+  t.ok('a page that cannot open says what to do', (await t.text(page, '#stuck')).includes('open the page again'));
+  if (t.shots) await page.screenshot({ path: `${t.shots}/stuck-${t.width}.png` });
+  await page.unroute('**/js/screens/learner.js');
+  await page.click('#stuck button');
+  await page.waitForSelector('[data-field=password]');
+  t.is('and the note is gone when it opens', await page.locator('#stuck').count(), 0);
 }
 
 module.exports = { keepsWhatIsStored, rightChild, twoChildren, paidInParts, correctedBill, postedOnce, usedReceipt, steppedOnce, strangeDates, busyOffice, fewRequests, measuredWrong, anotherPerson, tabLeftBehind };
