@@ -72,12 +72,15 @@ public sealed class ContentEraser(
         // The CTE gives both properties: one statement, events removed before the stream row, and
         // the foreign key checked once at the end of it.
         //
+        // Marten adds the tenant to its own statements and not to this one. An id alone is not enough:
+        // a synced entry's id is derived from its type and key, so two tenants can hold the same one.
+        //
         // Marten's placeholder is ?, not a named parameter, and each occurrence takes its own value.
         var schema = session.DocumentStore.Options.Events.DatabaseSchemaName;
         session.QueueSqlCommand(
-            $"with erased_events as (delete from {schema}.mt_events where stream_id = ? returning stream_id) "
-            + $"delete from {schema}.mt_streams where id = ?",
-            contentId, contentId);
+            $"with erased_events as (delete from {schema}.mt_events where tenant_id = ? and stream_id = ? returning stream_id) "
+            + $"delete from {schema}.mt_streams where tenant_id = ? and id = ?",
+            session.TenantId, contentId, session.TenantId, contentId);
         session.Delete(content);
 
         // The header this entry counted toward is marked, so its rollups lose it in this commit.

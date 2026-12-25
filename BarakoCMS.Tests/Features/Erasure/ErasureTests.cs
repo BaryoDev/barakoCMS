@@ -80,6 +80,67 @@ public class ErasureTests
     }
 
     /// <summary>
+    /// Erasing an entry leaves another tenant's entry with the same id alone.
+    /// </summary>
+    /// <remarks>
+    /// Ids are unique per tenant and not across them: a collection sync derives an entry's id from
+    /// the type and the source key, so two tenants syncing the same source hold the same ids.
+    /// </remarks>
+    [Fact]
+    public async Task Erasing_an_entry_does_not_touch_another_tenants_entry_with_the_same_id()
+    {
+        await AuthenticateAsync("SuperAdmin");
+        var otherTenant = $"erasure-{Guid.NewGuid():n}";
+        var doomedNeedle = $"doomed-{Guid.NewGuid():n}";
+        var survivorNeedle = $"survivor-{Guid.NewGuid():n}";
+        var id = await SeedAsync(doomedNeedle);
+        await SeedInTenantAsync(otherTenant, id, survivorNeedle);
+
+        (await RowsContainingAsync(doomedNeedle)).Should().Be(2);
+        (await RowsContainingAsync(survivorNeedle)).Should().Be(2,
+            "the other tenant's history has to be there first, or its survival below proves nothing");
+
+        (await _client.DeleteAsync($"/api/contents/{id}/erase")).StatusCode
+            .Should().Be(HttpStatusCode.NoContent);
+
+        (await RowsContainingAsync(doomedNeedle)).Should().Be(0);
+        (await RowsContainingAsync(survivorNeedle)).Should().Be(2, "the other tenant erased nothing");
+
+        await using var other = _factory.Services.GetRequiredService<IDocumentStore>().QuerySession(otherTenant);
+        (await other.LoadAsync<barakoCMS.Models.Content>(id)).Should().NotBeNull();
+        (await other.Events.FetchStreamStateAsync(id)).Should().NotBeNull("the stream row is the other tenant's too");
+    }
+
+    /// <summary>
+    /// The same from a named tenant: its own history goes, and the default tenant's stays.
+    /// </summary>
+    [Fact]
+    public async Task Erasing_in_a_named_tenant_removes_its_history_and_not_the_default_tenants()
+    {
+        var tenant = $"erasure-{Guid.NewGuid():n}";
+        var doomedNeedle = $"doomed-{Guid.NewGuid():n}";
+        var survivorNeedle = $"survivor-{Guid.NewGuid():n}";
+        var id = await SeedAsync(survivorNeedle);
+        await SeedInTenantAsync(tenant, id, doomedNeedle);
+
+        (await RowsContainingAsync(doomedNeedle)).Should().Be(2);
+        (await RowsContainingAsync(survivorNeedle)).Should().Be(2);
+
+        await using (var session = _factory.Services.GetRequiredService<IDocumentStore>().LightweightSession(tenant))
+        {
+            var eraser = new ContentEraser(session, new ErasureOptions(),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<ContentEraser>.Instance);
+            (await eraser.QueueEraseAsync(id, CancellationToken.None)).Should().BeTrue();
+            await session.SaveChangesAsync();
+            (await session.Events.FetchStreamStateAsync(id)).Should().BeNull();
+        }
+
+        (await RowsContainingAsync(doomedNeedle)).Should().Be(0);
+        (await RowsContainingAsync(survivorNeedle)).Should().Be(2);
+        (await ScalarAsync("select count(*) from public.mt_streams where id = @p", id)).Should().Be(1);
+    }
+
+    /// <summary>
     /// The audit entry records that an erasure happened and nothing about what was erased.
     /// </summary>
     [Fact]
@@ -187,6 +248,24 @@ public class ErasureTests
 
         await session.SaveChangesAsync();
         return id;
+    }
+
+    private async Task SeedInTenantAsync(string tenant, Guid id, string needle)
+    {
+        await using var session = _factory.Services.GetRequiredService<IDocumentStore>().LightweightSession(tenant);
+        var writer = new barakoCMS.Infrastructure.Services.ContentWriter(
+            session,
+            new barakoCMS.Infrastructure.Services.ContentSourcingPolicyService(session),
+            new ConfigurationBuilder().Build());
+
+        var content = await writer.CreateAsync(new barakoCMS.Events.ContentCreated(
+            id, "erasure-probe", new Dictionary<string, object> { ["FullName"] = needle },
+            barakoCMS.Models.ContentStatus.Draft, Guid.NewGuid(), needle,
+            barakoCMS.Models.SensitivityLevel.Public, DateTime.UtcNow), default);
+        await writer.AppendAsync(content, new barakoCMS.Events.ContentUpdated(
+            id, new Dictionary<string, object> { ["FullName"] = needle }, Guid.NewGuid(), needle, DateTime.UtcNow), default);
+
+        await session.SaveChangesAsync();
     }
 
     private Task<long> RowsContainingAsync(string needle) =>
