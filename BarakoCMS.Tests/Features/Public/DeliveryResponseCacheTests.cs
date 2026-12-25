@@ -1122,6 +1122,8 @@ public class DeliveryResponseCacheTests(IntegrationTestFixture fixture)
         finally
         {
             eviction.Release();
+            // WhenAny does not throw, so a failed publish cannot replace the assertion that got us here.
+            await Task.WhenAny(publishing.WaitAsync(Bound, Ct));
         }
 
         var change = await subscription.Reader.ReadAsync(Ct).AsTask().WaitAsync(Bound, Ct);
@@ -1129,6 +1131,21 @@ public class DeliveryResponseCacheTests(IntegrationTestFixture fixture)
 
         change.Id.Should().Be(await publishing);
         refetched.Should().Contain("second-marker");
+    }
+
+    [Fact]
+    public void The_eviction_listener_runs_before_the_listeners_that_tell_clients()
+    {
+        var order = Cached().Factory.Services.GetRequiredService<StoreOptions>()
+            .Listeners.Select(listener => listener.GetType()).ToList();
+
+        var eviction = order.IndexOf(typeof(DeliveryResponseCacheListener));
+        var stream = order.IndexOf(typeof(barakoCMS.Features.Public.Events.ContentChangeListener));
+        var realtime = order.IndexOf(typeof(barakoCMS.Infrastructure.Realtime.RealtimeEventListener));
+
+        eviction.Should().NotBe(-1, "the control: the response cache is on");
+        stream.Should().BeGreaterThan(eviction, "the change stream must not go out before the pages are dropped");
+        realtime.Should().BeGreaterThan(eviction, "a realtime notice must not go out before the pages are dropped");
     }
 
     [Fact]
