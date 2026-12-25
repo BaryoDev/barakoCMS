@@ -18,7 +18,7 @@ public class DashboardModuleTileCostTests
     private readonly CapturingMartenLogger _logger = new(keepRaw: false);
 
     public DashboardModuleTileCostTests(IntegrationTestFixture fixture) =>
-        _kit = new ModuleTileKit(fixture, services => services.ConfigureMarten(options => options.Logger(_logger)));
+        _kit = new ModuleTileKit(fixture, services => services.RemoveStartupNotices().ConfigureMarten(options => options.Logger(_logger)));
 
     [Fact]
     public async Task A_source_that_is_not_installed_does_no_more_reads_than_a_missing_tile_or_a_hidden_dashboard()

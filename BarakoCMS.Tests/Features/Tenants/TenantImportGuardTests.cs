@@ -518,8 +518,6 @@ public class TenantImportGuardTests : IAsyncLifetime
             "the response copies the tenant's status out and does not store it",
         ["barakoCMS/Features/Tenants/Imports/TenantImportPlanner.cs|Tenant = new PlanTenant { Handle = Clean(m.TenantHandle), Name = Clean(m.TenantName), Status = Clean(m.TenantStatus) },"] =
             "the plan shows the status the archive holds as text and writes no row",
-        ["barakoCMS/Infrastructure/Sync/CollectionSyncService.cs|span?.SetStatus(System.Diagnostics.ActivityStatusCode.Error);"] =
-            "a trace span status, not a tenant's",
         ["BarakoCMS.Testing/BarakoTestHost.cs|Status = MembershipStatus.Active,"] =
             "a membership made for the test host, not a tenant status",
         ["BarakoCMS.Testing/BarakoTestHost.cs|session.Store(new Tenant { Id = Guid.NewGuid(), Slug = value, Name = value, Status = TenantStatus.Active });"] =

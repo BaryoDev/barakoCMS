@@ -65,6 +65,7 @@ internal sealed class DeliveryResponseCachePolicy : IOutputCachePolicy
         // /api/public/Post/x and /api/public/post/x apart.
         context.CacheVaryByRules.VaryByValues["path"] = http.Request.Path.Value ?? string.Empty;
         DeliveryReadPolicy.Note(context);
+        KeyableRequestPolicy.SkipIfUnkeyable(context);
         return ValueTask.CompletedTask;
     }
 

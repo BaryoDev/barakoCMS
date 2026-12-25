@@ -14,6 +14,32 @@ using barakoCMS.Models;
 namespace BarakoCMS.Tests;
 
 /// <summary>
+/// Leaves the two startup notices out of a host whose commands a test counts. Both read a tenant's content type
+/// definitions when the host starts, with no delay, so on a loaded machine they are still at it during the first
+/// counted request and their reads are counted as its own.
+/// </summary>
+internal static class StartupNotices
+{
+    public static IServiceCollection RemoveStartupNotices(this IServiceCollection services)
+    {
+        var notices = services.Where(d =>
+            d.ImplementationType == typeof(barakoCMS.Infrastructure.Services.StoredValidationRulesNotice)
+            || d.ImplementationType == typeof(barakoCMS.Infrastructure.Services.StoredReferenceConditionsNotice)).ToList();
+        if (notices.Count != 2)
+        {
+            throw new InvalidOperationException("The startup notices are no longer registered the way this test expects.");
+        }
+
+        foreach (var notice in notices)
+        {
+            services.Remove(notice);
+        }
+
+        return services;
+    }
+}
+
+/// <summary>
 /// Records every statement Marten executes, so a test can assert what Postgres was actually asked.
 /// </summary>
 internal sealed class CapturingMartenLogger : IMartenLogger, IMartenSessionLogger
