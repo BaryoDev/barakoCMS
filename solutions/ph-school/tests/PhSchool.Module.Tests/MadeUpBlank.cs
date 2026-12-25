@@ -40,7 +40,7 @@ internal static class MadeUpBlank
     private static List<SheetModel> Sheets(BlankMap map, IEnumerable<(string Sheet, string At, string Text)> also)
     {
         var words = map.Sheets.SelectMany(s => s.Cells.Select(c => (Sheet: s.Name, c.At, c.Printed)))
-            .Concat(map.Repeats.SelectMany(r => r.Places.SelectMany(p => r.Cells.Select(c => (p.Sheet, At: CellAddress.Parse(c.At).Offset(0, p.RowsDown).ToString(), c.Printed)))))
+            .Concat(map.Repeats.SelectMany(r => r.Places.SelectMany(p => r.Cells.Select(c => (p.Sheet, At: CellAddress.Parse(c.At).Offset(0, p.RowsDown).ToString(), Printed: c.Printed ?? c.Replaces)))))
             .Where(c => c.Printed is not null)
             .Select(c => (c.Sheet, c.At, Text: c.Printed!))
             .Concat(map.Sheets.SelectMany(s => s.Blocks.SelectMany(b => b.Cells.Where(c => c.Replaces == "#index").SelectMany(c => Enumerable.Range(0, b.ItemsPerPage)

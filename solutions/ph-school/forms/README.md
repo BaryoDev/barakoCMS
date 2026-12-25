@@ -110,7 +110,23 @@ About that file:
 - **Names of division and district officials** who review the form.
 - **Cells where the form does not say what to write.**
 
-The senior high school forms still speak of two semesters. We did not change them.
+The senior high school forms still speak of two semesters. We did not change them. A term is not a semester, so a
+term grade is never written in a box for a semester or a quarter. What each form gets from the records of a school:
+
+| Form | What is filled | What stays empty, and why |
+| --- | --- | --- |
+| SF5A-SHS | The learners, the subjects that are not passed, Regular or Irregular after the school year, and that table | Semester, status after a semester, and the tables of the 1st and 2nd semester: there are three terms. Course: it is not kept |
+| SF5B-SHS | Who passed Grade 11 and Grade 12 in this school, and Y or N for two school years | Learners whose Grade 11 is not on record here. The form says how many. National certificates: they are not kept |
+| SF6-SHS | One line for each track and strand, with Regular and Irregular after the school year, and all totals of it | Everything after a semester |
+| SF10-SHS 2026 | The learner, and for each year the school, section, school year and adviser | Subjects, tracks and grades. The form asks for them by semester and quarter, and spells subjects in its own way |
+| SF10-SHS | The learner | Every block is one semester of the older curriculum, so the blocks stay empty |
+
+SF5A and SF6 print what Regular means: every subject passed in both semesters. We take it as every subject of the
+school year. A learner who passed the Summer Remedial Class counts as Regular. One who still has it to take is in no
+count. These are our reading, and they are marked as open in `docs/grading.md`.
+
+There is no official blank of a report card, SF9, for senior high school among the files on the site. The report card of
+this system is the school's own layout there too.
 
 ## What you do by hand
 

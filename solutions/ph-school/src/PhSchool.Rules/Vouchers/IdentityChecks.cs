@@ -7,9 +7,14 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
 {
     private const int MostSentences = 5;
 
+    private Birthdays? _birthdays;
+
     private readonly ILookup<string, string> _notBilledByLrn = index.Learners.Keys
         .Where(id => index.CaseOf(id) is null && index.WellFormedLrn(id) is not null)
         .ToLookup(id => index.WellFormedLrn(id)!, StringComparer.Ordinal);
+
+    /// <summary>Asked for only after the checks that leave learners out of it.</summary>
+    private Birthdays Birthdays => _birthdays ??= new Birthdays(index);
 
     public void UnknownLearners()
     {
@@ -287,25 +292,26 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
     /// </summary>
     public void LookAlikes()
     {
-        // Records with one name are already one finding, so one of them is enough here.
-        Dictionary<DateOnly, List<LearnerCase>> byDay = index.OpenCases
-            .Where(c => !c.NeverAttended && !c.CountedElsewhere)
-            .GroupBy(c => c.Learner!.BirthDate)
-            .ToDictionary(g => g.Key, g => g.DistinctBy(c => (index.People[c.LearnerId].Key, index.People[c.LearnerId].MiddleName)).ToList());
-        foreach ((DateOnly born, List<LearnerCase> learners) in byDay)
+        foreach ((LearnerCase a, LearnerCase b) in Birthdays.Pairs().Where(p => !p.A.CountedElsewhere && !p.B.CountedElsewhere))
         {
-            foreach (LearnerCase other in PersonKey.OneStepLater(born).SelectMany(d => byDay.GetValueOrDefault(d) ?? []))
-            {
-                learners.ForEach(l => AskAbout(l, other));
-            }
+            AskAbout(a, b);
+        }
+    }
 
-            for (int i = 0; i < learners.Count; i++)
-            {
-                for (int j = i + 1; j < learners.Count; j++)
-                {
-                    AskAbout(learners[i], learners[j]);
-                }
-            }
+    /// <summary>One birth date filled in for many learners is one mistake, and not one for each two of them.</summary>
+    public void BirthDatesFilledIn()
+    {
+        foreach (Birthdays.Crowd crowd in Birthdays.Crowded.Values)
+        {
+            int name = Math.Max(crowd.SameFirstName, crowd.SameSurname);
+            log.Add(
+                VoucherCodes.ManyBornOnOneDay,
+                FindingSeverity.Warning,
+                Ref.Cases(crowd.Learners),
+                $"{crowd.Learners.Count} billed learners have the same birth date.",
+                (name > Birthdays.MostOfOneName ? $"{name} of them have the same {(crowd.SameFirstName >= crowd.SameSurname ? "first name" : "surname")} too. " : string.Empty)
+                + "That is more than chance gives, so the date was probably filled in for all of them.",
+                "Look at how these learners were entered or brought in, and correct the birth dates from the birth certificates first. Then check again. Until then they are not compared with each other to find one child on two records.");
         }
     }
 
@@ -345,7 +351,7 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
     public void BirthDates()
     {
         PolicyValue<AgeRange> ages = index.Records.Settings.LearnerAges;
-        foreach (LearnerCase learner in index.OpenCases)
+        foreach (LearnerCase learner in index.OpenCases.Where(c => !Birthdays.Crowded.ContainsKey(c.Learner!.BirthDate)))
         {
             int age = index.Year.StartYear - learner.Learner!.BirthDate.Year;
             if (age >= ages.Value.Youngest && age <= ages.Value.Oldest)

@@ -31,9 +31,12 @@ internal sealed class RepeatedBills
                     .ThenBy(g => g.Key, StringComparer.Ordinal)
                     .Select(g => g.ToList()),
             ];
+            ILookup<string, VoucherBillingLine> ofLearner = programme.ToLookup(l => l.LearnerId, StringComparer.Ordinal);
+            ILookup<string, int> billsOf = bills.SelectMany((bill, i) => bill.Select(l => (l.LearnerId, i))).Distinct().ToLookup(x => x.LearnerId, x => x.i, StringComparer.Ordinal);
             for (int later = 1; later < bills.Count; later++)
             {
-                Compare(bills.Take(later), bills[later], programme.ToLookup(l => l.LearnerId, StringComparer.Ordinal));
+                IEnumerable<int> earlier = bills[later].Select(l => l.LearnerId).Distinct(StringComparer.Ordinal).SelectMany(id => billsOf[id]).Where(i => i < later).Distinct().Order();
+                Compare(earlier.Select(i => bills[i]), bills[later], ofLearner);
             }
         }
 

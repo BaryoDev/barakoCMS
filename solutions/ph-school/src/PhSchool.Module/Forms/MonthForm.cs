@@ -118,7 +118,7 @@ internal static class MonthForm
             ("semester", Blank),
             ("schoolYear", Text(section.SchoolYear.ToString())),
             ("gradeLevel", Text(section.GradeLevel.Value > 10 ? section.GradeLevel.Value.ToString(CultureInfo.InvariantCulture) : section.GradeLevel.ToString())),
-            ("trackStrand", Blank),
+            ("trackStrand", Text(section.TrackStrand)),
             ("section", Text(section.Name)),
             ("course", Blank),
             ("month", Text(month.ToString("MMMM yyyy", CultureInfo.InvariantCulture))),
@@ -262,7 +262,7 @@ internal static class MonthForm
     [
         SectionRoll.NoAdviser,
         new("semester", "The school keeps terms, and which semester a month belongs to is not kept here."),
-        new("trackStrand", NoTrack),
+        new("trackStrand", SeniorStatus.NoTrack),
         new("course", NoTrack),
         new("dates", "These days are in another month."),
         new("daily", "No attendance was taken on these days."),

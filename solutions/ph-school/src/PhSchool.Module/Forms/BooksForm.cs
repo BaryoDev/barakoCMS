@@ -30,13 +30,13 @@ internal static class BooksForm
             ("books", Blank),
             ("boys", List(boys.Select(ToRow))),
             ("girls", List(girls.Select(ToRow))),
-            ("semester", Blank), ("trackStrand", Blank), ("course", Blank));
+            ("semester", Blank), ("trackStrand", Text(section.TrackStrand)), ("course", Blank));
         return new FormContent(values, [.. SectionRoll.LeftOut(members)],
         [
             .. SchoolHeading.WhyBlank("school", school), SectionRoll.NoAdviser, new("books", NoBooks),
             .. SectionRoll.Each("books", NoBooks), .. SectionRoll.Each("remarks", NoBooks),
             new("semester", "The school keeps terms, and semesters are not kept here."),
-            new("trackStrand", "The track, strand and course are not kept here."), new("course", "The track, strand and course are not kept here."),
+            new("trackStrand", SeniorStatus.NoTrack), new("course", SeniorStatus.NoCourse),
         ]);
     }
 

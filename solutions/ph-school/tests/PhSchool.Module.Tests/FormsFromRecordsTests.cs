@@ -426,7 +426,7 @@ public class FormsFromRecordsTests(SchoolHost host)
         return caller.PostAsync($"/api/schools/forms/{path}", content, Ct);
     }
 
-    private static byte[] Blank(string form, bool official)
+    internal static byte[] Blank(string form, bool official)
     {
         var file = OfficialForms.Find(form)!.Blank!;
         if (!official)

@@ -41,11 +41,13 @@ public class OfficialFormTests(SchoolHost host)
             .Should().Equal(
                 "beef Learner learnerId", "lis-private-2015 SectionOrSchoolYear sectionId+schoolYear",
                 "sf1-school Section sectionId", "sf1-shs Section sectionId", "sf10-es Learner learnerId", "sf10-jhs Learner learnerId",
+                "sf10-shs Learner learnerId", "sf10-sshs-2026 Learner learnerId",
                 "sf2-school Section sectionId+month", "sf2-shs Section sectionId+month", "sf3-school Section sectionId", "sf3-shs Section sectionId",
-                "sf4-school SchoolYear schoolYear+month", "sf4-shs SchoolYear schoolYear+month", "sf5 Section sectionId", "sf5k Section sectionId",
-                "sf6 SchoolYear schoolYear", "sf7-school SchoolYear schoolYear", "sf7-shs SchoolYear schoolYear", "sf8 Section sectionId");
-        (await ShouldBeAsync(await SendAsync(school.Registrar, $"sf10-sshs-2026/fill?learnerId={school.Section}", []), HttpStatusCode.UnprocessableEntity)).Should().Contain("cannot fill it");
-        foreach (var (path, why) in new[] { ($"sf5k/fill?sectionId={school.Section}", "Kindergarten"), ($"sf2-shs/fill?sectionId={school.Section}&month=2027-07", "Grade 11 to Grade 12") })
+                "sf4-school SchoolYear schoolYear+month", "sf4-shs SchoolYear schoolYear+month", "sf5 Section sectionId",
+                "sf5a-shs Section sectionId", "sf5b-shs Section sectionId", "sf5k Section sectionId", "sf6 SchoolYear schoolYear", "sf6-shs SchoolYear schoolYear",
+                "sf7-school SchoolYear schoolYear", "sf7-shs SchoolYear schoolYear", "sf8 Section sectionId");
+        FormSource.For(new HashSet<string> { "school", "sample" }, FormMedium.OfficialBlank).Should().BeNull("a form that asks for something else is not offered");
+        foreach (var (path, why) in new[] { ($"sf5k/fill?sectionId={school.Section}", "Kindergarten"), ($"sf2-shs/fill?sectionId={school.Section}&month=2027-07", "Grade 11 to Grade 12"), ($"sf5b-shs/fill?sectionId={school.Section}", "for Grade 12") })
         {
             (await ShouldBeAsync(await SendAsync(school.Registrar, path, []), HttpStatusCode.UnprocessableEntity)).Should().Contain(why).And.Contain("Grade 7");
         }

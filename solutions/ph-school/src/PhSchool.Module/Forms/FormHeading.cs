@@ -17,7 +17,7 @@ internal static class FormHeading
 
         var asked = shape.Whole().SelectMany(Steps).ToHashSet(StringComparer.Ordinal);
         return new FormObject(given.Fields
-            .Where(f => f.Key != "gradeLevel" || asked.Contains(f.Key))
+            .Where(f => f.Key is not ("gradeLevel" or "trackStrand") || asked.Contains(f.Key))
             .ToDictionary(f => f.Key, f => f.Value switch
             {
                 FormObject school when f.Key == "school" => Only(school, name => asked.Contains($"school.{name}")),

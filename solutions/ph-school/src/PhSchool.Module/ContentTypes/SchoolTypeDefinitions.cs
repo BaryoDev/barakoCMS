@@ -115,7 +115,9 @@ public static class SchoolTypeDefinitions
         [OneEach("OneSectionPerName", "SchoolYear", "GradeLevel", "Name")],
         Text("Name").Required(), Whole("GradeLevel", 0, 12).Required(),
         Reference("SchoolYear", SchoolTypes.SchoolYear).Required(), UserId("Adviser"), Text("AdviserName"),
-        Whole("Capacity", 1, 500));
+        Whole("Capacity", 1, 500),
+        // Senior high: printed over every form of the section.
+        Text("TrackStrand", 100));
 
     private static ContentTypeDefinition Subject() => Type(
         SchoolTypes.Subject, "Subject", "A learning area the school teaches.",
