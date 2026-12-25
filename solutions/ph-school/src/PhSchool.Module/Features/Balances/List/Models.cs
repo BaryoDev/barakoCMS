@@ -35,7 +35,11 @@ internal sealed class Response : PaginatedResponse<Account>
     public Amounts Totals { get; set; } = Amounts.From(AgedBalance.Zero);
 }
 
-internal sealed record Account(Guid LearnerId, string DisplayName, int GradeLevel, string? Section, string Status, Amounts Amounts);
+/// <remarks>
+/// <c>AlsoChargedForGrades</c>: Other grade levels whose fees of this year still stand on the account, as of now. The learner moved
+/// after being charged, and a person decides what no longer applies.
+/// </remarks>
+internal sealed record Account(Guid LearnerId, string DisplayName, int GradeLevel, string? Section, string Status, Amounts Amounts, IReadOnlyList<int> AlsoChargedForGrades);
 
 /// <summary>
 /// Amounts in pesos. The balance is <c>charged - less - paid</c>, and also <c>notDue</c>, the four ages and

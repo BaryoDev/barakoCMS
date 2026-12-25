@@ -37,7 +37,7 @@ internal sealed class Endpoint(IContentBatchRunner batches, LearnerNames names) 
             ThrowIfAnyErrors(outcome.Forbidden ? 403 : 409);
             var called = await names.OfAsync(User, outcome.Assessed.Select(a => a.LearnerId), ct);
             var assessed = outcome.Assessed.Select(a => a with { DisplayName = called.GetValueOrDefault(a.LearnerId) }).OrderBy(a => a.DisplayName, FilipinoNameOrder.Instance);
-            await Send.OkAsync(new Response(!req.DryRun, [.. assessed], outcome.AlreadyDone, outcome.LeftOut, outcome.NotDone), ct);
+            await Send.OkAsync(new Response(!req.DryRun, [.. assessed], outcome.AlreadyDone, outcome.LeftOut, outcome.NotDone, outcome.ChargedForAnotherGrade), ct);
         }
         catch (UnreadableRecordException e)
         {

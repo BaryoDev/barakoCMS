@@ -42,15 +42,16 @@ async function draw(office) {
     async save(values) {
       const ask = { schoolYear: office.year.StartYear, ...values };
       const preview = await whileWorking(result, `Working out the fees of ${grade(ask.gradeLevel)}. Nothing is charged yet.`, () => askServer('/api/schools/assessments', { ...ask, dryRun: true }));
-      const nameOf = await namesOf([...preview.assessed, ...preview.notDone].map(a => a.learnerId), office.me.reads('learner'));
+      const nameOf = await namesOf([...preview.assessed, ...preview.notDone, ...preview.chargedForAnotherGrade].map(a => a.learnerId), office.me.reads('learner'));
       return () => { fill(result, show(ask, preview, nameOf)); result.querySelector('[tabindex]')?.focus(); };
     },
   });
 
-  const waitingFor = (list, nameOf) => list.length ? h('div.note.space-above', { id: 'not-done' }, list.map(n => h('p', null, h('b', null, nameOf(n.learnerId)), `: ${n.reason}`))) : null;
+  const named = (id, list, nameOf) => list.length ? h('div.note.space-above', { id }, list.map(n => h('p', null, h('b', null, nameOf(n.learnerId)), `: ${n.reason}`))) : null;
+  const toLookAt = (answer, nameOf) => [named('not-done', answer.notDone, nameOf), named('other-grade', answer.chargedForAnotherGrade, nameOf)];
 
   function show(ask, preview, nameOf) {
-    if (!preview.assessed.length) return h('div', { tabindex: '-1' }, h('div.note.space-above', { id: 'nothing' }, `Nothing to charge in ${grade(ask.gradeLevel)}. ${count(preview.alreadyDone.length, 'learner')} already charged.`), waitingFor(preview.notDone, nameOf));
+    if (!preview.assessed.length) return h('div', { tabindex: '-1' }, h('div.note.space-above', { id: 'nothing' }, `Nothing to charge in ${grade(ask.gradeLevel)}. ${count(preview.alreadyDone.length, 'learner')} already charged.`), toLookAt(preview, nameOf));
     const out = new Set();
     const send = once((leaveOut, key) => post('/api/schools/assessments', { ...ask, leaveOut }, key));
     const trouble = h('div');
@@ -64,7 +65,7 @@ async function draw(office) {
           'If it was closed anyway, open Charge fees again and press "Show what will be charged". Whoever is not in that list is charged already. Nobody is ever charged twice for the same fee.');
         forget('ledger-entry', 'instalment');
         forgetPlace();
-        const box = done(h('p', null, h('b', null, `${count(answer.assessed.length, 'learner')} charged ${peso(sumOf(answer.assessed.map(a => a.charged)))}.`)), 'The registrar can enrol them now.', late && 'This was done the first time you pressed. What you ticked after that is not in it.');
+        const box = done(h('p', null, h('b', null, `${count(answer.assessed.length, 'learner')} charged ${peso(sumOf(answer.assessed.map(a => a.charged)))}.`)), 'The registrar can enrol them now.', late && 'This was done the first time you pressed. What you ticked after that is not in it.', named('other-grade', answer.chargedForAnotherGrade, nameOf));
         fill(result, box);
         box.focus();
       } catch (problem) {
@@ -80,7 +81,7 @@ async function draw(office) {
       table({ id: 'preview', caption: `${grade(ask.gradeLevel)}, ${yearName(office.year.StartYear)}` }, [
         { label: 'Learner', cell: a => h('label.tick', null, h('input', { type: 'checkbox', checked: true, onchange: e => { if (e.target.checked) out.delete(a.enrolmentId); else out.add(a.enrolmentId); label(); } }), nameOf(a.learnerId)) },
         { label: 'Fees', num: true, cell: a => peso(a.charged) }, { label: 'Voucher', num: true, cell: a => peso(a.subsidised) }, { label: 'Due dates', num: true, cell: a => String(a.instalments) },
-      ], preview.assessed), waitingFor(preview.notDone, nameOf), trouble, h('div.actions.bar-below', null, go, button('Do not charge', () => fill(result))));
+      ], preview.assessed), toLookAt(preview, nameOf), trouble, h('div.actions.bar-below', null, go, button('Do not charge', () => fill(result))));
   }
 
   return [

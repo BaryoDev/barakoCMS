@@ -13,11 +13,14 @@ internal static class SchoolLock
 {
     public const string Busy = "Somebody else was saving the same records at this moment, so nothing was saved. Send it again.";
 
-    /// <summary>A batch of a hundred entries can hold its locks for longer than a statement may take otherwise.</summary>
-    private const int LongestWaitInSeconds = 120;
+    /// <summary>A batch of a hundred entries can hold its locks for longer than a statement may take otherwise. Only a test sets it.</summary>
+    internal static int LongestWaitInSeconds { get; set; } = 120;
 
     // The seats of a section come before its learners. The rest is as the grades take them: the year, the section, the class.
-    private static readonly string[] Order = ["grading-year", "section-attendance", "class-grades", "section", "learner", "health", "lrn", "bill", "receipt"];
+    private static readonly string[] Order = ["assess", "grading-year", "section-attendance", "class-grades", "section", "learner", "health", "lrn", "bill", "receipt"];
+
+    /// <summary>The fees of one grade level are charged by one person at a time.</summary>
+    public static string ChargingKey(int startYear, int gradeLevel) => $"assess:{startYear}:{gradeLevel}";
 
     public static string YearKey(Guid year) => $"grading-year:{year}";
 

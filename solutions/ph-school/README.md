@@ -311,6 +311,15 @@ of the first stay still counts is an open question for the school.** Until it is
 careful way: it charges nothing twice by itself, and a person decides. The cashier voids what no longer counts, posts what is
 owed as an "extra charge" on the new enrolment, and charges the fees again, which then takes the learner to the next step.
 
+### A learner moved to another grade after being charged
+
+Changing the grade level of an enrolment does not touch the account. When the fees of the new grade level are charged, the
+learner is charged like the others and then has the fees of both. **Which of the first fees still count is an open question
+for the school**, so the system voids nothing by itself. Our assumption is that a person decides. Until no fee of the other
+grade level stands, the answer to charging names the learner in `chargedForAnotherGrade`, the Charge fees screen shows it, and
+the list of balances has the other grade levels in `alsoChargedForGrades`. The cashier voids what no longer applies, on the
+account.
+
 ### Backing up and restoring
 
 In the `run` folder, while people go on working:
