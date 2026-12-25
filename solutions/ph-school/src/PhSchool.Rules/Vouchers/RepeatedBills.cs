@@ -28,6 +28,7 @@ internal sealed class RepeatedBills
                 .. programme
                     .GroupBy(l => l.BillingId, StringComparer.Ordinal)
                     .OrderBy(g => _billedOn.GetValueOrDefault(g.Key) ?? DateOnly.MaxValue)
+                    .ThenBy(g => g.Min(l => l.ReceivedOn) ?? DateOnly.MaxValue)
                     .ThenBy(g => g.Key, StringComparer.Ordinal)
                     .Select(g => g.ToList()),
             ];

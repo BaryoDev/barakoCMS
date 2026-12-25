@@ -14,9 +14,22 @@ public partial class EveryRemedyTests
     /// <summary>Nothing on record is wrong in itself, so putting a named record right does not settle these.</summary>
     private static readonly string[] SettledOutsideTheRecords = ["more grantees than slots", "left off the bill of the second instalment"];
 
+    /// <summary>What was made and paid a second time. The lines and the bill that came first are right.</summary>
+    private static readonly PlantedMistake[] PaidASecondTime =
+    [
+        new("a whole paid bill made twice", VoucherCodes.BillRepeats, FindingSeverity.Error, (s, _) => PayAgain(s, l => l.BillingId == TwoCutOffSchool.FirstBill, "bill-made-again")),
+        new("one paid line entered twice", VoucherCodes.SameLearnerTwice, FindingSeverity.Error, (s, random) =>
+        {
+            List<string> ids = s.PlainBilled(TestSchool.Senior);
+            string id = ids[random.Next(ids.Count)];
+            PayAgain(s, l => l.LearnerId == id && l.Status == BillingLineStatus.Paid, TwoCutOffSchool.FirstBill);
+            return id;
+        }),
+    ];
+
     public static TheoryData<string> Correctable => [.. PlantedMistakes.All.Select(m => m.Name).Except(SettledOutsideTheRecords)];
 
-    public static TheoryData<string> TakenOff => [.. PlantedMistakes.All.Where(m => SaysToTakeOff().IsMatch(Planted(m.Name, 3).School.Problems()[0].Action)).Select(m => m.Name)];
+    public static TheoryData<string> TakenOff => [.. PlantedMistakes.All.Where(m => SaysToTakeOff().IsMatch(Planted(m.Name, 3).School.Problems()[0].Action)).Concat(PaidASecondTime).Select(m => m.Name)];
 
     [GeneratedRegex("take (it|them|the lines?|the other line|line \\S+) off|take the line off|[Cc]ancel (the extra|the other|the line)|goes back: PHP")]
     private static partial Regex SaysToTakeOff();
@@ -70,9 +83,22 @@ public partial class EveryRemedyTests
     private static (TestSchool School, TestSchool Clean, string Id) Planted(string name, int seed)
     {
         TestSchool school = TestSchool.Clean();
-        string id = PlantedMistakes.All.Single(m => m.Name == name).Plant(school, new Random(seed));
+        string id = PlantedMistakes.All.Concat(PaidASecondTime).Single(m => m.Name == name).Plant(school, new Random(seed));
         TestSchool clean = TestSchool.Clean();
         return (school, clean, id);
+    }
+
+    private static string PayAgain(TestSchool school, Func<VoucherBillingLine, bool> which, string bill)
+    {
+        List<VoucherBillingLine> again = [.. school.Lines.Where(l => which(l) && l.Status == BillingLineStatus.Paid).Select(l => l with { Id = l.Id + "-again", BillingId = bill, ReceivedOn = TestSchool.PaidOn.AddDays(3) })];
+        school.Lines.AddRange(again);
+        school.Payments.AddRange(again.Select(l => new SubsidyPayment("payment-" + l.Id, l.LearnerId, l.ProgrammeId, TestSchool.Year, l.Amount, l.ReceivedOn!.Value)));
+        if (school.Bills.TrueForAll(b => b.BillingId != bill))
+        {
+            school.Bills.Add(new BillingReceivable(bill, TestSchool.Senior, TestSchool.PapersCompleteOn, TestSchool.PaidOn.AddDays(3), TestSchool.BilledOn));
+        }
+
+        return bill;
     }
 
     private static IEnumerable<string> Blamed(string action) =>
@@ -109,6 +135,13 @@ public partial class EveryRemedyTests
             case VoucherCodes.LrnOnAnotherRecord:
                 school.Learners.RemoveAll(l => learners.Contains(l.Id) && clean.Learners.TrueForAll(c => c.Id != l.Id));
                 break;
+            case VoucherCodes.PaidLineCancelled when learners.Distinct().Count() > 1:
+                foreach (VoucherBillingLine line in school.Lines.Where(l => ids.Contains(l.Id) && l.Status == BillingLineStatus.Cancelled).ToList())
+                {
+                    SendBack(school, line.LearnerId, $"goes back: PHP {line.Amount}");
+                }
+
+                break;
             case VoucherCodes.PaidLineCancelled or VoucherCodes.MoneyWithoutClaim or VoucherCodes.PaidTooMuch:
                 SendBack(school, learners.Single(), finding.Action);
                 break;
@@ -127,6 +160,9 @@ public partial class EveryRemedyTests
                     school.ReverseCredit(other);
                 }
 
+                break;
+            case VoucherCodes.BillRepeats:
+                TakeOff(school, l => ids.Contains(l.BillingId) && !right.Contains(l.BillingId));
                 break;
             default:
                 TakeOff(school, l => ids.Contains(l.Id) && !right.Contains(l.Id));
