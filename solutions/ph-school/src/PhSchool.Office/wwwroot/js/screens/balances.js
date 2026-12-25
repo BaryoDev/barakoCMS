@@ -1,7 +1,7 @@
 import { Refused, get } from '../api.js';
 import { button, figure, fill, h, linkButton, message, select, table, top } from '../dom.js';
 import { kept } from '../records.js';
-import { count, grade, peso, sectionName, shortDate, statusWords, today, yearName } from '../words.js';
+import { count, grade, ownNames, peso, sectionName, shortDate, statusWords, today, yearName } from '../words.js';
 
 const PART = 100;
 
@@ -90,8 +90,10 @@ function shown(office, list, more) {
   const { totals, totalItems } = list.answer;
   if (!totalItems) return h('p.note', { id: 'no-balances' }, 'Nothing is on an account here up to this day. When the entries are dated later, choose a later day above.');
   const left = totalItems - list.items.length;
+  const names = ownNames(list.items.map(l => ({ id: l.learnerId, name: l.displayName })), l => l.name);
+  const nameOf = l => names.get(l.learnerId);
   const node = table({ id: 'balance-list', caption: 'By learner' }, [
-    { label: 'Learner', cell: l => [office.me.can('read_statement_of_account') ? linkButton(l.displayName, () => office.go('payments', { learner: l.learnerId }), { 'data-account': l.learnerId }) : l.displayName, placeOf(l, list.section) && h('small', null, placeOf(l, list.section))] },
+    { label: 'Learner', cell: l => [office.me.can('read_statement_of_account') ? linkButton(nameOf(l), () => office.go('payments', { learner: l.learnerId }), { 'data-account': l.learnerId }) : nameOf(l), placeOf(l, list.section) && h('small', null, placeOf(l, list.section))] },
     ...COLUMNS.map(([label, cell]) => ({ label, num: true, cell: l => cell(l.amounts) })),
   ], list.items);
   node.append(h('tfoot', null, h('tr', { id: 'balance-totals' }, h('th', { scope: 'row' }, `All ${count(totalItems, 'learner')}`), COLUMNS.map(([label, cell]) => h('td.num', { 'data-l': label }, cell(totals))))));

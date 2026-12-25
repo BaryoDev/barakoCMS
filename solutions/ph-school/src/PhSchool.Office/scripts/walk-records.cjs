@@ -8,9 +8,11 @@ async function vouchers(world, t) {
     const { page } = o;
     const api = await t.signInToApi('sample-one', role);
     await o.tab('Vouchers');
+    // What this page was told, since the other width adds bills meanwhile.
+    const told = page.waitForResponse(r => r.url().includes('/vouchers/check?') && r.url().includes('asOf=2027-12-01') && r.ok());
     await page.fill('#as-of', '2027-12-01');
+    const answer = await (await told).json();
     await t.quiet(page);
-    const answer = await api.get('/api/schools/vouchers/check?schoolYear=2027&asOf=2027-12-01');
     t.ok('the check finds something', answer.findings.length > 0);
     t.is(`${role}: findings`, await page.locator('.finding').evaluateAll(all => all.map(f => f.dataset.code).sort()), answer.findings.map(f => f.code).sort());
     t.ok(`${role}: what was checked, and the counts`, (await t.text(page, '#check-counts')).startsWith(`Checked ${answer.checked.billingLines} billing line${answer.checked.billingLines === 1 ? '' : 's'} of ${answer.checked.billings} bill${answer.checked.billings === 1 ? '' : 's'} against ${answer.checked.enrolments} enrolment${answer.checked.enrolments === 1 ? '' : 's'}. ${answer.errors} mistake`));

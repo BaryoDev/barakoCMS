@@ -28,11 +28,14 @@ async function balances(world, t) {
     t.is('no word that shames, and no red', [/debt|delinquen|default|bad payer/i.test(await t.text(page, '#view')), await page.locator('#balances .red').count()], [false, 0]);
     await o.shot('balances');
 
+    const names = await page.locator('#balance-list [data-account]').allInnerTexts();
+    t.is('no two learners look the same', names.filter((n, i) => names.indexOf(n) !== i), []);
+
     const first = answer.items[0];
     await t.press(page, `[data-account="${first.learnerId}"]`);
     await page.fill('#as-of', UP_TO);
     await t.quiet(page);
-    t.is(`${role}: the account says the same`, [await t.text(page, 'h2'), await t.text(page, '#family-owes'), await t.text(page, '#overdue')], [first.displayName, t.peso(first.amounts.balance), t.peso(first.amounts.overdue)]);
+    t.is(`${role}: the account says the same`, [(await t.text(page, 'h2')).replace(/ \(record \w{4}\)$/, ''), await t.text(page, '#family-owes'), await t.text(page, '#overdue')], [first.displayName, t.peso(first.amounts.balance), t.peso(first.amounts.overdue)]);
     await page.goBack();
     await t.quiet(page);
     t.is('back is the list again, up to the same day', [await page.inputValue('#as-of'), await page.locator('#balance-list').count()], [UP_TO, 1]);
