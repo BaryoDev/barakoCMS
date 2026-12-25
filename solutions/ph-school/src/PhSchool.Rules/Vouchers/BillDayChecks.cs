@@ -12,10 +12,11 @@ internal sealed class BillDayChecks(VoucherIndex index, FindingLog log, GrantChe
 
     public void Report()
     {
+        ReportAwardsToCome();
         ILookup<(string Learner, string Programme), VoucherGrant?> grantOf = grants.Claims().ToLookup(c => (c.Learner.LearnerId, c.Programme), c => index.GrantFor(c.Learner, c.Programme));
         foreach (BillingReceivable bill in (index.Records.Receivables ?? []).DistinctBy(b => b.BillingId).OrderBy(b => b.BillingId, StringComparer.Ordinal))
         {
-            if (bill.BilledOn is not { } billed)
+            if (bill.BilledOn is not { } billed || ReceiptChecks.IsBeforeTheYear(billed, index.Year))
             {
                 continue;
             }
@@ -36,7 +37,24 @@ internal sealed class BillDayChecks(VoucherIndex index, FindingLog log, GrantChe
                     Ask);
             }
 
-            ReportAwardedLater(bill.BillingId, billed, [.. lines.SelectMany(l => grantOf[(l.LearnerId, l.ProgrammeId)]).OfType<VoucherGrant>().Where(g => g.AwardedOn > billed).DistinctBy(g => g.Id)]);
+            ReportAwardedLater(bill.BillingId, billed, [.. lines.SelectMany(l => grantOf[(l.LearnerId, l.ProgrammeId)]).OfType<VoucherGrant>().Where(g => g.AwardedOn > billed && !IsToCome(g)).DistinctBy(g => g.Id)]);
+        }
+    }
+
+    private bool IsToCome(VoucherGrant grant) => grant.AwardedOn > index.Records.AsOf;
+
+    private void ReportAwardsToCome()
+    {
+        List<VoucherGrant> toCome = [.. index.Grants.Where(g => g.Status != GrantStatus.Pending && IsToCome(g)).OrderBy(g => g.LearnerId, StringComparer.Ordinal)];
+        if (toCome.Count > 0)
+        {
+            log.Add(
+                VoucherCodes.DateNotPossible,
+                FindingSeverity.Warning,
+                [.. toCome.Select(Ref.Grant), .. toCome.Select(g => Ref.Learner(g.LearnerId))],
+                $"{Text.Count(toCome.Count, "grant")} {Text.Verb(toCome.Count, "has an award date", "have award dates")} after the day of this check.",
+                $"{Text.List([.. toCome.Select(g => $"{g.LearnerId}: {Text.Day(g.AwardedOn!.Value)}")], Shown)}, and today is {Text.Day(index.Records.AsOf!.Value)}.",
+                "Check the date on the award notice and correct the grant.");
         }
     }
 

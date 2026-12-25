@@ -65,7 +65,10 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
                 string found = pending.Count == 0
                     ? $"No grant is on record{(other is null ? string.Empty : $" under {programme}")} for {index.Year}."
                     : $"{Text.Named("Grant", pending.Select(g => g.Id))} {Text.Verb(pending.Count)} still pending, not awarded.";
-                string lookFirst = pending.Count == 0
+                IReadOnlyList<VoucherGrant> matching = finder.Matching(learner);
+                string lookFirst = matching.Count > 0
+                    ? $"Look at the award notice and correct {Text.Named("grant", matching.Select(g => g.Id))}, which may be entered under the wrong learner or programme. Do not enter a new grant for it. If the notice does not name this learner"
+                    : pending.Count == 0
                     ? "Find the award notice and enter the grant. If there is none"
                     : $"Look for the award notice. If the grant was awarded, mark it active. If it was not";
                 log.Add(
@@ -75,7 +78,7 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
                     other is null
                         ? $"Learner {learner.LearnerId} is billed under {programme} without a grant."
                         : $"Learner {learner.LearnerId} is billed in two programmes, {other} and {programme}, and has a grant only in {other}.",
-                    $"{found} {(other is null ? "The claim" : $"The claim under {programme}")} is on {Text.Lines(lines)}.{finder.Hint(learner)}",
+                    $"{found} {(other is null ? "The claim" : $"The claim under {programme}")} is on {Text.Lines(lines)}.{GrantFinder.Hint(matching)}",
                     other is null
                         ? $"{lookFirst}, take the line off the billing{receipts.GoesBack(learner, lines)}."
                         : $"Look at the award notice first. If the learner was awarded {other} only, keep that programme and take the other line off the billing{receipts.GoesBack(learner, lines)}.",
@@ -237,6 +240,33 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
         || !programme.Grades.IsKnown
         || programme.Grades.Value.Intersect(grades).Any();
 
+    /// <summary>
+    /// A grade below last year's, or three or more above it. One year skipped can be an acceleration, and that is not
+    /// asked about.
+    /// </summary>
+    private void GradesThatDoNotFollow()
+    {
+        const int tooMany = 3;
+        SchoolYear before = new(index.Year.StartYear - 1);
+        foreach (LearnerCase learner in index.OpenCases.Where(c => !c.GradeReported))
+        {
+            List<Enrolment> last = [.. index.EnrolmentsOf(learner.LearnerId, before)];
+            if (last.Count == 0 || learner.Grades.Any(now => last.Any(e => now.Value >= e.GradeLevel.Value && now.Value - e.GradeLevel.Value < tooMany)))
+            {
+                continue;
+            }
+
+            learner.GradeReported = true;
+            log.Add(
+                VoucherCodes.GradeDoesNotFollow,
+                FindingSeverity.Warning,
+                [.. Ref.Case(learner), .. Ref.Enrolments(learner.Enrolments), .. Ref.Enrolments(last)],
+                $"The grade of learner {learner.LearnerId} does not follow the grade of {before}.",
+                $"The learner was in {string.Join(" and ", last.Select(e => e.GradeLevel).Distinct())} in {before} and is in {learner.GradeText} in {index.Year}.",
+                "Check both grades with the learner's report card, and correct the one that is wrong. Then check the grade and the amount on the bill.");
+        }
+    }
+
     public void GradeLevels()
     {
         foreach (LearnerCase learner in index.OpenCases)
@@ -258,6 +288,7 @@ internal sealed class GrantChecks(VoucherIndex index, FindingLog log, GrantFinde
                 "Check the grade level with the registrar, correct the wrong record, and check the amount for that grade.");
         }
 
+        GradesThatDoNotFollow();
         foreach ((LearnerCase learner, string programmeId) in Claims().Where(c => c.Learner is { GradeReported: false, TwoProgrammesReported: false }))
         {
             if (!CoversGrade(programmeId, learner.Grades))

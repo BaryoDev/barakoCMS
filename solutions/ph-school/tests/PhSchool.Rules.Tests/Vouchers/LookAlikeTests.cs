@@ -55,10 +55,10 @@ public class LookAlikeTests
         Findings(last, first, middle).Should().ContainSingle().Which.Severity.Should().Be(FindingSeverity.Info);
 
     [Fact]
-    public void Another_birth_date_or_sex_is_another_child()
+    public void Another_birth_date_is_another_child_and_so_is_another_sex_with_another_first_name()
     {
         Findings("Halimbava", "Bituin Tala", "Kunwari", l => l with { BirthDate = l.BirthDate.AddDays(2) }).Should().BeEmpty();
-        Findings("Halimbava", "Bituin Tala", "Kunwari", l => l with { Sex = Sex.Male }).Should().BeEmpty();
+        Findings("Halimbawa", "Bituin Tale", "Kunwari", l => l with { Sex = Sex.Male }).Should().BeEmpty("they may be twins");
     }
 
     [Theory]

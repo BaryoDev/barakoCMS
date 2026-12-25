@@ -32,6 +32,12 @@ try
     screens.ServeFiles(app);
     app.UseBarakoCMS();
     screens.ServePage(app);
+    // The first word names a command, such as db-migrate, and a dash a setting. A command looks at the database as it is.
+    if (args.Length > 0 && !args[0].StartsWith('-'))
+    {
+        return await app.RunBarakoCommandsAsync(args);
+    }
+
     await app.ApplyMartenSchemaAsync();
     await DataSeeder.SeedAsync(app);
     await app.RunBarakoModuleSeedersAsync();

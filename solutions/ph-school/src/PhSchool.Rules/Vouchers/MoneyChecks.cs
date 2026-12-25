@@ -11,6 +11,9 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
         .ToLookup(c => (c.LearnerId, c.ProgrammeId));
 
     private readonly HashSet<(string Learner, string Programme)> _withoutReason = [];
+    private readonly List<Difference> _differences = [];
+    private readonly List<NotListed> _notListed = [];
+    private readonly List<CreditOff> _creditsOff = [];
     private readonly List<(LearnerCase Learner, string Evidence)> _notLinked = [];
 
     private IEnumerable<(LearnerCase Learner, string Programme)> Claims() => grants.Claims().Where(c => !c.Learner.BilledTwice);
@@ -27,6 +30,16 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
             }
 
             CheckPublished(learner, programme, claim.Grant);
+        }
+
+        foreach (IGrouping<string, Difference> same in _differences.GroupBy(d => d.Key, StringComparer.Ordinal))
+        {
+            ReportDifferences([.. same]);
+        }
+
+        foreach (IGrouping<string, NotListed> same in _notListed.GroupBy(d => d.Key, StringComparer.Ordinal))
+        {
+            ReportNotPublished([.. same]);
         }
     }
 
@@ -103,7 +116,7 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
             outside.Count > 0
                 ? $"{Text.LinesFirst(outside)} {Text.Verb(outside.Count, "says", "say")} instalment {string.Join(" and ", outside.Select(l => l.Instalment).Distinct())}, and the programme pays in {rule.Value}."
                 : $"{Text.LinesFirst(claim.Lines)} {Text.Verb(claim.Lines.Count, "comes", "come")} to the whole grant of PHP {claim.Grant.Amount}, with an amount on {claim.Instalments} of {rule.Value} instalments.",
-            "Correct the instalment number or the amount on the line.");
+            "Correct the instalment number on the bill, or the amount on the line.");
         return true;
     }
 
@@ -162,20 +175,53 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
             index.Corrected.Pay(line, line.Amount + difference);
         }
 
-        log.Add(
-            VoucherCodes.AmountDiffers,
-            isOver ? FindingSeverity.Error : FindingSeverity.Warning,
-            claim.Records,
-            $"Learner {claim.Learner.LearnerId} is billed {(isOver ? "more" : "less")} than the grant.",
-            $"{Text.LinesFirst(claim.Lines)} {Text.Verb(claim.Lines.Count, "comes", "come")} to PHP {claim.Billed} and grant {claim.Grant.Id} is PHP {claim.Grant.Amount}, a difference of PHP {(isOver ? -difference : difference)}.",
-            isOver ? $"Check the award notice and correct the bill or the grant.{PaidOver(claim)}" : "Check the award notice. If the grant is right, the school is asking for too little.");
+        _differences.Add(new Difference(claim, isOver ? -difference : difference, isOver));
         return true;
     }
 
-    private string PaidOver(Claim claim)
+    /// <summary>What a claim is off by. The same amount on many learners of the same bills has one cause.</summary>
+    private sealed record Difference(Claim Claim, Centavos By, bool IsOver)
     {
-        Centavos over = receipts.Kept(claim.Learner.LearnerId, claim.Programme, claim.Lines) - claim.Grant.Amount;
-        return over > Centavos.Zero ? $" If the grant is right and the bank record shows the money, what is above the grant goes back: PHP {over}." : string.Empty;
+        public string Bills { get; } = Text.Ids(Claim.Lines.Select(l => l.BillingId));
+
+        public string Key => $"{Claim.Programme}|{Bills}|{By.Value}|{IsOver}";
+
+        public string Evidence =>
+            $"{Text.LinesFirst(Claim.Lines)} {Text.Verb(Claim.Lines.Count, "comes", "come")} to PHP {Claim.Billed} and grant {Claim.Grant.Id} is PHP {Claim.Grant.Amount}, a difference of PHP {By}.";
+    }
+
+    private void ReportDifferences(List<Difference> same)
+    {
+        bool isOver = same[0].IsOver;
+        string than = isOver ? "more" : "less";
+        long over = same.Sum(d => Math.Max((receipts.Kept(d.Claim.Learner.LearnerId, d.Claim.Programme, d.Claim.Lines) - d.Claim.Grant.Amount).Value, 0));
+        string goesBack = isOver && over > 0 ? $" If the grant is right and the bank record shows the money, what is above the grant goes back: PHP {new Centavos(over)}." : string.Empty;
+        FindingSeverity severity = isOver ? FindingSeverity.Error : FindingSeverity.Warning;
+        if (same.Count >= EnoughToBlameThePosting)
+        {
+            log.Add(
+                VoucherCodes.AmountDiffers,
+                severity,
+                [.. same.SelectMany(d => d.Claim.Records), .. same.SelectMany(d => d.Claim.Lines).Select(l => Ref.Billing(l.BillingId))],
+                $"{same.Count} learners on {Text.Named("bill", same[0].Claim.Lines.Select(l => l.BillingId))} are billed {than} than their grants by the same amount.",
+                $"Each is off by PHP {same[0].By}, and together that is PHP {new Centavos(same.Sum(d => d.By.Value))}. For example: {same[0].Evidence}",
+                $"Look at the amount on the award notice, on the grants and on the bill. It was probably typed wrong once and copied. Correct the bill or the grants, all of them at once.{goesBack}");
+            return;
+        }
+
+        foreach (Difference one in same)
+        {
+            Centavos own = receipts.Kept(one.Claim.Learner.LearnerId, one.Claim.Programme, one.Claim.Lines) - one.Claim.Grant.Amount;
+            log.Add(
+                VoucherCodes.AmountDiffers,
+                severity,
+                one.Claim.Records,
+                $"Learner {one.Claim.Learner.LearnerId} is billed {than} than the grant.",
+                one.Evidence,
+                !isOver ? "Check the award notice. If the grant is right, the school is asking for too little."
+                : "Check the award notice and correct the bill or the grant."
+                    + (own > Centavos.Zero ? $" If the grant is right and the bank record shows the money, what is above the grant goes back: PHP {own}." : string.Empty));
+        }
     }
 
     private bool IsWholeYear(Claim claim) =>
@@ -198,14 +244,39 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
         }
 
         learner.AmountReported = true;
-        log.AddByRule(
-            VoucherCodes.AmountNotPublished,
-            programme.PublishedAmounts,
-            "list of amounts",
-            [.. Ref.Lines(learner.LinesOf(programmeId)), Ref.Learner(learner.LearnerId), Ref.Grant(grant)],
-            $"Grant {grant.Id} of learner {learner.LearnerId} is not an amount the programme pays for the grade.",
-            $"It is PHP {grant.Amount}. For {learner.GradeText} the programme pays {string.Join(" or ", published.Select(a => $"PHP {a.Amount} ({a.Label})"))}.",
-            "Check the award notice and correct the grant and the bill.");
+        _notListed.Add(new NotListed(learner, programme, grant, $"For {learner.GradeText} the programme pays {string.Join(" or ", published.Select(a => $"PHP {a.Amount} ({a.Label})"))}."));
+    }
+
+    private sealed record NotListed(LearnerCase Learner, VoucherProgramme Programme, VoucherGrant Grant, string Pays)
+    {
+        public string Key => $"{Programme.Id}|{Learner.GradeText}|{Grant.Amount.Value}";
+    }
+
+    private void ReportNotPublished(List<NotListed> same)
+    {
+        if (same.Count >= EnoughToBlameThePosting)
+        {
+            Add(
+                same,
+                $"{same.Count} grants of {same[0].Learner.GradeText} under {same[0].Programme.Id} have an amount the programme does not pay for the grade.",
+                "Check the list of the programme and the award notices. The amount was probably typed wrong once and copied. Correct the grants and the bill, all of them at once.");
+            return;
+        }
+
+        same.ForEach(one => Add(
+            [one],
+            $"Grant {one.Grant.Id} of learner {one.Learner.LearnerId} is not an amount the programme pays for the grade.",
+            "Check the award notice and correct the grant and the bill."));
+
+        void Add(List<NotListed> of, string problem, string action) =>
+            log.AddByRule(
+                VoucherCodes.AmountNotPublished,
+                of[0].Programme.PublishedAmounts,
+                "list of amounts",
+                of.SelectMany(n => Ref.Lines(n.Learner.LinesOf(n.Programme.Id)).Append(Ref.Learner(n.Learner.LearnerId)).Append(Ref.Grant(n.Grant))),
+                problem,
+                $"{(of.Count == 1 ? "It" : "Each")} is PHP {of[0].Grant.Amount}. {of[0].Pays}",
+                action);
     }
 
     public void AgainstTheLedger()
@@ -238,6 +309,7 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
             ReportNotPosted(programme.Key, open);
         }
 
+        ReportCreditsOff();
         HashSet<string> billedProgrammes = [.. index.LiveLines.Select(l => l.ProgrammeId)];
         foreach (IGrouping<(string Learner, string Programme), SubsidyCredit> own in _posted)
         {
@@ -288,6 +360,19 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
         Centavos paid = Total(lines.Where(l => l.Status == BillingLineStatus.Paid).Select(l => l.Amount));
         Centavos sent = Total(lines.Where(l => l.Status != BillingLineStatus.Draft).Select(l => l.Amount));
         bool isPart = credited > Centavos.Zero && (credited == paid || credited == sent);
+        if (credited == grant.Amount && credited > billed && EndOfTheRest(learner, programme, grant) is { } rest)
+        {
+            learner.CreditReported = true;
+            log.Add(
+                VoucherCodes.CreditDiffers,
+                FindingSeverity.Warning,
+                [.. Ref.Lines(lines), Ref.Learner(learner.LearnerId), .. own.Select(c => new RecordRef(RecordKind.SubsidyCredit, c.Id))],
+                $"The account of learner {learner.LearnerId} still has the subsidy of the whole year.",
+                $"{rest} The account shows PHP {credited}, and {Text.Lines(lines)} {Text.Verb(lines.Count, "bills", "bill")} PHP {billed}. The programme will not pay the other PHP {credited - billed}.",
+                "Check the date the learner left. If it is right, take the part that will not be billed off the account with a dated entry, and look at what the family then owes.");
+            return;
+        }
+
         if (credited == billed || credited == grant.Amount)
         {
             return;
@@ -311,13 +396,77 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
         }
 
         learner.CreditReported = true;
-        log.Add(
-            VoucherCodes.CreditDiffers,
-            FindingSeverity.Warning,
-            [.. Ref.Lines(lines), Ref.Learner(learner.LearnerId), .. own.Select(c => new RecordRef(RecordKind.SubsidyCredit, c.Id))],
-            $"The subsidy on the account of learner {learner.LearnerId} is not the amount billed.",
-            $"The account shows PHP {credited} and {Text.Lines(lines)} {Text.Verb(lines.Count, "comes", "come")} to PHP {billed}.",
-            "Find which amount matches the award notice and correct the other with a dated entry.");
+        _creditsOff.Add(new CreditOff(
+            learner,
+            programme,
+            credited - billed,
+            own,
+            $"The account shows PHP {credited} and {Text.Lines(lines)} {Text.Verb(lines.Count, "comes", "come")} to PHP {billed}."));
+    }
+
+    private sealed record CreditOff(LearnerCase Learner, string Programme, Centavos By, List<SubsidyCredit> Credits, string Evidence);
+
+    private void ReportCreditsOff()
+    {
+        foreach (IGrouping<(string, Centavos), CreditOff> same in _creditsOff.GroupBy(c => (c.Programme, c.By)))
+        {
+            List<CreditOff> all = [.. same];
+            if (all.Count >= EnoughToBlameThePosting)
+            {
+                Add(
+                    all,
+                    $"The subsidy on the accounts of {all.Count} learners under {all[0].Programme} is off by the same amount.",
+                    $"Each is PHP {(all[0].By.IsNegative ? -all[0].By : all[0].By)} {(all[0].By.IsNegative ? "less" : "more")} than was billed. For example: {all[0].Evidence}",
+                    "Find which amount matches the award notice. It was probably typed wrong once and copied. Correct the other for all of them with dated entries.");
+                continue;
+            }
+
+            all.ForEach(c => Add(
+                [c],
+                $"The subsidy on the account of learner {c.Learner.LearnerId} is not the amount billed.",
+                c.Evidence,
+                "Find which amount matches the award notice and correct the other with a dated entry."));
+        }
+
+        void Add(List<CreditOff> of, string problem, string evidence, string action) =>
+            log.Add(
+                VoucherCodes.CreditDiffers,
+                FindingSeverity.Warning,
+                of.SelectMany(c => Ref.Lines(c.Learner.LinesOf(c.Programme)).Append(Ref.Learner(c.Learner.LearnerId)).Concat(c.Credits.Select(x => new RecordRef(RecordKind.SubsidyCredit, x.Id)))),
+                problem,
+                evidence,
+                action);
+    }
+
+    /// <summary>Says when the learner's claim to the instalments that are not billed ended, or null when it did not.</summary>
+    private string? EndOfTheRest(LearnerCase learner, string programmeId, VoucherGrant grant)
+    {
+        if (ExplainsALostCredit(learner, programmeId) || index.Programmes.GetValueOrDefault(programmeId)?.InstalmentsPerYear is not { IsKnown: true } instalments)
+        {
+            return null;
+        }
+
+        IReadOnlyList<VoucherBillingLine> lines = learner.LinesOf(programmeId);
+        foreach (int n in Enumerable.Range(1, instalments.Value).Where(n => !lines.Any(l => l.Instalment is null || l.Instalment == n)))
+        {
+            if (index.CutOffFor(lines[0] with { Instalment = n }) is not { } cutOff)
+            {
+                continue;
+            }
+
+            string before = $"before the cut-off of instalment {n}, {Text.Day(cutOff)}.";
+            if (learner.Enrolments.All(e => e.LeftOn < cutOff))
+            {
+                return $"The learner left on {Text.Day(learner.Enrolments.Max(e => e.LeftOn)!.Value)}, {before}";
+            }
+
+            if (grant is { Status: GrantStatus.Ended, EndedOn: { } ended } && ended < cutOff)
+            {
+                return $"Grant {grant.Id} ended on {Text.Day(ended)}, {before}";
+            }
+        }
+
+        return null;
     }
 
     private void ReportVoided(LearnerCase learner, VoucherGrant grant, IReadOnlyList<VoucherBillingLine> lines, List<SubsidyCredit> own, Centavos reversed)
@@ -413,6 +562,12 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
                 continue;
             }
 
+            if (account.GivenBack > Centavos.Zero)
+            {
+                ReportGivenBack(learner, account);
+                continue;
+            }
+
             if (account.CannotBe)
             {
                 log.Add(
@@ -439,6 +594,15 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
             }
         }
     }
+
+    private void ReportGivenBack(LearnerCase learner, Account account) =>
+        log.Add(
+            VoucherCodes.ChargesNotPossible,
+            FindingSeverity.Warning,
+            Ref.Case(learner),
+            $"The family of learner {learner.LearnerId} was given back more than it paid.",
+            $"PHP {account.GivenBack} more went out to the family than came in from it.",
+            "Look at the payments and the returns on the account. If a payment of the family is missing, enter it. If the programme's money was given to the family, ask the programme office whether that is allowed, because the subsidy pays the school's charges. If the return belongs to another learner, correct the entry.");
 
     private void CompareCharges(LearnerCase learner, Account account)
     {
@@ -614,6 +778,9 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
         public Centavos All => Tuition + Total(Rows.Select(c => c.OtherFees)) + NotLinked;
 
         public Centavos Paid => Total(Rows.Select(c => c.FamilyPaid));
+
+        /// <summary>What went out to the family above what it paid.</summary>
+        public Centavos GivenBack => Paid.IsNegative ? -Paid : Centavos.Zero;
 
         public bool CannotBe =>
             new Func<LearnerCharges, Centavos>[] { c => c.Tuition, c => c.OtherFees, c => c.Discounts, c => c.NotLinkedToAFee, c => c.FamilyPaid }
