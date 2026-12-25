@@ -1,3 +1,4 @@
+using System.Collections;
 using barakoCMS.Core.Search;
 using barakoCMS.Features.Tenants.TenantDocuments;
 using barakoCMS.Infrastructure.Multitenancy;
@@ -19,6 +20,18 @@ internal static class SearchSignatureFill
     private const int Batch = 500;
 
     internal sealed record Counts(string Partition, long Entries, long Unsigned, long Stale);
+
+    /// <summary>The signature of a search text, and the md5 the triggers keep for that text.</summary>
+    internal static (BitArray Sig, Guid? Md5) ValuesFor(string? text) =>
+        (SearchSignature.Sign(text), text is null ? null : SearchSignature.TextMd5(text));
+
+    /// <summary>
+    /// Writes one row's signature, and only while the row still holds the text it was made from. The
+    /// command and the save listener both write through this statement, each with its own parameters.
+    /// </summary>
+    internal static string SignSql(string schema, string sig, string md5, string version, string tenant, string id) =>
+        $"UPDATE {schema}.{SearchSignatures.Table} SET sig = {sig}, sig_md5 = {md5}, sig_version = {version} "
+        + $"WHERE tenant_id = {tenant} AND id = {id} AND text_md5 IS NOT DISTINCT FROM {md5}";
 
     /// <summary>
     /// The partitions to visit. With the tenant wall on no query sees across tenants, so they come from
@@ -149,15 +162,11 @@ internal static class SearchSignatureFill
     private static async Task<int> SignAsync(
         NpgsqlConnection connection, string schema, string partition, Guid id, string? text, CancellationToken ct)
     {
+        var (sig, md5) = ValuesFor(text);
         await using var command = new NpgsqlCommand(
-            $"UPDATE {schema}.{SearchSignatures.Table} SET sig = @sig, sig_md5 = @md5, sig_version = @version "
-            + "WHERE tenant_id = @tenant AND id = @id AND text_md5 IS NOT DISTINCT FROM @md5",
-            connection);
-        command.Parameters.Add(new NpgsqlParameter("sig", NpgsqlDbType.Bit) { Value = SearchSignature.Sign(text) });
-        command.Parameters.Add(new NpgsqlParameter("md5", NpgsqlDbType.Uuid)
-        {
-            Value = text is null ? DBNull.Value : SearchSignature.TextMd5(text),
-        });
+            SignSql(schema, "@sig", "@md5", "@version", "@tenant", "@id"), connection);
+        command.Parameters.Add(new NpgsqlParameter("sig", NpgsqlDbType.Bit) { Value = sig });
+        command.Parameters.Add(new NpgsqlParameter("md5", NpgsqlDbType.Uuid) { Value = (object?)md5 ?? DBNull.Value });
         command.Parameters.AddWithValue("version", SearchSignature.Version);
         command.Parameters.AddWithValue("tenant", partition);
         command.Parameters.AddWithValue("id", id);
