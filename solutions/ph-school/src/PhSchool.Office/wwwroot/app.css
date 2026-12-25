@@ -189,6 +189,9 @@ textarea[aria-invalid=true],select[aria-invalid=true]{border-color:var(--red);ba
 .sub button{border-color:var(--soft);color:var(--ink)}
 .sub button[aria-current]{background:var(--pen);border-color:var(--pen);color:var(--pen-ink);font-weight:700}
 .busy{opacity:.55}
+/* Shown without a script, since the page also stays here when one of the scripts never arrives. */
+#stuck{visibility:hidden;animation:stuck 0s 20s forwards}
+@keyframes stuck{to{visibility:visible}}
 .message{border:2px solid var(--red);background:var(--red-wash);border-radius:8px;padding:12px 16px}
 .message:focus{outline:none}
 .message ul{margin:6px 0 0;padding-inline-start:20px}
