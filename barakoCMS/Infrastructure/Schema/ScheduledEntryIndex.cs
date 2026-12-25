@@ -1,15 +1,16 @@
 namespace barakoCMS.Infrastructure.Schema;
 
 /// <summary>
-/// A partial index over the entries that have a schedule time. The scheduled publishing check reads
-/// it, so a check with nothing scheduled costs one index probe at any table size.
+/// A partial index over the entries that hold a schedule time. The scheduled publishing check reads
+/// it, so what a check costs grows with the number of those entries and not with the table.
 /// </summary>
 /// <remarks>
 /// The planner uses it for the query the check sends, because each arm of that query asks for one of
 /// these times to be present. A new arm with a time of its own has to be added here and in the
 /// upgrade file, or the planner can no longer use the index for the query.
 ///
-/// It holds every entry with a time, due or not, so a check also reads the ones still waiting.
+/// A check reads every entry that holds a time: one still ahead, and one that can no longer apply, such
+/// as a publish time left on a Published or Archived entry.
 /// </remarks>
 internal static class ScheduledEntryIndex
 {
