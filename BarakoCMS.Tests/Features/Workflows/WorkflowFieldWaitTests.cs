@@ -1372,35 +1372,37 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture) : IAsyncDisp
         var type = await StoreTypeAsync();
         var erased = await CreateAsync(type);
         var bystander = await CreateAsync(type);
-        WorkflowRun watching = null!;
-
+        // The counting step behind the wait is due from the start, so the hosted runner claims this run as soon as
+        // it is back and saves it. The erase and every read happen before that.
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
-            watching = await ParkAsync(bystander, type, OnAnother(erased, type));
+            var watching = await ParkAsync(bystander, type, OnAnother(erased, type));
 
-            await using var session = _harness.Store.LightweightSession();
-            var run = await session.LoadAsync<WorkflowRun>(watching.Id, Ct);
-            var attempt = run!.Actions[0];
-            attempt.Wait!.ResumedBy = WorkflowResume.TimedOut;
-            attempt.Wait.ResumedAt = DateTimeOffset.UtcNow;
-            attempt.Status = AttemptStatus.Pending;
-            attempt.NextAttemptAt = WorkflowStopHarness.ParkedUntil;
-            run.Recompute();
-            session.Update(run);
-            await session.SaveChangesAsync(Ct);
+            await using (var session = _harness.Store.LightweightSession())
+            {
+                var run = await session.LoadAsync<WorkflowRun>(watching.Id, Ct);
+                var attempt = run!.Actions[0];
+                attempt.Wait!.ResumedBy = WorkflowResume.TimedOut;
+                attempt.Wait.ResumedAt = DateTimeOffset.UtcNow;
+                attempt.Status = AttemptStatus.Pending;
+                attempt.NextAttemptAt = WorkflowStopHarness.ParkedUntil;
+                run.Recompute();
+                session.Update(run);
+                await session.SaveChangesAsync(Ct);
+            }
+
+            var waiting = await _harness.LoadRunAsync(watching.Id);
+            waiting.ParkedKey.Should().BeNull("the run is resumed and not parked");
+            waiting.Actions[0].Wait!.Baseline.Should().NotBeNullOrEmpty("the timeout branch may still ask the trigger again");
+
+            await using (var session = _harness.Store.LightweightSession())
+            {
+                await new WorkflowErasureCascade().QueueAsync(session, erased, type, Ct);
+                await session.SaveChangesAsync(Ct);
+            }
+
+            (await _harness.LoadRunAsync(watching.Id)).Actions[0].Wait!.Baseline.Should().BeNull();
         });
-
-        var waiting = await _harness.LoadRunAsync(watching.Id);
-        waiting.ParkedKey.Should().BeNull("the run is resumed and not parked");
-        waiting.Actions[0].Wait!.Baseline.Should().NotBeNullOrEmpty("the timeout branch may still ask the trigger again");
-
-        await using (var session = _harness.Store.LightweightSession())
-        {
-            await new WorkflowErasureCascade().QueueAsync(session, erased, type, Ct);
-            await session.SaveChangesAsync(Ct);
-        }
-
-        (await _harness.LoadRunAsync(watching.Id)).Actions[0].Wait!.Baseline.Should().BeNull();
     }
 
     [Fact]
@@ -1434,24 +1436,22 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture) : IAsyncDisp
         var erased = await CreateAsync(type);
         var bystander = await CreateAsync(type);
         var elsewhere = await CreateAsync(type);
-        WorkflowRun own = null!, watching = null!, unrelated = null!;
-
         await _harness.WithHostedRunnerPausedAsync(async () =>
         {
-            own = await ParkAsync(erased, type, FieldWait(Stage));
-            watching = await ParkAsync(bystander, type, OnAnother(erased, type));
-            unrelated = await ParkAsync(elsewhere, type, FieldWait(Stage));
+            var own = await ParkAsync(erased, type, FieldWait(Stage));
+            var watching = await ParkAsync(bystander, type, OnAnother(erased, type));
+            var unrelated = await ParkAsync(elsewhere, type, FieldWait(Stage));
+
+            await using (var session = _harness.Store.LightweightSession())
+            {
+                await new WorkflowErasureCascade().QueueAsync(session, erased, type, Ct);
+                await session.SaveChangesAsync(Ct);
+            }
+
+            (await _harness.LoadRunAsync(own.Id)).Actions[0].Wait!.Baseline.Should().BeNull("the erased entry's own run");
+            (await _harness.LoadRunAsync(watching.Id)).Actions[0].Wait!.Baseline.Should().BeNull("a run on another entry waiting on a field of the erased one");
+            (await _harness.LoadRunAsync(unrelated.Id)).Actions[0].Wait!.Baseline.Should().NotBeNullOrEmpty("it waits on an entry that was not erased");
         });
-
-        await using (var session = _harness.Store.LightweightSession())
-        {
-            await new WorkflowErasureCascade().QueueAsync(session, erased, type, Ct);
-            await session.SaveChangesAsync(Ct);
-        }
-
-        (await _harness.LoadRunAsync(own.Id)).Actions[0].Wait!.Baseline.Should().BeNull("the erased entry's own run");
-        (await _harness.LoadRunAsync(watching.Id)).Actions[0].Wait!.Baseline.Should().BeNull("a run on another entry waiting on a field of the erased one");
-        (await _harness.LoadRunAsync(unrelated.Id)).Actions[0].Wait!.Baseline.Should().NotBeNullOrEmpty("it waits on an entry that was not erased");
     }
 
     /// <summary>
@@ -1467,28 +1467,31 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture) : IAsyncDisp
         var other = Guid.NewGuid();
         var began = EntryFieldValues.Fingerprint(Text(Stage), "A");
 
-        var matching = await SeedOpenFieldWaitAsync(tenant, erased, type, began, AttemptStatus.Pending);
-        var others = new[]
+        await _harness.WithHostedRunnerPausedAsync(async () =>
         {
-            await SeedOpenFieldWaitAsync(tenant, other, type, began, AttemptStatus.Pending),
-            await SeedOpenFieldWaitAsync(tenant, other, type, began, AttemptStatus.Running),
-            await SeedOpenFieldWaitAsync(tenant, Guid.NewGuid(), type, began, AttemptStatus.Running),
-        };
+            var matching = await SeedOpenFieldWaitAsync(tenant, erased, type, began, AttemptStatus.Pending);
+            var others = new[]
+            {
+                await SeedOpenFieldWaitAsync(tenant, other, type, began, AttemptStatus.Pending),
+                await SeedOpenFieldWaitAsync(tenant, other, type, began, AttemptStatus.Running),
+                await SeedOpenFieldWaitAsync(tenant, Guid.NewGuid(), type, began, AttemptStatus.Running),
+            };
 
-        await using (var session = _harness.Store.LightweightSession(tenant))
-        {
-            await new WorkflowErasureCascade().QueueAsync(session, erased, type, Ct);
-            session.PendingChanges.AllChangedFor<WorkflowRun>().Select(r => r.Id).Should().Equal(matching.Id);
-            await session.SaveChangesAsync(Ct);
-        }
+            await using (var session = _harness.Store.LightweightSession(tenant))
+            {
+                await new WorkflowErasureCascade().QueueAsync(session, erased, type, Ct);
+                session.PendingChanges.AllChangedFor<WorkflowRun>().Select(r => r.Id).Should().Equal(matching.Id);
+                await session.SaveChangesAsync(Ct);
+            }
 
-        await using var read = _harness.Store.QuerySession(tenant);
-        (await read.LoadAsync<WorkflowRun>(matching.Id, Ct))!.Actions[0].Wait!.Baseline.Should().BeNull();
-        others.Should().HaveCount(3);
-        foreach (var run in others)
-        {
-            (await read.LoadAsync<WorkflowRun>(run.Id, Ct))!.Actions[0].Wait!.Baseline.Should().Be(began, "it waits on another entry");
-        }
+            await using var read = _harness.Store.QuerySession(tenant);
+            (await read.LoadAsync<WorkflowRun>(matching.Id, Ct))!.Actions[0].Wait!.Baseline.Should().BeNull();
+            others.Should().HaveCount(3);
+            foreach (var run in others)
+            {
+                (await read.LoadAsync<WorkflowRun>(run.Id, Ct))!.Actions[0].Wait!.Baseline.Should().Be(began, "it waits on another entry");
+            }
+        });
     }
 
     /// <summary>
@@ -1504,30 +1507,33 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture) : IAsyncDisp
         var erased = Guid.NewGuid();
         var began = EntryFieldValues.Fingerprint(Text(Stage), "A");
 
-        var matching = new List<WorkflowRun>();
-        for (var i = 0; i < count; i++)
+        await _harness.WithHostedRunnerPausedAsync(async () =>
         {
-            matching.Add(await SeedOpenFieldWaitAsync(tenant, erased, type, began, i % 2 == 0 ? AttemptStatus.Pending : AttemptStatus.Running));
-        }
+            var matching = new List<WorkflowRun>();
+            for (var i = 0; i < count; i++)
+            {
+                matching.Add(await SeedOpenFieldWaitAsync(tenant, erased, type, began, i % 2 == 0 ? AttemptStatus.Pending : AttemptStatus.Running));
+            }
 
-        var bystander = await SeedOpenFieldWaitAsync(tenant, Guid.NewGuid(), type, began, AttemptStatus.Pending);
+            var bystander = await SeedOpenFieldWaitAsync(tenant, Guid.NewGuid(), type, began, AttemptStatus.Pending);
 
-        await using (var session = _harness.Store.LightweightSession(tenant))
-        {
-            await new WorkflowErasureCascade().QueueAsync(session, erased, type, Ct);
-            session.PendingChanges.AllChangedFor<WorkflowRun>().Select(r => r.Id).Should()
-                .BeEquivalentTo(matching.Select(r => r.Id), "every run once, none twice, over two pages")
-                .And.OnlyHaveUniqueItems();
-            await session.SaveChangesAsync(Ct);
-        }
+            await using (var session = _harness.Store.LightweightSession(tenant))
+            {
+                await new WorkflowErasureCascade().QueueAsync(session, erased, type, Ct);
+                session.PendingChanges.AllChangedFor<WorkflowRun>().Select(r => r.Id).Should()
+                    .BeEquivalentTo(matching.Select(r => r.Id), "every run once, none twice, over two pages")
+                    .And.OnlyHaveUniqueItems();
+                await session.SaveChangesAsync(Ct);
+            }
 
-        await using var read = _harness.Store.QuerySession(tenant);
-        foreach (var run in matching)
-        {
-            (await read.LoadAsync<WorkflowRun>(run.Id, Ct))!.Actions[0].Wait!.Baseline.Should().BeNull();
-        }
+            await using var read = _harness.Store.QuerySession(tenant);
+            foreach (var run in matching)
+            {
+                (await read.LoadAsync<WorkflowRun>(run.Id, Ct))!.Actions[0].Wait!.Baseline.Should().BeNull();
+            }
 
-        (await read.LoadAsync<WorkflowRun>(bystander.Id, Ct))!.Actions[0].Wait!.Baseline.Should().Be(began);
+            (await read.LoadAsync<WorkflowRun>(bystander.Id, Ct))!.Actions[0].Wait!.Baseline.Should().Be(began);
+        });
     }
 
     /// <summary>
@@ -1542,33 +1548,37 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture) : IAsyncDisp
         var type = "order-" + Guid.NewGuid().ToString("n")[..10];
         var erased = Guid.NewGuid();
         var began = EntryFieldValues.Fingerprint(Text(Stage), "A");
-        var waiting = await SeedOpenFieldWaitAsync(tenant, Guid.NewGuid(), type, began, AttemptStatus.Pending, waitsOn: erased);
-        var bystander = await SeedOpenFieldWaitAsync(tenant, Guid.NewGuid(), type, began, AttemptStatus.Pending, waitsOn: Guid.NewGuid());
-        var attempts = 0;
 
-        await using (var session = _harness.Store.LightweightSession(tenant))
+        await _harness.WithHostedRunnerPausedAsync(async () =>
         {
-            await ErasureRetry.RunAsync(session, async () =>
+            var waiting = await SeedOpenFieldWaitAsync(tenant, Guid.NewGuid(), type, began, AttemptStatus.Pending, waitsOn: erased);
+            var bystander = await SeedOpenFieldWaitAsync(tenant, Guid.NewGuid(), type, began, AttemptStatus.Pending, waitsOn: Guid.NewGuid());
+            var attempts = 0;
+
+            await using (var session = _harness.Store.LightweightSession(tenant))
             {
-                attempts++;
-                await new WorkflowErasureCascade().QueueAsync(session, erased, type, Ct);
-                if (attempts == 1)
+                await ErasureRetry.RunAsync(session, async () =>
                 {
-                    await using var runner = _harness.Store.LightweightSession(tenant);
-                    var saved = (await runner.LoadAsync<WorkflowRun>(waiting.Id, Ct))!;
-                    saved.UpdatedAt = DateTimeOffset.UtcNow;
-                    runner.Update(saved);
-                    await runner.SaveChangesAsync(Ct);
-                }
+                    attempts++;
+                    await new WorkflowErasureCascade().QueueAsync(session, erased, type, Ct);
+                    if (attempts == 1)
+                    {
+                        await using var runner = _harness.Store.LightweightSession(tenant);
+                        var saved = (await runner.LoadAsync<WorkflowRun>(waiting.Id, Ct))!;
+                        saved.UpdatedAt = DateTimeOffset.UtcNow;
+                        runner.Update(saved);
+                        await runner.SaveChangesAsync(Ct);
+                    }
 
-                await session.SaveChangesAsync(Ct);
-            });
-        }
+                    await session.SaveChangesAsync(Ct);
+                });
+            }
 
-        attempts.Should().Be(2, "the first commit lost to the runner's save, and the second was from a fresh load");
-        await using var read = _harness.Store.QuerySession(tenant);
-        (await read.LoadAsync<WorkflowRun>(waiting.Id, Ct))!.Actions[0].Wait!.Baseline.Should().BeNull();
-        (await read.LoadAsync<WorkflowRun>(bystander.Id, Ct))!.Actions[0].Wait!.Baseline.Should().Be(began);
+            attempts.Should().Be(2, "the first commit lost to the runner's save, and the second was from a fresh load");
+            await using var read = _harness.Store.QuerySession(tenant);
+            (await read.LoadAsync<WorkflowRun>(waiting.Id, Ct))!.Actions[0].Wait!.Baseline.Should().BeNull();
+            (await read.LoadAsync<WorkflowRun>(bystander.Id, Ct))!.Actions[0].Wait!.Baseline.Should().Be(began);
+        });
     }
 
     /// <summary>
@@ -1584,32 +1594,35 @@ public class WorkflowFieldWaitTests(IntegrationTestFixture fixture) : IAsyncDisp
         var erased = Guid.NewGuid();
         var began = EntryFieldValues.Fingerprint(Text(Stage), "A");
 
-        var parked = await SeedFieldWaitAsync(tenant, Guid.NewGuid(), type, began, waitsOn: erased);
-        var pending = await SeedOpenFieldWaitAsync(tenant, Guid.NewGuid(), type, began, AttemptStatus.Pending, waitsOn: erased);
-        var running = await SeedOpenFieldWaitAsync(tenant, Guid.NewGuid(), type, began, AttemptStatus.Running, waitsOn: erased);
-        var elsewhere = Guid.NewGuid();
-        var bystander = await SeedOpenFieldWaitAsync(tenant, Guid.NewGuid(), type, began, AttemptStatus.Running, waitsOn: elsewhere);
-
-        parked.Status.Should().Be(RunStatus.Parked);
-        pending.Status.Should().Be(RunStatus.Pending);
-        running.Status.Should().Be(RunStatus.Running);
-        bystander.Status.Should().Be(RunStatus.Running);
-
-        await using (var session = _harness.Store.LightweightSession(tenant))
+        await _harness.WithHostedRunnerPausedAsync(async () =>
         {
-            await new WorkflowErasureCascade().QueueAsync(session, erased, type, Ct);
-            session.PendingChanges.AllChangedFor<WorkflowRun>().Select(r => r.Id).Should()
-                .BeEquivalentTo([parked.Id, pending.Id, running.Id]);
-            await session.SaveChangesAsync(Ct);
-        }
+            var parked = await SeedFieldWaitAsync(tenant, Guid.NewGuid(), type, began, waitsOn: erased);
+            var pending = await SeedOpenFieldWaitAsync(tenant, Guid.NewGuid(), type, began, AttemptStatus.Pending, waitsOn: erased);
+            var running = await SeedOpenFieldWaitAsync(tenant, Guid.NewGuid(), type, began, AttemptStatus.Running, waitsOn: erased);
+            var elsewhere = Guid.NewGuid();
+            var bystander = await SeedOpenFieldWaitAsync(tenant, Guid.NewGuid(), type, began, AttemptStatus.Running, waitsOn: elsewhere);
 
-        await using var read = _harness.Store.QuerySession(tenant);
-        foreach (var run in new[] { parked, pending, running })
-        {
-            (await read.LoadAsync<WorkflowRun>(run.Id, Ct))!.Actions[0].Wait!.Baseline.Should().BeNull($"a run that is {run.Status} waits on the erased entry");
-        }
+            parked.Status.Should().Be(RunStatus.Parked);
+            pending.Status.Should().Be(RunStatus.Pending);
+            running.Status.Should().Be(RunStatus.Running);
+            bystander.Status.Should().Be(RunStatus.Running);
 
-        (await read.LoadAsync<WorkflowRun>(bystander.Id, Ct))!.Actions[0].Wait!.Baseline.Should().Be(began, "it waits on another entry");
+            await using (var session = _harness.Store.LightweightSession(tenant))
+            {
+                await new WorkflowErasureCascade().QueueAsync(session, erased, type, Ct);
+                session.PendingChanges.AllChangedFor<WorkflowRun>().Select(r => r.Id).Should()
+                    .BeEquivalentTo([parked.Id, pending.Id, running.Id]);
+                await session.SaveChangesAsync(Ct);
+            }
+
+            await using var read = _harness.Store.QuerySession(tenant);
+            foreach (var run in new[] { parked, pending, running })
+            {
+                (await read.LoadAsync<WorkflowRun>(run.Id, Ct))!.Actions[0].Wait!.Baseline.Should().BeNull($"a run that is {run.Status} waits on the erased entry");
+            }
+
+            (await read.LoadAsync<WorkflowRun>(bystander.Id, Ct))!.Actions[0].Wait!.Baseline.Should().Be(began, "it waits on another entry");
+        });
     }
 
     // ---- save, and the other kinds ----------------------------------------------------------------
