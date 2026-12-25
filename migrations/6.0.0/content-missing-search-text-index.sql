@@ -5,8 +5,8 @@
 -- entries. The index holds only the entries with nothing filled, so it is empty on most sites.
 -- Marten creates the content table and core adds this index only where that table does not yet
 -- exist: the app runs AutoCreate.CreateOnly, which never alters one that is there. Without this file an
--- upgraded database still starts and still fills, but each start reads the whole table in the
--- background.
+-- upgraded database keeps the slow check at every start, which on a large site can pass the command
+-- timeout and fail the seed.
 --
 -- CONCURRENTLY so it does not block writes to mt_doc_contents while the table is read. That means it
 -- cannot run inside a transaction, and it waits for every transaction older than itself, so run it

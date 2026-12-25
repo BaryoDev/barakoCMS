@@ -109,13 +109,11 @@ try
     }
 
     // The seed stays in the background so the process can answer probes while it runs, but
-    // readiness is held closed until the roles and users are stored. Before this, the host was ready
-    // the moment Kestrel bound and then slept five seconds before seeding, so every request in that
-    // window saw no roles and no admin: sign-in failed, and a registration was stored with an empty
-    // RoleIds.
+    // readiness is held closed until it finishes. Before this, the host was ready the moment
+    // Kestrel bound and then slept five seconds before seeding, so every request in that window saw
+    // no roles and no admin: sign-in failed, and a registration was stored with an empty RoleIds.
     // /health and /health/live keep answering throughout, so a slow seed cannot get the pod killed.
-    // The search text fill that follows does not hold readiness: on a large site it is slow, and a
-    // failure of it would keep a working site out of rotation. See issue #256.
+    // See issue #256.
     if (willServe && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SKIP_SEEDER")))
     {
         var seedGate = app.Services.GetRequiredService<barakoCMS.Infrastructure.Health.StartupSeedGate>();
@@ -126,9 +124,9 @@ try
             try
             {
                 Log.Information("[Background] Starting Data Seeder...");
-                await barakoCMS.Data.DataSeeder.SeedBeforeServingAsync(app);
+                await barakoCMS.Data.DataSeeder.SeedAsync(app);
                 seedGate.MarkCompleted();
-                Log.Information("[Background] Roles and users seeded.");
+                Log.Information("[Background] Data Seeder Completed.");
             }
             catch (Exception ex)
             {

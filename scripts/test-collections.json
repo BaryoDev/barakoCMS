@@ -89,7 +89,6 @@
     "RollupWindowTests.cs": "queues rollup drain jobs through the process-wide JobQueues static, which every host start overwrites",
     "RollupWriteTests.cs": "queues rollup drain jobs through the process-wide JobQueues static, which every host start overwrites",
     "SensitivityByCapabilityTests.cs": "raises a field's sensitivity, which queues a field change job through the process-wide JobQueues static, which every host start overwrites",
-    "StartupSearchTextBackfillTests.cs": "redirects Console.Out and reads what the seeder printed",
     "StorageSettingsTests.cs": "replaces FastEndpoints' static service resolver with a host of its own",
     "SweepLockLossTests.cs": "sets a process-wide advisory lease test hook or forces the pooler check, which every host's lock takes read, so a host starting in another collection would hit it",
     "TransactionalEnqueueTests.cs": "queues FastEndpoints jobs through the process-wide JobQueues static, which every host start overwrites",

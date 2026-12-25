@@ -246,7 +246,7 @@ public class StartupSeedReadinessTests
     /// Polls until readiness reports healthy. A 503 is the expected answer while the seed runs, and
     /// a connection failure is the expected answer before the port binds.
     /// </summary>
-    internal static async Task<bool> WaitForReadyAsync(HttpClient client, Process host)
+    private static async Task<bool> WaitForReadyAsync(HttpClient client, Process host)
     {
         for (var attempt = 0; attempt < 180; attempt++)
         {
@@ -313,7 +313,7 @@ public class StartupSeedReadinessTests
         }
     }
 
-    internal static int FreePort()
+    private static int FreePort()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -322,7 +322,7 @@ public class StartupSeedReadinessTests
         return port;
     }
 
-    internal static Process StartHost(string connectionString, int port, string? adminPassword = AdminPassword)
+    private static Process StartHost(string connectionString, int port, string? adminPassword = AdminPassword)
     {
         var start = new ProcessStartInfo("dotnet")
         {

@@ -959,7 +959,6 @@ internal static class IntegrationClassLists
         "BarakoCMS.Tests.RollupWindowTests",
         "BarakoCMS.Tests.RollupWriteTests",
         "BarakoCMS.Tests.SensitivityByCapabilityTests",
-        "BarakoCMS.Tests.StartupSearchTextBackfillTests",
         "BarakoCMS.Tests.StorageSettingsTests",
         "BarakoCMS.Tests.SweepLockLossTests",
         "BarakoCMS.Tests.TransactionalEnqueueTests",
