@@ -21,7 +21,8 @@ namespace BarakoCMS.Tests.Features.Screens.Dashboards;
 /// worked out from saves of 1 and 2 queries for 1 and 2 roles, and the larger saves must cost exactly what the formula gives,
 /// so a run that breaks it states the real count. Counted are the commands that name the tenant or the saving person's id:
 /// the second takes in the loads of the user and its membership, which are not kept per tenant and so carry only the id. The
-/// host's background work names neither, and every count is taken after a first save has filled what the host keeps between requests.
+/// host's startup notices do name the tenant, so the host is built without them, and every count is taken after a first save
+/// has filled what the host keeps between requests.
 /// </remarks>
 [Collection("Integration1")]
 public class DashboardCostTests
@@ -40,7 +41,7 @@ public class DashboardCostTests
         _kit = new DashboardKit(fixture);
         _callers = new ConfigCallers(fixture);
         _host = fixture.WithWebHostBuilder(builder =>
-            builder.ConfigureServices(services => services.ConfigureMarten(options => options.Logger(_logger))));
+            builder.ConfigureServices(services => services.RemoveStartupNotices().ConfigureMarten(options => options.Logger(_logger))));
     }
 
     private sealed record Tenant12(string Tenant, string[] Roles, string[] Queries, HttpClient Admin, string UserId);

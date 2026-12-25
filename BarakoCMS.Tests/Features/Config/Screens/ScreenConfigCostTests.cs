@@ -27,7 +27,7 @@ public class ScreenConfigCostTests
         _fixture = fixture;
         _kit = new ScreenConfigKit(fixture);
         _host = fixture.WithWebHostBuilder(builder =>
-            builder.ConfigureServices(services => services.ConfigureMarten(options => options.Logger(_logger))));
+            builder.ConfigureServices(services => services.RemoveStartupNotices().ConfigureMarten(options => options.Logger(_logger))));
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
