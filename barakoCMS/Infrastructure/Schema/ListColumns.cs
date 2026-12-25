@@ -5,9 +5,9 @@ using Npgsql;
 namespace barakoCMS.Infrastructure.Schema;
 
 /// <summary>
-/// The columns a plain public list is read by, and other public lists are narrowed by: generated copies
-/// of an entry's type, status, sensitivity and creation time, and one index over them, so a plain page
-/// and its total come from the index.
+/// The columns a plain public list is read by, and with the tenant wall on other public lists are
+/// narrowed by: generated copies of an entry's type, status, sensitivity and creation time, and one
+/// index over them, so a plain page and its total come from the index.
 /// </summary>
 /// <remarks>
 /// Plain columns and not expression indexes because of row level security: with it on, only a leakproof

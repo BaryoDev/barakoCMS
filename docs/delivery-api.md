@@ -234,9 +234,10 @@ GET /api/public/blog-post?filter[category][eq]=engineering&filter[title][contain
 
 A filter finds its field by name inside the entry's data without regard to the key's casing, so no
 index serves it. An index narrows the scan to the entries of the type, and each of those is then
-compared. With the tenant wall on and no list columns, the scan covers all of the tenant's entries.
-On a type with a hundred thousand entries a filtered request reads all of them. The five filter cap
-and the page size cap bound what one request asks for, not how many rows it reads.
+compared. With the tenant wall on (`Tenancy:DatabaseEnforcement`), that narrowing needs the list
+columns ([migrations.md](migrations.md#rolling-back)), and without them the scan covers all of the
+tenant's entries. On a type with a hundred thousand entries a filtered request reads all of them. The
+five filter cap and the page size cap bound what one request asks for, not how many rows it reads.
 
 ### The same filters on the entries list
 
