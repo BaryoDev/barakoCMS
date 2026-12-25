@@ -822,27 +822,61 @@ public class DeliveryResponseCacheTests(IntegrationTestFixture fixture)
     }
 
     /// <summary>
-    /// Completes once every request that asks for it has run as far as it can without waiting.
+    /// For each request that asks for it, says when the cache was asked for its page and had none,
+    /// and when the request first stopped to wait.
     /// </summary>
-    private sealed class Arrivals(int expected) : IStartupFilter
+    /// <remarks>
+    /// Stopping alone is not enough. Requests that look a page up together share one lookup, and one
+    /// waiting on that has not joined the read it is meant to wait for.
+    /// </remarks>
+    private sealed class Arrivals : IStartupFilter
     {
         public const string Header = "X-Test-Arrive";
-        private readonly TaskCompletionSource _all = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private int _left = expected;
+        private readonly AsyncLocal<bool> _asked = new();
 
-        public Task All => _all.Task;
+        public SemaphoreSlim Missed { get; } = new(0);
+
+        public SemaphoreSlim Waiting { get; } = new(0);
+
+        public void Wrap(IServiceCollection services)
+        {
+            var registered = services.Last(d => d.ServiceType == typeof(IOutputCacheStore) && !d.IsKeyedService);
+            services.Remove(registered);
+            services.AddSingleton<IOutputCacheStore>(provider =>
+                new Store((IOutputCacheStore)registered.ImplementationFactory!(provider), this));
+        }
 
         public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
         {
             app.Use(async (context, pipeline) =>
             {
+                var asked = context.Request.Headers.ContainsKey(Header);
+                _asked.Value = asked;
                 var running = pipeline();
-                if (context.Request.Headers.ContainsKey(Header) && Interlocked.Decrement(ref _left) == 0)
-                    _all.TrySetResult();
+                if (asked)
+                    Waiting.Release();
                 await running;
             });
             next(app);
         };
+
+        private sealed class Store(IOutputCacheStore inner, Arrivals arrivals) : IOutputCacheStore
+        {
+            public async ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken)
+            {
+                var found = await inner.GetAsync(key, cancellationToken);
+                if (found is null && arrivals._asked.Value)
+                    arrivals.Missed.Release();
+                return found;
+            }
+
+            public ValueTask SetAsync(
+                string key, byte[] value, string[]? tags, TimeSpan validFor, CancellationToken cancellationToken) =>
+                inner.SetAsync(key, value, tags, validFor, cancellationToken);
+
+            public ValueTask EvictByTagAsync(string tag, CancellationToken cancellationToken) =>
+                inner.EvictByTagAsync(tag, cancellationToken);
+        }
     }
 
     private async Task<(Host Host, Gate Gate, string Tenant, string Type)> GatedAsync(params IStartupFilter[] more)
@@ -851,11 +885,15 @@ public class DeliveryResponseCacheTests(IntegrationTestFixture fixture)
         var cached = Cached(("Delivery:PrivateSite:CacheSeconds", "3600"));
         var gate = new Gate();
         var factory = cached.Factory.WithWebHostBuilder(b =>
+        {
             b.ConfigureServices(s =>
             {
                 foreach (var filter in more.Prepend(gate))
                     s.AddSingleton(filter);
-            }));
+            });
+            foreach (var arrivals in more.OfType<Arrivals>())
+                b.ConfigureTestServices(arrivals.Wrap);
+        });
         var shaped = cached with { Factory = factory };
         var tenant = await TenantAsync();
         var type = $"rsp{Guid.NewGuid():n}"[..12];
@@ -953,7 +991,7 @@ public class DeliveryResponseCacheTests(IntegrationTestFixture fixture)
     public async Task Concurrent_reads_after_a_publish_run_the_endpoint_once_while_an_older_read_is_held()
     {
         var leading = new Gate("X-Test-Lead");
-        var waiting = new Arrivals(3);
+        var waiting = new Arrivals();
         var (host, gate, tenant, type) = await GatedAsync(leading, waiting);
         await using var factory = host.Factory;
         var id = await EntryAsync(host, tenant, type, "crowd", "before-publish");
@@ -971,8 +1009,14 @@ public class DeliveryResponseCacheTests(IntegrationTestFixture fixture)
         await leading.Held.WaitAsync(Bound, Ct);
         var once = Reads(host, type);
         once.Should().BePositive();
-        var followers = Enumerable.Range(0, 3).Select(_ => BodyAsync(others, url)).ToArray();
-        await waiting.All.WaitAsync(Bound, Ct);
+        // One at a time, so each makes its own lookup and then waits on the first read itself.
+        var followers = new List<Task<string>>();
+        for (var i = 0; i < 3; i++)
+        {
+            followers.Add(BodyAsync(others, url));
+            (await waiting.Missed.WaitAsync(Bound, Ct)).Should().BeTrue("the control: it looked the page up and had none");
+            (await waiting.Waiting.WaitAsync(Bound, Ct)).Should().BeTrue("the control: it is waiting");
+        }
         leading.Release();
 
         var answers = await Task.WhenAll([first, .. followers]).WaitAsync(Bound, Ct);
