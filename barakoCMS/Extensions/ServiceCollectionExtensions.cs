@@ -165,6 +165,16 @@ public static class ServiceCollectionExtensions
 
     private static void AddCommitListeners(StoreOptions options, IServiceProvider sp)
     {
+        // The delivery response cache evicts by tag when a commit changes what a read was built from.
+        // Only when it is on, so a deployment that leaves it off pays nothing on its commits.
+        // Added first: listeners run in this order, and a client told of a change must not get the old page.
+        if (sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<barakoCMS.Infrastructure.Caching.DeliveryResponseCacheOptions>>().Value.Enabled)
+        {
+            options.Listeners.Add(new barakoCMS.Infrastructure.Caching.DeliveryResponseCacheListener(
+                sp.GetRequiredService<Microsoft.AspNetCore.OutputCaching.IOutputCacheStore>(),
+                sp.GetRequiredService<ILogger<barakoCMS.Infrastructure.Caching.DeliveryResponseCacheListener>>()));
+        }
+
         // The public event stream learns about content changes after the session that wrote
         // them commits, on this instance. See ContentChangeListener for why it is not a
         // projection.
@@ -174,15 +184,6 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<barakoCMS.Features.Public.Events.ContentChangeBus>()));
 
         AddRealtimeListeners(options, sp);
-
-        // The delivery response cache evicts by tag when a commit changes what a read was built from.
-        // Only when it is on, so a deployment that leaves it off pays nothing on its commits.
-        if (sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<barakoCMS.Infrastructure.Caching.DeliveryResponseCacheOptions>>().Value.Enabled)
-        {
-            options.Listeners.Add(new barakoCMS.Infrastructure.Caching.DeliveryResponseCacheListener(
-                sp.GetRequiredService<Microsoft.AspNetCore.OutputCaching.IOutputCacheStore>(),
-                sp.GetRequiredService<ILogger<barakoCMS.Infrastructure.Caching.DeliveryResponseCacheListener>>()));
-        }
 
         // A purge for the CDN, for a tenant that turned it on, whether or not the response cache is on.
         // It only writes a row after the commit. The sender makes the call.
