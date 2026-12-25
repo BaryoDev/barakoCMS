@@ -130,6 +130,11 @@ public class MigrationSkipQueryTests
             + ImmutableTimestamp,
             ValidIndex("mt_doc_contents_idx_content_type_created_at_tenant")),
 
+        // The content table with no index on the entries with no search text, as 5.9 left it. The file adds it.
+        ["core/6.0.0/content-missing-search-text-index"] = (
+            "create table public.mt_doc_contents (tenant_id varchar not null default '*DEFAULT*', id uuid not null, data jsonb not null);",
+            ValidIndex("mt_doc_contents_idx_no_search_text")),
+
         // The content table with no slug key column, as 5.9 left it. The file adds the column and its index.
         ["core/6.0.0/content-slug-key"] = (
             "create table public.mt_doc_contents (tenant_id varchar not null default '*DEFAULT*', id uuid not null, data jsonb not null);",

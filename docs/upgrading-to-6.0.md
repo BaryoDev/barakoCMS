@@ -465,6 +465,10 @@ none. A build that is interrupted leaves an invalid index and `db-migrate` exits
 when the schema is what 6.0 declares. [deploy-in-production.md](deploy-in-production.md#upgrading) has the
 same steps with the reasons, and [migrations.md](migrations.md) explains the ledger.
 
+`core/6.0.0/content-missing-search-text-index` adds the index that lets a start find the entries with no search text
+without reading the others. It builds `CONCURRENTLY` too. An upgraded database without it keeps the slow check at
+every start, which on a large site can fail the seed.
+
 `core/6.0.0/content-list-columns` adds the columns and indexes that an entry is read by its slug with
 and a plain public list is read and counted from. It rewrites the content table under an exclusive
 lock, so its time grows with the number of entries and it needs free disk for a second copy of that
@@ -505,7 +509,8 @@ With 6.0 stopped, run the 6.0.0 rollback files newest first, in the order `--lis
 them, then remove their rows with `db-migrate --forget <owner>/6.0.0/<name>` from the 6.0 image,
 where the owner is `core` for core's files and `Import` for the Import module's two files
 ([migrations.md](migrations.md#rolling-back)). The two rollup files, the workflow log file and the two solution package files (the record and the installed file) leave their tables in place,
-since 5.9 never reads them, the index file drops the `createdAt` index, the slug key file drops its
+since 5.9 never reads them, the index file drops the `createdAt` index, the search text index file drops its
+index, the slug key file drops its
 column and index, the list columns file drops
 its four columns and index, the list counts file drops its table and triggers, and the Import files drop
 the table of kept sheets and the files in it, and the table of background import jobs.

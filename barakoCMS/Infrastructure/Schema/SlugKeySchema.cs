@@ -8,10 +8,10 @@ using DbCommandBuilder = Weasel.Core.DbCommandBuilder;
 namespace barakoCMS.Infrastructure.Schema;
 
 /// <summary>
-/// Creates the slug key, the list columns and the stored list totals with a new content table. A content
-/// table that already exists is left as it is: each is a migration an operator runs. The tenant policy
-/// of the totals table and of the search signature table is the exception, and follows the tenant wall
-/// like any other policy.
+/// Creates the slug key, the list columns, the stored list totals and the index of entries with no search
+/// text with a new content table. A content table that already exists is left as it is: each is a
+/// migration an operator runs. The tenant policy of the totals table and of the search signature table is
+/// the exception, and follows the tenant wall like any other policy.
 /// </summary>
 internal sealed class SlugKeySchema(StoreOptions options)
     : FeatureSchemaBase("barako_slug_key", options.Advanced.Migrator)
@@ -21,6 +21,9 @@ internal sealed class SlugKeySchema(StoreOptions options)
         var schema = options.DatabaseSchemaName;
         yield return new NewContentOnly(schema, SlugKey.Index, SlugKey.CreateSql(schema), SlugKey.DropSql(schema));
         yield return new NewContentOnly(schema, ListColumns.Index, ListColumns.CreateSql(schema), ListColumns.DropSql(schema));
+        yield return new NewContentOnly(
+            schema, MissingSearchTextIndex.Name,
+            MissingSearchTextIndex.CreateSql(schema), MissingSearchTextIndex.DropSql(schema));
         // After the list columns, which its triggers read.
         yield return new NewContentOnly(
             schema, ListTotals.Table,

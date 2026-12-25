@@ -296,6 +296,12 @@ above.
 rollback only drops it. Without the file an upgraded database still answers, and each read scans the tenant's marks. It is
 built with `CONCURRENTLY`, so run it with the API stopped like every upgrade file.
 
+`migrations/6.0.0/content-missing-search-text-index.sql` adds the index the start reads to find entries with no search
+text, and its rollback only drops it. A new database gets it with its content table. An upgraded database without the
+file keeps the slow check: each start reads every entry of the default tenant, and on a large site that can pass the
+command timeout and fail the seed, which leaves `/health/ready` unhealthy. `db-assert` does not report the missing index,
+so check `db-migrate --status`.
+
 `migrations/6.0.0/content-slug-key.sql` adds the `slug_key` column to the content table, and the index that a read by slug
 and the slug check on create use. `migrations/6.0.0/content-list-columns.sql` adds the four `list_` columns and the index
 `mt_doc_contents_idx_list` that a plain public list (no filter, sort, near or `changedSince`) is read and counted from. It

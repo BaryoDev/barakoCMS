@@ -800,6 +800,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.SlugLookupIndexTests"] = "SlugLookupIndexTests.cs",
         ["BarakoCMS.Tests.SlugLookupPushdownTests"] = "SlugLookupPushdownTests.cs",
         ["BarakoCMS.Tests.SlugUniquenessTests"] = "SlugUniquenessTests.cs",
+        ["BarakoCMS.Tests.StartupSearchTextBackfillTests"] = "StartupSearchTextBackfillTests.cs",
         ["BarakoCMS.Tests.StartupSeedReadinessTests"] = "StartupSeedReadinessTests.cs",
         ["BarakoCMS.Tests.Stations.StationAccessTests"] = "Stations/StationAccessTests.cs",
         ["BarakoCMS.Tests.Stations.StationAdminTests"] = "Stations/StationAdminTests.cs",
