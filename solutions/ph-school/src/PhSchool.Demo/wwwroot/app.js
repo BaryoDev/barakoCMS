@@ -14,7 +14,7 @@
   // File name, title, one line, and what the picture shows.
   const PICTURES = [
     ['enrolment', 'Enrolment', 'Who is enrolled, who is not yet, and how many seats are left.', 'The list of the ten enrolled learners of Grade 7 Sampaguita.'],
-    ['learner', 'A learner’s page', 'Details, parents, papers and this year’s enrolment in one place.', 'The page of the made-up learner Andoy Bakya, with his details and his enrolment in Grade 7 Sampaguita.'],
+    ['learner', 'A learner\'s page', 'Details, parents, papers and this year\'s enrolment in one place.', 'The page of the made-up learner Andoy Bakya, with his details and his enrolment in Grade 7 Sampaguita.'],
     ['payments', 'Payments', 'What the family owes, apart from what the voucher program owes.', 'The account of Andoy Bakya, with what the family owes, what falls due and each entry.'],
     ['balances', 'Balances', 'What each family still owes, and for how long.', 'What the families owe together, and a list by learner with the days past the due date.'],
     ['attendance', 'Attendance', 'The adviser marks who is absent or late, and the rest with one button.', 'The class list for one day, with Present, Absent and Late for each learner.'],
@@ -27,11 +27,11 @@
   ];
   const RUN_STEPS = [
     ['Get the project on that computer. Open a terminal in its first folder, and go to the folder to run from.', 'cd solutions/ph-school/run'],
-    ['Start it. The first start is the slow one. It took about 5 minutes on our busy test computer, which already had Docker’s base files. Downloading those comes on top.', 'docker compose up --build --detach --wait'],
+    ['Start it. The first start is the slow one. It took about 5 minutes on our busy test computer, which already had Docker\'s base files. Downloading those comes on top.', 'docker compose up --build --detach --wait'],
     ['See the passwords it made for itself.', 'docker compose run --rm passwords'],
     ['Open this address in a browser on the same computer.', 'http://localhost:8080'],
     ['As the short name of the school, type this.', 'sample-one'],
-    ['As your sign-in name, type this, with the “sample staff” password. Instead of cashier you can use registrar, teacher, principal or auditor.', 'cashier@sample-one.example'],
+    ['As your sign-in name, type this, with the "sample staff" password. Instead of cashier you can use registrar, teacher, principal or auditor.', 'cashier@sample-one.example'],
     ['Stop it. Nothing is lost.', 'docker compose stop'],
   ];
   const COPY_STEPS = [
@@ -147,7 +147,7 @@
       const steps = [
         ['learners', 'enrol', 'Enrol a learner', sheet.applicants.length ? `${sheet.applicants[0].name} is waiting.` : 'Nobody is waiting. You can add one.'],
         ['tuition', 'pay', 'Post a payment', `${count(sheet.learnersOverdue, 'learner')} behind on fees.`],
-        ['attendance', 'attendance', 'Take today’s attendance', sheet.todayTaken ? 'Today is complete.' : 'Today is not finished.'],
+        ['attendance', 'attendance', 'Take today\'s attendance', sheet.todayTaken ? 'Today is complete.' : 'Today is not finished.'],
         ['class-record', 'score', 'Type a score', 'The term grade is worked out as you type.'],
         ['vouchers', 'voucher', 'Run the voucher check', 'Plant a mistake first and see it found.'],
         ['report-card', 'card', 'Look at a report card', 'Drawn from the grades, after any term.'],
@@ -360,7 +360,7 @@
           choices('Plant a mistake', [{ code: '', label: 'No mistake' }, ...of('')]),
           h('details.more-choices', { open: ui.moreMistakes, ontoggle: e => { if (e.target.isConnected) ui.moreMistakes = e.target.open; } }, h('summary', { id: 'more-mistakes' }, 'More to try'),
             [...new Set(report.choices.map(c => c.group).filter(Boolean))].map(g => [h('h4', null, h('b', null, g)), choices(g, of(g))])),
-          h('p', { id: 'planted', style: 'margin:12px 0' }, report.planted ?? 'These are the school’s own records.'),
+          h('p', { id: 'planted', style: 'margin:12px 0' }, report.planted ?? 'These are the school\'s own records.'),
           h('div.actions', null, h('button.main', { id: 'run-check', type: 'button', onclick: run }, 'Run the check'),
             h('span.hint', { style: 'margin:0' }, 'What you plant goes into a copy. Nothing else on this page changes.'))),
         ui.checked && voucherFindings(report),
@@ -374,13 +374,13 @@
         top('The real system', 'These are pictures of the screens the staff of a school use. Unlike this page, it keeps everything, and each person signs in. No real school has used it yet.'),
         h('ol.pictures', null, PICTURES.map(picture)),
         h('section.gap', { id: 'run' }, h('h3', null, 'Run it on your own computer'),
-          h('p', null, 'It starts with two made-up schools in it. Please do not type in a real child’s details.'),
+          h('p', null, 'It starts with two made-up schools in it. Please do not type in a real child\'s details.'),
           h('p.needs', null, h('b', null, 'What it needs: '), 'Docker Desktop on Windows or Mac, or Docker with the compose plugin on Linux. About 5 GB of free disk space, and the internet for the first start.'),
           h('ol.run', null, RUN_STEPS.map(([text, code], i) => command(text, code, i))),
           h('h4', { id: 'copies' }, h('b', null, 'Make a copy, and put it back')),
           h('ol.run', null, COPY_STEPS.map(([text, code], i) => command(text, code, RUN_STEPS.length + i))),
           h('h4', { id: 'office' }, h('b', null, 'More computers in one office')),
-          h('p', null, 'As it comes, only this computer can open it. You can turn on a secure connection for the other computers of the office. The steps are in ', h('code', null, 'solutions/ph-school/README.md'), ', under “More than one computer”. Never open it to the internet.'),
+          h('p', null, 'As it comes, only this computer can open it. You can turn on a secure connection for the other computers of the office. The steps are in ', h('code', null, 'solutions/ph-school/README.md'), ', under "More than one computer". Never open it to the internet.'),
           h('p.gap', null, 'To try it with one class for one term, follow the guide in the project: ', h('code', { id: 'guide' }, 'solutions/ph-school/docs/first-term.md'), '. It begins with what a school settles before a real learner goes in.')),
         next('needs', 'What it does, and what is open'),
       ];
@@ -481,7 +481,7 @@
         h('td.num', null, String(r.absent)),
         h('td.num.wide-only', null, String(r.scoresMissing))))),
       h('tfoot', null, h('tr', null, h('th', { scope: 'row' }, count(sheet.rows.length, 'learner')), h('td.num', null, sheet.familiesOwe), h('td.num', null, sheet.subsidiesOwe), h('td'), h('td.wide-only')))),
-      h('p.hint', null, 'Families and the voucher program are counted apart. A late voucher is never the learner’s debt.')];
+      h('p.hint', null, 'Families and the voucher program are counted apart. A late voucher is never the learner\'s debt.')];
   }
 
   function learnerTable(sheet) {
@@ -552,7 +552,7 @@
         h('button', { id: 'void-no', type: 'button', onclick: () => { ui.voiding = null; errors = {}; draw(); } }, 'Keep it')))));
     const row = l => h(l.isVoided ? 'tr.off' : 'tr', null,
       h('td', null, h('span.cross', null, l.detail), h('small', null, shortDate(l.date)), l.voidReason && h('small.red', null, 'Reason: ' + l.voidReason),
-        l.fromSubsidy && h('small', null, 'From the program. The family’s balance stays the same.'),
+        l.fromSubsidy && h('small', null, 'From the program. The family\'s balance stays the same.'),
         l.canVoid && ui.voiding !== l.id && h('button.link', { id: 'void-' + l.id, type: 'button', onclick: () => { ui.voiding = l.id; ui.reason = ''; errors = {}; draw(); $('reason').focus(); } }, l.isVoucher ? 'Take the voucher back' : 'Void this payment')),
       h('td.num', null, l.fromSubsidy ? h('small', { style: 'margin:0' }, `(${l.fromSubsidy})`) : h('span.cross', null, l.amount)), h('td.num', null, l.familyBalance));
     return h('section', null, h('table.fit', { id: 'statement' }, h('caption', null, 'Statement of account'),
@@ -640,7 +640,7 @@
       h('p.hint', null, `From your file ${picked.name}.`),
       form.needsLearner && h('div', { style: 'max-width:320px;margin:10px 0' }, learnerPicker('blank-learner', sheet)),
       filled.copies.map((copy, i) => [
-        h('p', { class: 'filled-count' }, filled.copies.length > 1 && `Copy ${i + 1} of ${filled.copies.length}. `, `${count(copy.boxes, 'box', 'boxes')} filled in. They are yellow below, but not in the file. Names that earlier editors left in the blank are taken out.${filled.hadLeftovers ? ' Things left over in DepEd’s file are cleared.' : ''}${filled.changed.length > 0 ? '' : ' Nothing else was changed.'}`),
+        h('p', { class: 'filled-count' }, filled.copies.length > 1 && `Copy ${i + 1} of ${filled.copies.length}. `, `${count(copy.boxes, 'box', 'boxes')} filled in. They are yellow below, but not in the file. Names that earlier editors left in the blank are taken out.${filled.hadLeftovers ? ' Things left over in DepEd\'s file are cleared.' : ''}${filled.changed.length > 0 ? '' : ' Nothing else was changed.'}`),
         h('div.actions', { style: 'margin:12px 0' }, downloads
           ? h('button.main', { id: 'save-form-' + i, type: 'button', onclick: saver(copy.fileName, () => copy.data) }, 'Save the filled form')
           : h('p.hint', { style: 'margin:0' }, 'This view cannot save files. You can still see here what goes into the form.')),
@@ -659,12 +659,12 @@
       h('p.hint', { id: 'other-maps' }, 'The system can also fill SF1 to SF7 and SF10 for senior high, SF5 for kindergarten, and SF10 for elementary. They do not fit a Grade 7 class, so this page does not offer them.'),
       h('div.address', null, h('span.label', null, 'Where DepEd keeps the blanks'),
         h('div.actions', null, h('code', { id: 'address' }, blanks.address), h('button', { id: 'copy-address', type: 'button', onclick: copier(() => blanks.address) }, 'Copy the address')),
-        h('p.hint', null, 'Look there for ', blanks.forms.map((f, i) => [i > 0 && (i === blanks.forms.length - 1 ? ' or ' : ', '), `“${f.nameOnTheSite}”`]), '.')),
+        h('p.hint', null, 'Look there for ', blanks.forms.map((f, i) => [i > 0 && (i === blanks.forms.length - 1 ? ' or ' : ', '), `"${f.nameOnTheSite}"`]), '.')),
       h('div.pick', null, h('label', { for: 'blank' }, 'Your blank form'),
         h('input', { id: 'blank', type: 'file', accept: '.xlsx', 'aria-describedby': 'stays', onchange: pickBlank(blanks) }),
         h('p.hint', { id: 'stays' }, 'The file stays in your browser. It is not sent anywhere.')),
       h('p', { id: 'blank-status', role: 'status' }),
-      filled?.problem && h('div.note.bad', { id: 'blank-problem', tabindex: -1, role: 'alert' }, h('p', null, h('b', null, filled.problem.what)), h('p', null, filled.problem.toDo), h('p', null, 'DepEd’s page: ', h('code', null, blanks.address))),
+      filled?.problem && h('div.note.bad', { id: 'blank-problem', tabindex: -1, role: 'alert' }, h('p', null, h('b', null, filled.problem.what)), h('p', null, filled.problem.toDo), h('p', null, 'DepEd\'s page: ', h('code', null, blanks.address))),
       filled?.code && filledForm(blanks, sheet),
       h('div.gap.two.even', { id: 'stays-empty' }, shown.map(f => h('section', null, h('h4', null, h('b', null, `What stays empty in ${f.code}, and why`)),
         h('ul.plain', null, f.staysEmpty.map(p => h('li', null, h('b', null, p.what + '. '), p.why)))))));
@@ -677,7 +677,7 @@
     const view = askState('SchoolForm', chosen.code, month);
     const source = view.sheets[0].source;
     return h('section.gap', { id: 'school-layouts' }, h('h3', null, 'Forms in a school layout'),
-      h('p', { id: 'own-layout' }, 'This is the school’s own layout. It is not the official form, and DepEd has not checked it.'),
+      h('p', { id: 'own-layout' }, 'This is the school\'s own layout. It is not the official form, and DepEd has not checked it.'),
       h('p', { style: 'margin-top:6px' }, 'Nobody here has found the official blank of these forms for Grade 7.'),
       h('div.pickers', null,
         h('div', null, h('label', { for: 'school-form' }, 'Form'), select('school-form', forms.map(f => [f.code, `${f.code}, ${f.name}`]), chosen.code, v => { ui.schoolForm = v; draw(); })),
@@ -700,7 +700,7 @@
   function lisCheck() {
     const report = askState('CheckLis');
     return h('section.gap', { id: 'lis' }, h('h3', null, 'Is the class ready for LIS?'),
-      h('p', null, 'LIS is DepEd’s list of learners. This check says what to put right before you type the class there.'),
+      h('p', null, 'LIS is DepEd\'s list of learners. This check says what to put right before you type the class there.'),
       h('ul.plain', { id: 'lis-upload' }, ['For school year 2015-2016, DepEd let private schools upload this list.', 'The newer guides show typing on screen.',
         'Nobody has confirmed if upload still works.', 'Ask your division office.'].map(t => h('li', null, t))),
       h('p.hint', null, 'This page never signs in to LIS and sends nothing.'),
@@ -895,7 +895,7 @@
       $('about').replaceChildren(sectionName() + ', ', h('span.whole', null, `school year ${state.section.schoolYear}-${state.section.schoolYear + 1}`));
     } catch (error) {
       console.error(error);
-      failed = h('div.note.bad', null, h('p', null, h('b', null, 'The school office could not open.')), h('p', null, 'Check your connection, then try again. “What I need” still works.'),
+      failed = h('div.note.bad', null, h('p', null, h('b', null, 'The school office could not open.')), h('p', null, 'Check your connection, then try again. "What I need" still works.'),
         h('div.actions', null, h('button', { type: 'button', onclick: () => location.reload() }, 'Try again')));
     }
     draw();
