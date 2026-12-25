@@ -225,7 +225,7 @@ differ and nobody finds out why, or when the privacy officer says so.
 
 ## Back up, and try the backup
 
-Do this each week and before every update. Type the commands in a terminal, in the `run` folder. People can go on working.
+Do this each week and before every update. How to update is in the README under "Updating". Type the commands in a terminal, in the `run` folder. People can go on working.
 
 1. Type `docker compose run --rm backup`. It says **Made backups/** and a name such as `school-2027-06-14-170000.tar`, and how many records are in it.
 2. Copy that file from `run/backups` to a disk that is encrypted, and lock the disk away from the computer.

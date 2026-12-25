@@ -345,15 +345,32 @@ docker compose up --detach --wait
 
 ### Updating
 
-Back up, get the new version of this folder (the older one cannot take a backup made with the new one), and start it with the first command again. As it starts it gives
-every school the record types and fields the new version needs. It never changes or removes what is there, but for a
+To a newer version of this system, in this order. Do it when nobody is working.
+
+1. **Back up first**, with the version you have: `docker compose run --rm backup`. Copy the file to another disk. This is the only way
+   back: once the new version has started, the old one can no longer open the school.
+2. Get the new version of the whole project folder and put it in the place of the old one. Keep the old one for now, and copy your
+   `.env` file and the `backups` folder from its `run` folder into the new one.
+3. Start it in the `run` folder with the same command as always: `docker compose up --build --detach --wait`
+
+It stops the old one, brings the database up to date and starts the new one. With many records this takes some minutes, and the disk
+needs room for a second copy of them. Nothing you typed in is changed. To see what was done:
+`docker compose logs database-updated`
+
+**If it says `database-updated` did not complete**, or the power went out, nothing is lost and nothing is half done. Type the same
+command again. If it stops again, the last lines of that log say why, such as a full disk.
+
+**To go back**, in the `run` folder of the old one type `docker compose stop school`, restore the backup of step 1 with `--replace`, and
+start it. What was typed in since then is not in it.
+
+A backup of an older version can be restored into a newer one. The first start then brings it up to date in the same way.
+
+As it starts it gives every school the record types and fields the new version needs. It never changes or removes what is there, but for a
 field that has to become optional and rules, such as one attendance mark for a learner and day, that now hold in a quicker way
 (`rulesTakenOver`). The log says what each school got, and which school was not brought up to date.
 A school role gets each new field to read once. A field you took away from a role stays away.
 To see why a school was not brought up to date, sign in there as `admin` and press Staff, "Add what this version needs",
 which does the same and says in full what it added and what it left. Without the screens it is `POST /api/schools/setup`.
-
-The first start after an update may also make database indexes, which takes longer when there are many records. The log says so.
 
 ### Erasing a record
 
