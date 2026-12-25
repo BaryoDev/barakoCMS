@@ -73,7 +73,7 @@ async function one(office, id) {
     const section = sectionId !== WHOLE && sectionId;
     return new URLSearchParams({ ...values, ...(section && { sectionId: section }), ...(f.needs.includes('schoolYear') && !section && { schoolYear: office.year.StartYear }) });
   };
-  const send = (action, values) => call('POST', `/api/schools/forms/${id}/${action}?${query(values)}`, { file: ours ? new Blob([]) : blanks.get(id), asks: true });
+  const send = (action, values) => call('POST', `/api/schools/forms/${id}/${action}?${query(values)}`, { file: blanks.get(id), asks: true });
 
   const entry = entryForm({
     fields: await needsOf(office, f),

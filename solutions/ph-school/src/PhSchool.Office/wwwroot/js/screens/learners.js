@@ -3,6 +3,7 @@ import { button, fill, h, linkButton, mainButton, message, table, top } from '..
 import { editor, panel } from '../editor.js';
 import { find, placeName } from '../records.js';
 import { count, statusKind, statusWords, yearName } from '../words.js';
+import { COMPARED } from './compared.js';
 import { learnerPage } from './learner.js';
 
 export const statusTag = status => h(`span.tag.${statusKind(status)}`, { 'data-status': status }, statusWords(status));
@@ -54,7 +55,7 @@ async function list(office) {
   const adding = h('div');
   const add = async () => {
     const node = await editor({
-      type: 'learner', office, leaveOut: ['HealthNotes'], action: 'Add the learner', cancel: () => fill(adding),
+      type: 'learner', office, leaveOut: ['HealthNotes', ...COMPARED], action: 'Add the learner', cancel: () => fill(adding),
       after: id => office.go('learners', { learner: id }, 'The learner is added. The next step is the application.'),
     });
     fill(adding, panel('Add a learner', node, 'Look for the name first, so nobody is added twice.'));

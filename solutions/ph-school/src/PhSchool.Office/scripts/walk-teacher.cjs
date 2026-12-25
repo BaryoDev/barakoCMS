@@ -125,6 +125,10 @@ async function attendance(o, t, api, world) {
   await rows.nth(1).locator('[data-mark=late]').click();
   await t.press(page, '#save-day');
   await page.waitForSelector('#outcome .panel');
+  t.is('nothing stands over the box to type in', await page.evaluate(() => {
+    const box = document.activeElement.getBoundingClientRect();
+    return [0.1, 0.9].map(part => document.elementFromPoint(box.left + 20, box.top + box.height * part) === document.activeElement);
+  }), [true, true]);
   await o.shot('take-back-a-mark');
   await o.field('reason', 'Sample reason');
   await t.press(page, '#outcome button[type=submit]');

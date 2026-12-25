@@ -76,6 +76,14 @@ export function form({ fields, action, save, cancel, wide, check, onedit, sure }
     return true;
   }
 
+  // The server would do it, and first wants to hear that the person knows what it does.
+  function askAgain({ title, text, yes, accept }) {
+    const box = message(title, [], h('p', null, text), h('p.actions.space-above', null,
+      button('Go back', () => { trouble.replaceChildren(); go.focus(); }), button(yes, () => { accept(); node.requestSubmit(); }, { 'data-sure': true })));
+    trouble.replaceChildren(box);
+    box.focus();
+  }
+
   async function submit(e) {
     e.preventDefault();
     if (go.disabled) return;
@@ -95,7 +103,7 @@ export function form({ fields, action, save, cancel, wide, check, onedit, sure }
       settled(name);
     } catch (problem) {
       if (!(problem instanceof Refused)) throw problem;
-      refuse(problem.title ?? 'Not saved', problem.reasons);
+      if (problem.question) askAgain(problem.question); else refuse(problem.title ?? 'Not saved', problem.reasons);
       return;
     } finally {
       go.disabled = false;

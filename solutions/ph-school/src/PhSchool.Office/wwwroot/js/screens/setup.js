@@ -56,13 +56,17 @@ async function sections(office) {
     columns: [{ label: 'Subject', cell: s => s.Name }, { label: 'Short code', cell: s => s.Code }],
   });
   const classes = await recordList(office, {
-    type: 'class', title: 'Classes', one: 'a class', keep: c => sectionOf(c.Section), note: 'One subject in one section with its teacher. Only this teacher can type its scores.',
+    type: 'class', title: 'Classes', one: 'a class', keep: c => sectionOf(c.Section), note: 'One subject in one section with its teacher. Only this teacher can type its scores.', editing: { agree: LATE_CLASS },
     sort: (a, b) => sectionOf(a.Section).GradeLevel - sectionOf(b.Section).GradeLevel || byName(sectionOf(a.Section).Name, sectionOf(b.Section).Name),
     columns: [{ label: 'Subject', cell: c => subjects.find(s => s.id === c.Subject)?.Name }, { label: 'Section', cell: c => sectionName(sectionOf(c.Section)) }, { label: 'Teacher', cell: c => c.TeacherName ?? 'Name not typed yet' }],
   });
   return [list, taught, classes];
 }
 
+const LATE_CLASS = {
+  field: 'AcceptOpenAverages', title: 'Every term of this section is locked. Add a class all the same?', yes: 'Yes, add the class',
+  text: 'The new class has no grades yet. Until it has them and its terms are locked, nobody in this section has a general average, and nobody can be promoted. The grades of the other classes stay as they are.',
+};
 const NEEDED_FOR = { applying: 'To apply', assessment: 'Before the fees', enrolment: 'To enrol' };
 
 const papers = async office => recordList(office, {

@@ -378,6 +378,18 @@ async function ratings(world, t) {
   await t.saved(page);
   t.is('a second press replaces it', (await has('learning-rating'))[0][1], codes.at(-1));
 
+  const byColleague = async Code => t.is('a colleague changes it again', (await teacher.ask('PUT', `/api/contents/${other.id}`, { data: { ...(await teacher.get(`/api/contents/${other.id}`)).data, Code } })).status, 200);
+  await byColleague(codes[0]);
+  await fill(0, '');
+  await t.press(page, '#save-ratings');
+  await o.field('reason', 'Sample reason');
+  await t.press(page, '#outcome button[type=submit]');
+  t.ok('what somebody else saved is told and not taken back', (await t.text(page, '#outcome')).includes(`Somebody else saved ${codes[0]}`));
+  t.is('and it stands', [(await teacher.get(`/api/contents/${other.id}`)).data.Code, (await teacher.get(`/api/contents/${other.id}`)).data.Cleared ?? false], [codes[0], false]);
+  await byColleague(codes.at(-1));
+  await t.press(page, '[data-term="2"]');
+  await t.press(page, '[data-term="1"]');
+
   await fill(0, '');
   await t.press(page, '#save-ratings');
   await page.waitForSelector('#outcome .panel');
@@ -400,6 +412,13 @@ async function ratings(world, t) {
   await t.press(page, '#save-ratings');
   await t.saved(page);
   t.is('the rating for the whole year', await has('year-end-rating'), [[0, codes[0], '']]);
+  await t.press(page, '[data-term="2"]');
+  await t.press(page, '[data-term="3"]');
+  t.is('it is in its own box when the term is opened again', [await end.inputValue(), await line(0).locator('[data-rating=code]').inputValue()], [codes[0], '']);
+  await end.selectOption(codes[1]);
+  await t.press(page, '#save-ratings');
+  await t.saved(page);
+  t.is('and is changed there', await has('year-end-rating'), [[0, codes[1], '']]);
   await t.press(page, '[data-part=grades]');
   await t.press(page, '[data-term="1"]');
   t.is('the ratings of the term', await page.locator('[data-grade]').allInnerTexts(), [codes.at(-1), codes[1]]);
