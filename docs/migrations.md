@@ -420,8 +420,10 @@ when they are there but cannot be used. A migration of your own that lifts `FORC
 table to change entries across tenants has to lift it on `barako_search_sigs` too, and force it again, or its write is
 refused by the policy of the signature table.
 
-To remove all of it, stop the API and run `rollback-content-search.sql`, then start it again. The entries are not
-touched:
+To remove all of it, stop the API and run `rollback-content-search.sql`, then start it again. Stop it first: if the
+file runs while an API that found the tables at start is up, every save that creates or changes an entry fails until
+that API is restarted. `rollback-content-list-columns.sql` drops these tables too, with the same effect. The entries
+are not touched:
 
 ```bash
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f migrations/6.0.0/rollback-content-search.sql

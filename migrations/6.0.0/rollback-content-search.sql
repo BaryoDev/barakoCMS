@@ -5,7 +5,8 @@
 -- them again.
 --
 -- LOCK: dropping the triggers takes an exclusive lock on mt_doc_contents for a moment. Stop the API
--- first. An API that found the tables at start still expects them until it is restarted.
+-- first, every node of it. If this file runs while an API that found the tables at start is up, every
+-- save that creates or changes an entry fails until that API is restarted.
 --
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f migrations/6.0.0/rollback-content-search.sql
 --

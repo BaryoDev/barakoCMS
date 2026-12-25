@@ -129,9 +129,10 @@ internal static class SearchSignatureFill
     private static async Task<List<(Guid Id, string? Text)>> WaitingAsync(
         NpgsqlConnection connection, string schema, string partition, Guid? after, CancellationToken ct)
     {
+        // Content first in FROM, the order a TRUNCATE locks the two tables in, so the two cannot deadlock.
         await using var command = new NpgsqlCommand(
-            $"select s.id, c.data ->> 'SearchText' from {schema}.{SearchSignatures.Table} s "
-            + $"join {schema}.mt_doc_contents c on c.tenant_id = s.tenant_id and c.id = s.id "
+            $"select s.id, c.data ->> 'SearchText' from {schema}.mt_doc_contents c "
+            + $"join {schema}.{SearchSignatures.Table} s on s.tenant_id = c.tenant_id and s.id = c.id "
             + "where s.tenant_id = @tenant and c.tenant_id = @tenant and (@after::uuid is null or s.id > @after) "
             + "and (s.sig_version is distinct from @version or s.sig_md5 is distinct from s.text_md5) "
             + "order by s.id limit @batch",
