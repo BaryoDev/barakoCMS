@@ -29,6 +29,11 @@ async function balances(world, t) {
     await o.shot('balances');
 
     const names = await page.locator('#balance-list [data-account]').allInnerTexts();
+    t.is('no name runs into the line under it', await page.locator('#balance-list th:has(small) .link').evaluateAll(all => all.filter(link => {
+      const words = document.createRange();
+      words.selectNodeContents(link);
+      return words.getBoundingClientRect().bottom > link.parentElement.querySelector('small').getBoundingClientRect().top + 1;
+    }).length), 0);
     t.is('no two learners look the same', names.filter((n, i) => names.indexOf(n) !== i), []);
 
     const first = answer.items[0];
