@@ -838,8 +838,11 @@ instance that handled the write. The store is per instance, so the others expire
 
 Limits of the window:
 
-- A read and a commit can race. A response built from rows read just before a commit may be stored
-  just after the eviction, so it can be served until `ExpireSeconds` passes.
+- A read that was still running when a commit evicted one of its tags is not stored, and a request
+  that starts after the write has returned is not handed its answer. While any read that began
+  before the tenant's last commit is still running, new requests share cached answers only with
+  others that started after that commit, so an answer the commit did not touch is read from
+  Postgres once more. With the response cache on, the redirect lookup has the same check.
 - The response also depends on things no commit tag names: a public file's visibility (read from
   the file store), and a site settings change. Those show after `ExpireSeconds`, not at once.
 - A reference field with no target type is tagged so any content commit in the tenant evicts the
