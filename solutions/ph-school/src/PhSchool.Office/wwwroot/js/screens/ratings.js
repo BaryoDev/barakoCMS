@@ -1,5 +1,5 @@
 import { saveCells } from '../cells.js';
-import { askWhy, standing } from '../clearing.js';
+import { askWhy, showWhy, standing } from '../clearing.js';
 import { done, fill, h, mainButton, message, select } from '../dom.js';
 import { classRecords } from '../records.js';
 import { capital, count, statusWords, theTerm } from '../words.js';
@@ -135,7 +135,7 @@ export async function ratingsPart(page) {
       },
     });
     outcome.append(why);
-    why.querySelector('textarea').focus();
+    showWhy(why);
   }
 
   showCount();

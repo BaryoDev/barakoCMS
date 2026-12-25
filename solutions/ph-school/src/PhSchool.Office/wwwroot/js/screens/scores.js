@@ -1,5 +1,5 @@
 import { Refused, put } from '../api.js';
-import { askWhy, standing } from '../clearing.js';
+import { askWhy, showWhy, standing } from '../clearing.js';
 import { button, done, fill, h, linkButton, mainButton, message } from '../dom.js';
 import { editor, panel } from '../editor.js';
 import { once } from '../once.js';
@@ -186,7 +186,7 @@ function grid(page, term, { items, scores, excuses }, edit) {
       },
     });
     if (told) outcome.append(why); else fill(outcome, why);
-    why.querySelector('textarea').focus();
+    showWhy(why);
   }
 
   function tell(n, problems, did = 'saved') {

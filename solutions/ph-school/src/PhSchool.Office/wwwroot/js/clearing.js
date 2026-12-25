@@ -29,6 +29,12 @@ export function askWhy({ path, one, cells, load, nameOf, valueOf, after, cancel 
   }), cells.length > 6 ? `${names}, and ${cells.length - 6} more.` : `${names}.`);
 }
 
+// In the middle, since the bar with the Save button stands over the bottom of the page.
+export function showWhy(node) {
+  node.querySelector('textarea').focus({ preventScroll: true });
+  node.scrollIntoView({ block: 'center' });
+}
+
 async function takeBack(path, row, was, valueOf, reason) {
   if (!row) return null;
   if (valueOf(row) !== was) return { text: `Somebody else saved ${valueOf(row)} here. Look, then save again to take it back.`, was: valueOf(row) };

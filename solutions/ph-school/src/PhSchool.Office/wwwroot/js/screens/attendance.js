@@ -1,5 +1,5 @@
 import { saveCells } from '../cells.js';
-import { askWhy, standing } from '../clearing.js';
+import { askWhy, showWhy, standing } from '../clearing.js';
 import { button, done, figure, fill, h, mainButton, message, select, top } from '../dom.js';
 import { kept, sectionList, sectionMarks } from '../records.js';
 import { count, dayAfter, longDate, sectionName, statusWords, today, yearName } from '../words.js';
@@ -116,7 +116,7 @@ async function drawDay(page) {
       },
     });
     fill(outcome, news, why);
-    why.querySelector('textarea').focus();
+    showWhy(why);
   }
 
   const { StartsOn, EndsOn } = office.year;
