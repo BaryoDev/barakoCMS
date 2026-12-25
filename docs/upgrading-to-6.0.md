@@ -476,6 +476,9 @@ table. It adds the slug key too, so `core/6.0.0/content-slug-key` is recorded as
 content table that keep it. It does not rewrite the table. Run it as the owner of the content table,
 which the app role is. [migrations.md](migrations.md#rolling-back) has the rollbacks.
 
+Fast public search is not part of the upgrade. `db-migrate` creates nothing for it, and the `search-signatures`
+command installs its tables only when you run it ([migrations.md](migrations.md#fast-search-tables)).
+
 A new migration does not need a superuser from 6.0. Run ad hoc SQL as the app role, never as the
 owner ([#1449](https://github.com/BaryoDev/barakoCMS/pull/1449)). The hand-run migrations that
 still need one run with `PGOPTIONS='-c search_path=pg_catalog,pg_temp'`; `scripts/upgrade-check.sh
@@ -506,8 +509,10 @@ since 5.9 never reads them, the index file drops the `createdAt` index, the slug
 column and index, the list columns file drops
 its four columns and index, the list counts file drops its table and triggers, and the Import files drop
 the table of kept sheets and the files in it, and the table of background import jobs.
-Run `rollback-content-list-counts.sql`, then both `rollback-content-slug-key.sql` and `rollback-content-list-columns.sql`, in that order, before 5.9
-starts, since `content-list-columns.sql` adds the slug key too and one file alone leaves columns behind.
+The list columns file drops the search objects too, and so does `rollback-content-search.sql`,
+which `--list` prints as well and which has no row to forget. Run `rollback-content-list-counts.sql`, then
+both `rollback-content-slug-key.sql` and `rollback-content-list-columns.sql`, in that order, before 5.9 starts,
+since `content-list-columns.sql` adds the slug key too and one file alone leaves columns behind.
 `core/6.0.0/content-list-vacuum` has no rollback file, and its row is removed too. CI proves that 5.9.0
 boots again after those files and reads every seeded record against a database the 6.0 build has
 used, connecting as the database owner on both sides. It does not prove the way back after the app role job has run,

@@ -21,8 +21,6 @@ internal static class ListTotals
 {
     public const string Table = "barako_list_counts";
 
-    private const string Policy = "marten_tenant_isolation";
-
     private const string Guard = "barako_list_counts_guard";
 
     private static readonly string[] Triggers =
@@ -59,27 +57,9 @@ internal static class ListTotals
             {schema}.barako_list_counts_rebuild(), {schema}.barako_list_counts_slot(), {schema}.{Guard}();
         """;
 
-    /// <summary>The tenant policy the content table has with the wall on, or its removal with the wall off.</summary>
-    public static string PolicySql(string schema, string? tenantSetting)
-    {
-        var table = $"{schema}.{Table}";
-        if (tenantSetting is null)
-        {
-            return $"""
-                DROP POLICY IF EXISTS {Policy} ON {table};
-                ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY;
-                ALTER TABLE {table} DISABLE ROW LEVEL SECURITY;
-                """;
-        }
-
-        var bound = $"tenant_id = (select current_setting('{tenantSetting.Replace("'", "''", StringComparison.Ordinal)}'))";
-        return $"""
-            ALTER TABLE {table} ENABLE ROW LEVEL SECURITY;
-            ALTER TABLE {table} FORCE ROW LEVEL SECURITY;
-            DROP POLICY IF EXISTS {Policy} ON {table};
-            CREATE POLICY {Policy} ON {table} USING ({bound}) WITH CHECK ({bound});
-            """;
-    }
+    /// <summary>The tenant policy of the totals table.</summary>
+    public static string PolicySql(string schema, string? tenantSetting) =>
+        TenantPolicy.Sql($"{schema}.{Table}", tenantSetting);
 
     private static string TableSql(string schema) => $$"""
         CREATE TABLE IF NOT EXISTS {{schema}}.{{Table}} (

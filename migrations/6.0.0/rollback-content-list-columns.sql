@@ -9,6 +9,8 @@
 --
 -- The triggers of content-list-counts.sql read these columns, so they are dropped here too: left in
 -- place, every write of an entry would fail. rollback-content-list-counts.sql removes the rest.
+-- The fast search objects read the columns too, so all of them are dropped here, the same ones
+-- rollback-content-search.sql drops.
 --
 -- LOCK: dropping the columns takes an exclusive lock for a moment. It does not rewrite the table. Stop
 -- the API first.
@@ -22,6 +24,13 @@ DROP TRIGGER IF EXISTS barako_list_counts_ins ON public.mt_doc_contents;
 DROP TRIGGER IF EXISTS barako_list_counts_upd ON public.mt_doc_contents;
 DROP TRIGGER IF EXISTS barako_list_counts_del ON public.mt_doc_contents;
 DROP TRIGGER IF EXISTS barako_list_counts_trunc ON public.mt_doc_contents;
+DROP TRIGGER IF EXISTS barako_search_sigs_ins ON public.mt_doc_contents;
+DROP TRIGGER IF EXISTS barako_search_sigs_upd ON public.mt_doc_contents;
+DROP TRIGGER IF EXISTS barako_search_sigs_del ON public.mt_doc_contents;
+DROP TRIGGER IF EXISTS barako_search_sigs_trunc ON public.mt_doc_contents;
+DROP TABLE IF EXISTS public.barako_search_sigs, public.barako_search_state;
+DROP FUNCTION IF EXISTS public.barako_search_sigs_upsert(), public.barako_search_sigs_delete(),
+    public.barako_search_sigs_truncate(), public.barako_search_sigs_rebuild();
 DROP INDEX IF EXISTS public.mt_doc_contents_idx_list;
 ALTER TABLE public.mt_doc_contents
     DROP COLUMN IF EXISTS list_type,

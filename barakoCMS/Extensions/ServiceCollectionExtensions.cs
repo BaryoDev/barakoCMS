@@ -1042,6 +1042,7 @@ public static class ServiceCollectionExtensions
         // Output Cache, so an endpoint's Options(x => x.CacheOutput(...)) is more than metadata.
         // See #545: this was missing, so every endpoint's CacheOutput policy was silently ignored.
         services.AddOutputCache();
+        barakoCMS.Infrastructure.Caching.DeliveryOutputCacheStore.Register(services);
 
         // The delivery response cache (#562) is off unless Delivery:ResponseCache:Enabled is set, and
         // its size bounds only apply then, so the output cache keeps its defaults for everyone else.
@@ -3216,6 +3217,8 @@ public static class ServiceCollectionExtensions
             await barakoCMS.Infrastructure.Schema.SlugKey.CheckAsync(store, CancellationToken.None);
             await barakoCMS.Infrastructure.Schema.ListColumns.CheckAsync(store, CancellationToken.None);
             await barakoCMS.Infrastructure.Schema.ListTotals.CheckAsync(store, CancellationToken.None);
+            await barakoCMS.Infrastructure.Schema.SearchSignatures.CheckAsync(
+                store, host.Services.GetService<ILoggerFactory>()?.CreateLogger("Database"), CancellationToken.None);
 
             // After the table exists, so a fresh database has day partitions before the first write.
             if (barakoCMS.Infrastructure.Partitioning.WebhookDeliveryPartitioning.IsEnabled(applyLockConfiguration))
