@@ -3,7 +3,9 @@ async function chargeOnly(t, cashier, enrolments, schoolYear, gradeLevel) {
   const ask = { schoolYear, gradeLevel, on: `${schoolYear}-06-10` };
   const preview = (await cashier.ask('POST', '/api/schools/assessments', { ...ask, dryRun: true })).body.assessed.map(a => a.enrolmentId);
   const answer = await cashier.ask('POST', '/api/schools/assessments', { ...ask, leaveOut: preview.filter(id => !enrolments.includes(id)) });
-  t.is('charged', [answer.status, enrolments.filter(id => !answer.body.assessed.some(a => a.enrolmentId === id))], [200, []]);
+  // Already done when the other width pressed Charge in between.
+  const charged = [...(answer.body.assessed ?? []).map(a => a.enrolmentId), ...(answer.body.alreadyDone ?? [])];
+  t.is('charged', [answer.status, enrolments.filter(id => !charged.includes(id))], [200, []]);
 }
 
 // Who does the set-up of a part, and a way to add an entry that must work.
