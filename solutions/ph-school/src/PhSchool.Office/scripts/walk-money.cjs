@@ -1,5 +1,5 @@
 // What families owe, the voucher money that does not add up, and fees that take long to charge.
-const { hands } = require('./hands.cjs');
+const { hands, chargeOnly } = require('./hands.cjs');
 
 const cents = pesos => Math.round(pesos * 100);
 const UP_TO = '2027-12-01';
@@ -98,7 +98,7 @@ async function voucherMoney(world, t) {
     enrolments.push(await made(api, 'enrolment', { Learner: learners[i], SchoolYear: year, GradeLevel: 7, Origin: 'new', Section: section }));
     if (i !== 2) await made(api, 'subsidy-grant', { Enrolment: enrolments[i], Program: 'sample-voucher', CertificateNumber: `PERA-${i}-${world.run}`, Amount: 9000.25, Status: 'active' });
   }
-  t.is('charged', (await cashier.ask('POST', '/api/schools/assessments', { schoolYear: 2027, gradeLevel: 7, on: '2027-06-10' })).status, 200);
+  await chargeOnly(t, cashier, enrolments, 2027, 7);
   for (const id of enrolments) {
     t.is('enrolled', (await api.ask('POST', `/api/schools/enrolments/${id}/steps`, { to: 'Enrolled', on: '2027-06-14', sectionId: section })).status, 200);
   }
