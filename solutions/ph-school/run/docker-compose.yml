@@ -2,11 +2,29 @@
 # See "Run it on one computer" in ../README.md.
 name: ph-school
 
+# What every service that does one thing and ends has in common. Limits are the most it may take, not what it takes.
+x-one-shot: &one-shot
+  restart: "no"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  mem_limit: 256m
+  pids_limit: 64
+  labels: &ends
+    org.barakocms.hardening.one-shot: "does its one thing and ends, so there is nothing to check"
+
 services:
   # Makes this computer's own passwords on the first start and keeps them, so none is in a file here.
   passwords-made:
+    <<: *one-shot
+    cap_add:
+      - CHOWN # gives each password to the one who reads it
+      - DAC_OVERRIDE # and comes back to them on the next start
+    labels:
+      <<: *ends
+      org.barakocms.hardening.root: "two services read the passwords, each as a user of its own"
     image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
-    restart: "no"
     network_mode: none
     environment:
       PGDATA: /tmp/unused
@@ -30,6 +48,8 @@ services:
 
   # Shows the passwords:  docker compose run --rm passwords
   passwords:
+    <<: *one-shot
+    user: "1654:1654"
     image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     profiles: [tools]
     network_mode: none
@@ -44,6 +64,8 @@ services:
   # Signs in to both sample schools as their auditor and shows what the voucher check says:
   #   docker compose run --rm check
   check:
+    <<: *one-shot
+    user: "1654:1654"
     image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     profiles: [tools]
     entrypoint: ["/bin/sh", "/check.sh"]
@@ -54,6 +76,14 @@ services:
   # Copies the records and the passwords into one file in the backups folder. The school can go on running:
   #   docker compose run --rm backup
   backup:
+    <<: *one-shot
+    mem_limit: 512m
+    cap_add:
+      - CHOWN # gives the file to the owner of the folder
+      - DAC_OVERRIDE # reads the passwords of two users and writes in a folder of a third
+    labels:
+      <<: *ends
+      org.barakocms.hardening.root: "reads the passwords of two users and writes into the folder of a third"
     image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     profiles: [tools]
     depends_on:
@@ -77,10 +107,22 @@ services:
       - ./backups:/backups
       - db-passwords:/db:ro
       - app-passwords:/app:ro
+      # The copy is put together here, on the disk and not in memory. It goes away with the container.
+      - /tmp
 
   # Puts such a file back, also on a new computer. It refuses where a school is, unless --replace is said:
   #   docker compose run --rm restore school-2027-06-14-170000.tar
   restore:
+    <<: *one-shot
+    mem_limit: 512m
+    cap_add:
+      - CHOWN # gives the passwords to the program
+      - DAC_OVERRIDE # reads and writes what belongs to two users and to whoever copied the backup
+    tmpfs:
+      - /tmp:mode=1777,size=16m
+    labels:
+      <<: *ends
+      org.barakocms.hardening.root: "reads and writes the passwords of two users"
     image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     profiles: [tools]
     depends_on:
@@ -119,14 +161,31 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+      - /var/run/postgresql:mode=1777,size=8m
+    cap_drop: [ALL]
+    cap_add:
+      - CHOWN # the image gives a new volume to the user it runs as
+      - DAC_OVERRIDE # and reads the password that is made for it
+      - FOWNER
+      - SETGID # then it goes on as that user
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      org.barakocms.hardening.root: "the image starts as root to prepare the volume, then goes on as the postgres user"
+    mem_limit: ${DATABASE_MEMORY:-1g}
+    pids_limit: 512
     volumes:
       - school-data:/var/lib/postgresql/data
       - db-passwords:/db:ro
 
   # The program signs in to the database as a role that cannot read past one school's rows.
   database-role:
+    <<: *one-shot
     image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
-    restart: "no"
     depends_on:
       postgres:
         condition: service_healthy
@@ -147,8 +206,13 @@ services:
 
   # A restore that was killed, or cut off with the power, is finished or taken away before the school starts.
   restore-finished:
+    <<: *one-shot
+    cap_add:
+      - DAC_OVERRIDE # reads and writes what belongs to two users
+    labels:
+      <<: *ends
+      org.barakocms.hardening.root: "reads and writes the passwords of two users"
     image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
-    restart: "no"
     depends_on:
       database-role:
         condition: service_completed_successfully
@@ -162,23 +226,21 @@ services:
   # Brings the tables of an older version up to this one before the school starts, with the files core ships for it. Each is done
   # once and whole or not at all. On most starts there is none.
   database-updated:
+    <<: *one-shot
+    mem_limit: 512m
+    pids_limit: 256
     image: ph-school:local
     # The one that "school" builds.
     pull_policy: never
-    restart: "no"
     depends_on:
       restore-finished:
         condition: service_completed_successfully
     command: ["db-migrate"]
     environment:
       BARAKO_SECRETS_DIR: /passwords
-    read_only: true
     tmpfs:
       - /tmp:mode=1777,size=256m
       - /home/app:uid=1654,gid=1654,mode=0700,size=16m
-    cap_drop: [ALL]
-    security_opt:
-      - no-new-privileges:true
     volumes:
       - app-passwords:/passwords:ro
 
@@ -205,6 +267,9 @@ services:
     tmpfs:
       - /tmp:mode=1777,size=256m
       - /home/app:uid=1654,gid=1654,mode=0700,size=16m
+    # A voucher check of 2,500 learners with half a million attendance marks takes 400 MB, and with an export beside it 600.
+    mem_limit: ${SCHOOL_MEMORY:-1g}
+    pids_limit: 512
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
@@ -235,6 +300,8 @@ services:
       - |
         [ -n "$$SCHOOL_ADDRESS" ] || { echo "Set SCHOOL_ADDRESS first. See ../README.md." >&2; exit 1; }
         exec caddy run --config /etc/caddy/Caddyfile
+    labels:
+      org.barakocms.hardening.root: "the volume with the certificate belongs to root on a computer that has one already"
     mem_limit: 256m
     pids_limit: 200
     # The program believes this one address about who is asking, so it is fixed. It is the last of the range, since

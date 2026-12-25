@@ -168,6 +168,8 @@ public class PlantedMistakeTests
             BillingSummary = Shuffle(records.BillingSummary!, random),
             Slots = Shuffle(records.Slots!, random),
             TransferRecords = Shuffle(records.TransferRecords!, random),
+            Receivables = Shuffle(records.Receivables!, random),
+            SubsidyPayments = Shuffle(records.SubsidyPayments!, random),
         };
 
     private static List<T> Shuffle<T>(IEnumerable<T> items, Random random) => [.. items.OrderBy(_ => random.Next())];
