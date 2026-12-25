@@ -1,0 +1,1 @@
+- **A config test case no longer starts one more module check after its time has run out.** The timer that ends a check can be a few milliseconds early, and the next check was then started in what was left and reported as timed out instead of not started.
