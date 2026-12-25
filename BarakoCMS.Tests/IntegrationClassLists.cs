@@ -767,6 +767,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.SampleProbe.TriggerKeyTests"] = "SampleProbe/TriggerKeyTests.cs",
         ["BarakoCMS.Tests.ScheduledContentTests"] = "ScheduledContentTests.cs",
         ["BarakoCMS.Tests.ScheduledSensitivityTests"] = "ScheduledSensitivityTests.cs",
+        ["BarakoCMS.Tests.ScheduledSweepIndexTests"] = "ScheduledSweepIndexTests.cs",
         ["BarakoCMS.Tests.ScheduledSweepIsolationTests"] = "ScheduledSweepIsolationTests.cs",
         ["BarakoCMS.Tests.ScratchEdgeTests"] = "ScratchEdgeTests.cs",
         ["BarakoCMS.Tests.ScratchRunsMigrationTests"] = "ScratchRunsMigrationTests.cs",
