@@ -131,7 +131,7 @@ public class SchoolSetupTests(SchoolHost host)
         Texts(report, "fieldsAdded").Should().Equal(
             "school-profile.SchoolHead", "school-year.EnrolmentOpensOn", "school-year.WithdrawnSubsidyDueDays", "school-year.WithdrawnSubsidyDueOn",
             "school-year.PostFrom", "school-year.PostUntil",
-            "school-term.ClassDays", "class.WeightGroup", "class.Units", "class.PartOf", "class.TermsTaught", "class.AcceptOpenAverages",
+            "school-term.ClassDays", "section.TrackStrand", "class.WeightGroup", "class.Units", "class.PartOf", "class.TermsTaught", "class.AcceptOpenAverages",
             "learner.MothersMaidenName", "learner.MotherTongue", "learner.NotTheSameAs", "learner.ComparedBy", "learner.ComparedOn",
             "learner-document.Earlier", "enrolment.MovedOn", "enrolment.SectionsBefore", "enrolment.UndoReason", "enrolment.FirstAttendance", "enrolment step UndoCompletion", "attendance-day.Cleared", "attendance-day.ClearReason", "attendance-day.ClearedBy", "attendance-day.ClearedAt", "billing-line.CorrectionReason", "billing-line.ReceivedBefore",
             "ledger-entry.AcceptUsedReceipt", "ledger-entry.RequestMark",

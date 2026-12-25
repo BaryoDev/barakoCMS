@@ -90,13 +90,14 @@ curl -H "X-Tenant: sample-one" -H "Authorization: Bearer $TOKEN" --data-binary @
 
 | Form | Say after `?` |
 | --- | --- |
-| `sf5`, `sf5k`, `sf1-shs`, `sf3-shs`, `sf1-school`, `sf3-school` | `sectionId` |
+| `sf5`, `sf5k`, `sf1-shs`, `sf3-shs`, `sf5a-shs`, `sf1-school`, `sf3-school` | `sectionId` |
+| `sf5b-shs` | `sectionId` of a section of Grade 12 |
 | `sf2-shs`, `sf2-school` | `sectionId` and `month`, such as `2027-07` |
 | `sf8` | `sectionId`. With `asOf`, only measurings up to that day are used |
 | `sf6` | `schoolYear`, such as `2027`. It has six grade levels: add `gradeLevel=1` for Grades 1 to 6 or `gradeLevel=7` for Grades 7 to 12 |
 | `sf4-shs`, `sf4-school` | `schoolYear` and `month` |
-| `sf7-shs`, `sf7-school` | `schoolYear` |
-| `sf10-es`, `sf10-jhs`, `beef` | `learnerId` |
+| `sf6-shs`, `sf7-shs`, `sf7-school` | `schoolYear` |
+| `sf10-es`, `sf10-jhs`, `sf10-shs`, `sf10-sshs-2026`, `beef` | `learnerId` |
 | `lis-private-2015` | `sectionId`, or `schoolYear` for the whole school |
 
 Send the same to `check` instead of `fill` first. It says what stays empty and why, what does not fit, where the
@@ -111,6 +112,14 @@ SF5, SF6 and SF10 show the numbers of the report card and nothing else, so only 
 general average before the last one is locked. A learner who has the Summer Remedial Class to take, or whose year is
 not settled, is in no count, and the answer says how many there are. The tables that sort learners by their average
 stay empty, because these forms print the levels of an older DepEd order.
+
+The senior high school forms ask about two semesters. A term is not a semester, so those boxes stay empty. SF5A and
+SF6 get the status after the school year: Regular when every subject is passed. SF5B lists who passed Grade 11 and
+Grade 12 in this school, and says how many passed Grade 12 but have no passed Grade 11 on record here. Add those by
+hand. On both SF10 forms the final grades come from the quarters by a formula, so no grade and no subject is written.
+`sf10-sshs-2026` gets the learner, and the school, section, school year and adviser of each year. `sf10-shs`, the form
+of the older curriculum, gets the learner only. Type the track and strand of a section once in School set-up, and every form
+that asks for it gets it, except SF4 and SF10.
 
 Books, staff records, the hours of a class, religion, ethnic group and learning modality are not kept in this version.
 SF1, SF3 and SF7 leave those cells empty for you to write in.

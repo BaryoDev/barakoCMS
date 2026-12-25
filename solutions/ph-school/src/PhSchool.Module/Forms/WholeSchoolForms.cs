@@ -38,16 +38,22 @@ internal sealed class WholeSchoolForms(IQuerySession session, SchoolCaller calle
         {
             FormKind.Movement => MovementForm.Of(profile, SchoolMapper.ToSchoolYear(year), month, source.Grades!.Value, await MonthsAsync(source, sections, year, month, ct)),
             FormKind.Personnel => PersonnelForm.Of(profile, SchoolMapper.ToSchoolYear(year), await TeachersAsync(source, sections, year, ct), clock.Today()),
+            FormKind.SeniorSummary => SeniorSummaryForm.Of(
+                profile, SchoolMapper.ToSchoolYear(year), await SeesGradesAsync(http, ct) ? await EverybodyAsync([.. sections.Where(s => IsOf(source, s))], ct) : null),
             _ => await SummaryAsync(profile, year, sections, ask.GradeLevel, http, ct),
         });
     }
 
     private async Task<FormContent> SummaryAsync(Content? profile, Content year, IReadOnlyList<Content> sections, int? gradeLevel, HttpContext http, CancellationToken ct)
     {
-        var members = await capabilities.HoldsAsync(http.User, SchoolCapabilities.ReadAllGrades, ct) ? await EverybodyAsync(sections, ct) : null;
+        var members = await SeesGradesAsync(http, ct) ? await EverybodyAsync(sections, ct) : null;
         var lowest = members?.Where(m => m.GradeLevel > 0).Select(m => m.GradeLevel).DefaultIfEmpty(1).Min() ?? 1;
         return SummaryForm.Of(profile, SchoolMapper.ToSchoolYear(year), SummaryForm.FirstOf(gradeLevel ?? lowest), members);
     }
+
+    private Task<bool> SeesGradesAsync(HttpContext http, CancellationToken ct) => capabilities.HoldsAsync(http.User, SchoolCapabilities.ReadAllGrades, ct);
+
+    private static bool IsOf(FormSource source, Content section) => source.Has(new EntryReader(section, SchoolTypes.Section).RequiredGradeLevel("GradeLevel").Value);
 
     private async Task<IReadOnlyList<YearMember>> EverybodyAsync(IReadOnlyList<Content> sections, CancellationToken ct)
     {
@@ -58,7 +64,7 @@ internal sealed class WholeSchoolForms(IQuerySession session, SchoolCaller calle
             var years = await new CardMaker(session).EndOfYearAsync(sheet, ct);
             everybody.AddRange(sheet.Members
                 .Where(m => m.Enrolment.Status is EnrolmentStatus.Enrolled or EnrolmentStatus.Completed)
-                .Select(m => new YearMember(m.Enrolment.GradeLevel.Value, m.Learner.Sex == Sex.Male, years[Guid.Parse(m.Enrolment.Id)])));
+                .Select(m => new YearMember(m.Enrolment.GradeLevel.Value, m.Learner.Sex == Sex.Male, years[Guid.Parse(m.Enrolment.Id)], sheet.Section.TrackStrand)));
         }
 
         return everybody;

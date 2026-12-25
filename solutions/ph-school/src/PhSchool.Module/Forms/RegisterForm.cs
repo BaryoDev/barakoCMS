@@ -61,7 +61,7 @@ internal static class RegisterForm
                 ("schoolYearBegins", Counted(begins)), ("schoolYearEnds", Counted(ends)), ("semesterBegins", Blank), ("semesterEnds", Blank))),
             ("schoolYearBegins", Date(senior ? null : year.StartsOn)),
             ("schoolYearEnds", Date(senior ? null : year.EndsOn)),
-            ("semester", Blank), ("semesterBegins", Blank), ("semesterEnds", Blank), ("trackStrand", Blank), ("course", Blank));
+            ("semester", Blank), ("semesterBegins", Blank), ("semesterEnds", Blank), ("trackStrand", Text(section.TrackStrand)), ("course", Blank));
         return new FormContent(values, [.. Notes(listed, stays, year)], [.. SchoolHeading.WhyBlank("school", school), .. WhyBlank(year)]);
     }
 
@@ -154,7 +154,7 @@ internal static class RegisterForm
             new("registered.schoolYearEnds", year.EndsOn is null ? noDay : notYet),
             new("schoolYearBegins", noDay), new("schoolYearEnds", noDay),
             .. new[] { "semester", "semesterBegins", "semesterEnds", "registered.semesterBegins", "registered.semesterEnds" }.Select(p => new FormNote(p, noSemester)),
-            new("trackStrand", "The track, strand and course are not kept here."), new("course", "The track, strand and course are not kept here."),
+            new("trackStrand", SeniorStatus.NoTrack), new("course", SeniorStatus.NoCourse),
         ];
     }
 }

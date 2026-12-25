@@ -57,7 +57,10 @@ public static class SchoolMapper
         var read = new EntryReader(entry, SchoolTypes.Section);
         RefuseOther(read, "SchoolYear", schoolYear);
         return new Section(
-            entry.Id.ToString(), read.RequiredText("Name"), read.RequiredGradeLevel("GradeLevel"), ToSchoolYear(schoolYear), ToName(read.Text("AdviserName")));
+            entry.Id.ToString(), read.RequiredText("Name"), read.RequiredGradeLevel("GradeLevel"), ToSchoolYear(schoolYear), ToName(read.Text("AdviserName")))
+        {
+            TrackStrand = read.Text("TrackStrand"),
+        };
     }
 
     /// <param name="entry">The enrolment.</param>
