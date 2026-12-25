@@ -25,7 +25,7 @@ public class DashboardTileCostTests
         _tiles = new TileKit(fixture);
         _callers = new ConfigCallers(fixture);
         _host = fixture.WithWebHostBuilder(builder =>
-            builder.ConfigureServices(services => services.ConfigureMarten(options => options.Logger(_logger))));
+            builder.ConfigureServices(services => services.RemoveStartupNotices().ConfigureMarten(options => options.Logger(_logger))));
     }
 
     /// <summary>The <c>UserId</c> claim of the caller's token, the id the person's own documents are loaded by.</summary>
