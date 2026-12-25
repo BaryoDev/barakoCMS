@@ -10,7 +10,7 @@ namespace PhSchool.Module.Tests;
 public class BackupVersionTests
 {
     // The number, and a sum of the records it stands for.
-    private const string Known = "1 27d95b3168cc";
+    private const string Known = "2 587d13149227";
 
     [Fact]
     public void The_version_of_a_backup_goes_up_whenever_a_type_of_record_changes()
