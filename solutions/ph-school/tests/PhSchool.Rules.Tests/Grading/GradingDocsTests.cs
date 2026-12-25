@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using FluentAssertions;
+using PhSchool.Rules.Forms;
 using PhSchool.Rules.Grading;
 using PhSchool.Rules.Grading.ReportCard;
 using PhSchool.Rules.Model;
@@ -11,7 +12,7 @@ public class GradingDocsTests
 {
     internal static IEnumerable<Setting> EverySetting()
     {
-        List<Setting> settings = [PolicyAdoption.Default, ReportCards.Layout, ReportCards.Issued];
+        List<Setting> settings = [PolicyAdoption.Default, ReportCards.Layout, ReportCards.Issued, .. SeniorHighForms.Settings];
         for (int year = GradingPolicyTable.FirstYear; year <= GradingPolicyTable.LastYear; year++)
         {
             SchoolCalendarFacts facts = SchoolCalendars.For(new SchoolYear(year)).Value;

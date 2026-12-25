@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-24",
+  "updated": "2026-12-25",
   "needs": [
     {
       "title": "Send DepEd Orders 15, 9 and 11 of 2026",
@@ -54,7 +54,7 @@
     "Give out report cards with versions. The one a family got never changes, and staff see what is different now",
     "Close the year: averages, remedial marks, decisions of the school head, and the award list",
     "Keep vouchers and bills, and run the voucher check on them. It also compares the money that came in, all at once or in parts, with the bill, to the centavo",
-    "Fill in the blanks a school downloads from DepEd. For senior high school: SF1, SF2, SF3, SF4 and SF7. For kinder to Grade 10: SF5, SF6 and SF10. SF8 is for all grades",
+    "Fill in the blanks a school downloads from DepEd. For kinder to Grade 10: SF5, SF6 and SF10. For senior high school: SF1 to SF7 and SF10, with the parts about a semester left empty. SF8 is for all grades",
     "Draw SF1, SF2, SF3, SF4 and SF7 for kinder to Grade 10 in a school layout. Each page says that it is not the official form",
     "Check a class before you type it into LIS"
   ],
@@ -86,7 +86,7 @@
     "The official SF1, SF2, SF3, SF4, SF7 and SF9 for kinder to Grade 10. Nobody has found the blanks. Until then they have a school layout.",
     "The term grades on SF10. The blank is from before the three terms and has four quarter columns, so these stay empty. It shows the final grades and the general average.",
     "The counts by level on SF5 and SF6. These blanks print the levels of an older order, so they stay empty.",
-    "SF5, SF6 and SF10 for senior high school. The blanks are here, but the system does not fill them yet.",
+    "The parts about a semester on the senior high forms. These blanks have two semesters and the school has three terms. DepEd has not said here how one goes into the other, so the system leaves these parts empty. On SF10 that means no subjects and no grades: you write them by hand.",
     "How a private school gives its list to LIS. For school year 2015-2016, DepEd let private schools upload it. The newer guides show typing on screen. Please ask your division office.",
     "Nutritional status on SF8. A health worker still reads it from the tables.",
     "Many people at once. The real system was tried with a few computers and made-up records, not in a busy office."

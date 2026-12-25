@@ -34,7 +34,7 @@ internal sealed class YearSchool
 
     public IReadOnlyDictionary<string, Guid> Classes { get; }
 
-    private int Grade { get; }
+    public int Grade { get; }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -50,7 +50,7 @@ internal sealed class YearSchool
         var classes = new Dictionary<string, Guid>();
         foreach (var area in areas)
         {
-            classes[area] = await school.AddClassAsync(section, school.Teacher, area.ToUpperInvariant().Replace(' ', '-'), area, ("WeightGroup", "academic"));
+            classes[area] = await school.AddClassAsync(section, school.Teacher, area.ToUpperInvariant().Replace(' ', '-'), area, ("WeightGroup", grade > 10 ? "shs-core" : "academic"));
         }
 
         return new YearSchool(school, host.Services.GetRequiredService<TestClock>(), section, terms, classes, grade);

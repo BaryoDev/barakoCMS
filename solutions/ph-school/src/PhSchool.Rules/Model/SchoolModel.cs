@@ -43,7 +43,11 @@ public sealed record Learner(
     Sex Sex,
     DateOnly BirthDate);
 
-public sealed record Section(string Id, string Name, GradeLevel GradeLevel, SchoolYear SchoolYear, string? AdviserName);
+public sealed record Section(string Id, string Name, GradeLevel GradeLevel, SchoolYear SchoolYear, string? AdviserName)
+{
+    /// <summary>Senior high school only, in the words the school wants on its forms.</summary>
+    public string? TrackStrand { get; init; }
+}
 
 public enum EnrolmentStatus
 {

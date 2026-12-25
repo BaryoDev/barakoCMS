@@ -90,6 +90,9 @@ A school year or a grade level without rules here gets no answer. Nothing falls 
 | award.subject | final grade 90 or more and the highest in the batch, ties share it | S4, Table 13 | SecondarySource | no |
 | sf9.issued | after each term, with attendance | S3, Sec. VIII | SecondarySource | no |
 | sf9.layout | the school's own layout | none | Assumption | OPEN: the official form has not been seen |
+| sf5a.regular | every subject of the three terms is passed | none | Assumption | OPEN: the form says it of two semesters |
+| sf5a.remedial | a learner who passed the Summer Remedial Class is Regular | none | Assumption | OPEN |
+| sf5b.complete | Grade 11 and Grade 12 are both passed in this school | none | Assumption | OPEN: what else belongs to complete requirements |
 | terms.count | 3 | S12 | SecondarySource | OPEN: a private school with another calendar |
 | terms.dates.SY2026-27 | 69, 65 and 67 class days, 201 in all | S12 | SecondarySource | no |
 | terms.dates.SY2027-28 | empty, the school enters them | none | Assumption | OPEN |
@@ -117,6 +120,21 @@ the outcome retained. An exemption leaves it as the grades say.
 The report card takes only term grades, attendance and decisions of people. It works out final grades, the general
 average and the remark itself, so it cannot contradict its own rows. Whatever cannot be worked out is blank with a note.
 Names sort in Filipino order: ñ after n, other accents ignored.
+
+## Senior high school forms and three terms
+
+The blanks of DepEd for senior high school are drawn for two semesters of two quarters. No source says how three terms
+go into them. So:
+
+- A term grade is never written in a box for a quarter or a semester. A semester status is never written either.
+- What a box asks about the whole school year is filled. That is Regular or Irregular on SF5A and SF6. The forms print
+  that Regular is every subject passed in both semesters. We read it as every subject of the three terms (`sf5a.regular`).
+- A learner who failed a subject and passed the Summer Remedial Class is Regular (`sf5a.remedial`). While the class is
+  still to come, the learner is in no count, as on SF5 and SF6.
+- SF5B lists who passed every subject of Grade 11 and Grade 12 in this school (`sf5b.complete`). It answers Y when the two
+  years follow each other, N when there were more than two, and nothing when there was a year between them.
+- Both SF10 forms work out the final grade and the average from the quarters. The quarters are empty, so these are too.
+  The final grade cannot be written over the formula, because the file has to stay as DepEd made it.
 
 ## Our own rules
 

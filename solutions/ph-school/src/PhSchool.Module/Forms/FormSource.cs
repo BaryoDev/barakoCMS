@@ -23,6 +23,11 @@ internal enum FormKind
     Movement,
     Personnel,
     LisRegistry,
+    SeniorStatus,
+    SeniorCompleters,
+    SeniorSummary,
+    SeniorRecord,
+    OlderSeniorRecord,
 }
 
 /// <summary>A kind of form this version can fill.</summary>
@@ -48,6 +53,11 @@ internal sealed record FormSource(FormKind Kind, FormSubject Subject, IReadOnlyS
         new(FormKind.SchoolSummary, FormSubject.SchoolYear, SummaryForm.Known),
         new(FormKind.Movement, FormSubject.SchoolYear, MovementForm.Known, SeniorGrades),
         new(FormKind.Personnel, FormSubject.SchoolYear, PersonnelForm.Known, SeniorGrades),
+        new(FormKind.SeniorStatus, FormSubject.Section, StatusForm.Known, SeniorGrades),
+        new(FormKind.SeniorCompleters, FormSubject.Section, CompleterForm.Known, (12, 12)),
+        new(FormKind.SeniorSummary, FormSubject.SchoolYear, SeniorSummaryForm.Known, SeniorGrades),
+        new(FormKind.SeniorRecord, FormSubject.Learner, SeniorRecordForm.Known),
+        new(FormKind.OlderSeniorRecord, FormSubject.Learner, SeniorRecordForm.KnownOfTheOlder),
         new(FormKind.LisRegistry, FormSubject.SectionOrSchoolYear, LisForm.Known),
     ];
 

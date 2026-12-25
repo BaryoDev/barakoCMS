@@ -8,7 +8,7 @@ using static PhSchool.Rules.Forms.FormData;
 namespace PhSchool.Module.Forms;
 
 /// <summary>A learner of the school at the end of a year.</summary>
-internal sealed record YearMember(int GradeLevel, bool IsBoy, EndOfYear Year);
+internal sealed record YearMember(int GradeLevel, bool IsBoy, EndOfYear Year, string? TrackStrand = null);
 
 /// <summary>The values of the report of a whole school at the end of a year, SF6.</summary>
 internal static class SummaryForm

@@ -656,7 +656,7 @@
     const shown = filled?.code ? blanks.forms.filter(f => f.code === filled.code) : blanks.forms;
     return h('section', { id: 'official' }, h('h3', null, 'Fill in an official blank'),
       h('p', null, 'Pick a blank SF5, SF6, SF8, or SF10 for junior high school from your computer. You get the same file back with this made-up class in it.'),
-      h('p.hint', { id: 'other-maps' }, 'The system can also fill SF1 to SF7 and SF10 for senior high, SF5 for kindergarten, and SF10 for elementary. They do not fit a Grade 7 class, so this page does not offer them.'),
+      h('p.hint', { id: 'other-maps' }, 'The system can also fill SF1 to SF7 and SF10 for senior high, without the parts about a semester, SF5 for kindergarten, and SF10 for elementary. They do not fit a Grade 7 class, so this page does not offer them.'),
       h('div.address', null, h('span.label', null, 'Where DepEd keeps the blanks'),
         h('div.actions', null, h('code', { id: 'address' }, blanks.address), h('button', { id: 'copy-address', type: 'button', onclick: copier(() => blanks.address) }, 'Copy the address')),
         h('p.hint', null, 'Look there for ', blanks.forms.map((f, i) => [i > 0 && (i === blanks.forms.length - 1 ? ' or ' : ', '), `"${f.nameOnTheSite}"`]), '.')),

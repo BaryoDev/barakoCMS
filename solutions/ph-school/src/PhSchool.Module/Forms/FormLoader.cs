@@ -9,6 +9,7 @@ using PhSchool.Module.Grading;
 using PhSchool.Module.Loading;
 using PhSchool.Module.Mapping;
 using PhSchool.Rules.Enrolments;
+using PhSchool.Rules.Grading;
 using PhSchool.Rules.Model;
 
 namespace PhSchool.Module.Forms;
@@ -81,6 +82,8 @@ internal sealed class FormLoader(
             FormKind.Month => await OfMonthAsync(profile, section, month, FormStays.Of(id, enrolments, members), await PlanAsync(source, entry, month, ct), http, ct),
             FormKind.Register => await OfRegisterAsync(profile, section, entry, enrolments, members, http, ct),
             FormKind.Books => new LoadedForm(BooksForm.Of(profile, section, members)),
+            FormKind.SeniorCompleters => new LoadedForm(CompleterForm.Of(profile, section, await SeesGradesAsync(http, ct) ? await CompletersAsync(section, members, ct) : null)),
+            FormKind.SeniorStatus => new LoadedForm(StatusForm.Of(profile, section, members, await SeesGradesAsync(http, ct) ? await YearsOfAsync(entry, ct) : null)),
             _ => new LoadedForm(SectionForm.Of(profile, section, members, await SeesGradesAsync(http, ct) ? await YearsOfAsync(entry, ct) : null)),
         };
     }
@@ -132,6 +135,8 @@ internal sealed class FormLoader(
         return new LoadedForm(RegisterForm.Of(profile, section, listed, await stays.OfSectionAsync(entry.Id, ct), await DaysOfAsync(entry, ct)));
     }
 
+    private static bool HasStayed(EnrolmentStatus status) => status is EnrolmentStatus.Enrolled or EnrolmentStatus.Completed;
+
     private static bool HasAttended(EnrolmentStatus status) =>
         status is EnrolmentStatus.Enrolled or EnrolmentStatus.Completed or EnrolmentStatus.TransferredOut or EnrolmentStatus.Dropped;
 
@@ -169,18 +174,14 @@ internal sealed class FormLoader(
         }
 
         var enrolments = await entries.PointingAtAsync(SchoolTypes.Enrolment, "Learner", id, SchoolEntries.MostPerLearner, ct);
-        Dictionary<Guid, EndOfYear>? years = await SeesGradesAsync(http, ct) ? [] : null;
-        if (years is not null)
+        if (source.Kind is FormKind.SeniorRecord or FormKind.OlderSeniorRecord)
         {
-            foreach (var section in (await entries.TargetsAsync(enrolments, "Section", ct)).Values)
-            {
-                foreach (var (enrolment, year) in (await YearsOfAsync(section, ct)).Where(y => enrolments.Any(e => e.Id == y.Key)))
-                {
-                    years[enrolment] = year;
-                }
-            }
+            return new LoadedForm(SeniorRecordForm.Of(
+                source.Kind == FormKind.OlderSeniorRecord, await entries.ProfileAsync(ct), SchoolMapper.ToLearner(entry), await entries.EnrolmentsAsync(enrolments, ct),
+                await entries.SectionsAsync(enrolments, ct)));
         }
 
+        var years = await SeesGradesAsync(http, ct) ? await YearsOfAsync(enrolments, ct) : null;
         return new LoadedForm(LearnerForm.Of(
             form.Name, await entries.ProfileAsync(ct), SchoolMapper.ToLearner(entry), await entries.EnrolmentsAsync(enrolments, ct),
             await entries.SectionsAsync(enrolments, ct), years));
@@ -190,6 +191,34 @@ internal sealed class FormLoader(
 
     private async Task<IReadOnlyDictionary<Guid, EndOfYear>> YearsOfAsync(Content section, CancellationToken ct) =>
         await new CardMaker(session).EndOfYearAsync(await new GradeSheets(session).OfSectionAsync(section, null, ct), ct);
+
+    /// <summary>What each of these enrolments came to, by enrolment. A section is read once for all of them.</summary>
+    private async Task<IReadOnlyDictionary<Guid, EndOfYear>> YearsOfAsync(IReadOnlyList<Content> enrolments, CancellationToken ct)
+    {
+        var (years, asked) = (new Dictionary<Guid, EndOfYear>(), enrolments.Select(e => e.Id).ToHashSet());
+        foreach (var section in (await entries.TargetsAsync(enrolments, "Section", ct)).Values)
+        {
+            foreach (var (enrolment, year) in (await YearsOfAsync(section, ct)).Where(y => asked.Contains(y.Key)))
+            {
+                years[enrolment] = year;
+            }
+        }
+
+        return years;
+    }
+
+    private async Task<IReadOnlyList<Completer>> CompletersAsync(Section section, IReadOnlyList<SectionMember> members, CancellationToken ct)
+    {
+        List<SectionMember> staying = [.. members.Where(m => HasStayed(m.Enrolment.Status))];
+        var stored = await entries.PointingAtAnyAsync(
+            SchoolTypes.Enrolment, "Learner", [.. staying.Select(m => Guid.Parse(m.Learner.Id))], Math.Max(1, staying.Count) * SchoolEntries.MostPerLearner, ct);
+        var senior = stored.Zip(await entries.EnrolmentsAsync(stored, ct))
+            .Where(e => e.Second.GradeLevel.Value > 10 && e.Second.SchoolYear.StartYear <= section.SchoolYear.StartYear && HasAttended(e.Second.Status)).ToList();
+        var ended = await YearsOfAsync([.. senior.Select(e => e.First)], ct);
+        var byLearner = senior.Select(e => e.Second).ToLookup(e => e.LearnerId, e => new SeniorYear(
+            e.GradeLevel.Value, e.SchoolYear.StartYear, HasStayed(e.Status) && ended.GetValueOrDefault(Guid.Parse(e.Id))?.Outcome == PromotionOutcome.Promoted));
+        return [.. staying.Select(m => new Completer(m, [.. byLearner[m.Learner.Id]]))];
+    }
 
     private async Task<LoadedForm> OfLisAsync(FormAsk ask, HttpContext http, CancellationToken ct)
     {
