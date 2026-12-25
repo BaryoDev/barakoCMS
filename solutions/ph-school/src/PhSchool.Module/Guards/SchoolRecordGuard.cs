@@ -3,6 +3,7 @@ using barakoCMS.Models;
 using Marten;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Hooks;
+using PhSchool.Module.Loading;
 using PhSchool.Module.Mapping;
 
 namespace PhSchool.Module.Guards;
@@ -33,9 +34,17 @@ internal sealed class SchoolRecordGuard : DocumentSessionListenerBase
             throw Refused($"'{policy.Name}' holds school records, so it cannot be event sourced.");
         }
 
-        await RefuseDeletesAsync(session, [.. pending.DeletionsFor<Content>().Select(d => d.Id).OfType<Guid>()], token);
+        Guid[] going = [.. pending.DeletionsFor<Content>().Select(d => d.Id).OfType<Guid>()];
+        var saving = pending.AllChangedFor<Content>().ToList();
+        if (going.Length > 0)
+        {
+            await GradeRecords.HoldAsync(session, (await StoredNow.LoadAsync(session, going, token)).Values, token);
+        }
 
-        var entries = pending.AllChangedFor<Content>().Where(c => IsSchoolType(c.ContentType)).ToList();
+        await RecordLocks.HoldAsync(session, going, saving, token);
+        await RefuseDeletesAsync(session, going, token);
+
+        var entries = saving.Where(c => IsSchoolType(c.ContentType)).ToList();
         foreach (var entry in entries)
         {
             RefuseMisspelled(entry);
@@ -70,7 +79,7 @@ internal sealed class SchoolRecordGuard : DocumentSessionListenerBase
             return;
         }
 
-        var stored = await CommittedAsync(session, [.. published.Select(e => e.Id)], ct);
+        var stored = await StoredNow.LoadAsync(session, [.. published.Select(e => e.Id)], ct);
         if (published.Exists(e => stored.GetValueOrDefault(e.Id)?.Status != e.Status))
         {
             throw Refused("A school record is not published or archived. Leave its status out.");
@@ -84,7 +93,7 @@ internal sealed class SchoolRecordGuard : DocumentSessionListenerBase
             return;
         }
 
-        var stored = await CommittedAsync(session, [.. entries.Select(e => e.Id)], ct);
+        var stored = await StoredNow.LoadAsync(session, [.. entries.Select(e => e.Id)], ct);
         foreach (var entry in entries)
         {
             var isNewOrSame = !stored.TryGetValue(entry.Id, out var before) || Fingerprint(before) == Fingerprint(entry);
@@ -102,7 +111,7 @@ internal sealed class SchoolRecordGuard : DocumentSessionListenerBase
             return;
         }
 
-        var going = (await CommittedAsync(session, ids, ct)).Values.Where(e => IsSchoolType(e.ContentType)).ToList();
+        var going = (await StoredNow.LoadAsync(session, ids, ct)).Values.Where(e => IsSchoolType(e.ContentType)).ToList();
         await using var committed = session.DocumentStore.QuerySession(session.TenantId);
         try
         {
@@ -124,7 +133,7 @@ internal sealed class SchoolRecordGuard : DocumentSessionListenerBase
             return;
         }
 
-        var stored = await CommittedAsync(session, [.. entries.Select(e => e.Id)], ct);
+        var stored = await StoredNow.LoadAsync(session, [.. entries.Select(e => e.Id)], ct);
         foreach (var entry in entries)
         {
             if (stored.TryGetValue(entry.Id, out var before) && Fingerprint(before) != Fingerprint(entry))
@@ -140,13 +149,6 @@ internal sealed class SchoolRecordGuard : DocumentSessionListenerBase
                 throw Refused("A ledger entry has to be posted through the entries route, which checks and numbers it.");
             }
         }
-    }
-
-    /// <summary>What is stored now. Read on a session of its own: loading on the writer's would replace the version its save is bound to.</summary>
-    private static async Task<IReadOnlyDictionary<Guid, Content>> CommittedAsync(IDocumentSession session, Guid[] ids, CancellationToken ct)
-    {
-        await using var committed = session.DocumentStore.QuerySession(session.TenantId);
-        return (await committed.LoadManyAsync<Content>(ct, ids)).ToDictionary(e => e.Id);
     }
 
     private static void RefuseMisspelled(Content entry)

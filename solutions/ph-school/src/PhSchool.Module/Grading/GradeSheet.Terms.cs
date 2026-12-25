@@ -40,7 +40,7 @@ internal sealed partial class GradeSheet
     {
         var today = Today(taught, enrolment, term);
         return KeptHere(taught, enrolment, term) is { } kept
-            ? kept.Outcome.Kept(today)
+            ? kept.Outcome.Kept(today, Classes.Any(c => c.Id == taught.Id) ? $"{taught.Area} in {Section.Name}" : $"a class of {Section.Name}")
             : today with { IsLocked = StateOf(today.From?.ClassId ?? taught.Id, term.Id).Locked };
     }
 
@@ -93,18 +93,18 @@ internal sealed partial class GradeSheet
     public TermOutcome OfEarlier(EarlierRecord record, SheetTerm term)
     {
         var today = WorkOut(record.Class, term, [Part.Of(record)]);
-        return KeptBy(record.Class, record.Enrolment, term) is { } kept ? Beside(kept.Outcome, today) : today;
+        return KeptBy(record.Class, record.Enrolment, term) is { } kept ? Beside(kept.Outcome, today, $"{record.Class.Area} in {record.Section}") : today;
     }
 
     /// <summary>What this class by itself gives.</summary>
     public TermOutcome OfClass(SheetClass taught, Guid enrolment, SheetTerm term)
     {
         var today = Alone(taught, enrolment, term);
-        return KeptBy(taught, enrolment, term) is { } kept ? Beside(kept.Outcome, today) : today;
+        return KeptBy(taught, enrolment, term) is { } kept ? Beside(kept.Outcome, today, $"{taught.Area} in {Section.Name}") : today;
     }
 
     /// <summary>One class alone cannot say what a grade that came from another one, or that the head decided on, would be today.</summary>
-    private static TermOutcome Beside(TermOutcome kept, TermOutcome today) => kept.Kept(kept.From is null && kept.Decision is null ? today : null);
+    private static TermOutcome Beside(TermOutcome kept, TermOutcome today, string lockedIn) => kept.Kept(kept.From is null && kept.Decision is null ? today : null, lockedIn);
 
     private TermOutcome Alone(SheetClass taught, Guid enrolment, SheetTerm term) =>
         WorkOut(taught, term, [PartOf(taught, enrolment)]);

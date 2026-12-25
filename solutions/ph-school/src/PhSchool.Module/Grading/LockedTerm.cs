@@ -24,6 +24,12 @@ public sealed class LockedTerm
     /// <summary>What was locked, as <see cref="KeptGrades"/> writes it.</summary>
     public string Grades { get; set; } = string.Empty;
 
+    /// <summary>
+    /// When the grades were kept, for a lock from before this version kept any. They are what the records gave on that
+    /// day, which may not be what they gave on the day of the lock. Null for every other lock.
+    /// </summary>
+    public string? KeptAtUpdate { get; set; }
+
     internal static Guid IdOf(Guid taught, Guid term, int step) => new(SHA256.HashData(Encoding.UTF8.GetBytes($"{taught:N}|{term:N}|{step}"))[..16]);
 
     internal static LockedTerm Of(GradeSheet sheet, Guid taught, SheetTerm term, int step, string at) => new()

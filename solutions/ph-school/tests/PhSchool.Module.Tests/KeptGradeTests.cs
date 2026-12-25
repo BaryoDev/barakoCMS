@@ -56,7 +56,7 @@ public class KeptGradeTests(SchoolHost host)
         // By hand: 45 of 100 is 45 percent, which gives 22.5 in the place of 45.0. 16.0 + 22.5 + 24.3 = 62.8.
         await ChangeAsync(two, "highest score");
 
-        const string note = "The records behind this grade changed after the lock: today they give 63. Reopen the term to use them.";
+        const string note = "The records behind this grade changed after the lock: today they give 63. To use them, reopen the term for Sample subject SAMPLE-A in Sample Molave.";
         (await two.New.GradeOfAsync(two.Learner)).GetProperty("changedAfterLock").GetString().Should().Be(note);
         var section = await ReadAsync(two.School.Principal, $"/api/schools/sections/{two.NewSection}/grades?termId={two.New.Term}");
         section.GetProperty("learners")[0].GetProperty("grades").EnumerateArray().Should().Contain(g => g.GetProperty("changedAfterLock").GetString() == note);
@@ -74,6 +74,46 @@ public class KeptGradeTests(SchoolHost host)
         var kept = (await session.Query<LockedTerm>().Where(l => l.Class == two.New.Id).ToListAsync(Ct)).OrderBy(l => l.Step).ToList();
         kept.Select(l => l.Step).Should().Equal(1, 3);
         kept.Select(l => KeptGrades.Parse(l.Grades).Of(two.Learner)!.Outcome.Mark.Grade).Should().Equal(Grade, 63);
+    }
+
+    [Theory]
+    [InlineData("both-sections")]
+    [InlineData("earlier-section")]
+    [InlineData("brought")]
+    public async Task What_a_locked_grade_of_another_section_was_made_with_cannot_be_erased(string way)
+    {
+        var two = await StartAsync();
+        var stayed = await two.School.EnrolAsync(await two.School.AddLearnerAsync("Iba"));
+        await two.Old.FillAsync(stayed);
+        if (way == "brought")
+        {
+            await ShouldBeAsync(await two.Old.LockAsync(two.Old.Teacher), HttpStatusCode.OK);
+        }
+
+        await MoveAsync(two);
+        if (way != "brought")
+        {
+            await ShouldBeAsync(await DecideAsync(two, way, two.New.Id), HttpStatusCode.OK);
+        }
+
+        await ShouldBeAsync(await two.New.LockAsync(two.New.Teacher), HttpStatusCode.OK);
+        (await two.New.GradeOfAsync(two.Learner)).GetProperty("grade").GetInt32().Should().Be(Grade);
+        if (way == "brought")
+        {
+            await ShouldBeAsync(await two.Old.ReopenAsync(two.School.Principal), HttpStatusCode.OK);
+        }
+
+        var super = await two.School.SuperAdminAsync();
+        async Task<Guid> ScoreOfAsync(Guid learner) => (await ListIdsAsync(two.School.Principal, SchoolTypes.Score, $"&filter[Class][eq]={two.Old.Id}&filter[Enrolment][eq]={learner}"))[0];
+        Task<HttpResponseMessage> EraseAsync(Guid id) => super.DeleteAsync($"/api/contents/{id}/erase", Ct);
+        var score = await ScoreOfAsync(two.Learner);
+
+        (await ShouldBeAsync(await EraseAsync(score), HttpStatusCode.BadRequest)).Should().Contain("Sample subject SAMPLE-A in Sample Molave").And.Contain("Reopen");
+        (await ShouldBeAsync(await EraseAsync(two.Old.Items[0]), HttpStatusCode.BadRequest)).Should().Contain("Sample Molave");
+        await ShouldBeAsync(await EraseAsync(await ScoreOfAsync(stayed)), HttpStatusCode.NoContent, "it is in no locked grade");
+
+        await ShouldBeAsync(await two.New.ReopenAsync(two.School.Principal), HttpStatusCode.OK);
+        await ShouldBeAsync(await EraseAsync(score), HttpStatusCode.NoContent);
     }
 
     [Fact]

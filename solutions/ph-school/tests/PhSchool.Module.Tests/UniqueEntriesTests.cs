@@ -99,8 +99,9 @@ public class UniqueEntriesTests(SchoolHost host)
     public async Task A_save_waits_for_another_of_the_same_value_and_then_sees_it()
     {
         var school = await OpenAsync(host);
-        var enrolment = Guid.NewGuid();
+        var enrolment = await school.EnrolAsync(await school.AddLearnerAsync());
         var (first, second) = (Mark(enrolment, "2027-07-01"), Mark(enrolment, "2027-07-01"));
+        first.Data["Section"] = school.Section.ToString();
         await using var one = host.OpenSession(school.Slug);
         await using var two = host.OpenSession(school.Slug);
         await UniqueEntries.CheckAsync(one, [first], Ct);
@@ -150,13 +151,33 @@ public class UniqueEntriesTests(SchoolHost host)
     };
 
     [Fact]
+    public async Task One_paper_of_a_kind_is_one_in_any_spelling_and_without_a_year_as_well()
+    {
+        var school = await OpenAsync(host);
+        var learner = await school.AddLearnerAsync();
+        Task<HttpResponseMessage> AddAsync(string kind, Guid? year) => CreateAsync(
+            school.Registrar, SchoolTypes.LearnerDocument, new { Learner = learner, Kind = kind, Status = "pending", SchoolYear = year });
+        await ShouldBeAsync(await AddAsync(" Sample Form ", school.Year), HttpStatusCode.OK);
+        await ShouldBeAsync(await AddAsync("sample form", null), HttpStatusCode.OK, "the year says another paper");
+
+        foreach (var kind in new[] { "sample form", "SAMPLE FORM", "Sample Form " })
+        {
+            await ShouldBeAsync(await AddAsync(kind, school.Year), HttpStatusCode.Conflict, kind);
+            await ShouldBeAsync(await AddAsync(kind, null), HttpStatusCode.Conflict, kind);
+        }
+
+        var papers = await ListIdsAsync(school.Registrar, SchoolTypes.LearnerDocument);
+        papers.Should().HaveCount(2);
+        (await Task.WhenAll(papers.Select(school.StoredAsync))).Select(p => p!.Data["Kind"].ToString()).Should().BeEquivalentTo("Sample Form", "sample form");
+    }
+
+    [Fact]
     public async Task An_entry_can_be_saved_again_and_two_that_were_the_same_before_stay_as_they_are()
     {
         var school = await OpenAsync(host);
         var learner = await school.AddLearnerAsync();
         var paper = new { Learner = learner, Kind = "sample-form", Status = "pending", SchoolYear = school.Year };
         var first = await school.AddAsync(school.Registrar, SchoolTypes.LearnerDocument, paper);
-        await school.AddAsync(school.Registrar, SchoolTypes.LearnerDocument, new { paper.Learner, paper.Kind, paper.Status });
         await school.AddAsync(school.Registrar, SchoolTypes.LearnerDocument, new { paper.Learner, paper.Kind, paper.Status });
         var other = await school.AddAsync(school.Registrar, SchoolTypes.LearnerDocument, new { paper.Learner, Kind = "sample-other", paper.Status, paper.SchoolYear });
         await using (var db = new NpgsqlConnection(host.ConnectionString))

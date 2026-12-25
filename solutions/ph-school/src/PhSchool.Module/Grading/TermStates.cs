@@ -40,6 +40,19 @@ internal static class TermStates
         return terms.Any(t => classes.All(c => states.TryGetValue((c, t.EntryId), out var state) && state.Locked));
     }
 
+    /// <summary>Whether every class of a section has locked every term it is taught in.</summary>
+    public static async Task<bool> IsYearClosedAsync(SchoolEntries entries, EntryReader section, CancellationToken ct)
+    {
+        var classes = (await entries.PointingAtAsync(SchoolTypes.Class, "Section", section.EntryId, SchoolEntries.MostPerLearner, ct)).Select(c => new EntryReader(c, SchoolTypes.Class)).ToList();
+        var terms = (await entries.PointingAtAsync(SchoolTypes.Term, "SchoolYear", section.RequiredReference("SchoolYear"), SchoolEntries.MostPerLearner, ct))
+            .Select(t => new EntryReader(t, SchoolTypes.Term))
+            .ToList();
+        var states = await OfAsync(entries, [.. classes.Select(c => c.EntryId)], ct);
+        return classes.Count > 0 && terms.Count > 0 && classes.TrueForAll(c => terms
+            .Where(t => SheetClasses.TermsTaughtOf(c)?.Contains(t.RequiredInt("Number")) != false)
+            .All(t => states.TryGetValue((c.EntryId, t.EntryId), out var state) && state.Locked));
+    }
+
     public static async Task<IReadOnlyDictionary<(Guid Class, Guid Term), TermState>> OfAsync(SchoolEntries entries, Guid[] classes, CancellationToken ct)
     {
         var steps = new List<(Guid Class, Guid Term, TermState State)>();

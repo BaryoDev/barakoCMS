@@ -80,6 +80,7 @@ public sealed class PhSchoolModule : IBarakoModule
         services.AddScoped<IContentLifecycleHook, ProgrammeTermHook>();
         services.AddScoped<IContentLifecycleHook, BillingLineHook>();
 
+        services.AddScoped<OldLocks>();
         services.AddScoped<SchoolInstaller>();
         services.AddScoped<SchoolUpdater>();
         services.AddScoped<VoucherLoader>();
