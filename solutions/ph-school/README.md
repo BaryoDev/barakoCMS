@@ -34,7 +34,9 @@ free disk space, and the internet for the first start. In a terminal, go to this
 A computer with 8 GB of memory is enough, with 4 GB of it for Docker (Docker Desktop: **Settings**, **Resources**). The program and the
 database may each take 1 GB and are stopped and started again when they want more. We tried that with one school of 2,500 learners and
 500,000 attendance marks: two voucher checks and an export at once took 600 MB, and a backup, a restore and an update went
-through too. For a much bigger school put `SCHOOL_MEMORY=2g` and `DATABASE_MEMORY=2g` in a file named `.env` in the `run` folder.
+through too. With 4 processor cores and 31 people at work in two schools of 520 enrolled learners each, played by a program, saving
+40 scores took about 1.3 seconds and a payment under a tenth of a second. When 60 people press Save in the same second they wait up to
+13 seconds, and nothing is lost. For a much bigger school put `SCHOOL_MEMORY=2g` and `DATABASE_MEMORY=2g` in a file named `.env` in the `run` folder.
 
 | To do this | Type this |
 | --- | --- |

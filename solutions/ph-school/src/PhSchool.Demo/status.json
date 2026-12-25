@@ -46,6 +46,7 @@
     "Keep everything in a database, with who changed what and when. One command copies it all to a file. Another puts it back, also on a new computer",
     "Sign-in for each person. A registrar, cashier, teacher, principal, auditor and health officer each see only what their role needs, and one school cannot see the records of another",
     "Work on several computers of one office over a secure connection. This is off until you turn it on. It was tried with test computers, not yet in a real office",
+    "Serve many people at once. In a test, a program worked like 31 staff in two schools of 520 enrolled learners each. A teacher waited about 1.3 seconds to save 40 scores, and a payment usually took less than a tenth of a second. Afterwards every score, mark, payment and balance was right",
     "Set up a school on the screens: the year, terms, sections, subjects, classes, fees, payment plans and staff",
     "Add learners, parents and papers. Enrol a learner, move one to another section, transfer or drop one, and take back a mistake with a reason",
     "List what each family owes and for how long. Charge a whole grade level at once, post payments, and void one with a reason. A voided payment stays in the list, crossed out",
@@ -89,6 +90,6 @@
     "The parts about a semester on the senior high forms. These blanks have two semesters and the school has three terms. DepEd has not said here how one goes into the other, so the system leaves these parts empty. On SF10 that means no subjects and no grades: you write them by hand.",
     "How a private school gives its list to LIS. For school year 2015-2016, DepEd let private schools upload it. The newer guides show typing on screen. Please ask your division office.",
     "Nutritional status on SF8. A health worker still reads it from the tables.",
-    "Many people at once. The real system was tried with a few computers and made-up records, not in a busy office."
+    "A real busy office. The test with 31 people at once was done by a program, with made-up records on a test computer with 4 processor cores. Real staff on a school computer and a school network have not tried it."
   ]
 }
