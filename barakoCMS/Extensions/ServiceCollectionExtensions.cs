@@ -1078,7 +1078,7 @@ public static class ServiceCollectionExtensions
             // protection WorkflowRun, JobRecord and the rest already have below. Event-sourced
             // types keep their own expected-version check on the stream (D3); this is the
             // document itself, which every content type is stored as regardless of sourcing mode.
-            // The Update endpoint reads the version via MetadataForAsync and binds it back with
+            // The Update endpoint reads the version (EntryVersion) and binds it back with
             // UpdateExpectedVersion, so GET's ETag and PUT's If-Match round-trip through it.
             .UseOptimisticConcurrency(true)
             .Index(x => x.ContentType)  // Frequently filtered

@@ -97,6 +97,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.EmailVerificationTests"] = "EmailVerificationTests.cs",
         ["BarakoCMS.Tests.EnabledModuleEndpointTests"] = "EnabledModuleEndpointTests.cs",
         ["BarakoCMS.Tests.EntryFileAccessTests"] = "EntryFileAccessTests.cs",
+        ["BarakoCMS.Tests.EntryVersionLookupTests"] = "EntryVersionLookupTests.cs",
         ["BarakoCMS.Tests.EnumWireFormatTests"] = "EnumWireFormatTests.cs",
         ["BarakoCMS.Tests.ErrorContractTests"] = "ErrorContractTests.cs",
         ["BarakoCMS.Tests.EventCorrelationMigrationTests"] = "EventCorrelationMigrationTests.cs",
