@@ -33,6 +33,7 @@ public static class VoucherCheck
         grants.DatedAnotherYear();
         identity.BillsThatRepeat();
         identity.SameLearnerTwice();
+        identity.BilledInParts();
         standing.NeverAttended();
         standing.OnTheCutOff();
         standing.AttendingUpToTheCutOff();
@@ -64,7 +65,7 @@ public static class VoucherCheck
         coverage.Slots();
         coverage.Summary();
         standing.UndecidedStanding();
-        new BillDayChecks(index, log, grants).Report();
+        new BillDayChecks(index, log, grants, receipts).Report();
         readiness.OtherSchools();
         readiness.InputsNotSupplied();
         readiness.ProgrammeRules();

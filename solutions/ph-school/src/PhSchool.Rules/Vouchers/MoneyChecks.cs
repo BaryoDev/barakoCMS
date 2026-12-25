@@ -34,7 +34,7 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
     {
         public Centavos Billed { get; } = Total(Lines.Select(l => l.Amount));
 
-        public int Instalments => Lines.Select(l => l.Instalment).Distinct().Count();
+        public int Instalments => Lines.Where(l => l.Amount != Centavos.Zero).Select(l => l.Instalment).Distinct().Count();
 
         public RecordRef[] Records => [.. Ref.Lines(Lines), Ref.Learner(Learner.LearnerId), Ref.Grant(Grant)];
     }
@@ -80,7 +80,7 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
         }
 
         List<VoucherBillingLine> outside = [.. numbered.Where(l => l.Instalment < 1 || l.Instalment > rule.Value)];
-        bool isAllAtOnce = numbered.Count == claim.Lines.Count && claim.Instalments < rule.Value && claim.Billed == claim.Grant.Amount;
+        bool isAllAtOnce = numbered.Count == claim.Lines.Count && IsAllAtOnce(claim, rule.Value);
         if (outside.Count == 0 && !isAllAtOnce)
         {
             return false;
@@ -99,12 +99,53 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
             claim.Records,
             outside.Count > 0
                 ? $"Learner {claim.Learner.LearnerId} is billed for an instalment that does not exist."
-                : $"The whole year of learner {claim.Learner.LearnerId} is billed before the last instalment.",
+                : $"The whole year of learner {claim.Learner.LearnerId} is billed on a part of the instalments.",
             outside.Count > 0
                 ? $"{Text.LinesFirst(outside)} {Text.Verb(outside.Count, "says", "say")} instalment {string.Join(" and ", outside.Select(l => l.Instalment).Distinct())}, and the programme pays in {rule.Value}."
-                : $"{Text.LinesFirst(claim.Lines)} already {Text.Verb(claim.Lines.Count, "comes", "come")} to the whole grant of PHP {claim.Grant.Amount}, with {claim.Instalments} of {rule.Value} instalments billed.",
+                : $"{Text.LinesFirst(claim.Lines)} {Text.Verb(claim.Lines.Count, "comes", "come")} to the whole grant of PHP {claim.Grant.Amount}, with an amount on {claim.Instalments} of {rule.Value} instalments.",
             "Correct the instalment number or the amount on the line.");
         return true;
+    }
+
+    /// <summary>
+    /// The whole grant on a part of the instalments. A learner who came, or got the grant, after the cut-off of the ones
+    /// that are not billed is rightly billed for the rest only.
+    /// </summary>
+    private bool IsAllAtOnce(Claim claim, int instalments)
+    {
+        if (claim.Billed != claim.Grant.Amount)
+        {
+            return false;
+        }
+
+        List<int> without = [.. Enumerable.Range(1, instalments).Where(n => !claim.Lines.Any(l => l.Instalment == n && l.Amount != Centavos.Zero))];
+        return without.Any(n => n == instalments ? !HadGoneBefore(claim, n) : WasHereFor(claim, n));
+    }
+
+    private bool HadGoneBefore(Claim claim, int instalment) =>
+        index.CutOffFor(claim.Lines[0] with { Instalment = instalment }) is { } cutOff && claim.Learner.Enrolments.All(e => e.LeftOn < cutOff);
+
+    private bool WasHereFor(Claim claim, int instalment) =>
+        index.CutOffFor(claim.Lines[0] with { Instalment = instalment }) is { } cutOff
+        && claim.Learner.Enrolments.Any(e => VoucherIndex.Covers(e, cutOff))
+        && !(claim.Grant.AwardedOn > cutOff);
+
+    /// <summary>Whether a grant of this amount is one of the published ones, or the share of one for the instalments left to a late learner.</summary>
+    private bool IsPublished(LearnerCase learner, string programmeId, VoucherGrant grant, PublishedAmount published)
+    {
+        if (published.Amount == grant.Amount)
+        {
+            return true;
+        }
+
+        if (index.Programmes[programmeId].InstalmentsPerYear is not { IsKnown: true, Value: > 1 } instalments)
+        {
+            return false;
+        }
+
+        Claim claim = new(learner, programmeId, grant, learner.LinesOf(programmeId));
+        int open = Enumerable.Range(1, instalments.Value).Count(n => WasHereFor(claim, n) || claim.Lines.Any(l => l.Instalment == n));
+        return Math.Abs((grant.Amount.Value * instalments.Value) - (published.Amount.Value * open)) < instalments.Value;
     }
 
     private bool ReportDifference(Claim claim)
@@ -151,7 +192,7 @@ internal sealed class MoneyChecks(VoucherIndex index, FindingLog log, GrantCheck
         }
 
         List<PublishedAmount> published = [.. programme.PublishedAmounts.Value.Where(a => learner.Grades.Contains(a.GradeLevel))];
-        if (published.Count == 0 || published.Any(a => a.Amount == grant.Amount))
+        if (published.Count == 0 || published.Any(a => IsPublished(learner, programmeId, grant, a)))
         {
             return;
         }

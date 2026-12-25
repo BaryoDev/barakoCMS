@@ -16,6 +16,7 @@ internal sealed class UnclaimedMoney(VoucherIndex index, FindingLog log, Receipt
 
     public void Report()
     {
+        ReportSentBackTooMuch();
         foreach ((string learner, string programme) in receipts.People.Where(p => !_billed.Contains(p) && !receipts.IsReported(p.Learner, p.Programme)))
         {
             Centavos kept = receipts.Kept(learner, programme);
@@ -35,10 +36,33 @@ internal sealed class UnclaimedMoney(VoucherIndex index, FindingLog log, Receipt
         }
     }
 
+    /// <summary>Whatever else is wrong with the learner, no more can go back than came in.</summary>
+    private void ReportSentBackTooMuch()
+    {
+        foreach ((string learner, string programme) in receipts.People)
+        {
+            (Centavos came, Centavos back) = receipts.InAndOut(learner, programme);
+            if (back <= came)
+            {
+                continue;
+            }
+
+            receipts.Report([(learner, programme)]);
+            log.Add(
+                VoucherCodes.SentBackTooMuch,
+                FindingSeverity.Warning,
+                [Ref.Learner(learner), .. Ref.Payments(receipts.OnAccount(learner, programme))],
+                $"More was sent back to {programme} for learner {learner} than came from it.",
+                $"{(came == Centavos.Zero ? "Nothing came in" : $"PHP {came} came in")}, and PHP {back} went back. That is PHP {back - came} too much.",
+                $"Look at the bank record. If a return was entered twice, void one of them. If it is for another learner or programme, correct the entry. If the money really went out, ask the programme office for it: PHP {back - came}.");
+        }
+    }
+
     private void Add(string learner, string programme, Centavos kept, IReadOnlyList<VoucherGrant> grants, Reason reason)
     {
         IReadOnlyList<VoucherBillingLine> cancelled = receipts.OnCancelledLines(learner, programme);
         IReadOnlyList<Enrolment> enrolments = index.EnrolmentsOf(learner);
+        IReadOnlyList<VoucherBillingLine> without = cancelled.Count == 0 ? receipts.OnCancelledLinesWithoutAmount(learner, programme) : [];
         receipts.Report([(learner, programme)]);
         index.ExplainedGrants.UnionWith(grants.Select(g => g.Id));
         if (enrolments.Count > 0)
@@ -48,11 +72,12 @@ internal sealed class UnclaimedMoney(VoucherIndex index, FindingLog log, Receipt
 
         RecordRef[] records =
         [
-            Ref.Learner(learner), .. Ref.Payments(receipts.OnAccount(learner, programme)), .. Ref.Lines(cancelled), .. grants.Select(Ref.Grant), .. Ref.Enrolments(enrolments),
+            Ref.Learner(learner), .. Ref.Payments(receipts.OnAccount(learner, programme)), .. Ref.Lines(cancelled), .. Ref.Lines(without), .. grants.Select(Ref.Grant), .. Ref.Enrolments(enrolments),
         ];
         string problem = $"The programme {programme} paid for learner {learner}, who is not on its bill.";
         string evidence = $"PHP {kept} was received and is still here. {reason.Text}"
-            + (cancelled.Count == 0 ? string.Empty : $" {Text.LinesFirst(cancelled)} {Text.Verb(cancelled.Count, "was", "were")} cancelled after the money came.");
+            + (cancelled.Count == 0 ? string.Empty : $" {Text.LinesFirst(cancelled)} {Text.Verb(cancelled.Count, "was", "were")} cancelled after the money came.")
+            + (without.Count == 0 ? string.Empty : $" {Text.LinesFirst(without)} {Text.Verb(without.Count, "was", "were")} cancelled, with no amount received written there.");
         string action = reason.IsOnlyMissing
             ? $"Look first whether the payment belongs to another learner, and correct the entry if so. If it is for this learner, put the learner on the bill it was for. If there is no such bill, the money goes back: PHP {kept}."
             : $"Look first whether the payment was posted to the right learner and programme, and correct the entry if not. If all of it is right, the money goes back: PHP {kept}. Post the return with its day.";

@@ -33,6 +33,10 @@ internal sealed class AttendanceView
 
     public bool SectionHasRows(string learnerId) => SectionsOf(learnerId).Any(_sectionMonths.ContainsKey);
 
+    /// <summary>True when the section has filed a month in which this learner was enrolled from the first day to the last.</summary>
+    public bool SectionHasRowsWhileHere(string learnerId) =>
+        SectionsOf(learnerId).Any(s => _sectionMonths.TryGetValue(s, out Dictionary<DateOnly, int>? months) && months.Keys.Any(m => WhileEnrolled(learnerId, m)));
+
     public string SectionOf(string learnerId) => SectionsOf(learnerId).FirstOrDefault() ?? string.Empty;
 
     /// <summary>The group of <see cref="SectionOf"/> in words. A learner without a section goes by the grade.</summary>
