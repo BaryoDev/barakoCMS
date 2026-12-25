@@ -3,6 +3,7 @@ using barakoCMS.Models;
 using Marten;
 using Marten.Linq.MatchesSql;
 using PhSchool.Module.ContentTypes;
+using PhSchool.Module.Loading;
 using PhSchool.Module.Mapping;
 
 namespace PhSchool.Module.Hooks;
@@ -20,7 +21,7 @@ internal sealed class HealthRecordHook(IDocumentSession session) : SchoolHook
     {
         var (enrolment, day) = (entry.RequiredReference("Enrolment").ToString(), $"{entry.RequiredDate("MeasuredOn"):yyyy-MM-dd}");
         var errors = Moved(context, entry, "Enrolment").ToList();
-        await context.LockAsync($"phschool:health:{enrolment}", ct);
+        await SchoolLock.HoldAsync(session, SchoolLock.HealthKey(entry.RequiredReference("Enrolment")), ct);
         var own = context.EntryId ?? Guid.Empty;
         var held = await session.Query<Content>()
             .Where(c => c.ContentType == SchoolTypes.HealthRecord && c.Id != own && c.MatchesSql(

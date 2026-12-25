@@ -71,7 +71,7 @@ internal static class ReceiptNumbers
     public static async Task<ReceiptUse> FindAsync(IDocumentSession session, LedgerEntry payment, IReadOnlySet<string> own, CancellationToken ct)
     {
         var number = Plain(payment.Reference);
-        await SchoolLock.HoldAsync(session, $"receipt:{number}", ct);
+        await SchoolLock.HoldAsync(session, SchoolLock.ReceiptKey(number), ct);
         var used = await session.Query<Content>()
             .Where(c => c.ContentType == SchoolTypes.LedgerEntry && c.MatchesSql($"{IsPaymentSql} and {NumberSql} = upper(?)", number))
             .OrderBy(c => c.Id)

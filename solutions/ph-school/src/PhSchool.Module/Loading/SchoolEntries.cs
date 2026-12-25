@@ -110,13 +110,17 @@ internal sealed class SchoolEntries(IQuerySession session)
         return
         [
             .. entries
-                .Select(e => (Entry: e, Read: new EntryReader(e, SchoolTypes.LedgerEntry)))
-                .Select(e => (e.Entry, e.Read, Sequence: e.Read.RequiredInt("Sequence"), Enrolment: e.Read.RequiredReference("Enrolment")))
-                .Select(e => new PostedEntry(
-                    e.Sequence, e.Enrolment, SchoolMapper.ToLedgerEntry(e.Entry, byId[e.Enrolment]), e.Read.Reference("Fee"), e.Read.Reference("Grant"),
-                    e.Read.YesNo(ReceiptNumbers.Accept) ?? false))
+                .Select(e => ToPosted(e, byId[new EntryReader(e, SchoolTypes.LedgerEntry).RequiredReference("Enrolment")]))
                 .OrderBy(e => e.Sequence),
         ];
+    }
+
+    public static PostedEntry ToPosted(Content entry, Enrolment enrolment)
+    {
+        var read = new EntryReader(entry, SchoolTypes.LedgerEntry);
+        return new PostedEntry(
+            read.RequiredInt("Sequence"), read.RequiredReference("Enrolment"), SchoolMapper.ToLedgerEntry(entry, enrolment), read.Reference("Fee"), read.Reference("Grant"),
+            read.YesNo(ReceiptNumbers.Accept) ?? false);
     }
 
     /// <summary>

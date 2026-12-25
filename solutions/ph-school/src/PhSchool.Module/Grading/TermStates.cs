@@ -16,13 +16,13 @@ internal sealed record TermState(bool Locked, int Steps, Guid? By, string? At, s
 internal static class TermStates
 {
     /// <summary>Taken by every write that can change a grade of the class, so none slips in beside a lock.</summary>
-    public static Task HoldClassAsync(IDocumentSession session, Guid taught, CancellationToken ct) => SchoolLock.HoldAsync(session, $"class-grades:{taught}", ct);
+    public static Task HoldClassAsync(IDocumentSession session, Guid taught, CancellationToken ct) => SchoolLock.HoldAsync(session, SchoolLock.ClassKey(taught), ct);
 
     /// <summary>Taken before the class by a lock or reopening, and by a change to the school's grading policy.</summary>
-    public static Task HoldYearAsync(IDocumentSession session, Guid year, CancellationToken ct) => SchoolLock.HoldAsync(session, $"grading-year:{year}", ct);
+    public static Task HoldYearAsync(IDocumentSession session, Guid year, CancellationToken ct) => SchoolLock.HoldAsync(session, SchoolLock.YearKey(year), ct);
 
     /// <summary>Taken by attendance of a section, and by a lock or reopening between the year and the class.</summary>
-    public static Task HoldSectionAsync(IDocumentSession session, Guid section, CancellationToken ct) => SchoolLock.HoldAsync(session, $"section-attendance:{section}", ct);
+    public static Task HoldSectionAsync(IDocumentSession session, Guid section, CancellationToken ct) => SchoolLock.HoldAsync(session, SchoolLock.AttendanceKey(section), ct);
 
     /// <summary>Whether every class of a section locked the term a day is in. One that locked early does not stop the adviser.</summary>
     public static async Task<bool> IsClosedAsync(SchoolEntries entries, EntryReader section, DateOnly day, CancellationToken ct)

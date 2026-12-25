@@ -20,14 +20,16 @@ internal sealed class EnrolmentChecks(IDocumentSession session)
     public IReadOnlyList<EnrolmentProblem> Flags { get; private set; } = [];
 
     public async Task<IReadOnlyList<string>> ApplyAsync(Enrolment application, EntryReader entry, CancellationToken ct) =>
-        Judge(EnrolmentRules.CheckApplication(application, await ContextAsync(application, entry, ct)));
+        Judge(EnrolmentRules.CheckApplication(application, await ContextAsync(application, entry, seats: false, ct)));
 
     /// <summary>
     /// Checks a step. The enrolment is as stored, with the section it is to be seated in, and the
     /// entry is as it would be stored after the step.
     /// </summary>
     public async Task<IReadOnlyList<string>> TakeAsync(Enrolment enrolment, EnrolmentStep step, EntryReader entry, CancellationToken ct) =>
-        Judge(EnrolmentRules.Take(enrolment, step, await ContextAsync(enrolment, entry, ct)));
+        Judge(EnrolmentRules.Take(
+            enrolment, step,
+            await ContextAsync(enrolment, entry, EnrolmentTransitions.Find(enrolment.Status, step.To)?.Needs.HasFlag(StepNeeds.Section) == true, ct)));
 
     /// <summary>
     /// Whether the learner may sit in the section the entry names, when no step is taken. An enrolled
@@ -41,7 +43,7 @@ internal sealed class EnrolmentChecks(IDocumentSession session)
         var seating = EnrolmentRules.Take(
             enrolment with { Status = EnrolmentStatus.Assessed },
             new EnrolmentStep(EnrolmentStatus.Enrolled, enrolment.EnrolledOn ?? DateOnly.MinValue),
-            await ContextAsync(enrolment, entry, ct));
+            await ContextAsync(enrolment, entry, seats: true, ct));
         return [.. seating.Problems.Where(p => codes.Contains(p.Code)).Select(p => p.Message)];
     }
 
@@ -81,7 +83,11 @@ internal sealed class EnrolmentChecks(IDocumentSession session)
         return [.. decision.Problems.Where(p => p.Blocks).Select(p => p.Message)];
     }
 
-    private async Task<EnrolmentContext> ContextAsync(Enrolment enrolment, EntryReader entry, CancellationToken ct)
+    /// <param name="enrolment">The enrolment as the rules see it.</param>
+    /// <param name="entry">Its entry.</param>
+    /// <param name="seats">Whether the rules look at the section, for which everybody in it is read.</param>
+    /// <param name="ct">Stops the reads.</param>
+    private async Task<EnrolmentContext> ContextAsync(Enrolment enrolment, EntryReader entry, bool seats, CancellationToken ct)
     {
         var learner = entry.RequiredReference("Learner");
         var year = entry.RequiredReference("SchoolYear");
@@ -98,7 +104,7 @@ internal sealed class EnrolmentChecks(IDocumentSession session)
             // The fees are assessed once a charge stands on this enrolment's account.
             HasAssessment = ledger.Any(p => p.Enrolment.ToString() == enrolment.Id && live.Contains(p.Entry.Id)),
         };
-        return entry.Reference("Section") is { } section ? await SeatedAsync(context, entry, section, ct) : context;
+        return seats && entry.Reference("Section") is { } section ? await SeatedAsync(context, entry, section, ct) : context;
     }
 
     private async Task<EnrolmentContext> SeatedAsync(EnrolmentContext context, EntryReader entry, Guid id, CancellationToken ct)

@@ -15,7 +15,7 @@ namespace PhSchool.Module.Hooks;
 /// would then be left out of a class list or a balance without an error. A field nobody declared is
 /// refused, since core has no sensitivity to mask it by.
 /// </remarks>
-internal sealed class SchoolEntryHook : IContentLifecycleHook
+internal sealed class SchoolEntryHook(BatchLocks locks) : IContentLifecycleHook
 {
     public string ContentType => IContentLifecycleHook.AnyType;
 
@@ -26,6 +26,7 @@ internal sealed class SchoolEntryHook : IContentLifecycleHook
             return [];
         }
 
+        await locks.HoldAsync(ct);
         if (context.ContentType != name)
         {
             return [$"The content type is spelled '{name}'."];
@@ -37,8 +38,15 @@ internal sealed class SchoolEntryHook : IContentLifecycleHook
             return [$"This school has no '{name}' content type. Run the school setup first."];
         }
 
+        return Write(context.Data, definition);
+    }
+
+    /// <summary>Spells the fields as declared and writes their values one way. Returns what stops it.</summary>
+    internal static IReadOnlyList<string> Write(Dictionary<string, object> data, ContentTypeDefinition definition)
+    {
+        var name = definition.Name;
         var errors = new List<string>();
-        foreach (var (key, value) in context.Data.ToList())
+        foreach (var (key, value) in data.ToList())
         {
             var field = definition.Fields.FirstOrDefault(f => string.Equals(f.Name, key, StringComparison.OrdinalIgnoreCase));
             if (field is null)
@@ -47,15 +55,15 @@ internal sealed class SchoolEntryHook : IContentLifecycleHook
                 continue;
             }
 
-            context.Data.Remove(key);
-            context.Data[field.Name] = Written(field.Type, value);
+            data.Remove(key);
+            data[field.Name] = Written(field.Type, value);
             if (FieldValues.Wants(field.Type, value) is { } wants)
             {
                 errors.Add($"Field '{field.Name}' takes {wants}.");
             }
         }
 
-        errors.AddRange(CleanNames(context.Data, definition));
+        errors.AddRange(CleanNames(data, definition));
         return errors;
     }
 

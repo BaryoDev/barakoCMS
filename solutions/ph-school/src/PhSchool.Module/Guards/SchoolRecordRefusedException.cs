@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Http;
 namespace PhSchool.Module.Guards;
 
 /// <summary>A write <see cref="SchoolRecordGuard"/> stopped. The message holds no value from the entry.</summary>
-public sealed class SchoolRecordRefusedException(string message) : Exception(message);
+public sealed class SchoolRecordRefusedException(string message, Exception? cause = null) : Exception(message, cause);
 
 internal static class SchoolRecordRefusals
 {

@@ -5,7 +5,7 @@ using barakoCMS.Modules;
 using Marten;
 using Microsoft.AspNetCore.Http;
 using PhSchool.Module.ContentTypes;
-using PhSchool.Module.Features.Ledger;
+using PhSchool.Module.Hooks;
 using PhSchool.Module.Loading;
 using PhSchool.Module.Mapping;
 using PhSchool.Module.Vouchers;
@@ -25,7 +25,7 @@ internal sealed record AssessmentOutcome(
 /// so the answer names every one of them, and the endpoint then stores nothing.
 /// </summary>
 internal sealed class GradeLevelAssessment(
-    IDocumentSession session, SchoolEntries entries, LedgerPoster poster, IContentTransitioner transitioner)
+    IDocumentSession session, SchoolEntries entries, ManyEntries many, LedgerPosting posting, IContentTransitioner transitioner)
 {
     // No discount is given here, so neither choice is ever used.
     private static readonly AssessmentPolicy NoDiscounts = new(CentavoRounding.HalfUp, PercentageBase.FullAmount);
@@ -34,9 +34,22 @@ internal sealed class GradeLevelAssessment(
         "This learner was charged on an earlier enrolment of this school year and came back. How much of that still counts is for the school to decide, " +
         "so nothing was charged. Post the charge on this enrolment by hand, then charge the fees again.";
 
-    private readonly List<string> _problems = [];
     private readonly List<EnrolmentNotDone> _notDone = [];
     private bool _forbidden;
+
+    /// <summary>What a learner has on all enrolments, with what this run adds to it.</summary>
+    private sealed record Book(List<PostedEntry> Ledger)
+    {
+        public bool HasDueDates { get; set; }
+    }
+
+    /// <summary>An enrolment to be charged and what stops it.</summary>
+    private sealed record Account(Enrolment Enrolment, PostingWindow Window, Book Book, IReadOnlyList<Content> Grants)
+    {
+        public List<string> Problems { get; } = [];
+
+        public void Refuse(IEnumerable<string> why) => Problems.AddRange(why.Select(w => $"Enrolment {Enrolment.Id}: {w}"));
+    }
 
     public async Task<AssessmentOutcome> RunAsync(HttpContext http, Request req, CancellationToken ct)
     {
@@ -64,48 +77,86 @@ internal sealed class GradeLevelAssessment(
         }
 
         var wanted = (await entries.EnrolmentsOfYearAsync(year.Id, ct))
-            .Where(e => e.GradeLevel.Value == req.GradeLevel && e.Status is EnrolmentStatus.Applied or EnrolmentStatus.Assessed or EnrolmentStatus.Enrolled)
-            // Every run takes the learners' locks in this order, so two runs never wait on each other.
+            .Where(e => IsCharged(e, req.GradeLevel))
             .OrderBy(e => e.LearnerId, StringComparer.Ordinal)
             .ThenBy(e => e.Id, StringComparer.Ordinal)
             .ToLookup(e => req.LeaveOut.Contains(Guid.Parse(e.Id)));
+        var accounts = await AccountsAsync([.. wanted[false]], year, ct);
         var assessed = new List<AssessedEnrolment>();
-        foreach (var enrolment in wanted[false])
+        foreach (var account in accounts)
         {
-            if (await AssessAsync(http, enrolment, fees, plan, req.On, ct) is { } done)
+            if (await AssessAsync(http, account, fees, plan, req.On, ct) is { } done)
             {
                 assessed.Add(done);
             }
         }
 
+        await many.SaveAsync(ct);
+        var moved = assessed.Where(a => a.Moved).Select(a => a.EnrolmentId.ToString()).ToHashSet();
+        foreach (var account in accounts.Where(a => moved.Contains(a.Enrolment.Id)))
+        {
+            await MoveAsync(http, account, req.On, ct);
+        }
+
         var touched = assessed.ToLookup(a => a.Moved || a.Instalments > 0 || a.Charged > 0 || a.Subsidised > 0);
         return new AssessmentOutcome(
             [.. touched[true]], [.. touched[false].Select(a => a.EnrolmentId)], [.. wanted[true].Select(e => Guid.Parse(e.Id))], _notDone,
-            _problems, _forbidden);
+            [.. accounts.SelectMany(a => a.Problems)], _forbidden);
     }
 
-    private async Task<AssessedEnrolment?> AssessAsync(
-        HttpContext http, Enrolment enrolment, List<Content> fees, PaymentPlan? plan, DateOnly on, CancellationToken ct)
+    private static bool IsCharged(Enrolment enrolment, int gradeLevel) =>
+        enrolment.GradeLevel.Value == gradeLevel && enrolment.Status is EnrolmentStatus.Applied or EnrolmentStatus.Assessed or EnrolmentStatus.Enrolled;
+
+    /// <summary>
+    /// Takes the lock of every learner and then reads the accounts, all at once. What is read here is what is stored
+    /// until the batch ends.
+    /// </summary>
+    private async Task<IReadOnlyList<Account>> AccountsAsync(IReadOnlyList<Enrolment> wanted, Content year, CancellationToken ct)
     {
-        var id = Guid.Parse(enrolment.Id);
-        var already = _problems.Count;
-        var ledger = (await entries.LedgerOfAsync(Guid.Parse(enrolment.LearnerId), ct)).Where(p => p.Entry.SchoolYear == enrolment.SchoolYear).ToList();
+        if (wanted.Count == 0)
+        {
+            return [];
+        }
+
+        var (schoolYear, grade) = (wanted[0].SchoolYear, wanted[0].GradeLevel.Value);
+        Guid[] learners = [.. wanted.Select(e => Guid.Parse(e.LearnerId)).Distinct()];
+        await SchoolLock.HoldAsync(session, SchoolLock.InOrder(learners.Select(SchoolLock.LearnerKey)), ct);
+
+        var enrolments = await entries.EnrolmentsAsync(await PointingAtAsync(SchoolTypes.Enrolment, "Learner", learners, ct), ct);
+        var byId = enrolments.ToDictionary(e => e.Id);
+        var ledger = (await entries.LedgerAsync(enrolments, SchoolEntries.MostInALedgerYear, ct)).ToLookup(p => p.Entry.LearnerId);
+        var dueDates = await PointingAtAsync(SchoolTypes.Instalment, "Enrolment", enrolments.Where(e => e.SchoolYear == schoolYear).Select(e => Guid.Parse(e.Id)), ct);
+        var withDueDates = dueDates.Select(i => byId[EnrolmentOf(i)].LearnerId).ToHashSet();
+        var books = learners.Select(l => l.ToString()).ToDictionary(l => l, l => new Book([.. ledger[l]]) { HasDueDates = withDueDates.Contains(l) });
+
+        // Between the list and the lock an enrolment may have been cancelled or moved to another grade.
+        var still = wanted.Select(w => byId.GetValueOrDefault(w.Id)).OfType<Enrolment>().Where(e => e.SchoolYear == schoolYear && IsCharged(e, grade)).ToList();
+        var grants = (await PointingAtAsync(SchoolTypes.SubsidyGrant, "Enrolment", still.Select(e => Guid.Parse(e.Id)), ct)).ToLookup(EnrolmentOf);
+        var window = SchoolMapper.ToPostingWindow(new EntryReader(year, SchoolTypes.SchoolYear));
+        return [.. still.Select(e => new Account(e, window, books[e.LearnerId], [.. grants[e.Id]]))];
+    }
+
+    private Task<IReadOnlyList<Content>> PointingAtAsync(string type, string field, IEnumerable<Guid> ids, CancellationToken ct) =>
+        entries.PointingAtAnyAsync(type, field, [.. ids], SchoolEntries.MostInALedgerYear, ct);
+
+    private static string EnrolmentOf(Content entry) => new EntryReader(entry, entry.ContentType).RequiredReference("Enrolment").ToString();
+
+    private async Task<AssessedEnrolment?> AssessAsync(HttpContext http, Account account, List<Content> fees, PaymentPlan? plan, DateOnly on, CancellationToken ct)
+    {
+        var enrolment = account.Enrolment;
+        var (id, learner) = (Guid.Parse(enrolment.Id), Guid.Parse(enrolment.LearnerId));
+        var ledger = account.Book.Ledger.Where(p => p.Entry.SchoolYear == enrolment.SchoolYear).ToList();
         if (ChargedOnlyBefore(id, ledger))
         {
-            _notDone.Add(new EnrolmentNotDone(id, Guid.Parse(enrolment.LearnerId), CameBack));
+            _notDone.Add(new EnrolmentNotDone(id, learner, CameBack));
             return null;
         }
 
-        var charged = await ChargeAsync(http, enrolment, fees, ledger, on, ct);
-        var subsidised = await CreditGrantsAsync(http, enrolment, ledger, on, ct);
-        var instalments = plan is null || _problems.Count > already ? 0 : await SetDueDatesAsync(http, enrolment, plan, ct);
-        var moves = enrolment.Status == EnrolmentStatus.Applied && _problems.Count == already;
-        if (moves)
-        {
-            await MoveAsync(http, id, on, ct);
-        }
-
-        return new AssessedEnrolment(id, Guid.Parse(enrolment.LearnerId), charged.Pesos, subsidised.Pesos, instalments, moves);
+        var charged = await ChargeAsync(http, account, fees, ledger, on, ct);
+        var subsidised = await CreditGrantsAsync(http, account, ledger, on, ct);
+        var instalments = plan is null || account.Problems.Count > 0 ? 0 : await SetDueDatesAsync(http, account, plan, ct);
+        return new AssessedEnrolment(
+            id, learner, charged.Pesos, subsidised.Pesos, instalments, enrolment.Status == EnrolmentStatus.Applied && account.Problems.Count == 0);
     }
 
     /// <summary>
@@ -124,14 +175,15 @@ internal sealed class GradeLevelAssessment(
     /// voided: somebody decided that.
     /// </summary>
     private async Task<Centavos> ChargeAsync(
-        HttpContext http, Enrolment enrolment, List<Content> fees, List<PostedEntry> ledger, DateOnly on, CancellationToken ct)
+        HttpContext http, Account account, List<Content> fees, List<PostedEntry> ledger, DateOnly on, CancellationToken ct)
     {
+        var enrolment = account.Enrolment;
         var feeByCode = fees.ToDictionary(f => new EntryReader(f, SchoolTypes.FeeScheduleLine).RequiredText("Code"));
         var schedule = new FeeSchedule("schedule", enrolment.SchoolYear, enrolment.GradeLevel, [.. fees.Select(ToLine)]);
         var assessment = Assessments.Assess(enrolment, schedule, [], NoDiscounts);
         if (assessment.Value is null)
         {
-            _problems.AddRange(assessment.Problems.Select(p => About(enrolment, p.Message)));
+            account.Refuse(assessment.Problems.Select(p => p.Message));
             return Centavos.Zero;
         }
 
@@ -142,18 +194,17 @@ internal sealed class GradeLevelAssessment(
         {
             var data = Entry(enrolment, "charge", charge.Amount, on, charge.Reference, charge.Description);
             data["Fee"] = feeOf[charge.Reference].ToString();
-            total += await TakeAsync(enrolment, poster.PostAsync(http, data, ct)) ? charge.Amount : Centavos.Zero;
+            total += await PostAsync(http, account, data, ct) ? charge.Amount : Centavos.Zero;
         }
 
         return total;
     }
 
     /// <summary>Puts each active grant on the account once, so the family is not asked to pay what a programme will.</summary>
-    private async Task<Centavos> CreditGrantsAsync(HttpContext http, Enrolment enrolment, List<PostedEntry> ledger, DateOnly on, CancellationToken ct)
+    private async Task<Centavos> CreditGrantsAsync(HttpContext http, Account account, List<PostedEntry> ledger, DateOnly on, CancellationToken ct)
     {
-        var total = Centavos.Zero;
-        var held = await entries.PointingAtAsync(SchoolTypes.SubsidyGrant, "Enrolment", Guid.Parse(enrolment.Id), SchoolEntries.MostPerLearner, ct);
-        foreach (var grant in held.Select(g => VoucherMapper.ToGrant(g, enrolment)).Where(g => g.Status == GrantStatus.Active && g.Amount > Centavos.Zero))
+        var (enrolment, total) = (account.Enrolment, Centavos.Zero);
+        foreach (var grant in account.Grants.Select(g => VoucherMapper.ToGrant(g, enrolment)).Where(g => g.Status == GrantStatus.Active && g.Amount > Centavos.Zero))
         {
             if (ledger.Any(p => p.Entry.Kind == LedgerEntryKind.SubsidyCredit && VoucherMapper.ProgrammeId(p.Entry.SubsidyCode!) == grant.ProgrammeId))
             {
@@ -163,7 +214,7 @@ internal sealed class GradeLevelAssessment(
             var data = Entry(enrolment, "subsidy", grant.Amount, on, $"SY{enrolment.SchoolYear.StartYear}-GRANT-{grant.Id[..8]}", $"Subsidy {grant.ProgrammeId}");
             data["Program"] = grant.ProgrammeId;
             data["Grant"] = grant.Id;
-            total += await TakeAsync(enrolment, poster.PostAsync(http, data, ct)) ? grant.Amount : Centavos.Zero;
+            total += await PostAsync(http, account, data, ct) ? grant.Amount : Centavos.Zero;
         }
 
         return total;
@@ -173,27 +224,25 @@ internal sealed class GradeLevelAssessment(
     /// Splits what the family owes for the year, unless it has due dates already. A fee added later falls
     /// due on its own date, and the instalments a family was told stay as they were.
     /// </summary>
-    private async Task<int> SetDueDatesAsync(HttpContext http, Enrolment enrolment, PaymentPlan plan, CancellationToken ct)
+    private async Task<int> SetDueDatesAsync(HttpContext http, Account account, PaymentPlan plan, CancellationToken ct)
     {
-        var learner = Guid.Parse(enrolment.LearnerId);
-        var ofYear = (await entries.EnrolmentsOfAsync(learner, ct)).Where(e => e.SchoolYear == enrolment.SchoolYear).ToList();
-        if (await entries.InstalmentPlanAsync(ofYear, ct) is not null)
+        if (account.Book.HasDueDates)
         {
             return 0;
         }
 
-        var ledger = await entries.LedgerOfAsync(learner, ct);
-        var built = Statements.Build(ledger.Select(p => p.Entry), enrolment.LearnerId, enrolment.SchoolYear, DateOnly.MaxValue);
+        var enrolment = account.Enrolment;
+        var built = Statements.Build(account.Book.Ledger.Select(p => p.Entry), enrolment.LearnerId, enrolment.SchoolYear, DateOnly.MaxValue);
         if (built.Value is not { } statement)
         {
-            _problems.AddRange(built.Problems.Where(p => p.Blocks).Select(p => About(enrolment, p.Message)));
+            account.Refuse(built.Problems.Where(p => p.Blocks).Select(p => p.Message));
             return 0;
         }
 
         var owed = statement.Totals.Charges - statement.Totals.Discounts - statement.Totals.SubsidyCredits;
         if (owed < Centavos.Zero)
         {
-            _problems.Add(About(enrolment, "The subsidy and discounts come to more than the fees."));
+            account.Refuse(["The subsidy and discounts come to more than the fees."]);
             return 0;
         }
 
@@ -204,23 +253,24 @@ internal sealed class GradeLevelAssessment(
             {
                 ["Enrolment"] = enrolment.Id, ["Number"] = instalment.Number, ["DueOn"] = Day(instalment.DueDate), ["Amount"] = instalment.Amount.Pesos,
             };
-            made += await TakeAsync(enrolment, poster.PlanAsync(http, data, ct)) ? 1 : 0;
+            made += Take(account, await many.CreateAsync(http, SchoolTypes.Instalment, data, null, ct)) is null ? 0 : 1;
+            account.Book.HasDueDates |= made > 0;
         }
 
         return made;
     }
 
     /// <summary>The capability to assess a grade level is the leave to take this one step. A cashier takes no other.</summary>
-    private async Task MoveAsync(HttpContext http, Guid id, DateOnly on, CancellationToken ct)
+    private async Task MoveAsync(HttpContext http, Account account, DateOnly on, CancellationToken ct)
     {
         http.User.TryGetUserId(out var userId);
-        var entry = (await session.LoadAsync<Content>(id, ct))!;
+        var entry = (await session.LoadAsync<Content>(Guid.Parse(account.Enrolment.Id), ct))!;
         var move = EnrolmentMoves.Find(EnrolmentStatus.Applied, EnrolmentStatus.Assessed)!;
         var options = new ContentTransitionOptions { Data = new Dictionary<string, object> { [move.DateField!] = Day(on) }, SkipPermissionChecks = true };
         var result = await transitioner.TransitionAsync(entry, move.Name, ContentTransitionActor.ForUser(userId), options, ct);
         if (!result.Succeeded)
         {
-            _problems.AddRange(result.Errors.Select(e => $"Enrolment {id}: {e}"));
+            account.Refuse(result.Errors);
         }
     }
 
@@ -248,12 +298,26 @@ internal sealed class GradeLevelAssessment(
             read.Pesos("DownPayment") is { } down && down > Centavos.Zero ? new DownPayment(read.RequiredDate("DownPaymentOn"), down) : null);
     }
 
-    private async Task<bool> TakeAsync(Enrolment enrolment, Task<PostResult> posting)
+    /// <summary>Posts an entry to the account, where the next one finds it.</summary>
+    private async Task<bool> PostAsync(HttpContext http, Account account, Dictionary<string, object> data, CancellationToken ct)
     {
-        var result = await posting;
+        var result = await many.CreateAsync(
+            http, SchoolTypes.LedgerEntry, data,
+            fields => posting.PlaceAsync(fields, new EntryReader(Guid.Empty, SchoolTypes.LedgerEntry, fields), account.Enrolment, account.Window, account.Book.Ledger, ct), ct);
+        if (Take(account, result) is not { } entry)
+        {
+            return false;
+        }
+
+        account.Book.Ledger.Add(SchoolEntries.ToPosted(entry, account.Enrolment));
+        return true;
+    }
+
+    private Content? Take(Account account, WriteResult result)
+    {
         _forbidden |= result.Status == 403;
-        _problems.AddRange(result.Errors.Select(e => About(enrolment, e)));
-        return result.Entry is not null;
+        account.Refuse(result.Errors);
+        return result.Entry;
     }
 
     private static Dictionary<string, object> Entry(Enrolment enrolment, string kind, Centavos amount, DateOnly on, string reference, string description) => new()
@@ -273,8 +337,6 @@ internal sealed class GradeLevelAssessment(
     }
 
     private static AssessmentOutcome Refused(string problem) => new([], [], [], [], [problem], false);
-
-    private static string About(Enrolment enrolment, string problem) => $"Enrolment {enrolment.Id}: {problem}";
 
     private static string Day(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 }
