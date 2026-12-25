@@ -21,6 +21,8 @@ const COLUMNS = [
   ...AGES.map(([key, label]) => [label, a => money(a[key])]),
 ];
 
+const otherGrades = l => l.alsoChargedForGrades?.length > 0 && h('small', null, `Also charged for ${l.alsoChargedForGrades.map(grade).join(' and ')}. Void what no longer applies, on the account.`);
+
 // One chosen section stands above the list already.
 const placeOf = (l, chosen) => [!chosen && (l.section ? `${grade(l.gradeLevel)} ${l.section}` : grade(l.gradeLevel)), l.status !== 'Enrolled' && statusWords(l.status)].filter(Boolean).join('. ');
 
@@ -93,7 +95,7 @@ function shown(office, list, more) {
   const names = ownNames(list.items.map(l => ({ id: l.learnerId, name: l.displayName })), l => l.name);
   const nameOf = l => names.get(l.learnerId);
   const node = table({ id: 'balance-list', caption: 'By learner' }, [
-    { label: 'Learner', cell: l => [office.me.can('read_statement_of_account') ? linkButton(nameOf(l), () => office.go('payments', { learner: l.learnerId }), { 'data-account': l.learnerId }) : nameOf(l), placeOf(l, list.section) && h('small', null, placeOf(l, list.section))] },
+    { label: 'Learner', cell: l => [office.me.can('read_statement_of_account') ? linkButton(nameOf(l), () => office.go('payments', { learner: l.learnerId }), { 'data-account': l.learnerId }) : nameOf(l), placeOf(l, list.section) && h('small', null, placeOf(l, list.section)), otherGrades(l)] },
     ...COLUMNS.map(([label, cell]) => ({ label, num: true, cell: l => cell(l.amounts) })),
   ], list.items);
   node.append(h('tfoot', null, h('tr', { id: 'balance-totals' }, h('th', { scope: 'row' }, `All ${count(totalItems, 'learner')}`), COLUMNS.map(([label, cell]) => h('td.num', { 'data-l': label }, cell(totals))))));

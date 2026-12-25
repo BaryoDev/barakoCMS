@@ -17,7 +17,10 @@ namespace PhSchool.Module.Loading;
 internal sealed record PostedEntry(int Sequence, Guid Enrolment, LedgerEntry Entry, Guid? Fee, Guid? Grant, bool AcceptedUsedReceipt);
 
 /// <summary>Every posted entry of a learner in the order they were posted, and the due dates of one year.</summary>
-internal sealed record LearnerBook(IReadOnlyList<LedgerEntry> Entries, InstalmentPlan? Plan);
+internal sealed record LearnerBook(IReadOnlyList<PostedEntry> Posted, InstalmentPlan? Plan)
+{
+    public IReadOnlyList<LedgerEntry> Entries { get; } = [.. Posted.Select(p => p.Entry)];
+}
 
 /// <summary>One weighing and measuring of a learner.</summary>
 internal sealed record HealthRecord(Guid Id, Guid Enrolment, DateOnly MeasuredOn, decimal WeightKg, decimal HeightCm, string? Remarks);
@@ -137,7 +140,7 @@ internal sealed class SchoolEntries(IQuerySession session)
     public async Task<IReadOnlyDictionary<string, LearnerBook>> BooksAsync(Guid[] learners, SchoolYear year, CancellationToken ct)
     {
         var enrolments = await EnrolmentsAsync(await PointingAtAnyAsync(SchoolTypes.Enrolment, "Learner", learners, MostInALedgerYear, ct), ct);
-        var ledger = (await LedgerAsync(enrolments, MostInALedgerYear, ct)).ToLookup(p => p.Entry.LearnerId, p => p.Entry);
+        var ledger = (await LedgerAsync(enrolments, MostInALedgerYear, ct)).ToLookup(p => p.Entry.LearnerId);
         var learnerOf = enrolments.Where(e => e.SchoolYear == year).ToDictionary(e => Guid.Parse(e.Id), e => e.LearnerId);
         var instalments = (await PointingAtAnyAsync(SchoolTypes.Instalment, "Enrolment", [.. learnerOf.Keys], MostInALedgerYear, ct))
             .Select(e => new EntryReader(e, SchoolTypes.Instalment))
@@ -154,6 +157,24 @@ internal sealed class SchoolEntries(IQuerySession session)
             .ToList();
         var first = ordered is [{ Number: 0 }, ..] ? 0 : 1;
         return ordered.Count == 0 ? null : new InstalmentPlan([.. ordered.Select((instalment, i) => instalment with { Number = first + i })]);
+    }
+
+    /// <summary>The grade levels other than its own that an enrolment's learner has a standing charge for in the same school year, by enrolment.</summary>
+    public async Task<ILookup<string, GradeLevel>> OtherGradesChargedAsync(IReadOnlyList<(Enrolment Enrolment, IReadOnlyList<PostedEntry> Ledger)> accounts, CancellationToken ct)
+    {
+        var charges = accounts.SelectMany(a =>
+        {
+            var standing = Statements.LiveEntries(a.Ledger.Select(p => p.Entry)).Where(e => e.Kind == LedgerEntryKind.Charge && e.SchoolYear == a.Enrolment.SchoolYear).Select(e => e.Id).ToHashSet();
+            return a.Ledger.Where(p => p.Fee is not null && standing.Contains(p.Entry.Id)).Select(p => (a.Enrolment, Posted: p));
+        }).ToList();
+        var fees = await FeesAsync(charges.Select(c => c.Posted), ct);
+        return charges
+            .Where(c => fees.ContainsKey(c.Posted.Fee!.Value))
+            .Select(c => (c.Enrolment, Grade: new EntryReader(fees[c.Posted.Fee!.Value], SchoolTypes.FeeScheduleLine).RequiredGradeLevel("GradeLevel")))
+            .Where(c => c.Grade != c.Enrolment.GradeLevel)
+            .Distinct()
+            .OrderBy(c => c.Grade.Value)
+            .ToLookup(c => c.Enrolment.Id, c => c.Grade);
     }
 
     /// <summary>The fee schedule lines the entries were charged from.</summary>

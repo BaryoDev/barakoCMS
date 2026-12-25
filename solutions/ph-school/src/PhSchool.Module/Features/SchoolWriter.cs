@@ -10,7 +10,11 @@ using Microsoft.AspNetCore.Http;
 namespace PhSchool.Module.Features;
 
 /// <summary>What an endpoint wrote, or why it was refused.</summary>
-internal sealed record WriteResult(int Status, IReadOnlyList<string> Errors, Content? Entry);
+internal sealed record WriteResult(int Status, IReadOnlyList<string> Errors, Content? Entry)
+{
+    /// <summary>Whether it was refused because the caller's role may not write a field that was sent. Any entry with that field is refused the same.</summary>
+    public bool LosesAField { get; init; }
+}
 
 /// <summary>Writes entries the way core's own routes do, so an endpoint is held to the same roles, field rules and hooks as any other caller.</summary>
 internal sealed class SchoolWriter(
@@ -30,20 +34,38 @@ internal sealed class SchoolWriter(
     }
 
     /// <summary>Checks one new entry and leaves the saving to the caller.</summary>
+    /// <remarks>
+    /// Core leaves out what the caller's role may not write and saves the rest. A charge without its fee would be charged
+    /// again by the next run, so here an entry is saved whole or not at all.
+    /// </remarks>
     public async Task<WriteResult> StageAsync(HttpContext http, string type, Dictionary<string, object> data, CancellationToken ct)
     {
+        var sent = data.Keys.ToList();
+        IReadOnlyList<string> lost = [];
         var request = new ContentCreateRequest
         {
             ContentType = type,
             Data = data,
-            Permitted = (r, token) => caller.MayAsync(http.User, "create", new Content { ContentType = r.ContentType, Data = r.Data }, token),
+            Permitted = async (r, token) =>
+            {
+                lost = [.. sent.Where(f => !r.Data.ContainsKey(f))];
+                return lost.Count == 0 && await caller.MayAsync(http.User, "create", new Content { ContentType = r.ContentType, Data = r.Data }, token);
+            },
         };
         http.User.TryGetUserId(out var userId);
         var errors = await creator.CheckAsync(request, userId, http, null, ct);
+        if (lost.Count > 0)
+        {
+            return new WriteResult(403, [Loses(type, lost)], null) { LosesAField = true };
+        }
+
         return errors.Count > 0
             ? new WriteResult(request.Forbidden ? 403 : 400, errors, null)
             : new WriteResult(200, [], await creator.StageAsync(request, userId, null, ct));
     }
+
+    private static string Loses(string type, IReadOnlyList<string> fields) =>
+        $"Nothing was saved. Your role may not write {string.Join(" and ", fields.Select(f => $"'{f}'"))} of '{type}', and the entry would be wrong without it. Ask whoever looks after the roles of the school.";
 
     /// <summary>Checks a change to some fields of an entry and leaves the saving to the caller.</summary>
     public async Task<WriteResult> StageChangeAsync(HttpContext http, Content entry, IReadOnlyDictionary<string, object> changes, CancellationToken ct)

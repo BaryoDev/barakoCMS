@@ -89,7 +89,7 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolEntries entries, TimeP
 
             if (built.Value is { } statement && (statement.Lines.Count > 0 || statement.EarlierYears.Family != Centavos.Zero))
             {
-                accounts.Add(new FamilyAccount(enrolment, AgedBalance.Of(statement)));
+                accounts.Add(new FamilyAccount(enrolment, AgedBalance.Of(statement), book.Posted));
             }
         }
 
@@ -110,14 +110,16 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolEntries entries, TimeP
     {
         var learners = await entries.LoadAsync(page.Select(a => Guid.Parse(a.Enrolment.LearnerId)), ct);
         var sections = await entries.LoadAsync(page.Select(a => a.Enrolment.SectionId).OfType<string>().Select(Guid.Parse), ct);
+        var others = await entries.OtherGradesChargedAsync([.. page.Select(a => (a.Enrolment, a.Posted))], ct);
         return [.. page.Select(a => new Account(
             Guid.Parse(a.Enrolment.LearnerId),
             PersonNames.Display(SchoolMapper.ToLearner(learners[Guid.Parse(a.Enrolment.LearnerId)])),
             a.Enrolment.GradeLevel.Value,
             a.Enrolment.SectionId is { } id ? new EntryReader(sections[Guid.Parse(id)], SchoolTypes.Section).RequiredText("Name") : null,
             a.Enrolment.Status.ToString(),
-            Amounts.From(a.Balance)))];
+            Amounts.From(a.Balance),
+            [.. others[a.Enrolment.Id].Select(g => g.Value)]))];
     }
 
-    private sealed record FamilyAccount(Enrolment Enrolment, AgedBalance Balance);
+    private sealed record FamilyAccount(Enrolment Enrolment, AgedBalance Balance, IReadOnlyList<PostedEntry> Posted);
 }

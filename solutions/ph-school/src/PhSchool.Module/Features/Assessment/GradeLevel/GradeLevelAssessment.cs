@@ -18,7 +18,7 @@ namespace PhSchool.Module.Features.Assessment.GradeLevel;
 
 internal sealed record AssessmentOutcome(
     IReadOnlyList<AssessedEnrolment> Assessed, IReadOnlyList<Guid> AlreadyDone, IReadOnlyList<Guid> LeftOut, IReadOnlyList<EnrolmentNotDone> NotDone,
-    IReadOnlyList<string> Problems, bool Forbidden);
+    IReadOnlyList<EnrolmentToLookAt> ChargedForAnotherGrade, IReadOnlyList<string> Problems, bool Forbidden);
 
 /// <summary>
 /// Assesses a grade level inside the batch it is resolved in. It goes on past a learner it cannot assess,
@@ -36,6 +36,7 @@ internal sealed class GradeLevelAssessment(
 
     private readonly List<EnrolmentNotDone> _notDone = [];
     private bool _forbidden;
+    private string? _losesAField;
 
     /// <summary>What a learner has on all enrolments, with what this run adds to it.</summary>
     private sealed record Book(List<PostedEntry> Ledger)
@@ -53,9 +54,7 @@ internal sealed class GradeLevelAssessment(
 
     public async Task<AssessmentOutcome> RunAsync(HttpContext http, Request req, CancellationToken ct)
     {
-        await session.BeginTransactionAsync(ct);
-        await session.QueryAsync<int>(
-            "select 1 from pg_advisory_xact_lock(hashtextextended(?, 0))", ct, $"phschool:assess:{session.TenantId}:{req.SchoolYear}:{req.GradeLevel}");
+        await SchoolLock.HoldAsync(session, SchoolLock.ChargingKey(req.SchoolYear, req.GradeLevel), ct);
 
         if (await entries.YearAsync(req.SchoolYear, ct) is not { } year)
         {
@@ -89,6 +88,12 @@ internal sealed class GradeLevelAssessment(
             {
                 assessed.Add(done);
             }
+
+            if (_losesAField is { } why)
+            {
+                // It is the same for everybody, so it is said once.
+                return Refused(why) with { Forbidden = true };
+            }
         }
 
         await many.SaveAsync(ct);
@@ -101,7 +106,18 @@ internal sealed class GradeLevelAssessment(
         var touched = assessed.ToLookup(a => a.Moved || a.Instalments > 0 || a.Charged > 0 || a.Subsidised > 0);
         return new AssessmentOutcome(
             [.. touched[true]], [.. touched[false].Select(a => a.EnrolmentId)], [.. wanted[true].Select(e => Guid.Parse(e.Id))], _notDone,
-            [.. accounts.SelectMany(a => a.Problems)], _forbidden);
+            await OfAnotherGradeAsync(accounts, ct), [.. accounts.SelectMany(a => a.Problems)], _forbidden);
+    }
+
+    /// <summary>Who moved to this grade level after being charged for another one. What of that still applies is for the school to decide.</summary>
+    private async Task<IReadOnlyList<EnrolmentToLookAt>> OfAnotherGradeAsync(IReadOnlyList<Account> accounts, CancellationToken ct)
+    {
+        var passedOver = _notDone.Select(n => n.EnrolmentId.ToString()).ToHashSet();
+        List<Account> charged = [.. accounts.Where(a => !passedOver.Contains(a.Enrolment.Id))];
+        var others = await entries.OtherGradesChargedAsync([.. charged.Select(a => (a.Enrolment, (IReadOnlyList<PostedEntry>)a.Book.Ledger))], ct);
+        return [.. charged.Where(a => others[a.Enrolment.Id].Any()).Select(a => new EnrolmentToLookAt(
+            Guid.Parse(a.Enrolment.Id), Guid.Parse(a.Enrolment.LearnerId),
+            $"This learner was charged for {string.Join(" and ", others[a.Enrolment.Id])} before in this school year. Void what no longer applies, on the account."))];
     }
 
     private static bool IsCharged(Enrolment enrolment, int gradeLevel) =>
@@ -316,6 +332,7 @@ internal sealed class GradeLevelAssessment(
     private Content? Take(Account account, WriteResult result)
     {
         _forbidden |= result.Status == 403;
+        _losesAField ??= result.LosesAField ? result.Errors[0] : null;
         account.Refuse(result.Errors);
         return result.Entry;
     }
@@ -336,7 +353,7 @@ internal sealed class GradeLevelAssessment(
         return new FeeLine(read.RequiredText("Code"), read.RequiredText("Name"), read.RequiredPesos("Amount"));
     }
 
-    private static AssessmentOutcome Refused(string problem) => new([], [], [], [], [problem], false);
+    private static AssessmentOutcome Refused(string problem) => new([], [], [], [], [], [problem], false);
 
     private static string Day(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 }

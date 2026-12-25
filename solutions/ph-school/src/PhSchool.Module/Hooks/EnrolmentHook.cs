@@ -22,6 +22,8 @@ internal sealed class EnrolmentHook(IDocumentSession session, EnrolmentChecks ch
     // Set by a step only, so an enrolment never says a learner left while its status says otherwise.
     private static readonly string[] SetByAStep = ["AssessedOn", "EnrolledOn", "CompletedOn", "LeftOn", "LeaveReason", EnrolmentMoves.UndoReason];
 
+    internal const string ChangedSince = "This enrolment was changed after you opened it. Open it again and make your change there.";
+
     public override string ContentType => SchoolTypes.Enrolment;
 
     protected override async Task<IReadOnlyList<string>> CheckAsync(IContentHookContext context, EntryReader entry, CancellationToken ct)
@@ -66,7 +68,9 @@ internal sealed class EnrolmentHook(IDocumentSession session, EnrolmentChecks ch
             return errors;
         }
 
-        errors.AddRange(Changed(before, entry, SetByAStep).Where(f => before.Text(f) is null || entry.Text(f) is null).Select(OnlyByAStep));
+        // A page sends every field it showed. Without one that a step has set, it was opened before that step.
+        var changed = Changed(before, entry, SetByAStep).ToList();
+        errors.AddRange(changed.Exists(f => entry.Text(f) is null) ? [ChangedSince] : changed.Where(f => before.Text(f) is null).Select(OnlyByAStep));
         if (Changed(before, entry, "Section", "GradeLevel").Any())
         {
             errors.AddRange(await checks.SeatAsync(enrolment, entry, ct));
