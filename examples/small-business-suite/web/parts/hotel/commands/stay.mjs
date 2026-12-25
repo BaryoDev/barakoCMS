@@ -88,7 +88,7 @@ async function roomsToClean(store, booking, used, day) {
   const rooms = [...lastOf].filter(([, night]) => isNew(night));
   const earlier = rooms.filter(([, night]) => night < last);
   if (earlier.length === 0) return rooms.map(([room]) => room);
-  const [states, tonight] = await Promise.all([Promise.all(earlier.map(([room]) => roomState(store, room))), heldOn(store, [addDays(day, -1), day])]);
+  const [states, tonight] = await Promise.all([Promise.all(earlier.map(([room]) => roomState(store, room))), heldOn(store, earlier.map(([room]) => room), [addDays(day, -1), day])]);
   const others = new Set(tonight.filter((n) => n.Booking !== booking.id).map((n) => n.Room));
   const untouched = earlier.filter(([room, night], i) => !others.has(room) && (!states[i] || dayOf(states[i].At) <= night));
   return [...rooms.filter(([, night]) => night === last), ...untouched].map(([room]) => room);

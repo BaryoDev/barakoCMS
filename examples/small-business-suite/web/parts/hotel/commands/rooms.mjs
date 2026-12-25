@@ -5,24 +5,25 @@ import {
 import { holdNight, releaseNight } from './history.mjs';
 
 export const MOST_NIGHTS = 45;
-const NIGHTS_LIMIT = 20_000;
 const NOT_READY = { Dirty: 'is not cleaned yet', Cleaning: 'is still being cleaned', OutOfOrder: 'is out of order' };
 const STATES = ['Clean', 'Dirty', 'Cleaning', 'Inspected', 'OutOfOrder'];
 
 export const nightsOf = (arrival, departure) => (departure > arrival ? eachDay(arrival, addDays(departure, -1)) : []);
 
-export async function heldOn(store, days) {
-  if (days.length === 0) return Object.assign([], { capped: false });
+/** The nights held in these rooms on these days. Each room is asked for by itself: the server looks up one more entry for every night it lists. */
+export async function heldOn(store, rooms, days) {
+  if (days.length === 0) return [];
   const wanted = new Set(days);
   const ordered = [...wanted].sort();
-  const found = await listAll(store, 'roomNight', { where: { Night: { gte: ordered[0], lte: ordered.at(-1) } }, state: 'Held', limit: NIGHTS_LIMIT });
-  return Object.assign(found.filter((night) => wanted.has(night.Night)), { capped: found.capped });
+  const Night = { gte: ordered[0], lte: ordered.at(-1) };
+  const found = await Promise.all([...new Set(rooms)].map((Room) => listAll(store, 'roomNight', { where: { Room, Night }, state: 'Held' })));
+  return found.flat().filter((night) => wanted.has(night.Night));
 }
 
 /** Says which nights are taken. The store's own rule still decides when two people save at once. */
 export async function mustBeFree(store, rooms, days, field = 'rooms') {
   const wanted = new Map(rooms.map((room) => [room.id, room]));
-  const taken = (await heldOn(store, days)).filter((night) => wanted.has(night.Room));
+  const taken = await heldOn(store, [...wanted.keys()], days);
   if (taken.length === 0) return;
   const text = [...wanted.values()].map((room) => {
     const days_ = taken.filter((n) => n.Room === room.id).map((n) => n.Night).sort();
