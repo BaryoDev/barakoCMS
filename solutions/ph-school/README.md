@@ -31,6 +31,11 @@ it tries one class for one term, is in [docs/first-term.md](docs/first-term.md).
 You need Docker Desktop (Windows or Mac) or Docker with the compose plugin (Linux), about 5 GB of
 free disk space, and the internet for the first start. In a terminal, go to this folder's `run` folder.
 
+A computer with 8 GB of memory is enough, with 4 GB of it for Docker (Docker Desktop: **Settings**, **Resources**). The program and the
+database may each take 1 GB and are stopped and started again when they want more. We tried that with one school of 2,500 learners and
+500,000 attendance marks: two voucher checks and an export at once took 600 MB, and a backup, a restore and an update went
+through too. For a much bigger school put `SCHOOL_MEMORY=2g` and `DATABASE_MEMORY=2g` in a file named `.env` in the `run` folder.
+
 | To do this | Type this |
 | --- | --- |
 | Start it. The first time takes several minutes. | `docker compose up --build --detach --wait` |
