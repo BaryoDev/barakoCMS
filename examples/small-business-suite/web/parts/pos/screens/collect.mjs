@@ -1,4 +1,5 @@
 import { html, Button, Choice, Columns, Dialog, Form, MoneyInput, Notice, Stack, TextInput, checkMoney, dec, money, useForm, useLoad, useRef } from '../../../shell/kit.mjs';
+import { newPayment, savedSoFar, takeAll } from '../../shared/in-parts.mjs';
 import { above } from './common.mjs';
 import { collectNoted } from './noted.mjs';
 import { standingOf, stillOwed } from './still-owed.mjs';
@@ -24,6 +25,7 @@ export function CollectDialog({ store, ctx, run, me, methods, customer, sale, na
   const offered = moneyMethods(methods);
   const methodOf = (id) => offered.find((m) => m.id === id);
   const cashBox = useRef(null);
+  const so = useRef(newPayment()).current;
   const { value: standing } = useLoad(() => standingOf(store, customer, ctx), [store, customer]);
   const form = useForm({
     initial: { method: offered[0]?.id ?? '', amount: dec(owed).toFixed(2), tendered: '', reference: '', bank: '', chequeNumber: '' },
@@ -33,17 +35,22 @@ export function CollectDialog({ store, ctx, run, me, methods, customer, sale, na
     }),
     submit: async (v) => {
       const cash = methodOf(v.method).Kind === 'Cash';
-      await run(collectNoted, { customer, ...(sale && { sale }), by: me?.id, method: v.method, amount: v.amount, ...(cash ? { tendered: v.tendered } : { reference: v.reference.trim(), bank: v.bank.trim(), chequeNumber: v.chequeNumber.trim() }) }, {
-        saved: ({ result: r }) => ({ title: `${money(r.amount, { currency: true })} collected from ${name}`, detail: [above(r.change) && `Give ${money(r.change, { currency: true })} change.`, stillOwed({ standing, amount: r.amount, left: r.left, onSale: Boolean(sale) })].filter(Boolean).join(' ') }),
+      // After a refusal in the middle others may have paid or bought meanwhile.
+      const before = { taken: so.taken, standing: so.paid.length > 0 ? await standingOf(store, customer, ctx) : standing };
+      await takeAll(run, collectNoted, { customer, ...(sale && { sale }), by: me?.id, method: v.method, amount: v.amount, ...(cash ? { tendered: v.tendered } : { reference: v.reference.trim(), bank: v.bank.trim(), chequeNumber: v.chequeNumber.trim() }) }, {
+        so, onPart: form.set,
+        saved: ({ result: r }) => ({ title: `${money(r.amount, { currency: true })} collected from ${name}`, detail: [above(r.change) && `Give ${money(r.change, { currency: true })} change.`, stillOwed({ standing: before.standing, amount: dec(r.amount).sub(before.taken), left: r.left, onSale: Boolean(sale) })].filter(Boolean).join(' ') }),
       });
       onClose();
     },
   });
   const v = form.values;
+  const partly = !form.busy && savedSoFar(so, (amount) => money(amount, { currency: true }));
   const method = methodOf(v.method);
   const exact = () => { form.set({ tendered: v.amount }); cashBox.current?.focus(); };
   const change = method?.Kind === 'Cash' && readable(v.tendered) && readable(v.amount) ? dec(v.tendered).sub(dec(v.amount)) : null;
   return html`<${Dialog} open title=${`Collect from ${name}`} onClose=${onClose}><${Form} form=${form} big submitLabel="Save the payment" onCancel=${onClose}><${Stack}>
+    ${partly && html`<${Notice} tone="wait" live title=${partly.title}>${partly.body}<//>`}
     <${Notice} tone="info" title=${`${money(owed, { currency: true })} is owed`}>${sale ? 'On this sale.' : 'The oldest sale is paid first.'}<//>
     <${Choice} label="Paid by" required options=${offered.map((m) => ({ value: m.id, label: m.Name }))} ...${form.field('method')} onValue=${chooseWay(form)} />
     <${MoneyInput} label="Amount to pay" big required min="0" ...${form.field('amount')} />

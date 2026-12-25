@@ -9,6 +9,7 @@ import { collectOwed } from '../../web/parts/books/screens/owed.mjs';
 import * as stock from '../../web/parts/inventory/commands.mjs';
 import * as till from '../../web/parts/pos/commands.mjs';
 import { withApproval } from '../../web/parts/shared/approval.mjs';
+import { takeAll } from '../../web/parts/shared/in-parts.mjs';
 import { approveLateShift } from '../../web/parts/shared/late-shift.mjs';
 import { keepBalances } from '../../web/parts/shared/keep-balances.mjs';
 import { ID_CARDS, SUPPLIERS, makeCustomers, makeGoods } from './goods.mjs';
@@ -234,6 +235,19 @@ export class Shop {
     } finally {
       this.store.user = before;
     }
+  }
+
+  /** One payment that is saved in as many parts as it needs, as the screens do it. `onSaved(part)` is told of each part. Gives the result of all of it. */
+  payInParts(name, input, onSaved, { user = OWNER, shift = null } = {}) {
+    const run = async (command, sent) => {
+      this.tick(this.chance.from(5, 25));
+      const made = await this.timed(name, () => this.#run(name, sent, user, shift));
+      this.commandsRun++;
+      this.count(name);
+      await onSaved(made);
+      return made;
+    };
+    return takeAll(run, commands[name], input);
   }
 
   /** What must be refused, with the words that say why. */

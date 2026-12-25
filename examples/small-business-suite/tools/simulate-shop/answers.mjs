@@ -316,7 +316,7 @@ const goods = {
     shape: ({ opening, rows, closing }) => ({ opening: [thousandths(opening.qty), cents(opening.value)], rows: rows.map((row) => [row.date, row.kind, thousandths(row.in) - thousandths(row.out), cents(row.value), cents(row.costFix), thousandths(row.balance), cents(row.valueAfter)]), closing: [thousandths(closing.qty), cents(closing.value)] }),
     own: (record, { level, from, to }) => own.card(record, level.key, from, to),
   },
-  checkStock: { read: (store) => stock.checkStock(store), shape: ({ rows, checked, movements }) => ({ rows, checked, movements }), own: (record) => ({ rows: [], checked: record.levels.size, movements: record.moves.length }) },
+  checkStock: { read: (store) => stock.checkStock(store), shape: ({ rows, checked, movements, since }, args, { record }) => ({ rows, checked, movements: movements + (since ? record.moves.filter(({ date }) => date <= since).length : 0) }), own: (record) => ({ rows: [], checked: record.levels.size, movements: record.moves.length }) },
   toOrder: { read: (store) => stock.reorder(store), shape: ({ rows }) => by(rows, (row) => row.item, (row) => ({ ...pieces(row, ['qty', 'onOrder', 'expected', 'suggested']), lastCost: costOf(row.lastCost) })), own: (record) => own.toOrder(record) },
   orders: {
     read: (store) => stock.purchaseOrders(store), own: (record) => own.orders(record),

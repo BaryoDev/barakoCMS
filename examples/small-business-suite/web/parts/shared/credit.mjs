@@ -2,7 +2,7 @@
 import { ZERO, sumOf } from '../hotel/commands/common.mjs';
 import { stayAccounts } from '../hotel/commands/accounts.mjs';
 import { customerIds } from '../hotel/commands/customers.mjs';
-import { openAccounts } from '../pos/commands/money.mjs';
+import { openAccounts } from '../pos/open-accounts.mjs';
 
 /** Entries joined into this customer count too. A small package may have only one of the two. */
 export async function owedOnAccount(store, customer) {

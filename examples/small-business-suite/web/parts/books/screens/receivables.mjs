@@ -1,9 +1,10 @@
 import {
   html, Screen, Button, Checkbox, Choice, Columns, DataTable, DateInput, DateRange, Dialog, Empty, Form, KeyFigure, KeyFigures, Loading, MoneyInput, Notice, Panel, SheetRows, SheetTable, Stack, TextInput,
-  useForm, useLoad, useKept, useState, checkMoney, dec, isDay, money, showDate, today,
+  useForm, useLoad, useKept, useRef, useState, checkMoney, dec, isDay, money, showDate, today,
 } from '../../../shell/kit.mjs';
 import { countOf } from '../../../engine/whole.mjs';
 import { PaperTable } from '../../hotel/screens/paper-table.mjs';
+import { newPayment, savedSoFar, takeAll } from '../../shared/in-parts.mjs';
 import { useKeeping } from '../../shared/keep-balances.mjs';
 import { owedColumns, owedPaper } from '../../shared/owed-columns.mjs';
 import { plural, typed } from './common.mjs';
@@ -83,6 +84,7 @@ function Shares({ items, form }) {
 
 function CollectDialog({ run, account, methods, drawer, onClose }) {
   const items = payable(account);
+  const so = useRef(newPayment()).current;
   const owedOn = ({ without }) => items.filter(({ key }) => !without.includes(key)).reduce((sum, item) => sum.add(item.owed), dec(0));
   const form = useForm({
     draft: `books-collect-${account.id}`,
@@ -90,14 +92,18 @@ function CollectDialog({ run, account, methods, drawer, onClose }) {
     submit: async ({ without, ...values }) => {
       const cash = methods.find(({ id }) => id === values.method).kind === 'Cash';
       const input = { customer: account.id, method: values.method, amount: values.amount, note: values.note.trim(), only: items.map(({ key }) => key).filter((key) => !without.includes(key)), ...(cash ? { tendered: values.tendered || undefined } : { reference: values.reference.trim(), bank: values.bank.trim(), chequeNumber: values.chequeNumber.trim() }) };
-      await run(collectOwed, input, { saved: ({ result }) => ({ title: `${php(result.amount)} received from ${account.name}`, detail: [result.change > 0 && `Give ${php(result.change)} change.`, result.left > 0 ? `${php(result.left)} is still owed.` : 'Nothing is owed any more.', 'A mistake is taken back from the record it was paid on.'].filter(Boolean).join(' ') }) });
+      await takeAll(run, collectOwed, input, { so, onPart: form.set, saved: ({ result }) => ({ title: `${php(result.amount)} received from ${account.name}`, detail: [result.change > 0 && `Give ${php(result.change)} change.`, result.left > 0 ? `${php(result.left)} is still owed.` : 'Nothing is owed any more.', 'A mistake is taken back from the record it was paid on.'].filter(Boolean).join(' ') }) });
+      // The draft holds what was still to be taken before the last save.
+      form.reset();
       onClose();
     },
   });
   const { values } = form;
+  const partly = !form.busy && savedSoFar(so, php);
   const method = methods.find(({ id }) => id === values.method);
   const change = method?.kind === 'Cash' && values.tendered ? typed(values.tendered).sub(typed(values.amount)) : null;
   return html`<${Dialog} open title=${`Payment from ${account.name}`} onClose=${onClose}><${Form} form=${form} submitLabel=${`Save the payment of ${php(typed(values.amount))}`} onCancel=${onClose}><${Stack}>
+    ${partly && html`<${Notice} tone="wait" live title=${partly.title}>${partly.body}<//>`}
     <${MoneyInput} label="Amount to pay" hint="Less than what is owed is a part payment." big required ...${form.field('amount')} />
     ${items.length > 1 ? html`<${Shares} ...${{ items, form }} />` : html`<p>For ${items[0].number} ${items[0].what}, ${php(items[0].owed)} owed.</p>`}
     <${Choice} label="Paid by" required options=${methods.map(({ id, name }) => ({ value: id, label: name }))} ...${form.field('method')} />

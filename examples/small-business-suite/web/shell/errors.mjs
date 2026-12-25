@@ -19,7 +19,7 @@ const OFFLINE = {
 
 // The words cover reading and saving, because nobody knows here which of the two it was.
 const SLOW = {
-  title: 'The server is slow and did not answer', detail: 'If you were saving, it is not saved yet.',
+  title: 'The server is slow and did not answer', detail: 'If you were saving, it is perhaps not saved yet.',
   todo: `${STILL_HERE} Press the same button again. Do not enter it a second time: the same entry is not saved twice.`, retry: true,
 };
 

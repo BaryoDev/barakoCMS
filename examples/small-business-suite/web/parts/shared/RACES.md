@@ -43,6 +43,17 @@ Two steps for asking and taking are needed: the rules of a step are checked befo
 - The hotel's commands use `onBill` in `web/parts/hotel/commands/save.mjs`, with `After`.
 - Tests that write steps by hand need `inTurn` too.
 
+## One payment for many sales
+
+A payment that covers many sales takes the turn of each of them: three steps, and one for the money. A save holds 100 steps, so that is 25 sales. One turn on
+the customer in their place would be fewer steps, but a void, a return or a payment of one sale waits for the turn of that sale only, and so does the till
+of an older edition. They would no longer wait for each other.
+
+`takeAll` in `in-parts.mjs` sends as many saves as it needs, one after another, the oldest sales first. Each is complete in itself, with its own payment
+entries, and has the checks of a payment of 25 sales or fewer. The next save gets the list of the sales that are still to be paid, so a sale is never in two of them, also
+when nothing of the first can be seen yet. When one is refused, the dialog says what was saved and holds only the rest (`tests/pay-in-parts.test.mjs`,
+`tests/pay-in-parts-server.test.mjs`).
+
 ## State
 
 In the package: the type `turn`; every payment and its void (`in-turn`, `void-in-turn`: the shift, and the booking or the sale it is for); the close of a

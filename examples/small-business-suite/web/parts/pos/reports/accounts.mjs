@@ -3,7 +3,8 @@ import { byId, cmp, dec, getOne, listAll, nameFrom, namedBy, stored, sumOf, toda
 import { ageOf, agesOf } from '../../inventory/ages.mjs';
 import { owedOnAccount } from '../../shared/credit.mjs';
 import { heldTickets, openLayaways } from '../../shared/open-sales.mjs';
-import { creditLeft, loadSale, openAccounts, positionOf } from '../commands/money.mjs';
+import { creditLeft, moneyIn } from '../commands/money.mjs';
+import { openAccounts } from '../open-accounts.mjs';
 import { customerName, group } from './sales.mjs';
 
 /** Open sales on account at the end of a day, by customer and by how long they have been due: { date, customer }. */
@@ -55,7 +56,8 @@ export async function layaways(store) {
   const open = await openLayaways(store);
   const named = await namedBy(store, 'customer', open.map((sale) => sale.Customer));
   const rows = await Promise.all(open.map(async (sale) => {
-    const paid = positionOf(await loadSale(store, sale.id)).deposit;
+    // Nothing is handed over yet and nothing came back, so the money is all there is.
+    const paid = moneyIn(await listAll(store, 'payment', { where: { Sale: sale.id } }));
     const { lines, total } = sale.Basket;
     return {
       id: sale.id, number: sale.Number, date: sale.BusinessDate, pickUpBy: sale.PickUpBy ?? null, customer: sale.Customer, name: nameFrom(named, sale.Customer, customerName),

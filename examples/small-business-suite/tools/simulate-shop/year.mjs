@@ -140,7 +140,7 @@ export class Year {
       [1.2, () => till.collect(shop, shift)], [0.7, () => till.returnGoods(shop, shift, till.soldBefore(shop, shift, { old: chance.is(0.3) }))], [0.4, () => till.voidSale(shop, shift)], [0.6, () => till.holdTicket(shop, shift)],
       [0.6, () => till.finishTicket(shop, shift)], [0.25, () => till.startLayaway(shop, shift)], [0.4, () => till.goOnWithLayaway(shop, shift)], [0.4, () => stockroom.paySupplier(shop, shift)], [0.3, () => office.payVoucher(shop, shift)],
       [0.35, () => office.bringToBank(shop, shift)], [0.3, () => stockroom.adjust(shop)], [0.12, () => stockroom.useGoods(shop)], [0.3, () => stockroom.openPack(shop)], [0.15, () => stockroom.sendBack(shop)],
-      [0.08, () => stockroom.count(shop, () => till.sellOne(shop, shift, { count: 4 }))], [0.12, () => this.#keepWhileSelling(shift)],
+      [0.08, () => stockroom.count(shop, () => till.sellOne(shop, shift, { count: 4 }))], [0.12, () => this.#keepWhileSelling(shift)], [0.05, () => till.payTheMonth(shop, shift)],
     ];
     for (const [aDay, happens] of events) if (often(aDay)) await happens();
   }

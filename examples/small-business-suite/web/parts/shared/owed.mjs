@@ -39,7 +39,7 @@ const hotel = {
     const what = { Stay: 'Stay, charged to account', Payment: 'Received on account', 'Taken off': 'Taken off the account' };
     return rows.map((row) => ({ ...row, what: what[row.what], detail: [row.what === 'Stay' && row.guest, row.reference].filter(Boolean).join(', '), go: ['hotel-bill', { id: row.booking }] }));
   },
-  async collect(store, { item, ...payment }, ctx) {
+  async collect(store, { items: [item], ...payment }, ctx) {
     const { collectAccount } = await import('../hotel/commands/payments.mjs');
     return collectAccount(store, { ...payment, customer: item.customer, booking: item.id }, ctx);
   },
@@ -58,9 +58,10 @@ const till = {
     const what = { Sale: 'Goods, charged to account', Payment: 'Received on account', Return: 'Goods returned' };
     return found.flatMap(({ rows }) => rows.map((row) => ({ ...row, what: what[row.what], detail: row.reference })));
   },
-  async collect(store, { item, ...payment }, ctx) {
+  together: true,
+  async collect(store, { items, ...payment }, ctx) {
     const { collect } = await import('../pos/commands/after-sale.mjs');
-    return collect(store, { ...payment, sale: item.id, customer: item.customer }, ctx);
+    return collect(store, { ...payment, sales: items.map(({ id }) => id), customer: items[0].customer }, ctx);
   },
 };
 
@@ -91,7 +92,7 @@ const projects = {
     }))));
     return found.flat();
   },
-  async collect(store, { item, method, amount, reference, chequeNumber }, ctx) {
+  async collect(store, { items: [item], method, amount, reference, chequeNumber }, ctx) {
     const { collect } = await import('../construction/commands/billing.mjs');
     const kind = (store.definition('payMethod') ? (await store.list('payMethod')).find(({ id }) => id === method)?.data.Kind : null) ?? method;
     return collect(store, { project: item.id, amount, method: kind, reference: reference || chequeNumber }, ctx);

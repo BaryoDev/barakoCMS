@@ -2,7 +2,7 @@
   "version": 1,
   "package": {
     "name": "small-business-construction",
-    "version": "0.3.52",
+    "version": "0.3.53",
     "title": "Construction, stock and books",
     "requires": {
       "core": ">=5.0.0"

@@ -4,7 +4,8 @@
 //
 //   node tools/build-package.mjs
 //   (start a server with the settings in package/dist/self-transitions.example.txt)
-//   SUITE_PASSWORD=... node tools/rush.mjs --url http://127.0.0.1:5160 [--as clerk|owner|admin] [--seed 1] [--clerks 200] [--crowd 50] [--only pay,refund]
+//   SUITE_PASSWORD=... node tools/rush.mjs --url http://127.0.0.1:5160 [--as clerk|owner|admin] [--seed 1] [--clerks 200] [--crowd 50] [--desks 20]
+//     [--only pay,refund]
 //
 // It makes its own rooms and bookings each time, so it can run again on the same server.
 
@@ -16,6 +17,7 @@ import { parseArgs } from 'node:util';
 import { ApiStore } from '../web/engine/api-store.mjs';
 import { CommandError } from '../web/engine/errors.mjs';
 import { run } from '../web/engine/run.mjs';
+import { isUncertain } from '../web/shell/errors.mjs';
 import * as commands from '../web/parts/hotel/commands.mjs';
 import { ACCOUNTS, CODES } from '../web/parts/books/chart.mjs';
 import { trialBalance } from '../web/parts/books/reports.mjs';
@@ -33,6 +35,8 @@ const plus = (day, count) => dateOf(Date.parse(`${day}T00:00:00+08:00`) + count 
 const cents = (amount) => Math.round(amount * 100);
 const sum = (rows, amount) => rows.reduce((total, row) => total + amount(row), 0);
 const PRICE = 112000;
+// As many as may book in the same moment without one error. docs/known-limits.md says what was measured.
+const DESKS = 20;
 const REFUSALS = new Set([400, 409, 422]);
 const TECHNICAL = /^The rule '|moves \w+ to \w+|answered \d|exception|concurren|undefined|\bnull\b|unexpected|constraint|stream|steps\[|[0-9a-f]{8}-[0-9a-f]{4}/i;
 
@@ -48,9 +52,10 @@ export class Rush {
   findings = [];
   reports = [];
   requests = 0;
+  longest = 0;
 
-  constructor({ baseUrl, password, username = 'admin', as = 'clerk', seed = 1, clerks = 200, crowd = 50, roomCount = 40, sends = 1 }) {
-    Object.assign(this, { roomCount, sends, baseUrl, password, username, as, clerks, crowd, pick: chance(seed), today: dateOf(Date.now()), mark: randomUUID().slice(0, 6), ids: {} });
+  constructor({ baseUrl, password, username = 'admin', as = 'clerk', seed = 1, clerks = 200, crowd = 50, desks = DESKS, roomCount = 40, sends = 1 }) {
+    Object.assign(this, { roomCount, sends, baseUrl, password, username, as, clerks, crowd, desks, pick: chance(seed), today: dateOf(Date.now()), mark: randomUUID().slice(0, 6), ids: {} });
   }
 
   // Set-up
@@ -105,21 +110,33 @@ export class Rush {
     return this.second;
   }
 
-  /** Each clerk works on a device of their own: another store object on the same sign-in. */
-  device(store = this.crew) {
+  /** Each clerk works on a device of their own: another store object on the same sign-in. `asInTheSuite` stops waiting as early as the suite does. */
+  device(store = this.crew, { asInTheSuite = false } = {}) {
     // With more than one send, what met a server that is too busy goes out again under the same key, as the queue of the suite does
     const counting = async (...args) => {
       for (let left = this.sends; ; left--) {
         this.requests += 1;
-        const response = await fetch(...args);
+        const began = Date.now();
+        const response = await fetch(...args).finally(() => { this.longest = Math.max(this.longest, Date.now() - began); });
         const isBusy = response.status >= 500 || (response.status === 409 && (await response.clone().text()).includes('still in progress'));
         if (!isBusy || left <= 1) return response;
         await new Promise((resolve) => setTimeout(resolve, 1000));
         this.resent = (this.resent ?? 0) + 1;
       }
     };
-    const own = new ApiStore({ baseUrl: this.baseUrl, packageDocument, fetch: counting, timeoutMs: 120_000 });
+    const own = new ApiStore({ baseUrl: this.baseUrl, packageDocument, fetch: counting, ...(!asInTheSuite && { timeoutMs: 120_000 }) });
     own.resume(store.session);
+    // What was on its way when an error came, so that it can be sent again exactly as it was
+    const { send } = own;
+    own.send = async (body, key) => {
+      own.unanswered = { body, key };
+      const answer = await send.call(own, body, key).catch((error) => {
+        if (!isUncertain(error)) own.unanswered = null;
+        throw error;
+      });
+      own.unanswered = null;
+      return answer;
+    };
     return own;
   }
 
@@ -165,16 +182,17 @@ export class Rush {
     this.reports.push({ load: loadavg()[0], scene: 'one booking with nobody else', count: 1, passed: 1, seconds: (Date.now() - at) / 1000, slowest: (Date.now() - at) / 1000, messages: {}, note: `${this.requests} requests` });
   }
 
-  /** Everybody at once. Whoever is refused must get an answer in words, and never a server error. */
-  async together(scene, count, act) {
+  /** Everybody at once. Whoever is refused must get an answer in words, and never a server error, unless `mayFail` says that there are more than the server takes. */
+  async together(scene, count, act, { mayFail = false, asInTheSuite = () => false } = {}) {
     const started = Date.now();
     this.requests = 0;
+    this.longest = 0;
     const answers = await Promise.all(Array.from({ length: count }, async (_, index) => {
-      const at = Date.now();
+      const [at, store] = [Date.now(), this.device(undefined, { asInTheSuite: asInTheSuite(index) })];
       try {
-        return { index, result: await act(index, this.device()), ms: Date.now() - at };
+        return { index, store, result: await act(index, store), ms: Date.now() - at };
       } catch (error) {
-        return { index, error, ms: Date.now() - at };
+        return { index, store, error, ms: Date.now() - at };
       }
     }));
     const refused = answers.filter((answer) => answer.error);
@@ -183,11 +201,12 @@ export class Rush {
       const kind = error instanceof CommandError ? 'command' : `server ${error.status ?? error.name}`;
       const text = `${kind}: ${error.message.replaceAll(this.mark, 'x').replace(/\d+(,\d+)*(\.\d+)?/g, '#').replace(/(# [A-Z][a-z]{2}( #)?(, )?)+/g, '(days)')}`;
       messages[text] = (messages[text] ?? 0) + 1;
+      if (mayFail && isUncertain(error)) continue;
       if (!(error instanceof CommandError) && !REFUSALS.has(error.status)) this.differs(scene, `an answer that is not a refusal: ${error.status ?? error.name}`, error.message);
       else if (TECHNICAL.test(error.message) || error.message.trim() === '') this.differs(scene, 'a message a clerk cannot act on', error.message);
     }
     const slowest = Math.max(...answers.map((answer) => answer.ms));
-    this.reports.push({ load: loadavg()[0], scene, count, passed: count - refused.length, seconds: (Date.now() - started) / 1000, slowest: slowest / 1000, messages, note: `${Math.round(this.requests / count)} requests each` });
+    this.reports.push({ load: loadavg()[0], scene, count, passed: count - refused.length, seconds: (Date.now() - started) / 1000, slowest: slowest / 1000, messages, note: `${Math.round(this.requests / count)} requests each, the longest ${(this.longest / 1000).toFixed(1)} s` });
     return answers;
   }
 
@@ -201,7 +220,7 @@ export class Rush {
   async scenes(only, tell = () => {}) {
     const all = {
       alone: () => this.alone(),
-      book: () => this.bookTheSameRooms(), pay: () => this.payOnce(), split: () => this.payInParts(), deposit: () => this.returnOnce(), refund: () => this.refundOnce(),
+      desks: () => this.bookAtTheDesks(), book: () => this.bookInACrowd(), pay: () => this.payOnce(), split: () => this.payInParts(), deposit: () => this.returnOnce(), refund: () => this.refundOnce(),
       leave: () => this.leaveOnce(), move: () => this.moveToOneRoom(), shift: () => this.oneDrawer(), charge: () => this.chargeWhileLeaving(),
       close: () => this.payWhileClosing(), pairs: () => this.pairs(), end: () => this.arriveOrCancel(), sell: () => this.sellTheSameStock(), post: () => this.postOnce(), ledgers: () => this.ledgers(), numbers: () => this.numbers(),
     };
@@ -212,47 +231,115 @@ export class Rush {
     }
   }
 
-  async bookTheSameRooms() {
-    const { rooms, pick, today, clerks } = this;
-    const scene = 'book overlapping stays';
-    const first = plus(today, 1);
+  /** As many as a small business has, three times over. Not one of them may see an error. */
+  async bookAtTheDesks() {
+    for (let round = 0; round < 3; round++) await this.bookTheSameRooms(`book overlapping stays, ${this.desks} at once`, this.desks, { from: 100 + 20 * round });
+  }
+
+  /**
+   * More than the server takes. An error is only counted, but when the server says so it must be true that nothing was saved, and the second press must
+   * work. When a device stops waiting nobody can say whether it was saved, and then the second press must find it. Every other device waits longer than
+   * the suite does, or hardly any of them would hear the server's own error.
+   */
+  bookInACrowd() {
+    return this.bookTheSameRooms(`book overlapping stays, ${this.clerks} at once`, this.clerks, { from: 1, mayFail: true });
+  }
+
+  /** `from` says how many days from today the stays begin, so that each crowd has nights of its own. */
+  async bookTheSameRooms(scene, count, { from, mayFail = false }) {
+    const { rooms, pick, today } = this;
+    const mark = `Rush-${this.mark}-${from}-`;
+    const first = plus(today, from);
     const ten = rooms.slice(0, 10);
-    const wanted = Array.from({ length: clerks }, (_, i) => {
-      const from = pick(0, 13);
-      const start = pick(0, 9);
-      return { name: `Rush-${this.mark}-${i}`, rooms: Array.from({ length: pick(1, 3) }, (_, n) => ten[(start + n) % 10]), arrival: plus(first, from), nights: pick(1, 5), deposit: pick(0, 1) === 1 ? pick(100, 999) : 0 };
+    const wanted = Array.from({ length: count }, (_, i) => {
+      const [after, start] = [pick(0, 13), pick(0, 9)];
+      const [chosen, nights] = [Array.from({ length: pick(1, 3) }, (_, n) => ten[(start + n) % 10]), pick(1, 5)];
+      return { name: `${mark}${i}-`, rooms: chosen, arrival: plus(first, after), nights, deposit: pick(0, 1) === 1 ? pick(100, 999) : 0 };
     });
-    const answers = await this.together(scene, clerks, (i, store) => {
+    const book = (i, store) => {
       const { name, rooms: chosen, arrival, nights, deposit } = wanted[i];
       const input = { arrival, departure: plus(arrival, nights), checkInNow: false, source: 'Phone', deposit: deposit ? { method: this.ids.Cash, amount: deposit } : null };
       return this.do('book', this.guest(chosen, nights, { name, input }), { store });
-    });
-    const wins = this.wins(answers);
+    };
+    const kept = async () => (await this.owner.list('booking')).filter((booking) => booking.data.GuestName?.includes(mark));
+    const answers = await this.together(scene, count, book, { mayFail, asInTheSuite: (i) => !mayFail || i % 2 === 0 });
+    const report = this.reports.at(-1);
+    const wins = this.wins(answers).map(({ index, result }) => ({ index, booking: result.booking }));
     if (wins.length === 0) return this.differs(scene, 'nobody could book', '');
+    const failed = answers.filter(({ error }) => error && isUncertain(error));
+    if (failed.length > 0) wins.push(...await this.pressAgain(scene, failed, { book, report, isKept: (rows, i) => rows.some((row) => row.data.GuestName.includes(wanted[i].name)), kept }));
 
-    const held = (await Promise.all(ten.map((room) => this.owner.list('roomNight', { where: { Room: room }, state: 'Held' })))).flat();
+    const last = plus(first, 20);
+    const held = (await Promise.all(ten.map((room) => this.owner.list('roomNight', { where: { Room: room }, state: 'Held' })))).flat().filter(({ data }) => data.Night >= first && data.Night < last);
     const places = held.map((night) => `${night.data.Room} ${night.data.Night}`);
     this.same(scene, 'a room-night with two holders', new Set(places).size, places.length);
     this.same(scene, 'nights held', sum(wins, ({ index }) => wanted[index].nights * wanted[index].rooms.length), held.length);
-    for (const { index, result } of wins) {
+    for (const { index, booking } of wins) {
       const { nights, rooms: chosen, deposit } = wanted[index];
-      const folio = await this.folio(result.booking);
+      const folio = await this.folio(booking);
       this.same(scene, 'nights, charges, total and deposit of one booking', [nights * chosen.length, nights * chosen.length, nights * chosen.length * PRICE, deposit * 100],
         [folio.nights.length, folio.lines.length, sum(folio.lines, (line) => cents(line.data.LineTotal)), sum(folio.payments, (payment) => cents(payment.data.Amount))]);
       this.same(scene, 'each charge belongs to a night', folio.nights.map((night) => night.id).sort(), folio.lines.map((line) => line.data.RoomNight).sort());
     }
     // Nothing may be left of a refused one: the guest is made in the same batch
-    const customers = (await this.owner.list('customer')).filter((customer) => customer.data.LastName.startsWith(`Rush-${this.mark}`));
+    const customers = (await this.owner.list('customer')).filter((customer) => customer.data.LastName.startsWith(mark));
     this.same(scene, 'guests of refused bookings were kept', wins.length, customers.length);
-    const bookings = (await this.owner.list('booking')).filter((booking) => booking.data.GuestName?.includes(`Rush-${this.mark}`));
-    this.same(scene, 'bookings kept', wins.length, bookings.length);
+    this.same(scene, 'bookings kept', wins.map(({ booking }) => booking).sort(), (await kept()).map(({ id }) => id).sort());
     const isFree = (want) => want.rooms.every((room) => Array.from({ length: want.nights }, (_, n) => `${room} ${plus(want.arrival, n)}`).every((place) => !places.includes(place)));
-    const lost = answers.filter((answer) => answer.error && isFree(wanted[answer.index]));
-    this.reports.at(-1).note += `; ${lost.length} of the refused stays were still free at the end`;
-    for (const { index } of lost.slice(0, 1)) {
-      const { name, rooms: chosen, arrival, nights } = wanted[index];
+    const lost = wanted.filter((want, i) => !wins.some(({ index }) => index === i) && isFree(want));
+    report.note += `; ${lost.length} of the refused stays were still free at the end`;
+    for (const { name, rooms: chosen, arrival, nights } of lost.slice(0, 1)) {
       await this.do('book', this.guest(chosen, nights, { name: `Again-${name}`, input: { arrival, departure: plus(arrival, nights), checkInNow: false, source: 'Phone' } })).catch((error) => this.differs(scene, 'a free room cannot be booked afterwards', error.message));
     }
+  }
+
+  /**
+   * After the crowd everybody who saw an error presses again, once. What had been sent goes out exactly as it was, under the same key, and the server
+   * says whether it knew it already. What the server refuses now is entered anew, because others took the next number or the room since. Gives back the
+   * bookings that were made this way.
+   */
+  async pressAgain(scene, failed, { book, report, isKept, kept }) {
+    const before = await kept();
+    const made = [];
+    const counts = { sent: 0, unsent: 0, silent: 0, found: 0, refused: 0 };
+    for (const { index, store, error: { status } } of failed) {
+      const { unanswered } = store;
+      counts[unanswered ? 'sent' : 'unsent'] += 1;
+      if (status === 0) counts.silent += 1;
+      const wasThere = isKept(before, index);
+      try {
+        const [booking, replayed] = unanswered ? await this.sendAgain(scene, store, unanswered) : [];
+        if (wasThere || replayed) counts.found += 1;
+        if (status !== 0 && (wasThere || replayed)) this.differs(scene, 'it was saved although the server answered with an error', `clerk ${index}, answered ${status}`);
+        if (wasThere && !replayed) this.differs(scene, 'the second press does not find what was saved', `clerk ${index}`);
+        made.push({ index, booking: booking ?? (await book(index, store)).booking });
+      } catch (error) {
+        counts.refused += 1;
+        if (!(error instanceof CommandError)) this.differs(scene, 'the second press does not work', `${error.status ?? error.name}: ${error.message}`);
+      }
+    }
+    report.after = `errors shown: ${failed.length}, ${counts.sent} while saving and ${counts.unsent} before anything was sent, ${counts.silent} of them because the device stopped waiting; saved all the same: ${counts.found}; second press: ${made.length} booked, ${counts.refused} refused`;
+    return made;
+  }
+
+  /** [booking, whether the server knew it already], or nothing when it is refused as it was and has to be entered anew. */
+  async sendAgain(scene, store, { body, key }) {
+    let answer;
+    // The server may still be at it when a device has stopped waiting. The suite asks again by itself then.
+    for (let left = 60; !answer; left--) {
+      try {
+        answer = await store.send(body, key);
+      } catch (error) {
+        if (error.status !== 409 || !/still in progress/.test(error.message) || left === 0) {
+          if (!REFUSALS.has(error.status) || /Idempotency-Key/.test(error.message)) throw error;
+          return [];
+        }
+        await new Promise((resolve) => { setTimeout(resolve, 1000); });
+      }
+    }
+    const once = await store.send(body, key);
+    this.same(scene, 'the third press of the same is answered as known', true, once.replayed === true);
+    return [JSON.parse(body).steps.find((step) => step.contentType === 'booking').id, answer.replayed === true];
   }
 
   async payOnce() {
@@ -491,15 +578,16 @@ export class Rush {
 async function main() {
   const { values } = parseArgs({ options: {
     url: { type: 'string' }, as: { type: 'string', default: 'clerk' }, seed: { type: 'string', default: '1' }, clerks: { type: 'string', default: '200' },
-    crowd: { type: 'string', default: '50' }, only: { type: 'string' },
+    crowd: { type: 'string', default: '50' }, desks: { type: 'string', default: String(DESKS) }, only: { type: 'string' },
   } });
   if (!values.url) throw new Error('Say where the server is: --url http://127.0.0.1:5160');
-  const rush = new Rush({ baseUrl: values.url, password: process.env.SUITE_PASSWORD, username: process.env.SUITE_USER, as: values.as, seed: Number(values.seed), clerks: Number(values.clerks), crowd: Number(values.crowd) });
+  const rush = new Rush({ baseUrl: values.url, password: process.env.SUITE_PASSWORD, username: process.env.SUITE_USER, as: values.as, seed: Number(values.seed), clerks: Number(values.clerks), crowd: Number(values.crowd), desks: Number(values.desks) });
   await rush.start();
   await rush.scenes(values.only?.split(','), () => {
-    for (const { scene, count, passed, seconds, slowest, messages, note, load } of rush.reports.splice(0)) {
+    for (const { scene, count, passed, seconds, slowest, messages, note, after, load } of rush.reports.splice(0)) {
       console.log(`${scene}: ${passed} of ${count} got through in ${seconds.toFixed(1)} s, slowest answer ${slowest.toFixed(1)} s, load ${load.toFixed(0)}${note ? `; ${note}` : ''}`);
       for (const [text, times] of Object.entries(messages).sort(([, a], [, b]) => b - a)) console.log(`    ${String(times).padStart(4)} x ${text}`);
+      if (after) console.log(`    ${after}`);
     }
   });
   for (const { scene, what, detail, times } of rush.findings) console.log(`DIFFERENCE (as ${values.as}, seed ${values.seed}, ${times} times) ${scene}: ${what}\n    ${detail}`);

@@ -20,7 +20,8 @@ export { CutOff, StoreError } from './package.mjs';
 const PAGE = 100;
 const LIST_CAP = 10_000;
 const MAX_FILTERS = 5;
-const PAGES_AT_ONCE = 6;
+/** One device never asks for more at a time, whatever a page or a payment needs: every request holds a connection of the server to its database. */
+const AT_ONCE = 6;
 // An answer that took longer says little about the time, and the server gives whole seconds only.
 const SLOW_MS = 20_000;
 const CLOCK_NEWS_MS = 30_000;
@@ -37,6 +38,8 @@ export class ApiStore {
   #refreshing = null;
   #listeners = new Set();
   #notThere = new Set();
+  #going = 0;
+  #waiting = [];
 
   constructor({ baseUrl = '', packageDocument, fetch = globalThis.fetch, tenant = null, timeoutMs = 30_000, onSession = () => {}, onClock = () => {}, listCap = LIST_CAP }) {
     this.#baseUrl = baseUrl.replace(/\/$/, '');
@@ -177,7 +180,7 @@ export class ApiStore {
     const most = Math.max(limit, cap);
     for (let next = 1; read < total && read < most && found.size < limit;) {
       // The first page says how many there are, and the rest is asked for side by side.
-      const left = next === 1 ? 1 : Math.min(PAGES_AT_ONCE, Math.ceil((Math.min(total, most) - read) / size));
+      const left = next === 1 ? 1 : Math.min(AT_ONCE, Math.ceil((Math.min(total, most) - read) / size));
       const answers = await Promise.all(Array.from({ length: left }, (_, i) => pageOf(next + i)));
       next += left;
       const items = answers.flatMap((answer) => answer.items);
@@ -273,7 +276,39 @@ export class ApiStore {
     if (before === null || Math.abs(this.clockAhead - before) > CLOCK_NEWS_MS) this.#onClock(this.clockAhead);
   }
 
-  async #attempt(method, path, { text, headers = {} }) {
+  /** Waits for a place. A save, a sign-in and the look whether the server is there go before what is only read. */
+  #place(isUrgent) {
+    return new Promise((go, stop) => {
+      const at = isUrgent ? this.#waiting.findLastIndex((one) => one.isUrgent) + 1 : this.#waiting.length;
+      this.#waiting.splice(at, 0, { go, stop, isUrgent });
+    });
+  }
+
+  /** Whoever is next takes the place at once, so nobody else comes in between. */
+  #leave() {
+    const next = this.#waiting.shift();
+    if (next) next.go();
+    else this.#going -= 1;
+  }
+
+  /** A server that did not answer one question in all that time is not asked the others one after another, which would take many times as long. */
+  #stopReading(error) {
+    const reads = this.#waiting.filter((one) => !one.isUrgent);
+    this.#waiting = this.#waiting.filter((one) => one.isUrgent);
+    for (const one of reads) one.stop(error);
+  }
+
+  async #attempt(method, path, options) {
+    if (this.#going < AT_ONCE) this.#going += 1;
+    else await this.#place(method !== 'GET' || path === '/health');
+    try {
+      return await this.#ask(method, path, options);
+    } finally {
+      this.#leave();
+    }
+  }
+
+  async #ask(method, path, { text, headers = {} }) {
     let response;
     let body;
     const began = Date.now();
@@ -289,7 +324,9 @@ export class ApiStore {
       body = await response.text();
       this.#compareClocks(response.headers.get('date'), began);
     } catch (cause) {
-      throw new StoreError(0, 'The server could not be reached.', { offline: true, cause });
+      const error = new StoreError(0, 'The server could not be reached.', { offline: true, cause });
+      if (cause?.name === 'TimeoutError') this.#stopReading(error);
+      throw error;
     }
     if (!response.ok) throw refusal(response, body);
     return { answer: parsed(body), replayed: lower(response.headers.get('Idempotent-Replayed')) === 'true' };

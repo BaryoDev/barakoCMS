@@ -1,12 +1,13 @@
 // What the store refuses when somebody at the till writes the entries by hand, without the screens.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { evaluateRules } from '../web/engine/rules.mjs';
 import { inTurn } from '../web/parts/shared/turns.mjs';
 import { owedOnAccount } from '../web/parts/shared/credit.mjs';
 import * as till from '../web/parts/pos/commands.mjs';
 import { Hotel } from './hotel-helper.mjs';
 import { levelId } from '../web/parts/inventory/commands/common.mjs';
-import { PEOPLE, openShop, refuses } from './pos-helper.mjs';
+import { PEOPLE, openShop, packageDocument, refuses } from './pos-helper.mjs';
 
 const id = () => crypto.randomUUID();
 const FITS = /way to pay does not fit/;
@@ -329,4 +330,19 @@ test('One movement of stock is not told by a sale line and by another line as we
   await refuses(sell(({ line, move }) => [move, line]), /told by one line/);
   await refuses(sell(({ line, move }) => [line, move]), /told by one line/);
   await sell(({ line }) => [line]);
+});
+
+test('A line sold at the list price is checked without going through every line the shop ever sold', () => {
+  // The server has no index on what an entry holds, so each look by field takes longer with every sale of the past.
+  const { rules } = packageDocument('shop').contentTypes.saleLine;
+  const looks = (more) => {
+    const seen = [];
+    const entries = { get: () => null, initialState: () => null, ofType: (type) => { seen.push(type); return []; } };
+    const data = { Sale: id(), Item: id(), Qty: 1, UnitPrice: 25, ListPrice: 25, ...more };
+    // One at a time, because the first that refuses ends them all.
+    for (const rule of rules) evaluateRules([rule], 'Save', { type: 'saleLine', data: { ...data }, entries, now: new Date(), userId: 'u-joy' });
+    return seen.filter((type) => type === 'saleLine').length;
+  };
+  assert.equal(looks({ BasicCovered: 25, DiscountKind: 'Senior', Approval: id() }), 2);
+  assert.equal(looks({}), 0);
 });

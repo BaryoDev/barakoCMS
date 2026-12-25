@@ -20,7 +20,8 @@ export class OldBusiness {
   #made = 0;
   #put = [];
 
-  constructor({ listCap } = {}) {
+  constructor({ listCap, id = (count) => `e-${count}` } = {}) {
+    this.idOf = id;
     this.store = new LocalStore(fullPackage, { user: OWNER, selfTransitions, timeZone: 'Asia/Manila', clock: () => this.ctx.now, ...(listCap && { listCap }) });
     this.ctx = { now: new Date(`${TODAY}T04:00:00Z`), businessDate: TODAY, user: OWNER, shift: null, settings: {}, tenant: {}, id: () => crypto.randomUUID() };
     this.shift = 'a-shift-of-long-ago';
@@ -50,7 +51,7 @@ export class OldBusiness {
   /** Every entry is a moment later than the one before it, as a server has them. */
   add(type, state, on, data) {
     const at = new Date(Date.parse(`${on}T01:00:00Z`) + (this.#made++ % 80_000)).toISOString();
-    const entry = { id: `e-${this.#made}`, type, state, status: 'Published', data, createdAt: at, updatedAt: at, createdBy: OWNER.id, lastModifiedBy: OWNER.id, version: 1 };
+    const entry = { id: this.idOf(this.#made), type, state, status: 'Published', data, createdAt: at, updatedAt: at, createdBy: OWNER.id, lastModifiedBy: OWNER.id, version: 1 };
     this.#put.push(entry);
     this.entries.push(entry);
     return entry.id;

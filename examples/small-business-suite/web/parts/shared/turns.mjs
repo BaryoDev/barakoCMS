@@ -4,6 +4,9 @@
 // The design, with the rules each content type needs, is in RACES.md.
 import { STEP_LIMIT, create, fail, transition } from '../hotel/commands/common.mjs';
 
+/** What each turn adds to a save: it is asked for, taken and done. */
+export const TURN_STEPS = 3;
+
 /**
  * Puts the turns around the steps of one save, which changes these bills or sales and puts money in or takes it out of these shifts. `seen` is a
  * Map with, for a bill that was read as a whole, the number of turns before reading (see turnsOf). The store then refuses the save when somebody

@@ -99,7 +99,7 @@ return command(ctx, [approval, line], { id: line.id });
 ```
 
 The approval is a step like any other and comes before the entry that names it. Two entries need two approvals; one dialog gives them all.
-Where one approval covers several lines of one bill, leave out the uniqueness and compare the sum of the lines that name it, as `taken-off-approved` in pos.json does.
+Where one approval covers several lines of one bill, leave out the uniqueness and compare the sum of the lines that name it, as `taken-off-within-the-approval` in pos.json does.
 
 ## On a screen
 

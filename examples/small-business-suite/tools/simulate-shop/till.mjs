@@ -236,9 +236,6 @@ async function cancelLayaway(shop, shift, slip) {
 // --- Later
 
 /** Money for an account: it goes to the sale that is due first. Half of it is taken on the screen that shows every part of the business. */
-/** One payment pays for a hundred sales at most. */
-const MOST_AT_ONCE = 100;
-
 export async function collect(shop, shift, { customer: wanted, whole = false } = {}) {
   const { chance, record } = shop;
   const owing = wanted ? [wanted] : [...record.customers.keys()].filter((id) => record.owedBy(id) > 0);
@@ -248,16 +245,63 @@ export async function collect(shop, shift, { customer: wanted, whole = false } =
   if (shift.isLate && rows.some(({ slip }) => slip.date > shift.date)) return;
   const owed = sum(rows, (row) => row.owed);
   if (owed <= 0) return;
-  const most = sum(rows.slice(0, MOST_AT_ONCE), (row) => row.owed);
-  const amount = whole || chance.is(0.4) ? most : chance.is(0.3) ? rows[0].owed : chance.from(1, most);
+  const amount = whole || chance.is(0.4) ? owed : chance.is(0.3) ? rows[0].owed : chance.from(1, owed);
   const means = anyMeans(chance);
-  const input = { customer, ...payInput(shop, { means, amount }) };
+  const over = means === 'Cash' ? chance.from(0, 500) * 100 : 0;
+  const input = { customer, ...payInput(shop, { means, amount, ...(means === 'Cash' && { tendered: amount + over }) }) };
   const name = chance.is(0.5) && !shift.isLate ? 'collectOwed' : 'collect';
   if (chance.is(0.1)) await shop.mistake('more money than is owed', name, { ...input, amount: pesos(owed + 1) }, /is owed/, atDrawer(shift));
-  const made = await shop.act(name, input, atDrawer(shift));
-  if (!made) return;
-  shop.same('collect: left', owed - amount, cents(made.result.left), { input });
-  payOff(shop, shift, rows, means, amount, made.steps);
+  const chosen = new Set(rows.map(({ slip }) => slip.id));
+  let [parts, others] = [0, 0];
+  const onSaved = async ({ result, steps }) => {
+    payOff(shop, shift, record.accountsOf(customer).filter((row) => row.owed > 0 && chosen.has(row.slip.id)), means, cents(result.amount), steps);
+    parts++;
+    if (result.rest > 0 && chance.is(0.3)) others += await comeBetween(shop, shift, customer, chosen);
+  };
+  try {
+    const result = await shop.payInParts(name, input, onSaved, atDrawer(shift));
+    if (others === 0) shop.same('collect: what was taken, given back and left', [amount, over, owed - amount], [result.amount, result.change, result.left].map(cents), { input });
+    else shop.same('collect: what was taken and given back', [amount, over], [result.amount, result.change].map(cents), { input });
+    shop.same('collect: how many sales it says it paid', rows.length >= 1 && others === 0 ? paidBy(rows, amount) : result.paid.length, result.paid.length, { input });
+  } catch (error) {
+    // Somebody else paid a part of it meanwhile, so the rest is more than what is owed.
+    if (others > 0 && /is owed|Nothing is/.test(error.message)) shop.count('a payment stopped half way');
+    else shop.differs(`${name} refused: ${error.message.replace(/[0-9][0-9,.]*/g, '#')}`, `${error.name}: ${error.message}`, { input, parts, stack: error.stack?.slice(0, 1200) });
+  }
+  if (parts > 1) shop.count('payments in parts');
+}
+
+/** How many of these accounts an amount reaches, the first due first. */
+function paidBy(rows, amount) {
+  let [left, count] = [amount, 0];
+  for (const { owed } of rows) if (left > 0) [left, count] = [left - owed, count + 1];
+  return count;
+}
+
+/** Between two parts of a payment another till sells to the same customer or takes money for one of the sales that wait for the next part. */
+async function comeBetween(shop, shift, customer, chosen) {
+  const { chance, record } = shop;
+  if (chance.is(0.5)) {
+    await sellOne(shop, shift, { count: 2, customer: record.customers.get(customer), onAccount: true });
+    return 1;
+  }
+  const row = chance.one(record.accountsOf(customer).filter(({ slip, owed }) => owed > 0 && chosen.has(slip.id)));
+  if (!row) return 0;
+  const amount = chance.is(0.5) ? row.owed : chance.from(1, row.owed);
+  const made = await shop.act('collect', { sale: row.slip.id, ...payInput(shop, { means: 'Cash', amount }) }, atDrawer(shift));
+  if (made) payOff(shop, shift, [row], 'Cash', amount, made.steps);
+  return 1;
+}
+
+/** Somebody who buys every day and pays once a month. */
+export async function payTheMonth(shop, shift) {
+  const { chance, record } = shop;
+  const room = ({ id, limit }) => limit - record.owedBy(id);
+  const customer = [...record.customers.values()].sort((a, b) => room(b) - room(a))[0];
+  const wanted = chance.from(24, 60);
+  const isEnough = () => record.accountsOf(customer.id).filter((row) => row.owed > 0).length >= wanted;
+  for (let tries = 0; tries < wanted * 2 && !isEnough(); tries++) await sellOne(shop, shift, { count: 1, customer, onAccount: true });
+  await collect(shop, shift, { customer: customer.id, whole: chance.is(0.7) });
 }
 
 function payOff(shop, shift, rows, means, amount, steps) {

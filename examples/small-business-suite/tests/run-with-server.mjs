@@ -75,6 +75,7 @@ const RUNS = [
   { file: 'inventory-details-server.test.mjs', env: upgradedLately },
   { file: 'inventory-upgrade-server.test.mjs', as: 'VAT', env: (given) => ({ ...upgraded(given), SUITE_VAT: 'yes' }) },
   { file: 'inventory-upgrade-server.test.mjs', as: 'no VAT', env: (given) => ({ ...upgraded(given), SUITE_VAT: 'no' }) },
+  { file: 'pay-in-parts-server.test.mjs', install: 'shop', env: asAdmin },
   { file: 'pos-guards-server.test.mjs', env: asAdmin },
   { file: 'pos-rooms-server.test.mjs', env: asAdmin },
   { file: 'pos-server.test.mjs', install: 'shop', env: asAdmin },

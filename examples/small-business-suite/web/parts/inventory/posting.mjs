@@ -23,11 +23,14 @@ export class People {
   #found;
   #nameOf;
   #missing = new Set();
+  #names;
 
+  /** `found` has everybody who is or was on something of the day, also of what was voided, so that a posted name none of them has today is an old one. */
   constructor(found, nameOf, before) {
     this.#found = found;
     this.#nameOf = nameOf;
     this.before = before;
+    this.#names = new Set([...found.values()].map(nameOf));
   }
 
   /** `whose` says in words who it is, for the message. */
@@ -35,6 +38,11 @@ export class People {
     const name = this.#found.has(id) ? this.#nameOf(this.#found.get(id)) : '';
     if (!name) this.#missing.add(whose);
     return name || this.before;
+  }
+
+  /** Whether somebody of the day has this name now. Amounts without a name are nobody's, unless an earlier edition left the name out there. */
+  has(name) {
+    return name !== this.before && (name === '' || this.#names.has(name));
   }
 
   get problem() {
@@ -61,15 +69,19 @@ export class Entry {
     return this;
   }
 
-  /** Whether nothing is left but amounts an earlier edition posted without the name. */
-  isOnlyNamed() {
+  /**
+   * Takes out what differs in the name alone: an amount under a name that nobody has any more, against the same amount on the same account under a name of
+   * today. What moved from one person to another stays, for both of them are still there.
+   */
+  withoutRenamed() {
     const accounts = new Map();
     for (const [key, amount] of [...this.sums].filter(([, value]) => !value.isZero())) {
       const at = key.indexOf('|');
-      const held = accounts.get(key.slice(0, at)) ?? { total: ZERO, hadNoName: false };
-      accounts.set(key.slice(0, at), { total: held.total.add(amount), hadNoName: held.hadNoName || key.slice(at + 1) === this.people?.before });
+      const rows = accounts.get(key.slice(0, at)) ?? accounts.set(key.slice(0, at), []).get(key.slice(0, at));
+      rows.push({ key, amount, isOld: !(this.people?.has(key.slice(at + 1)) ?? true) });
     }
-    return [...accounts.values()].every(({ total, hadNoName }) => hadNoName && total.isZero());
+    for (const rows of accounts.values()) for (const key of onlyRenamed(rows)) this.sums.delete(key);
+    return this;
   }
 
   lines() {
@@ -83,6 +95,19 @@ export class Entry {
   }
 }
 
+/** The keys of the rows of one account that differ in the name alone. */
+function onlyRenamed(rows) {
+  const left = new Set(rows);
+  for (const old of rows.filter(({ isOld }) => isOld)) {
+    const now = [...left].find(({ isOld, amount }) => !isOld && amount.add(old.amount).isZero());
+    if (now) { left.delete(old); left.delete(now); }
+  }
+  // Two old names can have become one.
+  const rest = [...left];
+  const isRest = rest.some(({ isOld }) => isOld) && rest.reduce((sum, { amount }) => sum.add(amount), ZERO).isZero();
+  return rows.filter((row) => isRest || !left.has(row)).map(({ key }) => key);
+}
+
 function posted(journals) {
   const entry = new Entry();
   for (const line of journals.flatMap((journal) => journal.Lines)) entry.add(line.Account, dec(line.Debit).sub(line.Credit), line.Party);
@@ -93,11 +118,12 @@ function posted(journals) {
 export async function postDifference(store, ctx, { origin, date, wanted, what, look = false }) {
   const SourceId = `${origin}:${date}`;
   const before = await listAll(store, 'journal', { where: { SourceId } });
-  const Lines = wanted.minus(posted(before)).lines();
-  if (Lines.length === 0) return command(ctx, [], { id: null, posted: false });
   const problem = wanted.people?.problem ?? '';
-  if (problem && !look) fail(problem, 'date');
-  if (!problem && wanted.isOnlyNamed()) return command(ctx, [], { id: null, posted: false });
+  const left = wanted.minus(posted(before));
+  const isAsPosted = left.lines().length === 0;
+  if (problem && !look && !isAsPosted) fail(problem, 'date');
+  const Lines = (problem ? left : left.withoutRenamed()).lines();
+  if (Lines.length === 0) return command(ctx, [], { id: null, posted: false });
   const off = Lines.reduce((sum, line) => sum.add(line.Debit).sub(line.Credit), ZERO);
   if (!off.isZero()) fail(`The entry for ${date} does not balance by ${off.toFixed(2)}. Nothing was posted.`);
   if (Lines.length > STEP_LIMIT * 2) fail('This day has too many different suppliers and accounts for one entry.');

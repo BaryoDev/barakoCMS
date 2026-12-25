@@ -63,7 +63,8 @@ const PLANTED = [
   ['saleLine', 'StatutoryDiscount', ({ data }) => data.StatutoryDiscount > 0], ['receiptLine', 'LineTotal'], ['receiptLine', 'InputVat', ({ data }) => data.InputVat > 0], ['receiptLine', 'StockValue'], ['supplierPayment', 'Amount'], ['stockMove', 'StockValue'], ['stockMove', 'StockQty'],
   ['stockLevel', 'Value'], ['stockLevel', 'Balance'], ['shift', 'OpeningCash'], ['shift', 'CountedCash'], ['cashVoucher', 'Amount'], ['bankDeposit', 'Amount'],
 ].map(([type, name, wanted = () => true, what = '']) => ({ type, wanted, change: field(name), what: `${type}.${name}${what && `, ${what}`}` }));
-const KEPT = [['journal', oneRow('Debit')], ['stock', oneRow('Value')], ['receiptTotals', oneRow('Total')], ['tillAccounts', leftOut]];
+/** Where each kept balance is changed, and how many days after its end somebody looks. What was owed then may be paid soon after. */
+const KEPT = [['journal', oneRow('Debit')], ['stock', oneRow('Value')], ['receiptTotals', oneRow('Total')], ['tillAccounts', leftOut, 0]];
 
 /** Runs the checks that could see an entry of this day, with findings of their own. Gives the names of those that saw something. */
 async function look(shop, checks, day) {
@@ -112,10 +113,10 @@ export async function prove(shop, checks) {
   const journal = (await shop.store.list('journal', ALL))[5];
   await add('journal line', [journal], oneLine, journal.data.BusinessDate);
   await shop.keep();
-  for (const [of, change] of KEPT) {
+  for (const [of, change, later = 2] of KEPT) {
     const parts = (await shop.store.list('keptBalance', { where: { Of: of }, ...ALL })).filter(({ data }) => data.Part > 0 && data.Rows.length > 0);
     const until = parts.map(({ data }) => data.Until).sort().at(-1);
-    await add(`kept balance of ${of}`, parts.filter(({ data }) => data.Until === until), change, until && plus(until, 2));
+    await add(`kept balance of ${of}`, parts.filter(({ data }) => data.Until === until), change, until && plus(until, later));
   }
   return rows;
 }

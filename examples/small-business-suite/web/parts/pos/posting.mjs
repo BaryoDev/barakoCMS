@@ -53,8 +53,8 @@ export async function dayEntry(store, date) {
   ]);
   const paid = payments.filter((p) => p.Sale && p.state === 'Posted');
   const known = byId(sales);
-  // A payment of today can be for a sale of an earlier or a later day, and its customer is needed too.
-  const others = await namedBy(store, 'sale', paid.map((p) => p.Sale).filter((id) => !known.has(id)));
+  // A payment of today can be for a sale of an earlier or a later day, and its customer is needed too, also when it was voided.
+  const others = await namedBy(store, 'sale', payments.map((p) => p.Sale).filter((id) => id && !known.has(id)));
   const people = new People(await namedBy(store, 'customer', [...sales, ...others.values()].map((sale) => sale.Customer)), nameOf, 'Customer');
   const partyOf = (sale) => (sale.Customer ? people.of(sale.Customer, `the customer of ${sale.Number ?? 'a sale'}`) : '');
   const entry = new Entry(people);

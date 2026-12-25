@@ -57,7 +57,9 @@ export function makeRunner({ submit, ctx, toasts, isSlow = () => false }) {
     const said = typeof options.saved === 'function' ? options.saved(result) : options.saved;
     const slow = result?.queued && isSlow();
     const { key } = result ?? {};
+    // Null is for a save that has more of the same after it, which then speaks for all of them.
     if (result?.behind) toasts.info(behindAnother(wordsOf(said)));
+    else if (said === null) return result;
     else if (slow) toasts.info({ ...NOT_YET, key });
     else if (said) toasts.good(result?.queued ? { ...withQueue(said), key } : said);
     return result;

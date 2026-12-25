@@ -2,7 +2,7 @@
   "version": 1,
   "package": {
     "name": "small-business-shop",
-    "version": "0.3.52",
+    "version": "0.3.53",
     "title": "Shop till, stock and books",
     "requires": {
       "core": ">=5.0.0"
@@ -12136,11 +12136,6 @@
               "as": "entitled"
             },
             {
-              "kind": "value",
-              "value": "{{= BasicCovered + 0 }}",
-              "as": "covered"
-            },
-            {
               "kind": "field",
               "ref": "{{Item}}",
               "contentType": "item",
@@ -12170,37 +12165,6 @@
               "kind": "value",
               "value": "{{= max(let.rate - let.lawful, let.lawful - let.rate) }}",
               "as": "off"
-            },
-            {
-              "kind": "count",
-              "contentType": "itemTerms",
-              "where": "Item={{Item}};BasicGoods=true",
-              "as": "basic"
-            },
-            {
-              "kind": "sum",
-              "contentType": "saleLine",
-              "where": "Sale={{Sale}}",
-              "sum": "BasicCovered",
-              "as": "before"
-            },
-            {
-              "kind": "sum",
-              "contentType": "basicGoodsUse",
-              "where": "Sale={{Sale}};WeekFits=true",
-              "sum": "Amount",
-              "state": "Counted",
-              "as": "counted"
-            },
-            {
-              "kind": "value",
-              "value": "{{= let.before + let.covered }}",
-              "as": "used"
-            },
-            {
-              "kind": "value",
-              "value": "{{= round(Qty * UnitPrice, 2) }}",
-              "as": "gross"
             }
           ],
           "all": [
@@ -12273,62 +12237,89 @@
                   "value": "0"
                 }
               ]
+            }
+          ],
+          "message": "This is not a discount the law gives on {{Description}}."
+        },
+        {
+          "name": "basic-goods-of-the-law",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "ReturnOf",
+              "op": "empty",
+              "value": ""
             },
+            {
+              "kind": "field",
+              "field": "BasicCovered",
+              "op": "gt",
+              "value": "0"
+            }
+          ],
+          "let": [
+            {
+              "kind": "value",
+              "value": "{{= BasicCovered + 0 }}",
+              "as": "covered"
+            },
+            {
+              "kind": "count",
+              "contentType": "itemTerms",
+              "where": "Item={{Item}};BasicGoods=true",
+              "as": "basic"
+            },
+            {
+              "kind": "sum",
+              "contentType": "saleLine",
+              "where": "Sale={{Sale}}",
+              "sum": "BasicCovered",
+              "as": "before"
+            },
+            {
+              "kind": "sum",
+              "contentType": "basicGoodsUse",
+              "where": "Sale={{Sale}};WeekFits=true",
+              "sum": "Amount",
+              "state": "Counted",
+              "as": "counted"
+            },
+            {
+              "kind": "value",
+              "value": "{{= let.before + let.covered }}",
+              "as": "used"
+            },
+            {
+              "kind": "value",
+              "value": "{{= round(Qty * UnitPrice, 2) }}",
+              "as": "gross"
+            }
+          ],
+          "all": [
             {
               "kind": "field",
               "field": "DiscountKind",
               "op": "in",
-              "value": "Senior,PWD",
-              "if": [
-                {
-                  "kind": "field",
-                  "field": "let.covered",
-                  "op": "gt",
-                  "value": "0"
-                }
-              ]
+              "value": "Senior,PWD"
             },
             {
               "kind": "field",
               "field": "let.basic",
               "op": "gt",
-              "value": "0",
-              "if": [
-                {
-                  "kind": "field",
-                  "field": "let.covered",
-                  "op": "gt",
-                  "value": "0"
-                }
-              ]
+              "value": "0"
             },
             {
               "kind": "field",
               "field": "let.gross",
               "op": "gte",
-              "value": "{{let.covered}}",
-              "if": [
-                {
-                  "kind": "field",
-                  "field": "let.covered",
-                  "op": "gt",
-                  "value": "0"
-                }
-              ]
+              "value": "{{let.covered}}"
             },
             {
               "kind": "field",
               "field": "let.counted",
               "op": "gte",
               "value": "{{let.used}}",
-              "if": [
-                {
-                  "kind": "field",
-                  "field": "let.covered",
-                  "op": "gt",
-                  "value": "0"
-                }
-              ],
               "message": "The basic goods of this ID are counted in the week of the sale, from its Monday."
             }
           ],
@@ -12374,27 +12365,8 @@
               "kind": "field",
               "ref": "{{Approval}}",
               "contentType": "approval",
-              "field": "Amount",
-              "as": "most"
-            },
-            {
-              "kind": "field",
-              "ref": "{{Approval}}",
-              "contentType": "approval",
               "field": "ApprovedBy",
               "as": "by"
-            },
-            {
-              "kind": "sum",
-              "contentType": "saleLine",
-              "where": "Sale={{Sale}};Approval={{Approval}}",
-              "sum": "Reduced",
-              "as": "before"
-            },
-            {
-              "kind": "value",
-              "value": "{{= let.before + max(0, let.cut) }}",
-              "as": "all"
             },
             {
               "kind": "value",
@@ -12462,20 +12434,6 @@
             },
             {
               "kind": "field",
-              "field": "let.most",
-              "op": "gte",
-              "value": "{{let.all}}",
-              "if": [
-                {
-                  "kind": "field",
-                  "field": "Approval",
-                  "op": "notEmpty",
-                  "value": ""
-                }
-              ]
-            },
-            {
-              "kind": "field",
               "field": "ApprovedBy",
               "op": "eq",
               "value": "{{let.by}}",
@@ -12501,6 +12459,64 @@
                   "value": ""
                 }
               ]
+            }
+          ],
+          "message": "A price below the list or a discount the law does not give needs an approval from the owner or a supervisor, for this sale and at least this amount."
+        },
+        {
+          "name": "taken-off-within-the-approval",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "ReturnOf",
+              "op": "empty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "Approval",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "value",
+              "value": "{{= ifeq(DiscountKind, 'Senior', 0, ifeq(DiscountKind, 'PWD', 0, ifeq(DiscountKind, 'Athlete', 0, ifeq(DiscountKind, 'SoloParent', 0, AmountOff)))) + 0 }}",
+              "as": "off"
+            },
+            {
+              "kind": "value",
+              "value": "{{= round(Qty * ifeq(ListPrice, '', UnitPrice, ListPrice), 2) - max(0, round(round(Qty * UnitPrice, 2) * (1 - PercentOff / 100) - let.off, 2)) }}",
+              "as": "cut"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Approval}}",
+              "contentType": "approval",
+              "field": "Amount",
+              "as": "most"
+            },
+            {
+              "kind": "sum",
+              "contentType": "saleLine",
+              "where": "Sale={{Sale}};Approval={{Approval}}",
+              "sum": "Reduced",
+              "as": "before"
+            },
+            {
+              "kind": "value",
+              "value": "{{= let.before + max(0, let.cut) }}",
+              "as": "all"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.most",
+              "op": "gte",
+              "value": "{{let.all}}"
             }
           ],
           "message": "A price below the list or a discount the law does not give needs an approval from the owner or a supervisor, for this sale and at least this amount."

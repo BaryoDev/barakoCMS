@@ -10,6 +10,7 @@ import * as till from '../web/parts/pos/commands.mjs';
 import { layaways, receivables } from '../web/parts/pos/reports.mjs';
 import { salesOf } from '../web/parts/pos/screens/sale-data.mjs';
 import { owedAccounts } from '../web/parts/shared/owed.mjs';
+import { inTurn } from '../web/parts/shared/turns.mjs';
 import { DAY, PEOPLE, openShop, refuses } from './pos-helper.mjs';
 
 const [NEXT, LAST] = ['2026-07-07', '2026-07-08'];
@@ -127,6 +128,74 @@ test('A day an earlier edition posted without the name is not brought up again, 
   await shop.sell([shop.line('rice', 2)], { customer: eatery, payments: [shop.pay('OnCredit')] });
   await post(shop, DAY);
   assert.deepEqual(await byPerson(shop, '1120'), { Customer: 0, 'Eatery 1': 90 });
+});
+
+/** A day with a sale on account and a delivery, posted; the entry of the person is then changed. */
+async function postedDay() {
+  const { shop, customers } = await shopWith('Eatery 1', 'Eatery 2');
+  await shop.sell([shop.line('rice', 1)], { customer: customers[0], payments: [shop.pay('OnCredit')] });
+  const { id: supplier } = await shop.as('owner').run(stock.addSupplier, { name: 'Sample Mill' });
+  const { id: other } = await shop.run(stock.addSupplier, { name: 'Other Mill' });
+  const receive = (from) => shop.as('owner').run(stock.receiveDelivery, { supplier: from, lines: [shop.line('rice', 5, { unitCost: 20 })] });
+  await receive(supplier);
+  await post(shop, DAY);
+  const rename = async (id, name) => { shop.store.user = PEOPLE.owner; await shop.store.update(id, { ...(await shop.store.get(id)).data, ...name }); };
+  return { shop, customers, supplier, other, receive, rename };
+}
+
+test('Another name for a customer or a supplier leaves the days that were posted as they are, also when two get the same name', async () => {
+  const { shop, customers, supplier, rename } = await postedDay();
+  await shop.sell([shop.line('rice', 2)], { customer: customers[1], payments: [shop.pay('OnCredit')] });
+  await post(shop, DAY);
+  assert.deepEqual(await byPerson(shop, '1120'), { 'Eatery 1': 30, 'Eatery 2': 60 });
+  const held = await journals(shop);
+  await rename(customers[0], { LastName: 'Eatery by the sea' });
+  await rename(supplier, { Name: 'Sample Rice Mill' });
+  assert.deepEqual(await left(shop), []);
+  await rename(customers[1], { LastName: 'Eatery by the sea' });
+  assert.deepEqual(await left(shop), []);
+  await post(shop, DAY);
+  assert.equal(await journals(shop), held);
+  await nextDay(shop, NEXT);
+  await shop.run(till.collect, { customer: customers[0], method: shop.methods.Cash });
+  await post(shop, NEXT);
+  assert.deepEqual(await byPerson(shop, '1120'), { 'Eatery 1': 30, 'Eatery 2': 60, 'Eatery by the sea': -30 }, 'the entry holds the name alone, so the old one stays');
+});
+
+test('What goes to another person after the day was posted is still put right in the books, beside a new name', async () => {
+  const { shop, customers, supplier, other, receive, rename } = await postedDay();
+  const [sale] = await shop.rows('sale', { Customer: customers[0] });
+  await shop.as('owner').run(till.voidSale, { sale: sale.id, reason: 'Wrong customer', voidedBy: shop.staff.Owner });
+  await shop.as('cashier').sell([shop.line('rice', 1)], { customer: customers[1], payments: [shop.pay('OnCredit')] });
+  assert.deepEqual((await left(shop)).map((row) => row.date), [DAY]);
+  await post(shop, DAY);
+  assert.deepEqual(await byPerson(shop, '1120'), { 'Eatery 1': 0, 'Eatery 2': 30 });
+
+  await rename(customers[1], { LastName: 'Eatery Two' });
+  const [delivery] = await shop.rows('receipt', { Supplier: supplier });
+  await shop.as('owner').run(stock.returnToSupplier, { receipt: delivery.id, reason: 'Wrong supplier', lines: (await shop.rows('receiptLine', { Receipt: delivery.id })).map((line) => ({ line: line.id, qty: 5 })) });
+  await receive(other);
+  await post(shop, DAY);
+  assert.deepEqual(await byPerson(shop, '2010'), { 'Sample Mill': 0, 'Other Mill': -100 });
+  assert.deepEqual(await byPerson(shop, '1120'), { 'Eatery 1': 0, 'Eatery 2': 30 });
+  assert.deepEqual(await left(shop), []);
+});
+
+test('Money that was taken for the wrong person and voided goes to the right one', async () => {
+  const { shop, customers } = await shopWith('Eatery 1', 'Eatery 2');
+  for (const customer of customers) await shop.sell([shop.line('rice', 1)], { customer, payments: [shop.pay('OnCredit')] });
+  await post(shop, DAY);
+  await nextDay(shop, NEXT);
+  const { id } = await shop.run(till.collect, { customer: customers[0], method: shop.methods.Cash });
+  await post(shop, NEXT);
+  await shop.as('owner').run(async (store, input, ctx) => {
+    const step = { op: 'transition', id, transition: 'Void', data: { Key: id, VoidReason: 'Wrong customer' } };
+    return { key: ctx.id(), result: {}, steps: inTurn(ctx, { bills: [(await store.get(id)).data.Sale], shifts: [shop.shift] }, [step]) };
+  }, {});
+  shop.as('cashier');
+  await shop.run(till.collect, { customer: customers[1], method: shop.methods.Cash });
+  await post(shop, NEXT);
+  assert.deepEqual(await byPerson(shop, '1120'), { 'Eatery 1': 30, 'Eatery 2': 0 });
 });
 
 test('Lists say that a name was not found, and never leave it out', async () => {

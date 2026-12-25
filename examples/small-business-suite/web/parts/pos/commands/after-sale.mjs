@@ -1,11 +1,13 @@
 // What happens to a sale later: goods brought back, and money collected on an account. Both are new entries on the day they happen; the sale stays as it was.
 import {
-  ZERO, amountFrom, command, create, dec, fail, isBlank, itemsFor, listAll, nowText, orZero, peso, qtyFrom, reasonOf, shareOf, stored, sumOf, transition, unitFor,
+  STEP_LIMIT, ZERO, amountFrom, command, create, dec, fail, isBlank, itemsFor, listAll, nowText, orZero, peso, qtyFrom, reasonOf, shareOf, stored, sumOf, transition, unitFor,
 } from '../../inventory/commands/common.mjs';
 import { approvalFor } from '../../shared/approval.mjs';
 import { drawerWarnings } from '../../shared/drawer.mjs';
+import { TURN_STEPS } from '../../shared/turns.mjs';
 import { bringIn, openLevels } from '../../inventory/commands/stock.mjs';
-import { TO_ROOM, loadSale, methodIn, openAccounts, paymentStep, positionOf, refundSteps, refundable, settle } from './money.mjs';
+import { TO_ROOM, loadSale, methodIn, paymentStep, positionOf, refundSteps, refundable, settle } from './money.mjs';
+import { openAccounts, standings } from '../open-accounts.mjs';
 import { discountOf } from './pricing.mjs';
 import { billSteps, stillOnBill } from './room-charge.mjs';
 import { letGo } from './set-aside.mjs';
@@ -145,24 +147,46 @@ async function cashWarnings(store, shift, steps) {
   return cash.isZero() ? [] : drawerWarnings(store, shift, { Kind: 'Cash' }, cash);
 }
 
+const isOwed = (row) => row.owed.cmp(0) > 0;
+/** Every sale takes its own turn, three steps, beside the payment on it. */
+const AT_ONCE = Math.floor(STEP_LIMIT / (TURN_STEPS + 1));
+
+/** The sales with something owed that this money can go to, oldest first, and the ids of those that were not looked at because one save does not hold them. */
+async function toCollect(store, input, wanted) {
+  if (!input.sale && !input.sales) {
+    if (!input.customer) fail('Choose who is paying.', 'customer');
+    return { open: (await openAccounts(store, { customer: input.customer })).filter(isOwed), later: [] };
+  }
+  const later = [...(input.sales ?? [input.sale])];
+  const open = [];
+  const isCovered = () => wanted && sumOf(open, 'owed').cmp(wanted) >= 0;
+  while (later.length > 0 && open.length < AT_ONCE && !isCovered()) {
+    const found = await standings(store, later.splice(0, AT_ONCE - open.length), { customer: input.customer });
+    open.push(...found.filter((one) => one.sale.Kind !== 'Return' && isOwed(one)));
+  }
+  return { open, later };
+}
+
 /**
  * Money received later: { customer or sale, method, amount, tendered, reference }. Without a sale it pays the oldest first. Two tills cannot collect the
  * same money twice: both would take the same place on the sale, and the server gives a place only once.
+ * With inParts it takes as much as one save holds. `rest` is then what is still to be taken, with next: { sales } for the save after it (see in-parts.mjs).
+ * That one looks at no other sales, so it does not say what is `left` of all of them.
  */
 export async function collect(store, input, ctx) {
   const { shift, at } = await atTill(store, ctx);
-  if (!input.customer && !input.sale) fail('Choose who is paying.', 'customer');
-  const customer = input.customer ?? (await loadSale(store, input.sale)).sale.Customer;
-  const open = (await openAccounts(store, { customer })).filter((row) => row.owed.cmp(0) > 0 && (!input.sale || row.sale.id === input.sale));
+  const asked = amountFrom(input.amount);
+  const { open, later } = await toCollect(store, input, asked);
   const owed = sumOf(open, 'owed');
   if (owed.isZero()) fail('Nothing is owed.', 'customer');
-  const wanted = amountFrom(input.amount) ?? owed;
-  if (wanted.cmp(owed) > 0) fail(`Only ${peso(owed)} is owed.`, 'amount');
+  const wanted = asked ?? owed;
+  if (wanted.cmp(owed) > 0 && later.length === 0) fail(`Only ${peso(owed)} is owed.`, 'amount');
   const [paid] = settle(await listAll(store, 'payMethod'), [{ ...input, amount: wanted.toNumber() }], wanted);
   if (['OnCredit', 'ToRoom'].includes(paid.method.Kind)) fail('Choose how the money was received.', 'method');
   const steps = [];
+  const now = input.inParts ? open.slice(0, AT_ONCE) : open;
   let left = wanted;
-  for (const row of open) {
+  for (const row of now) {
     const amount = row.owed.cmp(left) < 0 ? row.owed : left;
     if (amount.isZero()) break;
     left = left.sub(amount);
@@ -172,5 +196,9 @@ export async function collect(store, input, ctx) {
       kind: 'Payment', method: paid.method, amount, sale: row.sale.id, customer: row.sale.Customer, seq, payment: input, given: paid.given && (last ? amount.add(paid.change) : amount), change: last ? paid.change : ZERO,
     }));
   }
-  return command(at, steps, { id: steps[0].id, payments: steps.map((step) => step.id), amount: stored(wanted), change: stored(paid.change), left: stored(owed.sub(wanted)) });
+  const taken = wanted.sub(left);
+  return command(at, steps, {
+    id: steps[0].id, payments: steps.map((step) => step.id), paid: now.slice(0, steps.length).map(({ sale }) => sale.Number), amount: stored(taken), change: left.isZero() ? stored(paid.change) : 0, left: input.sales ? null : stored(owed.sub(taken)),
+    rest: stored(left), next: { sales: [...open.slice(steps.length).map(({ sale }) => sale.id), ...later] },
+  });
 }

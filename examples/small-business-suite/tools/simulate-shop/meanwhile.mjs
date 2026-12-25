@@ -66,7 +66,7 @@ const forget = async (store) => store.adopt({ remove: (await store.list('keptBal
 async function keepWhile(shop, isHere, work) {
   const { store } = shop;
   await forget(store);
-  const heads = async () => (await store.list('keptBalance', { where: { Part: 0 } })).length;
+  const heads = async () => (await store.list('keptBalance', { where: { Part: 0 }, ...ALL })).length;
   store.user = shop.users[OWNER];
   const places = await during(shop, (device) => keepBalances(device, shop.ctxOf(OWNER)), isHere, work);
   store.user = shop.users[OWNER];

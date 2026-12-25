@@ -146,7 +146,7 @@ export class Checks {
   /** What is worked out from kept balances, against the same with every entry read. */
   async kept() {
     const { shop } = this;
-    const heads = (await shop.store.list('keptBalance', { where: { Part: 0 } })).map(({ data }) => data.Until);
+    const heads = (await shop.store.list('keptBalance', { where: { Part: 0 }, upTo: 1e7 })).map(({ data }) => data.Until);
     const days = [...new Set(heads)].sort().slice(-3).flatMap((day) => [plus(day, -3), day, plus(day, 2)]);
     for (const date of [...days, shop.today].filter((day) => day >= shop.start && day <= shop.today)) {
       const args = { date, to: date, from: plus(date, -9) };
