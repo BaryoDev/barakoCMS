@@ -227,7 +227,7 @@ Nothing changes for the guest. The present method goes on.
 
 **Not saved yet**: the suite's computer is slow. The entry is kept and sent again by itself, which can take ten minutes. **Do not enter it a second time.**
 
-**Not accepted**: press it. Each entry says why. Correct the cause and send it again, or take it out and write why. Write it on the comparison sheet.
+**Not accepted**: press it. Each entry says why. Correct the cause and send it again, or print it, take it out, write why and type it again. Write it on the comparison sheet.
 
 **The phone, tablet or desk computer fails**
 

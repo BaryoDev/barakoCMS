@@ -283,16 +283,16 @@ test('A refusal of a value that is taken names the field, and a place in a list 
   assert.equal(refusalWords(null), null);
 });
 
-test('What was refused is told in words, with names in place of ids', async () => {
-  const definition = (name) => ({ payment: { displayName: 'Payment', fields: [{ name: 'Booking', type: 'reference' }, { name: 'Method', type: 'reference' }, { name: 'Amount', type: 'money' }] } })[name];
-  const entries = { b1: { data: { GuestName: 'Ana Reyes', Number: 'B-1' } }, m1: { data: { Name: 'Cash' } } };
+test('What was refused is told in full in words, with names in place of ids', async () => {
+  const definition = (name) => ({ payment: { displayName: 'Payment', fields: [{ name: 'Booking', type: 'reference' }, { name: 'Method', type: 'reference' }, { name: 'Amount', type: 'money' }] }, booking: { displayName: 'Booking', fields: [] } })[name];
+  const entries = { b1: { type: 'booking', data: { GuestName: 'Ana Reyes', Number: 'B-1' } }, m1: { data: { Name: 'Cash' } } };
   const store = { definition, get: async (id) => entries[id] ?? Promise.reject(new Error('not here')) };
   const pay = (Booking, Amount) => ({ op: 'create', contentType: 'payment', id: `p${Amount}`, data: { Booking, Method: 'm1', Amount, Seq: 2 } });
-  assert.deepEqual(await linesOf(store, [pay('b1', 1300), { op: 'transition', id: 'b1', to: 'In' }]), ['Payment: Ana Reyes, Cash, amount 1,300.00']);
-  assert.deepEqual(await linesOf(store, [pay('unknown', 5)]), ['Payment: Cash, amount 5.00']);
+  assert.deepEqual(await linesOf(store, [pay('b1', 1300), { op: 'transition', id: 'b1', transition: 'CheckIn' }]), ['Payment: booking Ana Reyes, method Cash, amount 1,300.00', 'Booking Ana Reyes: check in']);
+  assert.deepEqual(await linesOf(store, [pay('unknown', 5)]), ['Payment: booking not known on this device, method Cash, amount 5.00']);
   const many = await linesOf(store, Array.from({ length: 9 }, (_, i) => pay('b1', i + 1)));
-  assert.equal(many.length, 7);
-  assert.equal(many.at(-1), 'and 3 more');
+  assert.equal(many.length, 9);
+  assert.equal(many.at(-1), 'Payment: booking Ana Reyes, method Cash, amount 9.00');
 });
 
 test('The status line shows the queue, and stays calm while a save is on its way', () => {

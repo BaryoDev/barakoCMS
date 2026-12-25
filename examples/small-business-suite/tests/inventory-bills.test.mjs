@@ -138,6 +138,20 @@ for (const [name, vat, right] of [['registered', true, { VatRate: 0.12 }], ['unr
     for (const half of [1, 2]) assert.equal((await billed(back({}))).amounts[0], -313.6, `half ${half}`);
     await refused(back({ Qty: -1 }), /can still go back/);
   });
+
+  test(`A delivery sent back in parts ends at nothing, whatever each request says about its VAT, for a business that is ${name}`, only(vat ? 'yes' : 'no'), async () => {
+    const { paper, refused, billed, tax } = await start(vat);
+    // Seven at 3.33 with VAT is 23.31 and 2.50 VAT. One is 3.33 and 0.36 VAT, and seven times that would be 2.52.
+    const { line, amounts } = await billed(paper({ Qty: 7, UnitCost: 3.33, PriceIncludesVat: true, VatRate: right.VatRate ?? 0, ...(vat && { TaxSetting: tax }) }));
+    assert.deepEqual(amounts, vat ? [23.31, 2.5, 20.81] : [23.31, 0, 23.31]);
+    const back = (more) => paper({ ReturnOf: line, Qty: -1, UnitCost: 3.33, PriceIncludesVat: true, VatRate: right.VatRate ?? 0, ...more });
+    await refused(back({ UnitCost: 3.35 }), /3\.33/);
+    const parts = [{ VatBack: 99 }, { VatBack: 0 }, { VatBack: -5 }, { UnitCost: 3.34 }, { UnitCost: 3.32 }, { UnitCost: 3.34 }, { UnitCost: 3.34 }];
+    const all = [amounts];
+    for (const more of parts) all.push((await billed(back(more))).amounts);
+    assert.deepEqual([0, 1, 2].map((at) => Math.round(all.reduce((sum, row) => sum + row[at], 0) * 100) + 0), [0, 0, 0], JSON.stringify(all));
+    for (const [total, claimed] of all.slice(1)) assert.ok(total === -3.33 && (vat ? [-0.35, -0.36] : [0]).includes(claimed), JSON.stringify(all));
+  });
 }
 
 test('The delivery screen saves the full bill of a supplier who adds VAT, and goods without VAT on the same paper stay as written', only('yes'), async () => {

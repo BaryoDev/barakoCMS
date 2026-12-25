@@ -5,6 +5,7 @@ import { payables, purchaseOrders, purchasesByItem, purchasesBySupplier, reorder
 import { addDays } from '../web/shell/dates.mjs';
 import { sumOf, transition } from '../web/parts/inventory/commands/common.mjs';
 import * as till from '../web/parts/pos/commands.mjs';
+import { dice } from '../web/demo/shop.mjs';
 import { DAY, PEOPLE, booksOf, openShop, refuses } from './pos-helper.mjs';
 
 const GOODS = { oil: { price: 160, cost: 100, opening: 1 }, rice: { price: 60, cost: 50, opening: 10, exempt: true } };
@@ -108,6 +109,28 @@ test('A delivery of any size goes back in any parts and in any order, and the pa
   assert.equal((await payables(shop.store, { date: DAY })).totals.total, 0);
 });
 
+test('Once everything is back, a delivery has cost nothing and claims no VAT, whatever the parts and their order', async () => {
+  const shop = await withSupplier({ chargesVat: true });
+  const luck = dice(41);
+  let returns = 0;
+  for (let run = 0; run < 300; run++) {
+    const [qty, unitCost, includesVat] = [luck.whole(2, run % 3 ? 40 : 12000), luck.whole(50, 90000) / 100, run % 2 === 0];
+    const amountOff = run % 5 ? 0 : luck.whole(1, Math.min(5000, Math.floor(qty * unitCost * 50))) / 100;
+    const receipt = await shop.run(stock.receiveDelivery, { supplier: shop.supplier, includesVat, lines: [shop.line('oil', qty, { unitCost, amountOff })] });
+    const [line] = await shop.rows('receiptLine', { Receipt: receipt.id });
+    assert.ok(line.InputVat > 0 && line.NetCost > 0);
+    for (let left = qty; left > 0; returns++) {
+      const part = returns % 4 ? luck.whole(1, left) : left;
+      await shop.run(stock.returnToSupplier, { receipt: receipt.id, reason: 'Wet', lines: [{ line: line.id, qty: part }] });
+      left -= part;
+    }
+    const all = [line, ...await shop.rows('receiptLine', { ReturnOf: line.id })];
+    assert.deepEqual(['LineTotal', 'InputVat', 'NetCost'].map((field) => sumOf(all, field).toNumber()), [0, 0, 0], `${all.map((row) => row.Qty)} at ${unitCost} less ${amountOff}`);
+  }
+  assert.ok(returns > 600, `${returns} returns`);
+  assert.equal((await payables(shop.store, { date: DAY })).totals.total, 0);
+});
+
 test('Payments are taken off the oldest bill, payables are aged, and the statement runs to the same balance', async () => {
   const shop = await withSupplier({ termsDays: 0 });
   const receive = (qty) => shop.run(stock.receiveDelivery, { supplier: shop.supplier, lines: [shop.line('oil', qty, { unitCost: 100 })] });
@@ -151,6 +174,26 @@ test('A payment to a supplier is voided by the owner or a supervisor, their own 
   shop.goTo(addDays(DAY, 1), 1);
   await refuses(shop.store.batch([transition(later.id, 'Void', { VoidReason: 'Late' })]), /That day is finished/);
   await refuses(undo('owner', later), /That day is finished/);
+});
+
+test('Money from the drawer to a supplier, and its void, take a turn on the shift, so that neither can cross its close', async () => {
+  const shop = await withSupplier();
+  await shop.run(stock.receiveDelivery, { supplier: shop.supplier, lines: [shop.line('oil', 10, { unitCost: 50 })] });
+  const paid = await stock.paySupplier(shop.store, { supplier: shop.supplier, ...shop.pay('Cash', 100), fromDrawer: true }, shop.ctx());
+  const withoutTurn = ({ steps }) => {
+    const turns = new Set(steps.filter((step) => step.contentType === 'turn').map((step) => step.id));
+    assert.equal(turns.size, 1);
+    return shop.store.batch(steps.filter((step) => !turns.has(step.id)), { key: crypto.randomUUID() });
+  };
+  await refuses(withoutTurn(paid), /Take a turn on it first/);
+  await shop.store.batch(paid.steps, { key: paid.key });
+  const undone = await stock.voidSupplierPayment(shop.store, { payment: paid.result.id, reason: 'Wrong supplier' }, shop.ctx());
+  await refuses(withoutTurn(undone), /Take a turn on it first/);
+  await shop.store.batch(undone.steps, { key: undone.key });
+  assert.equal((await shop.rows('supplierPayment'))[0].state, 'Voided');
+
+  const byBank = await stock.paySupplier(shop.store, { supplier: shop.supplier, ...shop.pay('Cheque', 100, { chequeNumber: '1', bank: 'Rural Bank' }) }, shop.ctx());
+  assert.deepEqual(byBank.steps.map((step) => step.contentType), ['supplierPayment'], 'no drawer, no turn');
 });
 
 test('A bill paid from two desks at the same moment is paid once', async () => {

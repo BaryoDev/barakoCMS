@@ -1,5 +1,6 @@
 // Upgrades a server on which a shop already bought goods, and goes on with those bills. Skipped unless an empty server and the folder of an earlier
 // edition are named. That edition installs itself and does the buying; this one upgrades it.
+// Name edition 0.3.17 or an earlier one: it still saves the bill without its VAT that is put right here.
 //   git worktree add /tmp/earlier <commit>
 //   SUITE_SERVER=http://127.0.0.1:5102 SUITE_BEFORE=/tmp/earlier/examples/small-business-suite SUITE_VAT=<yes or no> SUITE_PASSWORD=<of admin> \
 //     node --test tests/inventory-upgrade-server.test.mjs
@@ -60,6 +61,15 @@ test('Bills from before an upgrade keep their amounts, and can be sent back, pai
   const [firstLine] = await linesOf(phone, first.id);
   // 285.32 for half.
   assert.equal((await phone.run(stock.returnToSupplier, { receipt: first.id, reason: 'Wet', lines: [{ line: firstLine.id, qty: 5 }] })).total, 285.32);
+  // Seven at 3.33 with VAT is 23.31 and 2.50 VAT. Five sent back one by one took 0.36 each, 1.80, where 1.79 is their part.
+  const tape = await goods('Tape');
+  const small = await deliver(phone, stock, 'A-5', [{ item: tape, qty: 7, unitCost: 3.33 }], { includesVat: true });
+  const [smallLine] = await linesOf(phone, small.id);
+  for (let count = 0; count < 5; count++) await phone.run(stock.returnToSupplier, { receipt: small.id, reason: 'Wet', lines: [{ line: smallLine.id, qty: 1 }] });
+  const withBacks = async ({ rows }, { id: from }) => (await rows('receiptLine')).filter((line) => [line.id, line.ReturnOf].includes(from));
+  const sumsOf = (lines) => ['LineTotal', 'InputVat', 'NetCost'].map((field) => Math.round(lines.reduce((sum, line) => sum + line[field], 0) * 100) / 100 + 0);
+  // 23.31 - 16.65 = 6.66 with 2.50 - 1.80 = 0.70 VAT.
+  assert.deepEqual(sumsOf(await withBacks(phone, smallLine)), isRegistered ? [6.66, 0.7, 5.96] : [6.66, 0, 6.66]);
   const boss = (await oldOwner.rows('staff')).find((row) => row.Position === 'Owner').id;
   const order = await oldOwner.run(stock.createOrder, { supplier, lines: [{ item: soap, qty: 10, unitCost: cost(56, 62.72) }], approvedBy: boss });
   const [orderLine] = (await oldOwner.rows('purchaseLine')).filter((line) => line.Order === order.id);
@@ -78,8 +88,8 @@ test('Bills from before an upgrade keep their amounts, and can be sent back, pai
   const paid = await pay(oldOwner, stock, large.id, 174.26);
   await oldOwner.run(stock.postDay, { date: DAY });
   const [linesBefore, billsBefore, booksBefore] = [figures(await oldOwner.rows('receiptLine')), await before.bills(oldOwner.store), await owedInBooks(oldOwner)];
-  assert.equal(Object.keys(linesBefore).length, 5);
-  assert.deepEqual(Object.values(billsBefore).map(([total]) => total).sort((a, b) => a - b), [313.6, 560, 570.64, 1174.26]);
+  assert.equal(Object.keys(linesBefore).length, 11);
+  assert.deepEqual(Object.values(billsBefore).map(([total]) => total).sort((a, b) => a - b), [23.31, 313.6, 560, 570.64, 1174.26]);
 
   const told = [];
   await now.setUpBusiness({ ...plan, upgrade: true }, (what, text) => { assert.notEqual(what, 'differs', text); told.push(text); });
@@ -90,8 +100,13 @@ test('Bills from before an upgrade keep their amounts, and can be sent back, pai
   assert.deepEqual(figures(await owner.rows('receiptLine')), linesBefore);
   assert.deepEqual(await now.bills(owner.store), billsBefore);
   const owed = async () => Math.round(Object.values(await now.bills(owner.store)).reduce((sum, [, balance]) => sum + balance, 0) * 100) / 100;
-  // 570.64 - 285.32 + 1,174.26 - 174.26 + 313.60 + 560.00 = 2,158.92.
-  assert.deepEqual([await owed(), booksBefore], [2158.92, 2158.92]);
+  // 570.64 - 285.32 + 1,174.26 - 174.26 + 313.60 + 560.00 = 2,158.92, and 6.66 for the tape.
+  assert.deepEqual([await owed(), booksBefore], [2165.58, 2165.58]);
+
+  for (const qty of [1, 1]) await clerk.run(now.stock.returnToSupplier, { receipt: small.id, reason: 'Wet', lines: [{ line: smallLine.id, qty }] });
+  const tapes = await withBacks(owner, smallLine);
+  assert.equal(tapes.length, 8);
+  assert.deepEqual(sumsOf(tapes), [0, 0, 0]);
 
   await assert.rejects(clerk.run(now.stock.returnToSupplier, { receipt: first.id, reason: 'Wet', lines: [{ line: firstLine.id, qty: 6 }] }), /Only 5 of Soap/);
   assert.equal((await clerk.run(now.stock.returnToSupplier, { receipt: first.id, reason: 'Wet', lines: [{ line: firstLine.id, qty: 5 }] })).total, 285.32);
@@ -99,6 +114,10 @@ test('Bills from before an upgrade keep their amounts, and can be sent back, pai
   const parts = [];
   for (const qty of [333, 665, 1]) parts.push((await clerk.run(now.stock.returnToSupplier, { receipt: large.id, reason: 'Rust', lines: [{ line: largeLine.id, qty }] })).total);
   assert.equal(Math.round(parts.reduce((sum, amount) => sum + amount, 0) * 100) / 100, 1174.26, String(parts));
+  for (const [line, count] of [[firstLine, 3], [largeLine, 4]]) {
+    const all = await withBacks(owner, line);
+    assert.deepEqual([all.length, ...sumsOf(all)], [count, 0, 0, 0]);
+  }
   const rest = await deliver(clerk, now.stock, 'B-3', [{ orderLine: orderLine.id, qty: 5 }], { order: order.id });
   assert.deepEqual([rest.total, rest.orderComplete], [313.6, true]);
   await owner.run(now.stock.voidSupplierPayment, { payment: paid.id, reason: 'Wrong cheque' });

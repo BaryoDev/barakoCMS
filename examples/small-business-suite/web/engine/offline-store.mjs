@@ -791,7 +791,7 @@ const queueRecord = ({ shown, note, busy, slow, ...item }) => [`queue:${pad(item
 const bare = ({ stale, moment, ...entry }) => ({ ...entry, data: plain(entry.data) });
 
 /** The ids a batch writes, the ones it moves on, and every id it names. */
-function idsOf(steps) {
+export function idsOf(steps) {
   const ids = (list) => [...new Set(list.map((step) => lower(step?.id)))];
   return {
     writes: ids(steps ?? []),
@@ -801,7 +801,7 @@ function idsOf(steps) {
 }
 
 /** It uses an entry the earlier batch writes, or moves on an entry the earlier batch counts on. */
-const dependsOn = (item, earlier) => item.names.some((id) => earlier.writes.includes(id)) || item.moves.some((id) => earlier.names.includes(id));
+export const dependsOn = (item, earlier) => item.names.some((id) => earlier.writes.includes(id)) || item.moves.some((id) => earlier.names.includes(id));
 
 const stepsOf = (item) => JSON.parse(item.body).steps.map((step, index) => ({ index, op: lower(step.op), id: lower(step.id), state: null }));
 const queuedAnswer = (item) => ({ steps: stepsOf(item), queued: true });

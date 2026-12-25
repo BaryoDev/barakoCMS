@@ -70,9 +70,12 @@ export const pesos = (amount) => (amount / 100).toLocaleString('en-PH', { minimu
 
 export async function onHand({ go, page, sees, text }, item, unit) {
   await go('#inventory-stock');
-  await page.getByPlaceholder('Scan, or type a name or code').fill(item);
+  const search = page.getByPlaceholder('Scan, or type a name or code');
+  await search.fill(item);
   await sees(item);
-  return Number(new RegExp(`${literal(item)}.*?(-?\\d+) ${unit}`).exec(await text())?.[1]);
+  const found = Number(new RegExp(`${literal(item)}.*?(-?\\d+) ${unit}`).exec(await text())?.[1]);
+  await search.fill('');
+  return found;
 }
 
 /** Leaves two extension cords on the shelf, which is where the shop buys more. */

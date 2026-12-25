@@ -169,10 +169,12 @@ export async function returnToSupplier(store, input, ctx) {
   const billed = [];
   for (const { line, qty } of chosen) {
     const item = items.get(line.Item);
-    const before = sumOf(await listAll(store, 'receiptLine', { where: { ReturnOf: line.id } }), 'Qty').neg();
+    const back = await listAll(store, 'receiptLine', { where: { ReturnOf: line.id } });
+    const before = sumOf(back, 'Qty').neg();
     const left = dec(line.Qty).sub(before);
     if (qty.cmp(left) > 0) fail(`Only ${left.toString()} of ${item.Name} can still go back.`, 'qty');
-    const amount = shareOf(line.LineTotal, line.Qty, before, qty);
+    // What all of it together comes to, less what went back before, so that the last part always ends at nothing. The server does the same for the VAT.
+    const amount = shareOf(line.LineTotal, line.Qty, ZERO, before.add(qty)).add(sumOf(back, 'LineTotal')).max(0);
     const step = create('receiptLine', ctx.id(), {
       Receipt: head.id, ReturnOf: line.id, Supplier: line.Supplier, Item: line.Item, Location: line.Location, BusinessDate: today(ctx), Unit: line.Unit, Factor: line.Factor,
       Qty: qty.neg().toNumber(), ...costForAmount(amount, qty), PriceIncludesVat: true, VatRate: line.VatRate,

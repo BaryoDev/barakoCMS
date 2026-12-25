@@ -15,6 +15,7 @@ import { clockWords } from './clock.mjs';
 import { businessDayOf, closedShiftOf, lateShiftOf } from './closed-shift.mjs';
 import { LateFields, LateShiftDialog, agree, lateValues, useStaff } from '../parts/shared/late-shift-dialog.mjs';
 import { themeNow, setTheme } from './theme.mjs';
+import { EntryPaper, TakenOut, askTakeOut } from './taken-out.mjs';
 
 const ON_PHONE = 4;
 
@@ -55,8 +56,9 @@ function StatusDialog({ open, onClose, status, connection }) {
       ? html`<p>This is a practice copy with a made-up business. Nothing you do here reaches a real one. ${status.lasting ? 'What you enter is kept on this device only.' : 'This page may not keep anything on this device, so your entries are gone when it closes.'}</p>`
       : html`<p>${status.slow ? 'The server is slow to answer. Nothing is lost: what you entered is kept on this device, which keeps trying by itself. Do not enter it a second time. If it gets a number, that comes when it is saved.' : status.online ? 'This device reaches the server.' : 'This device cannot reach the server. Keep working: entries are kept on this device and sent in order when the internet is back.'}</p>
         ${!status.lasting && html`<${Notice} tone="wait" title="Keep this page open">This browser does not let the suite keep entries. Close the page only when everything is sent.<//>`}`}
-    ${stuck && html`<${Notice} tone="bad" title="Some entries were not accepted">The server refused them after they were made here. Read why. Correct the cause and send again, or take it out and enter it anew.<//>`}
+    ${stuck && html`<${Notice} tone="bad" title="Some entries were not accepted">The server refused them after they were made here. Read why. Correct the cause and send again: it is sent as it was typed. Or take it out and type it again.<//>`}
     ${status.items?.length > 0 && html`<ul class="queue">${status.items.map((item) => html`<${QueueItem} key=${item.key} item=${item} connection=${connection} busy=${busy} go=${go} />`)}</ul>`}
+    <${TakenOut} connection=${connection} changed=${status} />
   <//>`;
 }
 
@@ -89,10 +91,14 @@ function MoveDialog({ item, from, connection, onClose }) {
 
 const QUEUE_TAGS = { other: ['wait', 'Waits for that person'], waiting: ['wait', 'Waiting to send'], blocked: ['wait', 'Waits for an earlier entry'], conflict: ['bad', 'Not accepted'] };
 
+// The words with which the package refuses what an older page sends.
+const OF_OLD_PAGE = /this page is older than the server/i;
+
 function QueueItem({ item, connection, busy, go }) {
   const [tone, words] = item.status === 'waiting' && item.tried ? ['wait', 'Not saved yet'] : QUEUE_TAGS[item.status];
   const [lines, setLines] = useState([]);
   const [moving, setMoving] = useState(false);
+  const [onPaper, setOnPaper] = useState(false);
   const closed = closedShiftOf(item);
   const late = lateShiftOf(item, today());
   useEffect(() => { if (item.status === 'conflict') connection.linesOf(item.steps).then(setLines, () => {}); }, [item.key, item.status]);
@@ -102,7 +108,7 @@ function QueueItem({ item, connection, busy, go }) {
     if (await askConfirm({ title: `Send ${item.title.toLowerCase()} in your name?`, body: `${item.user.name} made it, and it waits until they sign in here again. If they can, let them send it themselves.`, confirmLabel: 'Send it' })) await go(() => connection.retry(item.key));
   };
   const takeOut = async () => {
-    const yes = await askConfirm({ title: `Take out: ${item.title}?`, body: 'It will not be sent. A note of it, with your name and reason, stays on this device.', confirmLabel: 'Take it out', danger: true, reason: 'Why is it taken out?' });
+    const yes = await askTakeOut(connection, item);
     if (yes) await go(() => connection.discard(item.key, yes.reason));
   };
   return html`<li>
@@ -111,8 +117,10 @@ function QueueItem({ item, connection, busy, go }) {
     ${lines.map((line, i) => html`<p key=${i}>${line}</p>`)}
     ${item.status === 'waiting' && item.tried && html`<p class="hint">The server has not said yet whether it has this. It is sent again by itself, and saved once. Do not enter it anew.</p>`}
     ${item.message && html`<p class=${item.status === 'conflict' ? 'error' : 'hint'}>${item.message}</p>`}
-    ${item.status === 'conflict' && html`<div class="row">${closed ? html`<${Button} main busy=${busy} onClick=${() => setMoving(true)}>Enter in an open shift<//>` : late ? html`<${Button} main busy=${busy} onClick=${() => setMoving(true)}>Approve this late shift<//>` : html`<${Button} busy=${busy} onClick=${() => go(() => connection.retry(item.key))}>Send again<//>`}<${Button} danger busy=${busy} onClick=${takeOut}>Take it out<//></div>`}
+    ${item.status === 'conflict' && OF_OLD_PAGE.test(item.message ?? '') && html`<p class="hint">Sending it again does not help, because it is sent as the older page made it. Take it out and type it again. The new page does it right.</p>`}
+    ${item.status === 'conflict' && html`<div class="row">${closed ? html`<${Button} main busy=${busy} onClick=${() => setMoving(true)}>Enter in an open shift<//>` : late ? html`<${Button} main busy=${busy} onClick=${() => setMoving(true)}>Approve this late shift<//>` : html`<${Button} busy=${busy} onClick=${() => go(() => connection.retry(item.key))}>Send again<//>`}<${Button} icon="print" onClick=${() => setOnPaper(true)}>Print<//><${Button} danger busy=${busy} onClick=${takeOut}>Take it out<//></div>`}
     ${item.status === 'waiting' && item.user.id !== me && html`<div class="row"><${Button} busy=${busy} onClick=${sendAsMe}>Send in your name<//>${!item.tried && html`<${Button} danger busy=${busy} onClick=${takeOut}>Take it out<//>`}</div>`}
+    ${onPaper && html`<${EntryPaper} entry=${item} connection=${connection} onClose=${() => setOnPaper(false)} />`}
     ${moving && closed && html`<${MoveDialog} ...${{ item, from: closed, connection }} onClose=${() => setMoving(false)} />`}
     ${moving && late && html`<${LateShiftDialog} ...${{ store: connection.store, ctx: session.ctx, late }} onAgreed=${(agreed) => connection.sendLateShift(item.key, late.id, agreed)} onClose=${() => setMoving(false)} />`}
   </li>`;

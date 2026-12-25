@@ -156,7 +156,7 @@ backup of step 2 before step 6.
 | :--- | :--- |
 | "No internet" on every device | `docker compose --env-file settings.txt ps` shows what is not running; `up -d` starts it again |
 | "Not saved yet" | The server is slow or does not answer. The entry is kept and sent again by itself, which can take ten minutes. Do not enter it a second time |
-| "Not accepted" with a number | Press it. Each entry says why the server refused it: correct the cause and send again, or take it out |
+| "Not accepted" with a number | Press it. Each entry says why the server refused it: correct the cause and send again, or take it out and type it again. What was typed stays readable there, and can be printed |
 | "This shift is closed" | The shift was closed on another device while this one had no internet. Press Enter in an open shift: the entries keep their day, or carry it in a note. The closed shift shows that money as over, the other one as short |
 | "Waits for that person" | Somebody else made it on this device. It goes when they sign in here, or a supervisor sends it in their own name |
 | A warning about the clock | The device's time is wrong, so entries would get the wrong time. Set date and time to automatic on that device |

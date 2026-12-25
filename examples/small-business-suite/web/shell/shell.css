@@ -34,6 +34,7 @@
 .menu-part a[aria-current="page"] { background: var(--sea-tint); color: var(--sea-strong); font-weight: 650; }
 
 .queue li { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--line); }
+.queue p { overflow-wrap: anywhere; }
 .queue small { color: var(--muted); }
 .queue-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
 

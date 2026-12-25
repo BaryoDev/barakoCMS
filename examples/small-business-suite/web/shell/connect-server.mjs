@@ -1,5 +1,5 @@
 import { ApiStore } from '../engine/api-store.mjs';
-import { OfflineStore } from '../engine/offline-store.mjs';
+import { OfflineStore, dependsOn, idsOf } from '../engine/offline-store.mjs';
 import { IndexedDbPersistence, MemoryPersistence, StoreError } from '../engine/local-store.mjs';
 import { followBusiness, canKeep, TIME_ZONE } from './connect.mjs';
 import { session, drafts } from './session.mjs';
@@ -10,7 +10,7 @@ import { bringLists } from './offline.mjs';
 import { moveToShift, openLateShift, placesFor, sendLateShift } from './closed-shift.mjs';
 import { today } from './dates.mjs';
 import { refusalWords } from './errors.mjs';
-import { money, qty } from './numbers.mjs';
+import { entryWords } from './entry-words.mjs';
 
 // A send that takes less than this is not worth a word: the status would flicker at every save.
 const QUIET_MS = 1500;
@@ -20,6 +20,7 @@ const SUPERVISORS = ['Owner', 'Supervisor'];
 const PERSONAL = ['customer.IdNumber', 'customer.BirthDate', 'booking.IdShown'];
 // The rules refuse a discount without these, so they wait with the entry. They go as soon as it is sent or taken out.
 const NEEDED = ['folioLine.DiscountIds', 'saleLine.DiscountIds', 'basicGoodsUse.IdNumber'];
+const NOT_KEPT = [...PERSONAL, ...NEEDED];
 
 // How saves wait for each other says nothing to the person who made the entry.
 const ofPeople = (steps) => {
@@ -34,31 +35,35 @@ const titleOf = (store, { steps: all, status }) => {
   return steps.length > 1 ? `${name}, with ${steps.length - 1} more` : name;
 };
 
-const TOLD = ['Booking', 'Customer', 'GuestName', 'CustomerName', 'Item', 'Description', 'Room', 'Night', 'Method', 'Reference', 'Qty', 'UnitPrice', 'Amount'];
-const NAMES = ['GuestName', 'Name', 'Code', 'Number'];
-const AMOUNTS = new Set(['Qty', 'UnitPrice', 'Amount']);
-const LINES_TOLD = 6;
+/** What was typed in a queued batch, a line for each entry. On paper the ID numbers are left out, as they are when it is taken out. */
+export const linesOf = (store, steps, { onPaper = false } = {}) => entryWords(store, steps, { leaveOut: onPaper ? NOT_KEPT : [] });
+export const hasIdNumbers = (steps) => steps.some(({ data, contentType }) => NOT_KEPT.some((one) => one.startsWith(`${contentType}.`) && data?.[one.split('.')[1]]));
 
-/** What was entered in a queued batch, a line for each entry, so that it can be found in the drawer or entered anew. */
-export async function linesOf(store, steps) {
-  const nameOf = async (id) => {
-    const inside = steps.find((step) => step.op === 'create' && step.id === id);
-    const data = inside?.data ?? (await store.get(id).catch(() => null))?.data ?? {};
-    return NAMES.map((name) => data[name]).find(Boolean) ?? null;
-  };
-  const lineOf = async ({ contentType, data }) => {
-    const type = store.definition(contentType);
-    const told = await Promise.all(TOLD.filter((name) => data[name] != null && data[name] !== '').map(async (name) => {
-      const field = type?.fields.find((one) => one.name === name);
-      if (field?.type === 'reference') return nameOf(data[name]);
-      return AMOUNTS.has(name) ? `${(field?.displayName ?? name).toLowerCase()} ${name === 'Qty' ? qty(data[name]) : money(data[name])}` : String(data[name]);
-    }));
-    const words = [...new Set(told.filter(Boolean))].join(', ');
-    return words && `${type?.displayName ?? contentType}: ${words}`;
-  };
-  const made = await Promise.all(steps.filter((step) => step.op === 'create').map(lineOf));
-  const lines = made.filter(Boolean);
-  return lines.length > LINES_TOLD ? [...lines.slice(0, LINES_TOLD), `and ${lines.length - LINES_TOLD} more`] : lines;
+/**
+ * The later entries that wait behind this one, and what becomes of each when it is taken out: 'refused' when it uses something that was made here,
+ * 'waits' when it is then behind another one that is stuck, or 'sent'.
+ */
+export function behindOf(queue, key) {
+  const createdIn = (steps) => steps.filter((step) => step.op === 'create').map((step) => step.id);
+  const taken = queue.find((item) => item.key === key);
+  const [gone, behind, stuck, found] = [new Set(createdIn(taken.steps)), [idsOf(taken.steps)], [], []];
+  for (const item of queue.slice(queue.indexOf(taken) + 1)) {
+    const ids = idsOf(item.steps);
+    if (item.status === 'conflict') stuck.push(ids);
+    if (item.status === 'conflict' || !behind.some((earlier) => dependsOn(ids, earlier))) continue;
+    behind.push(ids);
+    const becomes = ids.names.some((id) => gone.has(id)) ? 'refused' : stuck.some((earlier) => dependsOn(ids, earlier)) ? 'waits' : 'sent';
+    if (becomes === 'refused') createdIn(item.steps).forEach((id) => gone.add(id));
+    if (becomes !== 'sent') stuck.push(ids);
+    found.push({ ...item, becomes });
+  }
+  return found;
+}
+
+/** What was taken out on this device, the last one first, with all that was typed in it. */
+export async function takenOut(store) {
+  const entries = store.history().sort((a, b) => (a.discardedAt < b.discardedAt ? 1 : -1));
+  return Promise.all(entries.map(async (entry) => ({ ...entry, title: titleOf(store, entry), lines: await linesOf(store, entry.steps, { onPaper: true }) })));
 }
 
 async function openShifts(store) {
@@ -146,7 +151,10 @@ export async function connectServer(baseUrl, config, { packageDocument, selfTran
       await offline.belongTo(null);
     },
     sendNow: () => offline.sync(),
-    linesOf: (steps) => linesOf(offline, steps),
+    linesOf: (steps, options) => linesOf(offline, steps, options),
+    behindOf: (key) => behindOf(offline.queue(), key).map((item) => ({ ...item, title: titleOf(offline, item) })),
+    takenOut: () => takenOut(offline),
+    hasIdNumbers,
     placesFor: async (day) => placesFor(day, await openShifts(offline), today()),
     /** agree(shift id) gives the approval of the owner or a supervisor, for a place that is marked late. */
     moveToShift: async (from, place, { day, reason, agree }) => {

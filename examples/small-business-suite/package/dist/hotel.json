@@ -2,7 +2,7 @@
   "version": 1,
   "package": {
     "name": "small-business-hotel",
-    "version": "0.3.19",
+    "version": "0.3.20",
     "title": "Hotel, till, stock and books",
     "requires": {
       "core": ">=5.0.0"
@@ -9328,6 +9328,16 @@
           "referenceType": "taxSetting"
         },
         {
+          "name": "BilledBack",
+          "displayName": "Billed amount that goes back",
+          "type": "decimal"
+        },
+        {
+          "name": "VatBack",
+          "displayName": "VAT that goes back",
+          "type": "decimal"
+        },
+        {
           "name": "OverReason",
           "displayName": "Why more than ordered",
           "type": "text"
@@ -9338,7 +9348,7 @@
           "type": "money",
           "currency": "PHP",
           "computed": {
-            "expression": "round(Qty * UnitCost, 2) - coalesce(AmountOff, 0)"
+            "expression": "iif(Qty < 0 and coalesce(BilledBack, -1) >= 0, 0 - BilledBack, round(Qty * UnitCost, 2) - coalesce(AmountOff, 0))"
           }
         },
         {
@@ -9347,7 +9357,7 @@
           "type": "money",
           "currency": "PHP",
           "computed": {
-            "expression": "iif(PriceIncludesVat, round(Billed - Billed / (1 + VatRate), 2), round(Billed * VatRate, 2))"
+            "expression": "iif(Qty < 0 and coalesce(VatBack, -1) >= 0, 0 - VatBack, iif(PriceIncludesVat, round(Billed - Billed / (1 + VatRate), 2), round(Billed * VatRate, 2)))"
           }
         },
         {
@@ -9948,6 +9958,34 @@
               "as": "billed"
             },
             {
+              "kind": "field",
+              "ref": "{{ReturnOf}}",
+              "contentType": "receiptLine",
+              "field": "InputVat",
+              "as": "vat"
+            },
+            {
+              "kind": "sum",
+              "contentType": "receiptLine",
+              "where": "ReturnOf={{ReturnOf}}",
+              "sum": "Qty",
+              "as": "back"
+            },
+            {
+              "kind": "sum",
+              "contentType": "receiptLine",
+              "where": "ReturnOf={{ReturnOf}}",
+              "sum": "LineTotal",
+              "as": "billedBack"
+            },
+            {
+              "kind": "sum",
+              "contentType": "receiptLine",
+              "where": "ReturnOf={{ReturnOf}}",
+              "sum": "InputVat",
+              "as": "vatBefore"
+            },
+            {
               "kind": "value",
               "value": "{{= AmountOff + 0 }}",
               "as": "rest"
@@ -9964,8 +10002,13 @@
             },
             {
               "kind": "value",
-              "value": "{{= round(0 - let.billed * Qty / max(let.got, 0.0001), 2) }}",
+              "value": "{{= max(0, round(let.billed * (0 - let.back - Qty) / max(let.got, 0.0001), 2) + let.billedBack) }}",
               "as": "share"
+            },
+            {
+              "kind": "value",
+              "value": "{{= max(0, round(let.vat * (0 - let.back - Qty) / max(let.got, 0.0001), 2) + let.vatBefore) }}",
+              "as": "vatShare"
             },
             {
               "kind": "value",
@@ -10039,6 +10082,10 @@
               "value": "{{let.most}}"
             }
           ],
+          "set": {
+            "BilledBack": "{{let.share}}",
+            "VatBack": "{{let.vatShare}}"
+          },
           "message": "What goes back was billed at {{let.share}}, so that is what comes off."
         },
         {
@@ -17513,6 +17560,53 @@
             }
           ],
           "message": "The shift that paid this is closed, so its report is final. Record the money that came back in the books instead."
+        },
+        {
+          "name": "in-turn",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Shift",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "all": [
+            {
+              "kind": "count",
+              "contentType": "turn",
+              "where": "Shift={{Shift}}",
+              "state": "Held",
+              "op": "gt",
+              "value": "0"
+            }
+          ],
+          "message": "Somebody else may be saving on the same bill or shift. Take a turn on it first, in the same step."
+        },
+        {
+          "name": "void-in-turn",
+          "when": "Transition",
+          "transition": "Void",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Shift",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "all": [
+            {
+              "kind": "count",
+              "contentType": "turn",
+              "where": "Shift={{Shift}}",
+              "state": "Held",
+              "op": "gt",
+              "value": "0"
+            }
+          ],
+          "message": "Somebody else may be saving on the same bill or shift. Take a turn on it first, in the same step."
         },
         {
           "name": "void-on-its-day",
