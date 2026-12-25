@@ -11,12 +11,20 @@ namespace PhSchool.Module.Loading;
 /// </remarks>
 internal static class StoredNow
 {
-    public static async Task<IReadOnlyDictionary<Guid, Content>> LoadAsync(IDocumentSession session, Guid[] ids, CancellationToken ct)
+    public static async Task<IReadOnlyDictionary<Guid, Content>> LoadAsync(IDocumentSession session, Guid[] ids, CancellationToken ct) =>
+        (await WhereAsync(session, "d.id = ANY(?)", [ids], ct)).ToDictionary(e => e.Id);
+
+    /// <summary>The entries of a type that meet a condition on <c>d</c>, which holds no value of its own.</summary>
+    public static Task<IReadOnlyList<Content>> HoldingAnyAsync(IDocumentSession session, string type, string condition, IReadOnlyList<object> values, CancellationToken ct) =>
+        WhereAsync(session, $"d.data ->> 'ContentType' = ? and ({condition})", [type, .. values], ct);
+
+    private static async Task<IReadOnlyList<Content>> WhereAsync(IDocumentSession session, string condition, IReadOnlyList<object> values, CancellationToken ct)
     {
+        // Written out, so nothing adds the tenant for us.
         var options = session.DocumentStore.Options;
         var found = await session.QueryAsync<string>(
-            $"select d.data::text from {options.DatabaseSchemaName}.mt_doc_contents d where d.tenant_id = ? and d.id = ANY(?)", ct, session.TenantId, ids);
+            $"select d.data::text from {options.DatabaseSchemaName}.mt_doc_contents d where d.tenant_id = ? and {condition}", ct, [session.TenantId, .. values]);
         var serializer = options.Serializer();
-        return found.Select(json => serializer.FromJson<Content>(new MemoryStream(Encoding.UTF8.GetBytes(json)))).ToDictionary(e => e.Id);
+        return [.. found.Select(json => serializer.FromJson<Content>(new MemoryStream(Encoding.UTF8.GetBytes(json))))];
     }
 }

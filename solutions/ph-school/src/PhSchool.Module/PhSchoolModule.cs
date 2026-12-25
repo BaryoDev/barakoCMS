@@ -80,6 +80,7 @@ public sealed class PhSchoolModule : IBarakoModule
         services.AddScoped<IContentLifecycleHook, ProgrammeTermHook>();
         services.AddScoped<IContentLifecycleHook, BillingLineHook>();
 
+        services.AddScoped<BatchLocks>();
         services.AddScoped<OldLocks>();
         services.AddScoped<SchoolInstaller>();
         services.AddScoped<SchoolUpdater>();
@@ -94,6 +95,7 @@ public sealed class PhSchoolModule : IBarakoModule
         services.AddScoped<LedgerPoster>();
         services.AddScoped<ReleaseAdvice>();
         services.AddScoped<SchoolWriter>();
+        services.AddScoped<ManyEntries>();
         services.AddScoped<GradeAccess>();
         services.AddScoped<SectionRoster>();
         services.AddScoped<EnrolmentList>();
@@ -130,6 +132,7 @@ public sealed class PhSchoolModule : IBarakoModule
         NoStore.Use(app);
         NoFile.Use(app);
         SchoolRecordRefusals.Use(app);
+        BatchLocks.Use(app);
     }
 
     public async Task SeedAsync(IModuleSeedContext context, CancellationToken ct)

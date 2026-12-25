@@ -2,8 +2,6 @@ using System.Text.Json;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Models;
 using Marten;
-using Marten.Linq.MatchesSql;
-using Npgsql;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Loading;
 
@@ -22,6 +20,8 @@ internal static class UniqueEntries
     /// </summary>
     public const string OnePaper = "OneItemPerKindAndYear";
 
+    private const int MostAtOnce = 100;
+
     private static readonly JsonElement Nothing = JsonSerializer.SerializeToElement(string.Empty);
 
     private sealed record Held(Content Entry, UniquenessRule Rule, IReadOnlyList<(string Field, JsonElement Value)> Values)
@@ -35,28 +35,29 @@ internal static class UniqueEntries
     /// <exception cref="ContentUniquenessException">Another entry holds the values.</exception>
     public static async Task CheckAsync(IDocumentSession session, IReadOnlyList<Content> entries, CancellationToken ct)
     {
-        // Every save takes its locks in this order. A batch saves its steps one by one, so two batches can still wait on each other.
         var held = entries.SelectMany(HeldBy).OrderBy(h => h.Key, StringComparer.Ordinal).ToList();
-        foreach (var one in held.DistinctBy(h => h.Key))
+        if (held.Count == 0)
         {
-            try
-            {
-                await SchoolLock.HoldAsync(session, one.Key, ct);
-            }
-            catch (Exception e) when (IsDeadlock(e))
-            {
-                session.EjectAllPendingChanges();
-                throw ContentUniquenessException.InProgress(one.Entry.ContentType, one.Rule.Name, one.Rule.WhenState);
-            }
+            return;
         }
 
-        Guid[] saving = [.. held.Select(h => h.Entry.Id).Distinct()];
+        try
+        {
+            // Every save takes its locks in this order. A batch saves its steps one by one, so two batches can still wait on each other.
+            await SchoolLock.HoldAsync(session, [.. held.Select(h => h.Key).Distinct()], ct);
+        }
+        catch (SchoolRecordRefusedException e) when (SchoolLock.IsDeadlock(e))
+        {
+            throw ContentUniquenessException.InProgress(held[0].Entry.ContentType, held[0].Rule.Name, held[0].Rule.WhenState);
+        }
+
+        var saving = held.Select(h => h.Entry.Id).ToHashSet();
         var here = held.CountBy(h => h.Key).ToDictionary();
+        var stored = await HoldersAsync(session, held, ct);
         foreach (var one in held)
         {
             // An entry that held the values before may stay as it is, whoever else holds them.
-            if ((here[one.Key] > 1 || await StoredAsync(session, one, e => e.Where(c => !c.Id.IsOneOf(saving)), ct))
-                && !await StoredAsync(session, one, e => e.Where(c => c.Id == one.Entry.Id), ct))
+            if ((here[one.Key] > 1 || stored[one.Key].Any(id => !saving.Contains(id))) && !stored[one.Key].Contains(one.Entry.Id))
             {
                 session.EjectAllPendingChanges();
                 throw new ContentUniquenessException(one.Entry.ContentType, one.Rule.Name, one.Rule.WhenState);
@@ -64,12 +65,24 @@ internal static class UniqueEntries
         }
     }
 
-    private static bool IsDeadlock(Exception e) =>
-        e is PostgresException { SqlState: PostgresErrorCodes.DeadlockDetected } || (e.InnerException is { } inner && IsDeadlock(inner));
-
-    private static Task<bool> StoredAsync(IDocumentSession session, Held held, Func<IQueryable<Content>, IQueryable<Content>> among, CancellationToken ct)
+    /// <summary>The stored entries that hold any of the values, by the key they hold.</summary>
+    private static async Task<ILookup<string, Guid>> HoldersAsync(IDocumentSession session, IReadOnlyList<Held> held, CancellationToken ct)
     {
-        var type = held.Entry.ContentType;
+        var found = new List<(string Key, Guid Id)>();
+        foreach (var some in held.DistinctBy(h => h.Key).GroupBy(h => (h.Entry.ContentType, h.Rule.Name)).SelectMany(g => g.Chunk(MostAtOnce)))
+        {
+            var asked = some.Select(Asked).ToList();
+            var keys = some.Select(h => h.Key).ToHashSet(StringComparer.Ordinal);
+            var there = await StoredNow.HoldingAnyAsync(
+                session, some[0].Entry.ContentType, string.Join(" or ", asked.Select(a => $"({a.Sql})")), [.. asked.SelectMany(a => a.Values)], ct);
+            found.AddRange(there.SelectMany(HeldBy).Where(h => keys.Contains(h.Key)).Select(h => (h.Key, h.Entry.Id)));
+        }
+
+        return found.ToLookup(f => f.Key, f => f.Id);
+    }
+
+    private static (string Sql, List<object> Values) Asked(Held held)
+    {
         var conditions = held.Values.Select(v => v.Value.ValueKind != JsonValueKind.String ? $"{EntrySql.Json(v.Field)} = ?::jsonb"
             : IsKind(held.Rule, v.Field) ? $"lower(btrim({EntrySql.Text(v.Field)})) = ?"
             : v.Value.GetString()!.Length == 0 ? $"coalesce({EntrySql.Text(v.Field)}, '') = ?"
@@ -78,11 +91,10 @@ internal static class UniqueEntries
         if (held.Rule.WhenState is { } state)
         {
             conditions = conditions.Append("coalesce(d.data ->> 'LifecycleState', ?) = ?");
-            values.AddRange([SchoolTypeDefinitions.InitialState(type)!, state]);
+            values.AddRange([SchoolTypeDefinitions.InitialState(held.Entry.ContentType)!, state]);
         }
 
-        var (sql, parameters) = (string.Join(" and ", conditions), values.ToArray());
-        return among(session.Query<Content>().Where(c => c.ContentType == type && c.MatchesSql(sql, parameters))).AnyAsync(ct);
+        return (string.Join(" and ", conditions), values);
     }
 
     /// <summary>What an entry holds under the rules of its type. Without one of the values, or in another state, it holds nothing.</summary>

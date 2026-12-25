@@ -30,10 +30,6 @@ internal abstract class SchoolHook : IContentLifecycleHook
         return target is null ? throw from.Unreadable(field, "points at no entry of this school") : new EntryReader(target, type);
     }
 
-    /// <summary>One learner's enrolments and ledger change one write at a time.</summary>
-    protected static Task LockLearnerAsync(IContentHookContext context, Guid learner, CancellationToken ct) =>
-        context.LockAsync($"phschool:learner:{learner}", ct);
-
     /// <summary>What an update may not change. A record moved to another learner would carry the old one's history with it.</summary>
     protected static IEnumerable<string> Moved(IContentHookContext context, EntryReader entry, params string[] fields) =>
         context.Existing is null

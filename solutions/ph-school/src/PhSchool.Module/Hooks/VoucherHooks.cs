@@ -25,7 +25,7 @@ internal sealed class ProgrammeTermHook : SchoolHook
 /// Keeps a line as it was billed. Once it was sent, a mistake in it is cancelled and billed again, so
 /// what the programme was told stays readable.
 /// </summary>
-internal sealed class BillingLineHook(TimeProvider clock) : SchoolHook
+internal sealed class BillingLineHook(IDocumentSession session, TimeProvider clock) : SchoolHook
 {
     /// <summary>Sent with a change to what was received for a paid line. It is kept in <see cref="Earlier"/> and nowhere else.</summary>
     public const string Why = "CorrectionReason";
@@ -42,7 +42,7 @@ internal sealed class BillingLineHook(TimeProvider clock) : SchoolHook
 
     protected override async Task<IReadOnlyList<string>> CheckAsync(IContentHookContext context, EntryReader entry, CancellationToken ct)
     {
-        await context.LockAsync(BillingStatementHook.LockOf(entry.RequiredReference("Statement")), ct);
+        await SchoolLock.HoldAsync(session, SchoolLock.BillKey(entry.RequiredReference("Statement")), ct);
         var status = entry.RequiredChoice("Status", Choices.BillingStatuses);
         var reason = entry.Text(Why);
         context.Data.Remove(Why);
@@ -108,9 +108,6 @@ internal sealed class BillingStatementHook(IDocumentSession session) : SchoolHoo
 {
     public override string ContentType => SchoolTypes.BillingStatement;
 
-    /// <summary>Taken by every write of a bill and of its lines, so the days are not taken off beside a line that is being paid.</summary>
-    public static string LockOf(Guid statement) => $"phschool:bill:{statement}";
-
     protected override async Task<IReadOnlyList<string>> CheckAsync(IContentHookContext context, EntryReader entry, CancellationToken ct)
     {
         if (context.EntryId is not { } id || context.Existing is not { } held)
@@ -118,7 +115,7 @@ internal sealed class BillingStatementHook(IDocumentSession session) : SchoolHoo
             return [];
         }
 
-        await context.LockAsync(LockOf(id), ct);
+        await SchoolLock.HoldAsync(session, SchoolLock.BillKey(id), ct);
         var before = new EntryReader(id, ContentType, held);
         var errors = Moved(context, entry, "SchoolYear", "Program").ToList();
         var lines = (await new SchoolEntries(session).PointingAtAsync(SchoolTypes.BillingLine, "Statement", id, SchoolEntries.MostInASchool, ct))

@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using barakoCMS.Models;
 
 namespace PhSchool.Module.Install;
@@ -69,6 +71,38 @@ internal static class TypeDifferences
             yield return $"{stored.Name} has other status steps than this version.";
         }
     }
+
+    /// <summary>Whether a type does to its entries what the declared one does. Its words and who may see a field can differ.</summary>
+    public static bool IsAsDeclared(ContentTypeDefinition stored, ContentTypeDefinition wanted) => Working(stored) == Working(wanted);
+
+    /// <summary>What a type does, written one way: the names and the fields in order, and nothing that is empty.</summary>
+    private static string Working(ContentTypeDefinition type)
+    {
+        var all = JsonSerializer.SerializeToNode(type)!.AsObject();
+        foreach (var name in (string[])["Id", "DisplayName", "Description", "Icon", "CreatedAt", "UpdatedAt", "Fields"])
+        {
+            all.Remove(name);
+        }
+
+        var fields = type.Fields.OrderBy(f => f.Name, StringComparer.Ordinal).Select(f =>
+        {
+            var field = JsonSerializer.SerializeToNode(f)!.AsObject();
+            foreach (var name in (string[])["DisplayName", "Editor", "Section", "Sensitivity", "VisibleToRoles", "Mask"])
+            {
+                field.Remove(name);
+            }
+
+            return Sorted(field);
+        });
+        return $"{Sorted(all)} {string.Join(' ', fields)}";
+    }
+
+    private static string Sorted(JsonNode? node) => node switch
+    {
+        JsonObject o => $"{{{string.Join(',', o.Where(p => p.Value is not null and not JsonArray { Count: 0 } and not JsonObject { Count: 0 }).OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}:{Sorted(p.Value)}"))}}}",
+        JsonArray a => $"[{string.Join(',', a.Select(Sorted))}]",
+        _ => node?.ToJsonString() ?? "null",
+    };
 
     private static IEnumerable<string> FieldDifferences(FieldDefinition stored, FieldDefinition wanted)
     {

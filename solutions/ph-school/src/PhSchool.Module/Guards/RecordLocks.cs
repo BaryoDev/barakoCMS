@@ -1,7 +1,6 @@
 using System.Text.RegularExpressions;
 using barakoCMS.Models;
 using Marten;
-using Npgsql;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Hooks;
 using PhSchool.Module.Loading;
@@ -43,7 +42,7 @@ internal static partial class RecordLocks
                 """,
                 ct, locks.Select(id => $"phschool:{session.TenantId.Length}:{session.TenantId}:record:{id}").ToArray(), locks.Select(going.Contains).ToArray());
         }
-        catch (Exception e) when (IsDeadlock(e))
+        catch (Exception e) when (SchoolLock.IsDeadlock(e))
         {
             session.EjectAllPendingChanges();
             throw new SchoolRecordRefusedException(GradeHook.ChangedMeanwhile);
@@ -130,9 +129,6 @@ internal static partial class RecordLocks
         string text => Ids().Matches(text).Select(m => Guid.Parse(m.Value)),
         _ => Ids().Matches(System.Text.Json.JsonSerializer.Serialize(value)).Select(m => Guid.Parse(m.Value)),
     };
-
-    private static bool IsDeadlock(Exception e) =>
-        e is PostgresException { SqlState: PostgresErrorCodes.DeadlockDetected } || (e.InnerException is { } inner && IsDeadlock(inner));
 
     [GeneratedRegex("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")]
     private static partial Regex Ids();

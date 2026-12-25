@@ -250,6 +250,26 @@ public class UniqueEntriesTests(SchoolHost host)
 
     /// <summary>An index PostgreSQL does not use is only a cost, and one word said another way is enough for that.</summary>
     [Fact]
+    public async Task Two_entries_may_trade_their_values_in_one_save()
+    {
+        var school = await OpenAsync(host);
+        var enrolment = await school.EnrolAsync(await school.AddLearnerAsync());
+        var made = new List<Guid>();
+        foreach (var day in (string[])["2027-07-01", "2027-07-02"])
+        {
+            made.Add(await school.AddAsync(school.Teacher, SchoolTypes.AttendanceDay, new { Enrolment = enrolment, school.Section, Day = day, Mark = "present" }));
+        }
+
+        await using var session = host.OpenSession(school.Slug);
+
+        await UniqueEntries.CheckAsync(session, [Mark(made[0], enrolment, "2027-07-02"), Mark(made[1], enrolment, "2027-07-01")], Ct);
+        await FluentActions.Awaiting(() => UniqueEntries.CheckAsync(session, [Mark(made[0], enrolment, "2027-07-02")], Ct)).Should().ThrowAsync<ContentUniquenessException>();
+    }
+
+    private static Content Mark(Guid id, Guid enrolment, string day) =>
+        new() { Id = id, ContentType = SchoolTypes.AttendanceDay, Data = new() { ["Enrolment"] = enrolment, ["Day"] = day } };
+
+    [Fact]
     public async Task The_queries_of_a_growing_school_use_the_indexes()
     {
         var school = await OpenAsync(host);
@@ -281,8 +301,10 @@ public class UniqueEntriesTests(SchoolHost host)
         await entries.AttendanceOfMonthAsync(learner, new DateOnly(2027, 7, 1), Ct);
         await entries.MarkedDaysAsync([learner], new DateOnly(2027, 7, 1), new DateOnly(2027, 7, 31), Ct);
         await FluentActions.Awaiting(() => UniqueEntries.CheckAsync(
-                session, [new Content { Id = Guid.NewGuid(), ContentType = SchoolTypes.AttendanceDay, Data = new() { ["Enrolment"] = learner, ["Day"] = "2027-06-14" } }], Ct))
+                session, [Mark(Guid.NewGuid(), learner, "2027-06-14")], Ct))
             .Should().ThrowAsync<ContentUniquenessException>();
+        // As many as a grade that is charged saves at once.
+        await UniqueEntries.CheckAsync(session, [.. Enumerable.Range(0, 100).Select(_ => Mark(Guid.NewGuid(), Guid.NewGuid(), "2027-06-14"))], Ct);
 
         sent.RemoveAll(c => !c.CommandText.Contains("mt_doc_contents"));
         sent.Should().HaveCount(5);

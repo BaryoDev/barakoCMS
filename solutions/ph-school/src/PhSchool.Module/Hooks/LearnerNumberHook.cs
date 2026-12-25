@@ -3,6 +3,7 @@ using barakoCMS.Models;
 using Marten;
 using Marten.Linq.MatchesSql;
 using PhSchool.Module.ContentTypes;
+using PhSchool.Module.Loading;
 using PhSchool.Module.Mapping;
 
 namespace PhSchool.Module.Hooks;
@@ -27,7 +28,7 @@ internal sealed class LearnerNumberHook(IDocumentSession session) : SchoolHook
             return [];
         }
 
-        await context.LockAsync($"phschool:lrn:{lrn}", ct);
+        await SchoolLock.HoldAsync(session, SchoolLock.LearnerNumberKey(lrn), ct);
         var own = context.EntryId ?? Guid.Empty;
         var held = await session.Query<Content>()
             .Where(c => c.ContentType == SchoolTypes.Learner && c.Id != own && c.MatchesSql("d.data -> 'Data' ->> 'Lrn' = ?", lrn))
