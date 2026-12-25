@@ -43,7 +43,7 @@ export function CollectDialog({ run, me, methods, customer, sale, name, owed, on
     <${Notice} tone="info" title=${`${money(owed, { currency: true })} is owed`}>${sale ? 'On this sale.' : 'The oldest sale is paid first.'}<//>
     <${Choice} label="Paid by" required options=${offered.map((m) => ({ value: m.id, label: m.Name }))} ...${form.field('method')} />
     <${MoneyInput} label="Amount to pay" big required min="0" ...${form.field('amount')} />
-    ${method?.Kind === 'Cash' && html`<div><${MoneyInput} label="Cash received" big autoFocus inputRef=${cashBox} min="0" ...${form.field('tendered')} />
+    ${method?.Kind === 'Cash' && html`<div><${MoneyInput} label="Cash received" big required autoFocus inputRef=${cashBox} min="0" ...${form.field('tendered')} />
       <div style=${{ marginTop: 'var(--gap)' }}><${Button} hotkey="F8" onClick=${exact}>Exact<//></div></div>`}
     <${SlipFields} form=${form} method=${method} />
     ${change && change.cmp(0) >= 0 && html`<p role="status" style=${{ fontSize: '1.75rem', fontWeight: 650 }}>Change ${money(change)}</p>`}

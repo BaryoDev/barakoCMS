@@ -60,7 +60,7 @@ function Pay({ store, ctx, run, drawer, data, lists, deposit, onClose }) {
       ${list.length <= 6 ? html`<${Choice} label="Paid by" required options=${list} ...${form.field('method')} />` : html`<${Select} label="Paid by" required options=${list} ...${form.field('method')} />`}
       <${MoneyInput} label=${deposit ? 'Deposit' : 'Amount to pay'} big required min="0" autoFocus=${deposit} ...${form.field('amount')} />
       ${method?.Kind === 'Cash' && html`<div>
-        <${MoneyInput} label="Cash received" big autoFocus=${!deposit} inputRef=${cashBox} min="0" ...${form.field('tendered')} />
+        <${MoneyInput} label="Cash received" big required autoFocus=${!deposit} inputRef=${cashBox} min="0" ...${form.field('tendered')} />
         ${readable(v.amount) && above(v.amount) && html`<div style=${{ marginTop: 'var(--gap)' }}><${Row}><${Button} hotkey="F8" onClick=${exact}>Exact<//>${likelyCash(v.amount).slice(1).map((x) => html`<button type="button" class="chip" key=${x} aria-pressed=${v.tendered === x ? 'true' : 'false'} onClick=${() => form.set({ tendered: x })}>${money(x).replace('.00', '')}</button>`)}<//></div>`}
       </div>`}
       ${change && change.cmp(0) >= 0 && html`<p role="status" style=${{ fontSize: '1.5rem', fontWeight: 650 }}>Change ${money(change, { currency: true })}</p>`}
