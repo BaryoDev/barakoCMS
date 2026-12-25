@@ -1078,6 +1078,120 @@ public class DeliveryResponseCacheTests(IntegrationTestFixture fixture)
         await held;
     }
 
+    /// <summary>Holds the eviction of one tenant's pages, before anything is removed, until released.</summary>
+    private sealed class HeldEviction
+    {
+        private readonly TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private string? _prefix;
+
+        public Task Reached => _reached.Task;
+
+        public void Hold(string tenant) => _prefix = DeliveryCache.TenantTag(tenant);
+
+        public void Release() => _released.TrySetResult();
+
+        public void Wrap(IServiceCollection services)
+        {
+            var registered = services.Last(d => d.ServiceType == typeof(IOutputCacheStore) && !d.IsKeyedService);
+            services.Remove(registered);
+            services.AddSingleton<IOutputCacheStore>(provider =>
+                new Store((IOutputCacheStore)registered.ImplementationFactory!(provider), this));
+        }
+
+        private sealed class Store(IOutputCacheStore inner, HeldEviction held) : IOutputCacheStore
+        {
+            public ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken) =>
+                inner.GetAsync(key, cancellationToken);
+
+            public ValueTask SetAsync(
+                string key, byte[] value, string[]? tags, TimeSpan validFor, CancellationToken cancellationToken) =>
+                inner.SetAsync(key, value, tags, validFor, cancellationToken);
+
+            public async ValueTask EvictByTagAsync(string tag, CancellationToken cancellationToken)
+            {
+                if (held._prefix is { } prefix && tag.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    held._reached.TrySetResult();
+                    await held._released.Task;
+                }
+
+                await inner.EvictByTagAsync(tag, cancellationToken);
+            }
+        }
+    }
+
+    /// <summary>Publishes through the content writer, so the commit carries the event the stream reads.</summary>
+    private static async Task<Guid> PublishNewAsync(Host host, string tenant, string type, string slug, string marker)
+    {
+        using var scope = host.Factory.Services.CreateScopeForTenant(tenant);
+        var id = Guid.NewGuid();
+        var created = new barakoCMS.Events.ContentCreated(
+            id, type,
+            new Dictionary<string, object> { ["Title"] = marker, ["Slug"] = slug, ["Body"] = marker },
+            ContentStatus.Published, Guid.NewGuid(), marker, SensitivityLevel.Public, DateTime.UtcNow);
+        await scope.ServiceProvider.GetRequiredService<barakoCMS.Core.Interfaces.IContentWriter>().CreateAsync(created, Ct);
+        await scope.ServiceProvider.GetRequiredService<IDocumentSession>().SaveChangesAsync(Ct);
+        return id;
+    }
+
+    [Fact]
+    public async Task A_change_event_is_not_sent_before_the_cached_pages_are_evicted()
+    {
+        var cached = Cached(("Delivery:Events:Enabled", "true"));
+        var eviction = new HeldEviction();
+        await using var factory = cached.Factory.WithWebHostBuilder(b => b.ConfigureTestServices(eviction.Wrap));
+        var host = cached with { Factory = factory };
+        var tenant = await TenantAsync();
+        var type = $"rsp{Guid.NewGuid():n}"[..12];
+        await DefineAsync(host, tenant, type);
+        await EntryAsync(host, tenant, type, "first", "first-marker");
+        using var client = In(host, tenant);
+        var url = $"/api/public/{type}";
+        (await BodyAsync(client, url)).Should().Contain("first-marker");
+        using var subscription = factory.Services
+            .GetRequiredService<barakoCMS.Features.Public.Events.ContentChangeBroadcaster>()
+            .TrySubscribe(tenant, [type], "evict-order", 1000, 0, out _)!;
+
+        eviction.Hold(tenant);
+        var publishing = PublishNewAsync(host, tenant, type, "second", "second-marker");
+        try
+        {
+            await await Task.WhenAny(eviction.Reached, publishing).WaitAsync(Bound, Ct);
+            eviction.Reached.IsCompleted.Should().BeTrue("the control: the publish evicts this tenant's pages");
+            (await BodyAsync(client, url)).Should().NotContain("second-marker", "the control: the old page is still cached");
+            var announced = subscription.Reader.TryPeek(out _);
+            announced.Should().BeFalse("a client told now would refetch and be answered with the old page");
+        }
+        finally
+        {
+            eviction.Release();
+            // WhenAny does not throw, so a failed publish cannot replace the assertion that got us here.
+            await Task.WhenAny(publishing.WaitAsync(Bound, Ct));
+        }
+
+        var change = await subscription.Reader.ReadAsync(Ct).AsTask().WaitAsync(Bound, Ct);
+        var refetched = await BodyAsync(client, url);
+
+        change.Id.Should().Be(await publishing);
+        refetched.Should().Contain("second-marker");
+    }
+
+    [Fact]
+    public void The_eviction_listener_runs_before_the_listeners_that_tell_clients()
+    {
+        var order = Cached().Factory.Services.GetRequiredService<StoreOptions>()
+            .Listeners.Select(listener => listener.GetType()).ToList();
+
+        var eviction = order.IndexOf(typeof(DeliveryResponseCacheListener));
+        var stream = order.IndexOf(typeof(barakoCMS.Features.Public.Events.ContentChangeListener));
+        var realtime = order.IndexOf(typeof(barakoCMS.Infrastructure.Realtime.RealtimeEventListener));
+
+        eviction.Should().NotBe(-1, "the control: the response cache is on");
+        stream.Should().BeGreaterThan(eviction, "the change stream must not go out before the pages are dropped");
+        realtime.Should().BeGreaterThan(eviction, "a realtime notice must not go out before the pages are dropped");
+    }
+
     [Fact]
     public async Task A_read_made_during_a_batch_is_not_kept_after_the_batch_commits()
     {
