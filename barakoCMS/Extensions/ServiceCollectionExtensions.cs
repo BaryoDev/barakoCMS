@@ -195,6 +195,9 @@ public static class ServiceCollectionExtensions
         // The private site check forgets its cached answer when a site entry is written.
         options.Listeners.Add(new barakoCMS.Infrastructure.Multitenancy.PrivateSiteCacheListener(
             sp.GetRequiredService<barakoCMS.Infrastructure.Multitenancy.PrivateSiteCache>()));
+
+        // An entry's search signature is written in the transaction that saves it, where the tables are there.
+        options.Listeners.Add(new barakoCMS.Infrastructure.Search.SearchSignatureListener());
     }
 
     /// <summary>
