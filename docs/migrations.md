@@ -369,11 +369,13 @@ this:
 
 1. Installs `barako_search_sigs` (one row per entry, with a signature of 8192 bits), `barako_search_state`, four
    triggers on the content table and their functions. This is one transaction that locks out writes of contents while
-   it adds a row for every entry. With the tenant wall on it also lifts row security for that and puts it back before it
-   commits, which holds reads of contents until then. When everything is already there, it takes no such lock.
-   The install, like `--repair`, waits for running transactions that have written contents to end, and with the tenant
-   wall on for those that have read them too. While it waits, new writes (with the wall on, new reads too) queue behind
-   it. The command puts no time limit on that wait, so run it when no long transaction is open.
+   it adds a row for every entry. Reads of contents wait too, until it commits, in two cases: the tenant wall is on (it
+   lifts row security for the rows and puts it back), or some of the triggers are already there, as after one was
+   disabled or a table dropped (it drops and creates them). On a first install with the wall off, reads go on. When
+   everything is already there, it takes no such lock.
+   The install waits for running transactions that have written contents to end, and when reads wait for it, for those
+   that have read them too. While it waits, new writes (and in those two cases new reads) queue behind it. The command
+   puts no time limit on that wait, so run it when no long transaction is open.
 2. Signs every row that has no signature or an old one, one row per transaction. Stop it at any point and run it again:
    it carries on with what is left.
 3. Records that the fill finished, runs `VACUUM (ANALYZE)` on the signature table, and prints the entries, unsigned
@@ -396,7 +398,9 @@ missing rows and signs again the entries whose text changed. A disabled trigger 
 In the other cases the triggers look right, and a plain run does not compare the rows with the entries, because that
 reads every entry. That covers logical replication, rows deleted by hand, and a trigger that was off and was put back
 with `ENABLE ALWAYS`. `--status` still says ready. After any of those, run this as the owner of the content table.
-Writes of entries wait while the rows are compared, and with the tenant wall on reads wait too:
+Writes of entries wait while the rows are compared, and with the tenant wall on reads wait too. It puts no time limit
+on its own wait for running transactions either. When an object is missing it installs first, and step 1 says when that
+holds reads:
 
 ```bash
 docker compose run --rm --no-deps app search-signatures --repair

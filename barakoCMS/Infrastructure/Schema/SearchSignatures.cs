@@ -179,13 +179,17 @@ internal static class SearchSignatures
     }
 
     /// <summary>
-    /// The rebuild lifts forced row security, which takes the strongest lock. Taking it first means the
-    /// install never upgrades a lock while others wait behind it.
+    /// The first lock on the content table is the strongest the install needs, so an install running
+    /// alone never upgrades it while others wait. Lifting forced row security and dropping a trigger
+    /// that is there both need the strongest, which holds reads. A first install with the tenant wall
+    /// off needs neither, so reads go on.
     /// </summary>
     private static string LockSql(string schema) => $$"""
         DO $lock$
         BEGIN
-            IF (SELECT relforcerowsecurity FROM pg_class WHERE oid = '{{schema}}.mt_doc_contents'::regclass) THEN
+            IF (SELECT relforcerowsecurity FROM pg_class WHERE oid = '{{schema}}.mt_doc_contents'::regclass)
+                OR EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = '{{schema}}.mt_doc_contents'::regclass
+                    AND tgname IN ('{{string.Join("', '", Triggers)}}')) THEN
                 LOCK TABLE {{schema}}.mt_doc_contents IN ACCESS EXCLUSIVE MODE;
             ELSE
                 LOCK TABLE {{schema}}.mt_doc_contents IN SHARE ROW EXCLUSIVE MODE;
