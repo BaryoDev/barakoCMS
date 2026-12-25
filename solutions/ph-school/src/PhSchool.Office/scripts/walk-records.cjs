@@ -119,7 +119,7 @@ const TRACK = 'Sample Track, Sample Strand';
 
 // A school with a section of Grade 12, typed in by the registrar, in which one learner passed and one did not.
 async function gradeTwelve(world, t) {
-  const at = await schoolOfToday(world, t);
+  const at = await schoolOfToday(world, t, 'dose');
   const { api, teacher, made, year, terms, Teacher, enrol } = await hands(t, at, 2026);
   await made(await t.signInToApi(at, 'principal'), 'fee-schedule-line', { SchoolYear: year, GradeLevel: 12, Code: `S${world.run}`, Name: 'Sample fee', Amount: 100, Category: 'other' });
   await made(api, 'section', { Name: `Onse ${world.run}`, GradeLevel: 11, SchoolYear: year });

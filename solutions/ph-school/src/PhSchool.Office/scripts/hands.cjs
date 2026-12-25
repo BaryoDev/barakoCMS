@@ -35,8 +35,8 @@ async function hands(t, school = 'sample-one', starts = 2027) {
 }
 
 // A school of its own in the year of today, for what may not be dated in a year that has not begun.
-async function schoolOfToday(world, t) {
-  const school = `kard-${world.run}`;
+async function schoolOfToday(world, t, called) {
+  const school = `${called}-${world.run}`;
   const boss = { name: 'admin', password: require('node:fs').readFileSync(process.env.PHSCHOOL_ADMIN_PASSWORD_FILE, 'utf8').trim() };
   const must = async (as, where, body) => {
     const answer = await as.ask('POST', where, body);

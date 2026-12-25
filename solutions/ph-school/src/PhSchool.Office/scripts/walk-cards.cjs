@@ -6,7 +6,7 @@ const DAYS = ['2026-07-06', '2026-11-16', '2027-02-08'];
 const SHARES = [0.95, 0.95, 0.3];
 
 async function gradedSection(world, t) {
-  const at = await schoolOfToday(world, t);
+  const at = await schoolOfToday(world, t, 'kard');
   const { api, teacher, made, year, terms, Teacher, enrol } = await hands(t, at, 2026);
   const principal = await t.signInToApi(at, 'principal');
   await made(principal, 'fee-schedule-line', { SchoolYear: year, GradeLevel: 8, Code: `K${world.run}`, Name: 'Sample fee', Amount: 100, Category: 'other' });
