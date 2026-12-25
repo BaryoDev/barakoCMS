@@ -123,7 +123,7 @@ error. Every paginated endpoint in barakoCMS returns the same envelope:
 The count and the page come back from one query, so a list costs one round trip to Postgres. With the
 list columns ([migrations.md](migrations.md#rolling-back)), a list with no filter, sort, `near` or
 `changedSince` is read and counted from an index, a page past the last one included. Any other list
-reads the entries of the type, and a page past its last one has no row to carry the count, so that
+reads the entries themselves, and a page past its last one has no row to carry the count, so that
 request counts separately.
 
 ### Only what changed
@@ -234,8 +234,9 @@ GET /api/public/blog-post?filter[category][eq]=engineering&filter[title][contain
 
 A filter finds its field by name inside the entry's data without regard to the key's casing, so no
 index serves it. An index narrows the scan to the entries of the type, and each of those is then
-compared. On a type with a hundred thousand entries a filtered request reads all of them. The five
-filter cap and the page size cap bound what one request asks for, not how many rows it reads.
+compared. With the tenant wall on and no list columns, the scan covers all of the tenant's entries.
+On a type with a hundred thousand entries a filtered request reads all of them. The five filter cap
+and the page size cap bound what one request asks for, not how many rows it reads.
 
 ### The same filters on the entries list
 
