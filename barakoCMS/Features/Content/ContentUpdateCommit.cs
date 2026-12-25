@@ -1,4 +1,5 @@
 using barakoCMS.Core.Interfaces;
+using barakoCMS.Infrastructure.Services;
 using Marten;
 
 namespace barakoCMS.Features.Content;
@@ -84,7 +85,7 @@ internal static class ContentUpdateCommit
     /// the version, which is refused at save, and never older, which would be overwritten.
     /// </summary>
     public static async Task<Guid?> VersionOfAsync(IQuerySession session, barakoCMS.Models.Content entry, CancellationToken ct) =>
-        (await session.MetadataForAsync(entry, ct))?.CurrentVersion;
+        await EntryVersion.ReadAsync(session, entry.Id, ct);
 
     private sealed record IfMatchOutcome(Guid? Expected, ContentCommitResult? Refusal);
 
@@ -108,9 +109,9 @@ internal static class ContentUpdateCommit
             claimedVersion = parsed;
         }
 
-        var currentMetadata = await session.MetadataForAsync(existing, ct);
+        var currentVersion = await EntryVersion.ReadAsync(session, existing.Id, ct);
 
-        if (claimedVersion is { } claimed && currentMetadata?.CurrentVersion != claimed)
+        if (claimedVersion is { } claimed && currentVersion != claimed)
         {
             return new IfMatchOutcome(null, ContentCommitResult.Refused(412, StaleMessage));
         }
@@ -133,9 +134,9 @@ internal static class ContentUpdateCommit
         }
 
         // A caller that sent nothing and a route that read the version before it read the entry:
-        // the write is bound to that version. MetadataForAsync reads the row again, so the version
-        // it answers can be newer than the data this request holds, and binding to it would let a
-        // write that landed in between be overwritten without a refusal.
+        // the write is bound to that version. The read above is a second one of the row, so the
+        // version it answers can be newer than the data this request holds, and binding to it
+        // would let a write that landed in between be overwritten without a refusal.
         if (claimedVersion is null && versionAtLoad is { } loaded)
         {
             return new IfMatchOutcome(loaded, null);
@@ -148,7 +149,7 @@ internal static class ContentUpdateCommit
         // If-Match would fall back to true last-write-wins even against a writer that commits
         // later in this same request, which is exactly the race D16 says "turn on optimistic
         // concurrency" has to catch on its own, independent of what the caller sent.
-        return new IfMatchOutcome(currentMetadata?.CurrentVersion, null);
+        return new IfMatchOutcome(currentVersion, null);
     }
 
     private static async Task<ContentCommitResult> AppendAndSaveAsync(
@@ -170,7 +171,7 @@ internal static class ContentUpdateCommit
             // ORDERING REQUIREMENT, not enforced by the compiler: this call has to stay after the
             // append above and before SaveChangesAsync below, and the expected version has to stay
             // the value read before the writer touched anything. Read it after the append, or
-            // compute it from a fresh MetadataForAsync call made here, and the value bound is
+            // compute it from a fresh EntryVersion read made here, and the value bound is
             // whatever this same write just produced: the check would compare the write against
             // itself, always match, and never fail. Move this call earlier than the append and it is
             // superseded: the document-mode path of the writer re-loads the document internally to
@@ -197,10 +198,9 @@ internal static class ContentUpdateCommit
             string? etag = null;
             if (!eventSourced)
             {
-                var newMetadata = await session.MetadataForAsync(existing, ct);
-                if (newMetadata is not null)
+                if (await EntryVersion.ReadAsync(session, existing.Id, ct) is { } saved)
                 {
-                    etag = ContentETag.Format(newMetadata.CurrentVersion);
+                    etag = ContentETag.Format(saved);
                 }
             }
 

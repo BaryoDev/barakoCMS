@@ -1,6 +1,7 @@
 using Marten;
 using barakoCMS.Core.Interfaces;
 using barakoCMS.Infrastructure.Audit;
+using barakoCMS.Infrastructure.Services;
 
 namespace barakoCMS.Features.Content.Get;
 
@@ -94,10 +95,9 @@ internal static class EntryResponse
         // was checking. One header, one meaning: emit it only where PUT will act on it.
         if (!await sourcing.IsEventSourcedAsync(content.ContentType, ct))
         {
-            var metadata = await session.MetadataForAsync(content, ct);
-            if (metadata is not null)
+            if (await EntryVersion.ReadAsync(session, content.Id, ct) is { } version)
             {
-                http.Response.Headers.ETag = ContentETag.Format(metadata.CurrentVersion);
+                http.Response.Headers.ETag = ContentETag.Format(version);
             }
         }
     }

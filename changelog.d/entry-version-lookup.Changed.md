@@ -1,0 +1,1 @@
+- **Looking up an entry's version no longer reads more as the number of entries grows.** The lookup now goes straight to the entry in the primary key index. Before, it read the whole index for one entry: when opening or editing an entry, restoring a version, pushing a collection or making a lifecycle transition, on types that are not event sourced.

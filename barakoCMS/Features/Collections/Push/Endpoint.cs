@@ -271,13 +271,13 @@ internal sealed class Endpoint(
                 // write is tied to what this request read, so a concurrent edit refuses the push
                 // rather than being overwritten by it.
                 var stream = await session.Events.FetchStreamStateAsync(existing.Id, ct);
-                var document = eventSourced ? null : await session.MetadataForAsync(existing, ct);
+                var version = eventSourced ? null : await EntryVersion.ReadAsync(session, existing.Id, ct);
 
                 await writer.AppendAsync(existing, events, eventSourced ? stream?.Version : null, ct);
 
-                if (document is not null)
+                if (version is { } expected)
                 {
-                    session.UpdateExpectedVersion(existing, document.CurrentVersion);
+                    session.UpdateExpectedVersion(existing, expected);
                 }
 
                 response.Updated++;

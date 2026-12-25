@@ -235,7 +235,7 @@ internal sealed class ContentTransitioner(
         }
         else
         {
-            documentVersion = (await session.MetadataForAsync(content, ct))?.CurrentVersion;
+            documentVersion = await EntryVersion.ReadAsync(session, content.Id, ct);
         }
 
         var current = await session.LoadAsync<Content>(content.Id, ct);

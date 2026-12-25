@@ -144,7 +144,7 @@ internal class RollbackEndpoint(
     {
         await barakoCMS.Infrastructure.Jobs.FieldChanges.LockTypeSharedAsync(session, loaded.ContentType, ct);
 
-        var version = (await session.MetadataForAsync(loaded, ct))?.CurrentVersion;
+        var version = await EntryVersion.ReadAsync(session, loaded.Id, ct);
         var fresh = await session.LoadAsync<barakoCMS.Models.Content>(loaded.Id, ct);
         if (fresh == null || !await Resolve<barakoCMS.Infrastructure.Services.IBranchScopeGuard>().MayAccessAsync(User, fresh, ct))
         {
