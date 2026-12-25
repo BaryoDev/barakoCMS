@@ -699,6 +699,16 @@ internal class ListPublishedEndpoint(
             matching = matching.Where(c => c.UpdatedAt > after);
         }
 
+        // The same predicate again on the list columns, only with the tenant wall on: row level security
+        // then keeps the jsonb comparisons of PublishedFor out of index conditions. With the wall off
+        // they can be, and these conditions moved the planner to a slower plan.
+        if (session.DocumentStore.Options is StoreOptions { RlsTenantSessionSetting: not null }
+            && barakoCMS.Infrastructure.Schema.ListColumns.IsReady(session.DocumentStore))
+        {
+            var columns = PublicListSql.Published("?", member);
+            matching = matching.Where(c => c.MatchesSql(columns, type));
+        }
+
         return matching;
     }
 }

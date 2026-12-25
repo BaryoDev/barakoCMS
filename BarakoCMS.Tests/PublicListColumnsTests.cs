@@ -18,8 +18,9 @@ using Xunit;
 namespace BarakoCMS.Tests;
 
 /// <summary>
-/// A plain public list read from the list columns answers what the plain query answers, and every
-/// other list, and a database without the columns, keeps the plain query.
+/// A plain public list read from the list columns, and a filtered one narrowed on them with the tenant
+/// wall on, answer what the plain query answers. A database without the columns keeps the plain query,
+/// and so does a filtered list with the wall off.
 /// </summary>
 [Collection("Integration2")]
 public class PublicListColumnsTests
@@ -33,6 +34,33 @@ public class PublicListColumnsTests
 
     /// <summary>Only the statement over the list columns names this.</summary>
     private const string Marker = "list_created";
+
+    /// <summary>The type condition on the list columns.</summary>
+    private const string Narrowing = "list_type = ";
+
+    /// <summary>Lists that are not plain. Each matches at least one seeded entry.</summary>
+    private static readonly string[] Filtered =
+    [
+        "filter[Title][eq]=hello",
+        "filter[Title][ne]=hello",
+        "filter[Title][contains]=ELL",
+        "filter[Price][eq]=3",
+        "filter[Price][ne]=3",
+        "filter[Price][lt]=3",
+        "filter[Price][lte]=3",
+        "filter[Price][gt]=3",
+        "filter[Price][gte]=3",
+        "filter[Tags][has]=red",
+        "filter[Labels][has]=a",
+        "filter[Labels][eq]=a",
+        "filter[Labels][ne]=a",
+        "filter[Location][near]=6.5,124.8,50",
+        "filter[Location][near]=6.5,124.8,50&sort=distance",
+        "filter[Title][eq]=hello&filter[Price][gte]=2",
+        "sort=Price",
+        "sort=-Price",
+        "changedSince=2026-01-01T00:05:00Z",
+    ];
 
     private const string Shape =
         "select (select count(*) from pg_attribute where attrelid = 'public.mt_doc_contents'::regclass "
@@ -114,7 +142,7 @@ public class PublicListColumnsTests
     [InlineData("?sort=Title", false)]
     [InlineData("?filter[Location][near]=6.5,124.8,50", false)]
     [InlineData("?changedSince=2020-01-01T00:00:00Z", false)]
-    public async Task Only_a_plain_list_reads_the_columns(string query, bool indexed)
+    public async Task Only_a_plain_list_is_read_by_the_column_statement(string query, bool indexed)
     {
         await using var host = await HostAsync(_factory, walled: false);
         await SeedTypeAsync(host.Store, Home);
@@ -194,6 +222,84 @@ public class PublicListColumnsTests
                     && line.Contains("list_status", StringComparison.Ordinal),
             "plan was:\n{0}", plan);
         plan.Contains("app.tenant_id", StringComparison.Ordinal).Should().Be(walled, "plan was:\n{0}", plan);
+    }
+
+    /// <summary>
+    /// Only the wall adds the conditions. Without it the columns have to leave each statement as it was.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_filtered_list_answers_the_same_with_and_without_the_columns(bool walled)
+    {
+        await using var host = await HostAsync(_factory, walled);
+        await SeedFilterableAsync(host.Store, Home);
+        await SeedFilterableAsync(host.Store, Other);
+        var asks = FilteredAsks(host.App);
+
+        var ready = new List<Answer>();
+        var sent = new List<string>();
+        foreach (var ask in asks)
+        {
+            var before = host.Log.Commands.Count;
+            ready.AddRange(await AnswersAsync(host, [ask]));
+            var statements = ContentSince(host, before);
+            var asked = $"{ask.Url} tenant {ask.Tenant} member {ask.Viewer is not null} with the wall {walled}";
+            statements.Should().NotBeEmpty(asked)
+                .And.OnlyContain(sql => sql.Contains(Narrowing, StringComparison.Ordinal) == walled, asked);
+            sent.AddRange(statements);
+        }
+
+        await ColumnsOffAsync(host.Store);
+        var beforePlain = host.Log.Commands.Count;
+        var plain = await AnswersAsync(host, asks);
+        var plainSent = ContentSince(host, beforePlain);
+
+        plainSent.Should().NotBeEmpty()
+            .And.OnlyContain(sql => !sql.Contains(Narrowing, StringComparison.Ordinal));
+        if (!walled)
+        {
+            sent.Should().Equal(plainSent);
+        }
+
+        for (var i = 0; i < asks.Count; i++)
+        {
+            var what = $"{asks[i].Url} tenant {asks[i].Tenant} member {asks[i].Viewer is not null}";
+            ready[i].Head.Should().Be(plain[i].Head, what);
+            ready[i].Body.Should().Equal(plain[i].Body, what);
+            // An empty answer on both sides would prove nothing.
+            (Total(ready[i]) > 0).Should().Be(!asks[i].Url.Contains("nobody", StringComparison.Ordinal), what);
+        }
+
+        // Nine published public entries of the type, and one more for a viewer.
+        var all = asks.FindIndex(a => a.Url.EndsWith("?sort=Price", StringComparison.Ordinal));
+        var viewed = asks.FindIndex(
+            a => a.Url.EndsWith("?sort=Price", StringComparison.Ordinal) && a.Viewer is not null);
+        Total(ready[all]).Should().Be(9);
+        Total(ready[viewed]).Should().Be(10);
+    }
+
+    /// <summary>
+    /// A filter compares jsonb, which row level security keeps out of an index condition, so the type
+    /// and status reach the index only through the list columns.
+    /// </summary>
+    [Fact]
+    public async Task A_filtered_list_is_narrowed_through_the_index_with_the_wall_on()
+    {
+        await using var host = await HostAsync(_factory, walled: true);
+        await SeedTypeAsync(host.Store, Home);
+        var filler = Enumerable.Range(0, 3000).Select(i => Entry($"filler{i % 30}", Day.AddSeconds(i)));
+        var listed = Enumerable.Range(0, 50).Select(i => Entry(Type, Day.AddSeconds(i)));
+        await SaveAsync(host.Store, Home, [.. filler, .. listed]);
+        await SentByAsync(host, $"/api/public/{Type}?filter[Title][eq]=hello&pageSize=5");
+        var sent = host.Log.RawCommands.Last(c => c.Sql.Contains("jsonb_each", StringComparison.Ordinal));
+
+        var (plan, bound) = await PlanAsync(host.Store, sent, "VERBOSE, FORMAT JSON");
+
+        bound.Should().BeTrue();
+        using var json = JsonDocument.Parse(plan);
+        IndexConditions(json.RootElement[0].GetProperty("Plan")).Should().ContainSingle("plan was:\n{0}", plan)
+            .Which.Should().Contain("tenant_id").And.Contain("list_type").And.Contain("list_status");
     }
 
     /// <summary>
@@ -432,17 +538,20 @@ public class PublicListColumnsTests
         return new Host(app, app.GetTestClient(), log);
     }
 
-    internal static List<Ask> Asks(WebApplication app)
+    /// <summary>Each tenant, anonymous and as a viewer of it.</summary>
+    private static (string? Tenant, string? Viewer)[] Audiences(WebApplication app)
     {
         string Viewer(string tenant) => ViewerToken.Create(
             app.Services.GetRequiredService<IJwtMinter>(), app.Services.GetRequiredService<IConfiguration>(),
             tenant, "member-1").Token;
 
+        return [(null, null), (null, Viewer(Tenant.DefaultSlug)), (Other, null), (Other, Viewer(Other))];
+    }
+
+    internal static List<Ask> Asks(WebApplication app)
+    {
         var asks = new List<Ask>();
-        foreach (var (tenant, viewer) in new (string?, string?)[]
-        {
-            (null, null), (null, Viewer(Tenant.DefaultSlug)), (Other, null), (Other, Viewer(Other)),
-        })
+        foreach (var (tenant, viewer) in Audiences(app))
         {
             // The default page, then three at a time to the partial last page and past the end.
             asks.Add(new Ask($"/api/public/{Type}", tenant, viewer));
@@ -453,6 +562,23 @@ public class PublicListColumnsTests
             asks.Add(new Ask("/api/public/empty?page=2", tenant, viewer));
             asks.Add(new Ask("/api/public/nothing", tenant, viewer));
             asks.Add(new Ask("/api/public/Post", tenant, viewer));
+        }
+
+        return asks;
+    }
+
+    private static List<Ask> FilteredAsks(WebApplication app)
+    {
+        var asks = new List<Ask>();
+        foreach (var (tenant, viewer) in Audiences(app))
+        {
+            // The first page, a later one, and past the end. The last filter matches nothing.
+            foreach (var filter in Filtered.Append("filter[Title][eq]=nobody"))
+            {
+                asks.Add(new Ask($"/api/public/{Type}?{filter}", tenant, viewer));
+                asks.Add(new Ask($"/api/public/{Type}?{filter}&pageSize=2&page=2", tenant, viewer));
+                asks.Add(new Ask($"/api/public/{Type}?{filter}&page=50", tenant, viewer));
+            }
         }
 
         return asks;
@@ -501,11 +627,14 @@ public class PublicListColumnsTests
         var before = host.Log.Commands.Count;
         using var response = await host.Client.GetAsync(url, Ct);
         response.IsSuccessStatusCode.Should().BeTrue(await response.Content.ReadAsStringAsync(Ct));
-        return host.Log.Commands.Skip(before)
-            .Where(c => c.Sql.Contains("mt_doc_contents ", StringComparison.Ordinal) && c.Parameters.Contains(Type))
-            .Select(c => c.Sql)
-            .ToList();
+        return ContentSince(host, before);
     }
+
+    /// <summary>The statements on entries of the listed type, after the first <paramref name="before"/>.</summary>
+    private static List<string> ContentSince(Host host, int before) => host.Log.Commands.Skip(before)
+        .Where(c => c.Sql.Contains("mt_doc_contents ", StringComparison.Ordinal) && c.Parameters.Contains(Type))
+        .Select(c => c.Sql)
+        .ToList();
 
     internal static Content Entry(
         string type, DateTime createdAt, ContentStatus status = ContentStatus.Published,
@@ -528,7 +657,7 @@ public class PublicListColumnsTests
     }
 
     /// <summary>The types a list is asked for, and the tenant itself when it is not the default.</summary>
-    internal static async Task SeedTypeAsync(IDocumentStore store, string tenant)
+    internal static async Task SeedTypeAsync(IDocumentStore store, string tenant, params FieldDefinition[] more)
     {
         if (tenant != Home)
         {
@@ -548,6 +677,7 @@ public class PublicListColumnsTests
                     new FieldDefinition { Name = "Title", DisplayName = "Title", Type = "string" },
                     new FieldDefinition { Name = "Slug", DisplayName = "Slug", Type = "slug" },
                     new FieldDefinition { Name = "Location", DisplayName = "Location", Type = "geopoint" },
+                    .. more,
                 ],
             });
         }
@@ -572,12 +702,52 @@ public class PublicListColumnsTests
         entries.Add(Entry("other", Day.AddHours(3)));
         var odd = Enumerable.Range(0, 3).Select(i => Entry(Type, Day.AddMinutes(30 + i))).ToArray();
         await SaveAsync(store, tenant, [.. entries, .. odd]);
+        await BlankAsync(store, tenant, odd);
+    }
 
-        await RawAsync(store, tenant,
-            $"update public.mt_doc_contents set data = data - 'Status' where id = '{odd[0].Id}';"
-            + $"update public.mt_doc_contents set data = data - 'Sensitivity' where id = '{odd[1].Id}';"
-            + "update public.mt_doc_contents set data = jsonb_set(data, '{Sensitivity}', 'null') "
-            + $"where id = '{odd[2].Id}'");
+    /// <summary>Takes the stored status off the first, and the stored sensitivity off the other two.</summary>
+    private static Task BlankAsync(IDocumentStore store, string tenant, Content[] odd) => RawAsync(store, tenant,
+        $"update public.mt_doc_contents set data = data - 'Status' where id = '{odd[0].Id}';"
+        + $"update public.mt_doc_contents set data = data - 'Sensitivity' where id = '{odd[1].Id}';"
+        + "update public.mt_doc_contents set data = jsonb_set(data, '{Sensitivity}', 'null') "
+        + $"where id = '{odd[2].Id}'");
+
+    /// <summary>
+    /// The listed type with each filtered field held, missing and JSON null, at every status and
+    /// sensitivity, three rows with no stored status or sensitivity, and near-miss types.
+    /// </summary>
+    private static async Task SeedFilterableAsync(IDocumentStore store, string tenant)
+    {
+        await SeedTypeAsync(store, tenant,
+            new FieldDefinition { Name = "Price", DisplayName = "Price", Type = "number" },
+            new FieldDefinition { Name = "Tags", DisplayName = "Tags", Type = "array" },
+            new FieldDefinition { Name = "Labels", DisplayName = "Labels", Type = "choice", Multiple = true });
+        var levels = Enum.GetValues<ContentStatus>()
+            .SelectMany(status => Enum.GetValues<SensitivityLevel>().Select(level => (status, level)))
+            .Select((pair, i) => Valued(Entry(Type, Day.AddMinutes(i), pair.status, pair.level), (i % 6) + 1));
+        var held = Enumerable.Range(1, 6).Select(n => Valued(Entry(Type, Day.AddHours(1).AddMinutes(n)), n));
+        var missing = Entry(Type, Day.AddHours(2));
+        missing.Data.Remove("Title");
+        var nulls = Entry(Type, Day.AddHours(3));
+        foreach (var field in new[] { "Title", "Price", "Tags", "Labels", "Location" })
+        {
+            nulls.Data[field] = null!;
+        }
+
+        var odd = Enumerable.Range(0, 3).Select(i => Valued(Entry(Type, Day.AddMinutes(30 + i)), i + 1)).ToArray();
+        var nearMisses = new[] { "Post", "other" }.Select(type => Valued(Entry(type, Day.AddHours(4)), 2));
+        await SaveAsync(store, tenant, [.. levels, .. held, missing, nulls, .. odd, .. nearMisses]);
+        await BlankAsync(store, tenant, odd);
+    }
+
+    private static Content Valued(Content entry, int n)
+    {
+        entry.Data["Title"] = n % 3 == 0 ? "other" : "hello";
+        entry.Data["Price"] = n;
+        entry.Data["Tags"] = new List<string> { n % 2 == 0 ? "red" : "blue" };
+        entry.Data["Labels"] = new List<string> { n % 2 == 0 ? "a" : "b" };
+        entry.Data["Location"] = new Dictionary<string, object> { ["lat"] = 6.5 + (n * 0.001), ["lng"] = 124.8 };
+        return entry;
     }
 
     internal static async Task RawAsync(IDocumentStore store, string tenant, string sql)
@@ -611,8 +781,25 @@ public class PublicListColumnsTests
         total.Should().Be(expected.Length);
     }
 
+    /// <summary>The index conditions of the plan nodes that read the list index.</summary>
+    private static IEnumerable<string> IndexConditions(JsonElement node)
+    {
+        if (node.TryGetProperty("Index Name", out var name) && name.GetString() == Index)
+        {
+            yield return node.TryGetProperty("Index Cond", out var own) ? own.GetString()! : string.Empty;
+        }
+
+        if (node.TryGetProperty("Plans", out var children))
+        {
+            foreach (var nested in children.EnumerateArray().SelectMany(IndexConditions))
+            {
+                yield return nested;
+            }
+        }
+    }
+
     private static async Task<(string Plan, bool Walled)> PlanAsync(
-        IDocumentStore store, (string Sql, NpgsqlParameter[] Parameters) sent)
+        IDocumentStore store, (string Sql, NpgsqlParameter[] Parameters) sent, string explainOptions = "VERBOSE")
     {
         await using var connection = store.Storage.Database.CreateConnection();
         await connection.OpenAsync(Ct);
@@ -631,7 +818,7 @@ public class PublicListColumnsTests
         var walled = (bool)(await bound.ExecuteScalarAsync(Ct))!;
 
         // VERBOSE, because the policy's setting is read once in an InitPlan that a plain plan does not show.
-        await using var explain = new NpgsqlCommand("EXPLAIN (VERBOSE) " + sent.Sql, connection);
+        await using var explain = new NpgsqlCommand($"EXPLAIN ({explainOptions}) " + sent.Sql, connection);
         explain.Parameters.AddRange(sent.Parameters);
         var plan = new List<string>();
         await using var reader = await explain.ExecuteReaderAsync(Ct);
