@@ -38,7 +38,7 @@ test('Not registered, a quotation, a billing, the books of the day and the close
   // 100 x 1,000.00 + 50 x 2,000.00 = 200,000.00.
   const { project, items, estimate } = await signedProject(business, { rates: {}, terms });
   assert.equal((await reports.quotation(business.store, { estimate })).total, 200000);
-  await refusedByStore(business.store, [{ op: 'create', contentType: 'estimate', id: estimate.replace(/^./, 'f'), data: { Key: 'x', Project: project, Kind: 'Contract', Version: 9, Title: 'X', EstimateDate: '2026-02-10', OverheadRate: 0, ContingencyRate: 0, ProfitRate: 0, VatRate: 0.12, ContractOf: project } }], 422, /not registered for VAT/);
+  await refusedByStore(business.store, [{ op: 'create', contentType: 'estimate', id: crypto.randomUUID(), data: { Key: 'x', Project: project, Kind: 'Contract', Version: 9, Title: 'X', EstimateDate: '2026-02-10', OverheadRate: 0, ContingencyRate: 0, ProfitRate: 0, VatRate: 0.12, ContractOf: project } }], 422, /not registered for VAT/);
   const billing = await business.do(commands.billProgress, { project, percents: all(items, 50) });
   // Half is 100,000.00, less a tenth of retention: 90,000.00 to pay.
   assert.deepEqual([billing.gross, billing.vat, billing.netBilled], [100000, 0, 90000]);

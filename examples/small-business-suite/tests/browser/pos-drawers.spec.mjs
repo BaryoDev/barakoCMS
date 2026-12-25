@@ -37,7 +37,9 @@ if ('supervisor'.includes(wanted)) {
     await closed();
     await sees('No change to give');
     await go('#pos-shift');
-    await main.getByLabel('Payments in this shift').getByText('Luis Amper').first().waitFor();
+    const payments = main.getByRole('region', { name: 'Payments in this shift' });
+    await payments.getByRole('textbox').or(payments.getByRole('searchbox')).first().fill('Luis Amper');
+    await payments.getByText('Luis Amper').first().waitFor();
     await keep('shift');
   }, { role: 'Supervisor' });
 }

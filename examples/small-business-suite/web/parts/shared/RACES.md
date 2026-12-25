@@ -46,7 +46,8 @@ the close of its shift, and two sales against one credit limit, sent at the same
 (`tests/pos-guards-server.test.mjs`).
 
 Still open: `supplierPayment`, `cashVoucher` and `bankDeposit` name a shift as well, but their rules do not ask for a turn yet. A cash voucher and the close
-of the same shift can still cross. To close it, in one change:
+of the same shift can still cross: tried on a running server, all 40 pairs sent at the same moment were both saved, while a close sent after the voucher was refused, and the count of the closed shift
+left the voucher out. To close it, in one change:
 
 1. On Save and on Void of each, with `if` Shift notEmpty:
    `{"kind":"count","contentType":"turn","where":"Shift={{Shift}}","state":"Held","op":"gt","value":"0"}`

@@ -1,4 +1,4 @@
-import { html, Button, Columns, Dialog, Form, MoneyInput, Notice, SearchPicker, Stack, TextInput, useForm, useList, useMemo, useState, useToast } from '../../../shell/kit.mjs';
+import { html, Button, Columns, Dialog, Form, MoneyInput, Notice, SearchPicker, Stack, TextInput, matchOptions, useForm, useMemo, useState, useToast } from '../../../shell/kit.mjs';
 import { splitName } from '../../hotel/screens/guest-fields.mjs';
 import { addCustomer } from './noted.mjs';
 import { isManager } from './approve.mjs';
@@ -6,15 +6,22 @@ import { customerName } from './common.mjs';
 import { creditText } from './sell-parts.mjs';
 import { withCustomer } from './ticket.mjs';
 
-export function useCustomers(store) {
-  const list = useList(store, 'customer', { state: 'Active' });
-  const options = useMemo(() => list.rows.map(({ id, data }) => ({ id, title: customerName(data), sub: [data.Company && [data.FirstName, data.LastName].filter(Boolean).join(' '), data.Phone, data.Address].filter(Boolean).join(', '), search: data.LastName }))
-    .sort((a, b) => a.title.localeCompare(b.title)), [list.rows]);
-  return { ...list, options };
+const optionsOf = (customers) => customers.map(({ id, data }) => ({ id, title: customerName(data), sub: [data.Company && [data.FirstName, data.LastName].filter(Boolean).join(' '), data.Phone, data.Address].filter(Boolean).join(', '), search: data.LastName }))
+  .sort((a, b) => a.title.localeCompare(b.title));
+
+/** Looks a customer up as soon as the list is read. With the list as options, Enter pressed before that would offer to add somebody who is in it. */
+function useCustomerSearch(store) {
+  return useMemo(() => {
+    let read = null;
+    return async (text) => {
+      read ??= store.list('customer', { state: 'Active' }).then(optionsOf);
+      try { return matchOptions(await read, text); } catch (error) { read = null; throw error; }
+    };
+  }, [store]);
 }
 
 export function CustomerDialog({ store, ctx, run, ticket, change, account, onClose }) {
-  const customers = useCustomers(store);
+  const find = useCustomerSearch(store);
   const [fresh, setFresh] = useState(null);
   const toast = useToast();
   const pick = (id) => {
@@ -27,7 +34,7 @@ export function CustomerDialog({ store, ctx, run, ticket, change, account, onClo
   return html`<${Dialog} open title="Customer" onClose=${onClose} footer=${html`
       ${ticket.customer && html`<${Button} onClick=${() => pick('')}>Walk-in customer<//>`}<${Button} onClick=${onClose}>Keep ${account.name || 'walk-in customer'}<//>`}><${Stack}>
     ${ticket.customer && html`<${Notice} tone="info" title=${account.name}>${creditText(account)}<//>`}
-    <${SearchPicker} label="Find a customer" autoFocus value="" onValue=${() => {}} options=${customers.options} onPick=${(o) => pick(o.id)} clearOnPick placeholder="Name or phone number"
+    <${SearchPicker} label="Find a customer" autoFocus value="" onValue=${() => {}} find=${find} onPick=${(o) => pick(o.id)} clearOnPick placeholder="Name or phone number"
       hint="Not in the list? Type the full name, then choose Add new customer." create=${{ label: 'Add new customer', onCreate: setFresh }} />
   <//><//>`;
 }

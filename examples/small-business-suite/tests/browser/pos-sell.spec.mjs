@@ -101,6 +101,34 @@ await run('hold', 'hold, take up, change a price, void, and nothing left for the
   await keep('voided');
 });
 
+await run('early', 'Enter pressed before the customers are read finds the customer and does not add a second one', async ({ page, main, dialog, scan, box, sees, closed }) => {
+  await page.evaluate(async () => {
+    const { LocalStore } = await import('./engine/local-store.mjs');
+    const { list } = LocalStore.prototype;
+    LocalStore.prototype.list = async function slow(type, ...rest) {
+      if (type === 'customer') await new Promise((done) => { setTimeout(done, 1500); });
+      return list.call(this, type, ...rest);
+    };
+  });
+  await scan('CAN-02');
+  await linesOf(main).first().waitFor();
+  const typed = async (name) => {
+    await page.keyboard.press('F6');
+    await box('Find a customer', dialog).fill(name);
+    await page.keyboard.press('Enter');
+  };
+  await typed('Rowena');
+  await closed();
+  await sees(/Rowena/);
+  await typed('Zenaida Nobody');
+  await dialog.getByText('Looking...').waitFor();
+  assert.equal(await page.getByRole('dialog', { name: 'Add a customer' }).count(), 0);
+  await dialog.getByText('Looking...').waitFor({ state: 'detached' });
+  await page.keyboard.press('Enter');
+  await page.getByRole('dialog', { name: 'Add a customer' }).waitFor();
+  assert.equal(await box('Last name', dialog).inputValue(), 'Nobody');
+});
+
 await run('walkin', 'a customer taken off a held sale is not on the finished one', async ({ page, main, dialog, scan, button, box, sees, closed }) => {
   await scan('CAN-02');
   await linesOf(main).first().waitFor();
