@@ -115,12 +115,26 @@ export function priced({ qty, unit, vatRate, serviceRate, discount, free = 0 }) 
   return { gross, lessVat: entitled - beforeVat, lawOff: beforeVat - due, ownOff: rest - restDue, vatable: taxed - vat, vat, exempt, service, total: taxed + exempt + service };
 }
 
-/** The part of a deduction without VAT: as much of it as of the charges it is taken from, counted by what the guest pays for each. */
-function freePart({ qty, unit }, charges) {
+const ratesOf = ({ vatRate, serviceRate }) => `${vatRate} ${serviceRate}`;
+const worth = ({ amounts }) => amounts.exempt + amounts.vatable + amounts.vat;
+
+/** The part of a deduction without VAT: as much of it as of the charges with the same rates, counted by what the guest pays for each. */
+function freePart(deduction, charges) {
   const taken = charges.filter((line) => line.kind !== 'Deduction');
-  const free = sum(taken, (line) => line.amounts.exempt);
-  const all = free + sum(taken, (line) => line.amounts.vatable + line.amounts.vat);
-  return all > 0 ? share(share(qty * unit, 1000) * free, all) : 0;
+  const own = taken.filter((line) => ratesOf(line) === ratesOf(deduction) && worth(line) !== 0);
+  const from = own.length > 0 ? own : taken;
+  const all = sum(from, worth);
+  return all > 0 ? share(share(deduction.qty * deduction.unit, 1000) * sum(from, (line) => line.amounts.exempt), all) : 0;
+}
+
+/** One line for each pair of rates on the bill, by what was charged at them. The largest takes what the rounding leaves. */
+function deductedOver(line, charges) {
+  const groups = [...Map.groupBy(charges.filter((one) => one.kind !== 'Deduction'), ratesOf).values()].map((lines) => ({ vatRate: lines[0].vatRate, serviceRate: lines[0].serviceRate, worth: sum(lines, worth) }))
+    .filter((group) => group.worth > 0).sort((a, b) => b.worth - a.worth);
+  const parts = groups.map((group) => share(line.unit * group.worth, sum(groups, (one) => one.worth)));
+  if (groups.length > 0) parts[0] = line.unit - sum(parts.slice(1), (part) => part);
+  const lines = groups.length === 0 ? [line] : groups.map(({ vatRate, serviceRate }, i) => ({ ...line, vatRate, serviceRate, unit: parts[i] })).filter((part) => part.unit !== 0);
+  return lines.map((part) => ({ ...part, free: freePart(part, charges) }));
 }
 
 const freedom = ({ discount }) => (BY_LAW.has(discount?.kind) ? `${NO_VAT_FOR.has(discount.kind)} ${discount.people} ${discount.entitled}` : '');
@@ -154,6 +168,8 @@ class Record {
   lines = new Map();
   payments = new Map();
   shifts = new Map();
+  /** customer -> centavos, for who has a credit limit */
+  limits = new Map();
   /** room -> night -> { booking, id } */
   held = new Map();
   rooms = new Map();
@@ -193,6 +209,17 @@ class Record {
     const paid = of('Payment') + of('DepositUse') - of('Refund');
     const charges = added(this.posted(booking));
     return { charges, paid, refunded: of('Refund'), deposit: of('Deposit') - of('DepositUse') - of('DepositReturn'), balance: charges.total - paid };
+  }
+
+  /** Every stay of a customer together, as the credit limit counts it. */
+  owedBy(customer) {
+    return sum([...this.bookings.values()].filter((booking) => booking.customer === customer), (booking) => this.onAccount(booking));
+  }
+
+  /** The nights slept in that nobody charged. The charge may stand on the bill of somebody else. */
+  uncharged(nights) {
+    const charged = new Set([...this.lines.values()].filter((line) => line.kind === 'Room' && !line.gone && !line.back).map((line) => line.nref));
+    return nights.filter((night) => !charged.has(night.id));
   }
 
   /** Charged to the customer's account for this stay and not collected yet. */
@@ -584,10 +611,19 @@ export class Simulation {
     if (means === 'Cash' && chance.is(0.7)) input.tendered = pesos(Math.ceil(amount / 50000) * 50000);
     if (means === 'Cheque') Object.assign(input, { bank: 'Sample Bank', chequeNumber: String(chance.from(10000, 99999)) });
     const balance = record.owed(booking).balance - amount;
-    return this.act('takePayment', input, { then: (result) => {
-      this.same('takePayment: balance and change', [balance, input.tendered ? cents(input.tendered) - amount : 0], [cents(result.balance), cents(result.change)], { input });
-      this.keepPayment(result, booking, 'Payment', means, amount);
+    const limit = record.limits.get(booking.customer);
+    const over = means !== 'OnCredit' ? 0 : limit === undefined ? amount : Math.max(0, record.owedBy(booking.customer) + amount - limit);
+    const result = await this.act('takePayment', input, { then: (r) => {
+      this.same('takePayment: balance and change', [balance, input.tendered ? cents(input.tendered) - amount : 0], [cents(r.balance), cents(r.change)], { input });
+      this.keepPayment(r, booking, 'Payment', means, amount);
     } });
+    if (result && means === 'OnCredit') {
+      const { Approval } = (await this.store.get(result.payment)).data;
+      const agreed = Approval ? cents((await this.store.get(Approval)).data.Amount) : 0;
+      this.same('on account: what the supervisor agrees to is what goes over the limit', over, agreed, { input, limit });
+      record.counts[over > 0 ? 'on account with an approval' : 'on account within the limit'] = (record.counts[over > 0 ? 'on account with an approval' : 'on account within the limit'] ?? 0) + 1;
+    }
+    return result;
   }
 
   keepPayment(result, booking, kind, means, amount, more = {}) {
@@ -646,6 +682,15 @@ export class Simulation {
     return balance === 0;
   }
 
+  async giveLimit(customer) {
+    const { data } = await this.store.get(customer);
+    const limit = this.chance.one([0, 200000, 1500000, 9999999]);
+    this.as(0);
+    await this.store.update(customer, { ...data, CreditLimit: pesos(limit) });
+    this.backAtDesk();
+    this.record.limits.set(customer, limit);
+  }
+
   // Shifts
 
   async openShift(drawer = 'Front') {
@@ -686,6 +731,22 @@ export class Simulation {
     await this.openShift();
   }
 
+  /** Another clerk helps at a second drawer for an hour. */
+  async secondDesk() {
+    const { chance, record } = this;
+    const first = this.ctx.shift;
+    this.asAnother(record.shifts.get(first).cashier);
+    await this.openShift('Back');
+    await this.mistake('one person in two drawers', 'openShift', { drawer: 'Garden', openingCash: 100 });
+    for (const booking of chance.shuffled(this.inState('InHouse')).slice(0, 3)) {
+      const { balance } = record.owed(booking);
+      if (balance > 1) await this.pay(booking, chance.from(1, balance));
+    }
+    await this.closeShift();
+    this.ctx.shift = first;
+    this.backAtDesk();
+  }
+
   // Bookings
 
   freeRooms(nights, type) {
@@ -696,13 +757,15 @@ export class Simulation {
     const { chance, record } = this;
     const nights = nightsFrom(arrival, count);
     const ready = (id) => !now || (record.rooms.get(id).state === 'Clean' && !record.guestIn(id));
-    const rooms = this.freeRooms(nights).filter(ready).slice(0, chance.weighted([[1, 88], [2, 9], [3, 3]])).slice(0, count > 12 ? 1 : 3);
+    const rooms = this.freeRooms(nights).filter(ready).slice(0, chance.weighted([[1, 88], [2, 9], [3, 3]])).slice(0, count > 12 ? 1 : count > 7 ? 2 : 3);
     if (rooms.length === 0) return null;
+    // One save holds fewer nights with extras: docs/known-limits.md.
+    const mayHaveExtras = count * rooms.length <= 20;
     const wanted = rooms.map((room) => {
       const prices = this.prices[record.rooms.get(room).type];
       const breakfast = chance.is(0.35);
       const price = chance.is(0.06) ? chance.from(1000, 2500) * 100 + chance.from(0, 99) : null;
-      return { room, breakfast, extraBeds: chance.is(0.1) ? chance.from(1, 2) : 0, extraBreakfasts: 0, price, unit: price ?? (breakfast ? prices.breakfast : prices.price), bed: prices.bed, meal: prices.meal };
+      return { room, breakfast, extraBeds: mayHaveExtras && chance.is(0.1) ? chance.from(1, 2) : 0, extraBreakfasts: 0, price, unit: price ?? (breakfast ? prices.breakfast : prices.price), bed: prices.bed, meal: prices.meal };
     });
     for (const room of wanted) if (room.extraBeds > 0 && chance.is(0.5)) room.extraBreakfasts = 1;
     const adults = chance.from(1, 2 * rooms.length);
@@ -723,10 +786,12 @@ export class Simulation {
       record.bookings.set(booking.id, booking);
       for (const each of [...plan.nights, ...plan.lines]) each.booking = booking.id;
       this.customers.push(r.customer);
+      booking.customer = r.customer;
       this.same('book: total', total, cents(r.total), { input });
     } });
     if (!result) return null;
     booking.nights = plan.nights;
+    if (!record.limits.has(booking.customer) && chance.is(0.4)) await this.giveLimit(booking.customer);
     if (deposit) {
       const [first] = await this.store.list('payment', { where: { Booking: booking.id } });
       this.keepPayment({ payment: first.id }, booking, 'Deposit', 'Cash', deposit);
@@ -792,7 +857,9 @@ export class Simulation {
     const going = this.goingWith(unused, booking);
     if (!note && !await this.settle(booking, going)) return false;
     const slept = booking.nights.filter((night) => !unused.includes(night));
-    const result = await this.act('checkOut', { booking: booking.id, balanceNote: note }, { undo: going, release: unused });
+    const isFree = record.uncharged(slept).length > 0;
+    if (isFree && this.ctx.user.role === 'Front desk') await this.mistake('leaving after a night that nobody charged', 'checkOut', { booking: booking.id });
+    const result = await this.act('checkOut', { booking: booking.id, balanceNote: note ?? (isFree ? 'The night was a gift' : undefined), ...(isFree && this.approved) }, { undo: going, release: unused });
     if (!result) return false;
     Object.assign(booking, { state: 'CheckedOut', nights: slept, left: this.today, leftClock: clockDay(this.ctx.now) });
     await this.lookAtRooms(booking);
@@ -826,8 +893,8 @@ export class Simulation {
     if (this.record.owed(booking).deposit > 0) await this.returnDeposit(booking);
   }
 
-  charge(booking, input, line) {
-    return this.act('addCharge', { booking: booking.id, ...this.approved, ...input }, { lines: [line] });
+  charge(booking, input, lines) {
+    return this.act('addCharge', { booking: booking.id, ...this.approved, ...input }, { lines: [lines].flat() });
   }
 
   async extend(booking, count) {
@@ -842,8 +909,12 @@ export class Simulation {
       for (const old of from) {
         const held = { room: old.room, night, breakfast: old.breakfast, booking: booking.id, priceOf: old.priceOf };
         plan.nights.push(held);
-        // What that night cost, even when its charge now stands on another bill.
+        // What that night cost, even when its charge now stands on another bill, or the price of the list when nobody was charged for it.
         const charges = ['Room', 'ExtraBed', 'ExtraBreakfast'].map((kind) => this.costOf(old, kind)).filter(Boolean);
+        if (!charges.some((line) => line.kind === 'Room')) {
+          const list = this.prices[this.typeOfPrice(old)];
+          plan.lines.push(this.line(booking, 'Room', { date: later(night, this.today), night, room: old.room, night_: held, unit: old.breakfast ? list.breakfast : list.price }));
+        }
         for (const line of charges) plan.lines.push(this.renewed(line, { booking: booking.id, date: later(night, this.today), night, room: old.room, night_: held }));
       }
     }
@@ -880,7 +951,8 @@ export class Simulation {
     const room = chance.one([...new Set(booking.nights.map((night) => night.room))]);
     const from = later(this.today, firstNight(booking));
     const moving = booking.nights.filter((night) => night.room === room && night.night >= from);
-    if (moving.length === 0) return;
+    // More than this is refused as too much for one step.
+    if (moving.length === 0 || moving.length > 20) return;
     const inHouse = booking.state === 'InHouse';
     const to = this.freeRooms(moving.map((night) => night.night)).find((id) => !inHouse || (record.rooms.get(id).state === 'Clean' && !record.guestIn(id)));
     if (!to) return;
@@ -919,7 +991,7 @@ export class Simulation {
     const prices = this.prices[this.typeOfPrice(nights[0])];
     const plan = { nights: [], lines: [], release: [], undo: [] };
     const input = { booking: booking.id, room, ...this.approved };
-    const price = chance.from(900, 3000) * 100;
+    const price = chance.is(0.3) ? 0 : chance.from(900, 3000) * 100;
     const beds = chance.from(0, 2);
     if (what === 'changeRate') input.price = pesos(price);
     if (what === 'setBreakfast') input.on = !nights[0].breakfast;
@@ -1019,18 +1091,25 @@ export class Simulation {
     const unit = chance.from(5000, 150000);
     if (what === 'deduction') {
       const line = this.line(booking, 'Deduction', { unit: -(unit % 20000) - 1 });
-      return this.charge(booking, { kind: 'Deduction', description: 'Broken aircon', unitPrice: pesos(unit % 20000 + 1) }, { ...line, free: freePart(line, this.record.standing(booking)) });
+      return this.charge(booking, { kind: 'Deduction', description: 'Broken aircon', unitPrice: pesos(unit % 20000 + 1) }, deductedOver(line, this.record.standing(booking)));
     }
     const kind = { meal: 'Restaurant', breakfast: this.wants('breakfast-by-hand') ? 'ExtraBreakfast' : 'Restaurant', other: 'Other' }[what];
     return this.charge(booking, { kind, description: 'Order', unitPrice: pesos(unit) }, this.line(booking, kind, { unit }));
   }
 
+  /** Each room that is given back counts by its own last night that had a price. */
   async lateCharge(booking) {
     const rooms = this.record.standing(booking).filter((line) => line.kind === 'Room');
-    if (new Set(rooms.map((line) => line.unit)).size !== 1) return;
-    const last = rooms.map((line) => line.night).sort().at(-1);
-    const unit = rooms.filter((line) => line.night === last).reduce((sum, line) => sum + line.unit, 0);
-    await this.charge(booking, { kind: 'LateCheckOut' }, this.line(booking, 'LateCheckOut', { unit: share(unit, 2) }));
+    if (new Set(rooms.map((line) => line.unit)).size > 1) return;
+    const last = lastNight(booking);
+    const leaving = new Set(booking.nights.filter((night) => night.night === last).map((night) => night.room));
+    const priced = [...leaving].map((room) => {
+      const own = rooms.filter((line) => line.room === room).sort((a, b) => (a.night < b.night ? -1 : 1));
+      return own.findLast((line) => line.unit > 0) ?? own.at(-1);
+    });
+    const input = { kind: 'LateCheckOut' };
+    if (priced.includes(undefined)) return this.mistake('late check-out of a room without a price', 'addCharge', { booking: booking.id, ...input });
+    await this.charge(booking, input, this.line(booking, 'LateCheckOut', { unit: share(priced.reduce((sum, line) => sum + line.unit, 0), 2) }));
   }
 
   extras(booking) {
@@ -1052,6 +1131,15 @@ export class Simulation {
     const next = this.instead(line, { unit });
     if (chance.is(0.15)) Object.assign(change, { discount: null }, next.discount = null);
     await this.act('correctCharge', { line: line.id, change, ...this.approved }, this.withDeductions(booking, { undo: [line], lines: [next] }));
+  }
+
+  /** A night for nothing: with a charge of zero, or with its charge taken off, which somebody has to agree to when the guest leaves. */
+  async gift(booking) {
+    const { chance } = this;
+    const line = chance.one(this.record.standing(booking).filter((one) => one.kind === 'Room' && one.night <= this.today));
+    if (!line) return;
+    if (chance.is(0.5)) await this.act('voidCharge', { line: line.id, ...this.approved }, { undo: [line] });
+    else await this.act('correctCharge', { line: line.id, change: { unitPrice: 0 }, ...this.approved }, this.withDeductions(booking, { undo: [line], lines: [this.instead(line, { unit: 0 })] }));
   }
 
   async split(from, to) {
@@ -1144,13 +1232,14 @@ export class Simulation {
       ['more deposit than is held', 'returnDeposit', { booking: booking.id, amount: pesos(deposit + 1) }], nothingUnused && ['leaving with a balance', 'checkOut', { booking: booking.id }], nothingUnused && ['a clerk who lets a balance go', 'checkOut', { booking: booking.id, balanceNote: 'Later' }],
       ['cancelling a guest who is here', 'cancelBooking', { booking: booking.id, reason: 'No' }], ['checking in twice', 'checkIn', { booking: booking.id }], ['no quantity', 'addCharge', { booking: booking.id, kind: 'Item', item: ids.WATER, qty: 0 }],
       ['a price below zero', 'addCharge', { booking: booking.id, kind: 'Restaurant', unitPrice: -10 }], ['a second shift on the drawer', 'openShift', { drawer: 'Front', openingCash: 0 }],
+      record.shifts.get(this.ctx.shift).cashier === this.users.indexOf(this.ctx.user) && ['a second shift of the same person', 'openShift', { drawer: 'Back', openingCash: 0 }],
       ['a room that is not there', 'setRoomState', { room: ids.tax, state: 'Clean' }], ['a room taken for repairs', 'blockRoom', { room, from: this.today, to: plus(this.today, 60) }],
       deposit > 0 && ['a deposit given back that nobody approved', 'returnDeposit', { booking: booking.id, amount: 0.01, reference: 'x' }], ['a deduction nobody approved', 'addCharge', { booking: booking.id, kind: 'Deduction', description: 'Sorry', unitPrice: 100 }], old && ['a refund nobody approved', 'refundPayment', { payment: old.id, amount: 0.01, reason: 'x' }],
       ['a low price nobody approved', 'addCharge', { booking: booking.id, kind: 'Item', item: ids.WATER, unitPrice: 1 }], ['an approval by a clerk', 'addCharge', { booking: booking.id, kind: 'Deduction', description: 'Sorry', unitPrice: 100, approvedBy: ids['Dan Lim'] }],
       gone && ['a charge voided twice', 'voidCharge', { line: gone.id, ...this.approved }], old && ['a payment of a closed shift', 'voidPayment', { payment: old.id, reason: 'Late' }],
       old && ['more than was paid', 'refundPayment', { payment: old.id, amount: pesos(old.amount + 1), ...this.approved }], reserved && ['leaving before checking in', 'checkOut', { booking: reserved.id }],
     ].filter(Boolean);
-    if (old && this.ctx.user.role === 'Front desk' && chance.is(0.2)) await this.forgeries(old);
+    if (old && record.left(old) > 0 && this.ctx.user.role === 'Front desk' && chance.is(0.2)) await this.forgeries(old);
     if (chance.is(0.2)) {
       this.asAnother(record.shifts.get(this.ctx.shift).cashier);
       await this.mistake('paying into the drawer of another clerk', 'takePayment', { ...cash, amount: pesos(balance) });
@@ -1243,6 +1332,7 @@ export class Simulation {
       if (chance.is(0.04)) await this.move(booking);
       if (chance.is(0.05)) await this.correct(booking);
       if (chance.is(0.03)) await this.change(booking);
+      if (chance.is(0.03) && this.wants('free-night')) await this.gift(booking);
       if (chance.is(0.01)) await this.addRoom(booking);
       if (chance.is(0.04)) await this.deposit(booking, chance.from(3, 30) * 10000);
       if (chance.is(0.03) && this.wants('split')) await this.split(booking, chance.one(this.inState('InHouse')));
@@ -1254,6 +1344,7 @@ export class Simulation {
     }
     if (chance.is(0.25)) await this.block();
     await this.mistakes();
+    if (chance.is(0.4) && this.wants('second-desk')) await this.secondDesk();
   }
 
   async night() {

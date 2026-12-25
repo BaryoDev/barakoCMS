@@ -147,6 +147,68 @@ test('A guest who moved to a dearer room pays for leaving late by that room', as
   assert.equal(await charges(hotel, booking), 4480);
 });
 
+const giveNight = async (hotel, booking, room, n, atZero = false) => {
+  const line = (await roomNight(hotel, booking, room, n)).id;
+  const agreed = { approvedBy: hotel.ids.Supervisor, reason: 'A present' };
+  await (atZero ? hotel.do('correctCharge', { line, change: { unitPrice: 0 }, ...agreed }) : hotel.do('voidCharge', { line, ...agreed }));
+};
+
+test('A free last night does not make the late hours free, and does not make them a whole night', async () => {
+  // Two nights of 1,120, the second one a present. Leaving at 13:00 costs half of 1,120: 560. After 18:00 it is 1,120.
+  for (const atZero of [false, true]) {
+    for (const [clock, price] of [['13:00', 560], ['19:00', 1120]]) {
+      const hotel = await Hotel.open();
+      await houseRules(hotel);
+      const booking = await hotel.book({ nights: 2 });
+      await hotel.nextDay(1);
+      await giveNight(hotel, booking, '101', 1, atZero);
+      await hotel.nextDay(2);
+      hotel.at(2, clock);
+      assert.equal((await late(hotel, booking)).total, price, `${clock}, ${atZero ? 'a charge of zero' : 'no charge'}`);
+      assert.equal(await charges(hotel, booking), 1120 + price);
+    }
+  }
+});
+
+test('Two rooms leave late, and the last night of one was free', async () => {
+  // Half of 1,120 for 101 and half of 2,240 for 201: 1,680 together, and 560 for 101 by itself.
+  for (const [room, price] of [[null, 1680], ['101', 560], ['201', 1120]]) {
+    const hotel = await Hotel.open();
+    await houseRules(hotel);
+    const booking = await hotel.book({ rooms: ['101', '201'], nights: 2 });
+    await hotel.nextDay(1);
+    await giveNight(hotel, booking, '101', 1);
+    await hotel.nextDay(2);
+    hotel.at(2, '13:00');
+    assert.equal((await late(hotel, booking, room ? { room: hotel.ids[room] } : {})).total, price, room ?? 'both');
+  }
+});
+
+test('A room that never had a price on the bill needs one for leaving late', async () => {
+  const hotel = await Hotel.open();
+  await houseRules(hotel);
+  const booking = await hotel.book({ nights: 2 });
+  await hotel.nextDay(1);
+  await changeRoom(hotel, booking, '101', '201');
+  await giveNight(hotel, booking, '201', 1);
+  await hotel.nextDay(2);
+  hotel.at(2, '13:00');
+  await refused(late(hotel, booking), /^Room 201 has no price on this bill\. Write the price for the late check-out\.$/);
+  assert.equal((await late(hotel, booking, { unitPrice: 1120 })).total, 1120);
+});
+
+test('Somebody who pays the room of another guest is charged for its late hours by that room', async () => {
+  // The night of 102 stands on the bill of the first guest, who leaves late with it: half of 1,120.
+  const hotel = await Hotel.open();
+  await houseRules(hotel);
+  const payer = await hotel.book({});
+  const friend = await hotel.book({ customer: { LastName: 'Friend' }, rooms: ['102'] });
+  await hotel.nextDay(1);
+  await move(hotel, await roomNight(hotel, friend, '102', 0), payer);
+  hotel.at(1, '13:00');
+  assert.equal((await late(hotel, payer, { room: hotel.ids['102'] })).total, 560);
+});
+
 test('A better room at the old price costs the guest nothing more, and somebody agrees to it', async () => {
   // Three nights stay at 1,120: 3,360. The two nights in 201 cost 2,240 each on the list.
   const hotel = await Hotel.open();

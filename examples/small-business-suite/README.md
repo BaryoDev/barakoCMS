@@ -177,7 +177,7 @@ Send what waits on a device before its address changes: the browser keeps entrie
 | `web/` | The client: plain modules, no build step. `web/shell/KIT.md` is the guide to its screens |
 | `package/` | The barakoCMS package: `parts/` is written by hand, `dist/` by `tools/build-package.mjs` |
 | `deploy/`, `tools/` | What the installation above uses |
-| `tests/` | `node --test tests/*.test.mjs`, and `tests/browser/` with Playwright |
+| `tests/` | `node --test tests/*.test.mjs`, and `tests/browser/` with Playwright. `tests/run-with-server.mjs` runs all those that need a real server, each on a server of its own |
 
 A server upgrades only to a higher version of the package, so `tools/build-package.mjs` takes the next one by itself when the content changed. The last
 one is in `package/edition.json`: commit it with the change, and a test fails when the two do not belong together.

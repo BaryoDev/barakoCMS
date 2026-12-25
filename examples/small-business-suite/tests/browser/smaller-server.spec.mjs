@@ -144,6 +144,7 @@ async function cashAtTheDesk() {
   await page.getByText('Add new guest').first().click();
   await press(/^Save and check in/);
   await press(/^Take payment/, main);
+  await press(/^Exact/, dialog);
   await press(/^Save the payment/, dialog);
   await page.getByRole('dialog').waitFor({ state: 'detached' });
   const own = await openShiftOf('Carla Dizon');

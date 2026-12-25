@@ -57,7 +57,7 @@ Exact shapes and small additions. Every row a report returns has the entry's fie
 - Extra breakfasts are never more than extra beds. `correctCharge` with `change.guests` on a package changes its extra guests; voiding the package takes them along.
 - A deduction that names its charge (`takenFrom`) goes where the charge goes. `voidCharge` and giving up a night take it off too, `transferCharge` moves it along (which then asks for an approval). `warnings` says so, and names the
   deductions of the whole bill that stay. `transferCharge` leaves a note "Charge moved" on both bills.
-- `addCharge` with `kind: 'LateCheckOut'` and no price uses the house rule for all rooms of the last night, or for one with `room`.
+- `addCharge` with `kind: 'LateCheckOut'` and no price uses the house rule for all rooms of the last night, or for one with `room`. The time limit counts from the day the room is given back. A last night that was free does not make the late hours free: the price is that of the last night of the room that had one, and without any the clerk writes it.
 - `refundPayment` and `returnDeposit` give a warning when more cash goes out of the drawer than it holds by the entries. They never refuse it.
 - `closeShift` needs a `note` when the cash is over or short.
 - A payment with a method of kind `OnCredit` puts the bill on the customer's account. `collectAccount({ customer, booking, method, amount, tendered, reference })` receives it later, oldest stay first, and gives `{ payments, amount, change, left }`.

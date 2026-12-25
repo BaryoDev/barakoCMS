@@ -1,6 +1,8 @@
 // The hotel screens in a browser against a running barakoCMS that tools/setup-business.mjs prepared. The checks that use this are skipped unless both are set:
 //   SUITE_SERVER=http://127.0.0.1:5005 SUITE_PASSWORDS=~/suite-passwords.csv node tests/browser/hotel-server.spec.mjs
-// The people are carla (front desk), noel (supervisor) and liza (owner), as in tools/examples. A run leaves its entries, so use a server made for trying.
+// Prepare it with --kind full: a smaller package answers 400 once for each type it does not have, and these checks take that for a fault. That is what
+// smaller-server.spec.mjs looks at. The people are carla (front desk), noel (supervisor) and liza (owner), as in deploy/staff.example.csv.
+// A run leaves its entries, so use a server made for trying.
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';

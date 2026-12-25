@@ -1,6 +1,6 @@
 // Charges on a bill: adding, voiding, correcting, discounting and moving them to another bill.
 import {
-  addDays, amountFrom, command, countFrom, dayOf, dec, fail, getBooking, getOne, isBlank, listAll, loadFolio, mustBe, numberFrom, peso, reasonOf, stored, sumOf,
+  addDays, amountFrom, cmp, command, countFrom, dayOf, dec, fail, getBooking, getOne, isBlank, listAll, loadFolio, mustBe, numberFrom, peso, reasonOf, stored, sumOf,
   today,
 } from './common.mjs';
 import { DISCOUNT_FIELDS, choiceOf, chooseDiscount, discountFields, discountsOf, discountWord, isByLaw, lowest, plainLine } from './discounts.mjs';
@@ -127,13 +127,30 @@ const notBelowZero = (price) => (price.cmp(0) < 0 ? fail('A price cannot be belo
 
 const manilaTime = (instant) => new Date(new Date(instant).getTime() + 8 * 3600000).toISOString().slice(11, 16);
 
-/** The share of the last night's price the house rules ask for, and the whole price once the late hours are over. Without a room named, it is for all of them. */
+/** The nights a guest leaves late after: those the booking holds, or on the bill of somebody who pays for another guest, those that were charged. */
+function lastNights(folio, charged, room) {
+  const wanted = (rows) => rows.filter((row) => isBlank(room) || row.Room === room);
+  const held = wanted(folio.nights.filter((night) => !night.isDay));
+  const nights = held.length > 0 ? held : wanted(charged);
+  const last = nights.map((night) => night.Night).sort().at(-1);
+  return { last, rooms: [...new Set(nights.filter((night) => night.Night === last).map((night) => night.Room))] };
+}
+
+/** The last night of a room that had a price. A night given for nothing is a present of that night, not of the hours after it. */
+function lastPrice(charged, room) {
+  const own = charged.filter((line) => line.Room === room).sort((a, b) => cmp(a.Night, b.Night));
+  return own.findLast((line) => line.UnitPrice > 0) ?? own.at(-1);
+}
+
+/** The share of a night's price the house rules ask for, and the whole price once the late hours are over. Without a room named, it is for all of them. */
 async function latePrice(store, input, folio, ctx) {
   const [business] = await listAll(store, 'business', { limit: 1 });
-  const rooms = standing(folio.lines).filter((l) => l.Kind === 'Room' && l.Night);
-  const last = rooms.map((l) => l.Night).sort().at(-1);
-  const late = rooms.filter((l) => l.Night === last && (isBlank(input.room) || l.Room === input.room));
+  const charged = standing(folio.lines).filter((l) => l.Kind === 'Room' && l.Night);
+  const { last, rooms } = lastNights(folio, charged, input.room);
+  const late = rooms.map((room) => lastPrice(charged, room));
   if (!business?.LateRate || late.length === 0) fail('Write the price for the late check-out.', 'unitPrice');
+  const unknown = rooms.find((_, i) => !late[i]);
+  if (unknown) fail(`Room ${(await store.get(unknown))?.data.Code ?? ''} has no price on this bill. Write the price for the late check-out.`, 'unitPrice');
   const [now, until] = [`${dayOf(ctx.now)} ${manilaTime(ctx.now)}`, `${addDays(last, 1)} ${business.LateUntil}`];
   return sumOf(late, 'UnitPrice').mul(business.LateUntil && now > until ? 1 : business.LateRate).round(2);
 }

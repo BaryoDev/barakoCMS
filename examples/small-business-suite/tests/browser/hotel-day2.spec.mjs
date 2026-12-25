@@ -5,6 +5,21 @@ import { check, openShift } from './hotel-browser.mjs';
 
 const at = (day, time) => new Date(`2027-03-${day}T${time}:00+08:00`);
 
+const nextDay = async (hotel) => {
+  const { page, button, box, go, sees } = hotel;
+  await go('#hotel-shift');
+  await button(/^Count and close/).click();
+  await box('Pieces of 1000').fill('2');
+  await box('Pieces of 100').fill('5');
+  await button(/^Close the shift/).click();
+  await sees('The cash was exact');
+
+  await page.clock.setSystemTime(at('11', '15:20'));
+  await page.reload();
+  await openShift(hotel);
+  await go('#hotel-desk');
+};
+
 await check('late', 'the late check-out is offered with its price', async (hotel) => {
   const { page, main, dialog, keep, button, box, go, sees, closed } = hotel;
   await page.clock.install({ time: at('10', '10:00') });
@@ -17,17 +32,7 @@ await check('late', 'the late check-out is offered with its price', async (hotel
   await sees('1,120.00');
   await button(/^Save and check in/).click();
   await page.getByRole('heading', { name: 'Pia Ramos' }).waitFor();
-  await go('#hotel-shift');
-  await button(/^Count and close/).click();
-  await box('Pieces of 1000').fill('2');
-  await box('Pieces of 100').fill('5');
-  await button(/^Close the shift/).click();
-  await sees('The cash was exact');
-
-  await page.clock.setSystemTime(at('11', '15:20'));
-  await page.reload();
-  await openShift(hotel);
-  await go('#hotel-desk');
+  await nextDay(hotel);
   await main.getByRole('tab', { name: /^Leaving/ }).click();
   await button(/Pia Ramos/, main).click();
   await button(/^Check out/, main).click();
@@ -46,6 +51,32 @@ await check('late', 'the late check-out is offered with its price', async (hotel
   await closed();
   await sees('Checked out');
 });
+
+await check('late-free', 'leaving late after the only night was given free asks for a price', async (hotel) => {
+  const { page, main, dialog, keep, button, box, go, sees, closed } = hotel;
+  await page.clock.install({ time: at('10', '15:00') });
+  await page.reload();
+  await openShift(hotel);
+  await go('#hotel-new');
+  await button(/^101/, main).click();
+  await page.getByPlaceholder('Type a name or phone number').fill('Pia Ramos');
+  await page.getByText('Add new guest').first().click();
+  await sees('1,120.00');
+  await button(/^Save and check in/).click();
+  await page.getByRole('heading', { name: 'Pia Ramos' }).waitFor();
+  await main.getByRole('button', { name: /^Open Room/ }).click();
+  await button('Void', dialog).click();
+  await box('Why is it voided?', dialog).fill('A present');
+  await button('Void the charge', dialog).click();
+  await closed();
+  await nextDay(hotel);
+  await main.getByRole('tab', { name: /^Leaving/ }).click();
+  await button(/Pia Ramos/, main).click();
+  await button(/^Check out/, main).click();
+  await sees('Check-out was at 12:00. It is now 15:20.', dialog);
+  await sees('Room 101 has no price on this bill. Write the price for the late check-out.', dialog);
+  await keep('no-price');
+}, { role: 'Supervisor' });
 
 await check('party', 'a party on the practice hotel, and a bill on account over the limit', async (hotel) => {
   const { page, main, dialog, keep, button, box, go, sees, closed, text } = hotel;

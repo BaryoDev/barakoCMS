@@ -17,6 +17,7 @@ import { connect } from 'node:tls';
 import { ApiStore } from '../../web/engine/api-store.mjs';
 import { run } from '../../web/engine/run.mjs';
 import { addDays, today } from '../../web/shell/dates.mjs';
+import { closeShift } from '../../web/parts/hotel/commands.mjs';
 import * as stock from '../../web/parts/inventory/commands.mjs';
 import { packageDocument } from '../../web/package/suite.mjs';
 import { PasswordFile, Server, STAFF_DOMAIN, newPassword } from '../../tools/setup-business.mjs';
@@ -120,7 +121,11 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `$
 const isBatch = (request) => request.url().endsWith('/api/contents/batch');
 const footer = (page) => page.locator('.rail-foot button').first();
 const done = async (page) => { assert.deepEqual(page.problems, []); await page.context().close(); };
+/** One person has one open shift a day, so the one an earlier check left open is closed first. */
 async function shift(page) {
+  const me = await page.evaluate(() => window.suite.store.user.id);
+  const { id: Cashier } = (await boss.list('staff')).find((person) => person.data.UserId === me);
+  for (const { id: left } of await boss.list('shift', { where: { Cashier }, state: 'Open' })) await run(boss, closeShift, { shift: left, counted: { cash: 0 }, note: 'Left open by an earlier check' }, ctx());
   page.shift = (await does(page, hotel ? 'hotel' : 'pos', 'openShift', { drawer: `Till ${randomUUID().slice(0, 6)}`, openingCash: 1000 })).id;
 }
 const sells = (page, item, qty = 1) => does(page, 'pos', 'sell', { lines: [{ item, qty }], payments: [{ method: theCash }] });

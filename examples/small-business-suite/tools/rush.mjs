@@ -406,7 +406,9 @@ export class Rush {
   async postOnce() {
     const scene = 'post the same day';
     await this.accounts();
-    await this.together(scene, this.crowd, (_, store) => this.do('postDay', { date: this.today }, { store }));
+    // The front desk does not post days.
+    const poster = this.as === 'clerk' ? this.supervisor : this.crew;
+    await this.together(scene, this.crowd, () => this.do('postDay', { date: this.today }, { store: this.device(poster) }));
     const again = await run(this.owner, commands.postDay, { date: this.today }, this.ctx(this.owner, this.shift));
     this.same(scene, 'posting once more', true, again.nothing === true);
   }
