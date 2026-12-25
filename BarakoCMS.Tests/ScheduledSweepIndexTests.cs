@@ -1,6 +1,7 @@
 using System.Text.Json;
 using barakoCMS.Events;
 using barakoCMS.Extensions;
+using barakoCMS.Features.Overview;
 using barakoCMS.Infrastructure.Schema;
 using barakoCMS.Infrastructure.Services;
 using barakoCMS.Models;
@@ -95,6 +96,49 @@ public class ScheduledSweepIndexTests
         (await LoadAsync(store, StorageConstants.DefaultTenantId, later)).Status.Should().Be(ContentStatus.Scheduled);
         (await LoadAsync(store, OtherTenant, elsewhere)).Status.Should().Be(ContentStatus.Scheduled);
         (await SweepAsync(store, OtherTenant)).Should().Be(1, "it was due, so only its tenant kept it back");
+    }
+
+    [Fact]
+    public async Task With_the_wall_on_the_schedule_index_can_serve_the_overview_count_of_due_entries()
+    {
+        await using var app = await HostAsync(null);
+        var store = app.Services.GetRequiredService<IDocumentStore>();
+        var now = DateTime.UtcNow;
+        await SeedAsync(store, StorageConstants.DefaultTenantId,
+            NewEntry(ContentStatus.Scheduled, publishAt: now.AddDays(-1)),
+            NewEntry(ContentStatus.Scheduled, publishAt: now.AddHours(1)),
+            NewEntry(ContentStatus.Scheduled, publishAt: now.AddDays(30)),
+            NewEntry(ContentStatus.Scheduled));
+        // Enough entries with no time that the schedule index is far smaller than the primary key.
+        var published = Enumerable.Range(0, 1_000).Select(_ => NewEntry(ContentStatus.Published)).ToArray();
+        await SeedAsync(store, StorageConstants.DefaultTenantId, published);
+
+        await using var connection = store.Storage.Database.CreateConnection();
+        await connection.OpenAsync(Ct);
+        await RunAsync(connection, $"select set_config('app.tenant_id', '{StorageConstants.DefaultTenantId}', false)");
+        await RunAsync(connection, "vacuum (analyze) public.mt_doc_contents");
+
+        var logger = new CapturingMartenLogger();
+        await using var session = store.LightweightSession(StorageConstants.DefaultTenantId);
+        session.Logger = logger;
+        var sources = await OverviewReads.AllContentAsync(session, Ct);
+        var (due, overdue) = await OverviewReads.CountDueAsync(sources, DateTimeOffset.UtcNow, Ct);
+
+        due.Should().Be(2);
+        overdue.Should().Be(1);
+        var sent = logger.RawCommands.Single(c => c.Sql.Contains("mt_doc_contents", StringComparison.Ordinal));
+        (await BoundByPolicyAsync(connection)).Should().BeTrue();
+
+        // The planner has no statistics for the times, so it takes almost every entry to have one and
+        // picks a sequential scan by cost. With that off, the plan shows whether the index can serve
+        // the statement at all.
+        await RunAsync(connection, "set enable_seqscan = off");
+        var plan = await ExplainAsync(connection, sent);
+
+        plan.Should().Contain("mt_doc_contents_idx_scheduled").And.NotContain("Seq Scan");
+        using var parsed = JsonDocument.Parse(plan);
+        EntriesRead(parsed.RootElement[0].GetProperty("Plan")).Should().Be(3,
+            "only the entries with a time are in the index. Plan was:\n{0}", plan);
     }
 
     [Fact]
