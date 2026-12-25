@@ -35,8 +35,9 @@ public class StartupSearchTextBackfillTests
     [InlineData(true)]
     public async Task The_start_check_reads_no_entry_when_every_entry_has_its_search_text(bool walled)
     {
-        await using var database = await MigrationScratchDatabase.CreateAsync(_factory, started: false);
-        await using var app = walled
+        // The walled host makes a database of its own.
+        await using var database = walled ? null : await MigrationScratchDatabase.CreateAsync(_factory, started: false);
+        await using var app = database is null
             ? await EnforcedDatabaseHost.BuildAsync(_factory.ConnectionString, Ct, modules => modules.Discover = false)
             : await SlugLookupIndexTests.StartAsync(database.ConnectionString);
         var store = app.Services.GetRequiredService<IDocumentStore>();
