@@ -1,0 +1,1 @@
+- **A change event could reach a client before the cached page was dropped.** With `Delivery:ResponseCache:Enabled` on, the public change stream and the realtime notices went out before the eviction, so a refetch made on hearing one could get the old page. The instance that handled the write now evicts first.
