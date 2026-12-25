@@ -10,7 +10,21 @@ namespace barakoCMS.Data;
 public static class DataSeeder
 {
     private const int batchSize = 1000;
-    public static async Task SeedAsync(IHost host)
+    public static Task SeedAsync(IHost host) => SeedAsync(host, baselineStored: static () => { });
+
+    /// <summary>
+    /// For a host that serves as soon as it has its roles and users: returns once they are stored and
+    /// leaves the search text fill running, which a site can serve without and which can take minutes.
+    /// </summary>
+    internal static async Task SeedBeforeServingAsync(IHost host)
+    {
+        var stored = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var seeding = SeedAsync(host, stored.SetResult);
+        // The seed itself when it fails before the roles and users are in, so that still throws.
+        await await Task.WhenAny(stored.Task, seeding);
+    }
+
+    private static async Task SeedAsync(IHost host, Action baselineStored)
     {
         using var scope = host.Services.CreateScope();
         var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
@@ -49,11 +63,32 @@ public static class DataSeeder
         // After the roles, which a file's members and rules name. Nothing happens without Seed:File.
         await SeedFile.ApplyAsync(scope.ServiceProvider, configuration, environment, CancellationToken.None);
 
-        // 6. Backfill SearchText for existing content
-        await BackfillSearchTextAsync(session);
+        baselineStored();
 
-        await session.SaveChangesAsync();
-        Console.WriteLine("[DataSeeder] ✅ Seeding complete!");
+        // 6. Backfill SearchText for existing content
+        if (await TryBackfillSearchTextAsync(session, scope.ServiceProvider))
+            Console.WriteLine("[DataSeeder] ✅ Seeding complete!");
+    }
+
+    /// <summary>
+    /// The fill, without failing the seed: it can time out on a large corpus, and the next start takes up
+    /// what is left.
+    /// </summary>
+    private static async Task<bool> TryBackfillSearchTextAsync(IDocumentSession session, IServiceProvider services)
+    {
+        try
+        {
+            await BackfillSearchTextAsync(session);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            services.GetRequiredService<ILoggerFactory>()
+                .CreateLogger(typeof(DataSeeder).FullName!)
+                .LogError(ex, "The search text fill did not complete. Public search misses the entries it "
+                    + "did not reach until a later start fills them.");
+            return false;
+        }
     }
 
     /// <summary>
@@ -639,7 +674,8 @@ public static class DataSeeder
     /// of memory or time on a large corpus leaves the application serving traffic with public search
     /// returning nothing for pre-existing content, indefinitely. That is why a run that does not
     /// reach the end says so, and says how far it got, before rethrowing: a partial run and a
-    /// completed one used to leave identical evidence. See issue #167.
+    /// completed one used to leave identical evidence. See issue #167. The seed catches it and logs an
+    /// error, so a failed fill does not keep a site from starting.
     /// </remarks>
     internal static async Task BackfillSearchTextAsync(
         IDocumentSession session, CancellationToken ct = default)

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using barakoCMS.Data;
+using barakoCMS.Infrastructure.Schema;
 using barakoCMS.Models;
 using FluentAssertions;
 using JasperFx;
@@ -149,6 +150,38 @@ public class StartupSearchTextBackfillTests
             await stdout;
             await stderr;
         }
+    }
+
+    [Fact]
+    public async Task A_new_database_has_the_index_the_upgrade_file_builds()
+    {
+        await using var database = await MigrationScratchDatabase.CreateAsync(_factory, started: false);
+        await using var app = await SlugLookupIndexTests.StartAsync(database.ConnectionString);
+        var fresh = await IndexDefinitionAsync(database);
+        fresh.Should().Contain("(tenant_id, id)").And.Contain("IS NULL");
+        (await SlugKey.OtherExtrasAsync(app.Services.GetRequiredService<IDocumentStore>(), Ct))
+            .Should().BeEmpty("db-assert must not fail on an index core made");
+
+        await database.ExecuteAsync(await MigrationAsync("rollback-content-missing-search-text-index.sql"));
+        (await IndexDefinitionAsync(database)).Should().BeNull();
+
+        var up = await MigrationAsync("content-missing-search-text-index.sql");
+        await database.ExecuteAsync(up);
+        await database.ExecuteAsync(up);
+        (await IndexDefinitionAsync(database)).Should().Be(fresh);
+    }
+
+    private static Task<string> MigrationAsync(string file) =>
+        File.ReadAllTextAsync(Path.Combine(RepoPaths.Root, "migrations", "6.0.0", file), Ct);
+
+    private static async Task<string?> IndexDefinitionAsync(MigrationScratchDatabase database)
+    {
+        await using var connection = new NpgsqlConnection(database.ConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(
+            "select indexdef from pg_indexes where schemaname = 'public' "
+            + "and indexname = 'mt_doc_contents_idx_no_search_text'", connection);
+        return await command.ExecuteScalarAsync(Ct) as string;
     }
 
     private static async Task<Guid> SaveEntryAsync(IDocumentStore store, string? searchText)

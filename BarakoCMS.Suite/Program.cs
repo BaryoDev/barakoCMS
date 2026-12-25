@@ -91,8 +91,9 @@ try
     {
         // Core baseline first: system roles + the InitialAdmin user. Without this a fresh Suite install
         // has no one to sign in as. The module seeders below only add module data, not an admin.
-        // Idempotent (seeds are guarded by existence checks).
-        await barakoCMS.Data.DataSeeder.SeedAsync(app);
+        // Idempotent (seeds are guarded by existence checks). The search text fill it starts goes on while
+        // the host serves, so a large site does not wait for it.
+        await barakoCMS.Data.DataSeeder.SeedBeforeServingAsync(app);
         // Module seeds are isolated from each other, so a failure here means one module has no baseline
         // data while the rest are fine. Logged rather than fatal: a broken module should not stop an
         // otherwise working CMS from starting, and the alternative is an image that will not boot
