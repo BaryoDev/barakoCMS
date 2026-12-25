@@ -144,17 +144,16 @@ public sealed class SpeedTests(SchoolHost host)
 
         await using var db = new NpgsqlConnection(host.ConnectionString);
         await db.OpenAsync(Ct);
-        var columns = await ContentColumns.WritableAsync(db);
         await RunAsync(db, "create function pg_temp.nth(tenant text, kind text, n int) returns text language sql immutable as $$ select md5(tenant || '/' || kind || '/' || n)::uuid::text $$");
         foreach (var tenant in Enumerable.Range(1, Schools - 1).Select(n => $"speed-{n}").Prepend(school.Slug))
         {
-            async Task Copy(Guid from, string kind, string rows, string change) => await RunAsync(db, $"""
-                insert into mt_doc_contents ({columns})
-                select {columns} from (select (jsonb_populate_record(t, jsonb_build_object('id', i.id, 'tenant_id', '{tenant}', 'data',
-                    t.data || jsonb_build_object('Id', i.id) || jsonb_build_object('Data', (t.data -> 'Data') || {change})))).*
-                from mt_doc_contents t, {rows}, lateral (select pg_temp.nth('{tenant}', '{kind}', n::int) as id) i
-                where t.id = '{from}') copies
-                """);
+            async Task Copy(Guid from, string kind, string rows, string change) => await RunAsync(db, await RowCopies.SqlAsync(
+                db,
+                $"""
+                jsonb_build_object('id', i.id, 'tenant_id', '{tenant}', 'data',
+                    t.data || jsonb_build_object('Id', i.id) || jsonb_build_object('Data', (t.data -> 'Data') || {change}))
+                """,
+                $"mt_doc_contents t, {rows}, lateral (select pg_temp.nth('{tenant}', '{kind}', n::int) as id) i where t.id = '{from}'"));
 
             string Of(string kind, string n) => $"pg_temp.nth('{tenant}', '{kind}', ({n})::int)";
             var enrolled = $"generate_series(1, {LearnersOfYear}) e";

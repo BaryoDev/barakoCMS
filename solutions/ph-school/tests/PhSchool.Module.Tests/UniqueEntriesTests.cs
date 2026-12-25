@@ -258,14 +258,14 @@ public class UniqueEntriesTests(SchoolHost host)
         await using var db = new NpgsqlConnection(host.ConnectionString);
         await db.OpenAsync(Ct);
         // Copies of one mark for learners who are nowhere, in a school of their own, so no other test meets them.
-        var columns = await ContentColumns.WritableAsync(db);
-        await using (var copy = new NpgsqlCommand($"""
-            insert into mt_doc_contents ({columns})
-            select {columns} from (select (jsonb_populate_record(t, jsonb_build_object('id', i.id, 'tenant_id', 'plan-sample', 'data',
-                t.data || jsonb_build_object('Id', i.id, 'Data', (t.data -> 'Data') || jsonb_build_object('Enrolment', md5((n % 200)::text)::uuid, 'Day', ('2027-06-14'::date + n / 200)::text))))).*
-            from mt_doc_contents t, generate_series(1, 10000) n, lateral (select md5('copy' || n)::uuid as id) i where t.id = @mark) copies;
-            analyze mt_doc_contents;
-            """, db))
+        var copies = await RowCopies.SqlAsync(
+            db,
+            """
+            jsonb_build_object('id', i.id, 'tenant_id', 'plan-sample', 'data',
+                t.data || jsonb_build_object('Id', i.id, 'Data', (t.data -> 'Data') || jsonb_build_object('Enrolment', md5((n % 200)::text)::uuid, 'Day', ('2027-06-14'::date + n / 200)::text)))
+            """,
+            "mt_doc_contents t, generate_series(1, 10000) n, lateral (select md5('copy' || n)::uuid as id) i where t.id = @mark");
+        await using (var copy = new NpgsqlCommand($"{copies}; analyze mt_doc_contents", db))
         {
             copy.Parameters.AddWithValue("mark", mark);
             await copy.ExecuteNonQueryAsync(Ct);
