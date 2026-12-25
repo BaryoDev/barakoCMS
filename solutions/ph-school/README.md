@@ -377,6 +377,8 @@ keeps its grades once, as the records give them on that day, and the log names e
 answer of `POST /api/schools/setup`). What the grades were on the day of the lock is not known any more, so compare them
 with the cards you issued.
 
+The first start after an update may also make database indexes, which takes longer when there are many records. The log says so.
+
 ### Erasing a record
 
 Only the `admin` of the whole computer can erase, with `DELETE /api/contents/{id}/erase`, and it cannot be undone. A

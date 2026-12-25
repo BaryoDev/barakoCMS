@@ -175,7 +175,8 @@ internal sealed class ContinuingChecks(VoucherIndex index, FindingLog log, Grant
             [.. Ref.Lines(lines), Ref.Learner(learner.LearnerId), .. records.Select(Ref.Transfer)],
             $"Learner {learner.LearnerId} is billed by two schools for {index.Year}.",
             $"{Text.Named("Transfer record", records.Select(r => r.Id))} {Text.Verb(records.Count, "says", "say")} that {schools} already billed for this learner. This school's claim is on {Text.Lines(lines)}.",
-            "Ask the other school whether it really billed. If it did, agree with it and the programme office on whose claim stands"
+            "Ask the other school which part of the year it billed. If each school billed another instalment, that may be right, so ask the programme office and write down the answer. "
+            + "If both billed the same part, agree with the other school and the programme office on whose claim stands"
             + (lines.Any(l => l.Status == BillingLineStatus.Paid) ? ". This school was already paid, so ask the programme office before any money is sent back."
                 : lines.Any(l => l.Status == BillingLineStatus.Sent) ? ", and tell the programme office about the bill that was already sent."
                 : ", before the bill goes out."));

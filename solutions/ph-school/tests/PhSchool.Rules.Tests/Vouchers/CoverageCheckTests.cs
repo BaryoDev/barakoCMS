@@ -32,6 +32,7 @@ public class CoverageCheckTests
     {
         TestSchool.Remove(_school.Lines, l => l.ProgrammeId == TestSchool.Esc);
         _school.Summarise();
+        _school.EditProgramme(TestSchool.Esc, p => p with { CutOffs = PolicyValue<IReadOnlyList<BillingCutOff>>.Unknown("Not read.") });
 
         _school.Problems().Should().BeEmpty();
         VoucherCheck.Run(_school.ToRecords()).Should().ContainSingle(f => f.Code == VoucherCodes.NoBillingYet);

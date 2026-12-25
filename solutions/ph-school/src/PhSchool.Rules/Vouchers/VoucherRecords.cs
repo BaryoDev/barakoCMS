@@ -44,6 +44,9 @@ public sealed record VoucherRecords(
     /// <summary>The day the check is made for. A date after it cannot have happened yet.</summary>
     public DateOnly? AsOf { get; init; }
 
+    /// <summary>The last day of the school year. It decides when grants that nobody billed are late if no cut-off is known.</summary>
+    public DateOnly? YearEndsOn { get; init; }
+
     public VoucherCheckSettings Settings { get; init; } = new();
 }
 

@@ -341,6 +341,7 @@ internal sealed class ReceiptChecks
         foreach (BillingReceivable bill in _bills.Values.OrderBy(b => b.BillingId, StringComparer.Ordinal))
         {
             CheckBillDays(bill, wasSent: lines[bill.BillingId].Any(l => l.Status != BillingLineStatus.Draft));
+            ReportWithoutLines(bill);
             List<VoucherBillingLine> open = [.. lines[bill.BillingId].Where(l => l.Status != BillingLineStatus.Paid && !_receipts.IsReported(l.LearnerId, l.ProgrammeId))];
             if (bill.PaidOn is not { } paidOn || open.Count == 0)
             {
@@ -356,6 +357,23 @@ internal sealed class ReceiptChecks
                 $"It was paid on {Text.Day(paidOn)}. {Text.LinesFirst(open)} {Text.Verb(open.Count, "comes", "come")} to PHP {Total(open.Select(l => l.Amount))}.",
                 "Look at the bank record. Mark each line paid with the amount and the day it was received. If the programme left a learner out, ask why and keep the answer. If the bill was not paid, take the day off it.");
         }
+    }
+
+    private void ReportWithoutLines(BillingReceivable bill)
+    {
+        List<VoucherBillingLine> own = [.. _index.Records.BillingLines.Where(l => l.BillingId == bill.BillingId)];
+        if (bill.PaidOn is not { } paidOn || own.Exists(l => l.Status != BillingLineStatus.Cancelled || l.ReceivedAmount > Centavos.Zero))
+        {
+            return;
+        }
+
+        _log.Add(
+            VoucherCodes.PaidBillWithoutLines,
+            FindingSeverity.Warning,
+            [Ref.Billing(bill.BillingId), .. Ref.Lines(own)],
+            $"Bill {bill.BillingId} was paid and has no learner on it.",
+            $"It was paid on {Text.Day(paidOn)}. {(own.Count == 0 ? "No line is entered" : $"{Text.LinesFirst(own)} {Text.Verb(own.Count, "was", "were")} cancelled")}, so nobody can see for whom the money came.",
+            "Look at the bill that was sent and at the payment advice, and enter a line for each learner. If the bill was entered by mistake, take the day of payment off it.");
     }
 
     /// <summary>A programme may pay a bill in parts. The rest is still to come, and that is no mistake.</summary>
@@ -376,9 +394,24 @@ internal sealed class ReceiptChecks
         }
     }
 
+    /// <summary>A bill cannot be older than the calendar year in which its school year starts.</summary>
+    internal static bool IsBeforeTheYear(DateOnly day, Model.SchoolYear year) => day.Year < year.StartYear;
+
     private void CheckBillDays(BillingReceivable bill, bool wasSent)
     {
         DateOnly? today = _index.Records.AsOf;
+        if (bill.BilledOn is { } old && IsBeforeTheYear(old, _index.Year))
+        {
+            _log.Add(
+                VoucherCodes.DateNotPossible,
+                FindingSeverity.Warning,
+                [Ref.Billing(bill.BillingId)],
+                $"Bill {bill.BillingId} has a date before the school year it is for.",
+                $"It was made on {Text.Day(old)}, it says, and it is for {_index.Year}.",
+                "Check the date on the bill that was sent, and correct it.");
+            return;
+        }
+
         bool isPaidAhead = bill.PaidOn > today;
         if (isPaidAhead || (wasSent && bill.BilledOn > today))
         {
@@ -389,6 +422,16 @@ internal sealed class ReceiptChecks
                 $"Bill {bill.BillingId} has a date after the day of this check.",
                 $"It was {(isPaidAhead ? $"paid on {Text.Day(bill.PaidOn!.Value)}" : $"made on {Text.Day(bill.BilledOn!.Value)}")}, it says, and today is {Text.Day(today!.Value)}.",
                 "Correct the date.");
+        }
+        else if (bill.PaidOn >= bill.BilledOn && bill.PaidOn < bill.DocumentsCompleteOn)
+        {
+            _log.Add(
+                VoucherCodes.DateNotPossible,
+                FindingSeverity.Warning,
+                [Ref.Billing(bill.BillingId)],
+                $"Bill {bill.BillingId} was paid before its papers were complete.",
+                $"It was paid on {Text.Day(bill.PaidOn!.Value)}, and it says its papers were complete on {Text.Day(bill.DocumentsCompleteOn!.Value)}.",
+                "Check the dates with the bank record and the receiving copy of the papers, and correct the wrong one.");
         }
         else if (bill.PaidOn < bill.BilledOn)
         {
