@@ -3,6 +3,7 @@ namespace barakoCMS.Infrastructure.Schema;
 /// <summary>
 /// A partial index over the entries that hold a schedule time. The scheduled publishing check reads
 /// it, so what a check costs grows with the number of those entries and not with the table.
+/// With the tenant wall on, the overview's count of due publishes can use it too.
 /// </summary>
 /// <remarks>
 /// The planner uses it for the query the check sends, because each arm of that query asks for one of
