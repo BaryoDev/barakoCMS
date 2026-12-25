@@ -149,16 +149,19 @@ above: usually with the first response, and with a 409 on a route that never rep
 unauthenticated caller or for a response over the size limit. While the first is still running the resend
 gets the "still in progress" 409 below. Three limits:
 
-- A write whose caller has gone is cancelled 9 minutes after it started. Its key then stays "in progress"
-  until it may be reclaimed as below, and what the write had already stored by then stays stored.
-- A caller that goes before its whole body has arrived has sent nothing: no key is claimed.
+- A write whose caller has gone is cancelled 9 minutes after it started, and at once when the caller goes
+  later than that. Its key then stays "in progress" until it may be reclaimed as below. What the write had
+  already stored stays stored, so check before you resend: once the key is reclaimed the same request runs
+  again.
+- A caller that goes before its whole body has arrived has usually claimed no key.
 - A request timeout that the host adds with `UseRequestTimeouts` reads as a caller that has gone, so it no
   longer ends a keyed write early.
 
 A request without the header is still cancelled when its caller goes away.
 
-A key is left behind when a request claims it and then the process dies before it can succeed or fail, an in-progress claim with nothing to release it. That claim is treated as orphaned, and may be
-reclaimed, once it is more than 10 minutes old. Until then a retry gets:
+A key is left behind when a request claims it and then the process dies before it can succeed or fail, an
+in-progress claim with nothing to release it. That claim is treated as orphaned, and may be reclaimed,
+once it is more than 10 minutes old. Until then a retry gets:
 
 ```
 HTTP/1.1 409 Conflict

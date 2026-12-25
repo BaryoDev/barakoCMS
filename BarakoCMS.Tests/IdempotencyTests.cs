@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
 using Npgsql;
 using Xunit;
 
@@ -787,6 +788,45 @@ public class IdempotencyTests
         }, clock).InvokeAsync(context);
 
         ran.Should().BeTrue();
+    }
+
+    /// <summary>
+    /// The write is over and only its key is left to settle when the request is cancelled. A stored
+    /// write keeps its key; a failed one leaves it claimed, since nobody knows what it stored.
+    /// </summary>
+    [Theory]
+    [InlineData(200, true)]
+    [InlineData(500, false)]
+    public async Task a_request_cancelled_while_its_key_is_settled_never_frees_it(int status, bool completed)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var key = $"settle-{Guid.NewGuid():N}";
+        var claim = Guid.NewGuid();
+        await using (var session = _factory.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            session.Store(new IdempotencyRecord { Key = key, ClaimId = claim, Completed = false, CreatedAt = DateTime.UtcNow, Method = "POST" });
+            await session.SaveChangesAsync(ct);
+        }
+
+        using var scope = _factory.Services.CreateScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        http.Items[IdempotencyFilter.ScopedKeyItem] = key;
+        http.Items[IdempotencyFilter.ClaimIdItem] = claim;
+        http.Response.StatusCode = status;
+        var context = Substitute.For<FastEndpoints.IPostProcessorContext>();
+        context.HttpContext.Returns(http);
+
+        try
+        {
+            await new IdempotencyFinalizer().PostProcessAsync(context, new CancellationToken(canceled: true));
+        }
+        catch (OperationCanceledException) when (!completed)
+        {
+        }
+
+        var records = await RecordsAsync(key);
+        records.Should().HaveCount(1);
+        records[0].Completed.Should().Be(completed);
     }
 
     private static async Task HangUpAsync(CancellationTokenSource caller, Task<HttpResponseMessage> request)

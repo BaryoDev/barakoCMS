@@ -15,6 +15,17 @@ namespace barakoCMS.Infrastructure.Filters;
 /// </summary>
 public class IdempotencyFinalizer : IGlobalPostProcessor
 {
+    /// <summary>
+    /// How long completing a claim may take. Shorter than the minute between
+    /// <see cref="IdempotencyRequestBuffering.LongestWithoutCaller"/> and the takeover of a claim.
+    /// </summary>
+    private static readonly TimeSpan CompleteWithin = TimeSpan.FromSeconds(30);
+
+    /// <remarks>
+    /// The write is stored by the time its claim is completed, so that step does not end with the
+    /// request: a stored write whose claim stays open is stored again by a later resend. A release does
+    /// end with it, because a cancelled request cannot say whether it stored anything.
+    /// </remarks>
     public async Task PostProcessAsync(IPostProcessorContext context, CancellationToken ct)
     {
         var http = context.HttpContext;
@@ -50,7 +61,7 @@ public class IdempotencyFinalizer : IGlobalPostProcessor
         {
             // A JSON response may still sit in the response pipe; flush it through the tee before
             // reading what was kept.
-            if (succeeded) await http.Response.BodyWriter.FlushAsync(ct);
+            if (succeeded) await http.Response.BodyWriter.FlushAsync(CancellationToken.None);
             http.Response.Body = capture.Inner;
         }
 
@@ -71,7 +82,8 @@ public class IdempotencyFinalizer : IGlobalPostProcessor
                     capture.Overflowed);
             }
 
-            await CompleteAsync(session, scopedKey, claimId, response, ct);
+            using var completing = new CancellationTokenSource(CompleteWithin);
+            await CompleteAsync(session, scopedKey, claimId, response, completing.Token);
         }
         else
         {
