@@ -233,10 +233,9 @@ GET /api/public/blog-post?filter[category][eq]=engineering&filter[title][contain
 ### What a filter costs
 
 A filter finds its field by name inside the entry's data without regard to the key's casing, so no
-index serves it. The content type index narrows the scan to the entries of the type, and each of
-those is then compared. On a type with a hundred thousand entries a filtered request reads all of
-them. The five filter cap and the page size cap bound what one request asks for, not how many rows
-it reads.
+index serves it. An index narrows the scan to the entries of the type, and each of those is then
+compared. On a type with a hundred thousand entries a filtered request reads all of them. The five
+filter cap and the page size cap bound what one request asks for, not how many rows it reads.
 
 ### The same filters on the entries list
 

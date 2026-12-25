@@ -50,13 +50,23 @@ internal static class PublicListSql
         return (page, total);
     }
 
+    /// <summary>
+    /// The published entries of one type this audience is served, as conditions on the list columns.
+    /// <paramref name="type"/> is the placeholder of the type's parameter.
+    /// </summary>
+    public static string Published(string type, bool member) =>
+        $"list_type = {type} AND list_status = {(int)ContentStatus.Published} AND {Audience(member)}";
+
+    /// <summary>With its own parentheses, so it can be joined to other conditions.</summary>
+    private static string Audience(bool member) => member
+        ? $"(list_sensitivity = {(int)SensitivityLevel.Public} OR list_sensitivity = {(int)SensitivityLevel.Members})"
+        : $"list_sensitivity = {(int)SensitivityLevel.Public}";
+
     private static string Statement(string schema, bool member, bool storedTotal)
     {
         var table = $"{schema}.mt_doc_contents";
-        var audience = member
-            ? $"(list_sensitivity = {(int)SensitivityLevel.Public} OR list_sensitivity = {(int)SensitivityLevel.Members})"
-            : $"list_sensitivity = {(int)SensitivityLevel.Public}";
-        var matching = $"tenant_id = $1 AND list_type = $2 AND list_status = {(int)ContentStatus.Published} AND {audience}";
+        var audience = Audience(member);
+        var matching = $"tenant_id = $1 AND {Published("$2", member)}";
         var page = $"SELECT id, list_created FROM {table} WHERE {matching} ORDER BY list_created DESC, id OFFSET $3 LIMIT $4";
 
         // The content table has to be named before the totals table. TRUNCATE locks them in that order

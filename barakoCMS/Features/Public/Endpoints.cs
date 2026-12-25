@@ -699,6 +699,14 @@ internal class ListPublishedEndpoint(
             matching = matching.Where(c => c.UpdatedAt > after);
         }
 
+        // The same predicate again on the list columns, for the index: with row level security on,
+        // the jsonb comparisons of PublishedFor cannot be index conditions.
+        if (barakoCMS.Infrastructure.Schema.ListColumns.IsReady(session.DocumentStore))
+        {
+            var columns = PublicListSql.Published("?", member);
+            matching = matching.Where(c => c.MatchesSql(columns, type));
+        }
+
         return matching;
     }
 }
