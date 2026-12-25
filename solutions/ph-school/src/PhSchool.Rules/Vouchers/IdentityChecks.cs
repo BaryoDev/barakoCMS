@@ -353,7 +353,8 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
                 + "and put the LRN and the certificate number of that record on it. Then end the other grant, and take its subsidy credit off the account with a dated entry" + ifTwo;
         }
 
-        List<long> kept = [.. records.Select(c => MoneyFor(c, twice))];
+        HashSet<string> ids = [.. twice.Select(l => l.Id)];
+        List<long> kept = [.. records.Select(c => MoneyFor(c, ids))];
         Centavos again = new(kept.Sum() - kept.Max());
         return "Compare the birth certificates. If it is one child, keep one record. "
             + (twice.Count == all.Count ? "Cancel the other line" : "Cancel the other line where both bill the same part of the year, move a line for another part to the record you keep")
@@ -362,13 +363,13 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
             + ifTwo;
     }
 
-    private long MoneyFor(LearnerCase learner, List<VoucherBillingLine> among)
+    private long MoneyFor(LearnerCase learner, HashSet<string> among)
     {
         long money = 0;
         foreach (string programme in learner.ProgrammeIds)
         {
             IReadOnlyList<VoucherBillingLine> lines = learner.LinesOf(programme);
-            List<VoucherBillingLine> own = [.. lines.Intersect(among)];
+            List<VoucherBillingLine> own = [.. lines.Where(l => among.Contains(l.Id))];
             long kept = Math.Max(receipts.Kept(learner.LearnerId, programme, lines).Value, 0);
             money += own.Count == lines.Count ? kept
                 : own.Exists(l => l.ReceivedAmount is not null) ? own.Sum(l => l.ReceivedAmount?.Value ?? 0)

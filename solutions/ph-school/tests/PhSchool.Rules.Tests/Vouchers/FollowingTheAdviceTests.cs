@@ -50,6 +50,20 @@ public class FollowingTheAdviceTests
     }
 
     [Fact]
+    public void Of_two_bills_sent_on_one_day_the_one_paid_later_asks_again()
+    {
+        TestSchool school = TestSchool.Clean();
+        const string later = "bill-a-later";
+        List<VoucherBillingLine> again = [.. school.Lines.Where(l => l.BillingId == TwoCutOffSchool.FirstBill).Select(l => l with { Id = l.Id + "-again", BillingId = later, ReceivedOn = TestSchool.PaidOn.AddDays(3) })];
+        school.Lines.AddRange(again);
+        school.Payments.AddRange(again.Select(l => new SubsidyPayment("payment-" + l.Id, l.LearnerId, l.ProgrammeId, TestSchool.Year, l.Amount, l.ReceivedOn!.Value)));
+        school.Bills.Add(new BillingReceivable(later, TestSchool.Senior, TestSchool.PapersCompleteOn, TestSchool.PaidOn.AddDays(3), TestSchool.BilledOn));
+        school.Summarise();
+
+        Only(school, VoucherCodes.BillRepeats).Problem.Should().StartWith($"Bill {later} asks again for what bill {TwoCutOffSchool.FirstBill}");
+    }
+
+    [Fact]
     public void One_line_billed_and_paid_twice_names_the_line_to_keep()
     {
         TestSchool school = TestSchool.Clean();
@@ -166,6 +180,42 @@ public class FollowingTheAdviceTests
         school.Summarise();
 
         school.Problems().Should().ContainSingle(f => f.Code == VoucherCodes.MaybeSameChild).Which.Action.Should().Contain($"paid PHP {first} twice");
+    }
+
+    [Fact]
+    public void Of_three_parts_only_the_one_on_both_records_was_paid_twice()
+    {
+        TestSchool school = TestSchool.Clean();
+        string kept = school.PlainBilled(TestSchool.Esc)[0];
+        string other = PlantedMistakes.AddLookAlike(school, kept, l => l with { LastName = l.LastName + "h" });
+        school.EditProgramme(TestSchool.Esc, p => p with { InstalmentsPerYear = PolicyValue<int>.Known(3, p.InstalmentsPerYear.Source) });
+        Centavos part = Centavos.FromPesos(3_000m);
+        foreach ((string id, int[] parts) in new[] { (kept, new[] { 1, 2 }), (other, new[] { 2, 3 }) })
+        {
+            VoucherBillingLine line = school.Line(id);
+            school.Lines.Remove(line);
+            school.Lines.AddRange(parts.Select(n => line with { Id = $"{line.Id}-{n}", Instalment = n, Amount = part, Status = BillingLineStatus.Paid, ReceivedAmount = part, ReceivedOn = TestSchool.PaidOn }));
+        }
+
+        school.Problems().Should().ContainSingle(f => f.Code == VoucherCodes.MaybeSameChild).Which.Action.Should().Contain($"paid PHP {part} twice");
+    }
+
+    [Fact]
+    public void A_return_on_the_account_counts_against_what_the_cancelled_line_says_came()
+    {
+        TestSchool school = TestSchool.Clean();
+        string id = school.PlainBilled(TestSchool.Elementary)[0];
+        school.Pay(id);
+        school.Payments.RemoveAll(p => p.LearnerId == id);
+        school.EditLines(id, l => l with { Status = BillingLineStatus.Cancelled });
+        Centavos came = school.Lines.Single(l => l.LearnerId == id).Amount;
+        Centavos part = Centavos.FromPesos(3_000m);
+
+        school.Payments.Add(new SubsidyPayment("back-1", id, TestSchool.Elementary, TestSchool.Year, -part, SentBackOn));
+        school.Problems().Should().ContainSingle(f => f.Code == VoucherCodes.MoneyWithoutClaim).Which.Action.Should().Contain($"goes back: PHP {came - part}");
+
+        school.Payments.Add(new SubsidyPayment("back-2", id, TestSchool.Elementary, TestSchool.Year, part - came, SentBackOn));
+        school.Problems().Should().NotContain(f => f.Code == VoucherCodes.MoneyWithoutClaim || f.Code == VoucherCodes.SentBackTooMuch);
     }
 
     [Theory]
