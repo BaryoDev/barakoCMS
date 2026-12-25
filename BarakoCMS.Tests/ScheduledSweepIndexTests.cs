@@ -101,22 +101,28 @@ public class ScheduledSweepIndexTests
     public async Task A_new_database_has_the_index_the_upgrade_file_builds()
     {
         await using var database = await MigrationScratchDatabase.CreateAsync(_factory, started: false);
-        await using var app = await HostAsync(database);
-        var store = app.Services.GetRequiredService<IDocumentStore>();
-        var fresh = await IndexDefinitionAsync(database);
-        fresh.Should().Contain("(tenant_id, id)").And.Contain("ScheduledPublishAt")
-            .And.Contain("ScheduledUnpublishAt").And.Contain("ScheduledSensitivityAt");
-        (await SlugKey.OtherExtrasAsync(store, Ct)).Should().BeEmpty("db-assert must not fail on an index core made");
-        (await app.RunBarakoCommandsAsync(["db-assert"])).Should().Be(0);
+        string? fresh;
+        // db-assert disposes the host it runs on, so each run of it has a host of its own.
+        await using (var app = await HostAsync(database))
+        {
+            fresh = await IndexDefinitionAsync(database);
+            fresh.Should().Contain("(tenant_id, id)").And.Contain("ScheduledPublishAt")
+                .And.Contain("ScheduledUnpublishAt").And.Contain("ScheduledSensitivityAt");
+            (await SlugKey.OtherExtrasAsync(app.Services.GetRequiredService<IDocumentStore>(), Ct))
+                .Should().BeEmpty("db-assert must not fail on an index core made");
+            (await app.RunBarakoCommandsAsync(["db-assert"])).Should().Be(0);
+        }
 
         await database.ExecuteAsync(await MigrationAsync("rollback-content-schedule-index.sql"));
-        (await IndexDefinitionAsync(database)).Should().BeNull();
 
         // An upgraded database that has not run the file yet.
-        (await app.RunBarakoCommandsAsync(["db-assert"])).Should().Be(0);
+        await using var upgraded = await HostAsync(database);
+        (await IndexDefinitionAsync(database)).Should().BeNull("a start leaves an existing content table as it is");
+        var store = upgraded.Services.GetRequiredService<IDocumentStore>();
         await SeedAsync(store, StorageConstants.DefaultTenantId,
             NewEntry(ContentStatus.Scheduled, publishAt: DateTime.UtcNow.AddMinutes(-5)));
         (await SweepAsync(store, StorageConstants.DefaultTenantId)).Should().Be(1);
+        (await upgraded.RunBarakoCommandsAsync(["db-assert"])).Should().Be(0);
 
         var up = await MigrationAsync("content-schedule-index.sql");
         await database.ExecuteAsync(up);
