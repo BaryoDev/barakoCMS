@@ -21,5 +21,24 @@ internal static partial class PlantedMistakes
             s.Pay(id);
             s.EditLines(id, l => l with { ReceivedAmount = l.BillingId == SecondBill ? l.Amount - thousand : l.Amount + thousand });
         })),
+        new("on the sheets only after the cut-off", VoucherCodes.AttendanceStartsLate, Warning, OnBilled((s, id) =>
+            TestSchool.Remove(s.Attendance, a => a.LearnerId == id && a.Month.Month < 10))),
+        new("marked as left and on later sheets", VoucherCodes.PresentAfterLeaving, Warning, On(TestSchool.Esc, (s, id) =>
+            s.EditEnrolment(id, e => e with { Status = EnrolmentStatus.TransferredOut, LeftOn = TestSchool.CutOff }))),
+        new("a grade below last year's", VoucherCodes.GradeDoesNotFollow, Warning, On(TestSchool.Esc, (s, id) =>
+            TestSchool.Edit(s.Enrolments, e => e.LearnerId == id && e.SchoolYear == TestSchool.LastYear, e => e with { GradeLevel = new GradeLevel(s.GradeOf(id).Value + 1) }))),
+        new("born last year", VoucherCodes.BirthDateNotPossible, Warning, OnBilled((s, id) =>
+            TestSchool.Edit(s.Learners, l => l.Id == id, l => l with { BirthDate = l.BirthDate.AddYears(2026 - l.BirthDate.Year) }))),
+        new("a paid bill without lines", VoucherCodes.PaidBillWithoutLines, Warning, (s, random) =>
+        {
+            string bill = "bill-empty-" + random.Next();
+            s.Bills.Add(new BillingReceivable(bill, TestSchool.Esc, TestSchool.PapersCompleteOn, TestSchool.PaidOn, TestSchool.BilledOn));
+            return bill;
+        }),
+        new("first names turned round", VoucherCodes.MaybeSameChild, Warning, On(TestSchool.Esc, (s, id) =>
+        {
+            TestSchool.Edit(s.Learners, l => l.Id == id, l => l with { FirstName = l.FirstName + " Dagdag" });
+            AddLookAlike(s, id, l => l with { FirstName = string.Join(' ', l.FirstName.Split(' ').Reverse()) });
+        })),
     ];
 }
