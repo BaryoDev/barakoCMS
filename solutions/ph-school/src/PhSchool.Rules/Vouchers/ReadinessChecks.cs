@@ -21,21 +21,21 @@ internal sealed class ReadinessChecks(VoucherIndex index, FindingLog log)
     {
         VoucherRecords records = index.Records;
         bool hasPaidLines = index.LiveLines.Any(l => l.Status == BillingLineStatus.Paid);
-        (object? Input, string Name, string Effect)[] inputs =
+        (object? Input, string Name, string Effect, bool IsMany)[] inputs =
         [
-            (records.Attendance is { Count: > 0 } ? records.Attendance : null, "Attendance", "Whether billed learners attended was not checked."),
-            (records.Charges, "Tuition charges", "Whether the subsidy is more than the learner was charged was not checked."),
-            (records.SubsidyCredits, "Subsidy credits", "Whether the subsidy reached the learners' accounts was not checked."),
-            (records.Documents, "The list of documents on file", "Missing papers were not checked."),
-            (records.BillingSummary, "The billing summary by grade", "The lines were not compared with the summary."),
-            (records.Slots, "The slot allotment", "Whether there are more grantees than slots was not checked."),
-            (records.TransferRecords, "Transfer records from other schools", "Whether another school billed the same learner was not checked."),
-            (records.SubsidyPayments is null && hasPaidLines ? null : true, "Payments of the programmes on the accounts", "What the accounts show was not compared with what was billed."),
-            (records.Receivables, "Unpaid billings", "How long the school has waited for payment was not checked."),
+            (records.Attendance is { Count: > 0 } ? records.Attendance : null, "Attendance", "Whether billed learners attended was not checked.", IsMany: false),
+            (records.Charges, "Tuition charges", "Whether the subsidy is more than the learner was charged was not checked.", IsMany: true),
+            (records.SubsidyCredits, "Subsidy credits", "Whether the subsidy reached the learners' accounts was not checked.", IsMany: true),
+            (records.Documents, "The list of documents on file", "Missing papers were not checked.", IsMany: false),
+            (records.BillingSummary, "The billing summary by grade", "The lines were not compared with the summary.", IsMany: false),
+            (records.Slots, "The slot allotment", "Whether there are more grantees than slots was not checked.", IsMany: false),
+            (records.TransferRecords, "Transfer records from other schools", "Whether another school billed the same learner was not checked.", IsMany: true),
+            (records.SubsidyPayments is null && hasPaidLines ? null : true, "Payments of the programmes on the accounts", "What the accounts show was not compared with what was billed.", IsMany: true),
+            (records.Receivables, "Unpaid billings", "How long the school has waited for payment was not checked.", IsMany: true),
         ];
-        foreach ((_, string name, string effect) in inputs.Where(i => i.Input is null))
+        foreach ((_, string name, string effect, bool isMany) in inputs.Where(i => i.Input is null))
         {
-            log.Add(VoucherCodes.InputMissing, FindingSeverity.Info, [], $"{name} for {index.Year} has not been supplied.", effect, "Add it and check again.");
+            log.Add(VoucherCodes.InputMissing, FindingSeverity.Info, [], $"{name} for {index.Year} {(isMany ? "have" : "has")} not been supplied.", effect, $"Add {(isMany ? "them" : "it")} and check again.");
         }
     }
 
@@ -109,6 +109,8 @@ internal sealed class ReadinessChecks(VoucherIndex index, FindingLog log)
             (programme.Ceiling, "what the subsidy may cover"),
             (programme.DaysToPay, "days to pay"),
             (index.Records.Settings.LrnDigits, "LRN length"),
+            (index.Records.Settings.DaysToBill, "days to make a bill"),
+            (index.Records.Settings.LearnerAges, "ages a learner can have"),
         ];
         List<string> unconfirmed = [.. rules.Where(r => r.Rule.IsKnown && !r.Rule.MaySupportAnError).Select(r => r.Label)];
         if (unconfirmed.Count > 0)

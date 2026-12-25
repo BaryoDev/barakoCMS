@@ -59,6 +59,7 @@ internal sealed class VoucherLoader(IQuerySession session, SchoolEntries entries
             Receivables = [.. statements.Where(s => PointsAt(s, year) && (HasLines(s, lines) || new EntryReader(s, SchoolTypes.BillingStatement).Date("PaidOn") is not null)).Select(VoucherMapper.ToReceivable)],
             CheckedPairs = VoucherMapper.ToCheckedPairs(learners),
             AsOf = asOf,
+            YearEndsOn = new EntryReader(year, SchoolTypes.SchoolYear).Date("EndsOn"),
         };
         return new LoadedVouchers(records, statements.Count(s => PointsAt(s, year)));
     }

@@ -46,13 +46,43 @@ internal sealed class ReceiptLog(VoucherIndex index, FindingLog log)
                 continue;
             }
 
-            foreach (Receipt r in all)
+            foreach (Receipt r in all.Except(AddForSome(same.Key.BillingId, all)))
             {
                 log.Add(r.Code, r.Severity, [.. Ref.Lines(r.Lines), Ref.Learner(r.Learner.LearnerId), .. Ref.Payments(r.Account)], r.Problem, r.Evidence, r.Action(r.Amount));
             }
         }
 
         receipts.Report(_found.Select(r => (r.Learner.LearnerId, r.Lines[0].ProgrammeId)));
+    }
+
+    /// <summary>The learners of a bill who have the same thing wrong in the same way, which is one slip and not one for each.</summary>
+    private List<Receipt> AddForSome(string billing, List<Receipt> all)
+    {
+        List<Receipt> said = [];
+        if (all[0].Code is VoucherCodes.PaidShort or VoucherCodes.PaidTooMuch)
+        {
+            foreach (List<Receipt> same in all.GroupBy(r => r.Amount).Select(g => g.ToList()).Where(g => g.Count > 1))
+            {
+                Centavos total = new(same.Sum(r => r.Amount.Value));
+                Add(same, $"{same.Count} learners of bill {billing} were paid {(all[0].Code == VoucherCodes.PaidShort ? "less" : "more")} than was billed, by the same amount.", $"Each is off by PHP {same[0].Amount}, and together that is PHP {total}. For example: {same[0].Evidence}", same[0].Action(total));
+            }
+        }
+        else if (all[0].Code == VoucherCodes.PaymentDiffers && all.Where(r => r.Account.Count == 0).ToList() is { Count: >= EnoughToBlameTheBill } notThere)
+        {
+            Add(
+                notThere,
+                $"Bill {billing} is marked paid, and {notThere.Count} learners on it have nothing from the programme on the account.",
+                $"Others on the bill have it. Together PHP {new Centavos(notThere.Sum(r => r.Amount.Value))} is not there. For example: {notThere[0].Evidence}",
+                "Look whether the payment is still being posted, and post the rest from the payment advice. If it was all posted, look for the money under other learners or as payments of the families, and correct those entries.");
+        }
+
+        return said;
+
+        void Add(List<Receipt> of, string problem, string evidence, string action)
+        {
+            said.AddRange(of);
+            log.Add(of[0].Code, of[0].Severity, [Ref.Billing(billing), .. of.SelectMany(r => Ref.Lines(r.Lines).Append(Ref.Learner(r.Learner.LearnerId)).Concat(Ref.Payments(r.Account)))], problem, evidence, action);
+        }
     }
 
     private void AddForTheBill(string billing, List<Receipt> all)

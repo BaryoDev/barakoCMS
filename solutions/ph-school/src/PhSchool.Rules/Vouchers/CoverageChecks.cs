@@ -23,13 +23,7 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, GrantCh
             List<VoucherBillingLine> lines = [.. _byProgramme[programme.Key]];
             if (lines.Count == 0)
             {
-                log.Add(
-                    VoucherCodes.NoBillingYet,
-                    FindingSeverity.Info,
-                    [Ref.Programme(programme.Key)],
-                    $"Nothing has been billed under {programme.Key} for {index.Year}.",
-                    $"There {Text.Verb(programme.Count())} {Text.Count(programme.Count(), "active grant")}.",
-                    "Learners left off the bill are looked for once there is a bill.");
+                ReportNothingBilled(programme.Key, [.. programme]);
                 continue;
             }
 
@@ -39,6 +33,46 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, GrantCh
             ReportNotBilled(programme.Key, [.. missing.Where(g => waiting[g.Id].Count == 0)], lines);
         }
     }
+
+    private void ReportNothingBilled(string id, List<VoucherGrant> granted)
+    {
+        string problem = $"Nothing has been billed under {id} for {index.Year}.";
+        List<VoucherGrant> owed = [.. granted.Where(ShouldBeBilled)];
+        VoucherProgramme? programme = index.Programmes.GetValueOrDefault(id);
+        bool isKnown = programme?.CutOffs is { IsKnown: true, Value.Count: > 0 };
+        if (owed.Count == 0 || (!isKnown && !(index.Records.AsOf > index.Records.YearEndsOn)) || (isKnown && !programme!.CutOffs.Value.Any(c => IsLongPast(c.On))))
+        {
+            log.Add(
+                VoucherCodes.NoBillingYet,
+                FindingSeverity.Info,
+                [Ref.Programme(id)],
+                problem,
+                $"There {Text.Verb(granted.Count)} {Text.Count(granted.Count, "active grant")}.",
+                "Learners left off the bill are looked for once there is a bill.");
+            return;
+        }
+
+        Centavos amount = Total(owed.Select(g => g.Amount));
+        string late = isKnown ? $"The first cut-off was {Text.Day(programme!.CutOffs.Value.Min(c => c.On))}.{GivenDays}" : $"The school year ended on {Text.Day(index.Records.YearEndsOn!.Value)}.";
+        log.Add(
+            VoucherCodes.ProgrammeNotBilled,
+            FindingSeverity.Warning,
+            [Ref.Programme(id), .. owed.Select(Ref.Grant), .. owed.Select(g => Ref.Learner(g.LearnerId))],
+            problem,
+            $"There {Text.Verb(owed.Count)} {Text.Count(owed.Count, "active grant")} of learners who were here, PHP {amount} in all. {late}",
+            "Look whether it was billed on paper, and enter that bill. If it was not, bill it, or ask the programme office whether it may still be billed.");
+    }
+
+    private string GivenDays =>
+        $" The {index.Records.Settings.DaysToBill.Value} days that the check gives a school to make a bill are an assumption that nobody has confirmed.";
+
+    private bool HasPassed(DateOnly cutOff) => index.Records.AsOf is not { } today || cutOff < today;
+
+    private bool IsLongPast(DateOnly cutOff) => index.Records.AsOf is not { } today || cutOff.AddDays(index.Records.Settings.DaysToBill.Value) < today;
+
+    /// <summary>The bill of this cut-off should be there: others of the grade are on it, or the days to make it are over.</summary>
+    private bool IsDue(string programme, DateOnly cutOff, IEnumerable<GradeLevel> grades) =>
+        HasPassed(cutOff) && (IsLongPast(cutOff) || _byProgramme[programme].Any(l => grades.Contains(l.GradeLevel) && index.CutOffFor(l) == cutOff));
 
     /// <summary>
     /// Papers the learner still has to bring. One that no billed learner has on file was never entered, so it explains
@@ -84,13 +118,13 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, GrantCh
     {
         foreach (string id in _byProgramme.Select(p => p.Key).Order(StringComparer.Ordinal))
         {
-            if (index.Records.AsOf is not { } today || !index.Programmes.TryGetValue(id, out VoucherProgramme? programme) || !programme.CutOffs.IsKnown)
+            if (index.Records.AsOf is null || !index.Programmes.TryGetValue(id, out VoucherProgramme? programme) || !programme.CutOffs.IsKnown)
             {
                 continue;
             }
 
             int most = programme.InstalmentsPerYear.IsKnown ? programme.InstalmentsPerYear.Value : int.MaxValue;
-            foreach (BillingCutOff cutOff in programme.CutOffs.Value.Where(c => c.Instalment >= 1 && c.Instalment <= most && c.On < today).OrderBy(c => c.Instalment))
+            foreach (BillingCutOff cutOff in programme.CutOffs.Value.Where(c => c.Instalment >= 1 && c.Instalment <= most && HasPassed(c.On)).OrderBy(c => c.Instalment))
             {
                 CheckInstalment(programme, cutOff);
             }
@@ -105,7 +139,8 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, GrantCh
                 .Where(l => l.ProgrammeId == programme.Id && (l.Instalment is null || l.Instalment == cutOff.Instalment))
                 .Select(l => l.LearnerId),
         ];
-        List<LearnerCase> without = [.. grants.Claims().Where(c => c.Programme == programme.Id && !billed.Contains(c.Learner.LearnerId) && IsOwed(c.Learner, programme.Id, cutOff.On)).Select(c => c.Learner)];
+        HashSet<GradeLevel> billedIn = [.. index.LiveLines.Where(l => l.ProgrammeId == programme.Id && l.Instalment == cutOff.Instalment).Select(l => l.GradeLevel)];
+        List<LearnerCase> without = [.. grants.Claims().Where(c => c.Programme == programme.Id && !billed.Contains(c.Learner.LearnerId) && IsOwed(c.Learner, programme.Id, cutOff.On) && (IsLongPast(cutOff.On) || billedIn.Overlaps(c.Learner.Grades))).Select(c => c.Learner)];
         foreach (LearnerCase learner in without)
         {
             index.Corrected.AddMissing(programme.Id, learner.Grades[0], index.GrantFor(learner, programme.Id)!.Amount);
@@ -119,7 +154,7 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, GrantCh
                 billed.Count == 0
                     ? $"Instalment {cutOff.Instalment} of {programme.Id} was never billed, and its cut-off has passed."
                     : $"{without.Count} learners billed under {programme.Id} are not on the bill of instalment {cutOff.Instalment}.",
-                $"The cut-off was {Text.Day(cutOff.On)}. {Text.Count(without.Count, "learner")} with a grant {Text.Verb(without.Count, "was", "were")} enrolled that day and {Text.Verb(without.Count, "is", "are")} billed for another instalment only.");
+                $"The cut-off was {Text.Day(cutOff.On)}. {Text.Count(without.Count, "learner")} with a grant {Text.Verb(without.Count, "was", "were")} enrolled that day and {Text.Verb(without.Count, "is", "are")} billed for another instalment only.{(billed.Count == 0 ? GivenDays : string.Empty)}");
             return;
         }
 
@@ -177,18 +212,29 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, GrantCh
         }
     }
 
+    /// <summary>Billed learners who may be the child of this grant under another record.</summary>
+    private IEnumerable<string> BilledAlike(string learner) =>
+        index.OpenCases
+            .Select(c => c.LearnerId)
+            .Where(id => id != learner && !index.AreTwoChildren(id, learner)
+                && (index.LooksLikeOneChild(id, learner) || index.People[id].AlmostLike(index.People[learner]) is { IsStrong: true }));
+
     private void AddNotBilled(string programme, List<VoucherGrant> grants, string problem)
     {
+        List<(string Learner, string Billed)> alike = [.. grants.SelectMany(g => BilledAlike(g.LearnerId).Select(id => (g.LearnerId, id)))];
         List<string> cancelled = [.. grants.SelectMany(g => _cancelled[(g.LearnerId, programme)])];
         Centavos amount = grants.Aggregate(Centavos.Zero, (sum, g) => sum + g.Amount);
         log.Add(
             VoucherCodes.NotBilled,
             FindingSeverity.Warning,
-            grants.SelectMany(g => new[] { Ref.Grant(g), Ref.Learner(g.LearnerId) }),
+            grants.SelectMany(g => new[] { Ref.Grant(g), Ref.Learner(g.LearnerId) }).Concat(alike.Select(a => Ref.Learner(a.Billed))),
             problem,
             $"{Text.Named("Grant", grants.Select(g => g.Id))} {Text.Verb(grants.Count, "comes", "come")} to PHP {amount}, and {Text.Verb(grants.Count, "the learner is", "the learners are")} enrolled."
-            + (cancelled.Count == 0 ? string.Empty : $" {Text.Named("Line", cancelled)} {Text.Verb(cancelled.Count, "was", "were")} cancelled and not replaced."),
-            $"Look why {Text.Verb(grants.Count, "the learner was", "they were")} left off. Add {Text.Verb(grants.Count, "the learner", "them")} to the billing, or end the grant if {Text.Verb(grants.Count, "the learner", "they")} may not be billed.");
+            + (cancelled.Count == 0 ? string.Empty : $" {Text.Named("Line", cancelled)} {Text.Verb(cancelled.Count, "was", "were")} cancelled and not replaced.")
+            + (alike.Count == 0 ? string.Empty : $" Learners {Text.List([.. alike.Select(a => $"{a.Learner} and {a.Billed}")])} may be one child on two records, and the second one is already billed."),
+            alike.Count > 0
+                ? "Compare the birth certificates of the two records first. If it is one child, keep one record, end the other grant, and do not bill the child again. If they are two children, write on the learner record who checked it and when, and then add the learner to the billing."
+                : $"Look why {Text.Verb(grants.Count, "the learner was", "they were")} left off. Add {Text.Verb(grants.Count, "the learner", "them")} to the billing, or end the grant if {Text.Verb(grants.Count, "the learner", "they")} may not be billed.");
     }
 
     private bool ShouldBeBilled(VoucherGrant grant)
@@ -207,11 +253,11 @@ internal sealed class CoverageChecks(VoucherIndex index, FindingLog log, GrantCh
             && (programme is null || Covers(programme, enrolments));
     }
 
-    private static bool WasHere(IReadOnlyList<Enrolment> enrolments, VoucherProgramme? programme)
+    private bool WasHere(IReadOnlyList<Enrolment> enrolments, VoucherProgramme? programme)
     {
         List<Enrolment> dated = [.. enrolments.Where(e => !VoucherIndex.HasNoKnownEnd(e))];
         return programme?.CutOffs is { IsKnown: true } cutOffs && cutOffs.Value.Count > 0
-            ? dated.Any(e => cutOffs.Value.Any(c => VoucherIndex.Covers(e, c.On)))
+            ? dated.Any(e => cutOffs.Value.Any(c => VoucherIndex.Covers(e, c.On) && IsDue(programme.Id, c.On, enrolments.Select(x => x.GradeLevel))))
             : dated.Any(e => !VoucherIndex.HasLeft(e));
     }
 

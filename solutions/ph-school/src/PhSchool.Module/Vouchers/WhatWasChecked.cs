@@ -6,7 +6,6 @@ namespace PhSchool.Module.Vouchers;
 internal sealed record WhatWasChecked(int Grants, int Billings, int BillingLines, int Enrolments)
 {
     public const string NothingBilled = "VCH-NOTHING-BILLED";
-    public const string ProgrammeNotBilled = "VCH-PROGRAMME-NOT-BILLED";
 
     public static WhatWasChecked In(LoadedVouchers loaded)
     {
@@ -18,22 +17,22 @@ internal sealed record WhatWasChecked(int Grants, int Billings, int BillingLines
 
     /// <summary>
     /// The findings of the rules, where a Warning says that there was nothing to check. The rules only note a
-    /// programme without a bill, and a list without an error would read as a clean school. Before the first cut-off, and
-    /// in a school with no grant and no bill, nothing is late, so it stays a note.
+    /// programme without a bill, and a list without an error would read as a clean school. Until the days to make a bill
+    /// after the first cut-off are over, and in a school with no grant and no bill, nothing is late, so it stays a note.
     /// </summary>
     public IReadOnlyList<VoucherFinding> Warn(VoucherRecords records, IReadOnlyList<VoucherFinding> findings)
     {
-        var notes = findings.Where(f => f.Code == VoucherCodes.NoBillingYet).ToList();
+        var notes = findings.Where(f => f.Code is VoucherCodes.NoBillingYet or VoucherCodes.ProgrammeNotBilled).ToList();
         List<VoucherFinding> warnings = BillingLines == 0
             ? [Nothing(records, notes)]
-            : [.. notes.Select(n => IsStillEarly(records, n) ? n : n with { Code = ProgrammeNotBilled, Severity = FindingSeverity.Warning, Action = "Enter the bill and its lines, or correct the programme on the grants. Then check again." })];
+            : [.. notes.Select(n => n.Severity == FindingSeverity.Warning || IsStillEarly(records, n) ? n : n with { Code = VoucherCodes.ProgrammeNotBilled, Severity = FindingSeverity.Warning, Action = "Enter the bill and its lines, or correct the programme on the grants. Then check again." })];
         var rest = findings.Except(notes).ToList();
         return [.. rest.Where(f => f.Severity == FindingSeverity.Error), .. warnings.Where(w => w.Severity == FindingSeverity.Warning), .. rest.Where(f => f.Severity == FindingSeverity.Warning), .. warnings.Where(w => w.Severity == FindingSeverity.Info), .. rest.Where(f => f.Severity == FindingSeverity.Info)];
     }
 
     private static bool IsStillEarly(VoucherRecords records, VoucherFinding note) => note.Records.All(r =>
         records.Programmes.FirstOrDefault(p => p.Id == r.Id && p.SchoolYear == records.SchoolYear)?.CutOffs is { IsKnown: true, Value.Count: > 0 } cutOffs
-        && records.AsOf <= cutOffs.Value.Min(c => c.On));
+        && records.AsOf <= cutOffs.Value.Min(c => c.On).AddDays(records.Settings.DaysToBill.Value));
 
     private bool IsNothingToBill(VoucherRecords records, List<VoucherFinding> notes) =>
         (Grants == 0 && Billings == 0) || (notes.Count > 0 && notes.TrueForAll(n => IsStillEarly(records, n)));

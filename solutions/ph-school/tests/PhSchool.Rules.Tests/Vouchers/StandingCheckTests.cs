@@ -95,7 +95,7 @@ public class StandingCheckTests
         Codes().Should().Equal(VoucherCodes.NeverAttended);
 
         TestSchool.Edit(_school.Attendance, a => a.LearnerId == _learner && a.Month.Month == 10, a => a with { DaysPresent = 1 });
-        Codes().Should().BeEmpty();
+        Codes().Should().Equal(VoucherCodes.AttendanceStartsLate);
     }
 
     [Theory]

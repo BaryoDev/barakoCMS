@@ -30,7 +30,7 @@ public class VoucherCheckTests(SchoolHost host)
         // Clean because it was checked, not because there was nothing to check.
         var said = Findings(report).Select(f => f.GetProperty("problem").GetString()!).ToList();
         said.Should().NotBeEmpty();
-        said.Where(p => p.Contains("has not been supplied")).Should().BeEmpty();
+        said.Where(p => p.Contains("not been supplied")).Should().BeEmpty();
         said.Where(p => p.Contains("has no summary by grade")).Should().BeEmpty();
         Findings(report).Should().Contain(f => Code(f) == "VCH-INFO-AWAITING-PAYMENT" && f.GetProperty("evidence").GetString()!.Contains("14 days ago"));
 
@@ -84,7 +84,7 @@ public class VoucherCheckTests(SchoolHost host)
     }
 
     [Fact]
-    public async Task Grants_without_a_bill_are_a_note_until_the_cut_off_has_passed()
+    public async Task Grants_without_a_bill_are_a_note_until_the_days_to_make_a_bill_are_over()
     {
         var school = await TestSchool.OpenAsync(host);
         var voucher = new VoucherSchool(school);
@@ -92,8 +92,8 @@ public class VoucherCheckTests(SchoolHost host)
         await AddGrantAsync(school, VoucherSchool.Programme, "SAMPLE-CERT-1");
         async Task<JsonElement> OnAsync(string day) => await ReadAsync(school.Auditor, $"/api/schools/vouchers/check?schoolYear=2027&asOf={day}");
 
-        Findings(await OnAsync("2027-09-15")).Where(f => Code(f) == "VCH-NOTHING-BILLED").Select(Severity).Should().Equal("Info");
-        Findings(await OnAsync("2027-09-16")).Where(f => Code(f) == "VCH-NOTHING-BILLED").Select(Severity).Should().Equal("Warning");
+        Findings(await OnAsync("2027-10-15")).Where(f => Code(f) == "VCH-NOTHING-BILLED").Select(Severity).Should().Equal("Info");
+        Findings(await OnAsync("2027-10-16")).Where(f => Code(f) == "VCH-NOTHING-BILLED").Select(Severity).Should().Equal("Warning");
 
         // Another programme is billed, so the note is about the first one alone.
         var bill = await school.AddAsync(school.Registrar, SchoolTypes.BillingStatement, new { SchoolYear = school.Year, Program = "sample-second", Number = "SAMPLE-2" });
@@ -102,8 +102,8 @@ public class VoucherCheckTests(SchoolHost host)
             Statement = bill, Learner = await school.AddLearnerAsync("Nasingil", "999900008888"), Lrn = "999900008888", CertificateNumber = "SAMPLE-CERT-3", GradeLevel = 7, Amount = 9000, Status = "sent",
         });
         string[] codes = ["VCH-PROGRAMME-NOT-BILLED", "VCH-NO-BILLING-YET"];
-        Findings(await OnAsync("2027-09-15")).Where(f => codes.Contains(Code(f)) || Code(f).Contains("BILLING-YET")).Select(Severity).Should().Equal("Info");
-        Findings(await OnAsync("2027-09-16")).Where(f => codes.Contains(Code(f))).Select(Severity).Should().Equal("Warning");
+        Findings(await OnAsync("2027-10-15")).Where(f => codes.Contains(Code(f)) || Code(f).Contains("BILLING-YET")).Select(Severity).Should().Equal("Info");
+        Findings(await OnAsync("2027-10-16")).Where(f => codes.Contains(Code(f))).Select(Severity).Should().Equal("Warning");
     }
 
     [Fact]
@@ -441,7 +441,7 @@ public class VoucherCheckTests(SchoolHost host)
         var said = Findings(await CheckAsync(school.Auditor)).Select(f => f.GetProperty("problem").GetString()!).ToList();
 
         said.Should().Contain(p => p.StartsWith("The billing summary by grade") && p.Contains("has not been supplied"))
-            .And.Contain(p => p.StartsWith("Transfer records from other schools") && p.Contains("has not been supplied"));
+            .And.Contain(p => p.StartsWith("Transfer records from other schools") && p.Contains("have not been supplied"));
     }
 
     [Fact]
