@@ -1,16 +1,20 @@
 import { call, get, json } from '../api.js';
 import { done, fill, h, linkButton, message, table, top } from '../dom.js';
 import { byTyping, keepFor, kept } from '../records.js';
-import { byName, count, monthName, sectionName, today, yearName } from '../words.js';
+import { byName, count, grade, monthName, sectionName, today, yearName } from '../words.js';
 import { PRIVATE_FILE, saveFile } from '../files.js';
 import { form as entryForm } from '../form.js';
 import { lisPart } from './lis.js';
 import { partButtons } from './parts.js';
 
-// The blank stays on the office's own computer. It is kept here so it is chosen once for a pile of learners.
+// The blank stays on the office's own computer. It is kept here by the file a form asks for, so it is chosen once
+// for a pile of learners and for the seven forms that stand in one file.
 const blanks = new Map();
 const WHOLE = 'school';
 const FOR = { Learner: 'A learner', Section: 'A section', SchoolYear: 'The whole school', SectionOrSchoolYear: 'A section or the whole school' };
+// The server refuses a section of another grade level but does not say beforehand which it takes.
+const GRADES = { sf5k: [0, 0], 'sf5b-shs': [12, 12] };
+const gradesOf = f => GRADES[f.id] ?? (f.id.endsWith('-shs') ? [11, 12] : isOurs(f) ? [0, 10] : [0, 12]);
 const isOurs = f => f.medium === 'SchoolLayout';
 
 const known = () => keepFor('forms', 15 * 60_000, async () => (await get('/api/schools/forms')).forms);
@@ -43,7 +47,8 @@ async function needsOf(office, f) {
   const fields = [];
   const all = await kept('section', { SchoolYear: office.year.id });
   if (needs.has('sectionId')) {
-    const sections = [...all].sort((a, b) => a.GradeLevel - b.GradeLevel || byName(a.Name, b.Name)).map(s => [s.id, sectionName(s)]);
+    const [from, to] = gradesOf(f);
+    const sections = all.filter(s => s.GradeLevel >= from && s.GradeLevel <= to).sort((a, b) => a.GradeLevel - b.GradeLevel || byName(a.Name, b.Name)).map(s => [s.id, sectionName(s)]);
     fields.push({ name: 'sectionId', label: 'Section', type: 'choice', required: true, options: needs.has('schoolYear') ? [[WHOLE, 'The whole school'], ...sections] : sections });
   }
   if (needs.has('learnerId')) fields.push({ name: 'learnerId', label: 'Learner', type: 'pick', required: true, find: byTyping(office) });
@@ -66,21 +71,29 @@ async function one(office, id) {
   const extension = f.medium === 'OfficialDocument' ? '.docx' : '.xlsx';
   const result = h('div.space-above', { id: 'result' });
   const chosen = h('p.hint', { id: 'chosen' });
-  const showBlank = () => fill(chosen, blanks.has(id) ? `Chosen: ${blanks.get(id).name}` : 'No file chosen yet.');
-  const blank = h('input', { type: 'file', id: 'blank', accept: extension, onchange: e => { if (e.target.files[0]) blanks.set(id, e.target.files[0]); showBlank(); fill(result); } });
+  const file = f.blankSha256 ?? id;
+  const showBlank = () => fill(chosen, blanks.has(file) ? `Chosen: ${blanks.get(file).name}` : 'No file chosen yet.');
+  const blank = h('input', { type: 'file', id: 'blank', accept: extension, onchange: e => { if (e.target.files[0]) blanks.set(file, e.target.files[0]); showBlank(); fill(result); } });
   showBlank();
   const query = ({ sectionId, ...values }) => {
     const section = sectionId !== WHOLE && sectionId;
     return new URLSearchParams({ ...values, ...(section && { sectionId: section }), ...(f.needs.includes('schoolYear') && !section && { schoolYear: office.year.StartYear }) });
   };
-  const send = (action, values) => call('POST', `/api/schools/forms/${id}/${action}?${query(values)}`, { file: blanks.get(id), asks: true });
+  const send = (action, values) => call('POST', `/api/schools/forms/${id}/${action}?${query(values)}`, { file: blanks.get(file), asks: true });
+
+  const fields = await needsOf(office, f);
+  const sections = fields.find(x => x.name === 'sectionId');
+  if (sections && !sections.options.length) {
+    const [from, to] = gradesOf(f);
+    return [back, top(called, f.title), h('p.note', { id: 'no-section' }, `This form is for ${from === to ? grade(from) : `${grade(from)} to ${grade(to)}`}, and ${yearName(office.year.StartYear)} has no such section yet.`)];
+  }
 
   const entry = entryForm({
-    fields: await needsOf(office, f),
+    fields,
     action: 'Check it',
     onedit: () => fill(result),
     async save(values) {
-      if (!ours && !blanks.has(id)) { fill(result, message('Choose the blank form first', [`Get it from ${f.blankFrom}`])); result.firstChild.focus(); return 'stay'; }
+      if (!ours && !blanks.has(file)) { fill(result, message('Choose the blank form first', [`Get it from ${f.blankFrom}`])); result.firstChild.focus(); return 'stay'; }
       const answer = await json(await send('check', values));
       return () => { fill(result, outcome(answer, () => download(values))); result.firstChild.focus(); };
     },
@@ -110,12 +123,13 @@ async function one(office, id) {
       told.firstChild.focus();
     } }, answer.copies > 1 ? `Fill and download ${answer.copies} copies` : 'Fill and download');
     return h('div.stacked', { tabindex: '-1' },
-      answer.problems.length > 0 && h('div.note.bad', { id: 'problems' }, h('b', null, `${count(answer.problems.length, 'place')} to look at in the filled form`), h('ul', null, byMessage(answer.problems).map(([said, places]) => h('li', null, `${said} `, h('small', null, placesOf(places)))))),
-      answer.changed.length > 0 && h('div.note', { id: 'changed' }, h('b', null, 'Not as on the official form'), h('ul', null, answer.changed.map(c => h('li', null, `${c.reason} `, h('small', null, `${c.range} on ${c.sheet.trim()}`))))),
+      answer.problems.length > 0 && h('div.note.bad', { id: 'problems' }, h('b', null, `${count(answer.problems.length, 'place')} to look at in the filled form`), h('ul', null, together(answer.problems, p => p.message).map(([said, places]) => h('li', null, `${said} `, h('small', null, placesOf(places)))))),
+      answer.changed.length > 0 && h('div.note', { id: 'changed' }, h('b', null, 'Not as on the official form'), h('ul', null, together(answer.changed, c => c.reason).map(([reason, places]) => h('li', null, `${reason} `, h('small', null, places.map(placeOf).join('; ')))))),
       notes.length > 0 && h('div.note', { id: 'notes' }, notes.map(n => h('p', null, n))),
       table({ id: 'left-blank', caption: 'What stays empty because the system does not have it', empty: 'Everything the system can fill is there.' }, [
-        { label: 'Part', cell: p => partName(p.part) }, { label: 'Empty boxes', num: true, cell: p => `${p.blank} of ${p.of}` }, { label: 'Why', cell: p => p.why },
-      ], answer.leftBlank),
+        { label: 'Why', cell: ([why]) => why },
+        { label: 'Parts', cell: ([, parts]) => h('ul.plain', null, parts.map(p => h('li', null, p.blank < p.of ? `${partName(p.part)}, ${p.blank} of ${p.of}` : partName(p.part)))) },
+      ], together(answer.leftBlank, p => p.why)),
       answer.leftOpen.length > 0 && h('details', null, h('summary', null, ours ? 'What is not known about the official form' : `${count(answer.leftOpen.length, 'place')} to fill in by hand`), h('ul', null, answer.leftOpen.map(p => h('li', null, [placeOf(p), p.reason].filter(Boolean).join(': '))))),
       h('div.actions', null, go), told);
   }
@@ -133,7 +147,7 @@ async function one(office, id) {
 
 const placeOf = ({ range, sheet }) => [range, sheet?.trim() && `on ${sheet.trim()}`].filter(Boolean).join(' ');
 const placesOf = places => places.map(p => [p.at ? `${p.at} on ${p.sheet.trim()}` : partName(p.path), p.copy && `copy ${p.copy}`].filter(Boolean).join(', ')).join('; ');
-const byMessage = problems => [...problems.reduce((all, p) => all.set(p.message, [...all.get(p.message) ?? [], p]), new Map())];
+const together = (list, said) => [...list.reduce((all, x) => all.set(said(x), [...all.get(said(x)) ?? [], x]), new Map())];
 
 const PARTS = [{ id: 'fill', label: 'Fill a form', draw: list }, { id: 'lis', label: 'Check for the LIS', draw: lisPart }];
 
@@ -143,6 +157,7 @@ async function parted(office, more) {
   return [partButtons(office, 'forms', PARTS, open), await open.draw(office, more)];
 }
 
-const partName = part => part.split('.').map(w => w.replace(/([a-z])([A-Z])/g, (_, a, b) => `${a} ${b.toLowerCase()}`)).join(', ').replace(/^./, c => c.toUpperCase());
+const SHORT = { lrn: 'LRN', shs: 'senior high', id: 'ID' };
+const partName = part => part.split('.').map(w => w.replace(/([a-z])([A-Z])/g, (_, a, b) => `${a} ${b.toLowerCase()}`).replace(/^grade(\d+)$/, 'Grade $1').replace(/\b(lrn|shs|id)\b/g, x => SHORT[x])).join(', ').replace(/^./, c => c.toUpperCase());
 
 export const forms = { id: 'forms', label: 'Official forms', shows: me => me.can('fill_official_forms'), draw: (office, more) => more.form ? one(office, more.form) : parted(office, more) };

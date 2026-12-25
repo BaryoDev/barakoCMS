@@ -77,7 +77,7 @@ Under **Years and terms**:
 
 Under **Sections and classes**:
 
-5. Press **Add a section**. Choose the **Adviser**, or nobody can mark attendance.
+5. Press **Add a section**. Choose the **Adviser**, or nobody can mark attendance. For Grade 11 and Grade 12 type the **Track and strand** too, since the school forms print it.
 6. Press **Add a subject** for each subject.
 7. Press **Add a class** for each subject of the section, and choose the teacher. A teacher sees only their own classes.
 

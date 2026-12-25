@@ -9,14 +9,14 @@ const LABELS = {
   AgeCutOff: 'Day on which ages are counted', EnrolmentOpensOn: 'First day of enrolment', StartsOn: 'First day', EndsOn: 'Last day', StartYear: 'Year it starts in',
   WithdrawnSubsidyDueDays: 'Days to pay a withdrawn subsidy', WithdrawnSubsidyDueOn: 'Or one date for it', SchoolId: 'School ID', Code: 'Short code',
   Blocks: 'Stops the step while it is missing', FromGrade: 'From grade level', ToGrade: 'To grade level', Origin: 'Only for', Remainder: 'Odd centavos go to',
-  PostFrom: 'First date of entries on the accounts', PostUntil: 'Last date of entries on the accounts', DownPaymentOn: 'Down payment is due on', DueOn: 'Due on', Program: 'Short code of the programme', Capacity: 'Seats', TrackStrand: 'Track and strand, as printed', Yes: 'Yes or no', On: 'Date', Text: 'Words',
+  PostFrom: 'First date of entries on the accounts', PostUntil: 'Last date of entries on the accounts', DownPaymentOn: 'Down payment is due on', DueOn: 'Due on', Program: 'Short code of the programme', Capacity: 'Seats', TrackStrand: 'Track and strand', Yes: 'Yes or no', On: 'Date', Text: 'Words',
   SourceStatus: 'How sure the school is', SourceTitle: 'Where it was read', SourceParagraph: 'Paragraph', SourceUrl: 'Address of the text',
   WhoWasTold: 'Who was told', AmountBroughtIn: 'Amount it brought in', BilledThere: 'Billed at the other school', OtherSchoolId: 'School ID of the other school',
   MothersMaidenName: 'Mother\u2019s maiden name', LastSchoolYear: 'Year its last school year started', DocumentsCompleteOn: 'Papers complete on',
 };
 const HINTS = {
   Lrn: '12 digits. Leave it empty until DepEd issues one.', NameExtension: 'Such as Jr. or III.', StartYear: 'For 2027-2028, type 2027.',
-  TrackStrand: 'Only for senior high school. The forms print it as you type it here.',
+  TrackStrand: 'Only for Grade 11 and Grade 12. Type it the way your school writes it, since the school forms print it exactly like this. Leave it empty for other grade levels.',
   Capacity: 'Without it the system cannot tell when the section is full.', WithdrawnSubsidyDueDays: 'Fill in one of the two, or neither.', HealthNotes: 'Only the registrar sees this.',
   PostFrom: 'Left empty, it is 1 June of the year before.', PostUntil: 'Left empty, it is 31 May two years after the school year.',
   Remainder: 'When the fees do not split evenly.', AgeCutOff: 'DepEd sets it for each school year. Type the date of your year.',

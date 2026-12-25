@@ -11,9 +11,11 @@ async function balances(world, t) {
     const api = await t.signInToApi('sample-one', role);
     const said = (section = '', number = 1) => api.get(`/api/schools/balances?schoolYear=2027&asOf=${UP_TO}${section}&pageSize=100&page=${number}`);
     await o.tab('Balances');
+    // What this page was told, since the other width posts payments meanwhile.
+    const told = page.waitForResponse(r => r.url().includes('/schools/balances?') && r.url().includes(`asOf=${UP_TO}`) && r.ok());
     await page.fill('#as-of', UP_TO);
+    const answer = await (await told).json();
     await t.quiet(page);
-    const answer = await said();
     t.ok('somebody owes something', answer.totalItems > 3 && answer.totals.overdue > 0);
     t.is(`${role}: who is on the list, in this order`, await page.locator('#balance-list tbody [data-account]').evaluateAll(all => all.map(b => b.dataset.account)), answer.items.map(i => i.learnerId));
     const all = [...answer.items];

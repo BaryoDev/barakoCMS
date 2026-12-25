@@ -49,7 +49,7 @@ async function sections(office) {
   const subjects = await kept('subject');
   const list = await recordList(office, {
     type: 'section', title: 'Sections', one: 'a section', ...inYear(office), redrawAll: office.redraw, sort: (a, b) => a.GradeLevel - b.GradeLevel || byName(a.Name, b.Name),
-    columns: [{ label: 'Section', cell: s => sectionName(s) }, { label: 'Adviser', cell: s => s.AdviserName ?? 'Name not typed yet' }, { label: 'Can take attendance', cell: s => s.Adviser ? 'Yes' : 'Nobody yet' }, { label: 'Seats', cell: s => s.Capacity ? String(s.Capacity) : 'No limit set' }],
+    columns: [{ label: 'Section', cell: s => [sectionName(s), s.TrackStrand && h('small', null, s.TrackStrand)] }, { label: 'Adviser', cell: s => s.AdviserName ?? 'Name not typed yet' }, { label: 'Can take attendance', cell: s => s.Adviser ? 'Yes' : 'Nobody yet' }, { label: 'Seats', cell: s => s.Capacity ? String(s.Capacity) : 'No limit set' }],
   });
   const taught = await recordList(office, {
     type: 'subject', title: 'Subjects', one: 'a subject', redrawAll: office.redraw, sort: (a, b) => byName(a.Name, b.Name), note: 'One list for the whole school, used in every year.',
