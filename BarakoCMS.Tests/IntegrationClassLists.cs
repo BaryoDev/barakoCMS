@@ -773,6 +773,7 @@ internal static class IntegrationClassLists
         ["BarakoCMS.Tests.SearchSignaturePostgresTests"] = "SearchSignaturePostgresTests.cs",
         ["BarakoCMS.Tests.SearchSignaturesCommandTests"] = "SearchSignaturesCommandTests.cs",
         ["BarakoCMS.Tests.SearchSignaturesInstallLockTests"] = "SearchSignaturesInstallLockTests.cs",
+        ["BarakoCMS.Tests.SearchSignaturesListenerTests"] = "SearchSignaturesListenerTests.cs",
         ["BarakoCMS.Tests.SearchSignaturesSchemaTests"] = "SearchSignaturesSchemaTests.cs",
         ["BarakoCMS.Tests.SearchTextFlatteningTests"] = "SearchTextFlatteningTests.cs",
         ["BarakoCMS.Tests.SecretRewrapTests"] = "SecretRewrapTests.cs",
