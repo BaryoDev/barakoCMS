@@ -751,6 +751,30 @@ test('A batch the server kept before it fell silent is known to be there at once
   assert.equal((await store.list('charge')).length, 1);
 });
 
+test('What is entered behind a refused entry is in no list and no figure until that one is settled', async () => {
+  const { server, store } = await start();
+  const room = id();
+  await store.batch([make('room', room, { Code: '101', Rate: 1000 })]);
+  await store.list('roomNight');
+  server.down = true;
+  await store.list('roomNight');
+  const night = id();
+  await store.batch([make('roomNight', night, { Room: room, Night: '2026-12-24', Guest: 'Ben' })], { key: 'clash' });
+  server.store.user = owner;
+  await server.store.batch([make('roomNight', id(), { Room: room, Night: '2026-12-24', Guest: 'Dina' })]);
+  server.down = false;
+  await store.sync();
+
+  const later = id();
+  const answer = await store.batch([make('roomNight', later, { Room: room, Night: '2026-12-26', Guest: `Friend of ${night}` })], { key: 'behind it' });
+  assert.equal(answer.queued, true);
+  assert.deepEqual(store.queue().map(({ status }) => status), ['conflict', 'blocked']);
+  assert.deepEqual((await store.list('roomNight')).map((entry) => entry.data.Guest), ['Dina']);
+  await store.revise('clash', ([step]) => [{ ...step, data: { ...step.data, Night: '2026-12-25' } }]);
+  assert.equal(store.queue().length, 0);
+  assert.equal((await store.list('roomNight')).length, 3);
+});
+
 test('While one batch is stuck the others are saved, and what builds on it waits for it', async () => {
   const { server, store, pass } = await slowly();
   const shift = id();

@@ -1,8 +1,8 @@
 // Buying: orders, deliveries received in parts, goods sent back, and paying suppliers. A delivery never changes an earlier one: what is
 // still to come is what was ordered less every delivery line of that order line.
 import {
-  ZERO, amountFrom, command, cost4, create, dec, dueAfter, fail, flat, getOne, has, isBlank, itemsFor, listAll, nowText, numberFrom, peso, qtyFrom, qtyText,
-  reasonOf, shareOf, stored, sumOf, taxOn, today, transition, unitOf,
+  MOST, ZERO, amountFrom, command, cost4, costFrom, create, daysFrom, dec, dueAfter, fail, flat, getOne, has, isBlank, itemsFor, listAll, monthOf, notMore, nowText, numberFrom, peso, qtyFrom,
+  qtyText, reasonOf, shareOf, stored, sumOf, taxOn, today, transition, unitOf,
 } from './common.mjs';
 import { bringIn, openLevels, placeFor, takeOut } from './stock.mjs';
 import { balanceDue, supplierBills } from '../payables.mjs';
@@ -15,16 +15,19 @@ export async function addSupplier(store, input, ctx) {
   if (isBlank(input.name)) fail('Write the name of the supplier.', 'name');
   const step = create('supplier', ctx.id(), {
     Name: input.name.trim(), Contact: input.contact, Phone: input.phone, Email: input.email, Address: input.address, TaxId: input.taxId,
-    ChargesVat: input.chargesVat ?? false, TermsDays: input.termsDays ?? 0,
+    ChargesVat: input.chargesVat ?? false, TermsDays: daysFrom(input.termsDays),
   });
   return command(ctx, [step], { id: step.id });
 }
 
 function costOf(value, item) {
-  const cost = isBlank(value) ? null : numberFrom(value, 'unitCost', 'The cost');
-  if (!cost) fail(`Write the cost of ${item.Name}.`, 'unitCost');
-  if (cost.cmp(0) < 0) fail('A cost cannot be below zero.', 'unitCost');
-  return cost4(cost);
+  return cost4(costFrom(value, 'unitCost') ?? fail(`Write the cost of ${item.Name}.`, 'unitCost'));
+}
+
+function discountFrom(value) {
+  const off = amountFrom(value, 'amountOff', 'The discount');
+  if (off?.cmp(0) < 0) fail('The discount cannot be below zero.', 'amountOff');
+  return off ? notMore(off, MOST.price, 'The discount', 'amountOff').toNumber() : undefined;
 }
 
 /** { supplier, location, lines: [{ item, unit, qty, unitCost }], expectedOn, termsDays, note, orderedBy, approvedBy }. With approvedBy it is approved at once. */
@@ -34,8 +37,8 @@ export async function createOrder(store, input, ctx) {
   const items = await itemsFor(store, input.lines.map((line) => line.item));
   const id = ctx.id();
   const head = create('purchaseOrder', id, {
-    Supplier: supplier.id, Location: place.id, OrderDate: today(ctx), ExpectedOn: input.expectedOn, TermsDays: input.termsDays ?? supplier.TermsDays ?? 0,
-    Note: input.note, OrderedBy: input.orderedBy, ApprovedBy: input.approvedBy,
+    Supplier: supplier.id, Location: place.id, OrderDate: today(ctx), ExpectedOn: input.expectedOn, TermsDays: daysFrom(input.termsDays ?? supplier.TermsDays),
+    Note: input.note, OrderedBy: input.orderedBy,
   });
   const lines = await Promise.all(input.lines.map(async (line) => {
     const item = items.get(line.item);
@@ -98,7 +101,7 @@ export async function receiveDelivery(store, input, ctx) {
   const supplier = await supplierOf(store, order?.Supplier ?? input.supplier);
   const place = await placeFor(store, input.location ?? order?.Location);
   const ordered = new Map((order ? await orderLines(store, order.id) : []).map((line) => [line.id, line]));
-  const wanted = (input.lines ?? []).filter((line) => !isBlank(line.qty) && !dec(line.qty).isZero());
+  const wanted = (input.lines ?? []).map((line) => ({ ...line, qty: numberFrom(line.qty, 'qty', 'The quantity') })).filter((line) => line.qty && !line.qty.isZero());
   if (wanted.length === 0) fail('Write how many were received.', 'lines');
   const chosen = wanted.map((line) => ({ ...line, from: line.orderLine ? ordered.get(line.orderLine) ?? fail('That line is not part of this order.', 'lines') : null }));
   const items = await itemsFor(store, chosen.map((line) => line.from?.Item ?? line.item));
@@ -108,7 +111,7 @@ export async function receiveDelivery(store, input, ctx) {
   const context = { store, ctx, supplier, place, items, levels, includesVat: input.includesVat ?? true, tax, vat: await vatFor(store, tax, supplier, items) };
 
   const receipt = create('receipt', ctx.id(), {
-    Kind: 'Receipt', Supplier: supplier.id, Order: order?.id, Location: place.id, BusinessDate: today(ctx), DueDate: dueAfter(ctx, input.termsDays ?? order?.TermsDays ?? supplier.TermsDays),
+    Kind: 'Receipt', Supplier: supplier.id, Order: order?.id, Location: place.id, BusinessDate: today(ctx), Period: monthOf(today(ctx)), DueDate: dueAfter(ctx, daysFrom(input.termsDays ?? order?.TermsDays ?? supplier.TermsDays)),
     SupplierInvoice: input.supplierInvoice?.trim(), ReceivedBy: input.receivedBy, Note: input.note,
   });
   const steps = [];
@@ -133,7 +136,7 @@ async function deliveryLine({ store, ctx, supplier, place, items, levels, includ
   const usual = dec(item.Cost ?? 0).mul(unit.factor).toNumber();
   const step = create('receiptLine', ctx.id(), {
     Receipt: receipt, OrderLine: from?.id, Supplier: supplier.id, Item: item.id, Location: place.id, BusinessDate: today(ctx), Unit: unit.name, Factor: unit.factor,
-    Qty: qty.toNumber(), UnitCost: costOf(line.unitCost ?? from?.UnitCost ?? usual, item), AmountOff: amountFrom(line.amountOff, 'amountOff', 'The discount')?.toNumber(),
+    Qty: qty.toNumber(), UnitCost: costOf(line.unitCost ?? from?.UnitCost ?? usual, item), AmountOff: discountFrom(line.amountOff),
     PriceIncludesVat: includesVat || !(vat[item.id] > 0), VatRate: vat[item.id], TaxSetting: vat[item.id] > 0 ? tax.id : undefined, OverReason: line.overReason,
   });
   const shown = store.preview('receiptLine', step.data);
@@ -159,11 +162,14 @@ export async function returnToSupplier(store, input, ctx) {
   const reason = reasonOf(input, 'sending goods back');
   const received = new Map((await listAll(store, 'receiptLine', { where: { Receipt: receipt.id } })).map((line) => [line.id, line]));
   if (!input.lines?.length) fail('Choose what goes back.', 'lines');
-  const chosen = input.lines.map(({ line, qty }) => ({ line: received.get(line) ?? fail('That line is not part of this delivery.', 'lines'), qty: qtyFrom(qty) }));
+  const chosen = input.lines.map(({ line: id, qty }) => {
+    const line = received.get(id) ?? fail('That line is not part of this delivery.', 'lines');
+    return { line, qty: qtyFrom(qty, 'qty', { most: dec(line.Qty).max(MOST.qty) }) };
+  });
   const items = await itemsFor(store, chosen.map(({ line }) => line.Item));
   const levels = await openLevels(store, chosen.map(({ line }) => ({ item: items.get(line.Item), location: line.Location })));
   const head = create('receipt', ctx.id(), {
-    Kind: 'Return', Supplier: receipt.Supplier, Location: receipt.Location, BusinessDate: today(ctx), DueDate: today(ctx), SupplierInvoice: input.supplierInvoice, ReceivedBy: input.staff, Note: reason,
+    Kind: 'Return', Supplier: receipt.Supplier, Location: receipt.Location, BusinessDate: today(ctx), Period: monthOf(today(ctx)), DueDate: today(ctx), SupplierInvoice: input.supplierInvoice, ReceivedBy: input.staff, Note: reason,
   });
   const steps = [];
   const billed = [];
@@ -196,6 +202,7 @@ export async function paySupplier(store, input, ctx) {
   if (['OnCredit', 'FromDeposit'].includes(method.Kind)) fail('Choose money that leaves the business now.', 'method');
   const amount = amountFrom(input.amount) ?? fail('Write the amount.', 'amount');
   if (amount.cmp(0) <= 0) fail('The amount must be more than zero.', 'amount');
+  notMore(amount, MOST.paid, 'The amount', 'amount');
   if (method.NeedsReference && isBlank(input.reference) && isBlank(input.chequeNumber)) fail(`Write the reference number of the ${method.Name} payment.`, 'reference');
   if (input.fromDrawer && method.Kind !== 'Cash') fail('Only cash can come from the drawer.', 'method');
   if (input.fromDrawer && !ctx.shift) fail('Open a shift first.', 'shift');
@@ -206,7 +213,7 @@ export async function paySupplier(store, input, ctx) {
   if (amount.cmp(owed) > 0 && !input.advance) fail(`Only ${peso(owed)} is owed. Tick "advance" to pay ahead.`, 'amount');
   const seq = (await listAll(store, 'supplierPayment', { where: { Supplier: supplier.id } })).reduce((top, row) => Math.max(top, row.Seq ?? 0), 0) + 1;
   const step = create('supplierPayment', ctx.id(), {
-    Supplier: supplier.id, Method: method.id, MethodKind: method.Kind, Amount: stored(amount), Seq: seq, BusinessDate: date, PaidAt: nowText(ctx), Shift: input.fromDrawer ? ctx.shift : undefined,
+    Supplier: supplier.id, Method: method.id, MethodKind: method.Kind, Amount: stored(amount), Seq: seq, BusinessDate: date, Period: monthOf(date), PaidAt: nowText(ctx), Shift: input.fromDrawer ? ctx.shift : undefined,
     Receipt: input.receipt, Reference: input.reference, Bank: input.bank, ChequeNumber: input.chequeNumber, Note: input.note,
   });
   return command(ctx, [step], { id: step.id, balance: stored(owed.sub(amount)) });

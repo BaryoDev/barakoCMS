@@ -27,6 +27,8 @@ await check('walkin', 'a walk-in from count to report', async (hotel) => {
   await sees('960.00');
   await keep('bill');
   await button(/^Take payment/).click();
+  await page.keyboard.press('Enter');
+  await sees('Type the cash received, or press Exact.', dialog);
   await dialog.getByRole('button', { name: '1,000', exact: true }).click();
   await sees('Change PHP 40.00', dialog);
   await keep('pay');

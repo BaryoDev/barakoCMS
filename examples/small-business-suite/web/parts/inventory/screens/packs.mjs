@@ -2,7 +2,7 @@ import { html, Button, Columns, Dialog, Form, Loading, Notice, Panel, QuantityIn
 import { staffOf } from '../../hotel/commands/rooms.mjs';
 import { addPack, makePack, openPack } from '../commands.mjs';
 import { packHistory, packs as readPacks } from '../reports.mjs';
-import { ItemPicker, NoPlaces, Page, PlaceSelect, above, inUse, plural, readLists, runNumbered } from './common.mjs';
+import { ItemPicker, NoPlaces, Page, PlaceSelect, above, inUse, plural, readLists, runNumbered, numberColumn } from './common.mjs';
 import { ShortTable } from './list.mjs';
 
 const isWhole = (text) => /^\d+$/.test(String(text ?? '').replaceAll(',', '').trim());
@@ -29,7 +29,7 @@ export function Packs(props) {
         columns=${[{ key: 'name', title: 'Pack', wrap: true }, { key: 'qty', title: 'On hand', type: 'qty', render: (r) => `${qty(r.qty)} ${r.unit}` }, { key: 'holds', title: 'One contains', value: (r) => `${qty(r.factor)} ${r.insideUnit} of ${r.insideName}`, wrap: true }, { key: 'insideQty', title: 'Loose now', type: 'qty', render: (r) => `${qty(r.insideQty)} ${r.insideUnit}` },
           { key: 'do', title: 'Change', sort: false, value: () => '', render: (r) => html`<div class="row"><${Button} disabled=${dec(r.qty).cmp(1) < 0} onClick=${change(r, 'Open')}>Open<span class="unseen"> ${r.name}</span><//><${Button} quiet disabled=${dec(r.insideQty).cmp(r.factor) < 0} onClick=${change(r, 'Make')}>Pack again<span class="unseen"> ${r.name}</span><//></div>` }]} />
       <${Panel} title="Opened and packed before"><${ShortTable} caption="Opened and packed before" rows=${past.rows} capped=${past.capped} sort="-number" empty=${{ title: 'Nothing was opened yet', body: 'Every pack that is opened or made is listed here with its number.' }}
-        columns=${[{ key: 'number', title: 'Number' }, { key: 'date', title: 'Day', type: 'date' }, { key: 'way', title: 'What', value: (r) => `${r.way === 'Open' ? 'Opened' : 'Packed again'} ${qty(r.packs)}` }, { key: 'name', title: 'Pack', wrap: true }, { key: 'pieces', title: 'Pieces', type: 'qty', render: (r) => `${qty(r.pieces)} ${r.insideUnit}` }, { key: 'value', title: 'Value', type: 'money', desk: true }, { key: 'by', title: 'By', value: (r) => [r.staff, r.place].filter(Boolean).join(', '), wrap: true, desk: true }, { key: 'note', title: 'Note', wrap: true, desk: true }]} /><//>
+        columns=${[numberColumn('Number', 'number'), { key: 'date', title: 'Day', type: 'date' }, { key: 'way', title: 'What', value: (r) => `${r.way === 'Open' ? 'Opened' : 'Packed again'} ${qty(r.packs)}` }, { key: 'name', title: 'Pack', wrap: true }, { key: 'pieces', title: 'Pieces', type: 'qty', render: (r) => `${qty(r.pieces)} ${r.insideUnit}` }, { key: 'value', title: 'Value', type: 'money', desk: true }, { key: 'by', title: 'By', value: (r) => [r.staff, r.place].filter(Boolean).join(', '), wrap: true, desk: true }, { key: 'note', title: 'Note', wrap: true, desk: true }]} /><//>
     <//>`)}<//>
     ${dialog?.add && html`<${AddPack} ...${{ store, run, lists }} onClose=${() => setDialog(null)} />`}
     ${dialog?.pack && html`<${ChangePack} ...${{ store, ctx, run, place }} ...${dialog} onClose=${() => setDialog(null)} />`}
@@ -44,10 +44,10 @@ function ChangePack({ store, ctx, run, place, pack, way, onClose }) {
     check: (v) => ({ packs: !isWhole(v.packs) || !above(v.packs) ? 'Type how many whole packs.' : dec(v.packs).cmp(most) > 0 && (isOpening ? `Only ${qty(pack.qty)} on hand.` : `${qty(pack.insideQty)} ${pack.insideUnit} loose is not enough for that.`) }),
     submit: async (v) => {
       const input = { pack: pack.id, location: place, packs: v.packs, staff: (await staffOf(store, ctx))?.id };
-      const words = (opened) => (number, r) => ({ title: `${plural(Number(v.packs), 'pack')} ${opened ? 'opened' : 'packed again'}, ${number}`, detail: `${qty(r.result.pieces)} ${pack.insideUnit} of ${pack.insideName} ${opened ? 'can be sold one by one' : 'went into it'}.` });
+      const words = (opened) => (number, r) => ({ title: `${plural(Number(v.packs), 'pack')} ${opened ? 'opened' : 'packed again'}${number && `, ${number}`}`, detail: `${qty(r.result.pieces)} ${pack.insideUnit} of ${pack.insideName} ${opened ? 'can be sold one by one' : 'went into it'}.` });
       const [command, back] = isOpening ? [openPack, makePack] : [makePack, openPack];
       await runNumbered({ run, store }, command, { ...input, note: v.note.trim() || undefined }, (number, r) => ({
-        ...words(isOpening)(number, r), undoLabel: isOpening ? 'Pack it again' : 'Open it again', undo: () => runNumbered({ run, store }, back, { ...input, note: `Takes back ${number}` }, words(!isOpening)),
+        ...words(isOpening)(number, r), undoLabel: isOpening ? 'Pack it again' : 'Open it again', undo: () => runNumbered({ run, store }, back, { ...input, note: `Takes back ${number || 'what was done without internet'}` }, words(!isOpening)),
       }));
       onClose();
     },

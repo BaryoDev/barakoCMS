@@ -37,7 +37,7 @@ test('A cost is dated within the job and not in the future', async () => {
   const { business, project, does, store } = await site({ retentionRate: 0.1, advanceRate: 0, startDate: '2026-03-05' });
   business.at('2026-03-12');
   await assert.rejects(() => does(commands.addCost, cash(100, { date: '2026-03-04' })), /started on.*not dated before/);
-  await assert.rejects(() => does(commands.addCost, cash(100, { date: '2026-03-13' })), /in the future/);
+  await assert.rejects(() => does(commands.addCost, cash(100, { date: '2026-03-13' })), /still to come/);
   await refusedByStore(store, [rawCost(project, {}, '2026-03-04')], 422, /before the job started/);
   await refusedByStore(store, [rawCost(project, {}, '2026-03-13')], 422, /in the future/);
   for (const date of ['2026-03-05', '2026-03-12']) await does(commands.addCost, cash(100, { date }));

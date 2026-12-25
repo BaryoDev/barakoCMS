@@ -2,7 +2,7 @@ import { html, Button, Choice, DataTable, Facts, Form, KeyFigure, KeyFigures, Lo
 import { ReportPrint } from '../../hotel/screens/report-kit.mjs';
 import { cancelCount } from '../commands.mjs';
 import { countReport } from '../reports.mjs';
-import { CountTag, Page, nameIn, plural, readLists } from './common.mjs';
+import { CountTag, Page, nameIn, plural, readLists, NO_NUMBER, named, theOne, TheOne } from './common.mjs';
 import { Signatures } from './order.mjs';
 import { postCountWithNote } from './together.mjs';
 
@@ -30,11 +30,11 @@ export function OneCount({ store, ctx, run, navigate, params }) {
   const wrong = rows.filter((r) => r.difference !== 0);
   const view = show || (wrong.length ? 'wrong' : 'all');
   const cancel = async () => {
-    const yes = await ask({ title: `Cancel count ${count.Number}?`, body: 'Stock stays as it is. Count again when you are ready.', confirmLabel: 'Cancel the count', danger: true, reason: 'Why?' });
-    if (yes) await go(() => run(cancelCount, { count: count.id, reason: yes.reason }, { saved: { title: `Count ${count.Number} is cancelled`, detail: 'Stock did not change.' } }));
+    const yes = await ask({ title: `Cancel ${theOne('count', count.Number)}?`, body: 'Stock stays as it is. Count again when you are ready.', confirmLabel: 'Cancel the count', danger: true, reason: 'Why?' });
+    if (yes) await go(() => run(cancelCount, { count: count.id, reason: yes.reason }, { saved: { title: `${TheOne('Count', count.Number)} is cancelled`, detail: 'Stock did not change.' } }));
   };
   const facts = [['Place', nameIn(lists.places, count.Location)], ['Day', showDate(count.BusinessDate)], ['Counted by', nameIn(lists.staff, count.CountedBy) || '-'], count.Note && ['Note', count.Note], count.EndReason && ['Why cancelled', count.EndReason]];
-  return html`<${Page} title=${`Count ${count.Number}`} sub=${html`<${CountTag} state=${count.state} />`}
+  return html`<${Page} title=${named('Count', count.Number)} sub=${html`<${CountTag} state=${count.state} />`}
     more=${html`${back}<${Button} icon="print" onClick=${() => setPrinting(true)}>Print<//>${count.state === 'Open' && store.can('transition', 'stockCount', 'Cancel') && html`<${Button} danger busy=${busy} onClick=${cancel}>Cancel the count<//>`}`}>
     <${Stack}>
       <${Facts} items=${facts} />
@@ -43,7 +43,7 @@ export function OneCount({ store, ctx, run, navigate, params }) {
       <${DataTable} key=${view} caption="Items counted" columns=${columns} rows=${view === 'wrong' ? wrong : rows} onOpen=${(r) => navigate('inventory-item', { id: r.item, location: count.Location })} openLabel="Open the stock card of" />
       ${count.state === 'Open' && html`<${PostForm} key=${count.id} ...${{ store, run, count, differences }} />`}
     <//>
-    ${printing && html`<${ReportPrint} name="stock-count" store=${store} ctx=${ctx} title=${count.state === 'Open' ? 'Stock count, not posted yet' : 'Stock count'} number=${count.Number} onClose=${() => setPrinting(false)}>${() => html`<${Stack}>
+    ${printing && html`<${ReportPrint} name="stock-count" store=${store} ctx=${ctx} title=${count.state === 'Open' ? 'Stock count, not posted yet' : 'Stock count'} number=${count.Number || NO_NUMBER} onClose=${() => setPrinting(false)}>${() => html`<${Stack}>
       <${SheetRows} rows=${facts} /><${SheetTable} columns=${columns.map((c) => (c.key === 'difference' ? { ...c, render: undefined } : c))} rows=${rows} totals /><${Signatures} who=${[['Counted by', nameIn(lists.staff, count.CountedBy)], ['Approved by', '']]} /><//>`}<//>`}
   <//>`;
 }
@@ -52,8 +52,8 @@ function PostForm({ store, run, count, differences }) {
   const form = useForm({
     draft: `stock-count-why-${count.id}`, initial: { why: count.Note ?? '' }, check: (v) => ({ why: differences > 0 && !v.why.trim() && 'Write what explains the differences.' }),
     submit: async (v) => {
-      const input = { count: count.id, number: count.Number, why: v.why.trim() };
-      const saved = (r) => (r.result.left > 0 ? null : { title: `Count ${count.Number} is posted`, detail: ['Stock on hand is now what was counted.', 'If a number was wrong, count that item again.', ...(r.result.warnings ?? [])].join(' ') });
+      const input = { count: count.id, number: count.Number || NO_NUMBER.toLowerCase(), why: v.why.trim() };
+      const saved = (r) => (r.result.left > 0 ? null : { title: `${TheOne('Count', count.Number)} is posted`, detail: ['Stock on hand is now what was counted.', 'If a number was wrong, count that item again.', ...(r.result.warnings ?? [])].join(' ') });
       let done;
       do done = await run(postCountWithNote, input, { saved }); while (done.result.left > 0);
     },

@@ -1,6 +1,7 @@
 import { html, Stack, Row, Button, Checkbox, Select, Panel, StatusTag, useState, dec, money } from '../../../shell/kit.mjs';
 import { PaperTable } from './paper-table.mjs';
 import { multiShiftSummary } from '../reports.mjs';
+import { lateWords } from '../../shared/own-shift.mjs';
 import { flat, plural, NO_NUMBER } from './common.mjs';
 import { ListTable } from './list-table.mjs';
 import { ReportPrint as PrintSheet, ReportScreen } from './report-kit.mjs';
@@ -23,7 +24,8 @@ async function shiftsOf(store, { from, to }) {
   const wanted = found.map(flat).filter((s) => s.BusinessDate >= from && s.BusinessDate <= to);
   if (wanted.length === 0) return { rows: [], capped: found.capped };
   const { rows, capped } = await multiShiftSummary(store, { shifts: wanted.map((s) => s.id) });
-  return { rows: rows.reverse(), capped: capped || found.capped };
+  const lateOf = new Map(wanted.map((s) => [s.id, lateWords(s)]));
+  return { rows: rows.reverse().map((row) => ({ ...row, late: lateOf.get(row.id) })), capped: capped || found.capped };
 }
 
 export function ShiftList({ store, ctx, navigate }) {
@@ -35,9 +37,9 @@ export function ShiftList({ store, ctx, navigate }) {
     filters=${({ chosen, set, value }) => html`<div style=${{ maxWidth: '320px' }}><${Select} label="Cashier" value=${chosen.cashier ?? ''} onValue=${(cashier) => set({ cashier })}
       options=${[{ value: '', label: 'Anybody' }, ...new Set((value?.rows ?? []).map((r) => r.cashier).filter(Boolean))]} /></div>`}
     onOpen=${(r) => navigate('hotel-shift', { id: r.id })} openLabel="Open shift" rows=${(v, chosen) => shown(v, chosen.cashier)} empty=${{ title: 'No shift on these days', body: 'Choose other days to see more.' }}
-    paper=${['number', 'cashier', 'drawer', 'openedAt', 'closedAt', 'openingCash', 'expectedCash', 'countedCash', 'overShort']} columns=${() => [
+    paper=${['number', 'cashier', 'drawer', 'openedAt', 'closedAt', 'late', 'openingCash', 'expectedCash', 'countedCash', 'overShort']} columns=${() => [
       who[0], { key: 'pick', title: 'Add up', sort: false, value: (r) => (ticked.includes(r.id) ? 'Yes' : ''), render: (r) => html`<${Checkbox} label=${html`Add<span class="unseen"> shift ${r.number || NO_NUMBER}</span>`} value=${ticked.includes(r.id)} onValue=${(on) => tick(r.id, on)} />` },
-      who[1], ...times, plain('expectedCash', 'Expected'), { ...plain('countedCash', 'Counted'), value: (r) => known(r.countedCash) }, { ...difference, value: (r) => known(r.overShort) }, { key: 'openingCash', title: 'Opening cash', type: 'money' }, { key: 'drawer', title: 'Drawer' },
+      who[1], ...times, { key: 'late', title: 'Entered late', value: (r) => r.late ?? '' }, plain('expectedCash', 'Expected'), { ...plain('countedCash', 'Counted'), value: (r) => known(r.countedCash) }, { ...difference, value: (r) => known(r.overShort) }, { key: 'openingCash', title: 'Opening cash', type: 'money' }, { key: 'drawer', title: 'Drawer' },
       { key: 'state', title: 'Status', value: (r) => (r.state === 'Open' ? 'Open now' : 'Closed'), render: (r) => html`<${StatusTag} tone=${r.state === 'Open' ? 'info' : 'neutral'}>${r.state === 'Open' ? 'Open now' : 'Closed'}<//>` }]}>
     ${(v) => {
       const chosen = v.rows.filter((r) => ticked.includes(r.id));

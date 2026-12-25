@@ -2,7 +2,7 @@
   "version": 1,
   "package": {
     "name": "small-business-shop",
-    "version": "0.3.33",
+    "version": "0.3.47",
     "title": "Shop till, stock and books",
     "requires": {
       "core": ">=5.0.0"
@@ -147,7 +147,7 @@
             {
               "kind": "pattern",
               "field": "BusinessDate",
-              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$"
             }
           ],
           "message": "Business date must be a date written year-month-day."
@@ -235,12 +235,12 @@
         {
           "name": "written-by-the-caller",
           "when": "Save",
-          "if": [
+          "let": [
             {
-              "kind": "field",
-              "field": "Staff",
-              "op": "notEmpty",
-              "value": ""
+              "kind": "count",
+              "contentType": "staff",
+              "where": "UserId=$CURRENT_USER",
+              "as": "known"
             }
           ],
           "all": [
@@ -250,7 +250,29 @@
               "contentType": "staff",
               "field": "UserId",
               "op": "eq",
-              "value": "$CURRENT_USER"
+              "value": "$CURRENT_USER",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "Staff",
+                  "op": "notEmpty",
+                  "value": ""
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "Staff",
+              "op": "notEmpty",
+              "value": "",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.known",
+                  "op": "gt",
+                  "value": "0"
+                }
+              ]
             }
           ],
           "message": "A note is written in your own name."
@@ -427,11 +449,25 @@
             {
               "kind": "pattern",
               "field": "BusinessDate",
-              "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
               "message": "Business date must be a date written year-month-day."
             }
           ],
           "message": "Check the dates."
+        },
+        {
+          "name": "not-ahead",
+          "when": "Save",
+          "timeZone": "Asia/Manila",
+          "all": [
+            {
+              "kind": "field",
+              "field": "BusinessDate",
+              "op": "lte",
+              "value": "$TODAY"
+            }
+          ],
+          "message": "A day that is still to come has no entries in the books."
         },
         {
           "name": "month-of-date",
@@ -898,6 +934,20 @@
             }
           ],
           "message": "The shift of this deposit is closed, so its report is final. Correct it with a new journal entry dated today."
+        },
+        {
+          "name": "entered-by",
+          "when": "Save",
+          "let": [
+            {
+              "kind": "value",
+              "value": "$CURRENT_USER",
+              "as": "me"
+            }
+          ],
+          "set": {
+            "EnteredBy": "{{let.me}}"
+          }
         }
       ],
       "uniqueness": [
@@ -932,6 +982,19 @@
           "isRequired": true
         },
         {
+          "name": "Day",
+          "displayName": "Day of the sale",
+          "type": "date"
+        },
+        {
+          "name": "WeekFits",
+          "displayName": "Week is the one of the sale",
+          "type": "bool",
+          "computed": {
+            "expression": "Week = format(addDays(Day, 7 * floor(days(date(\"1970-01-05\"), Day) / 7) - days(date(\"1970-01-05\"), Day)), \"yyyy-MM-dd\")"
+          }
+        },
+        {
           "name": "Amount",
           "displayName": "Amount counted",
           "type": "money",
@@ -961,7 +1024,7 @@
             {
               "kind": "pattern",
               "field": "Week",
-              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
               "message": "Week must be a date written year-month-day."
             }
           ],
@@ -980,6 +1043,31 @@
             }
           ],
           "message": "This sale is finished."
+        },
+        {
+          "name": "day-of-its-sale",
+          "when": "Save",
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Sale}}",
+              "contentType": "sale",
+              "field": "BusinessDate",
+              "as": "day"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.day",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "set": {
+            "Day": "{{let.day}}"
+          },
+          "message": "This sale has no day."
         },
         {
           "name": "weekly-amount",
@@ -1035,6 +1123,28 @@
               "value": "0"
             }
           ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Sale}}",
+              "contentType": "sale",
+              "field": "ReturnOf",
+              "as": "from"
+            },
+            {
+              "kind": "sum",
+              "contentType": "basicGoodsUse",
+              "where": "Sale={{let.from}};IdNumber={{IdNumber}};Week={{Week}}",
+              "sum": "Amount",
+              "state": "Counted",
+              "as": "taken"
+            },
+            {
+              "kind": "value",
+              "value": "{{= let.taken + Amount }}",
+              "as": "left"
+            }
+          ],
           "all": [
             {
               "kind": "field",
@@ -1043,6 +1153,13 @@
               "field": "Kind",
               "op": "eq",
               "value": "Return"
+            },
+            {
+              "kind": "field",
+              "field": "let.left",
+              "op": "gte",
+              "value": "0",
+              "message": "Only what was counted for that sale is taken back."
             }
           ],
           "message": "Only a return takes basic goods back."
@@ -1358,11 +1475,25 @@
             {
               "kind": "pattern",
               "field": "BusinessDate",
-              "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
               "message": "Business date must be a date written year-month-day."
             }
           ],
           "message": "Check the dates."
+        },
+        {
+          "name": "not-ahead",
+          "when": "Save",
+          "timeZone": "Asia/Manila",
+          "all": [
+            {
+              "kind": "field",
+              "field": "BusinessDate",
+              "op": "lte",
+              "value": "$TODAY"
+            }
+          ],
+          "message": "A day that is still to come has no entries in the books."
         },
         {
           "name": "month-of-date",
@@ -2148,6 +2279,20 @@
             }
           ],
           "message": "The shift of this voucher is closed, so its report is final. Correct it with a new journal entry dated today."
+        },
+        {
+          "name": "entered-by",
+          "when": "Save",
+          "let": [
+            {
+              "kind": "value",
+              "value": "$CURRENT_USER",
+              "as": "me"
+            }
+          ],
+          "set": {
+            "EnteredBy": "{{let.me}}"
+          }
         }
       ],
       "uniqueness": [
@@ -2540,7 +2685,8 @@
           "type": "decimal",
           "isRequired": true,
           "validationRules": {
-            "min": 0.0001
+            "min": 0.0001,
+            "max": 1000000
           }
         },
         {
@@ -2597,7 +2743,8 @@
           "isRequired": true,
           "scale": 4,
           "validationRules": {
-            "min": 0
+            "min": 0,
+            "max": 10000000
           }
         },
         {
@@ -2605,7 +2752,8 @@
           "displayName": "Mark-up asked for, percent",
           "type": "decimal",
           "validationRules": {
-            "min": 0
+            "min": 0,
+            "max": 100000
           }
         },
         {
@@ -2614,7 +2762,8 @@
           "type": "money",
           "currency": "PHP",
           "validationRules": {
-            "min": 0
+            "min": 0,
+            "max": 10000000
           }
         },
         {
@@ -2679,8 +2828,8 @@
             {
               "kind": "pattern",
               "field": "BusinessDate",
-              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
-              "message": "Business date must be a date written year-month-day."
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
+              "message": "Business date must be a real date, written year-month-day."
             }
           ],
           "message": "Check the date."
@@ -2705,6 +2854,34 @@
               "value": ""
             }
           ]
+        },
+        {
+          "name": "not-too-large",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "MarkupAsked",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "value",
+              "value": "{{= round(Cost * (100 + MarkupAsked) / 100, 2) }}",
+              "as": "price"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.price",
+              "op": "lte",
+              "value": "10000000"
+            }
+          ],
+          "message": "A price can be at most 10,000,000."
         },
         {
           "name": "one-way",
@@ -2817,7 +2994,8 @@
           "type": "decimal",
           "isRequired": true,
           "validationRules": {
-            "min": 0.0001
+            "min": 0.0001,
+            "max": 1000000
           }
         },
         {
@@ -2831,7 +3009,8 @@
           "type": "money",
           "currency": "PHP",
           "validationRules": {
-            "min": 0
+            "min": 0,
+            "max": 10000000
           }
         },
         {
@@ -2999,6 +3178,11 @@
           "displayName": "Approval of a large voucher",
           "type": "reference",
           "referenceType": "approval"
+        },
+        {
+          "name": "EnteredBy",
+          "displayName": "Sign-in it was entered with",
+          "type": "string"
         }
       ],
       "uniqueness": [
@@ -3013,15 +3197,63 @@
         {
           "name": "dates",
           "when": "Save",
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Reverses}}",
+              "contentType": "journal",
+              "field": "BusinessDate",
+              "as": "of"
+            }
+          ],
           "all": [
             {
               "kind": "pattern",
               "field": "BusinessDate",
-              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "BusinessDate",
+                  "op": "ne",
+                  "value": "{{let.of}}"
+                }
+              ],
               "message": "Business date must be a date written year-month-day."
             }
           ],
           "message": "Check the date."
+        },
+        {
+          "name": "not-ahead",
+          "when": "Save",
+          "timeZone": "Asia/Manila",
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Reverses}}",
+              "contentType": "journal",
+              "field": "BusinessDate",
+              "as": "of"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "BusinessDate",
+              "op": "lte",
+              "value": "$TODAY",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "BusinessDate",
+                  "op": "ne",
+                  "value": "{{let.of}}"
+                }
+              ]
+            }
+          ],
+          "message": "A day that is still to come has no entries in the books."
         },
         {
           "name": "balanced",
@@ -3254,6 +3486,11 @@
               "field": "Origin",
               "op": "in",
               "value": "Hotel,Till,Stock,Project"
+            },
+            {
+              "kind": "pattern",
+              "field": "BusinessDate",
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$"
             }
           ],
           "let": [
@@ -4000,6 +4237,35 @@
             }
           ],
           "message": "An entry in the books is never edited. Post a reversing entry."
+        },
+        {
+          "name": "entered-by",
+          "when": "Save",
+          "let": [
+            {
+              "kind": "value",
+              "value": "$CURRENT_USER",
+              "as": "me"
+            }
+          ],
+          "set": {
+            "EnteredBy": "{{let.me}}"
+          }
+        },
+        {
+          "name": "in-turn",
+          "when": "Save",
+          "all": [
+            {
+              "kind": "count",
+              "contentType": "turn",
+              "where": "Bill=books",
+              "state": "Held",
+              "op": "gt",
+              "value": "0"
+            }
+          ],
+          "message": "Somebody may be closing a month at the same moment. Take a turn on the books first, in the same step."
         }
       ]
     },
@@ -4453,7 +4719,7 @@
             {
               "kind": "pattern",
               "field": "BusinessDate",
-              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
               "message": "Business date must be a date written year-month-day."
             }
           ],
@@ -4923,20 +5189,35 @@
         {
           "name": "for-a-booking-or-a-sale",
           "when": "Save",
-          "if": [
-            {
-              "kind": "field",
-              "field": "Booking",
-              "op": "empty",
-              "value": ""
-            }
-          ],
           "all": [
             {
               "kind": "field",
               "field": "Sale",
               "op": "notEmpty",
-              "value": ""
+              "value": "",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "Booking",
+                  "op": "empty",
+                  "value": ""
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "Sale",
+              "op": "empty",
+              "value": "",
+              "message": "Money is for one thing: a bill or a sale, not both. Save two payments.",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "Booking",
+                  "op": "notEmpty",
+                  "value": ""
+                }
+              ]
             }
           ],
           "message": "Money is taken for something. Choose the booking or the sale it is for."
@@ -5102,6 +5383,13 @@
             }
           ],
           "all": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "ne",
+              "value": "DepositUse",
+              "message": "The deposits of a layaway already count when it is handed over. They are not used a second time."
+            },
             {
               "kind": "state",
               "ref": "{{Sale}}",
@@ -5736,6 +6024,88 @@
           "message": "This is {{let.over}} over the credit limit of {{let.limit}}. It needs the approval of the owner or a supervisor, for at least that amount."
         },
         {
+          "name": "on-account-without-a-limit",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "Payment"
+            },
+            {
+              "kind": "field",
+              "field": "MethodKind",
+              "op": "eq",
+              "value": "OnCredit"
+            },
+            {
+              "kind": "field",
+              "field": "Booking",
+              "op": "notEmpty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "ref": "{{Customer}}",
+              "contentType": "customer",
+              "field": "CreditLimit",
+              "op": "empty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Approval}}",
+              "contentType": "approval",
+              "field": "Action",
+              "as": "action"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Approval}}",
+              "contentType": "approval",
+              "field": "Subject",
+              "as": "subject"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Approval}}",
+              "contentType": "approval",
+              "field": "Amount",
+              "as": "most"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "Approval",
+              "op": "notEmpty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "let.action",
+              "op": "eq",
+              "value": "CreditLimit"
+            },
+            {
+              "kind": "field",
+              "field": "let.subject",
+              "op": "eq",
+              "value": "{{Booking}}"
+            },
+            {
+              "kind": "field",
+              "field": "let.most",
+              "op": "gte",
+              "value": "{{Amount}}"
+            }
+          ],
+          "message": "This customer has no credit limit yet. PHP {{Amount}} on account needs the approval of the owner or a supervisor."
+        },
+        {
           "name": "to-a-room",
           "when": "Save",
           "if": [
@@ -5942,6 +6312,16 @@
           "name": "Note",
           "displayName": "Note",
           "type": "text"
+        },
+        {
+          "name": "EnteredBy",
+          "displayName": "Sign-in it was entered with",
+          "type": "string"
+        },
+        {
+          "name": "ReopenedBy",
+          "displayName": "Sign-in it was opened again with",
+          "type": "string"
         }
       ],
       "uniqueness": [
@@ -5978,7 +6358,7 @@
             {
               "kind": "pattern",
               "field": "Period",
-              "value": "^[0-9]{4}-[0-9]{2}$",
+              "value": "^[0-9]{4}-(0[1-9]|1[0-2])$",
               "message": "Write the month as year-month."
             }
           ],
@@ -6228,6 +6608,50 @@
             }
           ],
           "message": "There is an open shift in {{Period}}. Close it first."
+        },
+        {
+          "name": "entered-by",
+          "when": "Save",
+          "let": [
+            {
+              "kind": "value",
+              "value": "$CURRENT_USER",
+              "as": "me"
+            }
+          ],
+          "set": {
+            "EnteredBy": "{{let.me}}"
+          }
+        },
+        {
+          "name": "reopened-by",
+          "when": "Transition",
+          "transition": "Reopen",
+          "let": [
+            {
+              "kind": "value",
+              "value": "$CURRENT_USER",
+              "as": "me"
+            }
+          ],
+          "set": {
+            "ReopenedBy": "{{let.me}}"
+          }
+        },
+        {
+          "name": "in-turn",
+          "when": "Save",
+          "all": [
+            {
+              "kind": "count",
+              "contentType": "turn",
+              "where": "Bill=books",
+              "state": "Held",
+              "op": "gt",
+              "value": "0"
+            }
+          ],
+          "message": "Somebody may be closing a month at the same moment. Take a turn on the books first, in the same step."
         }
       ]
     },
@@ -6362,8 +6786,8 @@
             {
               "kind": "pattern",
               "field": "BusinessDate",
-              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
-              "message": "Business date must be a date written year-month-day."
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
+              "message": "Business date must be a real date, written year-month-day."
             }
           ],
           "message": "Check the date."
@@ -6388,6 +6812,70 @@
               "value": ""
             }
           ]
+        },
+        {
+          "name": "not-too-large",
+          "when": "Save",
+          "let": [
+            {
+              "kind": "value",
+              "value": "{{= round(Cost * (100 + MarkupAsked) / 100, 2) }}",
+              "as": "price"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "Cost",
+              "op": "lte",
+              "value": "10000000",
+              "message": "A cost can be at most 10,000,000."
+            },
+            {
+              "kind": "field",
+              "field": "PriceTyped",
+              "op": "lte",
+              "value": "10000000",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "PriceTyped",
+                  "op": "notEmpty",
+                  "value": ""
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "MarkupAsked",
+              "op": "lte",
+              "value": "100000",
+              "message": "A mark-up can be at most 100,000 percent.",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "MarkupAsked",
+                  "op": "notEmpty",
+                  "value": ""
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "let.price",
+              "op": "lte",
+              "value": "10000000",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "MarkupAsked",
+                  "op": "notEmpty",
+                  "value": ""
+                }
+              ]
+            }
+          ],
+          "message": "A price can be at most 10,000,000."
         },
         {
           "name": "one-way",
@@ -6473,7 +6961,8 @@
           "type": "decimal",
           "isRequired": true,
           "validationRules": {
-            "min": 0.0001
+            "min": 0.0001,
+            "max": 1000000
           }
         },
         {
@@ -6482,7 +6971,8 @@
           "type": "decimal",
           "isRequired": true,
           "validationRules": {
-            "min": 0.0001
+            "min": 0.0001,
+            "max": 1000000
           }
         },
         {
@@ -6493,7 +6983,8 @@
           "isRequired": true,
           "scale": 4,
           "validationRules": {
-            "min": 0
+            "min": 0,
+            "max": 10000000
           }
         },
         {
@@ -6520,6 +7011,46 @@
             }
           ],
           "message": "Lines can be added only while the order is a draft."
+        },
+        {
+          "name": "size-of-its-unit",
+          "when": "Save",
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Item}}",
+              "contentType": "item",
+              "field": "Unit",
+              "as": "unit"
+            },
+            {
+              "kind": "sum",
+              "contentType": "itemUnit",
+              "where": "Item={{Item}};Name={{Unit}}",
+              "sum": "Factor",
+              "as": "holds"
+            },
+            {
+              "kind": "value",
+              "value": "{{= ifeq(Unit, let.unit, 1, let.holds) + 0 }}",
+              "as": "factor"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "Factor",
+              "op": "gte",
+              "value": "{{let.factor}}"
+            },
+            {
+              "kind": "field",
+              "field": "Factor",
+              "op": "lte",
+              "value": "{{let.factor}}"
+            }
+          ],
+          "message": "This item does not come by {{Unit}} in this size. Look at its units in the list of items."
         }
       ]
     },
@@ -6635,11 +7166,157 @@
             {
               "kind": "pattern",
               "field": "OrderDate",
-              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
-              "message": "Order date must be a date written year-month-day."
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
+              "message": "Order date must be a real date, written year-month-day."
             }
           ],
           "message": "Check the date."
+        },
+        {
+          "name": "not-after-today",
+          "when": "Save",
+          "timeZone": "Asia/Manila",
+          "all": [
+            {
+              "kind": "field",
+              "field": "OrderDate",
+              "op": "lte",
+              "value": "$TODAY"
+            }
+          ],
+          "message": "This is dated {{OrderDate}}, and that day has not come yet. The clock of this device may be wrong: set its date and time to automatic, open the suite again, then enter this once more."
+        },
+        {
+          "name": "not-too-large",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "TermsDays",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "TermsDays",
+              "op": "gte",
+              "value": "0"
+            },
+            {
+              "kind": "field",
+              "field": "TermsDays",
+              "op": "lte",
+              "value": "3650"
+            }
+          ],
+          "message": "The days to pay go from 0 to at most 3,650."
+        },
+        {
+          "name": "approved-in-the-own-name",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "ApprovedBy",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{ApprovedBy}}",
+              "contentType": "staff",
+              "field": "UserId",
+              "as": "user"
+            },
+            {
+              "kind": "field",
+              "ref": "{{ApprovedBy}}",
+              "contentType": "staff",
+              "field": "Position",
+              "as": "position"
+            },
+            {
+              "kind": "value",
+              "value": "$CURRENT_USER",
+              "as": "me"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.user",
+              "op": "eq",
+              "value": "{{let.me}}"
+            },
+            {
+              "kind": "field",
+              "field": "let.position",
+              "op": "in",
+              "value": "Owner,Supervisor"
+            }
+          ],
+          "message": "Only the owner or a supervisor can approve an order, each in the own name. The sign-in must be linked to that person under Staff in Setup."
+        },
+        {
+          "name": "approves-in-the-own-name",
+          "when": "Transition",
+          "transition": "Approve",
+          "if": [
+            {
+              "kind": "field",
+              "field": "ApprovedBy",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{ApprovedBy}}",
+              "contentType": "staff",
+              "field": "UserId",
+              "as": "user"
+            },
+            {
+              "kind": "field",
+              "ref": "{{ApprovedBy}}",
+              "contentType": "staff",
+              "field": "Position",
+              "as": "position"
+            },
+            {
+              "kind": "value",
+              "value": "$CURRENT_USER",
+              "as": "me"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.user",
+              "op": "eq",
+              "value": "{{let.me}}",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.user",
+                  "op": "notEmpty",
+                  "value": ""
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "let.position",
+              "op": "in",
+              "value": "Owner,Supervisor"
+            }
+          ],
+          "message": "Only the owner or a supervisor can approve an order, each in the own name. The sign-in must be linked to that person under Staff in Setup."
         }
       ]
     },
@@ -6718,6 +7395,11 @@
           "name": "Total",
           "displayName": "Total billed",
           "type": "decimal"
+        },
+        {
+          "name": "Period",
+          "displayName": "Month",
+          "type": "string"
         }
       ],
       "uniqueness": [
@@ -6738,11 +7420,344 @@
             {
               "kind": "pattern",
               "field": "BusinessDate",
-              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
-              "message": "Business date must be a date written year-month-day."
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
+              "message": "Business date must be a real date, written year-month-day."
             }
           ],
           "message": "Check the date."
+        },
+        {
+          "name": "not-after-today",
+          "when": "Save",
+          "timeZone": "Asia/Manila",
+          "all": [
+            {
+              "kind": "field",
+              "field": "BusinessDate",
+              "op": "lte",
+              "value": "$TODAY"
+            }
+          ],
+          "message": "This is dated {{BusinessDate}}, and that day has not come yet. The clock of this device may be wrong: set its date and time to automatic, open the suite again, then enter this once more."
+        },
+        {
+          "name": "month-of-date",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Period",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "value",
+              "value": "m{{BusinessDate}}",
+              "as": "date"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.date",
+              "op": "gte",
+              "value": "m{{Period}}-01"
+            },
+            {
+              "kind": "field",
+              "field": "let.date",
+              "op": "lte",
+              "value": "m{{Period}}-31"
+            }
+          ],
+          "message": "The month {{Period}} does not hold the date {{BusinessDate}}."
+        },
+        {
+          "name": "month-open",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Period",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "all": [
+            {
+              "kind": "related",
+              "contentType": "periodClose",
+              "where": "Period={{Period}}",
+              "state": "Closed",
+              "negate": true
+            }
+          ],
+          "message": "The month {{Period}} is closed."
+        },
+        {
+          "name": "month-open-for-an-older-page",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Period",
+              "op": "empty",
+              "value": ""
+            }
+          ],
+          "all": [
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-01",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-02",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-03",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-04",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-05",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-06",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-07",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-08",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-09",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-10",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-11",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-12",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-13",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-14",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-15",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-16",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-17",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-18",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-19",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-20",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-21",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-22",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-23",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-24",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-25",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-26",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-27",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-28",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-29",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-30",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-31",
+              "negate": true
+            }
+          ],
+          "message": "The month of {{BusinessDate}} is closed."
         },
         {
           "name": "total-is-worked-out",
@@ -6778,6 +7793,29 @@
               "value": ""
             }
           ]
+        },
+        {
+          "name": "supplier-of-its-order",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Order",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "Supplier",
+              "op": "eq",
+              "value": "{{Supplier}}",
+              "ref": "{{Order}}",
+              "contentType": "purchaseOrder"
+            }
+          ],
+          "message": "This order was placed with another supplier."
         }
       ]
     },
@@ -7004,8 +8042,8 @@
             {
               "kind": "pattern",
               "field": "BusinessDate",
-              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
-              "message": "Business date must be a date written year-month-day."
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
+              "message": "Business date must be a real date, written year-month-day."
             }
           ],
           "message": "Check the date."
@@ -7043,6 +8081,56 @@
               "value": ""
             }
           ]
+        },
+        {
+          "name": "not-too-large",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "ReturnOf",
+              "op": "empty",
+              "value": ""
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "UnitCost",
+              "op": "lte",
+              "value": "10000000"
+            },
+            {
+              "kind": "field",
+              "field": "Qty",
+              "op": "lte",
+              "value": "1000000",
+              "message": "A quantity can be at most 1,000,000."
+            },
+            {
+              "kind": "field",
+              "field": "Factor",
+              "op": "lte",
+              "value": "1000000",
+              "message": "A unit can hold at most 1,000,000."
+            },
+            {
+              "kind": "field",
+              "field": "AmountOff",
+              "op": "lte",
+              "value": "10000000",
+              "message": "A discount can be at most 10,000,000.",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "AmountOff",
+                  "op": "notEmpty",
+                  "value": ""
+                }
+              ]
+            }
+          ],
+          "message": "A cost can be at most 10,000,000."
         },
         {
           "name": "within-order",
@@ -7091,6 +8179,179 @@
             }
           ],
           "message": "Only {{let.left}} of this order line is still to be received. Say why more is accepted."
+        },
+        {
+          "name": "of-its-order",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "OrderLine",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{OrderLine}}",
+              "contentType": "purchaseLine",
+              "field": "Order",
+              "as": "order"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Receipt}}",
+              "contentType": "receipt",
+              "field": "Order",
+              "as": "received"
+            },
+            {
+              "kind": "field",
+              "ref": "{{OrderLine}}",
+              "contentType": "purchaseLine",
+              "field": "Item",
+              "as": "item"
+            },
+            {
+              "kind": "field",
+              "ref": "{{OrderLine}}",
+              "contentType": "purchaseLine",
+              "field": "Unit",
+              "as": "unit"
+            },
+            {
+              "kind": "field",
+              "ref": "{{OrderLine}}",
+              "contentType": "purchaseLine",
+              "field": "Factor",
+              "as": "factor"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.order",
+              "op": "eq",
+              "value": "{{let.received}}"
+            },
+            {
+              "kind": "state",
+              "ref": "{{let.order}}",
+              "contentType": "purchaseOrder",
+              "op": "eq",
+              "value": "Approved"
+            },
+            {
+              "kind": "field",
+              "field": "let.item",
+              "op": "eq",
+              "value": "{{Item}}"
+            },
+            {
+              "kind": "field",
+              "field": "let.unit",
+              "op": "eq",
+              "value": "{{Unit}}"
+            },
+            {
+              "kind": "field",
+              "field": "Factor",
+              "op": "gte",
+              "value": "{{let.factor}}"
+            },
+            {
+              "kind": "field",
+              "field": "Factor",
+              "op": "lte",
+              "value": "{{let.factor}}"
+            }
+          ],
+          "message": "A line that belongs to an order is on a delivery of that order, which is approved, and has its item and unit."
+        },
+        {
+          "name": "size-of-its-unit",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "ReturnOf",
+              "op": "empty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "OrderLine",
+              "op": "empty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Item}}",
+              "contentType": "item",
+              "field": "Unit",
+              "as": "unit"
+            },
+            {
+              "kind": "sum",
+              "contentType": "itemUnit",
+              "where": "Item={{Item}};Name={{Unit}}",
+              "sum": "Factor",
+              "as": "holds"
+            },
+            {
+              "kind": "value",
+              "value": "{{= ifeq(Unit, let.unit, 1, let.holds) + 0 }}",
+              "as": "factor"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "Factor",
+              "op": "gte",
+              "value": "{{let.factor}}"
+            },
+            {
+              "kind": "field",
+              "field": "Factor",
+              "op": "lte",
+              "value": "{{let.factor}}"
+            }
+          ],
+          "message": "This item does not come by {{Unit}} in this size. Look at its units in the list of items."
+        },
+        {
+          "name": "leaves-the-stock-it-went-into",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "ReturnOf",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{ReturnOf}}",
+              "contentType": "receiptLine",
+              "field": "Level",
+              "as": "level"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "Level",
+              "op": "eq",
+              "value": "{{let.level}}"
+            }
+          ],
+          "message": "What goes back to the supplier leaves the stock it came into."
         },
         {
           "name": "date-of-its-delivery",
@@ -7370,6 +8631,52 @@
             }
           ],
           "message": "The business is not registered for VAT on {{BusinessDate}}, or this line does not name the tax setting of that day, so no VAT can be claimed. The whole amount is the cost."
+        },
+        {
+          "name": "vat-of-the-item",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "ReturnOf",
+              "op": "empty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "VatRate",
+              "op": "gt",
+              "value": "0"
+            }
+          ],
+          "let": [
+            {
+              "kind": "count",
+              "contentType": "itemTerms",
+              "where": "Item={{Item}}",
+              "as": "terms"
+            },
+            {
+              "kind": "count",
+              "contentType": "itemTerms",
+              "where": "Item={{Item}};Vat=Vatable",
+              "as": "same"
+            },
+            {
+              "kind": "value",
+              "value": "{{= let.terms - let.same }}",
+              "as": "other"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.other",
+              "op": "lte",
+              "value": "0"
+            }
+          ],
+          "message": "This item is exempt from VAT in the list of items, so there is no VAT to claim on it."
         },
         {
           "name": "returned-vat",
@@ -7730,9 +9037,35 @@
               "kind": "value",
               "value": "{{= let.sign * let.qty }}",
               "as": "moved"
+            },
+            {
+              "kind": "count",
+              "contentType": "stockMove",
+              "where": "Level={{Level}};StockSeq={{let.seq}}",
+              "as": "stockMove"
+            },
+            {
+              "kind": "count",
+              "contentType": "saleLine",
+              "where": "Level={{Level}};StockSeq={{let.seq}}",
+              "as": "saleLine"
             }
           ],
           "all": [
+            {
+              "kind": "field",
+              "field": "let.stockMove",
+              "op": "lte",
+              "value": "0",
+              "message": "One movement of stock is told by one line, and this one has another line already."
+            },
+            {
+              "kind": "field",
+              "field": "let.saleLine",
+              "op": "lte",
+              "value": "0",
+              "message": "One movement of stock is told by one line, and this one has another line already."
+            },
             {
               "kind": "state",
               "ref": "{{Level}}",
@@ -7824,6 +9157,59 @@
             }
           ],
           "message": "A line that names no stock level cannot carry stock figures."
+        },
+        {
+          "name": "goods-name-their-stock",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "ReturnOf",
+              "op": "empty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "TrackStock",
+              "op": "eq",
+              "value": "true",
+              "ref": "{{Item}}",
+              "contentType": "item"
+            }
+          ],
+          "let": [
+            {
+              "kind": "value",
+              "value": "{{= Qty * Factor - 0.0001 }}",
+              "as": "least"
+            },
+            {
+              "kind": "value",
+              "value": "{{= Qty * Factor + 0.0001 }}",
+              "as": "most"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "Level",
+              "op": "notEmpty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "StockQty",
+              "op": "gte",
+              "value": "{{let.least}}"
+            },
+            {
+              "kind": "field",
+              "field": "StockQty",
+              "op": "lte",
+              "value": "{{let.most}}"
+            }
+          ],
+          "message": "This item is kept in stock, so the delivery must take all of it into the stock."
         }
       ]
     },
@@ -8119,6 +9505,11 @@
           "isRequired": true
         },
         {
+          "name": "EnteredBy",
+          "displayName": "Sign-in it was entered with",
+          "type": "string"
+        },
+        {
           "name": "Location",
           "displayName": "Location",
           "type": "reference",
@@ -8364,7 +9755,7 @@
             {
               "kind": "pattern",
               "field": "BusinessDate",
-              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
               "message": "Business date must be a date written year-month-day."
             }
           ],
@@ -8419,7 +9810,69 @@
               "value": "0"
             }
           ],
+          "set": {
+            "EnteredBy": "{{let.me}}"
+          },
           "message": "Money goes into and out of your own drawer. Only the owner or a supervisor may use the drawer of somebody else."
+        },
+        {
+          "name": "named-after-who-sells",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Cashier",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Shift}}",
+              "contentType": "shift",
+              "field": "Cashier",
+              "as": "holder"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Cashier}}",
+              "contentType": "staff",
+              "field": "UserId",
+              "as": "seller"
+            },
+            {
+              "kind": "value",
+              "value": "$CURRENT_USER",
+              "as": "me"
+            },
+            {
+              "kind": "count",
+              "contentType": "staff",
+              "where": "UserId=$CURRENT_USER;Position=Owner",
+              "as": "owner"
+            },
+            {
+              "kind": "count",
+              "contentType": "staff",
+              "where": "UserId=$CURRENT_USER;Position=Supervisor",
+              "as": "supervisor"
+            },
+            {
+              "kind": "value",
+              "value": "{{= ifeq(Cashier, let.holder, 1, 0) + ifeq(let.seller, let.me, 1, 0) + let.owner + let.supervisor }}",
+              "as": "own"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.own",
+              "op": "gt",
+              "value": "0"
+            }
+          ],
+          "message": "A sale is in the name of the cashier of the drawer, or in your own. Only the owner or a supervisor enters it for somebody else."
         },
         {
           "name": "shift-open",
@@ -8717,6 +10170,15 @@
               "each": [
                 {
                   "kind": "field",
+                  "ref": "{{Item}}",
+                  "contentType": "item",
+                  "field": "Inactive",
+                  "op": "ne",
+                  "value": "true",
+                  "message": "Goods that are no longer sold are not promised."
+                },
+                {
+                  "kind": "field",
                   "field": "As",
                   "op": "eq",
                   "value": "{{Item}}|{{Unit}}|{{Price}}"
@@ -8827,7 +10289,70 @@
               "value": "0"
             }
           ],
+          "set": {
+            "EnteredBy": "{{let.me}}"
+          },
           "message": "Money goes into and out of your own drawer. Only the owner or a supervisor may use the drawer of somebody else."
+        },
+        {
+          "name": "completed-by-who-sells",
+          "when": "Transition",
+          "transition": "Complete",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Cashier",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Shift}}",
+              "contentType": "shift",
+              "field": "Cashier",
+              "as": "holder"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Cashier}}",
+              "contentType": "staff",
+              "field": "UserId",
+              "as": "seller"
+            },
+            {
+              "kind": "value",
+              "value": "$CURRENT_USER",
+              "as": "me"
+            },
+            {
+              "kind": "count",
+              "contentType": "staff",
+              "where": "UserId=$CURRENT_USER;Position=Owner",
+              "as": "owner"
+            },
+            {
+              "kind": "count",
+              "contentType": "staff",
+              "where": "UserId=$CURRENT_USER;Position=Supervisor",
+              "as": "supervisor"
+            },
+            {
+              "kind": "value",
+              "value": "{{= ifeq(Cashier, let.holder, 1, 0) + ifeq(let.seller, let.me, 1, 0) + let.owner + let.supervisor }}",
+              "as": "own"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.own",
+              "op": "gt",
+              "value": "0"
+            }
+          ],
+          "message": "A sale is in the name of the cashier of the drawer, or in your own. Only the owner or a supervisor enters it for somebody else."
         },
         {
           "name": "complete-in-open-shift",
@@ -8936,6 +10461,14 @@
             {
               "kind": "sum",
               "contentType": "payment",
+              "where": "Sale={{Key}};Kind=DepositUse",
+              "sum": "Amount",
+              "state": "Posted",
+              "as": "used"
+            },
+            {
+              "kind": "sum",
+              "contentType": "payment",
               "where": "Sale={{Key}};Kind=DepositReturn",
               "sum": "Amount",
               "state": "Posted",
@@ -8943,7 +10476,7 @@
             },
             {
               "kind": "value",
-              "value": "{{= let.all - 2 * let.returned }}",
+              "value": "{{= let.all - let.used - 2 * let.returned }}",
               "as": "paid"
             },
             {
@@ -9018,6 +10551,14 @@
             {
               "kind": "sum",
               "contentType": "payment",
+              "where": "Sale={{Key}};Kind=DepositUse",
+              "sum": "Amount",
+              "state": "Posted",
+              "as": "used"
+            },
+            {
+              "kind": "sum",
+              "contentType": "payment",
               "where": "Sale={{Key}};Kind=DepositReturn",
               "sum": "Amount",
               "state": "Posted",
@@ -9025,7 +10566,7 @@
             },
             {
               "kind": "value",
-              "value": "{{= let.all - 2 * let.returned }}",
+              "value": "{{= let.all - let.used - 2 * let.returned }}",
               "as": "left"
             }
           ],
@@ -9503,6 +11044,85 @@
             }
           ],
           "message": "This is {{let.over}} over the credit limit of {{let.limit}}. It needs the approval of the owner or a supervisor, for at least that amount."
+        },
+        {
+          "name": "on-account-without-a-limit",
+          "when": "Transition",
+          "transition": "Complete",
+          "if": [
+            {
+              "kind": "related",
+              "contentType": "payment",
+              "where": "Sale={{Key}};Kind=OnAccount",
+              "state": "Posted"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Customer}}",
+              "contentType": "customer",
+              "field": "CreditLimit",
+              "op": "empty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "sum",
+              "contentType": "payment",
+              "where": "Sale={{Key}};Kind=OnAccount",
+              "sum": "Amount",
+              "state": "Posted",
+              "as": "now"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Approval}}",
+              "contentType": "approval",
+              "field": "Action",
+              "as": "action"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Approval}}",
+              "contentType": "approval",
+              "field": "Subject",
+              "as": "subject"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Approval}}",
+              "contentType": "approval",
+              "field": "Amount",
+              "as": "most"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "Approval",
+              "op": "notEmpty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "field": "let.action",
+              "op": "eq",
+              "value": "Credit"
+            },
+            {
+              "kind": "field",
+              "field": "let.subject",
+              "op": "eq",
+              "value": "{{Key}}"
+            },
+            {
+              "kind": "field",
+              "field": "let.most",
+              "op": "gte",
+              "value": "{{let.now}}"
+            }
+          ],
+          "message": "This customer has no credit limit yet. PHP {{let.now}} on account needs the approval of the owner or a supervisor."
         }
       ]
     },
@@ -10001,7 +11621,7 @@
             {
               "kind": "pattern",
               "field": "BusinessDate",
-              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
               "message": "Business date must be a date written year-month-day."
             }
           ],
@@ -10177,6 +11797,24 @@
             }
           ],
           "all": [
+            {
+              "kind": "member",
+              "ref": "{{Sale}}",
+              "contentType": "sale",
+              "value": "{{Item}}|{{Unit}}|{{ListPrice}}",
+              "of": "Promised.As",
+              "message": "{{Description}} is no longer sold.",
+              "if": [
+                {
+                  "kind": "field",
+                  "ref": "{{Item}}",
+                  "contentType": "item",
+                  "field": "Inactive",
+                  "op": "eq",
+                  "value": "true"
+                }
+              ]
+            },
             {
               "kind": "field",
               "field": "Factor",
@@ -10423,7 +12061,7 @@
             {
               "kind": "sum",
               "contentType": "basicGoodsUse",
-              "where": "Sale={{Sale}}",
+              "where": "Sale={{Sale}};WeekFits=true",
               "sum": "Amount",
               "state": "Counted",
               "as": "counted"
@@ -10435,7 +12073,7 @@
             },
             {
               "kind": "value",
-              "value": "{{= Qty * UnitPrice }}",
+              "value": "{{= round(Qty * UnitPrice, 2) }}",
               "as": "gross"
             }
           ],
@@ -10564,7 +12202,8 @@
                   "op": "gt",
                   "value": "0"
                 }
-              ]
+              ],
+              "message": "The basic goods of this ID are counted in the week of the sale, from its Monday."
             }
           ],
           "message": "This is not a discount the law gives on {{Description}}."
@@ -10588,7 +12227,7 @@
             },
             {
               "kind": "value",
-              "value": "{{= round(Qty * ifeq(ListPrice, '', UnitPrice, ListPrice), 2) - max(0, round(Qty * UnitPrice * (1 - PercentOff / 100) - let.off, 2)) }}",
+              "value": "{{= round(Qty * ifeq(ListPrice, '', UnitPrice, ListPrice), 2) - max(0, round(round(Qty * UnitPrice, 2) * (1 - PercentOff / 100) - let.off, 2)) }}",
               "as": "cut"
             },
             {
@@ -11404,9 +13043,35 @@
               "kind": "value",
               "value": "{{= let.sign * let.qty }}",
               "as": "moved"
+            },
+            {
+              "kind": "count",
+              "contentType": "stockMove",
+              "where": "Level={{Level}};StockSeq={{let.seq}}",
+              "as": "stockMove"
+            },
+            {
+              "kind": "count",
+              "contentType": "receiptLine",
+              "where": "Level={{Level}};StockSeq={{let.seq}}",
+              "as": "receiptLine"
             }
           ],
           "all": [
+            {
+              "kind": "field",
+              "field": "let.stockMove",
+              "op": "lte",
+              "value": "0",
+              "message": "One movement of stock is told by one line, and this one has another line already."
+            },
+            {
+              "kind": "field",
+              "field": "let.receiptLine",
+              "op": "lte",
+              "value": "0",
+              "message": "One movement of stock is told by one line, and this one has another line already."
+            },
             {
               "kind": "state",
               "ref": "{{Level}}",
@@ -11891,6 +13556,14 @@
           "whenState": "Open"
         },
         {
+          "name": "OneOpenShiftPerPersonAndDay",
+          "fields": [
+            "Cashier",
+            "BusinessDate"
+          ],
+          "whenState": "Open"
+        },
+        {
           "name": "OneUsePerApproval",
           "fields": [
             "Approval"
@@ -11905,7 +13578,7 @@
             {
               "kind": "pattern",
               "field": "BusinessDate",
-              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
               "message": "Business date must be a date written year-month-day."
             }
           ],
@@ -11983,7 +13656,7 @@
               "kind": "field",
               "field": "BusinessDate",
               "op": "lte",
-              "value": "$TODAY+1d"
+              "value": "$TODAY"
             }
           ],
           "message": "A shift is opened for today. An earlier day needs an approval from the owner or a supervisor. Check the date of this device."
@@ -12363,7 +14036,8 @@
           "type": "int",
           "isRequired": true,
           "validationRules": {
-            "min": 1
+            "min": 1,
+            "max": 1000000
           }
         },
         {
@@ -12418,11 +14092,25 @@
             {
               "kind": "pattern",
               "field": "BusinessDate",
-              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
-              "message": "Business date must be a date written year-month-day."
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
+              "message": "Business date must be a real date, written year-month-day."
             }
           ],
           "message": "Check the date."
+        },
+        {
+          "name": "not-after-today",
+          "when": "Save",
+          "timeZone": "Asia/Manila",
+          "all": [
+            {
+              "kind": "field",
+              "field": "BusinessDate",
+              "op": "lte",
+              "value": "$TODAY"
+            }
+          ],
+          "message": "This is dated {{BusinessDate}}, and that day has not come yet. The clock of this device may be wrong: set its date and time to automatic, open the suite again, then enter this once more."
         },
         {
           "name": "as-the-pack-holds",
@@ -12510,7 +14198,8 @@
                 },
                 "Counted": {
                   "type": "number",
-                  "minimum": 0
+                  "minimum": 0,
+                  "maximum": 100000000
                 }
               }
             }
@@ -12553,11 +14242,25 @@
             {
               "kind": "pattern",
               "field": "BusinessDate",
-              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
-              "message": "Business date must be a date written year-month-day."
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
+              "message": "Business date must be a real date, written year-month-day."
             }
           ],
           "message": "Check the date."
+        },
+        {
+          "name": "not-after-today",
+          "when": "Save",
+          "timeZone": "Asia/Manila",
+          "all": [
+            {
+              "kind": "field",
+              "field": "BusinessDate",
+              "op": "lte",
+              "value": "$TODAY"
+            }
+          ],
+          "message": "This is dated {{BusinessDate}}, and that day has not come yet. The clock of this device may be wrong: set its date and time to automatic, open the suite again, then enter this once more."
         }
       ]
     },
@@ -12752,7 +14455,7 @@
             "name": "Settle",
             "from": "Moving",
             "to": "Ready",
-            "requiredFields": [
+            "optionalFields": [
               "Line"
             ]
           },
@@ -12793,6 +14496,15 @@
             {
               "kind": "state",
               "op": "empty"
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Item}}",
+              "contentType": "item",
+              "field": "Cost",
+              "as": "cost"
             }
           ],
           "all": [
@@ -12857,6 +14569,9 @@
               "value": ""
             }
           ],
+          "set": {
+            "CostBefore": "{{= let.cost + 0 }}"
+          },
           "message": "A stock level starts at zero. Bring stock in with a movement."
         },
         {
@@ -12926,6 +14641,7 @@
           "transition": "Issue",
           "all": [],
           "set": {
+            "Line": "",
             "Before": "{{Balance}}",
             "ValueBefore": "{{Value}}",
             "CostBefore": "{{AverageCost}}",
@@ -12984,6 +14700,7 @@
             }
           ],
           "set": {
+            "Line": "",
             "Before": "{{Balance}}",
             "ValueBefore": "{{Value}}",
             "CostBefore": "{{AverageCost}}",
@@ -13082,6 +14799,7 @@
             }
           ],
           "set": {
+            "Line": "",
             "Before": "{{Balance}}",
             "ValueBefore": "{{Value}}",
             "CostBefore": "{{AverageCost}}",
@@ -13235,6 +14953,7 @@
             }
           ],
           "set": {
+            "Line": "",
             "Before": "{{Balance}}",
             "ValueBefore": "{{Value}}",
             "CostBefore": "{{AverageCost}}",
@@ -13388,6 +15107,7 @@
             }
           ],
           "set": {
+            "Line": "",
             "Before": "{{Balance}}",
             "ValueBefore": "{{Value}}",
             "CostBefore": "{{AverageCost}}",
@@ -13396,6 +15116,20 @@
             "GivenValue": "{{let.value}}"
           },
           "message": "Packs are made whole, from exactly the pieces that were just taken for them."
+        },
+        {
+          "name": "names-its-line",
+          "when": "Transition",
+          "transition": "Settle",
+          "all": [
+            {
+              "kind": "field",
+              "field": "Line",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "message": "This page is older than the server, so it did not say which line tells why the stock moved. Close it and open it again, twice if needed, then save once more."
         },
         {
           "name": "told-by-a-line",
@@ -13601,6 +15335,101 @@
           "message": "The line does not have the quantity that was moved."
         },
         {
+          "name": "other-half-is-there",
+          "when": "Transition",
+          "transition": "Settle",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "in",
+              "value": "TransferOut,ConvertOut",
+              "ref": "{{Line}}",
+              "contentType": "stockMove"
+            },
+            {
+              "kind": "field",
+              "field": "EnteredBy",
+              "op": "eq",
+              "value": "$CURRENT_USER",
+              "ref": "{{Line}}",
+              "contentType": "stockMove"
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Line}}",
+              "contentType": "stockMove",
+              "field": "Kind",
+              "as": "kind"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Line}}",
+              "contentType": "stockMove",
+              "field": "SourceId",
+              "as": "source"
+            },
+            {
+              "kind": "sum",
+              "contentType": "stockMove",
+              "where": "SourceId={{let.source}};Kind=TransferOut;Item={{Item}}",
+              "sum": "StockQty",
+              "as": "out"
+            },
+            {
+              "kind": "sum",
+              "contentType": "stockMove",
+              "where": "SourceId={{let.source}};Kind=TransferIn;Item={{Item}}",
+              "sum": "StockQty",
+              "as": "in"
+            },
+            {
+              "kind": "value",
+              "value": "{{= let.out + let.in }}",
+              "as": "left"
+            },
+            {
+              "kind": "count",
+              "contentType": "stockMove",
+              "where": "SourceId={{let.source}};Kind=ConvertIn",
+              "as": "ins"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.left",
+              "op": "gte",
+              "value": "0",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.kind",
+                  "op": "eq",
+                  "value": "TransferOut"
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "let.ins",
+              "op": "gt",
+              "value": "0",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.kind",
+                  "op": "eq",
+                  "value": "ConvertOut"
+                }
+              ]
+            }
+          ],
+          "message": "These goods have left and not arrived anywhere. Write where they went in the same step, or write an adjustment with its reason."
+        },
+        {
           "name": "nothing-told",
           "when": "Transition",
           "transition": "Undo",
@@ -13783,6 +15612,22 @@
           "type": "string"
         },
         {
+          "name": "Period",
+          "displayName": "Month",
+          "type": "string"
+        },
+        {
+          "name": "EnteredBy",
+          "displayName": "Sign-in it was entered with",
+          "type": "string"
+        },
+        {
+          "name": "Approval",
+          "displayName": "Approval",
+          "type": "reference",
+          "referenceType": "approval"
+        },
+        {
           "name": "Level",
           "displayName": "Stock level moved",
           "type": "reference",
@@ -13835,6 +15680,12 @@
             "Level",
             "StockSeq"
           ]
+        },
+        {
+          "name": "OneUsePerApproval",
+          "fields": [
+            "Approval"
+          ]
         }
       ],
       "rules": [
@@ -13845,11 +15696,352 @@
             {
               "kind": "pattern",
               "field": "BusinessDate",
-              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
-              "message": "Business date must be a date written year-month-day."
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
+              "message": "Business date must be a real date, written year-month-day."
             }
           ],
           "message": "Check the date."
+        },
+        {
+          "name": "not-after-today",
+          "when": "Save",
+          "timeZone": "Asia/Manila",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "ne",
+              "value": "SaleVoid"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "BusinessDate",
+              "op": "lte",
+              "value": "$TODAY"
+            }
+          ],
+          "message": "This is dated {{BusinessDate}}, and that day has not come yet. The clock of this device may be wrong: set its date and time to automatic, open the suite again, then enter this once more."
+        },
+        {
+          "name": "month-of-date",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Period",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "value",
+              "value": "m{{BusinessDate}}",
+              "as": "date"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.date",
+              "op": "gte",
+              "value": "m{{Period}}-01"
+            },
+            {
+              "kind": "field",
+              "field": "let.date",
+              "op": "lte",
+              "value": "m{{Period}}-31"
+            }
+          ],
+          "message": "The month {{Period}} does not hold the date {{BusinessDate}}."
+        },
+        {
+          "name": "month-open",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Period",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "all": [
+            {
+              "kind": "related",
+              "contentType": "periodClose",
+              "where": "Period={{Period}}",
+              "state": "Closed",
+              "negate": true
+            }
+          ],
+          "message": "The month {{Period}} is closed."
+        },
+        {
+          "name": "month-open-for-an-older-page",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Period",
+              "op": "empty",
+              "value": ""
+            }
+          ],
+          "all": [
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-01",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-02",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-03",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-04",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-05",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-06",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-07",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-08",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-09",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-10",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-11",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-12",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-13",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-14",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-15",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-16",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-17",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-18",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-19",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-20",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-21",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-22",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-23",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-24",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-25",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-26",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-27",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-28",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-29",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-30",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-31",
+              "negate": true
+            }
+          ],
+          "message": "The month of {{BusinessDate}} is closed."
         },
         {
           "name": "has-level",
@@ -13863,6 +16055,47 @@
             }
           ],
           "message": "A stock movement names the stock level it moved."
+        },
+        {
+          "name": "not-too-large",
+          "when": "Save",
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Level}}",
+              "contentType": "stockLevel",
+              "field": "Before",
+              "as": "before"
+            },
+            {
+              "kind": "value",
+              "value": "{{= 0 - max(100000000, let.before + 0) }}",
+              "as": "least"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "StockQty",
+              "op": "lte",
+              "value": "100000000",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "Kind",
+                  "op": "in",
+                  "value": "Opening,Adjust,Count"
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "StockQty",
+              "op": "gte",
+              "value": "{{let.least}}"
+            }
+          ],
+          "message": "A quantity can be at most 100,000,000."
         },
         {
           "name": "why",
@@ -13884,6 +16117,933 @@
               "value": "Adjust"
             }
           ]
+        },
+        {
+          "name": "written-by",
+          "when": "Save",
+          "let": [
+            {
+              "kind": "value",
+              "value": "$CURRENT_USER",
+              "as": "me"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "Level",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "set": {
+            "EnteredBy": "{{let.me}}"
+          },
+          "message": "A stock movement names the stock level it moved."
+        },
+        {
+          "name": "only-comes-in",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "in",
+              "value": "Opening,TransferIn,ConvertIn,IssueBack,SaleVoid"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "StockQty",
+              "op": "gt",
+              "value": "0"
+            }
+          ],
+          "message": "Goods of this kind only come in. Write what left as an adjustment, with its reason."
+        },
+        {
+          "name": "only-leaves",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "in",
+              "value": "TransferOut,ConvertOut,Issue"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "StockQty",
+              "op": "lt",
+              "value": "0"
+            }
+          ],
+          "message": "Goods of this kind only leave. Write what came in as an adjustment, with its reason."
+        },
+        {
+          "name": "opening-comes-first",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "Opening"
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Level}}",
+              "contentType": "stockLevel",
+              "field": "Seq",
+              "as": "seq"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.seq",
+              "op": "lte",
+              "value": "1"
+            }
+          ],
+          "message": "Opening stock is the first thing written for an item in a place. Write anything else as an adjustment, with its reason."
+        },
+        {
+          "name": "of-its-transfer",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "in",
+              "value": "TransferOut,TransferIn"
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{SourceId}}",
+              "contentType": "stockTransfer",
+              "field": "From",
+              "as": "from"
+            },
+            {
+              "kind": "field",
+              "ref": "{{SourceId}}",
+              "contentType": "stockTransfer",
+              "field": "To",
+              "as": "to"
+            },
+            {
+              "kind": "field",
+              "ref": "{{SourceId}}",
+              "contentType": "stockTransfer",
+              "field": "BusinessDate",
+              "as": "date"
+            },
+            {
+              "kind": "value",
+              "value": "{{= ifeq(Kind, 'TransferOut', let.from, let.to) }}",
+              "as": "place"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.place",
+              "op": "eq",
+              "value": "{{Location}}"
+            },
+            {
+              "kind": "field",
+              "field": "let.date",
+              "op": "eq",
+              "value": "{{BusinessDate}}"
+            }
+          ],
+          "message": "Goods that are moved name their transfer, and have its place and its date. Write anything else as an adjustment, with its reason."
+        },
+        {
+          "name": "arrives-once",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "TransferIn"
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Level}}",
+              "contentType": "stockLevel",
+              "field": "MoveValue",
+              "as": "value"
+            },
+            {
+              "kind": "sum",
+              "contentType": "stockMove",
+              "where": "SourceId={{SourceId}};Kind=TransferOut;Item={{Item}}",
+              "sum": "StockQty",
+              "as": "out"
+            },
+            {
+              "kind": "sum",
+              "contentType": "stockMove",
+              "where": "SourceId={{SourceId}};Kind=TransferIn;Item={{Item}}",
+              "sum": "StockQty",
+              "as": "in"
+            },
+            {
+              "kind": "sum",
+              "contentType": "stockMove",
+              "where": "SourceId={{SourceId}};Kind=TransferOut;Item={{Item}}",
+              "sum": "LevelValue",
+              "as": "outValue"
+            },
+            {
+              "kind": "sum",
+              "contentType": "stockMove",
+              "where": "SourceId={{SourceId}};Kind=TransferIn;Item={{Item}}",
+              "sum": "LevelValue",
+              "as": "inValue"
+            },
+            {
+              "kind": "value",
+              "value": "{{= 0 - let.out - let.in }}",
+              "as": "left"
+            },
+            {
+              "kind": "value",
+              "value": "{{= let.outValue - let.inValue }}",
+              "as": "worth"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "StockQty",
+              "op": "gte",
+              "value": "{{let.left}}"
+            },
+            {
+              "kind": "field",
+              "field": "StockQty",
+              "op": "lte",
+              "value": "{{let.left}}"
+            },
+            {
+              "kind": "field",
+              "field": "let.value",
+              "op": "gte",
+              "value": "{{let.worth}}"
+            },
+            {
+              "kind": "field",
+              "field": "let.value",
+              "op": "lte",
+              "value": "{{let.worth}}"
+            }
+          ],
+          "message": "What arrives is what just left the other place, once. Write anything else as an adjustment, with its reason."
+        },
+        {
+          "name": "of-its-pack",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "in",
+              "value": "ConvertOut,ConvertIn"
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Level}}",
+              "contentType": "stockLevel",
+              "field": "MoveValue",
+              "as": "value"
+            },
+            {
+              "kind": "field",
+              "ref": "{{SourceId}}",
+              "contentType": "stockConversion",
+              "field": "Pack",
+              "as": "pack"
+            },
+            {
+              "kind": "field",
+              "ref": "{{SourceId}}",
+              "contentType": "stockConversion",
+              "field": "Way",
+              "as": "way"
+            },
+            {
+              "kind": "field",
+              "ref": "{{SourceId}}",
+              "contentType": "stockConversion",
+              "field": "Packs",
+              "as": "packs"
+            },
+            {
+              "kind": "field",
+              "ref": "{{SourceId}}",
+              "contentType": "stockConversion",
+              "field": "Pieces",
+              "as": "pieces"
+            },
+            {
+              "kind": "field",
+              "ref": "{{SourceId}}",
+              "contentType": "stockConversion",
+              "field": "Location",
+              "as": "place"
+            },
+            {
+              "kind": "field",
+              "ref": "{{SourceId}}",
+              "contentType": "stockConversion",
+              "field": "BusinessDate",
+              "as": "date"
+            },
+            {
+              "kind": "field",
+              "ref": "{{let.pack}}",
+              "contentType": "itemPack",
+              "field": "Item",
+              "as": "whole"
+            },
+            {
+              "kind": "field",
+              "ref": "{{let.pack}}",
+              "contentType": "itemPack",
+              "field": "Holds",
+              "as": "piece"
+            },
+            {
+              "kind": "value",
+              "value": "{{= ifeq(let.way, 'Open', 'ConvertOut', 'ConvertIn') }}",
+              "as": "wholeKind"
+            },
+            {
+              "kind": "value",
+              "value": "{{= ifeq(Kind, let.wholeKind, let.whole, let.piece) }}",
+              "as": "item"
+            },
+            {
+              "kind": "value",
+              "value": "{{= ifeq(Kind, let.wholeKind, let.packs, let.pieces) * ifeq(Kind, 'ConvertOut', -1, 1) }}",
+              "as": "qty"
+            },
+            {
+              "kind": "count",
+              "contentType": "stockMove",
+              "where": "SourceId={{SourceId}};Kind={{Kind}}",
+              "as": "same"
+            },
+            {
+              "kind": "count",
+              "contentType": "stockMove",
+              "where": "SourceId={{SourceId}};Kind=ConvertOut",
+              "as": "outs"
+            },
+            {
+              "kind": "sum",
+              "contentType": "stockMove",
+              "where": "SourceId={{SourceId}};Kind=ConvertOut",
+              "sum": "LevelValue",
+              "as": "worth"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.place",
+              "op": "eq",
+              "value": "{{Location}}"
+            },
+            {
+              "kind": "field",
+              "field": "let.date",
+              "op": "eq",
+              "value": "{{BusinessDate}}"
+            },
+            {
+              "kind": "field",
+              "field": "let.item",
+              "op": "eq",
+              "value": "{{Item}}"
+            },
+            {
+              "kind": "field",
+              "field": "StockQty",
+              "op": "gte",
+              "value": "{{let.qty}}"
+            },
+            {
+              "kind": "field",
+              "field": "StockQty",
+              "op": "lte",
+              "value": "{{let.qty}}"
+            },
+            {
+              "kind": "field",
+              "field": "let.same",
+              "op": "lte",
+              "value": "0"
+            },
+            {
+              "kind": "field",
+              "field": "let.outs",
+              "op": "gt",
+              "value": "0",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "Kind",
+                  "op": "eq",
+                  "value": "ConvertIn"
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "let.value",
+              "op": "gte",
+              "value": "{{let.worth}}",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "Kind",
+                  "op": "eq",
+                  "value": "ConvertIn"
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "let.value",
+              "op": "lte",
+              "value": "{{let.worth}}",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "Kind",
+                  "op": "eq",
+                  "value": "ConvertIn"
+                }
+              ]
+            }
+          ],
+          "message": "Goods of a pack that is opened or made name that entry, once each way, and have its place, its date and its quantity. Write anything else as an adjustment, with its reason."
+        },
+        {
+          "name": "of-its-voided-sale",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "SaleVoid"
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Level}}",
+              "contentType": "stockLevel",
+              "field": "MoveValue",
+              "as": "value"
+            },
+            {
+              "kind": "field",
+              "ref": "{{SourceId}}",
+              "contentType": "sale",
+              "field": "BusinessDate",
+              "as": "date"
+            },
+            {
+              "kind": "sum",
+              "contentType": "saleLine",
+              "where": "Sale={{SourceId}};Level={{Level}}",
+              "sum": "StockQty",
+              "as": "sold"
+            },
+            {
+              "kind": "sum",
+              "contentType": "saleLine",
+              "where": "Sale={{SourceId}};Level={{Level}}",
+              "sum": "StockValue",
+              "as": "soldValue"
+            },
+            {
+              "kind": "sum",
+              "contentType": "stockMove",
+              "where": "SourceId={{SourceId}};Kind=SaleVoid;Level={{Level}}",
+              "sum": "StockQty",
+              "as": "back"
+            },
+            {
+              "kind": "sum",
+              "contentType": "stockMove",
+              "where": "SourceId={{SourceId}};Kind=SaleVoid;Level={{Level}}",
+              "sum": "LevelValue",
+              "as": "backValue"
+            },
+            {
+              "kind": "value",
+              "value": "{{= 0 - let.sold - let.back }}",
+              "as": "left"
+            },
+            {
+              "kind": "value",
+              "value": "{{= 0 - let.soldValue - let.backValue }}",
+              "as": "worth"
+            }
+          ],
+          "all": [
+            {
+              "kind": "state",
+              "ref": "{{SourceId}}",
+              "contentType": "sale",
+              "op": "eq",
+              "value": "Voided"
+            },
+            {
+              "kind": "field",
+              "field": "let.date",
+              "op": "eq",
+              "value": "{{BusinessDate}}"
+            },
+            {
+              "kind": "field",
+              "field": "StockQty",
+              "op": "lte",
+              "value": "{{let.left}}"
+            },
+            {
+              "kind": "field",
+              "field": "let.value",
+              "op": "lte",
+              "value": "{{let.worth}}"
+            }
+          ],
+          "message": "Only what a voided sale took out of this stock comes back this way, once, on the day of that sale. Write anything else as an adjustment, with its reason."
+        },
+        {
+          "name": "of-its-count",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "Count"
+            }
+          ],
+          "let": [
+            {
+              "kind": "count",
+              "contentType": "staff",
+              "where": "UserId=$CURRENT_USER",
+              "as": "known"
+            },
+            {
+              "kind": "count",
+              "contentType": "staff",
+              "where": "UserId=$CURRENT_USER;Position=Owner",
+              "as": "owner"
+            },
+            {
+              "kind": "count",
+              "contentType": "staff",
+              "where": "UserId=$CURRENT_USER;Position=Supervisor",
+              "as": "supervisor"
+            },
+            {
+              "kind": "value",
+              "value": "{{= let.owner + let.supervisor + ifeq(let.known, 0, 1, 0) }}",
+              "as": "may"
+            },
+            {
+              "kind": "field",
+              "ref": "{{SourceId}}",
+              "contentType": "stockCount",
+              "field": "Location",
+              "as": "place"
+            },
+            {
+              "kind": "count",
+              "contentType": "stockMove",
+              "where": "SourceId={{SourceId}};Kind=Count;Item={{Item}}",
+              "as": "same"
+            },
+            {
+              "kind": "sum",
+              "ref": "{{SourceId}}",
+              "contentType": "stockCount",
+              "sum": "Lines[Item={{Item}}].Counted",
+              "as": "counted"
+            },
+            {
+              "kind": "sum",
+              "ref": "{{SourceId}}",
+              "contentType": "stockCount",
+              "sum": "Lines[Item={{Item}}].Expected",
+              "as": "expected"
+            },
+            {
+              "kind": "value",
+              "value": "{{= let.counted - let.expected }}",
+              "as": "off"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.may",
+              "op": "gt",
+              "value": "0",
+              "message": "The difference of a count is posted by the owner or a supervisor."
+            },
+            {
+              "kind": "state",
+              "ref": "{{SourceId}}",
+              "contentType": "stockCount",
+              "op": "eq",
+              "value": "Open"
+            },
+            {
+              "kind": "field",
+              "field": "let.place",
+              "op": "eq",
+              "value": "{{Location}}"
+            },
+            {
+              "kind": "field",
+              "field": "let.same",
+              "op": "lte",
+              "value": "0"
+            },
+            {
+              "kind": "field",
+              "field": "StockQty",
+              "op": "gte",
+              "value": "{{let.off}}"
+            },
+            {
+              "kind": "field",
+              "field": "StockQty",
+              "op": "lte",
+              "value": "{{let.off}}"
+            }
+          ],
+          "message": "This is not a difference of an open count of this place, or it is posted already. Write anything else as an adjustment, with its reason."
+        },
+        {
+          "name": "taken-for-a-project",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "Issue"
+            },
+            {
+              "kind": "field",
+              "field": "SourceId",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "all": [
+            {
+              "kind": "related",
+              "ref": "{{SourceId}}",
+              "contentType": "project"
+            }
+          ],
+          "message": "What is taken for a project names that project. Write anything else as an adjustment, with its reason."
+        },
+        {
+          "name": "put-back-as-taken",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "IssueBack"
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Level}}",
+              "contentType": "stockLevel",
+              "field": "MoveValue",
+              "as": "value"
+            },
+            {
+              "kind": "field",
+              "ref": "{{SourceId}}",
+              "contentType": "stockMove",
+              "field": "Kind",
+              "as": "kind"
+            },
+            {
+              "kind": "field",
+              "ref": "{{SourceId}}",
+              "contentType": "stockMove",
+              "field": "Level",
+              "as": "level"
+            },
+            {
+              "kind": "field",
+              "ref": "{{SourceId}}",
+              "contentType": "stockMove",
+              "field": "StockQty",
+              "as": "out"
+            },
+            {
+              "kind": "field",
+              "ref": "{{SourceId}}",
+              "contentType": "stockMove",
+              "field": "LevelValue",
+              "as": "outValue"
+            },
+            {
+              "kind": "sum",
+              "contentType": "stockMove",
+              "where": "SourceId={{SourceId}};Kind=IssueBack",
+              "sum": "StockQty",
+              "as": "back"
+            },
+            {
+              "kind": "sum",
+              "contentType": "stockMove",
+              "where": "SourceId={{SourceId}};Kind=IssueBack",
+              "sum": "LevelValue",
+              "as": "backValue"
+            },
+            {
+              "kind": "value",
+              "value": "{{= 0 - let.out - let.back }}",
+              "as": "left"
+            },
+            {
+              "kind": "value",
+              "value": "{{= max(0, round(let.outValue * (let.back + StockQty) / max(0 - let.out, 0.0001), 2) - let.backValue) }}",
+              "as": "share"
+            },
+            {
+              "kind": "value",
+              "value": "{{= round(let.outValue * StockQty / max(0 - let.out, 0.0001), 2) }}",
+              "as": "alone"
+            },
+            {
+              "kind": "value",
+              "value": "{{= min(let.share, let.alone) }}",
+              "as": "least"
+            },
+            {
+              "kind": "value",
+              "value": "{{= max(let.share, min(let.alone, let.outValue - let.backValue)) }}",
+              "as": "most"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.kind",
+              "op": "eq",
+              "value": "Issue"
+            },
+            {
+              "kind": "field",
+              "field": "let.level",
+              "op": "eq",
+              "value": "{{Level}}"
+            },
+            {
+              "kind": "field",
+              "field": "StockQty",
+              "op": "lte",
+              "value": "{{let.left}}",
+              "message": "Only {{let.left}} of what was taken can still be put back."
+            },
+            {
+              "kind": "field",
+              "field": "let.value",
+              "op": "gte",
+              "value": "{{let.least}}"
+            },
+            {
+              "kind": "field",
+              "field": "let.value",
+              "op": "lte",
+              "value": "{{let.most}}"
+            }
+          ],
+          "message": "What is put back names what was taken, and comes back at the value it left with. Write anything else as an adjustment, with its reason."
+        },
+        {
+          "name": "worth-what-is-usual",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "in",
+              "value": "Adjust,Opening"
+            },
+            {
+              "kind": "field",
+              "field": "StockQty",
+              "op": "gt",
+              "value": "0"
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Level}}",
+              "contentType": "stockLevel",
+              "field": "MoveValue",
+              "as": "value"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Level}}",
+              "contentType": "stockLevel",
+              "field": "CostBefore",
+              "as": "average"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Item}}",
+              "contentType": "item",
+              "field": "Cost",
+              "as": "cost"
+            },
+            {
+              "kind": "value",
+              "value": "{{= round(2 * max(let.average + 0, let.cost + 0) * StockQty, 2) + 0.01 }}",
+              "as": "most"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Approval}}",
+              "contentType": "approval",
+              "field": "Action",
+              "as": "action"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Approval}}",
+              "contentType": "approval",
+              "field": "Subject",
+              "as": "subject"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Approval}}",
+              "contentType": "approval",
+              "field": "BusinessDate",
+              "as": "day"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Approval}}",
+              "contentType": "approval",
+              "field": "Amount",
+              "as": "allowed"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "Approval",
+              "op": "notEmpty",
+              "value": "",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.value",
+                  "op": "gt",
+                  "value": "{{let.most}}"
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "let.action",
+              "op": "eq",
+              "value": "StockValue",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.value",
+                  "op": "gt",
+                  "value": "{{let.most}}"
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "let.subject",
+              "op": "eq",
+              "value": "{{Item}}",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.value",
+                  "op": "gt",
+                  "value": "{{let.most}}"
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "let.day",
+              "op": "eq",
+              "value": "{{BusinessDate}}",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.value",
+                  "op": "gt",
+                  "value": "{{let.most}}"
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "field": "let.allowed",
+              "op": "gte",
+              "value": "{{let.value}}",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "let.value",
+                  "op": "gt",
+                  "value": "{{let.most}}"
+                }
+              ]
+            }
+          ],
+          "message": "These goods come in for more than twice their usual cost. That needs an approval from the owner or a supervisor, for this item, this day and at least {{let.value}}."
         },
         {
           "name": "stock-moved",
@@ -13964,9 +17124,35 @@
               "kind": "value",
               "value": "{{= let.sign * let.qty }}",
               "as": "moved"
+            },
+            {
+              "kind": "count",
+              "contentType": "receiptLine",
+              "where": "Level={{Level}};StockSeq={{let.seq}}",
+              "as": "receiptLine"
+            },
+            {
+              "kind": "count",
+              "contentType": "saleLine",
+              "where": "Level={{Level}};StockSeq={{let.seq}}",
+              "as": "saleLine"
             }
           ],
           "all": [
+            {
+              "kind": "field",
+              "field": "let.receiptLine",
+              "op": "lte",
+              "value": "0",
+              "message": "One movement of stock is told by one line, and this one has another line already."
+            },
+            {
+              "kind": "field",
+              "field": "let.saleLine",
+              "op": "lte",
+              "value": "0",
+              "message": "One movement of stock is told by one line, and this one has another line already."
+            },
             {
               "kind": "state",
               "ref": "{{Level}}",
@@ -14137,11 +17323,25 @@
             {
               "kind": "pattern",
               "field": "BusinessDate",
-              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
-              "message": "Business date must be a date written year-month-day."
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
+              "message": "Business date must be a real date, written year-month-day."
             }
           ],
           "message": "Check the date."
+        },
+        {
+          "name": "not-after-today",
+          "when": "Save",
+          "timeZone": "Asia/Manila",
+          "all": [
+            {
+              "kind": "field",
+              "field": "BusinessDate",
+              "op": "lte",
+              "value": "$TODAY"
+            }
+          ],
+          "message": "This is dated {{BusinessDate}}, and that day has not come yet. The clock of this device may be wrong: set its date and time to automatic, open the suite again, then enter this once more."
         },
         {
           "name": "two-places",
@@ -14202,7 +17402,8 @@
           "displayName": "Days to pay",
           "type": "int",
           "validationRules": {
-            "min": 0
+            "min": 0,
+            "max": 3650
           }
         },
         {
@@ -14341,6 +17542,11 @@
           "name": "EnteredBy",
           "displayName": "Sign-in it was entered with",
           "type": "string"
+        },
+        {
+          "name": "Period",
+          "displayName": "Month",
+          "type": "string"
         }
       ],
       "lifecycle": {
@@ -14377,11 +17583,352 @@
             {
               "kind": "pattern",
               "field": "BusinessDate",
-              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
-              "message": "Business date must be a date written year-month-day."
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
+              "message": "Business date must be a real date, written year-month-day."
             }
           ],
           "message": "Check the date."
+        },
+        {
+          "name": "not-after-today",
+          "when": "Save",
+          "timeZone": "Asia/Manila",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Shift",
+              "op": "empty",
+              "value": ""
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "BusinessDate",
+              "op": "lte",
+              "value": "$TODAY"
+            }
+          ],
+          "message": "This is dated {{BusinessDate}}, and that day has not come yet. The clock of this device may be wrong: set its date and time to automatic, open the suite again, then enter this once more."
+        },
+        {
+          "name": "month-of-date",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Period",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "value",
+              "value": "m{{BusinessDate}}",
+              "as": "date"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.date",
+              "op": "gte",
+              "value": "m{{Period}}-01"
+            },
+            {
+              "kind": "field",
+              "field": "let.date",
+              "op": "lte",
+              "value": "m{{Period}}-31"
+            }
+          ],
+          "message": "The month {{Period}} does not hold the date {{BusinessDate}}."
+        },
+        {
+          "name": "month-open",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Period",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "all": [
+            {
+              "kind": "related",
+              "contentType": "periodClose",
+              "where": "Period={{Period}}",
+              "state": "Closed",
+              "negate": true
+            }
+          ],
+          "message": "The month {{Period}} is closed."
+        },
+        {
+          "name": "month-open-for-an-older-page",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Period",
+              "op": "empty",
+              "value": ""
+            }
+          ],
+          "all": [
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-01",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-02",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-03",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-04",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-05",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-06",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-07",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-08",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-09",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-10",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-11",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-12",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-13",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-14",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-15",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-16",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-17",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-18",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-19",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-20",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-21",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-22",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-23",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-24",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-25",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-26",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-27",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-28",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-29",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-30",
+              "negate": true
+            },
+            {
+              "kind": "member",
+              "contentType": "periodClose",
+              "state": "Closed",
+              "value": "{{BusinessDate}}",
+              "of": "{{Period}}-31",
+              "negate": true
+            }
+          ],
+          "message": "The month of {{BusinessDate}} is closed."
         },
         {
           "name": "own-drawer",
@@ -14491,6 +18038,19 @@
           "message": "Money out of the drawer belongs to the day of its shift. Write the date of the paper in the reference or the note."
         },
         {
+          "name": "not-too-large",
+          "when": "Save",
+          "all": [
+            {
+              "kind": "field",
+              "field": "Amount",
+              "op": "lte",
+              "value": "100000000"
+            }
+          ],
+          "message": "A payment can be at most 100,000,000."
+        },
+        {
           "name": "written-once",
           "when": "Save",
           "all": [
@@ -14500,6 +18060,60 @@
             }
           ],
           "message": "A payment is never edited. Void it and enter it again."
+        },
+        {
+          "name": "bill-of-its-supplier",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Receipt",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "Supplier",
+              "op": "eq",
+              "value": "{{Supplier}}",
+              "ref": "{{Receipt}}",
+              "contentType": "receipt"
+            },
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "Receipt",
+              "ref": "{{Receipt}}",
+              "contentType": "receipt"
+            }
+          ],
+          "message": "That bill is of another supplier, or it is not a delivery."
+        },
+        {
+          "name": "kind-of-its-method",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Method",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "{{MethodKind}}",
+              "ref": "{{Method}}",
+              "contentType": "payMethod"
+            }
+          ],
+          "message": "The kind of payment is not that of the method that was chosen."
         },
         {
           "name": "void-in-open-shift",
@@ -14704,13 +18318,13 @@
             {
               "kind": "pattern",
               "field": "EffectiveFrom",
-              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
               "message": "Effective from must be a date written year-month-day."
             },
             {
               "kind": "pattern",
               "field": "ReplacedOn",
-              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
               "message": "Replaced from must be a date written year-month-day."
             },
             {
@@ -14871,6 +18485,11 @@
             "name": "Drop",
             "from": "Asked",
             "to": "Dropped"
+          },
+          {
+            "name": "Clear",
+            "from": "Held",
+            "to": "Dropped"
           }
         ]
       },
@@ -14920,6 +18539,46 @@
             }
           ],
           "message": "Somebody else changed this at the same moment. Look at it again."
+        },
+        {
+          "name": "nobody-left-one",
+          "when": "Transition",
+          "transition": "Take",
+          "all": [
+            {
+              "kind": "count",
+              "contentType": "turn",
+              "where": "Bill={{Bill}}",
+              "state": "Held",
+              "op": "lte",
+              "value": "0",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "Bill",
+                  "op": "notEmpty",
+                  "value": ""
+                }
+              ]
+            },
+            {
+              "kind": "count",
+              "contentType": "turn",
+              "where": "Shift={{Shift}}",
+              "state": "Held",
+              "op": "lte",
+              "value": "0",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "Shift",
+                  "op": "notEmpty",
+                  "value": ""
+                }
+              ]
+            }
+          ],
+          "message": "Somebody left a change on this bill or shift half done. The owner or a supervisor clears it by saving anything on it."
         },
         {
           "name": "own-drawer",
@@ -15083,31 +18742,52 @@
   "roles": {
     "Bookkeeper": {
       "description": "Keeps the books and reads every report",
-      "systemCapabilities": []
+      "systemCapabilities": [
+        "view_sensitive",
+        "view_hidden"
+      ]
     },
     "Cashier": {
       "description": "Sells at the till and takes payments",
-      "systemCapabilities": []
+      "systemCapabilities": [
+        "view_sensitive",
+        "view_hidden"
+      ]
     },
     "Front desk": {
       "description": "Books, checks in and out, posts charges, takes payments",
-      "systemCapabilities": []
+      "systemCapabilities": [
+        "view_sensitive",
+        "view_hidden"
+      ]
     },
     "Housekeeping": {
       "description": "Marks rooms clean or dirty",
-      "systemCapabilities": []
+      "systemCapabilities": [
+        "view_sensitive",
+        "view_hidden"
+      ]
     },
     "Owner": {
       "description": "Sees and does everything in this business",
-      "systemCapabilities": []
+      "systemCapabilities": [
+        "view_sensitive",
+        "view_hidden"
+      ]
     },
     "Stock clerk": {
       "description": "Receives, counts and moves stock",
-      "systemCapabilities": []
+      "systemCapabilities": [
+        "view_sensitive",
+        "view_hidden"
+      ]
     },
     "Supervisor": {
       "description": "Approves voids, refunds, discounts and shift closing",
-      "systemCapabilities": []
+      "systemCapabilities": [
+        "view_sensitive",
+        "view_hidden"
+      ]
     }
   },
   "permissionRules": {
@@ -16464,10 +20144,18 @@
         },
         "Drop": {
           "enabled": true
+        },
+        "Clear": {
+          "enabled": true
         }
       }
     },
     "Stock clerk/account": {
+      "read": {
+        "enabled": true
+      }
+    },
+    "Stock clerk/approval": {
       "read": {
         "enabled": true
       }
@@ -17133,6 +20821,9 @@
           "enabled": true
         },
         "Drop": {
+          "enabled": true
+        },
+        "Clear": {
           "enabled": true
         }
       }

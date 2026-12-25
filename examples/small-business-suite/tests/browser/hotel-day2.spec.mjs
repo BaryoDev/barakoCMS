@@ -38,6 +38,7 @@ await check('late', 'the late check-out is offered with its price', async (hotel
   assert.equal(await button('Charge 560.00', dialog).count(), 0, 'It is offered once.');
   await keep('charged');
   await button('Take payment', dialog).click();
+  await button(/^Exact/, dialog).click();
   await button(/^Save the payment/, dialog).click();
   await closed();
   await button(/^Check out/, main).click();
@@ -108,7 +109,7 @@ await check('party', 'a party on the practice hotel, and a bill on account over 
   await button(/^Save the payment/, dialog).click();
   await sees(/over the credit limit/, dialog);
   await keep('over-limit');
-  await box('Why may it go over the limit?', dialog).fill('Pays every month');
+  await box('Why may it go on account?', dialog).fill('Pays every month');
   await box('Approved by', dialog).selectOption({ index: 1 });
   await save(/^Save the payment/);
   await total.getByText('Left to pay').waitFor();

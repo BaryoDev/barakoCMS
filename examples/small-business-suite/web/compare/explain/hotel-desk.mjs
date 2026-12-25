@@ -28,7 +28,8 @@ export const methodOf = (payType) => MEANS[payType];
 export function hasFigureOutOfBounds(facts, name = '') {
   if (facts && typeof facts === 'object') return Object.entries(facts).some(([key, value]) => hasFigureOutOfBounds(value, Array.isArray(facts) ? name : key));
   if (!/^-?\d+(\.\d+)?$/.test(String(facts))) return false;
-  return isBelow(facts) || (name.includes('percent') && figure(facts).cmp(100) > 0) || (['vat_rate', 'senior_pwd_rate'].includes(name) && figure(facts).cmp(1) > 0);
+  const most = name.includes('percent') ? 100 : ['vat_rate', 'senior_pwd_rate'].includes(name) ? 1 : Infinity;
+  return Number(facts) < 0 || Number(facts) > most; // Not in exact decimals: the name of a room can have more digits than those hold.
 }
 
 /** What the suite refuses gives null. Any other failure is a fault here and is passed on. */
@@ -95,7 +96,16 @@ export class Desk {
     return bill(this.store, { booking });
   }
 
+  /** Nobody has two shifts open on one day, so each one after the first is opened by somebody else, with their own sign-in. */
+  async #comesOnDuty() {
+    const user = { ...OWNER, id: crypto.randomUUID(), name: this.#next('Supervisor') };
+    await this.add('staff', { Name: user.name, Position: 'Supervisor', UserId: user.id });
+    this.ctx.user = user;
+    this.store.user = user;
+  }
+
   async openShift({ drawer = 'Front desk', openingCount, openingCash } = {}) {
+    if (this.ctx.shift) await this.#comesOnDuty();
     this.ctx.shift = (await this.do('openShift', { drawer, openingCount, openingCash: openingCount ? undefined : openingCash ?? 0 })).shift;
     return this.ctx.shift;
   }

@@ -81,6 +81,7 @@ await check('copy', 'a second print says COPY, and a payment is voided by a supe
   await close();
 
   await button(/^Take payment/).click();
+  await button(/^Exact/, dialog).click();
   await button(/^Save the payment/, dialog).click();
   await closed();
   await main.getByRole('table', { name: 'Payments' }).getByRole('button', { name: /^Open/ }).first().click();

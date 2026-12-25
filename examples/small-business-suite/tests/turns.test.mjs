@@ -54,3 +54,23 @@ test('Only who may use a drawer asks for a turn on it', async () => {
   hotel.as(SUPERVISOR);
   await ask(hotel, { Shift: owners });
 });
+
+test('A turn that a clerk left held stops the next save on that bill, until the owner or a supervisor saves something there', async () => {
+  const hotel = await Hotel.open();
+  await hotel.clerkAtWork();
+  const booking = await hotel.book({ nights: 1 });
+  const left = id();
+  await hotel.store.batch([{ op: 'create', contentType: 'turn', id: left, data: { Bill: booking } }, { op: 'transition', id: left, transition: 'Take' }], { key: id() });
+  const byHand = { op: 'transition', id: left, transition: 'Clear' };
+  await assert.rejects(hotel.pay(booking, 100), /left a change on this bill or shift half done\. The owner or a supervisor/);
+  await assert.rejects(hotel.store.batch([byHand], { key: id() }), { status: 403 });
+  assert.deepEqual((await statesOf(hotel, { Bill: booking })).filter((state) => state === 'Held'), ['Held']);
+
+  hotel.as(SUPERVISOR);
+  await hotel.pay(booking, 100);
+  const states = await statesOf(hotel, { Bill: booking });
+  assert.ok(states.length > 2);
+  assert.ok(!states.includes('Held'));
+  hotel.as(CLERK);
+  await hotel.pay(booking, 100);
+});

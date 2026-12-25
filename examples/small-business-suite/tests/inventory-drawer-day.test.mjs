@@ -35,7 +35,7 @@ async function drawer(store, clock) {
   const dated = async (shift, date, more) => {
     const { steps } = await stock.paySupplier(store, pay(shift, more), ctx(owner, { shift }));
     const { data } = steps.find((step) => step.contentType === 'supplierPayment');
-    data.BusinessDate = date;
+    Object.assign(data, { BusinessDate: date, Period: date.slice(0, 7) });
     return steps;
   };
   const payments = async () => (await store.list('supplierPayment')).map((entry) => ({ id: entry.id, state: entry.state, ...entry.data }));

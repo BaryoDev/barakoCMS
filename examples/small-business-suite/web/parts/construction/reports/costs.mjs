@@ -45,7 +45,7 @@ export async function costLedger(store, { project, ...filter }) {
   const reversed = new Set(costs.map(({ data }) => data.Reverses).filter(Boolean));
   const rows = costs.sort((a, b) => compare(a.data.BusinessDate, b.data.BusinessDate) || compare(a.createdAt, b.createdAt)).map(({ id, data }) => ({
     id, project: data.Project, date: data.BusinessDate, kind: data.Kind, workItem: data.WorkItem ?? '', description: data.Description, party: data.Party ?? '', qty: data.Qty, unit: data.Unit, rate: data.Rate,
-    cost: data.Cost, inputVat: data.InputVat, paid: data.Paid, paidFrom: data.PaidFrom, reference: data.Reference ?? '', isReversal: Boolean(data.Reverses), isReversed: reversed.has(id),
+    cost: data.Cost, inputVat: data.InputVat, paid: data.Paid, paidFrom: data.PaidFrom, reference: data.Reference ?? '', enteredBy: data.EnteredBy ?? '', isReversal: Boolean(data.Reverses), isReversed: reversed.has(id),
   }));
   return { rows, byKind: byKind(costs), totals: { cost: money(sumOf(costs)), inputVat: money(sumOf(costs, 'InputVat')), paid: money(sumOf(costs, 'Paid')) }, capped: costs.incomplete };
 }

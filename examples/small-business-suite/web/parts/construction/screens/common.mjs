@@ -1,4 +1,4 @@
-import { html, StatusTag, useLoad, dec, qty, money } from '../../../shell/kit.mjs';
+import { html, Button, Notice, Screen, StatusTag, useLoad, dec, qty, money } from '../../../shell/kit.mjs';
 import { typed } from '../../books/screens/common.mjs';
 
 export { plural, typed, useShown } from '../../books/screens/common.mjs';
@@ -28,6 +28,10 @@ export const percentOf = (rate) => qty(dec(rate ?? 0).mul(dec(100)));
 export const rateOf = (percent) => typed(percent).div(dec(100)).toString();
 
 export const isMine = (store, type) => store.can('create', type);
+
+/** In place of a page whose record is not there, such as an old link or a record of another business. */
+export const NotHere = ({ title, what, navigate, to = 'construction-projects', list = 'All projects' }) => html`<${Screen} title=${title}><${Notice} tone="wait" title=${`This ${what} is not here`} action=${html`<${Button} icon="left" onClick=${() => navigate(to)}>${list}<//>`}>
+  It may belong to another business, or the link is old. Choose it from the list.<//><//>`;
 
 /** Every project as a choice. `states` leaves the others out. */
 export function useProjects(store, states) {

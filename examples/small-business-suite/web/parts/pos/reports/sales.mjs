@@ -7,6 +7,14 @@ import { isMoneyBack, methodName } from '../commands/money.mjs';
 const FINISHED = new Set(['Completed', 'Returned']);
 const MANILA_HOURS = 8;
 export const customerName = (customer) => customer?.Company || [customer?.LastName, customer?.FirstName].filter(Boolean).join(', ') || '';
+/** Who else typed a sale than the cashier whose name is on it, or ''. */
+export const typedBy = (staff, { Cashier, EnteredBy }) => {
+  const by = EnteredBy ? staff.find((person) => person.UserId === EnteredBy) : null;
+  return by && by.id !== Cashier && EnteredBy !== staff.find((person) => person.id === Cashier)?.UserId ? by.Name : '';
+};
+/** "Maria", or "Maria, entered by Noel". */
+export const cashierName = (staff, sale) => [staff.find((person) => person.id === sale.Cashier)?.Name ?? '', typedBy(staff, sale)].filter(Boolean).join(', entered by ');
+
 const hourOf = (instant) => (new Date(instant).getUTCHours() + MANILA_HOURS) % 24;
 
 /** The finished sales of { from, to }, returns among them, and their lines, each line with its sale. */
@@ -60,8 +68,8 @@ export async function salesByCategory(store, range) {
 }
 
 export async function salesByCashier(store, range) {
-  const named = byId(await listAll(store, 'staff'));
-  return salesBy(store, range, (line) => line.sale.Cashier, (id) => ({ cashier: id, name: named.get(id)?.Name ?? '' }));
+  const staff = await listAll(store, 'staff');
+  return salesBy(store, range, (line) => `${line.sale.Cashier}|${typedBy(staff, line.sale)}`, (key, [{ sale }]) => ({ cashier: sale.Cashier, name: cashierName(staff, sale) }));
 }
 
 /**
@@ -130,9 +138,10 @@ export async function discountRegister(store, range) {
 /** Returns, voided sales, dropped tickets and lowered prices: { from, to }. */
 export async function returnsAndVoids(store, range) {
   const { all, lines, capped } = await soldIn(store, range);
-  const staff = byId(await listAll(store, 'staff'));
+  const people = await listAll(store, 'staff');
+  const staff = byId(people);
   const totals = new Map(group(lines, (line) => line.Sale).map(([id, list]) => [id, sumOf(list, 'LineTotal')]));
-  const row = (sale, reason, by, amount) => ({ id: sale.id, number: sale.Number, date: sale.BusinessDate, cashier: staff.get(sale.Cashier)?.Name ?? '', approvedBy: staff.get(by)?.Name ?? '', reason: reason ?? '', amount: stored(amount) });
+  const row = (sale, reason, by, amount) => ({ id: sale.id, number: sale.Number, date: sale.BusinessDate, cashier: cashierName(people, sale), approvedBy: staff.get(by)?.Name ?? '', reason: reason ?? '', amount: stored(amount) });
   const byNumber = (a, b) => cmp(a.number, b.number);
   const returns = all.filter((sale) => sale.Kind === 'Return' && FINISHED.has(sale.state)).map((sale) => row(sale, sale.Reason, sale.ApprovedBy, orZero(totals.get(sale.id)).neg())).sort(byNumber);
   const voids = all.filter((sale) => sale.state === 'Voided').map((sale) => row(sale, sale.VoidReason, sale.VoidedBy, orZero(sale.Total))).sort(byNumber);

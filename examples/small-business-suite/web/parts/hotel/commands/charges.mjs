@@ -7,13 +7,14 @@ import { DISCOUNT_FIELDS, choiceOf, chooseDiscount, discountFields, discountsOf,
 import { isReversal, lineFacts, newLine, replacement, reversedIds, standing, undoLine, withRates } from './lines.mjs';
 import { approval, billOf, lowerPrice, note } from './approvals.mjs';
 import { agreedDiscount, priceAll } from './booking.mjs';
-import { chargeNamed, isDeduction, madeFrom, vatShare } from './deductions.mjs';
+import { chargeNamed, dividedOver, isDeduction, madeFrom, vatShare } from './deductions.mjs';
 import { rateOfNight, staffOf } from './rooms.mjs';
 import { taxTable } from './tax.mjs';
 
 const KINDS = ['Room', 'ExtraBed', 'ExtraBreakfast', 'LateCheckOut', 'Item', 'Function', 'Package', 'Restaurant', 'Other', 'Deduction'];
 const TITLES = { ExtraBed: 'Extra bed', ExtraBreakfast: 'Extra breakfast', LateCheckOut: 'Late check-out', Function: 'Function room', Restaurant: 'Restaurant' };
 const OPEN = ['Reserved', 'InHouse'];
+const BY_THE_NIGHT = ['Room', 'Function', 'ExtraBed', 'ExtraBreakfast'];
 const REOPEN = 'Open the booking again first.';
 const TOO_MANY = 'Too many charges at once. Choose fewer.';
 
@@ -27,23 +28,32 @@ export async function addCharge(store, input, ctx) {
   mustTake(folio.booking, kind);
   const qty = numberFrom(input.qty, 'qty', 'The quantity') ?? dec(1);
   if (qty.cmp(0) <= 0) fail('The quantity must be above zero.', 'qty');
+  mustBeWhole({ Kind: kind, Qty: qty });
 
   const tax = await taxTable(store);
   const base = withRates({ Booking: folio.booking.id, Kind: kind, BusinessDate: today(ctx), Room: input.room, Qty: qty.toNumber() }, tax);
   const priced = await PRICED[kind === 'Item' || kind === 'Package' || kind === 'LateCheckOut' ? kind : 'Typed'](store, input, folio, ctx);
   const line = { ...base, ...priced.line };
-  if (isDeduction(line)) Object.assign(line, chargeNamed(folio, input.takenFrom));
-  if (isDeduction(line)) Object.assign(line, vatShare(folio, line));
+  const [first, ...rest] = isDeduction(line) ? deductionLines(folio, { ...line, ...chargeNamed(folio, input.takenFrom) }) : [line];
   if (!String(line.Description ?? '').trim()) fail('Write what the charge is for.', 'description');
   const discounts = discountsOf(input.discount ?? input.discounts);
-  const chosen = await chooseDiscount(store, line, discounts, tax.on(line.BusinessDate));
+  const chosen = await chooseDiscount(store, first, discounts, tax.on(line.BusinessDate));
   if (discounts.length > 0 && (!chosen.won || (priced.notByLaw && isByLaw(chosen.won)))) {
     fail(`The ${discountWord(discounts[0].kind)} discount does not apply to ${line.Description}.`, 'discount');
   }
-  const steps = [newLine(ctx, chosen.line), ...(priced.more ?? []).map((extra) => newLine(ctx, { ...base, ...extra }))];
+  const steps = [newLine(ctx, chosen.line), ...rest.map((part) => newLine(ctx, part)), ...(priced.more ?? []).map((extra) => newLine(ctx, { ...base, ...extra }))];
   const total = await priceAll(store, steps);
   const notes = await notesFor(store, input, ctx, { line, listed: priced.listed, booking: folio.booking });
   return command(ctx, [...steps, ...notes], { id: steps[0].id, line: steps[0].id, booking: folio.booking.id, total, choice: choiceOf([chosen]) });
+}
+
+/** One line, or one for each setting of rates on the bill when the deduction is from all of it. */
+const deductionLines = (folio, line) => (isBlank(line.TakenFrom) ? dividedOver(folio, line) : [line]).map((part) => ({ ...part, ...vatShare(folio, part) }));
+
+/** The store refuses anything else. A free night is a charge of 0, and not a part of a night. */
+function mustBeWhole({ Kind, Qty, RoomNight }) {
+  if (RoomNight && ['Room', 'Function'].includes(Kind) && !dec(Qty).eq(1)) fail('The charge for a room and a night is for one whole night. Change its price instead.', 'qty');
+  if ([...BY_THE_NIGHT, 'Package'].includes(Kind) && !dec(Qty).eq(dec(Qty).round(0))) fail('Nights, beds, breakfasts and packages are charged in whole numbers.', 'qty');
 }
 
 async function notesFor(store, input, ctx, { line, listed, booking }) {
@@ -74,7 +84,7 @@ const PRICED = {
     const pack = await getOne(store, 'hotelPackage', input.package, 'Choose the package.', 'package');
     if (pack.Inactive) fail(`${pack.Name} is not sold any more.`, 'package');
     const line = { Package: pack.id, Description: input.description || pack.Name, UnitPrice: notBelowZero(priceTyped(input) ?? dec(pack.Price)) };
-    const extra = Math.max(0, (countFrom(input.guests, 'guests', 'The number of guests') ?? 0) - Number(pack.GuestsIncluded ?? 0));
+    const extra = Math.max(0, (countFrom(input.guests, 'guests', 'The number of guests') ?? 0) - included(pack, input.qty || 1));
     const listed = dec(pack.Price);
     if (extra === 0) return { line, listed };
     return { line, listed, more: [extraGuests(pack, extra)] };
@@ -96,6 +106,7 @@ async function extraPrice(store, input, folio, ctx) {
 }
 
 const EXTRA_GUESTS = ', extra guests';
+const included = (pack, packages) => Number(pack.GuestsIncluded ?? 0) * Number(packages);
 export const isExtraGuests = (line) => line.Kind === 'Package' && line.Description.endsWith(EXTRA_GUESTS);
 
 function extraGuests(pack, count) {
@@ -161,9 +172,16 @@ const amountOff = (line) => peso(dec(line.LineTotal).abs());
 
 /** A deduction of the whole bill does not say which charge it was for, so the clerk has to. */
 function leftBehind(folio, gone) {
-  if (gone.every(isDeduction)) return [];
+  if (gone.every(isDeduction)) return otherParts(folio, gone);
   const whole = standing(folio.lines).filter((l) => isDeduction(l) && !l.Sale && isBlank(l.TakenFrom) && !gone.includes(l));
   return whole.map((l) => `The deduction ${l.Description} of ${amountOff(l)} stays on this bill. If it was for this charge, void it too.`);
+}
+
+/** A deduction from the whole bill is one line for each setting of rates, and each of them can be voided alone. */
+function otherParts(folio, gone) {
+  const isPart = (l) => gone.some((one) => isBlank(one.TakenFrom) && isBlank(l.TakenFrom) && l.Description === one.Description && l.MadeOn === one.MadeOn && l.TaxSetting !== one.TaxSetting);
+  const parts = standing(folio.lines).filter((l) => isDeduction(l) && !gone.includes(l) && isPart(l));
+  return parts.map((l) => `Another ${amountOff(l)} of the deduction ${l.Description} stays on this bill, from charges with other rates. If all of it has to go, void it too.`);
 }
 
 export async function correctCharge(store, input, ctx) {
@@ -177,6 +195,9 @@ export async function correctCharge(store, input, ctx) {
   if (!isBlank(change.description)) facts.Description = change.description;
   if (!isBlank(change.kind)) facts.Kind = change.kind;
   let next = { ...lineFacts(line), ...facts };
+  if (next.Kind !== line.Kind && line.RoomNight) fail('This charge belongs to a night and stays what it is. Void it and write another one.', 'kind');
+  if (next.Kind !== line.Kind) Object.assign(next, { Item: null, Package: null });
+  mustBeWhole(next);
   if (change.discount !== undefined) next = (await rediscounted(store, next, change.discount, headsOf(folio), line.Night ?? line.BusinessDate)).line;
   const share = isDeduction(next) ? vatShare(folio, next, isDeduction(line) ? line : null) : { ExemptBack: null, TakenFrom: null };
   const step = replacement(line, ctx, { ...withoutOldDiscount(next), Description: next.Description, ...share });
@@ -200,7 +221,7 @@ async function guestsChanged(store, folio, line, change, ctx, reason) {
   if (line.Kind !== 'Package') fail('Only a package has a number of guests.', 'guests');
   const pack = await getOne(store, 'hotelPackage', line.Package, 'Choose the package.', 'package');
   const had = extraGuestsOf(folio, line);
-  const extra = Math.max(0, countFrom(change.guests, 'guests', 'The number of guests') - Number(pack.GuestsIncluded ?? 0));
+  const extra = Math.max(0, countFrom(change.guests, 'guests', 'The number of guests') - included(pack, isBlank(change.qty) ? line.Qty : change.qty));
   const next = extra === 0 ? [] : [had ? replacement(had, ctx, { Qty: extra }) : replacement(line, ctx, extraGuests(pack, extra))];
   return [...(had ? undoLine(had, ctx, reason) : []), ...next];
 }

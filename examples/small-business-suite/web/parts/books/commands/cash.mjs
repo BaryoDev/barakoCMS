@@ -1,6 +1,6 @@
 // Money out by voucher and money moved to the bank. Each is one paper and one journal entry, posted together.
 import { CODES, MEANS } from '../chart.mjs';
-import { ZERO, amountAboveZero, command, create, dated, dec, fail, find, moneyFrom, needText, openDate, textOf, transition, vatClaimOn } from './common.mjs';
+import { ZERO, amountAboveZero, command, create, dateToUndo, dated, dec, fail, find, moneyFrom, needText, pastDate, textOf, transition, vatClaimOn } from './common.mjs';
 import { checkCodes, journalStep, reversal } from './entries.mjs';
 import { showDate } from '../../../shell/dates.mjs';
 import { staffOf } from '../../hotel/commands/rooms.mjs';
@@ -39,7 +39,7 @@ async function drawerAndDate(store, input, ctx, account) {
   if (day && input.date && input.date !== day && input.date !== ctx.businessDate) {
     fail(`Money out of the drawer belongs to the day of its shift, ${showDate(day)}. Write the date of the paper in the reference or the note.`, 'date');
   }
-  return { shift, date: await openDate(store, day ? { date: day } : input, ctx) };
+  return { shift, date: await pastDate(store, day ? { date: day } : input, ctx) };
 }
 
 /** { date, payee, purpose, paidFrom: 'Cash' or an account code, reference, lines: [{ account, amount, memo, project, fund }] or account and amount, inputVat, approvedBy, approvalReason }: a clerk names who approved a large amount, and why. */
@@ -124,7 +124,7 @@ async function voidPaper(store, input, ctx, { type, id, field, what }) {
   if (paper.state === 'Voided') fail(`This ${what} is already void.`, field);
   if (await isFinal(store, paper.data.Shift)) fail(`The shift of this ${what} is closed, so its report is final. Correct it with a new journal entry dated today.`, field);
   const reason = needText(input.reason, 'Write the reason.', 'reason');
-  const date = await openDate(store, { date: await dayOfShift(store, paper.data.Shift) ?? input.date }, ctx);
+  const date = await dateToUndo(store, paper.data.BusinessDate, { date: await dayOfShift(store, paper.data.Shift) ?? input.date }, ctx);
   const entries = await store.list('journal', { where: { SourceId: paper.id } });
   const [entry] = entries;
   // Another program may have left a paper without its entry, or an entry that is reversed already. The void then sets right what is left.

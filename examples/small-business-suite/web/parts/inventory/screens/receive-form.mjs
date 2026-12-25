@@ -3,7 +3,7 @@ import { staffOf } from '../../hotel/commands/rooms.mjs';
 import { receiveDelivery } from '../commands.mjs';
 import { isBlank, taxOn } from '../commands/common.mjs';
 import { vatFor } from '../commands/purchases.mjs';
-import { ItemPicker, PlaceSelect, above, asOptions, factorOf, holds, inUse, runNumbered, unitOptions } from './common.mjs';
+import { ItemPicker, PlaceSelect, above, asOptions, factorOf, holds, inUse, runNumbered, unitOptions, TheOne } from './common.mjs';
 import { LineList, Narrow, Wide, focusLine, lineTotal, toNextBox } from './lines.mjs';
 import { ItemDialog } from './item-dialog.mjs';
 
@@ -45,7 +45,7 @@ export function ReceiveForm({ store, ctx, run, navigate, order, lists }) {
       const supplier = lists.suppliers.find((s) => s.id === v.supplier);
       const input = { order: order?.id, supplier: v.supplier, location: v.place, supplierInvoice: v.invoice.trim() || undefined, termsDays: v.terms === '' ? undefined : Number(v.terms), receivedBy: v.by || me.value?.id, note: v.note.trim() || undefined, includesVat: registered.value === false || v.vat === 'yes', lines };
       await runNumbered({ run, store }, receiveDelivery, input, (number, r) => ({
-        title: `Delivery ${number} saved, ${money(r.result.total, { currency: true })} owed to ${supplier.Name}`,
+        title: `${TheOne('Delivery', number)} saved, ${money(r.result.total, { currency: true })} owed to ${supplier.Name}`,
         detail: `Stock is up. ${order ? (r.result.orderComplete ? 'The order is complete.' : 'The rest is still to come.') : ''} If a line is wrong, open the delivery and take that line back.`.replace('  ', ' '),
         openLabel: 'Open the delivery', open: () => navigate('inventory-receipt', { id: r.result.id }),
       }));

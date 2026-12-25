@@ -8,7 +8,7 @@ import { ApiStore } from '../web/engine/api-store.mjs';
 import { submit } from '../web/demo/shop.mjs';
 import { levelId } from '../web/parts/inventory/commands/common.mjs';
 import * as stock from '../web/parts/inventory/commands.mjs';
-import { openSuggestions, stockOnHand } from '../web/parts/inventory/reports.mjs';
+import { adjustments, openSuggestions, stockCard, stockOnHand } from '../web/parts/inventory/reports.mjs';
 import * as till from '../web/parts/pos/commands.mjs';
 import { addDays } from '../web/shell/dates.mjs';
 import { saveTaxRates } from '../web/parts/shared/tax-rates.mjs';
@@ -144,18 +144,20 @@ test('A delivery puts into stock the quantity and the cost that are on its line'
   const { run, item, level, place, day, send, onHand } = await start();
   const { id: supplier } = await run('clerk', stock.addSupplier, { name: `Supplier ${id()}` });
   const receipt = id();
+  await send('owner', make('itemUnit', { Item: item, Name: 'box', Factor: 2 }));
   await send('clerk', make('receipt', { Kind: 'Receipt', Supplier: supplier, Location: place, BusinessDate: day }, receipt));
   const deliver = (moved, value, own = id()) => send('clerk', move(level, 'Receive', { MoveQty: moved, GivenValue: value }), make('receiptLine', {
     Receipt: receipt, Supplier: supplier, Item: item, Location: place, BusinessDate: day, Unit: 'box', Factor: 2, Qty: 5, UnitCost: 12, PriceIncludesVat: true, VatRate: 0, Level: level, StockQty: moved,
   }, own), move(level, 'Settle', { Line: own }));
-  await refused(deliver(5, 60), [422], /does not have the quantity/);
+  await refused(deliver(5, 60), [422], /must take all of it into the stock/);
   await refused(deliver(10, 30), [422], /takes the cost that is on the line/);
   await deliver(10, 60);
   assert.deepEqual(await onHand(), [30, 180, 6, 'Ready']);
 });
 
 test('A delivery claims only the VAT rate of its own day, from a supplier who charges VAT, and a return gives back the rate it came with', async () => {
-  const { as, run, item, day, place, send, seen } = await start();
+  const { as, run, day, place, send, seen } = await start();
+  const { id: item } = await run('owner', stock.addItem, { code: `T-${id()}`, name: 'Repair', unit: 'piece', price: 10, cost: 6, trackStock: false });
   const settings = async () => (await as('owner').list('taxSetting')).sort((a, b) => (a.data.EffectiveFrom < b.data.EffectiveFrom ? 1 : -1));
   const before = '2024-01-01';
   if (!(await settings()).some((entry) => entry.data.EffectiveFrom === before)) {
@@ -245,6 +247,40 @@ test('A payment to a supplier is voided by the owner or a supervisor, their own 
   await run('cashier', till.closeShift, { counted: { cash: 0 }, note: 'Test' });
   await refused(undo('owner', fromDrawer), [422], /The shift that paid this is closed/);
   await undo('owner', today);
+});
+
+const onlyServer = { skip: !SUITE_SERVER && 'needs SUITE_SERVER' };
+
+test('A stock movement sent as hidden is seen by the clerk and the owner, in the history and the adjustments, and counts', onlyServer, async () => {
+  const { as, day, item, level, line, onHand, place, send } = await start();
+  const own = id();
+  await send('clerk', move(level, 'Issue', { MoveQty: 5 }), { ...line({ StockQty: -5 }, own), sensitivity: 'Hidden' }, move(level, 'Settle', { Line: own }));
+  assert.deepEqual(await onHand(), [15, 90, 6, 'Ready']);
+  for (const who of ['clerk', 'owner']) {
+    const store = as(who);
+    assert.equal((await store.get(own)).data.StockQty, -5, who);
+    const { rows } = await adjustments(store, { from: day, to: day });
+    assert.deepEqual(rows.filter((row) => row.id === own).map((row) => [row.kind, row.qty, row.alone]), [['Adjust', -5, false]], who);
+    const card = await stockCard(store, { item, location: place, from: day, to: day });
+    assert.deepEqual(card.rows.map((row) => row.in - row.out).sort(), [-5, 20], who);
+  }
+});
+
+test('A stock clerk still gets neither the birth date nor the ID of a customer, nor a type the role may not read', onlyServer, async () => {
+  const { as, send } = await start();
+  const customer = make('customer', { LastName: 'Closed', BirthDate: '1990-01-01', IdNumber: 'X-2' });
+  await send('owner', customer);
+  assert.equal((await as('owner').get(customer.id)).data.IdNumber, 'X-2');
+  const read = async (type, entry) => {
+    const answer = await fetch(`${SUITE_SERVER}/api/contents${entry ? `/${entry}` : `?contentType=${type}`}`, { headers: { authorization: `Bearer ${as('clerk').session.token}` } });
+    return { status: answer.status, text: await answer.text() };
+  };
+  for (const type of ['customer', 'shift', 'payment', 'journal']) assert.doesNotMatch((await read(type)).text, /X-2|1990-01-01|"contentType":"(shift|payment|journal)"/i, type);
+  const { text } = await read('customer', customer.id);
+  assert.doesNotMatch(text, /X-2|1990-01-01/);
+  const shift = (await as('owner').list('shift'))[0].id;
+  const denied = await read('shift', shift);
+  assert.ok([403, 404].includes(denied.status), `answered ${denied.status}`);
 });
 
 async function whoVoided(store, payment) {

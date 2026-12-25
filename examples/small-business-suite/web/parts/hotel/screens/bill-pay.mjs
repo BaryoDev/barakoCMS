@@ -1,4 +1,4 @@
-import { html, Dialog, Form, Stack, Columns, Row, Choice, Select, MoneyInput, TextInput, Button, Facts, Notice, useForm, useAction, dec, money } from '../../../shell/kit.mjs';
+import { html, Dialog, Form, Stack, Columns, Row, Choice, Select, MoneyInput, TextInput, Button, Facts, Notice, useForm, useAction, useRef, dec, money } from '../../../shell/kit.mjs';
 import { takePayment, takeDeposit, useDeposit } from '../commands.mjs';
 import { DrawerChoice } from './drawer.mjs';
 import { AgreedBox, noApproval, runAgreed } from './approver.mjs';
@@ -27,11 +27,13 @@ function Pay({ store, ctx, run, drawer, data, lists, deposit, onClose }) {
   const due = above(totals.balance) ? dec(totals.balance).toFixed(2) : '';
   const methods = inUse(lists.payMethod).filter((m) => m.Kind !== 'FromDeposit' && !(deposit && m.Kind === 'OnCredit'));
   const methodOf = (id) => methods.find((m) => m.id === id);
+  const cashBox = useRef(null);
   const form = useForm({
     initial: { method: (methods.find((m) => m.Kind === 'Cash') ?? methods[0])?.id ?? '', amount: deposit ? '' : due, tendered: '', reference: '', bank: '', chequeNumber: '', reason: '', ...noApproval },
     check: (v) => ({
       amount: readable(v.amount) && !above(v.amount) ? 'Type an amount above zero.' : !deposit && readable(v.amount) && dec(v.amount).cmp(dec(due || 0)) > 0 ? `Only ${money(due)} is left to pay. Take anything more as a deposit.` : '',
-      tendered: v.tendered && readable(v.tendered) && readable(v.amount) && dec(v.tendered).cmp(dec(v.amount)) < 0 && 'This is less than the amount to pay. Lower the amount to pay for a part payment.',
+      // The box starts empty, so that Enter right after the window opened saves nothing.
+      tendered: methodOf(v.method)?.Kind === 'Cash' && !above(v.tendered) ? 'Type the cash received, or press Exact.' : readable(v.tendered) && readable(v.amount) && dec(v.tendered).cmp(dec(v.amount)) < 0 && 'This is less than the amount to pay. Lower the amount to pay for a part payment.',
       reference: methodOf(v.method)?.NeedsReference && !v.reference.trim() && 'Type the reference number.',
       chequeNumber: methodOf(v.method)?.Kind === 'Cheque' && !v.chequeNumber.trim() && 'Type the cheque number.',
     }),
@@ -49,6 +51,7 @@ function Pay({ store, ctx, run, drawer, data, lists, deposit, onClose }) {
   const v = form.values;
   const method = methodOf(v.method);
   const list = methods.map((m) => ({ value: m.id, label: m.Name }));
+  const exact = () => { form.set({ tendered: v.amount }); cashBox.current?.focus(); };
   const change = method?.Kind === 'Cash' && readable(v.tendered) && readable(v.amount) ? dec(v.tendered).sub(dec(v.amount)) : null;
   return html`<${Dialog} open title=${deposit ? 'Take a deposit' : 'Take payment'} onClose=${onClose}>
     <${Form} form=${form} big submitLabel=${deposit ? 'Save the deposit' : 'Save the payment'} hotkey="F9" onCancel=${onClose}><${Stack}>
@@ -57,14 +60,14 @@ function Pay({ store, ctx, run, drawer, data, lists, deposit, onClose }) {
       ${list.length <= 6 ? html`<${Choice} label="Paid by" required options=${list} ...${form.field('method')} />` : html`<${Select} label="Paid by" required options=${list} ...${form.field('method')} />`}
       <${MoneyInput} label=${deposit ? 'Deposit' : 'Amount to pay'} big required min="0" autoFocus=${deposit} ...${form.field('amount')} />
       ${method?.Kind === 'Cash' && html`<div>
-        <${MoneyInput} label="Cash received" min="0" hint="Fill this in to see the change." ...${form.field('tendered')} />
-        ${readable(v.amount) && above(v.amount) && html`<div style=${{ marginTop: 'var(--gap)' }}><${Row}>${likelyCash(v.amount).map((x) => html`<button type="button" class="chip" key=${x} aria-pressed=${v.tendered === x ? 'true' : 'false'} onClick=${() => form.set({ tendered: x })}>${money(x).replace('.00', '')}</button>`)}<//></div>`}
+        <${MoneyInput} label="Cash received" big autoFocus=${!deposit} inputRef=${cashBox} min="0" ...${form.field('tendered')} />
+        ${readable(v.amount) && above(v.amount) && html`<div style=${{ marginTop: 'var(--gap)' }}><${Row}><${Button} hotkey="F8" onClick=${exact}>Exact<//>${likelyCash(v.amount).slice(1).map((x) => html`<button type="button" class="chip" key=${x} aria-pressed=${v.tendered === x ? 'true' : 'false'} onClick=${() => form.set({ tendered: x })}>${money(x).replace('.00', '')}</button>`)}<//></div>`}
       </div>`}
       ${change && change.cmp(0) >= 0 && html`<p role="status" style=${{ fontSize: '1.5rem', fontWeight: 650 }}>Change ${money(change, { currency: true })}</p>`}
       ${method?.Kind === 'Cheque' && html`<${Columns} min=${170}><${TextInput} label="Bank" ...${form.field('bank')} /><${TextInput} label="Cheque number" required ...${form.field('chequeNumber')} /><//>`}
       ${method && !['Cash', 'Cheque'].includes(method.Kind) && html`<${TextInput} label="Reference number" required=${Boolean(method.NeedsReference)} ...${form.field('reference')} />`}
       ${method?.Kind === 'OnCredit' && html`<${Notice} tone="info" title="No money is received now">The amount is written to the guest's account and shows under the guest ledger.<//>`}
-      ${/* Only the command knows what is already owed, so the box shows once it says that the limit is passed. */ method?.Kind === 'OnCredit' && html`<${AgreedBox} ...${{ store, ctx, form, staff: lists.staff }} when=${false} reasonLabel="Why may it go over the limit?" />`}
+      ${/* Only the command knows what is already owed, so the box shows once it says that the limit is passed. */ method?.Kind === 'OnCredit' && html`<${AgreedBox} ...${{ store, ctx, form, staff: lists.staff }} when=${false} reasonLabel="Why may it go on account?" />`}
     <//><//>
   <//>`;
 }

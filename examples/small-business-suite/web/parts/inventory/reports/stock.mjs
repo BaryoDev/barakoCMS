@@ -1,6 +1,6 @@
 // What is on hand, what it is worth, how it got there, and what to buy.
 import { ZERO, byId, dec, flat, getOne, has, isBlank, levelId, listAll, orZero, stored, sumOf } from '../commands/common.mjs';
-import { movements, onHand } from '../ledger.mjs';
+import { CORRECTIONS, movements, onHand, withoutCounterpart } from '../ledger.mjs';
 
 const plain = ({ item, location, qty, value, average }) => ({
   item: item.id, code: item.Code, name: item.Name, unit: item.Unit, category: item.Category ?? null, price: item.Price ?? null, location: location.id, place: location.Name,
@@ -151,13 +151,14 @@ export async function checkStock(store) {
   return { checked: levels.length, movements: moves.length, rows, capped: Boolean(levels.capped || moves.capped) };
 }
 
-/** Adjustments, own use and count differences: { from, to }. */
+/** Adjustments, own use, count differences, and with `alone` every movement that names something that is not there: { from, to }. */
 export async function adjustments(store, { from, to }) {
   const [moves, items] = await Promise.all([movements(store, { from, to }), listAll(store, 'item')]);
   const named = byId(items);
-  const rows = moves.filter((move) => ['Adjust', 'Count', 'Issue', 'IssueBack'].includes(move.kind)).sort((a, b) => (a.date + a.at < b.date + b.at ? -1 : 1));
+  const alone = await withoutCounterpart(store, moves);
+  const rows = moves.filter((move) => CORRECTIONS.has(move.kind) || alone.has(move.id)).sort((a, b) => (a.date + a.at < b.date + b.at ? -1 : 1));
   const shown = rows.map((move) => ({
-    id: move.id, date: move.date, kind: move.kind, reason: move.reason, note: move.note, name: named.get(move.item)?.Name ?? '', qty: move.qty.toNumber(), value: stored(move.value),
+    id: move.id, date: move.date, kind: move.kind, alone: alone.has(move.id), reason: move.reason, note: move.note, name: named.get(move.item)?.Name ?? '', qty: move.qty.toNumber(), value: stored(move.value),
   }));
   return { rows: shown, total: stored(sumOf(rows, 'value')), capped: moves.capped };
 }

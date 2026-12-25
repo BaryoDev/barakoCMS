@@ -87,8 +87,8 @@ export function tenderSteps(ctx, shift, paid, { sale, customer, seq }) {
   return paid.map((one, index) => paymentStep(ctx, shift, { ...one, sale, customer, seq: seq + index, kind: one.method.Kind === 'OnCredit' ? 'OnAccount' : 'Payment' }));
 }
 
-/** Money received less money given back. A sale on account is not money, and neither is taking goods off an account. */
-export const moneyIn = (payments) => sumOf(payments.filter((p) => p.state === 'Posted' && p.MethodKind !== 'OnCredit'), (p) => (isMoneyBack(p) ? dec(p.Amount).neg() : p.Amount));
+/** Money received less money given back. A sale on account is not money, neither is taking goods off an account, nor the use of a deposit that is already counted. */
+export const moneyIn = (payments) => sumOf(payments.filter((p) => p.state === 'Posted' && !['OnCredit', 'FromDeposit'].includes(p.MethodKind)), (p) => (isMoneyBack(p) ? dec(p.Amount).neg() : p.Amount));
 
 /**
  * A sale with everything that belongs to it, its returns included: { sale, lines, payments, returns: [{ sale, lines, payments }] }.
@@ -128,13 +128,16 @@ export async function openAccounts(store, { customer, date } = {}) {
   return Object.assign(rows, { capped: credits.capped });
 }
 
-/** What a customer may still buy on account, or null when there is no limit. It is below zero when more is owed than the limit. */
+/** What a customer may still buy on account, or null while no limit is set. It is below zero when more is owed than the limit. */
 export const creditLeft = (customer, owed) => (isBlank(customer.CreditLimit) ? null : dec(customer.CreditLimit).sub(owed));
 
-/** How much of `more` goes over the limit and needs an approval, { amount, text }, or null. Refused outright where the shop does not allow it. */
+/**
+ * How much of `more` needs an approval, { amount, text }, or null: what goes over the limit, or all of it while there is no limit.
+ * Over a limit it is refused outright where the shop does not allow it.
+ */
 export function withinCredit({ settings, customer, owed, more }) {
   const left = creditLeft(customer, owed);
-  if (!left) return null;
+  if (!left) return { amount: more, text: `This customer has no credit limit yet, and buys for ${peso(more)} on account.` };
   const over = more.sub(left);
   if (over.cmp(0) <= 0) return null;
   const text = `This is ${peso(over)} over the credit limit of ${peso(customer.CreditLimit)}.`;

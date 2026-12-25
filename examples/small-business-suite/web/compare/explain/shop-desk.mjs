@@ -7,11 +7,14 @@ import { create } from '../../parts/inventory/commands/common.mjs';
 import * as stock from '../../parts/inventory/commands.mjs';
 import { purchaseOrders, stockCard } from '../../parts/inventory/reports.mjs';
 import * as till from '../../parts/pos/commands.mjs';
+import { shiftReport } from '../../parts/pos/reports.mjs';
 
 const OWNER = { id: '30000000-0000-4000-8000-000000000001', name: 'Sample owner', roles: ['Owner'] };
 /** Voiding a sale takes a second person. */
 const SECOND = { ...OWNER, id: '30000000-0000-4000-8000-000000000002', name: 'Sample supervisor' };
 const DAY = '2026-03-05';
+/** The highest limit there is. Without a limit the owner has to approve every sale on account. */
+const CREDIT_LIMIT = 10_000_000;
 const MEANS = { cash: 'Cash', credit_card: 'Card', credit: 'OnCredit' };
 
 export const number = (value) => dec(value).toNumber();
@@ -80,7 +83,14 @@ export class Shop {
     })).id;
   }
 
-  /** The shift of this cashier on the day the shop is at. Each works in a shift opened with their own sign-in. */
+  /** Counted at what the drawer should hold, so nothing is over or short. */
+  async #closeShift(row, user) {
+    const { expectedCash } = await shiftReport(this.store, { shift: row.shift });
+    await this.do(till.closeShift, { shift: row.shift, counted: { cash: expectedCash } }, user);
+    row.isClosed = true;
+  }
+
+  /** The shift of this cashier on the day the shop is at. Each works in a shift opened with their own sign-in, and closes the one before it first. */
   async openShift(cashier = OWNER.name) {
     const key = `${this.day}|${cashier}`;
     if (!this.staff.has(cashier)) {
@@ -90,6 +100,7 @@ export class Shop {
     const { id, user } = this.staff.get(cashier);
     this.#till = user;
     if (!this.shifts.has(key)) {
+      for (const row of this.shifts.values()) if (row.cashier === cashier && !row.isClosed) await this.#closeShift(row, user);
       const { shift } = await this.do(till.openShift, { drawer: key, cashier: id, openingCash: 0 }, user);
       this.shifts.set(key, { shift, day: this.day, cashier });
     }
@@ -97,11 +108,16 @@ export class Shop {
   }
 
   async customer(data = {}) {
-    return this.add('customer', { LastName: 'Sample', ...data });
+    return this.add('customer', { LastName: 'Sample', CreditLimit: CREDIT_LIMIT, ...data });
   }
 
   sell(lines, { payType = 'cash', customer, ...more } = {}) {
     return this.do(till.sell, { lines, customer, payments: [{ method: MEANS[payType] ?? MEANS.cash }], ...more }, this.#till);
+  }
+
+  /** On account while the owner is at the till, who also agrees to what goes over the limit. */
+  sellOnAccount(lines, customer) {
+    return this.sell(lines, { payType: 'credit', customer, approvedBy: this.staff.get(OWNER.name).id });
   }
 
   voidSale(sale) {

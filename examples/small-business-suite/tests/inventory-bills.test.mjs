@@ -63,7 +63,7 @@ async function start(vat) {
   assert.equal(tax.data.VatRegistered, vat);
   const supplier = async (chargesVat = true) => (await run(stock.addSupplier, { name: `S ${id()}`, chargesVat })).id;
   const goods = async (more) => (await run(stock.addItem, { code: `B-${id()}`, name: 'Soap', unit: 'piece', price: 112, cost: 56, ...more })).id;
-  const [seller, item] = [await supplier(), await goods()];
+  const [seller, item] = [await supplier(), await goods({ trackStock: false })];
 
   /** Ten pieces at 56.00 with VAT on top, unless the paper says otherwise. */
   const paper = async (line, head = {}) => {

@@ -335,8 +335,8 @@
      "name": "dates",
      "when": "Save",
      "all": [
-      {"kind":"pattern","field":"EffectiveFrom","value":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$","message":"Effective from must be a date written year-month-day."},
-      {"kind":"pattern","field":"ReplacedOn","value":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$","message":"Replaced from must be a date written year-month-day."},
+      {"kind":"pattern","field":"EffectiveFrom","value":"^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$","message":"Effective from must be a date written year-month-day."},
+      {"kind":"pattern","field":"ReplacedOn","value":"^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$","message":"Replaced from must be a date written year-month-day."},
       {
        "kind": "field",
        "field": "ReplacedOn",
@@ -629,6 +629,7 @@
    },
    "uniqueness": [
     {"name":"OneOpenShiftPerDrawer","fields":["Drawer"],"whenState":"Open"},
+    {"name":"OneOpenShiftPerPersonAndDay","fields":["Cashier","BusinessDate"],"whenState":"Open"},
     {"name":"OneUsePerApproval","fields":["Approval"]}
    ],
    "rules": [
@@ -636,7 +637,7 @@
      "name": "dates",
      "when": "Save",
      "all": [
-      {"kind":"pattern","field":"BusinessDate","value":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$","message":"Business date must be a date written year-month-day."}
+      {"kind":"pattern","field":"BusinessDate","value":"^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$","message":"Business date must be a date written year-month-day."}
      ],
      "message": "Check the date."
     },
@@ -673,7 +674,7 @@
         {"kind":"field","field":"Approval","op":"empty","value":""}
        ]
       },
-      {"kind":"field","field":"BusinessDate","op":"lte","value":"$TODAY+1d"}
+      {"kind":"field","field":"BusinessDate","op":"lte","value":"$TODAY"}
      ],
      "message": "A shift is opened for today. An earlier day needs an approval from the owner or a supervisor. Check the date of this device."
     },
@@ -888,7 +889,7 @@
      "name": "dates",
      "when": "Save",
      "all": [
-      {"kind":"pattern","field":"BusinessDate","value":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$","message":"Business date must be a date written year-month-day."}
+      {"kind":"pattern","field":"BusinessDate","value":"^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$","message":"Business date must be a date written year-month-day."}
      ],
      "message": "Check the date."
     },
@@ -1128,11 +1129,26 @@
     {
      "name": "for-a-booking-or-a-sale",
      "when": "Save",
-     "if": [
-      {"kind":"field","field":"Booking","op":"empty","value":""}
-     ],
      "all": [
-      {"kind":"field","field":"Sale","op":"notEmpty","value":""}
+      {
+       "kind": "field",
+       "field": "Sale",
+       "op": "notEmpty",
+       "value": "",
+       "if": [
+        {"kind":"field","field":"Booking","op":"empty","value":""}
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "Sale",
+       "op": "empty",
+       "value": "",
+       "message": "Money is for one thing: a bill or a sale, not both. Save two payments.",
+       "if": [
+        {"kind":"field","field":"Booking","op":"notEmpty","value":""}
+       ]
+      }
      ],
      "message": "Money is taken for something. Choose the booking or the sale it is for."
     },
@@ -1194,6 +1210,7 @@
       {"kind":"value","value":"{{= let.taken - let.returned }}","as":"left"}
      ],
      "all": [
+      {"kind":"field","field":"Kind","op":"ne","value":"DepositUse","message":"The deposits of a layaway already count when it is handed over. They are not used a second time."},
       {"kind":"state","ref":"{{Sale}}","contentType":"sale","op":"eq","value":"Open","message":"These goods were already handed over. Return them instead."},
       {"kind":"field","field":"RefundOf","op":"notEmpty","value":"","message":"Say which deposit is given back."},
       {"kind":"field","field":"let.left","op":"gte","value":"{{Amount}}"}
@@ -1445,6 +1462,28 @@
      "message": "This is {{let.over}} over the credit limit of {{let.limit}}. It needs the approval of the owner or a supervisor, for at least that amount."
     },
     {
+     "name": "on-account-without-a-limit",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Payment"},
+      {"kind":"field","field":"MethodKind","op":"eq","value":"OnCredit"},
+      {"kind":"field","field":"Booking","op":"notEmpty","value":""},
+      {"kind":"field","ref":"{{Customer}}","contentType":"customer","field":"CreditLimit","op":"empty","value":""}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"Action","as":"action"},
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"Subject","as":"subject"},
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"Amount","as":"most"}
+     ],
+     "all": [
+      {"kind":"field","field":"Approval","op":"notEmpty","value":""},
+      {"kind":"field","field":"let.action","op":"eq","value":"CreditLimit"},
+      {"kind":"field","field":"let.subject","op":"eq","value":"{{Booking}}"},
+      {"kind":"field","field":"let.most","op":"gte","value":"{{Amount}}"}
+     ],
+     "message": "This customer has no credit limit yet. PHP {{Amount}} on account needs the approval of the owner or a supervisor."
+    },
+    {
      "name": "to-a-room",
      "when": "Save",
      "if": [
@@ -1534,7 +1573,7 @@
      "name": "dates",
      "when": "Save",
      "all": [
-      {"kind":"pattern","field":"BusinessDate","value":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}
+      {"kind":"pattern","field":"BusinessDate","value":"^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$"}
      ],
      "message": "Business date must be a date written year-month-day."
     },
@@ -1566,11 +1605,30 @@
     {
      "name": "written-by-the-caller",
      "when": "Save",
-     "if": [
-      {"kind":"field","field":"Staff","op":"notEmpty","value":""}
+     "let": [
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER","as":"known"}
      ],
      "all": [
-      {"kind":"field","ref":"{{Staff}}","contentType":"staff","field":"UserId","op":"eq","value":"$CURRENT_USER"}
+      {
+       "kind": "field",
+       "ref": "{{Staff}}",
+       "contentType": "staff",
+       "field": "UserId",
+       "op": "eq",
+       "value": "$CURRENT_USER",
+       "if": [
+        {"kind":"field","field":"Staff","op":"notEmpty","value":""}
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "Staff",
+       "op": "notEmpty",
+       "value": "",
+       "if": [
+        {"kind":"field","field":"let.known","op":"gt","value":"0"}
+       ]
+      }
      ],
      "message": "A note is written in your own name."
     },
@@ -1618,7 +1676,8 @@
     "transitions": [
      {"name":"Take","from":"Asked","to":"Held"},
      {"name":"Done","from":"Held","to":"Done"},
-     {"name":"Drop","from":"Asked","to":"Dropped"}
+     {"name":"Drop","from":"Asked","to":"Dropped"},
+     {"name":"Clear","from":"Held","to":"Dropped"}
     ]
    },
    "uniqueness": [
@@ -1640,6 +1699,36 @@
       {"kind":"field","field":"let.since","op":"lte","value":"{{= After + 1 }}"}
      ],
      "message": "Somebody else changed this at the same moment. Look at it again."
+    },
+    {
+     "name": "nobody-left-one",
+     "when": "Transition",
+     "transition": "Take",
+     "all": [
+      {
+       "kind": "count",
+       "contentType": "turn",
+       "where": "Bill={{Bill}}",
+       "state": "Held",
+       "op": "lte",
+       "value": "0",
+       "if": [
+        {"kind":"field","field":"Bill","op":"notEmpty","value":""}
+       ]
+      },
+      {
+       "kind": "count",
+       "contentType": "turn",
+       "where": "Shift={{Shift}}",
+       "state": "Held",
+       "op": "lte",
+       "value": "0",
+       "if": [
+        {"kind":"field","field":"Shift","op":"notEmpty","value":""}
+       ]
+      }
+     ],
+     "message": "Somebody left a change on this bill or shift half done. The owner or a supervisor clears it by saving anything on it."
     },
     {
      "name": "own-drawer",
@@ -1683,27 +1772,45 @@
  "roles": {
   "Owner": {
    "description": "Sees and does everything in this business",
-   "systemCapabilities": []
+   "systemCapabilities": [
+    "view_sensitive",
+    "view_hidden"
+   ]
   },
   "Supervisor": {
    "description": "Approves voids, refunds, discounts and shift closing",
-   "systemCapabilities": []
+   "systemCapabilities": [
+    "view_sensitive",
+    "view_hidden"
+   ]
   },
   "Front desk": {
    "description": "Books, checks in and out, posts charges, takes payments",
-   "systemCapabilities": []
+   "systemCapabilities": [
+    "view_sensitive",
+    "view_hidden"
+   ]
   },
   "Cashier": {
    "description": "Sells at the till and takes payments",
-   "systemCapabilities": []
+   "systemCapabilities": [
+    "view_sensitive",
+    "view_hidden"
+   ]
   },
   "Housekeeping": {
    "description": "Marks rooms clean or dirty",
-   "systemCapabilities": []
+   "systemCapabilities": [
+    "view_sensitive",
+    "view_hidden"
+   ]
   },
   "Bookkeeper": {
    "description": "Keeps the books and reads every report",
-   "systemCapabilities": []
+   "systemCapabilities": [
+    "view_sensitive",
+    "view_hidden"
+   ]
   }
  },
  "permissionRules": {
@@ -2195,6 +2302,9 @@
     },
     "Drop": {
      "enabled": true
+    },
+    "Clear": {
+     "enabled": true
     }
    }
   },
@@ -2213,6 +2323,9 @@
      "enabled": true
     },
     "Drop": {
+     "enabled": true
+    },
+    "Clear": {
      "enabled": true
     }
    }
@@ -2288,7 +2401,8 @@
   "turn": [
    "Take",
    "Done",
-   "Drop"
+   "Drop",
+   "Clear"
   ]
  }
 }

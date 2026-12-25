@@ -45,7 +45,7 @@ test('A sale on account leaves less for a stay, and the customer\'s own days to 
 
 test('What a merged entry owes counts for the one that stays', async () => {
   const { shop, customer, buy } = await both();
-  const old = await shop.add('customer', { LastName: 'Digal' });
+  const old = await shop.add('customer', { LastName: 'Digal', CreditLimit: 5000 });
   await shop.run(till.sell, { customer: old, lines: [shop.line('sack', 8)], payments: [shop.pay('OnCredit')] });
   shop.as('owner');
   await shop.run(hotel.mergeCustomers, { keep: customer, merge: old, reason: 'Same person' });

@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { ACCOUNTS, CODES } from '../web/parts/books/chart.mjs';
 import * as books from '../web/parts/books/commands.mjs';
 import * as reports from '../web/parts/books/reports.mjs';
-import { daysLeft } from '../web/parts/books/screens/posting.mjs';
+import { daysLeft, postWholeDay } from '../web/parts/books/screens/posting.mjs';
 import { addCost } from '../web/parts/construction/commands.mjs';
 import { withApproval } from '../web/parts/shared/approval.mjs';
-import { journalOf, newBusiness, refusedByStore } from './books-helper.mjs';
+import { inBooks, journalOf, newBusiness, refusedByStore } from './books-helper.mjs';
 import { signedProject } from './construction-helper.mjs';
 import { inTurn } from '../web/parts/shared/turns.mjs';
 
@@ -53,13 +53,13 @@ test('The store holds the ledger rules even when no command is used', async () =
   wrongMonth.data.Period = '2026-04';
   await refusedByStore(store, [wrongMonth], 422, /2026-04 does not hold the date 2026-03-10/);
   const twice = () => journalOf([[CODES.cash, 100, 0], [CODES.otherIncome, 0, 100]], { key: 'manual:once' });
-  await store.batch([twice()]);
+  await store.batch(inBooks([twice()]));
   await refusedByStore(store, [twice()], 409, /PostedOnce/);
 });
 
 test('The last day of every month is a day of that month', async () => {
   const { store } = await newBusiness();
-  for (const date of ['2026-01-31', '2026-02-28', '2028-02-29', '2026-04-30', '2026-12-31']) await store.batch([journalOf([[CODES.cash, 1, 0], [CODES.otherIncome, 0, 1]], { date })]);
+  for (const date of ['2026-01-31', '2026-02-28', '2024-02-29', '2025-04-30', '2025-12-31']) await store.batch(inBooks([journalOf([[CODES.cash, 1, 0], [CODES.otherIncome, 0, 1]], { date })]));
   assert.equal((await store.list('journal')).length, 5);
 });
 
@@ -73,7 +73,7 @@ test('A reversal is the exact opposite, happens once, and leaves the entries of 
   await assert.rejects(() => business.do(books.reverseEntry, { entry: id, reason: 'Again' }), /already reversed/);
   await assert.rejects(() => business.do(books.reverseEntry, { entry: reversal.id, reason: 'Again' }), /itself a reversal/);
   const step = journalOf([[CODES.guestLedger, 100, 0], [CODES.roomIncome, 0, 100]], { origin: 'Hotel', key: 'hotel:2026-03-10:1' });
-  await business.store.batch([step]);
+  await business.store.batch(inBooks([step]));
   await assert.rejects(() => business.do(books.reverseEntry, { entry: step.id, reason: 'No' }), /posted by the hotel part/);
 });
 
@@ -147,7 +147,7 @@ test('The year end leaves every income and expense account at zero and moves the
 });
 
 test('1,000 random entries keep the trial balance equal and the balance sheet balanced', async () => {
-  const business = await newBusiness();
+  const business = await newBusiness({ date: '2026-10-01' });
   const [{ id: TaxSetting }] = await business.store.list('taxSetting');
   let seed = 20260310;
   const next = (below) => { seed = (seed * 48271) % 2147483647; return seed % below; };
@@ -162,7 +162,7 @@ test('1,000 random entries keep the trial balance equal and the balance sheet ba
       const step = journalOf([...cents.map((value) => [code(), value / 100, 0]), [code(), 0, sum / 100]], { date });
       return { ...step, data: { ...step.data, TaxSetting } };
     });
-    await business.store.batch(steps);
+    await business.store.batch(inBooks(steps));
   }
   const trial = await reports.trialBalance(business.store);
   assert.equal((await business.store.list('journal')).length, 1000);
@@ -237,7 +237,7 @@ test('A clerk pays out a large amount only with the approval of a supervisor, wh
 
 test('Days of a closed month that are not in the books are listed, marked as closed', async () => {
   const business = await newBusiness({ date: '2026-01-05' });
-  await business.store.batch([journalOf([[CODES.cash, 5, 0], [CODES.otherIncome, 0, 5]], { date: '2026-01-05' })]);
+  await business.store.batch(inBooks([journalOf([[CODES.cash, 5, 0], [CODES.otherIncome, 0, 5]], { date: '2026-01-05' })]));
   const { project } = await signedProject(business);
   business.at('2026-02-03');
   await business.do(addCost, { project, kind: 'Material', description: 'Cement', qty: 1, rate: 500, paidFrom: 'Cash', date: '2026-01-20' });
@@ -249,4 +249,6 @@ test('Days of a closed month that are not in the books are listed, marked as clo
   const rows = await daysLeft(counting, { from: '2026-01-01', to: '2026-02-28' }, { ...business.ctx, tenant: null });
   assert.ok(asked < 20, `59 days are read together, not one by one: ${asked} questions`);
   assert.deepEqual(rows, [{ date: '2026-01-20', closed: true, parts: ['Projects'], total: 500 }, { date: '2026-02-03', closed: false, parts: ['Projects'], total: 200 }]);
+  assert.deepEqual((await business.do(postWholeDay, { date: '2026-02-03' })).parts, ['Projects']);
+  assert.equal((await daysLeft(store, { from: '2026-02-01', to: '2026-02-28' }, { ...business.ctx, tenant: null })).length, 0);
 });

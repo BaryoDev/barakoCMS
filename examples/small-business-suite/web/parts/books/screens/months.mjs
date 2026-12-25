@@ -8,14 +8,14 @@ import { postDays } from './post.mjs';
 
 /** The oldest month that is over and still open, with the days of it that are not in the books. */
 async function readMonths(store, ctx) {
-  const { rows, capped } = await months(store);
+  const { rows, capped, wrongDates } = await months(store);
   const now = monthOf(ctx.businessDate);
   const next = rows.find((row) => !row.closed && row.period < now)?.period ?? null;
   // The empty months since the last entry are closed with it, so a day in one of them is looked for as well.
   const before = rows.findLast((row) => row.period < next)?.period;
   const left = next ? await daysLeft(store, { from: before ? addDays(lastDayOf(before), 1) : `${next}-01`, to: lastDayOf(next) }, ctx) : [];
   const empty = next ? emptyMonths(rows.map((row) => row.period), next) : [];
-  return { rows: [...rows].reverse(), next, left, empty, last: rows.findLast((row) => row.closed)?.period ?? null, year: await yearToClose(store, ctx), now, capped };
+  return { rows: [...rows].reverse(), next, left, empty, last: rows.findLast((row) => row.closed)?.period ?? null, year: await yearToClose(store, ctx), now, capped, wrongDates };
 }
 
 /** A day of the last closed month that was sold or changed after it was closed. The reports of that month are short of it. */
@@ -26,6 +26,11 @@ function ClosedWithout({ store, ctx, last }) {
   return html`<${Notice} tone="bad" title=${`${plural(value.length, 'day')} of ${name} not in the books, and ${name} is closed`}>
     ${value.map((day) => `${showDate(day.date)}, from ${day.parts.join(' and ')}`).join('; ')}. The owner reopens ${name}, the days are posted, and it is closed again.<//>`;
 }
+
+/** An earlier edition took dates that do not exist. A month cannot be closed around such an entry. */
+const WrongDates = ({ entries, navigate }) => (entries.length === 0 ? null : html`<${Notice} tone="bad" title=${`${plural(entries.length, 'entry', 'entries')} with a date that is not a day of the calendar`}>
+  Reverse ${entries.length === 1 ? 'it' : 'each of them'}, then write it again with the right date. The month cannot be closed before that.
+  <ul>${entries.map((entry) => html`<li key=${entry.id}><${Button} quiet onClick=${() => navigate('books-journal', { id: entry.id })}>${entry.number}, dated ${entry.date}<//></li>`)}</ul><//>`);
 
 const LeftList = ({ days, onOpen }) => html`<ul>${days.map((day) => html`<li key=${day.date}><${Button} quiet onClick=${() => onOpen(day.date)}>${showDate(day.date)}, from ${day.parts.join(' and ')}<//></li>`)}</ul>`;
 
@@ -79,12 +84,13 @@ export function MonthsScreen({ store, ctx, run, navigate }) {
   const columns = ({ last, now }) => [
     { key: 'period', title: 'Month', render: (row) => monthName(row.period) }, { key: 'entries', title: 'Entries', type: 'number' },
     { key: 'closed', title: 'Status', value: (row) => (row.closed ? 'Closed' : 'Open'), render: (row) => (row.closed ? html`<${StatusTag} icon="lock">Closed<//>` : row.period === now ? html`<${StatusTag} tone="info">Still running<//>` : html`<${StatusTag} tone="wait">Open<//>`) },
-    { key: 'closedBy', title: 'Closed by' },
+    { key: 'closedBy', title: 'Closed by', value: (row) => (row.openedBy ? `Opened again by ${row.openedBy}` : row.closedBy) },
     { key: 'act', title: '', sort: false, value: () => '', render: (row) => row.period === last && store.can('transition', 'periodClose', 'Reopen') && html`<${Button} aria-label=${`Reopen ${monthName(row.period)}`} busy=${act.busy} onClick=${() => reopen(row.period)}>Reopen<//>` },
   ];
   return html`<${Screen} title="Close a month" sub="A closed month takes no more entries, so the reports you gave out stay true."
     more=${read.value?.year && html`<${Button} onClick=${() => setClosingYear(true)}>Close the year ${read.value.year}<//>`}>
-    <${Loading} of=${read}>${(({ value }) => (value.rows.length === 0 ? html`<${Empty} title="The books are still empty" body="Months appear here once there are entries." />` : html`<${Stack}>
+    <${Loading} of=${read}>${(({ value }) => (value.rows.length === 0 && value.wrongDates.length === 0 ? html`<${Empty} title="The books are still empty" body="Months appear here once there are entries." />` : html`<${Stack}>
+      <${WrongDates} entries=${value.wrongDates} navigate=${navigate} />
       <${ClosedWithout} ...${{ store, ctx }} last=${value.last} />
       <${NextMonth} ...${{ value, act, close, navigate }} post=${(days) => act.go(() => postDays(run, toast, days))} />
       <${Panel} title="Months"><${DataTable} caption="Months" columns=${columns(value)} rows=${value.rows} rowKey=${(row) => row.period} capped=${value.capped} /><//>

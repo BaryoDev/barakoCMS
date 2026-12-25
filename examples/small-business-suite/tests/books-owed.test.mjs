@@ -16,7 +16,7 @@ const refused = (work, message) => assert.rejects(work, (error) => { assert.equa
 test('A hotel guest with two stays on account: ages, a part payment on the stay that is chosen, and the statement', async () => {
   const hotel = await Hotel.open();
   const customer = crypto.randomUUID();
-  await hotel.store.batch([{ op: 'create', contentType: 'customer', id: customer, data: { LastName: 'Dela Cruz', FirstName: 'Ben', Phone: '0917' } }], { key: crypto.randomUUID() });
+  await hotel.store.batch([{ op: 'create', contentType: 'customer', id: customer, data: { LastName: 'Dela Cruz', FirstName: 'Ben', Phone: '0917', CreditLimit: 50000 } }], { key: crypto.randomUUID() });
   const stays = [];
   for (const [index, room] of ['101', '102'].entries()) {
     if (index > 0) await hotel.nextDay(1);
@@ -47,6 +47,7 @@ test('One client who bought at the till and has a project pays both at once, and
   const business = { store: shop.store, do: (command, input) => shop.run(command, input) };
   const { project } = await signedProject(business);
   const customer = (await shop.store.get(project)).data.Customer;
+  await shop.store.update(customer, { ...(await shop.store.get(customer)).data, CreditLimit: 5000 });
   await shop.sell([shop.line('rice', 10)], { customer, payments: [shop.pay('Cash', 60), shop.pay('OnCredit', 500)] });
   await shop.run(building.billAdvance, { project });
   const ctx = shop.ctx();

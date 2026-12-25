@@ -9,7 +9,7 @@ import { buildPackages, readParts } from '../tools/build-package.mjs';
 import { PasswordFile, STAFF_DOMAIN } from '../tools/setup-business.mjs';
 import { ApiStore } from '../web/engine/api-store.mjs';
 import { LocalStore } from '../web/engine/local-store.mjs';
-import { taxSettings } from './books-helper.mjs';
+import { inBooks, taxSettings } from './books-helper.mjs';
 import { ACCOUNTS } from '../web/parts/books/chart.mjs';
 
 const { files } = buildPackages(readParts(fileURLToPath(new URL('../package/parts', import.meta.url))));
@@ -39,14 +39,14 @@ class Business {
   staff = {};
 
   async allowed(role, ...steps) {
-    const { status, text } = await this.send(role, steps);
+    const { status, text } = await this.send(role, inBooks(steps));
     assert.equal(status, 200, `${role} should be allowed: ${text}`);
     return steps.at(-1).id;
   }
 
   /** Refused by a permission or a rule, not because the request itself was malformed. */
   async refused(role, steps, message) {
-    const { status, text } = await this.send(role, [steps].flat());
+    const { status, text } = await this.send(role, inBooks([steps].flat()));
     assert.ok([403, 409, 422].includes(status), `${role} should be refused, and the answer was ${status} ${text}`);
     if (message && status !== 403) assert.match(text, message);
     return status;

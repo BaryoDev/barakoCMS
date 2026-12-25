@@ -2,6 +2,7 @@
 //
 //   const { result, key, queued, nothing } = await run(store, checkIn, input, ctx)
 //
+// `behind` is there when it waits on this device for an earlier entry that the server refused.
 // `nothing` is true when there was nothing new to keep, such as a day already posted to the books.
 //
 // When somebody else was a moment earlier the store keeps nothing, so the command runs again: it reads what the other one saved and either
@@ -24,11 +25,10 @@ export async function run(store, command, input, ctx) {
     if (steps.length === 0) return { result, key, steps, queued: false, nothing: true };
     try {
       const answer = await store.batch(steps, { key });
-      return { result, key, steps: answer.steps, queued: answer.queued === true };
+      return { result, key, steps: answer.steps, queued: answer.queued === true, ...(answer.behind && { behind: true }) };
     } catch (error) {
-      if (count === TRIES || !mayRunAgain(error)) throw inWords(error);
+      if (count === TRIES || !(await dropLeftTurns(store, steps, error) || mayRunAgain(error))) throw inWords(error);
       ctx.again?.();
-      await dropLeftTurns(store, steps, error);
       await wait(Math.random() * 100 * count);
     }
   }

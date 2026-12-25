@@ -124,6 +124,7 @@ What a small hotel should do:
 Choose a quiet hour. Nobody can work from step 2 to step 6, so the new screens never meet the old server. Keep this order.
 
 1. On every device, send what waits. Each must show Connected, everything is sent.
+   Close every shift. A person with two open shifts of the same day stops step 5, because from edition 0.3.40 each person has one.
 2. Close the door, take a backup, and copy it away as described above. `git rev-parse HEAD` tells which edition you have now: write it down.
 
    ```bash
@@ -146,6 +147,10 @@ Choose a quiet hour. Nobody can work from step 2 to step 6, so the new screens n
 
 6. When it says Ready, open the door: `docker compose --env-file settings.txt up -d --wait`.
 
+Sign in for step 5 with the administrator of the server. From edition 0.3.40 every role of the staff may see entries marked as sensitive or hidden, so that
+nobody can put money into a drawer or on a bill that the others do not see. The server lets only somebody who holds these two rights, `view_sensitive` and
+`view_hidden`, give them to a role: the administrator does. The ID number and birth date of a guest stay hidden from the roles that do not need them.
+
 If step 5 says Stopped, it also says what it found and that nothing was changed, or that it was put back. Bring the repository back to the edition
 you wrote down (`git checkout` and that number), then do step 4 and step 6. If it says that something could not be put back, or it was cut off, restore the
 backup of step 2 before step 6.
@@ -156,7 +161,7 @@ backup of step 2 before step 6.
 | :--- | :--- |
 | "No internet" on every device | `docker compose --env-file settings.txt ps` shows what is not running; `up -d` starts it again |
 | "Not saved yet" | The server is slow or does not answer. The entry is kept and sent again by itself, which can take ten minutes. Do not enter it a second time |
-| "Not accepted" with a number | Press it. Each entry says why the server refused it: correct the cause and send again, or take it out and type it again. What was typed stays readable there, and can be printed |
+| "Not accepted" with a number | Press it. Each entry says why the server refused it: correct the cause and send again, or take it out and type it again. For a payment, when another device wrote on the same account first, press "Enter it again": it shows what changed before it is sent. What was typed stays readable there, and can be printed |
 | "This shift is closed" | The shift was closed on another device while this one had no internet. Press Enter in an open shift: the entries keep their day, or carry it in a note. The closed shift shows that money as over, the other one as short |
 | "Waits for that person" | Somebody else made it on this device. It goes when they sign in here, or a supervisor sends it in their own name |
 | A warning about the clock | The device's time is wrong, so entries would get the wrong time. Set date and time to automatic on that device |

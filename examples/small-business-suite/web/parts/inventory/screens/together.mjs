@@ -5,11 +5,15 @@ import { note } from '../../hotel/commands/approvals.mjs';
 import { staffOf } from '../../hotel/commands/rooms.mjs';
 import { reasonText } from './common.mjs';
 
+/** The staff entry the server takes as the name of who approves: the one that this sign-in is linked to. */
+export const approver = (me, ctx) => (me?.UserId === ctx.user?.id ? me?.id : undefined);
+
 /** An order in the name of the person signed in. With `approve` it is approved at once, also when that person is not on the staff list. */
 export async function placeOrder(store, { approve, ...input }, ctx) {
   const me = await staffOf(store, ctx);
-  const made = await createOrder(store, { ...input, orderedBy: me?.id, approvedBy: approve ? me?.id : undefined }, ctx);
-  return approve && !me ? { ...made, steps: [...made.steps, transition(made.result.id, 'Approve', {})] } : made;
+  const own = approver(me, ctx);
+  const made = await createOrder(store, { ...input, orderedBy: me?.id, approvedBy: approve ? own : undefined }, ctx);
+  return approve && !own ? { ...made, steps: [...made.steps, transition(made.result.id, 'Approve', {})] } : made;
 }
 
 // Counts and adjustments change stock without a paper from outside, so each leaves a line in the activity log.

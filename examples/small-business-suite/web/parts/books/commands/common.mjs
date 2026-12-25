@@ -1,7 +1,7 @@
 // What the commands of the books and of construction share: exact money, dates, steps, and errors a person can act on.
 import { dec } from '../../../engine/decimal.mjs';
 import { CommandError } from '../../../engine/errors.mjs';
-import { isDay, showDate } from '../../../shell/dates.mjs';
+import { dayOf, isDay, showDate } from '../../../shell/dates.mjs';
 import { rateOf } from '../../shared/tax-rates.mjs';
 import { ZERO, amount, compare, monthOf } from '../ledger.mjs';
 
@@ -74,6 +74,25 @@ export async function find(store, type, id, message, field) {
 export async function openDate(store, input, ctx, field = 'date') {
   const date = input.date ?? ctx.businessDate;
   if (!isDay(date)) fail('Choose the date.', field);
+  return inOpenMonth(store, date, field);
+}
+
+/** After midnight the clock is a day ahead of a shift that is still open. */
+const isToCome = (ctx, date) => date > ctx.businessDate && date > dayOf(ctx.now);
+
+/** The date of what is written in the books themselves: what is still to come has no entry. */
+export async function pastDate(store, input, ctx, field = 'date') {
+  if (isDay(input.date) && isToCome(ctx, input.date)) fail(`${showDate(input.date)} is still to come. Look at the year too.`, field);
+  return openDate(store, input, ctx, field);
+}
+
+/** Whether an entry has a date that can no longer be given: an earlier edition took days that do not exist or are still to come. */
+export const hasWrongDate = (ctx, date) => !isDay(date) || isToCome(ctx, date);
+
+/** The date of what takes an entry back. One with a wrong date is taken back on that same date, so that no report shows either of them alone. */
+export const dateToUndo = (store, date, input, ctx) => (hasWrongDate(ctx, date) ? inOpenMonth(store, date) : pastDate(store, input, ctx));
+
+async function inOpenMonth(store, date, field = 'date') {
   const month = monthOf(date);
   const closed = (await store.list('periodClose', { state: 'Closed' })).map(({ data }) => data.Period).sort(compare);
   if (closed.includes(month)) fail(`The month ${month} is closed. Use a date in an open month, or reopen the month first.`, field);

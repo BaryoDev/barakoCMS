@@ -2,7 +2,7 @@
 import { today, showDate } from '../../../shell/dates.mjs';
 import { staffOf } from '../../hotel/commands/rooms.mjs';
 import { approvalFor } from '../../shared/approval.mjs';
-import { ZERO, amount, command, create, dated, dec, drawerFor, fail, find, findProject, needText, numberFrom, openDate, rateFrom, stateText, textOf, vatClaimOn } from './common.mjs';
+import { VAT_FIRST, ZERO, amount, command, create, dated, dec, drawerFor, fail, find, findProject, needText, numberFrom, pastDate, rateFrom, stateText, textOf, undoDate, vatClaimOn } from './common.mjs';
 
 const KINDS = ['Material', 'Labour', 'Equipment', 'Subcontract', 'Other'];
 const SOURCES = ['Cash', 'Bank', 'EWallet', 'Payable', 'Wages', 'Stock'];
@@ -20,11 +20,11 @@ const isOffice = async (store, ctx) => OFFICE.includes((await staffOf(store, ctx
 
 /** A cost belongs to the days of its job: not before it started, and not to a day that is still to come. */
 async function costDate(store, input, ctx, project) {
-  const date = await openDate(store, input, ctx);
+  const date = await pastDate(store, input, ctx);
   const { ContractDate, StartDate } = project.data;
   const start = StartDate && StartDate < ContractDate ? StartDate : ContractDate;
-  if (date < start) fail(`${project.data.Name} started on ${showDate(start)}. A cost is not dated before that.`, 'date');
-  if (date > today(ctx.now)) fail('A cost is not dated in the future.', 'date');
+  // A contract signed with a wrong year cannot be signed again, and its costs must go on.
+  if (date < start && ContractDate <= today(ctx.now)) fail(`${project.data.Name} started on ${showDate(start)}. A cost is not dated before that.`, 'date');
   return date;
 }
 
@@ -78,7 +78,7 @@ async function asTyped(store, input, date) {
   const VatRate = rateFrom(input.vatRate, 'vatRate', 'VAT');
   return {
     Description: needText(input.description, 'Write what was bought or done.', 'description'), Item: input.item, Qty: qty.toNumber(), Unit: textOf(input.unit) || 'lot', Rate: rate.toNumber(),
-    PriceIncludesVat: Boolean(input.priceIncludesVat ?? true), VatRate, TaxSetting: VatRate > 0 ? await vatClaimOn(store, date, 'vatRate') : undefined,
+    PriceIncludesVat: Boolean(input.priceIncludesVat ?? true), VatRate, ...VAT_FIRST, TaxSetting: VatRate > 0 ? await vatClaimOn(store, date, 'vatRate') : undefined,
   };
 }
 
@@ -190,15 +190,18 @@ async function putBack(store, { StockMove, PaidFrom }) {
 /** The place of a reversal in the day of who paid, so that the money it brings back counts for that day again. */
 const placeOfClerk = async (store, ClerkDay) => (ClerkDay ? { ClerkDay, ClerkTurn: (await store.list('projectCost', { where: { ClerkDay } })).length + 1 } : {});
 
+/** The office takes back every cost, and everybody else the own ones. A cost of an earlier edition does not say who wrote it. */
+export const mayReverse = async (store, ctx, { EnteredBy }) => (Boolean(EnteredBy) && EnteredBy === ctx.user?.id) || isOffice(store, ctx);
+
 /** { cost, reason, date } */
 export async function reverseCost(store, input, ctx) {
   const { id, data } = await find(store, 'projectCost', input.cost, 'Choose the cost to reverse.', 'cost');
   if (data.Reverses) fail('This is itself a reversal. Post the right cost instead.', 'cost');
   if ((await store.list('projectCost', { where: { Reverses: id } })).length > 0) fail('This cost was already reversed.', 'cost');
+  if (!await mayReverse(store, ctx, data)) fail('This cost was written by somebody else. The bookkeeper, a supervisor or the owner can take it back.', 'cost');
   const reason = needText(input.reason, 'Write the reason.', 'reason');
-  const date = await openDate(store, { date: input.date ?? (data.BusinessDate > ctx.businessDate ? data.BusinessDate : ctx.businessDate) }, ctx);
+  const date = await undoDate(store, ctx, data, input.date);
   if (date < data.BusinessDate) fail('The reversal cannot be dated before the cost.', 'date');
-  if (date > today(ctx.now) && date !== data.BusinessDate) fail('A cost is not dated in the future.', 'date');
   const reversal = ctx.id();
   const { Amount, InputVat, Cost, Paid, SourceKey, Shift, EnteredBy, Approval, ApprovedBy, ClerkDay, ClerkTurn, StockMove, ...kept } = data;
   const step = create('projectCost', reversal, {

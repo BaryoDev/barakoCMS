@@ -1,4 +1,4 @@
-import { useCallback, useLoad, useMemo, useState, dec, parseMoney } from '../../../shell/kit.mjs';
+import { useCallback, useLoad, useMemo, useState, dec, parseMoney, showDate } from '../../../shell/kit.mjs';
 import { CASH_CODES } from '../chart.mjs';
 import { trialBalance } from '../reports.mjs';
 
@@ -13,6 +13,9 @@ export const originOptions = [{ value: '', label: 'Every part' }, ...Object.entr
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 export const monthName = (period) => `${MONTHS[Number(period.slice(5, 7)) - 1]} ${period.slice(0, 4)}`;
 export const lastDayOf = (period) => new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5, 7)), 0)).toISOString().slice(0, 10);
+
+/** A date in words, or as it was written when it is not a day of the calendar. */
+export const dateText = (date) => showDate(date) || date;
 
 export const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 export const typed = (text) => dec(parseMoney(String(text ?? '')).value || 0);

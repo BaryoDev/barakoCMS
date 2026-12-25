@@ -4,7 +4,7 @@ import { saveEntry } from '../../hotel/screens/setup-list.mjs';
 import { addSupplier, voidSupplierPayment } from '../commands.mjs';
 import { listAll } from '../commands/common.mjs';
 import { supplierStatement } from '../reports.mjs';
-import { METHOD_KINDS, Page, OrderTag, above, below, dueWords, orderWords, plural } from './common.mjs';
+import { METHOD_KINDS, Page, OrderTag, above, below, dueWords, orderWords, plural, NO_NUMBER, numberColumn, theOne, TheOne } from './common.mjs';
 import { List, ShortTable } from './list.mjs';
 import { readOrders, readReceipts, readSuppliers } from './data.mjs';
 import { PaySupplier } from './supplier-pay.mjs';
@@ -77,7 +77,7 @@ async function readSupplier(store, ctx, id) {
 
 const WHAT = { Receipt: 'Delivery', Return: 'Sent back', Payment: 'Payment' };
 const statementColumns = [
-  { key: 'date', title: 'Day', type: 'date', sort: false }, { key: 'what', title: 'What', value: (r) => WHAT[r.what] ?? r.what, sort: false }, { key: 'number', title: 'Number', sort: false }, { key: 'reference', title: 'Their number', sort: false },
+  { key: 'date', title: 'Day', type: 'date', sort: false }, { key: 'what', title: 'What', value: (r) => WHAT[r.what] ?? r.what, sort: false }, { ...numberColumn('Number', 'number'), sort: false }, { key: 'reference', title: 'Their number', sort: false },
   { key: 'more', title: 'Added', type: 'money', value: (r) => (below(r.amount) ? '' : r.amount), sort: false }, { key: 'less', title: 'Taken off', type: 'money', value: (r) => (below(r.amount) ? -r.amount : ''), sort: false }, { key: 'balance', title: 'We owe', type: 'money', sort: false },
 ];
 
@@ -100,8 +100,8 @@ export function Supplier({ store, ctx, run, navigate, params }) {
       ${capped && html`<${Notice} tone="wait" title="Not everything could be read">The oldest papers may be missing here.<//>`}
       <${Tabs} label="Papers" value=${chosen} onValue=${setTab} tabs=${tabs}>
         ${chosen === 'bills' && html`<${Bills} ...${{ ctx, supplier, mayPay, pay, navigate }} />`}
-        ${chosen === 'orders' && html`<${ShortTable} caption="Orders" rows=${orders} sort="-Number" onOpen=${(r) => navigate('inventory-order', { id: r.id })} empty=${{ title: 'No orders yet', body: 'Orders to this supplier are listed here.' }} columns=${[{ key: 'Number', title: 'Order' }, { key: 'status', title: 'Status', value: orderWords, render: (r) => html`<${OrderTag} order=${r} />` }, { key: 'OrderDate', title: 'Day', type: 'date' }, { key: 'ExpectedOn', title: 'Expected', type: 'date' }, { key: 'total', title: 'Total', type: 'money' }, { key: 'received', title: 'Received', type: 'money' }]} />`}
-        ${chosen === 'receipts' && html`<${ShortTable} caption="Deliveries" rows=${receipts} sort="-Number" onOpen=${(r) => navigate('inventory-receipt', { id: r.id })} empty=${{ title: 'No deliveries yet', body: 'What comes in from this supplier is listed here.' }} columns=${[{ key: 'Number', title: 'Delivery' }, { key: 'status', title: 'Status', value: receiptWords, render: (r) => html`<${ReceiptTag} receipt=${r} />` }, { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'SupplierInvoice', title: 'Their number' }, { key: 'total', title: 'Total', type: 'money', total: true }]} />`}
+        ${chosen === 'orders' && html`<${ShortTable} caption="Orders" rows=${orders} sort="-Number" onOpen=${(r) => navigate('inventory-order', { id: r.id })} empty=${{ title: 'No orders yet', body: 'Orders to this supplier are listed here.' }} columns=${[numberColumn('Order'), { key: 'status', title: 'Status', value: orderWords, render: (r) => html`<${OrderTag} order=${r} />` }, { key: 'OrderDate', title: 'Day', type: 'date' }, { key: 'ExpectedOn', title: 'Expected', type: 'date' }, { key: 'total', title: 'Total', type: 'money' }, { key: 'received', title: 'Received', type: 'money' }]} />`}
+        ${chosen === 'receipts' && html`<${ShortTable} caption="Deliveries" rows=${receipts} sort="-Number" onOpen=${(r) => navigate('inventory-receipt', { id: r.id })} empty=${{ title: 'No deliveries yet', body: 'What comes in from this supplier is listed here.' }} columns=${[numberColumn('Delivery'), { key: 'status', title: 'Status', value: receiptWords, render: (r) => html`<${ReceiptTag} receipt=${r} />` }, { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'SupplierInvoice', title: 'Their number' }, { key: 'total', title: 'Total', type: 'money', total: true }]} />`}
         ${chosen === 'payments' && html`<${Payments} ...${{ store, ctx, run, payments }} />`}
         ${chosen === 'statement' && html`<${Stack}><div class="row"><${Button} icon="print" onClick=${() => setDialog({ print: true })}>Print the statement<//></div><${ShortTable} caption="Statement" columns=${statementColumns} rows=${[...statement.rows].reverse()} empty=${{ title: 'Nothing yet', body: 'Deliveries and payments are listed here in order.' }} /><//>`}
       <//>
@@ -114,8 +114,8 @@ export function Supplier({ store, ctx, run, navigate, params }) {
 
 function Bills({ ctx, supplier, mayPay, pay, navigate }) {
   return html`<${ShortTable} caption="Bills to pay" rows=${supplier.bills} sort="due" onOpen=${(r) => navigate('inventory-receipt', { id: r.id })} empty=${{ title: 'Nothing is owed', body: 'A delivery that is not paid yet is listed here.' }}
-    columns=${[{ key: 'number', title: 'Delivery' }, { key: 'due', title: 'Due', render: (r) => (r.due < ctx.businessDate ? html`<${StatusTag} tone="bad">${dueWords(r.due, ctx.businessDate)}<//>` : showDate(r.due)) }, { key: 'balance', title: 'Left to pay', type: 'money', total: true },
-      mayPay && { key: 'do', title: 'Pay', sort: false, value: () => '', render: (r) => above(r.balance) && html`<${Button} onClick=${(event) => { event.stopPropagation(); pay(r); }}>Pay this<span class="unseen"> bill ${r.number}</span><//>` },
+    columns=${[numberColumn('Delivery', 'number'), { key: 'due', title: 'Due', render: (r) => (r.due < ctx.businessDate ? html`<${StatusTag} tone="bad">${dueWords(r.due, ctx.businessDate)}<//>` : showDate(r.due)) }, { key: 'balance', title: 'Left to pay', type: 'money', total: true },
+      mayPay && { key: 'do', title: 'Pay', sort: false, value: () => '', render: (r) => above(r.balance) && html`<${Button} onClick=${(event) => { event.stopPropagation(); pay(r); }}>Pay this<span class="unseen"> bill ${r.number || NO_NUMBER}</span><//>` },
       { key: 'total', title: 'Total', type: 'money', total: true, desk: true }, { key: 'paid', title: 'Paid', type: 'money', total: true }, { key: 'invoice', title: 'Their number' }].filter(Boolean)} />`;
 }
 
@@ -123,13 +123,13 @@ function Payments({ store, ctx, run, payments }) {
   const { busy, go } = useAction();
   const ask = useConfirm();
   const undo = async (p) => {
-    const yes = await ask({ title: `Void payment ${p.Number}?`, body: `${money(p.Amount, { currency: true })} is owed again. The payment stays in the list as void.`, confirmLabel: 'Void the payment', danger: true, reason: 'Why?' });
+    const yes = await ask({ title: `Void ${theOne('payment', p.Number)}?`, body: `${money(p.Amount, { currency: true })} is owed again. The payment stays in the list as void.`, confirmLabel: 'Void the payment', danger: true, reason: 'Why?' });
     if (!yes) return;
-    await go(() => run(voidSupplierPayment, { payment: p.id, reason: yes.reason }, { saved: `Payment ${p.Number} is void` }));
+    await go(() => run(voidSupplierPayment, { payment: p.id, reason: yes.reason }, { saved: `${TheOne('Payment', p.Number)} is void` }));
   };
   const may = store.can('transition', 'supplierPayment', 'Void');
   const canUndo = (p) => may && p.isOpen;
   return html`${!may && payments.some((p) => p.isOpen) && html`<p class="hint">Only the owner or a supervisor can void a payment: one from a drawer while its shift is open, any other on the day it was made.</p>`}<${ShortTable} caption="Payments" rows=${payments} sort="-Number" empty=${{ title: 'Nothing was paid yet', body: 'Payments to this supplier are listed here.' }}
-    columns=${[{ key: 'Number', title: 'Payment' }, { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'state', title: 'Status', value: (p) => (p.state === 'Posted' ? 'Paid' : 'Void'), render: (p) => html`<${StatusTag} tone=${p.state === 'Posted' ? 'good' : 'neutral'}>${p.state === 'Posted' ? 'Paid' : 'Void'}<//>` }, { key: 'how', title: 'Paid by' }, { key: 'mark', title: 'Reference' }, { key: 'forBill', title: 'For delivery' }, { key: 'Note', title: 'Note', value: (p) => p.VoidReason || p.Note || '', wrap: true }, { key: 'Amount', title: 'Amount', type: 'money' },
+    columns=${[numberColumn('Payment'), { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'state', title: 'Status', value: (p) => (p.state === 'Posted' ? 'Paid' : 'Void'), render: (p) => html`<${StatusTag} tone=${p.state === 'Posted' ? 'good' : 'neutral'}>${p.state === 'Posted' ? 'Paid' : 'Void'}<//>` }, { key: 'how', title: 'Paid by' }, { key: 'mark', title: 'Reference' }, { key: 'forBill', title: 'For delivery' }, { key: 'Note', title: 'Note', value: (p) => p.VoidReason || p.Note || '', wrap: true }, { key: 'Amount', title: 'Amount', type: 'money' },
       payments.some(canUndo) && { key: 'do', title: 'Correct', sort: false, value: () => '', render: (p) => canUndo(p) && html`<${Button} danger busy=${busy} onClick=${() => undo(p)}>Void<//>` }].filter(Boolean)} />`;
 }

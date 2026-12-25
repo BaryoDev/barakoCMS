@@ -2,6 +2,7 @@ import { ZERO, amountFrom, command, create, dayFrom, dec, fail, getOne, isBlank,
 import { note } from './approvals.mjs';
 import { mayGive } from '../../shared/approval.mjs';
 import { drawerFigures } from '../../shared/drawer.mjs';
+import { isLateShift } from '../../shared/own-shift.mjs';
 import { staffOf } from './rooms.mjs';
 
 /** { '1000': 2, '0.25': 4 } comes to 2,001.00. */
@@ -37,6 +38,10 @@ export async function openShift(store, input, ctx) {
   const [same] = await listAll(store, 'shift', { where: { Drawer: drawer }, state: 'Open' });
   if (same) fail(`Drawer ${drawer} already has an open shift, ${same.Number || 'number follows'}. Close it first.`, 'drawer');
   const businessDate = isBlank(input.businessDate) ? today(ctx) : dayFrom(input.businessDate, 'businessDate', 'business');
+  // A shift for late entries of an earlier day stands beside the one of today. The night shift does not: it is closed first.
+  const mine = await listAll(store, 'shift', { where: { Cashier: cashier.id }, state: 'Open' });
+  const own = mine.find((shift) => shift.BusinessDate === businessDate || (businessDate === today(ctx) && !isLateShift(shift)));
+  if (own) fail(`You already have an open shift at drawer ${own.Drawer}, ${own.Number || 'number follows'}. Close it first.`, 'drawer');
   const id = ctx.id();
   const step = create('shift', id, {
     Key: id, Cashier: cashier.id, Drawer: drawer, BusinessDate: businessDate, OpenedAt: nowText(ctx), OpeningCash: stored(openingCash), OpeningCount: hasPieces(input.openingCount) ? input.openingCount : null,

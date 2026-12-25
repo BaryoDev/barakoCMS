@@ -40,7 +40,9 @@
    "fields": [
     {"name":"Period","displayName":"Period","type":"string","isRequired":true},
     {"name":"ClosedBy","displayName":"Closed by","type":"string"},
-    {"name":"Note","displayName":"Note","type":"text"}
+    {"name":"Note","displayName":"Note","type":"text"},
+    {"name":"EnteredBy","displayName":"Sign-in it was entered with","type":"string"},
+    {"name":"ReopenedBy","displayName":"Sign-in it was opened again with","type":"string"}
    ],
    "uniqueness": [
     {"name":"OncePerMonth","fields":["Period"],"whenState":"Closed"}
@@ -63,7 +65,7 @@
       {
        "kind": "pattern",
        "field": "Period",
-       "value": "^[0-9]{4}-[0-9]{2}$",
+       "value": "^[0-9]{4}-(0[1-9]|1[0-2])$",
        "message": "Write the month as year-month."
       }
      ],
@@ -118,6 +120,50 @@
       {"kind":"related","contentType":"shift","where":"BusinessDate={{Period}}-31","state":"Open","negate":true}
      ],
      "message": "There is an open shift in {{Period}}. Close it first."
+    },
+    {
+     "name": "entered-by",
+     "when": "Save",
+     "let": [
+      {
+       "kind": "value",
+       "value": "$CURRENT_USER",
+       "as": "me"
+      }
+     ],
+     "set": {
+      "EnteredBy": "{{let.me}}"
+     }
+    },
+    {
+     "name": "reopened-by",
+     "when": "Transition",
+     "transition": "Reopen",
+     "let": [
+      {
+       "kind": "value",
+       "value": "$CURRENT_USER",
+       "as": "me"
+      }
+     ],
+     "set": {
+      "ReopenedBy": "{{let.me}}"
+     }
+    },
+    {
+     "name": "in-turn",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "count",
+       "contentType": "turn",
+       "where": "Bill=books",
+       "state": "Held",
+       "op": "gt",
+       "value": "0"
+      }
+     ],
+     "message": "Somebody may be closing a month at the same moment. Take a turn on the books first, in the same step."
     }
    ]
   },
@@ -195,7 +241,8 @@
     },
     {"name":"TaxSetting","displayName":"Tax setting","type":"reference","referenceType":"taxSetting"},
     {"name":"Reverses","displayName":"Reverses","type":"string"},
-    {"name":"Approval","displayName":"Approval of a large voucher","type":"reference","referenceType":"approval"}
+    {"name":"Approval","displayName":"Approval of a large voucher","type":"reference","referenceType":"approval"},
+    {"name":"EnteredBy","displayName":"Sign-in it was entered with","type":"string"}
    ],
    "uniqueness": [
     {"name":"PostedOnce","fields":["Key"]}
@@ -204,15 +251,63 @@
     {
      "name": "dates",
      "when": "Save",
+     "let": [
+      {
+       "kind": "field",
+       "ref": "{{Reverses}}",
+       "contentType": "journal",
+       "field": "BusinessDate",
+       "as": "of"
+      }
+     ],
      "all": [
       {
        "kind": "pattern",
        "field": "BusinessDate",
-       "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+       "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
+       "if": [
+        {
+         "kind": "field",
+         "field": "BusinessDate",
+         "op": "ne",
+         "value": "{{let.of}}"
+        }
+       ],
        "message": "Business date must be a date written year-month-day."
       }
      ],
      "message": "Check the date."
+    },
+    {
+     "name": "not-ahead",
+     "when": "Save",
+     "timeZone": "Asia/Manila",
+     "let": [
+      {
+       "kind": "field",
+       "ref": "{{Reverses}}",
+       "contentType": "journal",
+       "field": "BusinessDate",
+       "as": "of"
+      }
+     ],
+     "all": [
+      {
+       "kind": "field",
+       "field": "BusinessDate",
+       "op": "lte",
+       "value": "$TODAY",
+       "if": [
+        {
+         "kind": "field",
+         "field": "BusinessDate",
+         "op": "ne",
+         "value": "{{let.of}}"
+        }
+       ]
+      }
+     ],
+     "message": "A day that is still to come has no entries in the books."
     },
     {
      "name": "balanced",
@@ -347,7 +442,17 @@
      "name": "key-of-day",
      "when": "Save",
      "if": [
-      {"kind":"field","field":"Origin","op":"in","value":"Hotel,Till,Stock,Project"}
+      {
+       "kind": "field",
+       "field": "Origin",
+       "op": "in",
+       "value": "Hotel,Till,Stock,Project"
+      },
+      {
+       "kind": "pattern",
+       "field": "BusinessDate",
+       "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$"
+      }
      ],
      "let": [
       {"kind":"count","contentType":"journal","where":"Origin={{Origin}};BusinessDate={{BusinessDate}}","as":"held"},
@@ -626,6 +731,35 @@
       {"kind":"stored","field":"Key","op":"empty"}
      ],
      "message": "An entry in the books is never edited. Post a reversing entry."
+    },
+    {
+     "name": "entered-by",
+     "when": "Save",
+     "let": [
+      {
+       "kind": "value",
+       "value": "$CURRENT_USER",
+       "as": "me"
+      }
+     ],
+     "set": {
+      "EnteredBy": "{{let.me}}"
+     }
+    },
+    {
+     "name": "in-turn",
+     "when": "Save",
+     "all": [
+      {
+       "kind": "count",
+       "contentType": "turn",
+       "where": "Bill=books",
+       "state": "Held",
+       "op": "gt",
+       "value": "0"
+      }
+     ],
+     "message": "Somebody may be closing a month at the same moment. Take a turn on the books first, in the same step."
     }
    ]
   },
@@ -739,11 +873,25 @@
       {
        "kind": "pattern",
        "field": "BusinessDate",
-       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+       "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
        "message": "Business date must be a date written year-month-day."
       }
      ],
      "message": "Check the dates."
+    },
+    {
+     "name": "not-ahead",
+     "when": "Save",
+     "timeZone": "Asia/Manila",
+     "all": [
+      {
+       "kind": "field",
+       "field": "BusinessDate",
+       "op": "lte",
+       "value": "$TODAY"
+      }
+     ],
+     "message": "A day that is still to come has no entries in the books."
     },
     {
      "name": "month-of-date",
@@ -1086,6 +1234,20 @@
       {"kind":"state","ref":"{{Shift}}","contentType":"shift","op":"eq","value":"Open"}
      ],
      "message": "The shift of this voucher is closed, so its report is final. Correct it with a new journal entry dated today."
+    },
+    {
+     "name": "entered-by",
+     "when": "Save",
+     "let": [
+      {
+       "kind": "value",
+       "value": "$CURRENT_USER",
+       "as": "me"
+      }
+     ],
+     "set": {
+      "EnteredBy": "{{let.me}}"
+     }
     }
    ],
    "uniqueness": [
@@ -1148,11 +1310,25 @@
       {
        "kind": "pattern",
        "field": "BusinessDate",
-       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+       "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
        "message": "Business date must be a date written year-month-day."
       }
      ],
      "message": "Check the dates."
+    },
+    {
+     "name": "not-ahead",
+     "when": "Save",
+     "timeZone": "Asia/Manila",
+     "all": [
+      {
+       "kind": "field",
+       "field": "BusinessDate",
+       "op": "lte",
+       "value": "$TODAY"
+      }
+     ],
+     "message": "A day that is still to come has no entries in the books."
     },
     {
      "name": "month-of-date",
@@ -1362,6 +1538,20 @@
       {"kind":"state","ref":"{{Shift}}","contentType":"shift","op":"eq","value":"Open"}
      ],
      "message": "The shift of this deposit is closed, so its report is final. Correct it with a new journal entry dated today."
+    },
+    {
+     "name": "entered-by",
+     "when": "Save",
+     "let": [
+      {
+       "kind": "value",
+       "value": "$CURRENT_USER",
+       "as": "me"
+      }
+     ],
+     "set": {
+      "EnteredBy": "{{let.me}}"
+     }
     }
    ],
    "uniqueness": [

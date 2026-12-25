@@ -1,13 +1,14 @@
-import { html, Screen, Button, Columns, DataTable, DateInput, Loading, MoneyInput, Notice, Panel, QuantityInput, Row, Stack, Stepper, TextInput, checkMoney, checkQuantity, dec, useForm, useLoad, useState } from '../../../shell/kit.mjs';
+import { html, Screen, Button, Columns, DataTable, DateInput, Loading, MoneyInput, Notice, Panel, QuantityInput, Row, Stack, Stepper, TextInput, checkMoney, checkQuantity, dec, today, useForm, useLoad, useState } from '../../../shell/kit.mjs';
 import { billProgress, draftProgress } from '../commands/billing.mjs';
 import { contractItems, entriesOf, percentsOf, positionOf } from '../position.mjs';
-import { ListTable, Steps, php, typed, useProjects } from './common.mjs';
+import { ListTable, NotHere, Steps, php, typed, useProjects } from './common.mjs';
 import { StatementPaper, amountRows } from './statement.mjs';
 
 const STEPS = ['Work done', 'Check the amounts', 'Print'];
 
 async function readContract(store, id) {
   const [project, entries, items] = await Promise.all([store.get(id), entriesOf(store, id), contractItems(store, id)]);
+  if (!project) return { isMissing: true };
   const before = percentsOf(entries);
   return { project, entries, items: items.map((item) => ({ id: item.id, data: item.data, was: before.get(item.id) ?? 0 })), position: positionOf(entries) };
 }
@@ -55,7 +56,7 @@ function CheckStep({ data, form, draft }) {
   return html`<${Columns} min=${340}>
     <${Panel} title="This billing"><${Steps} label="This billing" rows=${rowsFor(data, value)} />${value.Vat > 0 && html`<p class="hint">Of ${php(value.Gross)}, ${php(value.Vat)} is VAT.</p>`}<//>
     <${Panel} title="On the statement"><${Stack}>
-      <${DateInput} label="Date" required ...${form.field('date')} />
+      <${DateInput} label="Date" required max=${today()} ...${form.field('date')} />
       <${TextInput} label="Description" placeholder="Left empty: Progress billing and its number" ...${form.field('description')} />
       ${!advanceLeft.isZero() && html`<${MoneyInput} label="Advance taken back in this billing" hint=${`${php(advanceLeft)} of the advance is left. Left empty, the agreed share is taken: ${php(value.Recovery)}.`} ...${form.field('recovery')} />`}
       <p class="hint">After this the client owes ${php(data.position.owed.add(dec(value.NetBilled)))} and holds ${php(data.position.retentionHeld.add(dec(value.Retention)))} of retention.</p>
@@ -68,6 +69,7 @@ export function BillScreen(props) {
   const read = useLoad(() => (params.id ? readContract(store, params.id) : null), [store, params.id]);
   if (!params.id) return html`<${PickProject} ...${props} />`;
   if (!read.value) return html`<${Screen} title="Bill the work done"><${Loading} of=${read}>${() => null}<//><//>`;
+  if (read.value.isMissing) return html`<${NotHere} title="Bill the work done" what="project" navigate=${props.navigate} />`;
   return html`<${BillForm} key=${params.id} ...${props} data=${read.value} />`;
 }
 

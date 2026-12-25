@@ -10,7 +10,7 @@ const text = (label, name, more = {}) => (form) => html`<${TextInput} label=${la
 const BOXES = [
   text('First name', 'FirstName'), text('Last name', 'LastName', { required: true }), text('Company', 'Company'), text('Phone', 'Phone', { type: 'tel' }), text('Email', 'Email', { type: 'email' }), text('Nationality', 'Nationality'),
   (form) => html`<${DateInput} label="Birth date" ...${form.field('BirthDate')} />`, text('Kind of ID', 'IdKind', { placeholder: "Passport, driver's licence" }), text('ID number', 'IdNumber'),
-  (form, ctx) => html`<${MoneyInput} label="Credit limit" min="0" disabled=${!mayApprove(ctx.user)} hint=${mayApprove(ctx.user) ? 'Leave empty for no limit.' : 'Only the owner or a supervisor changes this.'} ...${form.field('CreditLimit')} />`,
+  (form, ctx) => html`<${MoneyInput} label="Credit limit" min="0" disabled=${!mayApprove(ctx.user)} hint=${mayApprove(ctx.user) ? 'Up to this amount a cashier may sell on account. Without a limit each time needs an approval.' : 'Only the owner or a supervisor changes this.'} ...${form.field('CreditLimit')} />`,
   (form) => html`<${QuantityInput} label="Days to pay" unit="days" places=${0} min="0" hint="After leaving on account. Empty: the usual days." ...${form.field(DAYS)} />`,
 ];
 const DAYS = 'DaysToPay';

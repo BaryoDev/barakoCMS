@@ -84,6 +84,7 @@
     "Void"
   ],
   "turn": [
+    "Clear",
     "Done",
     "Drop",
     "Take"

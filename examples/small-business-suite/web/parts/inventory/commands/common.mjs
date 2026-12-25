@@ -1,7 +1,7 @@
 // What the stock and till commands share: exact money and quantities, one id per item and place, and reading by day.
-import { fail, flat, isBlank, listAll as listEverything, numberFrom, orZero, today } from '../../hotel/commands/common.mjs';
+import { amountFrom, countFrom, fail, flat, isBlank, listAll as listEverything, numberFrom, orZero, today } from '../../hotel/commands/common.mjs';
 import { rateOf } from '../../shared/tax-rates.mjs';
-import { addDays, daysBetween, eachDay } from '../../../shell/dates.mjs';
+import { addDays, dayOf, daysBetween, eachDay, showDate } from '../../../shell/dates.mjs';
 
 export {
   STEP_LIMIT, ZERO, amountFrom, cmp, command, countFrom, create, dec, fail, flat, getOne, isBlank, nowText, numberFrom, orZero, peso, reasonOf,
@@ -22,12 +22,47 @@ export const byId = (rows) => new Map(rows.map((row) => [row.id, row]));
 export const cost4 = (value) => value.round(4).toNumber();
 export const qtyText = (value) => orZero(value).toString();
 
+/** The highest values the server takes. A line of a paper stays below what a place can hold. */
+export const MOST = { price: 10_000_000, qty: 1_000_000, stock: 100_000_000, paid: 100_000_000, percent: 100_000, days: 3650 };
+
+export function notMore(value, most, name, field) {
+  if (value.cmp(most) > 0) fail(`${name} cannot be more than ${Number(most).toLocaleString('en-US')}.`, field);
+  return value;
+}
+
+/** What a person typed for a cost, null when nothing was. */
+export function costFrom(value, field = 'cost') {
+  const cost = numberFrom(value, field, 'The cost');
+  if (cost?.cmp(0) < 0) fail('A cost cannot be below zero.', field);
+  return cost && notMore(cost, MOST.price, 'The cost', field);
+}
+
+/** A cost that is kept as it was typed, so it is not rounded. */
+export function exactCostFrom(value, field = 'cost') {
+  const cost = costFrom(value, field);
+  if (cost && !cost.eq(cost.round(4))) fail('The cost can have only four decimals.', field);
+  return cost;
+}
+
+export function priceFrom(value, field = 'price') {
+  const price = amountFrom(value, field, 'The price');
+  if (price?.cmp(0) < 0) fail('A price cannot be below zero.', field);
+  return price && notMore(price, MOST.price, 'The price', field);
+}
+
+/** Days to pay, 0 when nothing was typed. */
+export function daysFrom(value, field = 'termsDays') {
+  const days = countFrom(value, field, 'The days to pay') ?? 0;
+  if (days < 0) fail('The days to pay cannot be below zero.', field);
+  return notMore(orZero(days), MOST.days, 'The days to pay', field).toNumber();
+}
+
 /** A quantity a person typed: up to four decimals, for goods sold by weight. */
-export function qtyFrom(value, field = 'qty', { zero = false } = {}) {
+export function qtyFrom(value, field = 'qty', { zero = false, most = MOST.qty } = {}) {
   const qty = numberFrom(value, field, 'The quantity') ?? fail('Write the quantity.', field);
   if (!qty.eq(qty.round(4))) fail('A quantity can have only four decimals.', field);
   if (qty.cmp(0) < 0 || (!zero && qty.isZero())) fail('The quantity must be more than zero.', field);
-  return qty;
+  return notMore(qty, most, 'The quantity', field);
 }
 
 /**
@@ -79,6 +114,19 @@ export async function unitOf(store, item, wanted) {
   const unit = units.find((row) => row.id === wanted || row.Name === wanted) ?? fail(`${item.Name} is not sold or bought by "${wanted}".`, 'unit');
   return { name: unit.Name, factor: unit.Factor, price: unit.Price };
 }
+
+export const monthOf = (day) => day.slice(0, 7);
+
+/**
+ * For a command that writes the day of a stock entry. A device that is known to be on another day than the server says so before anything is saved, and
+ * goods are never dated ahead, also when the open shift is that of tomorrow.
+ */
+export const onItsDay = (command) => async (store, input, ctx) => {
+  const day = dayOf(ctx.now);
+  const real = dayOf(new Date(new Date(ctx.now).getTime() - (store.clockAhead ?? 0)));
+  if (day !== real) fail(`The clock of this device is wrong: it says ${showDate(day, 'plain')}, and it is ${showDate(real, 'plain')}. Set its date and time to automatic, open the suite again, then save once more.`);
+  return command(store, input, today(ctx) > day ? { ...ctx, businessDate: day } : ctx);
+};
 
 export const dueAfter = (ctx, days) => addDays(today(ctx), Number(days ?? 0));
 

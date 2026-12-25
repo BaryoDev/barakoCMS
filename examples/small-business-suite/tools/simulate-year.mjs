@@ -1028,7 +1028,9 @@ export class Simulation {
   async lateCharge(booking) {
     const rooms = this.record.standing(booking).filter((line) => line.kind === 'Room');
     if (new Set(rooms.map((line) => line.unit)).size !== 1) return;
-    await this.charge(booking, { kind: 'LateCheckOut' }, this.line(booking, 'LateCheckOut', { unit: share(rooms[0].unit, 2) }));
+    const last = rooms.map((line) => line.night).sort().at(-1);
+    const unit = rooms.filter((line) => line.night === last).reduce((sum, line) => sum + line.unit, 0);
+    await this.charge(booking, { kind: 'LateCheckOut' }, this.line(booking, 'LateCheckOut', { unit: share(unit, 2) }));
   }
 
   extras(booking) {

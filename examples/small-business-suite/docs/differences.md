@@ -1002,3 +1002,66 @@ Here the suite shows nothing, or the comparison cannot say more.
 - **Suite:** The two methods differ here and the cause was not found. Compare the papers before trusting either figure.
 - **Which is right:** Not known. We do not know which one is right. Keep both papers, and ask before you use either figure.
 - **Example:** The earlier report shows 500.00 and the suite 480.00, and nothing on this page gives the 20.00.
+
+#### An amount or a number below zero
+
+- **Earlier way:** On papers and bills it was taken as typed and lowered the total. The till put 1 in its place.
+- **Suite:** An amount or a number in these facts is below zero where the suite takes none, so it is not accepted and there is no figure from it.
+- **Which is right:** The suite. Common sense: no price and no cost is less than nothing. Goods and money that go back have entries of their own.
+- **Example:** A supplier order has 2 pieces at -5.00. The earlier way adds -10.00 to the order. The suite says that a cost cannot be below zero and does not save it.
+
+#### An amount or a number that is far too large
+
+- **Earlier way:** It was worked out like any other.
+- **Suite:** An amount or a number in these facts is larger than the suite takes, so it is not accepted and there is no figure from it.
+- **Which is right:** The suite. Common sense: it is a slip of the finger, and one such line spoils every report it is in.
+- **Example:** A room is typed as 99,999,999,999,999.00. The suite takes at most 10,000,000.00 as one price.
+
+#### More decimals than there is money for
+
+- **Earlier way:** It was used as typed in one place, and cut or rounded in another.
+- **Suite:** An amount or a number in these facts has more decimals than the suite takes, so it is not accepted as it stands.
+- **Which is right:** The suite. Arithmetic: nobody can pay less than a centavo.
+- **Example:** A room price of 1.23456789 is typed. The suite takes two decimals.
+
+#### Part of something that is counted whole
+
+- **Earlier way:** It was multiplied like any other number.
+- **Suite:** Something in these facts that is counted in whole numbers is not a whole number, so it is not accepted.
+- **Which is right:** The suite. Common sense: guests, beds, notes and coins are counted in whole numbers.
+- **Example:** A room is booked with 1.5 extra beds. The suite asks for a whole number.
+
+#### Nothing, or a word, where a number belongs
+
+- **Earlier way:** It depended on the screen: some took nothing for zero, some took it for 1, and some gave no answer.
+- **Suite:** In these facts there is nothing, or something else, where a number has to be, so it is not accepted and nothing is worked out from it.
+- **Which is right:** The suite. Common sense: a guess is worse than a question.
+- **Example:** 3 pieces are ordered and their cost is left empty. The suite asks for the cost, and does not take it as 0.00.
+
+#### A missing name
+
+- **Earlier way:** We could not check what it did then.
+- **Suite:** A name or a note in these facts is missing or is not text, so it is not accepted.
+- **Which is right:** The suite. Common sense: a line that does not say what it is for cannot be checked later.
+- **Example:** A new item of 64.00 has no name. The suite asks for it.
+
+#### A missing date, or one that does not exist
+
+- **Earlier way:** We could not check what it did then.
+- **Suite:** A date or a time in these facts is missing or does not exist, so it is not accepted.
+- **Which is right:** The suite. Bookkeeping: every entry belongs to a day.
+- **Example:** A sale is dated the 31st of February 2026. The suite does not take it.
+
+#### A choice that is not on the list
+
+- **Earlier way:** We could not check what it did then.
+- **Suite:** A choice in these facts, such as the way of paying, is missing or is not one the suite has, so it is not accepted.
+- **Which is right:** The suite. Common sense: every payment has to be in one of the totals, or the drawer cannot be checked.
+- **Example:** A payment of 500.00 does not say if it was cash or card. The suite asks how it was paid.
+
+#### A whole part that is missing
+
+- **Earlier way:** We could not check what it did then.
+- **Suite:** A whole part of these facts is missing, so there is nothing to work with.
+- **Which is right:** The suite. Common sense: there is nothing to add up.
+- **Example:** A bill comes without its list of charges. The suite has no total for it, also not 0.00.

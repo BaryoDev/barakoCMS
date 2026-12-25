@@ -103,6 +103,6 @@ function EditCustomer({ store, customer, onSaved, onClose }) {
   });
   return html`<${Dialog} open title="Change details" onClose=${onClose}><${Form} form=${form} submitLabel="Save the changes" onCancel=${onClose}><${Stack}>
     <${Columns} min=${200}><${TextInput} label="First name" ...${form.field('FirstName')} /><${TextInput} label="Last name" required ...${form.field('LastName')} /><${TextInput} label="Business name" ...${form.field('Company')} /><${TextInput} label="Phone" type="tel" ...${form.field('Phone')} /><//>
-    <${TextInput} label="Address" ...${form.field('Address')} /><${MoneyInput} label="Credit limit" min="0" hint="The most this customer may owe. Leave it empty for no limit." ...${form.field('CreditLimit')} />
+    <${TextInput} label="Address" ...${form.field('Address')} /><${MoneyInput} label="Credit limit" min="0" hint="Up to this amount a cashier may sell on account. Without a limit each time needs an approval." ...${form.field('CreditLimit')} />
   <//><//><//>`;
 }

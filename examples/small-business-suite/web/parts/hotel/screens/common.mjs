@@ -52,7 +52,7 @@ export const guestName = (c) => (c ? [c.FirstName, c.LastName].filter(Boolean).j
 export const options = (map) => Object.entries(map).map(([value, label]) => ({ value, label }));
 
 /** A stored entry with its fields at the top. A field called State or Id never collides with these two small names. */
-export const flat = (entry) => ({ ...entry.data, id: entry.id, state: entry.state });
+export const flat = (entry) => ({ ...entry.data, id: entry.id, state: entry.state, createdAt: entry.createdAt });
 
 export function useRows(store, type, query) {
   const list = useList(store, type, query);

@@ -96,3 +96,42 @@ await check('construction-approval', 'cash above the limit asks for an approval 
   await button('Approve and post', dialog).click();
   await page.getByText('Gravel posted, PHP 2,500.00').waitFor();
 }, { role: 'Site engineer', business: 'sample', extra: SHRUNK });
+
+await check('construction-not-here', 'a project, a quotation, a billing and a unit cost that are not there say so, with a way back', async (at) => {
+  const { go, button, sees, main, keep } = at;
+  await go('#construction-unit-cost--00000000-0000-4000-8000-0000000000aa');
+  await sees('This unit cost is not here');
+  await keep('unit-cost');
+  await button('All unit costs').click();
+  await main.getByRole('heading', { level: 1, name: 'Unit costs' }).waitFor();
+  for (const [page, what] of [['construction-project', 'project'], ['construction-estimate', 'quotation'], ['construction-bill', 'project']]) {
+    await go(`#${page}--00000000-0000-4000-8000-0000000000aa`);
+    await sees(`This ${what} is not here`);
+    await main.getByRole('button', { name: 'All projects', exact: true }).click();
+    await main.getByRole('heading', { level: 1, name: 'Projects' }).waitFor();
+  }
+}, { business: 'sample', extra: SHRUNK });
+
+await check('construction-wrong-year', 'a contract and a billing dated 2062 are stopped at the date box', async (at) => {
+  const { button, box, sees, dialog, keep, main, page } = at;
+  await main.getByText('Next house').first().click();
+  await button('Open the quotation').click();
+  await button('The client accepts').click();
+  await box('Contract signed on').fill('2062-07-06');
+  await sees(/or earlier/, dialog);
+  await button('Sign the contract', dialog).click();
+  await page.waitForTimeout(300);
+  assert.equal(await dialog.count(), 1);
+  await box('Contract signed on').fill(await page.evaluate(() => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10)));
+  await button('Sign the contract', dialog).click();
+  await at.closed();
+  await button('Bill the work done', main).click();
+  await button('Everything is finished').click();
+  await button('Check the amounts').click();
+  await box('Date').fill('2062-07-06');
+  await sees(/or earlier/);
+  await button('Save the billing').click();
+  await page.waitForTimeout(300);
+  assert.equal(await main.getByText('The billing is saved').count(), 0);
+  await keep('year');
+}, { business: 'sample', extra: SHRUNK });

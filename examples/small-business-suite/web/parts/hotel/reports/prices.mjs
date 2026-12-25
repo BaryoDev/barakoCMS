@@ -4,6 +4,7 @@
 import { cmp, dec, isBlank, listAll, orZero, stored, sumOf } from '../commands/common.mjs';
 import { stoodOn } from '../commands/history.mjs';
 import { isReversal } from '../commands/lines.mjs';
+import { unchargedOn } from '../commands/posting.mjs';
 import { byId, groupBy } from './reading.mjs';
 
 const NEVER_LISTED = ['LateCheckOut', 'Restaurant', 'Other'];
@@ -14,7 +15,17 @@ const isCheaper = (line) => orZero(line.UsualPrice).cmp(line.UnitPrice) > 0;
 /** A correction that leaves the price as it was says nothing new when that price was agreed on an earlier day, whose list has it. */
 const saysNothingNew = (line, old) => Boolean(old) && old.MadeOn < line.MadeOn && old.Kind === line.Kind && dec(line.UnitPrice).cmp(old.UnitPrice) >= 0;
 
-/** { typed: [row], cheaper: [row], cheaperTotal, capped } for one business day. Charges alike on one bill are one row, with `count` and the `first` night. */
+async function nightsNobodyCharged(store, date) {
+  const nights = await unchargedOn(store, date);
+  const rooms = await byId(store, nights.map((night) => night.Room));
+  return nights.map((night) => ({ id: night.id, Booking: night.Booking, number: night.booking.Number ?? '', guest: night.booking.GuestName, room: rooms.get(night.Room)?.Code ?? '', night: night.Night }))
+    .sort((a, b) => cmp(a.room, b.room));
+}
+
+/**
+ * { typed: [row], cheaper: [row], cheaperTotal, uncharged: [row], capped } for one business day. Charges alike on one bill are one row, with `count` and the
+ * `first` night. uncharged holds the rooms that were slept in that night and that nobody charged.
+ */
 export async function unusualPrices(store, date, staff) {
   const written = await listAll(store, 'folioLine', { where: { MadeOn: date } });
   const lines = written.filter((line) => !isReversal(line) && !line.Sale && line.Kind !== 'Deduction' && stoodOn(line, date) && (isTyped(line) || isCheaper(line)));
@@ -35,5 +46,6 @@ export async function unusualPrices(store, date, staff) {
     };
   }).sort((a, b) => cmp(a.at, b.at) || cmp(a.first, b.first) || cmp(a.description, b.description));
   const cheaper = rows.filter((row) => !row.typed);
-  return { typed: rows.filter((row) => row.typed), cheaper, cheaperTotal: stored(sumOf(cheaper, 'below')), capped: written.capped };
+  const uncharged = await nightsNobodyCharged(store, date);
+  return { uncharged, typed: rows.filter((row) => row.typed), cheaper, cheaperTotal: stored(sumOf(cheaper, 'below')), capped: written.capped };
 }

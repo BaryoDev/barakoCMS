@@ -1,8 +1,6 @@
 // The selling price of an item or of one of its other units, from the cost and a mark-up or typed. Each change is kept with the cost of that day, so the
 // history of a price can always be read back.
-import { command, create, dec, fail, getOne, isBlank, nowText, numberFrom, today, transition } from './common.mjs';
-
-const typed = (input, field, name) => numberFrom(input[field], field, name)?.toNumber();
+import { MOST, command, create, dec, exactCostFrom, fail, getOne, isBlank, notMore, nowText, numberFrom, priceFrom, today, transition } from './common.mjs';
 
 /** The price and the true mark-up of a cost with either a mark-up or a price: { cost, markup } or { cost, price }. For showing while typing. */
 export function workPrice(store, input) {
@@ -12,13 +10,14 @@ export function workPrice(store, input) {
 const shown = ({ Cost, Price, Markup }) => ({ cost: Cost, price: Price, markup: dec(Cost).isZero() ? null : Markup });
 
 function figuresOf(input, cost) {
-  const [MarkupAsked, PriceTyped] = [typed(input, 'markup', 'The mark-up'), typed(input, 'price', 'The price')];
-  const Cost = numberFrom(cost, 'cost', 'The cost')?.toNumber() ?? 0;
-  if (Cost < 0) fail('A cost cannot be below zero.', 'cost');
+  const [markup, PriceTyped] = [numberFrom(input.markup, 'markup', 'The mark-up'), priceFrom(input.price)?.toNumber()];
+  const MarkupAsked = markup && notMore(markup, MOST.percent, 'The mark-up', 'markup').toNumber();
+  const Cost = exactCostFrom(cost)?.toNumber() ?? 0;
   if (isBlank(MarkupAsked) && isBlank(PriceTyped)) fail('Give the mark-up or the price.', 'price');
   if (!isBlank(MarkupAsked) && !isBlank(PriceTyped)) fail('Give the mark-up or the price, not both.', 'price');
-  if (MarkupAsked < 0 || PriceTyped < 0) fail('A price or a mark-up cannot be below zero.', isBlank(PriceTyped) ? 'markup' : 'price');
+  if (MarkupAsked < 0) fail('A mark-up cannot be below zero.', 'markup');
   if (!isBlank(MarkupAsked) && Cost === 0) fail('Write the cost first. A mark-up is a percent of the cost.', 'cost');
+  if (markup) notMore(dec(Cost).mul(markup.add(100)).div(100).round(2), MOST.price, 'The price', 'markup');
   return { Cost, MarkupAsked, PriceTyped };
 }
 

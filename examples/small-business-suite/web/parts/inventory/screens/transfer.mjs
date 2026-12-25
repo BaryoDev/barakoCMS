@@ -2,7 +2,7 @@ import { html, Button, Columns, DataTable, Dialog, Form, Loading, Notice, Panel,
 import { ReportPrint } from '../../hotel/screens/report-kit.mjs';
 import { staffOf } from '../../hotel/commands/rooms.mjs';
 import { transferStock } from '../commands.mjs';
-import { ItemPicker, NoPlaces, Page, PlaceSelect, above, inUse, linesText, nameIn, readLists, runNumbered } from './common.mjs';
+import { ItemPicker, NoPlaces, Page, PlaceSelect, above, inUse, linesText, nameIn, readLists, runNumbered, NO_NUMBER, named, numberColumn } from './common.mjs';
 import { readHere, readTransfers } from './data.mjs';
 import { LineList, Narrow, Wide, focusLine, toNextBox } from './lines.mjs';
 import { ShortTable } from './list.mjs';
@@ -17,7 +17,7 @@ export function Transfer(props) {
     <${Loading} of=${read}>${() => (places.length < 2 ? (places.length === 0 ? html`<${NoPlaces} navigate=${navigate} />` : html`<${Notice} tone="info" title="There is only one place">Stock can be moved when there are two. The owner adds places in Setup.<//>`) : html`<${Stack}>
       <${MoveForm} ...${props} lists=${read.value.lists} />
       <${Panel} title="Moved before"><${ShortTable} caption="Moved before" rows=${read.value.past.rows} capped=${read.value.past.capped} sort="-Number" onOpen=${setOpen} empty=${{ title: 'Nothing was moved yet', body: 'Every move is listed here with its number.' }}
-        columns=${[{ key: 'Number', title: 'Move' }, { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'from', title: 'From' }, { key: 'to', title: 'To' }, { key: 'count', title: 'Items', type: 'number' }, { key: 'value', title: 'Value', type: 'money', desk: true }, { key: 'person', title: 'By', desk: true }]} /><//>
+        columns=${[numberColumn('Move'), { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'from', title: 'From' }, { key: 'to', title: 'To' }, { key: 'count', title: 'Items', type: 'number' }, { key: 'value', title: 'Value', type: 'money', desk: true }, { key: 'person', title: 'By', desk: true }]} /><//>
     <//>`)}<//>
     ${open && html`<${OneMove} ...${props} move=${open} onClose=${() => setOpen(null)} />`}
   <//>`;
@@ -33,8 +33,8 @@ function MoveForm({ store, ctx, run, lists, params }) {
       const staff = (await staffOf(store, ctx))?.id;
       const back = { from: v.to, to: v.from, lines, staff };
       return runNumbered({ run, store }, transferStock, { from: v.from, to: v.to, lines, staff, note: v.note.trim() || undefined }, (number) => ({
-        title: `${linesText(lines.length)} moved to ${nameIn(lists.places, v.to)}, ${number}`, detail: `${nameIn(lists.places, v.from)} has less by the same amount. If this was wrong, move it back.`,
-        undoLabel: 'Move it back', undo: () => runNumbered({ run, store }, transferStock, { ...back, note: `Takes back ${number}` }, (again) => ({ title: `Moved back to ${nameIn(lists.places, v.from)}, ${again}` })),
+        title: `${linesText(lines.length)} moved to ${nameIn(lists.places, v.to)}${number && `, ${number}`}`, detail: `${nameIn(lists.places, v.from)} has less by the same amount. If this was wrong, move it back.`,
+        undoLabel: 'Move it back', undo: () => runNumbered({ run, store }, transferStock, { ...back, note: `Takes back ${number || 'a move made without internet'}` }, (again) => ({ title: `Moved back to ${nameIn(lists.places, v.from)}${again && `, ${again}`}` })),
       }));
     },
   });
@@ -64,8 +64,8 @@ const numberOr0 = (text) => { try { return dec(text || 0); } catch { return dec(
 function OneMove({ store, ctx, move, onClose }) {
   const [printing, setPrinting] = useState(false);
   const columns = [{ key: 'name', title: 'Item' }, { key: 'unit', title: 'Unit' }, { key: 'qty', title: 'Moved', type: 'qty' }];
-  if (printing) return html`<${ReportPrint} name="stock-transfer" store=${store} ctx=${ctx} title="Stock moved" number=${move.Number} onClose=${onClose}>${() => html`<${Stack}><${SheetRows} rows=${[['Day', showDate(move.BusinessDate)], ['From', move.from], ['To', move.to], move.Note && ['Note', move.Note]]} /><${SheetTable} columns=${columns} rows=${move.lines} /><${Signatures} who=${[['Sent by', move.person], ['Received by', '']]} /><//>`}<//>`;
-  return html`<${Dialog} open title=${`Move ${move.Number}`} onClose=${onClose} footer=${html`<${Button} icon="print" onClick=${() => setPrinting(true)}>Print<//>`}>
+  if (printing) return html`<${ReportPrint} name="stock-transfer" store=${store} ctx=${ctx} title="Stock moved" number=${move.Number || NO_NUMBER} onClose=${onClose}>${() => html`<${Stack}><${SheetRows} rows=${[['Day', showDate(move.BusinessDate)], ['From', move.from], ['To', move.to], move.Note && ['Note', move.Note]]} /><${SheetTable} columns=${columns} rows=${move.lines} /><${Signatures} who=${[['Sent by', move.person], ['Received by', '']]} /><//>`}<//>`;
+  return html`<${Dialog} open title=${named('Move', move.Number)} onClose=${onClose} footer=${html`<${Button} icon="print" onClick=${() => setPrinting(true)}>Print<//>`}>
     <p>${showDate(move.BusinessDate)}, from ${move.from} to ${move.to}${move.person && `, by ${move.person}`}. ${move.Note}</p><${DataTable} caption="Items moved" columns=${columns} rows=${move.lines} />
   <//>`;
 }

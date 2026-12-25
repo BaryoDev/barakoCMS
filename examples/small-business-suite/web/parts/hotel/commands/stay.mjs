@@ -12,6 +12,7 @@ import { owedOn } from './money.mjs';
 import { roomLineText } from './booking.mjs';
 import { getRoom, heldOn, markRoom, mustBeFree, mustBeReady, nightsOf, priceOn, rateFor, rateOfNight, roomState } from './rooms.mjs';
 import { taxTable } from './tax.mjs';
+import { unchargedNights, unchargedText } from './uncharged.mjs';
 
 const END_IN_PARTS = 'This bill has too many nights to end in one step. Take rooms off it one by one, or make the stay shorter a few nights at a time, then try again.';
 const LONGER_IN_PARTS = 'These are too many nights for one step. Choose an earlier day first, then make the stay longer again.';
@@ -54,7 +55,8 @@ export async function checkOut(store, input, ctx) {
   const dropped = dropNights(folio, unused, ctx, 'Left early');
   const owed = owedWithout(folio, dropped.lines);
   const balanceNote = String(input.balanceNote ?? '').trim();
-  const open = mustBeSettled(owed, balanceNote, mayApprove(store, ctx) || !isBlank(input.approvedBy));
+  const free = await unchargedText(store, await unchargedNights(store, nights.filter((n) => !unused.includes(n)), folio.lines));
+  const open = mustBeSettled(owed, free, balanceNote, mayApprove(store, ctx) || !isBlank(input.approvedBy));
 
   const out = { ActualOut: nowText(ctx), Staying: false, BalanceNote: balanceNote || booking.BalanceNote };
   const steps = [...dropped.steps, ...await leaveRooms(store, ctx, booking.id)];
@@ -71,13 +73,13 @@ export async function checkOut(store, input, ctx) {
 }
 
 /** Gives what is still open in words, or nothing when all is settled. */
-function mustBeSettled({ balance, depositHeld }, given, approver) {
+function mustBeSettled({ balance, depositHeld }, free, given, approver) {
   const owing = balance.cmp(0) > 0 && `${peso(balance)} is still owed. Take the payment first.`;
   const over = balance.cmp(0) < 0 && `${peso(balance.neg())} was paid too much. Give it back first.`;
   const held = depositHeld.cmp(0) > 0 && `${peso(depositHeld)} of the deposit is still held. Use it or return it first.`;
-  const problem = [held, owing, over].filter(Boolean).join(' ');
+  const problem = [held, owing, over, ...free].filter(Boolean).join(' ');
   if (!problem) return '';
-  if (given && approver) return `Balance ${peso(balance)}, deposit held ${peso(depositHeld)}`;
+  if (given && approver) return [`Balance ${peso(balance)}, deposit held ${peso(depositHeld)}.`, ...free].join(' ');
   return fail(given ? `${problem} Only the owner or a supervisor can check out with an amount open.` : problem, 'balanceNote');
 }
 
@@ -101,12 +103,13 @@ async function endBooking(store, input, ctx, name, what) {
   mustBe(booking, ['Reserved'], booking.state === 'InHouse' ? 'Check the guest out instead.' : '');
   if (name === 'MarkNoShow' && stayOf({ booking, nights }).arrival > today(ctx)) fail('The guest is not due yet.', 'booking');
   const reason = reasonOf(input, what);
-  const lines = standing(folio.lines);
+  const lines = standing(folio.lines).filter((line) => !line.Sale);
   const steps = [
     ...nights.map((n) => releaseNight(ctx, n)), ...lines.flatMap((line) => undoLine(line, ctx, reason)),
     changeState(ctx, booking, name, name === 'Cancel' ? 'Cancelled' : 'NoShow', { EndReason: reason, Key: booking.id }),
   ];
   const owed = owedWithout(folio, lines);
+  if (owed.balance.cmp(0) > 0) fail(`${peso(owed.balance)} is still open on this booking. Take the payment, or void the sale at the till first.`, 'booking');
   const warnings = [
     owed.depositHeld.cmp(0) > 0 && `${peso(owed.depositHeld)} of deposit is still held. Return it, or charge a fee and use it.`,
     owed.balance.cmp(0) < 0 && `${peso(owed.balance.neg())} was already paid. Give it back.`,
@@ -126,7 +129,7 @@ export async function reopenBooking(store, input, ctx) {
   return command(ctx, [changeState(ctx, booking, 'Reopen', 'InHouse', { BalanceNote: reason, Staying: true }), kept], { id: booking.id, booking: booking.id });
 }
 
-/** Adds nights in the room of the last night, at that night's price and discount. */
+/** Adds nights in the room of the last night, at that night's price and discount. A price that was agreed below the list is agreed again, because it was for the nights then. */
 export async function extendStay(store, input, ctx) {
   const folio = await loadFolio(store, input.booking);
   mustBe(folio.booking, ['Reserved', 'InHouse'], 'A new stay needs a new booking.');
@@ -209,7 +212,14 @@ export async function moveRoom(store, input, ctx) {
     steps.push(...await leaveRooms(store, ctx, folio.booking.id, fromRoom.id), ...keys);
   }
   if (inHouseNow) steps.push(markRoom(ctx, fromRoom.id, 'Dirty', { Note: `Guest moved to room ${toRoom.Code}` }));
+  if (input.keepPrice && fromRoom.RoomType !== toRoom.RoomType) steps.push(await otherTypeNote(store, input, ctx, { folio, fromRoom, toRoom, nights: moving.length }));
   return command(ctx, steps, { id: folio.booking.id, booking: folio.booking.id, nights: moving.length, from: moving[0].Night }, movedInParts(moving, moved, from));
+}
+
+/** The usual price of such a night is that of the old room, so only this tells the owner of a better room for the same money. */
+async function otherTypeNote(store, input, ctx, { folio, fromRoom, toRoom, nights }) {
+  const who = await approval(store, input, ctx, 'Keeping the price in a room of another type');
+  return note(ctx, { action: 'Room of another type at the same price', ...billOf(folio.booking), detail: `From room ${fromRoom.Code} to ${toRoom.Code}, ${nights} ${nights === 1 ? 'night' : 'nights'}`, reason: input.reason }, who);
 }
 
 // The turn, the keys of both rooms, the room to clean and an approval.

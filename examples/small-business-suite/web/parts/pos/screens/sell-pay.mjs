@@ -31,7 +31,7 @@ function checkEntry(method, v, left, { account, catalog }) {
   if (kind === 'Cash') return { tendered: checkMoney(v.tendered, { min: 0 }) || (!above(v.tendered) ? 'Type the cash received, or press Exact.' : '') };
   const amount = v.amount && (checkMoney(v.amount, { min: 0 }) || (!above(v.amount) ? 'Type an amount above zero.' : dec(v.amount).cmp(left) > 0 ? `Only ${money(left)} is left to pay. Only cash can be more.` : ''));
   if (kind === 'OnCredit') {
-    const over = overBy(account, worked(method, v, left).amount);
+    const over = account.limit && overBy(account, worked(method, v, left).amount);
     return { amount, method: !account.id ? 'Choose the customer first. Only a named customer can pay later.' : over && catalog.settings.OverCredit !== 'Approve' ? `This is ${money(over)} over the credit limit.` : '' };
   }
   if (kind === 'ToRoom') return { amount, booking: !v.booking && 'Choose the room or the guest.' };
@@ -39,9 +39,10 @@ function checkEntry(method, v, left, { account, catalog }) {
   return { amount, reference: method?.NeedsReference && !v.reference.trim() && 'Type the reference number.', chequeNumber: kind === 'Cheque' && !v.chequeNumber.trim() && 'Type the cheque number.' };
 }
 
-function overBy({ room }, amount) {
-  if (!room) return null;
-  const over = amount.sub(room);
+/** What the owner or a supervisor has to agree to: all of it while the customer has no limit, else what goes over it. */
+function overBy({ id, room }, amount) {
+  if (!id) return null;
+  const over = room ? amount.sub(room) : amount;
   return above(over) ? over : null;
 }
 
@@ -59,6 +60,8 @@ function waysToPay({ store, ctx, catalog, rooms }, paid) {
   const mayCharge = rooms && sellsToRooms(store, ctx) && !isCutOff(store) && !paid.some((p) => p.method === TO_ROOM_CHOICE.id);
   return mayCharge ? [...own, TO_ROOM_CHOICE] : own;
 }
+
+const creditNote = ({ limit }, amount) => (limit ? { action: 'Sold over the credit limit', detail: `${amount} over the limit of ${money(limit)}` } : { action: 'Sold on account without a credit limit', detail: `${amount} on account` });
 
 export function PayDialog(props) {
   const { store, ctx, staff, ticket, catalog, sums, account, rooms = true, title = 'Take payment', back = 'Back to the sale', submitLabel = 'Finish the sale', onFinish, onCustomer, onClose } = props;
@@ -91,7 +94,7 @@ export function PayDialog(props) {
     const { approvedBy, as } = over || asks ? await approve(v, { store, ctx, staff }) : {};
     return {
       approvedBy, as, dueDate: Kind === 'OnCredit' ? v.dueDate : undefined,
-      log: over ? [{ action: 'Sold over the credit limit', subject: account.name, approved: 'Credit', detail: `${money(over, { currency: true })} over the limit of ${money(account.limit)}` }] : [],
+      log: over ? [{ ...creditNote(account, money(over, { currency: true })), subject: account.name, approved: 'Credit' }] : [],
     };
   };
   const v = form.values;
@@ -126,7 +129,7 @@ function OtherMeans({ store, ctx, staff, form, method, left, account, amount, as
       ${kind === 'Card' && html`<${TextInput} label="Last four digits" required autoComplete="off" placeholder="1234" ...${form.field('last4')} />`}<//>`}
     ${kind === 'Cheque' && html`<${Columns} min=${170}><${TextInput} label="Bank" ...${form.field('bank')} /><${TextInput} label="Cheque number" required ...${form.field('chequeNumber')} /><//>`}
     ${kind === 'OnCredit' && account.id && html`<${DateInput} label="To be paid by" required min=${ctx.businessDate} ...${form.field('dueDate')} />`}
-    ${over && html`<${Notice} tone="wait" title=${`${money(over, { currency: true })} over the credit limit`}>A supervisor has to agree.<//>${!asks && html`<${ApprovalFields} ...${{ store, ctx, staff, form }} />`}`}
+    ${over && html`<${Notice} tone="wait" title=${account.limit ? `${money(over, { currency: true })} over the credit limit` : `${account.name} has no credit limit yet`}>The owner or a supervisor has to agree.<//>${!asks && html`<${ApprovalFields} ...${{ store, ctx, staff, form }} />`}`}
   <//>`;
 }
 

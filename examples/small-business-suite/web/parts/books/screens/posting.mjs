@@ -3,6 +3,7 @@ import { CommandError } from '../../../engine/errors.mjs';
 import { dec, eachDay } from '../../../shell/kit.mjs';
 import { compare, linesOf, monthOf, sumLines } from '../ledger.mjs';
 import { RangeView } from '../range.mjs';
+import { onDrawer } from '../../shared/turns.mjs';
 
 // `reads` is the kind of entry a business has when it uses the part. Projects can say by themselves which days are left.
 const SOURCES = [
@@ -29,17 +30,19 @@ export async function draftDay(store, date, ctx, sources = sourcesOf(store, ctx)
 }
 
 /** { date }: the day of every part in one step, all of it or none. Nothing new gives no steps, which is not a fault. */
-export async function postWholeDay(store, { date }, ctx) {
+export const postWholeDay = onDrawer(async (store, { date }, ctx) => {
   if (date > ctx.businessDate) throw new CommandError('This day is still to come.', { field: 'date' });
   const steps = [];
   const parts = [];
+  const warnings = [];
   for (const { title, load } of sourcesOf(store, ctx)) {
-    const { steps: more } = await (await load()).postDay(store, { date }, ctx);
+    const { steps: more, result } = await (await load()).postDay(store, { date }, ctx);
     if (more.length > 0) parts.push(title);
     steps.push(...more);
+    warnings.push(...(result?.warnings ?? []));
   }
-  return { steps, key: ctx.id(), result: { date, parts, entries: steps.length } };
-}
+  return { steps, key: ctx.id(), result: { date, parts, entries: steps.length, warnings } };
+});
 
 /** The days from one date to another that are not fully in the books, oldest first. A day with `closed` is in a closed month, which has to be reopened before it can be posted. */
 export async function daysLeft(store, { from, to }, ctx) {

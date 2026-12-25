@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { buildPackages, readParts } from '../tools/build-package.mjs';
 import { LocalStore } from '../web/engine/local-store.mjs';
 import { run } from '../web/engine/run.mjs';
+import { inBooksTurn } from '../web/parts/shared/turns.mjs';
 import { setUpChart } from '../web/parts/books/commands.mjs';
 
 const { files } = buildPackages(readParts(fileURLToPath(new URL('../package/parts', import.meta.url))));
@@ -42,9 +43,13 @@ export function driver(store, { date, user }) {
   };
 }
 
+/** Steps written by hand, with the turn that everything in the books needs. Without it each would be refused for that alone. */
+export const inBooks = (steps) => (steps.some(({ contentType }) => ['journal', 'periodClose'].includes(contentType)) && !steps.some(({ data }) => data?.Bill === 'books')
+  ? inBooksTurn({ id: () => crypto.randomUUID() }, steps) : steps);
+
 /** The store itself refuses it, whatever a command would have said first. */
 export async function refusedByStore(store, steps, status, message) {
-  await assert.rejects(() => store.batch(steps, { key: crypto.randomUUID() }), (error) => {
+  await assert.rejects(() => store.batch(inBooks(steps), { key: crypto.randomUUID() }), (error) => {
     assert.equal(error.status, status, error.message);
     assert.match(error.message, message);
     return true;

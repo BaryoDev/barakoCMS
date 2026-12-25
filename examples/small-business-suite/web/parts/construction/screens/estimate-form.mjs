@@ -1,4 +1,4 @@
-import { html, Dialog, Form, TextInput, DateInput, QuantityInput, Checkbox, Columns, Loading, addDays, checkQuantity, useForm, useLoad } from '../../../shell/kit.mjs';
+import { html, Dialog, Form, TextInput, DateInput, QuantityInput, Checkbox, Columns, Loading, addDays, checkQuantity, today, useForm, useLoad } from '../../../shell/kit.mjs';
 import { createEstimate } from '../commands.mjs';
 import { percentOf, rateOf } from './common.mjs';
 import { changeRates } from './estimate-steps.mjs';
@@ -31,7 +31,7 @@ function StartForm({ ctx, run, project, kind, last, onClose, onSaved }) {
   });
   return html`<${Form} form=${form} submitLabel="Add the work items" onCancel=${onClose}>
     <${TextInput} label="Title" required=${isVariation} placeholder=${isVariation ? 'Perimeter fence' : 'Left empty: Quotation, version 1'} ...${form.field('title')} />
-    <${DateInput} label="Date" required ...${form.field('date')} />
+    <${DateInput} label="Date" required max=${today()} ...${form.field('date')} />
     <${DateInput} label="The price is good until" min=${form.values.date} ...${form.field('validUntil')} />
     ${isVariation ? html`<p class="hint">Priced with the percentages of the contract.</p>` : html`<${RateFields} form=${form} />`}
     <${TextInput} label="Terms for the client" multiline placeholder="15 percent on signing, the rest by progress." ...${form.field('terms')} />

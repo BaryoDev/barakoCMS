@@ -35,10 +35,10 @@ async function race(hotel, round, acts) {
 }
 
 /** play(hotel, round) gives { answers, wrong }, where wrong says what is not right afterwards, or is null. */
-async function rounds(play) {
+async function rounds(play, atOnce = AT_ONCE) {
   const hotel = await start();
   const played = [];
-  for (let from = 0; from < ROUNDS; from += AT_ONCE) played.push(...await Promise.all(Array.from({ length: AT_ONCE }, (_, i) => play(hotel, from + i))));
+  for (let from = 0; from < ROUNDS; from += atOnce) played.push(...await Promise.all(Array.from({ length: atOnce }, (_, i) => play(hotel, from + i))));
   assert.equal(played.length, ROUNDS);
   const answers = played.flatMap((one) => one.answers);
   assert.equal(answers.length, 2 * ROUNDS);
@@ -62,16 +62,19 @@ test('A charge and a check-out at once never let a guest leave with an open bill
 }));
 
 test('A payment and the close of its shift at once never leave the payment out of the count', live, () => rounds(async (hotel, round) => {
-  const { shift } = await hotel.do('openShift', { drawer: `Race ${hotel.mark} ${round}`, openingCash: 0, cashier: hotel.ids['Front desk'] }, { store: hotel.device() });
+  const one = await hotel.secondClerk();
+  const { shift } = await hotel.do('openShift', { drawer: `Race ${hotel.mark} ${round}`, openingCash: 0, cashier: one.staff }, { store: hotel.device(one.store) });
   const arrival = plus(hotel.today, 100 + round);
   const booking = await hotel.booking([hotel.rooms[2 * ROUNDS]], 1, { input: { arrival, departure: plus(arrival, 1), checkInNow: false } });
   const answers = await race(hotel, round, [
-    ['takePayment', { booking, method: hotel.ids.Cash, amount: 100 }, hotel.device(), shift], ['closeShift', { shift, counted: { cash: 0 }, note: 'Race' }, hotel.device(), shift],
+    ['takePayment', { booking, method: hotel.ids.Cash, amount: 100 }, hotel.device(one.store), shift], ['closeShift', { shift, counted: { cash: 0 }, note: 'Race' }, hotel.device(one.store), shift],
   ]);
   const [{ state, data }, payments] = [await hotel.owner.get(shift), await hotel.owner.list('payment', { where: { Shift: shift }, state: 'Posted' })];
   const paid = payments.reduce((total, payment) => total + payment.data.Amount, 0);
+  // One person has one open shift, so the rounds of this race come one after another
+  if (state === 'Open') await hotel.do('closeShift', { shift, counted: { cash: paid }, note: 'Race' }, { store: hotel.device(one.store), shift });
   return { answers, wrong: state === 'Closed' && data.ExpectedCash !== paid ? `the shift counted ${data.ExpectedCash} and holds ${paid}` : null };
-}));
+}, 1));
 
 test('A refund and a void of one payment at once give the money back once', live, () => rounds(async (hotel, round) => {
   const arrival = plus(hotel.today, 200 + round);

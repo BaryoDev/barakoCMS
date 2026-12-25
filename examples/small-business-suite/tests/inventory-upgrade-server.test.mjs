@@ -42,6 +42,81 @@ const figures = (rows) => Object.fromEntries(rows.map((row) => [row.id, [row.Qty
 /** What the business owes in its books: a debt is a credit. */
 const owedInBooks = async ({ rows }) => Math.round((await rows('journal')).flatMap((entry) => entry.Lines).filter((line) => line.Account === '2010' || line.Account === 2010).reduce((sum, line) => sum + line.Credit - line.Debit, 0) * 100) / 100;
 
+const ODD_BILL = 'Z-9';
+const LARGE_BILL = 'Z-10';
+const HUGE = 100_000_000_000_000;
+const raw = (contentType, data) => ({ op: 'create', contentType, id: id(), data });
+
+/** What an earlier edition took from a stock clerk who sent requests by hand, and this one refuses. */
+async function writeOdd(clerk, { item, supplier, boss }) {
+  const [level] = (await clerk.rows('stockLevel')).filter((row) => row.Item === item);
+  const place = level.Location;
+  const send = (steps) => clerk.store.batch(steps, { key: id() });
+  const at = (name, data) => ({ op: 'transition', id: level.id, transition: name, data });
+  const took = (Kind, BusinessDate = DAY, more = {}) => {
+    const line = raw('stockMove', { Kind, Item: item, Location: place, Level: level.id, StockQty: -5, BusinessDate, At: new Date().toISOString(), ...more });
+    return [at('Issue', { MoveQty: 5 }), line, at('Settle', { Line: line.id })];
+  };
+  for (const kind of ['SaleVoid', 'Opening', 'TransferOut', 'ConvertOut']) await send(took(kind));
+  await send(took('Adjust', addDays(DAY, 365), { Reason: 'Lost' }));
+  const receipt = raw('receipt', { Kind: 'Receipt', Supplier: supplier, Location: place, BusinessDate: DAY, DueDate: DAY, SupplierInvoice: ODD_BILL });
+  const line = raw('receiptLine', { Receipt: receipt.id, Supplier: supplier, Item: item, Location: place, BusinessDate: DAY, Unit: 'piece', Factor: 1, Qty: 10, UnitCost: 10, PriceIncludesVat: true, VatRate: 0 });
+  await send([receipt, line]);
+  const order = raw('purchaseOrder', { Supplier: supplier, Location: place, OrderDate: DAY, ApprovedBy: boss });
+  await send([order, raw('purchaseLine', { Order: order.id, Item: item, Unit: 'piece', Factor: 1, Qty: 10, UnitCost: 10 })]);
+  return { item, level: level.id, receipt: receipt.id, line: line.id, order: order.id, took, boss };
+}
+
+/** An order, a delivery, a payment, a suggested price and a count far above the highest values of this edition. */
+async function writeLarge(clerk, { item, supplier }) {
+  const [level] = (await clerk.rows('stockLevel')).filter((row) => row.Item === item);
+  const place = level.Location;
+  const send = (steps) => clerk.store.batch(steps, { key: id() });
+  const at = (name, data) => ({ op: 'transition', id: level.id, transition: name, data });
+  const goods = { Item: item, Unit: 'piece', Factor: 1, Qty: 1, UnitCost: HUGE };
+  const orders = [raw('purchaseOrder', { Supplier: supplier, Location: place, OrderDate: DAY }), raw('purchaseOrder', { Supplier: supplier, Location: place, OrderDate: DAY, TermsDays: 2_000_000_000 })];
+  for (const order of orders) await send([order, raw('purchaseLine', { Order: order.id, ...goods })]);
+  const receipt = raw('receipt', { Kind: 'Receipt', Supplier: supplier, Location: place, BusinessDate: DAY, DueDate: DAY, SupplierInvoice: LARGE_BILL });
+  const line = raw('receiptLine', { Receipt: receipt.id, Supplier: supplier, ...goods, Location: place, BusinessDate: DAY, PriceIncludesVat: true, VatRate: 0, Level: level.id, StockQty: 1 });
+  await send([receipt, at('Receive', { MoveQty: 1, GivenValue: HUGE }), line, at('Settle', { Line: line.id })]);
+  const suggestion = raw('priceSuggestion', { Item: item, Cost: 1, PriceTyped: HUGE, BusinessDate: DAY, At: new Date().toISOString() });
+  const count = raw('stockCount', { Location: place, BusinessDate: DAY, Lines: [{ Item: item, Expected: 1, Counted: HUGE }] });
+  await send([suggestion]);
+  await send([count]);
+  return { orders, receipt, line, suggestion, count };
+}
+
+/** What is too large now is refused when it is new, and what was saved before is taken back. */
+async function takesLargeBack({ stock }, owner, clerk, { orders: [draft, approved], receipt, line, suggestion, count }, { boss, payment }) {
+  // The server answers 400 for the limit of a field and 422 for a rule.
+  const tooLarge = (error) => [400, 422].includes(error.status) && /at most/.test(error.message);
+  const again = (steps) => assert.rejects(clerk.store.batch(steps.map((step) => ({ ...step, id: id() })), { key: id() }), tooLarge);
+  for (const steps of [[suggestion], [count]]) await again(steps);
+  const order = raw('purchaseOrder', { Supplier: receipt.data.Supplier, Location: receipt.data.Location, OrderDate: DAY });
+  const ordered = (UnitCost) => clerk.store.batch([order, raw('purchaseLine', { Order: order.id, Item: line.data.Item, Unit: 'piece', Factor: 1, Qty: 1, UnitCost })], { key: id() });
+  await assert.rejects(ordered(10_000_000.01), tooLarge);
+  await ordered(10_000_000);
+  await owner.run(stock.approveOrder, { order: approved.id, approvedBy: boss });
+  await owner.run(stock.cancelOrder, { order: draft.id, reason: 'Typing error' });
+  await owner.run(stock.closeOrder, { order: approved.id, reason: 'Typing error' });
+  await owner.run(stock.voidSupplierPayment, { payment, reason: 'Typing error' });
+  await owner.run(stock.declinePrice, { suggestion: suggestion.id, reason: 'Typing error' });
+  await owner.run(stock.cancelCount, { count: count.id, reason: 'Typing error' });
+  assert.equal((await clerk.run(stock.returnToSupplier, { receipt: receipt.id, reason: 'Typing error', lines: [{ line: line.id, qty: 1 }] })).total, HUGE);
+  const states = await Promise.all([draft.id, approved.id, payment, suggestion.id, count.id].map(async (entry) => (await owner.store.get(entry)).state));
+  assert.deepEqual(states, ['Cancelled', 'Closed', 'Voided', 'Declined', 'Cancelled']);
+}
+
+async function showsOdd({ stock, reports }, owner, clerk, { item, level, receipt, line, order, took, boss }) {
+  const { rows } = await reports.adjustments(owner.store, { from: DAY, to: DAY });
+  assert.deepEqual(rows.filter((row) => row.alone).map((row) => [row.name, row.kind, row.qty]).sort(), ['ConvertOut', 'Opening', 'SaleVoid', 'TransferOut'].map((kind) => ['Wax', kind, -5]));
+  for (const steps of [took('SaleVoid'), took('Adjust', addDays(DAY, 365), { Reason: 'Lost' })]) await assert.rejects(clerk.store.batch(steps, { key: id() }), { status: 422 });
+  await clerk.run(stock.returnToSupplier, { receipt, reason: 'Never came', lines: [{ line, qty: 10 }] });
+  await owner.run(stock.approveOrder, { order, approvedBy: boss });
+  await clerk.run(stock.issueStock, { lines: [{ item, qty: 5 }] });
+  assert.deepEqual((({ Balance, state }) => [Balance, state])((await owner.rows('stockLevel')).find((row) => row.id === level)), [70, 'Ready']);
+}
+
 test('Bills from before an upgrade keep their amounts, and can be sent back, paid, voided and put right after it', live, async () => {
   const [before, now] = [await program(pathToFileURL(`${SUITE_BEFORE}/`)), await program(HERE)];
   assert.notEqual(before.version, now.version);
@@ -111,14 +186,28 @@ test('Bills from before an upgrade keep their amounts, and can be sent back, pai
   const dated = [];
   for (const date of [DAY_BEFORE, DAY_AFTER, DAY_BEFORE]) dated.push([await fromDrawer(oldOwner, stock, date), date]);
 
+  const odd = await writeOdd(phone, { item: await goods('Wax', { opening: { qty: 100 } }), supplier: other, boss });
+
+  // Nothing is left of these goods, so the large value does not mix with that of others.
+  const heavy = await goods('Heavy', { opening: { qty: 1 } });
+  await oldOwner.run(stock.adjustStock, { reason: 'OwnUse', lines: [{ item: heavy, qty: -1 }] });
+  const tooLarge = await writeLarge(phone, { item: heavy, supplier: other });
+  const tooMuch = (await oldOwner.run(stock.addSupplier, { name: 'Typing error' })).id;
+  const { id: payment } = await oldOwner.run(stock.paySupplier, { supplier: tooMuch, method: bank.id, amount: HUGE, chequeNumber: 'C-999', advance: true });
+
   const told = [];
   await now.setUpBusiness({ ...plan, upgrade: true }, (what, text) => { assert.notEqual(what, 'differs', text); told.push(text); });
   assert.ok(told.some((text) => text.includes(`${now.version}, in place of ${before.version}`)), told.join('\n'));
 
   const owner = await now.signIn('olga');
   const clerk = await now.signIn('klaro');
-  assert.deepEqual(figures(await owner.rows('receiptLine')), linesBefore);
-  assert.deepEqual(await now.bills(owner.store), billsBefore);
+  await takesLargeBack(now, owner, clerk, tooLarge, { boss, payment });
+  await showsOdd(now, owner, clerk, odd);
+  const { [ODD_BILL]: oddBill, [LARGE_BILL]: largeBill, ...billsAfter } = await now.bills(owner.store);
+  assert.deepEqual([oddBill[1], largeBill[1]], [0, 0]);
+  const linesAfter = figures((await owner.rows('receiptLine')).filter((line) => ![odd.item, heavy].includes(line.Item)));
+  assert.deepEqual(linesAfter, linesBefore);
+  assert.deepEqual(billsAfter, billsBefore);
   const owed = async () => Math.round(Object.values(await now.bills(owner.store)).reduce((sum, [, balance]) => sum + balance, 0) * 100) / 100;
   // 570.64 - 285.32 + 1,174.26 - 174.26 + 313.60 + 560.00 = 2,158.92, and 6.66 for the tape.
   assert.deepEqual([await owed(), booksBefore], [2165.58, 2165.58]);

@@ -28,7 +28,9 @@ export function CheckOutDialog({ store, ctx, run, data, lists, open, shift, onCl
   // The first night counts as used even when the guest leaves on the day they came.
   const slept = day > booking.Arrival ? day : addDays(booking.Arrival, 1);
   const early = booking.Departure > slept;
-  const settled = dec(totals.balance).isZero() && dec(totals.depositHeld).isZero();
+  const free = data.uncharged ?? [];
+  const settledMoney = dec(totals.balance).isZero() && dec(totals.depositHeld).isZero();
+  const settled = settledMoney && free.length === 0;
   const form = useForm({
     initial: { balanceNote: '', ...noApproval },
     submit: async (v) => {
@@ -36,7 +38,7 @@ export function CheckOutDialog({ store, ctx, run, data, lists, open, shift, onCl
       onClose();
     },
   });
-  const why = above(totals.balance) ? `${money(totals.balance, { currency: true })} is still to pay` : below(totals.balance) ? `${money(dec(totals.balance).neg(), { currency: true })} is to be given back` : `A deposit of ${money(totals.depositHeld, { currency: true })} is still held`;
+  const why = above(totals.balance) ? `${money(totals.balance, { currency: true })} is still to pay` : below(totals.balance) ? `${money(dec(totals.balance).neg(), { currency: true })} is to be given back` : above(totals.depositHeld) ? `A deposit of ${money(totals.depositHeld, { currency: true })} is still held` : 'A night of this stay has no charge';
   if (early) {
     return html`<${Dialog} open title="Leaving early" onClose=${onClose} footer=${html`<${Button} onClick=${onClose}>Go back<//><${Button} main onClick=${() => open('dates', { subject: slept })}>Change the leaving date<//>`}>
       <p>${booking.GuestName} is booked until ${showDate(booking.Departure)}, ${nightsText(slept, booking.Departure)} more.</p>
@@ -47,7 +49,7 @@ export function CheckOutDialog({ store, ctx, run, data, lists, open, shift, onCl
     <${Form} form=${form} big submitLabel="Check out" hotkey="F9" onCancel=${onClose}><${Stack}>
       <${Facts} items=${[['Room', booking.rooms.join(', ')], ['Stay', stayText(booking.Arrival, booking.Departure)], ['Charges', money(totals.charges, { currency: true })], ['Paid', money(totals.paid, { currency: true })]]} />
       <${LateCharge} ...${{ store, ctx, run, data, lists }} />
-      ${settled ? html`<${Notice} tone="good" title="Nothing is left to pay">Ask for the room key before saving.<//>` : html`<${Notice} tone="wait" title=${why} action=${shift && above(totals.balance) && html`<${Button} onClick=${() => open('pay')}>Take payment<//>`}>${above(totals.balance) ? 'Take the payment first.' : 'Give the money back first: open the payment on the bill.'} If the guest may leave like this, write why. It is kept on the bill.<//>
+      ${settled ? html`<${Notice} tone="good" title="Nothing is left to pay">Ask for the room key before saving.<//>` : html`<${Notice} tone="wait" title=${why} action=${shift && above(totals.balance) && html`<${Button} onClick=${() => open('pay')}>Take payment<//>`}>${above(totals.balance) ? 'Take the payment first. ' : settledMoney ? '' : 'Give the money back first: open the payment on the bill. '}${free.map((n) => `The night of ${showDate(n.night)} in room ${n.room} has no charge. `).join('')}If the guest may leave like this, write why. It is kept on the bill.<//>
         <${TextInput} label="Why may the guest leave with this unsettled?" required multiline ...${form.field('balanceNote')} /><${Approver} ...${{ store, ctx, form, staff: lists.staff }} />`}
     <//><//>
   <//>`;

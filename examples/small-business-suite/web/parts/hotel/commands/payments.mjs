@@ -85,15 +85,16 @@ export async function takePayment(store, input, ctx) {
 
 const done = (ctx, step, folio, result, notes = []) => command(ctx, [...notes.filter(isApproval), step, ...notes.filter((n) => !isApproval(n))], { id: step.id, payment: step.id, booking: folio.booking.id, amount: step.data.Amount, ...result });
 
-/** Above the credit limit someone has to approve, and what is owed at the till counts too. A customer without a limit written down has none. */
+/** Above the credit limit someone has to approve, and what is owed at the till counts too. Without a limit written down someone approves each time. */
 async function withinLimit(store, input, ctx, booking, amount) {
   const customer = await currentCustomer(store, booking.Customer);
   const over = overLimit(customer, (await owedOnAccount(store, customer.id)).owed, amount);
-  if (!over || over.cmp(0) <= 0) return [];
-  const text = `${peso(over)} over the credit limit of ${peso(customer.CreditLimit)}`;
-  const who = await approval(store, input, ctx, `This is ${text}. It`);
+  if (over.cmp(0) <= 0) return [];
+  const noLimit = isBlank(customer.CreditLimit);
+  const text = noLimit ? `${peso(over)} on account` : `${peso(over)} over the credit limit of ${peso(customer.CreditLimit)}`;
+  const who = await approval(store, input, ctx, noLimit ? `This customer has no credit limit yet. ${text}` : `This is ${text}. It`);
   const agreed = who.approve({ action: 'CreditLimit', subject: booking.id, amount: over, reason: input.reason ?? text });
-  return [agreed, note(ctx, { action: 'Over the credit limit', ...billOf(booking), detail: text }, { ...who, approval: agreed })];
+  return [agreed, note(ctx, { action: noLimit ? 'On account without a credit limit' : 'Over the credit limit', ...billOf(booking), detail: text }, { ...who, approval: agreed })];
 }
 
 /**

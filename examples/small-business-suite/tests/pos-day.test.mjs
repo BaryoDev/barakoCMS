@@ -16,7 +16,7 @@ const GOODS = {
 
 /** Cash 224.00, a senior 80.00 by e-wallet, rice 500.00 with 200.00 in cash and the rest on account, 100.00 collected of it, and one cola returned. */
 async function aDay(shop) {
-  const customer = await shop.add('customer', { LastName: 'Digal' });
+  const customer = await shop.add('customer', { LastName: 'Digal', CreditLimit: 5000 });
   const cola = await shop.sell([shop.line('cola', 2)]);
   await shop.sell([shop.line('syrup', 1)], { discount: { kind: 'Senior', id: 'OSCA-1' }, payments: [shop.pay('EWallet', 80, { reference: 'G1' })] });
   const rice = await shop.sell([shop.line('rice', 10)], { customer, payments: [shop.pay('Cash', 200), shop.pay('OnCredit')] });

@@ -226,6 +226,9 @@ there was no hot water. Which part of it is taken from the sales free of VAT, an
   On a bill where everything is free of VAT, a deduction takes no VAT off.
   The proportion is that of the bill at the moment the deduction is entered. A charge added later does not change it, because an entry of a
   finished day never changes. In the example, a deduction entered before the van takes no VAT off, and the VAT stays 120.00.
+  The rates are those of the charge, also when others are in force on the day of the deduction. Example: a night of 1,120.00 with VAT, the
+  registration ends the next day, and 224.00 is taken off then: 24.00 of VAT goes off. The service charge follows in the same way. A deduction
+  from a bill with several rates is shared over them by price and shown as one line for each.
 - **Setting.** No setting yet. The clerk can choose the charge in "Taken from".
 - **Law.** No rule found. Tax Code s.106(D) and s.108 as amended by RA 11976, on allowances and discounts: to be confirmed.
 

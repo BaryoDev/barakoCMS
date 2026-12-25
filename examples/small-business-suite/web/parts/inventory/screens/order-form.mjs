@@ -1,5 +1,5 @@
 import { html, Button, Columns, DateInput, Form, Loading, MoneyInput, Notice, Panel, QuantityInput, Select, Stack, TextInput, Checkbox, money, qty, sum, useForm, useLoad, useState } from '../../../shell/kit.mjs';
-import { ItemPicker, NoPlaces, Page, PlaceSelect, above, asOptions, factorOf, holds, inUse, readLists, runNumbered, unitOptions } from './common.mjs';
+import { ItemPicker, NoPlaces, Page, PlaceSelect, above, asOptions, factorOf, holds, inUse, readLists, runNumbered, unitOptions, TheOne } from './common.mjs';
 import { lastCosts, readHere } from './data.mjs';
 import { dec, listAll } from '../commands/common.mjs';
 import { cancelOrder } from '../commands.mjs';
@@ -41,8 +41,8 @@ function OrderForm({ store, ctx, run, navigate, copy, lists, costs }) {
       const lines = v.lines.map((id) => ({ item: id, unit: v[`unit-${id}`], qty: v[`qty-${id}`], unitCost: v[`cost-${id}`] }));
       const approve = v.approve && mayApprove;
       const done = await runNumbered({ run, store }, placeOrder, { supplier: v.supplier, location: v.place, termsDays: v.terms === '' ? undefined : Number(v.terms), expectedOn: v.expected || undefined, note: v.note.trim() || undefined, lines, approve }, (number, r) => ({
-        title: `Order ${number} saved, ${money(r.result.total, { currency: true })}`, detail: approve ? 'It is approved: print it, send it, and receive it here.' : 'It waits for approval by the owner or a supervisor.',
-        undoLabel: 'Cancel this order', undo: () => run(cancelOrder, { order: r.result.id, reason: 'Made by mistake.' }, { saved: `Order ${number} is cancelled` }),
+        title: `${TheOne('Order', number)} saved, ${money(r.result.total, { currency: true })}`, detail: approve ? 'It is approved: print it, send it, and receive it here.' : 'It waits for approval by the owner or a supervisor.',
+        undoLabel: 'Cancel this order', undo: () => run(cancelOrder, { order: r.result.id, reason: 'Made by mistake.' }, { saved: `${TheOne('Order', number)} is cancelled` }),
       }));
       navigate('inventory-order', { id: done.result.id });
     },

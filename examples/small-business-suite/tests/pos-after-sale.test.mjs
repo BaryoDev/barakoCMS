@@ -112,7 +112,7 @@ test('Two sales on account at the same moment cannot pass the credit limit toget
 
 test('Goods returned from a sale on account lower what is owed before any money is given back', async () => {
   const shop = await openShop({ goods: { rice: { price: 100, cost: 80, opening: 50 } } });
-  const customer = await shop.add('customer', { LastName: 'Digal' });
+  const customer = await shop.add('customer', { LastName: 'Digal', CreditLimit: 5000 });
   const sale = await shop.sell([shop.line('rice', 10)], { customer, payments: [shop.pay('OnCredit')] });
   await shop.run(till.collect, { sale: sale.id, ...shop.pay('Cash', 600) });
   const [line] = await lines(shop, sale.id);

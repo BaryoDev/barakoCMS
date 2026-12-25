@@ -4,11 +4,11 @@ import {
 } from '../../../shell/kit.mjs';
 import { CODES } from '../chart.mjs';
 import { isInDrawer, payVoucher, voidVoucher, voucherRoom } from '../commands.mjs';
-import { taxOn } from '../commands/common.mjs';
+import { hasWrongDate, taxOn } from '../commands/common.mjs';
 import { CommandError } from '../../../engine/errors.mjs';
 import { ApproveDialog, withApproval } from '../../shared/approval-dialog.mjs';
 import { voucherList } from '../reports.mjs';
-import { typed, useChart, useShown } from './common.mjs';
+import { dateText, typed, useChart, useShown } from './common.mjs';
 import { OutOfDrawer, useShift } from './drawer.mjs';
 import { Paper, ReportPage, Signatures } from './report.mjs';
 import { FinalPaper, useFinal } from './final.mjs';
@@ -25,7 +25,7 @@ export function PaperDate({ form, drawer, from }) {
   return html`<${DateInput} label="Date" required ...${form.field('date')} />`;
 }
 /** When the money of a void comes back. */
-export const backOn = ({ shift }) => (shift ? 'on the day of its shift' : 'dated today');
+export const backOn = (ctx, { shift, date }) => (hasWrongDate(ctx, date) ? 'with the same date' : shift ? 'on the day of its shift' : 'dated today');
 /** An account without its number, for a list that has little room. */
 export const plainName = (name) => name.replace(/^[0-9]+ /, '');
 
@@ -55,9 +55,9 @@ function VoucherDialog({ store, ctx, run, navigate, nameOf, id, onClose }) {
   const columns = [
     { key: 'account', title: 'Account', value: (line) => nameOf(line.Account), wrap: true }, { key: 'Memo', title: 'Note', wrap: true }, { key: 'Amount', title: 'Amount', type: 'money', total: true },
   ];
-  const facts = voucher && [['Date', showDate(voucher.date)], ['Paid to', voucher.payee], ['For', voucher.purpose], ['Paid from', nameOf(voucher.paidFrom)], voucher.reference && ['Cheque or reference number', voucher.reference]].filter(Boolean);
+  const facts = voucher && [['Date', dateText(voucher.date)], ['Paid to', voucher.payee], ['For', voucher.purpose], ['Paid from', nameOf(voucher.paidFrom)], voucher.reference && ['Cheque or reference number', voucher.reference], voucher.by && ['Written by', voucher.by]].filter(Boolean);
   const cancel = async () => {
-    const yes = await ask({ title: `Void ${voucher.number}?`, body: `${money(voucher.amount, { currency: true })} to ${voucher.payee} goes back to where it was paid from, ${backOn(voucher)}.`, confirmLabel: 'Void the voucher', danger: true, reason: 'Why is it voided?' });
+    const yes = await ask({ title: `Void ${voucher.number}?`, body: `${money(voucher.amount, { currency: true })} to ${voucher.payee} goes back to where it was paid from, ${backOn(ctx, voucher)}.`, confirmLabel: 'Void the voucher', danger: true, reason: 'Why is it voided?' });
     if (yes) await act.go(() => run(voidVoucher, { voucher: id, reason: yes.reason }, { saved: { title: `${voucher.number} is void`, detail: 'The books hold the voucher and its opposite.' } }));
   };
   if (printing) {

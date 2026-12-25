@@ -51,8 +51,9 @@ async function prepare() {
     return (await run(store, withApproval(command, { give }), input, inn.ctx(who))).result;
   };
   inn.ctx = (who) => ({ now: new Date(), businessDate: DAY, user: stores[who].user, shift: inn.shift, settings: {}, id });
-  const day = async () => { inn.shift = (await inn.do('jun', till.openShift, { drawer: `T-${id().slice(0, 8)}`, cashier: staff.jun, openingCash: 0 })).id; };
-  await day();
+  // One person has one open shift a day, so a second run on the same server uses the one of the first.
+  const [open] = await stores.jun.list('shift', { state: 'Open', where: { Cashier: staff.jun, BusinessDate: DAY } });
+  inn.shift = open?.id ?? (await inn.do('jun', till.openShift, { drawer: `T-${id().slice(0, 8)}`, cashier: staff.jun, openingCash: 0 })).id;
   inn.booking = (await inn.do('dan', desk.book, { customer: { LastName: 'Santos', FirstName: 'Mila' }, rooms: [{ room }], arrival: DAY, departure: addDays(DAY, 1), adults: 1, checkInNow: true, source: 'WalkIn' })).booking;
   return inn;
 }

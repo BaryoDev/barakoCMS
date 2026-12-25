@@ -2,7 +2,7 @@ import { html, Button, Checkbox, Choice, Columns, DataTable, Form, Loading, Noti
 import { staffOf } from '../../hotel/commands/rooms.mjs';
 import { recordCount } from '../commands.mjs';
 import { isBlank, listAll } from '../commands/common.mjs';
-import { COUNT_STATE, CountTag, ItemPicker, NoPlaces, Page, PlaceSelect, asOptions, inUse, linesText, nameIn, plural, runNumbered, useNarrow } from './common.mjs';
+import { COUNT_STATE, CountTag, ItemPicker, NoPlaces, Page, PlaceSelect, asOptions, inUse, linesText, nameIn, plural, runNumbered, useNarrow, TheOne, numberColumn } from './common.mjs';
 import { CountFile } from './count-file.mjs';
 import { OneCount } from './count-one.mjs';
 import { readStock } from './data.mjs';
@@ -26,7 +26,7 @@ function CountStart(props) {
     ${waiting > 0 && tab === 'now' && html`<${Notice} tone="wait" title=${`${plural(waiting, 'count')} ${waiting === 1 ? 'waits' : 'wait'} for posting`} action=${html`<${Button} onClick=${() => setTab('past')}>See the counts<//>`}>Stock changes only when the differences are posted.<//>`}
     <${Tabs} label="Counts" value=${tab} onValue=${setTab} tabs=${[{ id: 'now', title: 'Count now' }, { id: 'past', title: 'Counts made', count: read.value?.rows.length }]}>
       ${tab === 'now' ? html`<${CountNow} ...${props} />` : html`<${Loading} of=${read}>${() => html`<${DataTable} caption="Counts made" rows=${read.value.rows} capped=${read.value.capped} sort="-Number" onOpen=${(r) => navigate('inventory-count', { id: r.id })} empty=${{ title: 'No counts yet', body: 'A count you save is listed here.' }}
-        columns=${[{ key: 'Number', title: 'Count' }, { key: 'state', title: 'Status', value: (r) => COUNT_STATE[r.state]?.[1], render: (r) => html`<${CountTag} state=${r.state} />` }, { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'place', title: 'Place' }, { key: 'items', title: 'Items counted', type: 'number' }, { key: 'differences', title: 'Differences', type: 'number' }, { key: 'person', title: 'Counted by' }]} />`}<//>`}
+        columns=${[numberColumn('Count'), { key: 'state', title: 'Status', value: (r) => COUNT_STATE[r.state]?.[1], render: (r) => html`<${CountTag} state=${r.state} />` }, { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'place', title: 'Place' }, { key: 'items', title: 'Items counted', type: 'number' }, { key: 'differences', title: 'Differences', type: 'number' }, { key: 'person', title: 'Counted by' }]} />`}<//>`}
     <//>
   <//>`;
 }
@@ -52,7 +52,7 @@ function CountForm({ store, ctx, run, navigate, stock }) {
     submit: async (v) => {
       const lines = typed(v).map((r) => ({ item: r.id, counted: v[`is-${r.id}`] }));
       const done = await runNumbered({ run, store }, recordCount, { location: v.place, countedBy: v.by || me.value?.id, note: v.note.trim() || undefined, lines }, (number, r) => ({
-        title: `Count ${number} of ${linesText(lines.length)} is saved`, detail: r.result.differences === 0 ? 'Everything agrees with the list.' : `${plural(r.result.differences, 'difference')} to look at. Stock has not changed yet.`,
+        title: `${TheOne('Count', number)} of ${linesText(lines.length)} is saved`, detail: r.result.differences === 0 ? 'Everything agrees with the list.' : `${plural(r.result.differences, 'difference')} to look at. Stock has not changed yet.`,
       }));
       navigate('inventory-count', { id: done.result.id });
     },

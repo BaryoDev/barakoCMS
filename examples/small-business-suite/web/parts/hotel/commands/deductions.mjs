@@ -1,18 +1,44 @@
-// A deduction takes back part of what was charged, so the same share of it is free of VAT: that of the charge it names, or of all the charges
-// of the bill together. ExemptBack holds that part, below zero like the deduction itself. The store checks it.
+// A deduction takes back part of what was charged, so it has the VAT and the service charge of that: of the charge it names, or of the charges of the
+// bill, with one line for each setting of rates they were made under. The same share of it is free of VAT. ExemptBack holds that part, below zero like
+// the deduction itself. The store checks all of it.
 import { dec, fail, isBlank, listAll, orZero, stored, sumOf } from './common.mjs';
 import { linesOf } from './history.mjs';
-import { replacement, standing, undoLine } from './lines.mjs';
+import { TAX_FIELDS, replacement, standing, undoLine } from './lines.mjs';
 
 export const isDeduction = (line) => line.Kind === 'Deduction';
 const isNewLine = (step) => step.op === 'create' && step.contentType === 'folioLine' && dec(step.data.Qty).cmp(0) > 0;
 // Of all the charges together, one without a VAT rate has nothing to say about VAT: it is from the till, or from when the business was not registered.
 const hasRate = (line) => dec(line.VatRate).cmp(0) > 0;
 
+/** What a charge comes to before the service charge, at the price that was asked. */
+const worth = (line) => orZero(line.ExemptSales).add(orZero(line.TaxBase));
+const ratesOf = (line) => Object.fromEntries(TAX_FIELDS.map((name) => [name, line[name] ?? null]));
+
+/** The charges of a bill by the setting of rates they were made under, the largest first. A sale of the till has its VAT there. */
+function bySetting(charges) {
+  const groups = new Map();
+  for (const one of charges) if (!isDeduction(one) && !one.Sale && !isBlank(one.TaxSetting)) groups.set(one.TaxSetting, [...(groups.get(one.TaxSetting) ?? []), one]);
+  return [...groups.values()].map((lines) => ({ lines, rates: ratesOf(lines[0]), worth: sumOf(lines, worth) })).filter((group) => group.worth.cmp(0) > 0)
+    .sort((a, b) => b.worth.cmp(a.worth));
+}
+
+/** A deduction from the whole bill, divided over the rates its charges have. */
+export function dividedOver(folio, line) {
+  const groups = bySetting(standing(folio.lines));
+  if (groups.length < 2) return [{ ...line, ...groups[0]?.rates }];
+  const all = sumOf(groups, 'worth');
+  const whole = dec(line.Qty).mul(line.UnitPrice).round(2);
+  const parts = groups.map((group) => whole.mul(group.worth).div(all).round(2));
+  parts[0] = whole.sub(sumOf(parts.slice(1), (part) => part));
+  return groups.map((group, i) => ({ ...line, ...group.rates, Qty: 1, UnitPrice: stored(parts[i]) })).filter((part) => part.UnitPrice !== 0);
+}
+
 function exemptPart(line, charges, isNamed) {
   const taken = dec(line.VatRate).isZero() ? [] : charges.filter((one) => !isDeduction(one));
-  const free = sumOf(taken, 'ExemptSales');
-  const all = free.add(sumOf(isNamed ? taken : taken.filter(hasRate), 'TaxBase'));
+  const own = isNamed ? taken : taken.filter((one) => one.TaxSetting === line.TaxSetting && !worth(one).isZero());
+  const from = own.length > 0 ? own : taken;
+  const free = sumOf(from, 'ExemptSales');
+  const all = free.add(sumOf(isNamed || own.length > 0 ? from : from.filter(hasRate), 'TaxBase'));
   return all.cmp(0) > 0 ? stored(dec(line.Qty).mul(line.UnitPrice).round(2).mul(free).div(all).round(2)) : 0;
 }
 
@@ -26,16 +52,21 @@ export function chargeNamed(folio, id) {
 /** The deductions made from these charges and not taken back yet. They go where their charge goes. */
 export const madeFrom = (lines, charges) => standing(lines).filter((line) => isDeduction(line) && !line.Sale && !charges.includes(line) && charges.some((one) => one.id === line.TakenFrom));
 
-/** The part free of VAT for a deduction on this bill. One whose charge is gone keeps the share it had. */
+/** The rates and the part free of VAT for a deduction on this bill. One whose charge is gone keeps the share it had. */
 export function vatShare(folio, line, had) {
   const charges = standing(folio.lines);
-  if (isBlank(line.TakenFrom)) return { ExemptBack: exemptPart(line, charges) };
+  if (isBlank(line.TakenFrom)) {
+    const groups = bySetting(charges);
+    const rates = (groups.find((group) => group.rates.TaxSetting === line.TaxSetting) ?? groups[0])?.rates ?? ratesOf(line);
+    return { ...rates, ExemptBack: exemptPart({ ...line, ...rates }, charges) };
+  }
   const named = charges.filter((one) => one.id === line.TakenFrom);
-  if (named.length > 0 || !had) return { ExemptBack: exemptPart(line, named, true) };
+  if (named.length > 0) return { ...ratesOf(named[0]), ExemptBack: exemptPart({ ...line, ...ratesOf(named[0]) }, named, true) };
+  if (!had) return { ExemptBack: 0 };
   return { ExemptBack: stored(orZero(had.ExemptBack).mul(line.Qty).mul(line.UnitPrice).div(had.Gross).round(2)) };
 }
 
-const VAT_CHOICE = ['RemovesVat', 'People', 'Entitled'];
+const VAT_CHOICE = ['RemovesVat', 'People', 'Entitled', 'TaxSetting'];
 const otherVat = (line, next) => VAT_CHOICE.some((name) => String(line[name] || '') !== String(next[name] || ''));
 
 /**
@@ -76,7 +107,7 @@ async function onBill(store, ctx, { bill, steps, added, inPlace, reason }) {
     if (isNamed(line) ? !now : !changed) continue;
     const next = { ...line, TakenFrom: now?.id };
     const share = vatShare(folio, next, line);
-    if (!isNamed(line) && orZero(line.ExemptBack).eq(share.ExemptBack)) continue;
+    if (!isNamed(line) && line.TaxSetting === share.TaxSetting && orZero(line.ExemptBack).eq(share.ExemptBack)) continue;
     const step = replacement(line, ctx, { ...share, ...(now && { TakenFrom: now.id }) });
     found.push(...undoLine(line, ctx, reason), step);
     change = change.add((await priceOf(store, step)).LineTotal).sub(line.LineTotal);

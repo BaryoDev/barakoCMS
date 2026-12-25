@@ -69,10 +69,11 @@ function compared(calc, input, suite, { refused } = {}) {
 const SENIOR = { kind: 'Senior', id: 'sample', name: 'Sample' };
 const isAboveZero = (row) => dec(row.quantity).cmp(0) > 0;
 const hasTooFine = (rows) => rows.some((row) => !dec(row.quantity).eq(dec(row.quantity).round(4)));
-const refusal = (rows) => (rows.length === 0 ? 'nothingToSave' : rows.some((row) => before.isOverLimit(row.price ?? 0)) ? 'tenMillion' : !rows.every(isAboveZero) ? 'aboveZero' : hasTooFine(rows) ? 'fourDecimals' : 'causeNotFound');
+const refusal = (rows) => (rows.length === 0 ? 'nothingToSave' : rows.some((row) => before.isOverLimit(row.price ?? 0)) ? 'tenMillion' : rows.some((row) => isBelowZero(row.cost ?? 0)) ? 'factBelowZero' : !rows.every(isAboveZero) ? 'aboveZero' : hasTooFine(rows) ? 'fourDecimals' : 'causeNotFound');
 
 /** The price list has two decimals. A price with more is typed on the line. */
 const typedPrice = (price) => (isMissing(listPrice(price)) ? price : undefined);
+const isBelowZero = (value) => dec(value).cmp(0) < 0;
 
 /** The lines of a ticket, each with an item of its own, and what they would come to. A ticket the suite refuses has no `priced`. */
 async function tillWith(lines, { senior_box_ticked: ticked, vat_rate: vatRate, senior_pwd_rate: seniorRate }) {
@@ -119,7 +120,7 @@ async function posCreditLimit(input) {
   await shop.openShift();
   const customer = await shop.customer();
   for (const row of input.credit_sales_oldest_first) {
-    const { sale, onAccount } = await shop.sell([{ item: await shop.addItem({ name: 'Goods', price: listPrice(row.total) }), qty: 1, price: typedPrice(row.total) }], { payType: 'credit', customer });
+    const { sale, onAccount } = await shop.sellOnAccount([{ item: await shop.addItem({ name: 'Goods', price: listPrice(row.total) }), qty: 1, price: typedPrice(row.total) }], customer);
     if (row.paid && onAccount > 0) await shop.do(collect, { sale, method: 'Cash' });
     if (row.voided) await shop.voidSale(sale);
   }
@@ -334,7 +335,9 @@ async function documentOf(calc, input, save) {
   const shop = await Shop.open();
   const items = new Map();
   const keyOf = ({ item, cost }) => `${cost} ${item}`;
-  for (const line of lines) if (!items.has(keyOf(line))) items.set(keyOf(line), await shop.addItem({ name: line.item, cost: line.cost, price: listPrice(line.cost) }));
+  // The list takes no cost below zero. It stands on the paper alone, and the command for the paper refuses it.
+  const listed = ({ cost }) => (isBelowZero(cost) ? {} : { cost, price: listPrice(cost) });
+  for (const line of lines) if (!items.has(keyOf(line))) items.set(keyOf(line), await shop.addItem({ name: line.item, ...listed(line) }));
   const saved = await attempt(() => save(shop, lines.map((line) => ({ ...line, item: items.get(keyOf(line)) }))));
   return saved ? compared(calc, input, paper(saved)) : compared(calc, input, { accepted: 'no' }, { refused: refusal(lines) });
 }
@@ -357,7 +360,7 @@ async function received(shop, lines) {
 /** The amount on the order is the price the customer is charged, so it is typed as the price of the line. */
 async function soldOnAccount(shop, lines) {
   await shop.openShift();
-  const { sale, total } = await shop.sell(lines.map((line) => ({ item: line.item, qty: line.quantity, price: typedPrice(line.cost) })), { payType: 'credit', customer: await shop.customer() });
+  const { sale, total } = await shop.sell(lines.map((line) => ({ item: line.item, qty: line.quantity, price: isBelowZero(line.cost) ? line.cost : typedPrice(line.cost) })), { payType: 'credit', customer: await shop.customer() });
   const slip = await ticket(shop.store, { sale });
   return { total, lines: slip.lines, printed: slip.totals.total };
 }

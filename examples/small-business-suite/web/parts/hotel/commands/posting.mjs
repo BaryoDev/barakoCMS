@@ -1,9 +1,10 @@
 // Posts a day to the books. It works out what the day should come to and posts only what is not there yet, so it can run any
 // number of times and a late change is caught up with a second, smaller entry.
 import { CODES, MEANS } from '../../books/chart.mjs';
-import { ZERO, command, create, dayFrom, dayText, dec, fail, listAll, stored, today } from './common.mjs';
+import { ZERO, command, create, dayFrom, dayText, dec, fail, flat, listAll, stored, today } from './common.mjs';
 import { drawerFigures } from '../../shared/drawer.mjs';
 import { isPaidOut } from './money.mjs';
+import { unchargedNights, unchargedText } from './uncharged.mjs';
 
 const INCOME = {
   Room: [CODES.roomIncome, 'Rooms'], ExtraBed: [CODES.roomIncome, 'Extra beds'], LateCheckOut: [CODES.roomIncome, 'Late check-out'],
@@ -78,19 +79,29 @@ export async function dayEntry(store, date) {
   return entry;
 }
 
+/** Nights of this day whose guest came and that have no charge. A free night has one of 0. */
+export async function unchargedOn(store, date) {
+  const [nights, lines] = await Promise.all([listAll(store, 'roomNight', { where: { Night: date }, state: 'Held' }), listAll(store, 'folioLine', { where: { Night: date }, state: 'Posted' })]);
+  const free = await unchargedNights(store, nights, lines);
+  const bookings = await Promise.all(free.map((night) => store.get(night.Booking)));
+  return free.map((night, i) => ({ ...night, booking: bookings[i] && flat(bookings[i]) })).filter(({ booking }) => ['InHouse', 'CheckedOut'].includes(booking?.state));
+}
+
 export async function postDay(store, input, ctx) {
   const date = dayFrom(input.date, 'date', 'business');
   if (date > today(ctx)) fail(`${dayText(date)} is still to come.`, 'date');
   const mark = `hotel:${date}:`;
-  const [entry, onDay] = await Promise.all([dayEntry(store, date), listAll(store, 'journal', { where: { BusinessDate: date } })]);
+  const [entry, onDay, warnings] = await Promise.all([
+    dayEntry(store, date), listAll(store, 'journal', { where: { BusinessDate: date } }), unchargedOn(store, date).then((nights) => unchargedText(store, nights)),
+  ]);
   const posted = onDay.filter((j) => j.Key.startsWith(mark));
   for (const line of posted.flatMap((j) => j.Lines)) entry.add(line.Account, line.Memo, dec(line.Credit).sub(line.Debit));
   const lines = entry.lines();
-  if (lines.length === 0) return { steps: [], key: ctx.id(), result: { id: null, posted: false, date, lines: [], warnings: [] } };
+  if (lines.length === 0) return { steps: [], key: ctx.id(), result: { id: null, posted: false, date, lines: [], warnings } };
 
   const step = create('journal', ctx.id(), {
     BusinessDate: date, Period: date.slice(0, 7), Key: `${mark}${posted.length + 1}`, Origin: 'Hotel',
     Description: posted.length === 0 ? `Hotel, ${dayText(date)}` : `Hotel, ${dayText(date)}, changes since it was posted`, Lines: lines,
   });
-  return command(ctx, [step], { id: step.id, posted: true, date, lines });
+  return command(ctx, [step], { id: step.id, posted: true, date, lines, warnings });
 }

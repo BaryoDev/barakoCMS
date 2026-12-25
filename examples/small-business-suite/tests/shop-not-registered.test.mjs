@@ -2,10 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as stock from '../web/parts/inventory/commands.mjs';
-import { postDay as postStock } from '../web/parts/inventory/posting.mjs';
 import { purchasesBySupplier } from '../web/parts/inventory/reports.mjs';
 import * as till from '../web/parts/pos/commands.mjs';
-import { postDay as postTill } from '../web/parts/pos/posting.mjs';
 import { dayReport, profitByItem, ticket } from '../web/parts/pos/reports.mjs';
 import { DAY, booksOf, openShop, refuses } from './pos-helper.mjs';
 
@@ -75,8 +73,8 @@ test('The books of the day hold no VAT at all', async () => {
   const shop = await open();
   await aDay(shop);
   await deliver(shop, 62.72);
-  await shop.run(postTill, { date: DAY });
-  await shop.run(postStock, { date: DAY });
+  await shop.run(till.postDay, { date: DAY });
+  await shop.run(stock.postDay, { date: DAY });
   // Cash 813.60 - 112.00 = 701.60. Sales 224.00 + 112.00 + 500.00 = 836.00, returns 112.00, senior discount 22.40.
   // Opening stock 1,120.00 + 4,000.00 + 600.00 = 5,720.00. Stock 5,720.00 + 627.20 - 516.00 = 5,831.20.
   assert.deepEqual(await booksOf(shop.store), { 1010: 701.6, 1210: 5831.2, 2010: -627.2, 3010: -5720, 4110: -836, 4120: 112, 4910: 22.4, 5010: 516 });

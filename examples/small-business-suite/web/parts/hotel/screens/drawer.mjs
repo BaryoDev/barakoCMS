@@ -1,4 +1,5 @@
 import { html, Button, Notice, Row, Select, Stack, useEffect, useState } from '../../../shell/kit.mjs';
+import { ownShifts } from '../../shared/own-shift.mjs';
 import { isManager, useRows } from './common.mjs';
 
 // The drawer of somebody else that an owner or supervisor chose by name, kept only while the page is open.
@@ -15,8 +16,7 @@ export function useShift(store, ctx) {
   const loading = open.loading || staff.loading;
   const error = open.error || staff.error;
   const me = staff.rows.find((p) => p.UserId && p.UserId === ctx.user.id);
-  const mine = me ? open.rows.filter((s) => s.Cashier === me.id) : [];
-  const own = mine.find((s) => s.id === ctx.shift) ?? mine[0] ?? null;
+  const { own, late } = ownShifts(open.rows, me?.id);
   const mayChoose = isManager(ctx);
   const shift = (mayChoose && open.rows.find((s) => s.id === chosen.get(keyOf(ctx)))) || own;
   const tell = (next) => ctx.update({ shift: next?.id ?? null, businessDate: next?.BusinessDate ?? null });
@@ -28,7 +28,7 @@ export function useShift(store, ctx) {
   };
   const nameOf = (s) => (s.id === own?.id ? `${s.Drawer}, your own` : `${s.Drawer}, ${staff.rows.find((p) => p.id === s.Cashier)?.Name ?? 'no name'}`);
   const drawers = [...open.rows].sort((a, b) => (b.id === own?.id) - (a.id === own?.id)).map((s) => ({ id: s.id, name: nameOf(s) }));
-  return { shift, own, me: me ?? null, staff: staff.rows, open: open.rows, drawers: mayChoose ? drawers : [], choose, loading, error, holds: store.can('create', 'shift') };
+  return { shift, own, late, me: me ?? null, staff: staff.rows, open: open.rows, drawers: mayChoose ? drawers : [], choose, loading, error, holds: store.can('create', 'shift') };
 }
 
 /** Whoever keeps the books never holds a drawer, so nothing is asked of them that they could not save. */

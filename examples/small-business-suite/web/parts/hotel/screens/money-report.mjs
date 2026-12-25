@@ -1,4 +1,5 @@
 import { html, Stack, SheetRows, dec, money, showDate, showTime, qty } from '../../../shell/kit.mjs';
+import { lateWords } from '../../shared/own-shift.mjs';
 import { PaperTable } from './paper-table.mjs';
 import { CHARGE_KINDS, METHOD_KINDS, PAYMENT_KINDS, GIVEN_BACK, paidBy, named, numberColumn } from './common.mjs';
 import { Signatures } from './signatures.mjs';
@@ -34,7 +35,7 @@ export function cashRows(r) {
 export function MoneySheet({ report: r, title, small, extra = [], charges = 'Charges' }) {
   const shift = r.shift?.OpenedAt ? r.shift : null;
   const rows = [
-    [title], shift && [`${named('Shift', shift.Number)}, ${shift.Drawer}`], shift && [`Opened ${showTime(shift.OpenedAt)}${shift.ClosedAt ? `, closed ${showTime(shift.ClosedAt)}` : ''}`],
+    [title], shift && [`${named('Shift', shift.Number)}, ${shift.Drawer}`], shift && lateWords(shift) && [lateWords(shift)], shift && [`Opened ${showTime(shift.OpenedAt)}${shift.ClosedAt ? `, closed ${showTime(shift.ClosedAt)}` : ''}`],
     ...cashRows(r).filter(Boolean).map(([label, value, look]) => [label, money(value), look === 'total' ? 'strong' : undefined]),
     ['Money by means', undefined, 'strong'], ...r.byMeans.map((m) => [`${meansName(m)} (${m.count})`, money(m.net)]),
     ['Money by kind', undefined, 'strong'], ...r.byKind.map((k) => [`${PAYMENT_KINDS[k.kind] ?? k.kind} (${k.count})`, money(k.amount)]),

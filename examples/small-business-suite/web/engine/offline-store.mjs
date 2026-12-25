@@ -11,7 +11,8 @@
 //
 // Without internet a batch is checked here first, and a refused one is thrown to the caller and not queued. The server
 // has the last word. What it refuses stays in the queue as a conflict with the reason, its effect is taken out of the
-// lists, and batches that build on it wait. A person then calls retry(key), revise(key, change) or discard(key, note).
+// lists, and batches that build on it wait and are in no list either: the answer to a new one says behind. A person then
+// calls retry(key), revise(key, change) or discard(key, note).
 //
 // What is on the device belongs to the person who signed in. The shell calls belongTo(user id) at a sign-in and
 // belongTo(null) at a sign-out. Everything that was read is then removed, and only what waits to be sent stays. The next
@@ -102,6 +103,11 @@ export class OfflineStore {
     return { online: this.#online, slow, needsSignIn: this.#needsSignIn, waiting: own.filter((item) => !item.refused).length, conflicts: refused.length, others: this.#queue.filter((item) => !this.#isOwn(item)).length };
   }
 
+  /** How far the clock of this device is ahead of the server's, as the ApiStore last saw it, or null when it does not know. */
+  get clockAhead() {
+    return this.#api.clockAhead ?? null;
+  }
+
   /** Keeps nothing that was read by anybody but this person, and nothing at all for null. */
   async belongTo(userId) {
     await this.#ready();
@@ -171,6 +177,7 @@ export class OfflineStore {
       if (before) return before;
       if (!direct) answer = await this.#show(item);
       await this.#enqueue(item);
+      if (!direct && this.#blockers(isRefused).has(item)) await this.#setApart(item, answer);
       return null;
     });
     if (known) return this.#answerAgain(known, body);
@@ -565,10 +572,16 @@ export class OfflineStore {
     }
   }
 
+  /** It was checked against what is here. While the entry it builds on stands refused it is in no list, as after a reload. */
+  async #setApart(item, answer) {
+    answer.behind = true;
+    await this.#rebuild();
+  }
+
   async #rebuild() {
     this.#copy = new LocalStore(this.#packages, { ...this.#copyOptions, user: this.user });
     await this.#copy.adopt({ put: [...this.#cache.values()].map(bare) });
-    const blockers = this.#blockers((item) => item.refused);
+    const blockers = this.#blockers(isRefused);
     for (const item of this.#queue) {
       item.shown = false;
       if (this.#mayHandle(item) && !item.refused && !blockers.has(item) && !item.direct) await this.#showOrNote(item);
@@ -810,5 +823,6 @@ const isAnsweredAlready = (error) => error.status === 409 && /Idempotency-Key.*a
 const isBusy = (error) => error.status === 409 && /(in progress|has not finished|Try again)/i.test(error.message);
 const isPassing = (error) => error.offline || error.status >= 500 || error.status === 408 || error.status === 429;
 const isTooSlow = (error) => error.status >= 500 || error.cause?.name === 'TimeoutError';
+const isRefused = (item) => Boolean(item.refused);
 const isUnanswered = (item) => item.tries > 0 && !item.refused;
 const isRefusal = (error) => !isPassing(error) && !isBusy(error) && error.status !== 401;

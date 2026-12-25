@@ -5,15 +5,21 @@ import { daysLeft, draftDay, draftLines, postWholeDay } from './posting.mjs';
 const php = (value) => money(value, { currency: true });
 export const NOTHING = (day) => ({ title: `Nothing new to post for ${showDate(day)}`, detail: 'The books already hold everything of that day.' });
 
+const MOST_WARNINGS = 5;
+/** A message with what the parts had to say about the days. */
+const telling = ({ title, detail }, warnings) => ({ title, detail: [detail, ...warnings.slice(0, MOST_WARNINGS), warnings.length > MOST_WARNINGS && `And ${warnings.length - MOST_WARNINGS} more like these.`].filter(Boolean).join(' ') });
+
 /** Posts one day after another and stops at the first that is refused. Nothing new is news, not a fault. */
 export async function postDays(run, toast, days) {
   let entries = 0;
+  const warnings = [];
   for (const date of days) {
-    const { result, nothing } = await run(postWholeDay, { date }, days.length > 1 ? {} : { saved: (r) => (r.nothing ? null : { title: `${showDate(date)} is in the books`, detail: `Posted from ${r.result.parts.join(' and ')}.` }) });
+    const { result, nothing } = await run(postWholeDay, { date }, days.length > 1 ? {} : { saved: (r) => (r.nothing ? null : telling({ title: `${showDate(date)} is in the books`, detail: `Posted from ${r.result.parts.join(' and ')}.` }, r.result.warnings)) });
+    warnings.push(...result.warnings);
     if (!nothing) entries += result.entries;
   }
-  if (entries === 0) toast.info(days.length === 1 ? NOTHING(days[0]) : 'Nothing new to post');
-  else if (days.length > 1) toast.good({ title: `${plural(days.length, 'day')} posted`, detail: `${plural(entries, 'journal entry', 'journal entries')}, from ${showDate(days[0], 'short')} to ${showDate(days.at(-1), 'short')}.` });
+  if (entries === 0) toast.info(telling(days.length === 1 ? NOTHING(days[0]) : { title: 'Nothing new to post' }, warnings));
+  else if (days.length > 1) toast.good(telling({ title: `${plural(days.length, 'day')} posted`, detail: `${plural(entries, 'journal entry', 'journal entries')}, from ${showDate(days[0], 'short')} to ${showDate(days.at(-1), 'short')}.` }, warnings));
 }
 
 const leftColumns = [

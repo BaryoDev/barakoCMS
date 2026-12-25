@@ -5,6 +5,7 @@ import { bookingOn } from '../commands/history.mjs';
 import { owedOn, refundsOf } from '../commands/money.mjs';
 import { leftOf } from '../commands/payments.mjs';
 import { roomStates } from '../commands/rooms.mjs';
+import { unchargedNights } from '../commands/uncharged.mjs';
 import { foliosOf, moneyOf, staysOn } from './many.mjs';
 import { byId, fromTill, groupBy, guestRooms, lineTotals, saysVat, trueAmounts } from './reading.mjs';
 import { withNames } from './shift.mjs';
@@ -59,9 +60,10 @@ const OPEN = ['Reserved', 'InHouse'];
 export async function bill(store, { booking: id }) {
   const folio = await loadFolio(store, id);
   const { booking, nights } = folio;
-  const [entries, rooms, lines, payments] = await Promise.all([
+  const [entries, rooms, lines, payments, uncharged] = await Promise.all([
     byId(store, [booking.Customer, ...folio.payments.map((p) => p.Shift)]), byId(store, nights.map((n) => n.Room)),
     trueAmounts(store, folio.lines), withNames(store, folio.payments),
+    OPEN.includes(booking.state) ? unchargedNights(store, nights, folio.lines) : [],
   ]);
   const gone = reversedIds(folio.lines);
   const stay = stayOf(folio);
@@ -70,6 +72,7 @@ export async function bill(store, { booking: id }) {
   return {
     booking: { ...booking, Arrival: stay.arrival, Departure: stay.departure, BookedDeparture: booking.Departure, nights: stay.count, rooms: [...new Set(nights.map((n) => rooms.get(n.Room)?.Code))] },
     customer: entries.get(booking.Customer) ?? null, nights,
+    uncharged: uncharged.map((n) => ({ id: n.id, night: n.Night, room: rooms.get(n.Room)?.Code ?? '' })),
     lines: lines.map((line) => {
       const [taking, taken] = [isReversal(line), gone.has(line.id)];
       return { ...line, isReversal: taking, isReversed: taken, reversalOf: taking ? mirrorId(line.id) : null, canChange: !line.Sale && !taking && !taken && OPEN.includes(booking.state) };

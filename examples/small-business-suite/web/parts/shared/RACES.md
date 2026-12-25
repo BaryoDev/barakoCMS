@@ -26,7 +26,12 @@ Only somebody who may use a shift may ask for a turn on it: its cashier, a super
 A save asks and takes in one batch, so an Asked turn that anybody can see was never taken: somebody wrote only the first step by hand. It would stop
 every later save on that bill or drawer. When a save is refused because of it, `run()` and the sending of what waited on a device move it to Dropped
 (`web/engine/left-turns.mjs`) and try again. Dropping changes no money and
-no bill, and a turn that is Held or Done cannot be dropped. Two people who find the same one still wait for each other, because the turns of both are counted.
+no bill. Two people who find the same one still wait for each other, because the turns of both are counted.
+
+A turn that was taken by hand and never ended is Held. It would let whoever left it save on that bill without waiting, so nobody else can take a turn there
+(`nobody-left-one`) until it is cleared: `Clear`, Held to Dropped, which only the owner or a supervisor may do. When one of them saves, `left-turns.mjs` clears
+it and sends the save again, with the same key, so nothing is kept twice. A clerk is told to ask one of them. The save that was left half done is not
+known to anybody but its writer: look in the turn at who made it.
 
 Two steps for asking and taking are needed: the rules of a step are checked before the store waits, so the count has to be in the step after it.
 
@@ -55,12 +60,29 @@ the close of its shift, and two sales against one credit limit, sent at the same
 (`tests/pos-guards-server.test.mjs`).
 
 `cashVoucher`, `bankDeposit` and `supplierPayment` and their voids take a turn on the shift too (`in-turn`, `void-in-turn`), but only when they name one: an office
-without shifts pays from its cash box and waits for nobody. `tests/books-race-server.test.mjs` sends each of them and the close of its shift at nearly the same
+without shifts pays from its cash box and has no drawer to wait for. `tests/books-race-server.test.mjs` sends each of them and the close of its shift at nearly the same
 moment, 40 times each on a running server. One of the two was refused every time. Before the rules were there, up to 39 of 40 pairs were both saved, and
 the count of the closed shift left the entry out.
 
 `projectCost` and `projectEntry` do the same when they name a shift, that is for cash of a project that goes through a drawer
 (`tests/construction-race-server.test.mjs`).
+
+## The books
+
+An entry in the books and the close of its month had the same trouble: the entry asks whether the month is closed, the close is not written yet, and both are
+saved. Tried 40 times on a running server before there was a turn: both were saved 40 times, and by the times of the database the entry came in after the
+close 2 times, up to 24 ms late. It was then in a closed month, and missing from the reports that were given out for it.
+
+There is one turn for the whole books, `Bill` = `books`. Every `journal` and every `periodClose` needs it (`in-turn`). It is one and not one for each month,
+because a close also closes the empty months before it, a year end reads all of them, and a batch holds no more than 100 steps.
+
+- `onDrawer` takes it by itself for a command that writes a journal entry, together with the turn of the shift.
+- `onAllBooks` is for the close of a month or a year, for opening a month and for the opening balances. They are worked out from everything in the books, so
+  they send `After`, and are made up again when somebody wrote in between.
+- `inBooksTurn(ctx, steps)` is for steps written by hand.
+
+With the turn, `tests/books-month-race-server.test.mjs` found no pair of 40 saved together: 23 times the entry was refused because the month was closed, 17 times the
+entry was first, and the close was made up again with it. The cost: posting a day, a voucher and a deposit wait for each other, also from two drawers.
 
 ## What it costs
 
@@ -80,8 +102,10 @@ each do not. More than about 30 on one drawer in the same second reach the 5 sec
 
 - A rule cannot see that a raw write skipped `After`, only that no turn was held. Rules that add up are still right then; amounts worked out from an old
   reading are checked only as far as a rule checks them.
-- A raw write may leave a turn Held. It is a finished save, so nobody waits for it, but a later raw write on that bill would find a turn that is not its own.
-- A server that was set up before Dropped existed needs `Lifecycle__AllowSelfTransition__turn__Drop=true`. Until then only another person than the one who
-  left the turn can drop it.
+- A raw write may leave a turn Held. Until somebody else comes to that bill or drawer, its writer can save there without waiting. After that it is in the
+  way of everybody, and the owner or a supervisor clears it by saving.
+- A server that was set up before Dropped or Clear existed needs `Lifecycle__AllowSelfTransition__turn__Drop=true` and
+  `Lifecycle__AllowSelfTransition__turn__Clear=true`. Until then only another person than the one who left the turn can end it. The installation in `deploy/`
+  reads them from the file that comes with the package.
 - Check-in, check-out, cancel, no show and opening again are refused without a turn. Check-in, check-out and opening again find the booking through its `RoomTaken`,
   cancel and no show through `Key`, the booking's own id, which the caller sends and the rule compares with the booking's number.

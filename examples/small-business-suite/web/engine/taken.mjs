@@ -22,6 +22,7 @@ const RACES = {
   OneGuestPerRoom: 'Somebody is still checked in to that room. Check them out first, or choose another room.',
   OneTurnPerBill: PLACE, OneTurnPerShift: PLACE,
   OneOpenShiftPerDrawer: 'This drawer already has an open shift. Close it first.',
+  OneOpenShiftPerPersonAndDay: 'You already have an open shift for this day. Close it first.',
   PostedOnce: 'This was already posted to the books.',
   OneUsePerApproval: 'That approval was already used. Ask for a new one.',
   TakenBackOnce: BACK, ReversedOnce: BACK, CancelledOnce: BACK, OwnKey: PLACE, OneKey: PLACE,

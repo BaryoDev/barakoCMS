@@ -16,6 +16,7 @@ import { businessDayOf, closedShiftOf, lateShiftOf } from './closed-shift.mjs';
 import { LateFields, LateShiftDialog, agree, lateValues, useStaff } from '../parts/shared/late-shift-dialog.mjs';
 import { themeNow, setTheme } from './theme.mjs';
 import { EntryPaper, TakenOut, askTakeOut } from './taken-out.mjs';
+import { EnterAgainDialog } from './enter-again-dialog.mjs';
 
 const ON_PHONE = 4;
 
@@ -118,10 +119,11 @@ function QueueItem({ item, connection, busy, go }) {
     ${item.status === 'waiting' && item.tried && html`<p class="hint">The server has not said yet whether it has this. It is sent again by itself, and saved once. Do not enter it anew.</p>`}
     ${item.message && html`<p class=${item.status === 'conflict' ? 'error' : 'hint'}>${item.message}</p>`}
     ${item.status === 'conflict' && OF_OLD_PAGE.test(item.message ?? '') && html`<p class="hint">Sending it again does not help, because it is sent as the older page made it. Take it out and type it again. The new page does it right.</p>`}
-    ${item.status === 'conflict' && html`<div class="row">${closed ? html`<${Button} main busy=${busy} onClick=${() => setMoving(true)}>Enter in an open shift<//>` : late ? html`<${Button} main busy=${busy} onClick=${() => setMoving(true)}>Approve this late shift<//>` : html`<${Button} busy=${busy} onClick=${() => go(() => connection.retry(item.key))}>Send again<//>`}<${Button} icon="print" onClick=${() => setOnPaper(true)}>Print<//><${Button} danger busy=${busy} onClick=${takeOut}>Take it out<//></div>`}
+    ${item.status === 'conflict' && html`<div class="row">${closed ? html`<${Button} main busy=${busy} onClick=${() => setMoving(true)}>Enter in an open shift<//>` : late ? html`<${Button} main busy=${busy} onClick=${() => setMoving(true)}>Approve this late shift<//>` : html`${item.again && html`<${Button} main busy=${busy} onClick=${() => setMoving(true)}>Enter it again<//>`}<${Button} busy=${busy} onClick=${() => go(() => connection.retry(item.key))}>Send again<//>`}<${Button} icon="print" onClick=${() => setOnPaper(true)}>Print<//><${Button} danger busy=${busy} onClick=${takeOut}>Take it out<//></div>`}
     ${item.status === 'waiting' && item.user.id !== me && html`<div class="row"><${Button} busy=${busy} onClick=${sendAsMe}>Send in your name<//>${!item.tried && html`<${Button} danger busy=${busy} onClick=${takeOut}>Take it out<//>`}</div>`}
     ${onPaper && html`<${EntryPaper} entry=${item} connection=${connection} onClose=${() => setOnPaper(false)} />`}
     ${moving && closed && html`<${MoveDialog} ...${{ item, from: closed, connection }} onClose=${() => setMoving(false)} />`}
+    ${moving && item.again && html`<${EnterAgainDialog} ...${{ item, lines, connection }} onClose=${() => setMoving(false)} />`}
     ${moving && late && html`<${LateShiftDialog} ...${{ store: connection.store, ctx: session.ctx, late }} onAgreed=${(agreed) => connection.sendLateShift(item.key, late.id, agreed)} onClose=${() => setMoving(false)} />`}
   </li>`;
 }

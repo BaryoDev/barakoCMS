@@ -1,17 +1,25 @@
 // Closing and reopening a month, and closing a year's income and expenses into retained earnings.
 import { CODES } from '../chart.mjs';
-import { isIncomeOrExpense, linesOf, loadLedger, net, sumLines } from '../ledger.mjs';
-import { ZERO, command, compare, create, fail, monthOf, needText, openDate, transition } from './common.mjs';
+import { isIncomeOrExpense, linesOf, loadLedger, net, sumLines, withoutDay } from '../ledger.mjs';
+import { ZERO, command, compare, create, fail, monthOf, needText, pastDate, transition } from './common.mjs';
 import { journalStep, refuseBeforeClosedYear, signedLine } from './entries.mjs';
 
 const MONTH = /^[0-9]{4}-(0[1-9]|1[0-2])$/;
 const LINES_PER_ENTRY = 199;
-/** A batch holds no more steps than this. */
-const AT_ONCE = 100;
+/** A batch holds 100 steps, and three are for the turn of the books. */
+const AT_ONCE = 97;
 
 async function periodsOf(store) {
   const [closes, { entries }] = await Promise.all([store.list('periodClose', { state: 'Closed' }), loadLedger(store)]);
-  return { closes, closed: new Set(closes.map((entry) => entry.data.Period)), used: [...new Set(entries.map((entry) => entry.data.Period))].sort(compare) };
+  return { closes, closed: new Set(closes.map((entry) => entry.data.Period)), used: monthsOf(entries), wrong: withoutDay(entries) };
+}
+
+/** The months that hold entries. An earlier edition also took months that do not exist, which nobody can close. */
+export const monthsOf = (entries) => [...new Set(entries.map(({ data }) => data.Period))].filter((month) => MONTH.test(month)).sort(compare);
+
+/** A close would leave the entry out of the reports of its month, or put it into another. */
+function refuseWithoutDay([entry], field) {
+  if (entry) fail(`The entry ${entry.data.Number} is dated ${entry.data.BusinessDate}, which is not a day of the calendar. Reverse it in the journal, then write it again with the right date.`, field);
 }
 
 /** The months between the first of `known` and `end` that are not among them. They hold no entry and are closed with `end`. */
@@ -38,8 +46,9 @@ export async function closeMonth(store, input, ctx) {
   const { period } = input;
   if (!MONTH.test(period ?? '')) fail('Choose the month to close.', 'period');
   if (period >= monthOf(ctx.businessDate)) fail(`The month ${period} is not over yet.`, 'period');
-  const { closed, used } = await periodsOf(store);
+  const { closed, used, wrong } = await periodsOf(store);
   if (closed.has(period)) fail(`The month ${period} is already closed.`, 'period');
+  refuseWithoutDay(wrong.filter(({ data }) => data.Period <= period && !closed.has(data.Period)), 'period');
   const earlier = used.find((month) => month < period && !closed.has(month));
   if (earlier) fail(`Close ${earlier} first.`, 'period');
   const empty = emptyMonths([...used, ...closed], period);
@@ -88,11 +97,12 @@ export async function closeYear(store, input, ctx) {
   if (!/^[0-9]{4}$/.test(year)) fail('Choose the year to close.', 'year');
   const date = endOf(year);
   if (ctx.businessDate <= date) fail(`The year ${year} is not over yet.`, 'year');
-  await openDate(store, { date }, ctx, 'year');
+  await pastDate(store, { date }, ctx, 'year');
   const ledger = await loadLedger(store);
   const { entries } = ledger;
   if (ledger.capped) fail('There are too many entries to close the year from here.');
   refuseBeforeClosedYear(entries, year, 'year');
+  refuseWithoutDay(withoutDay(entries).filter(({ data }) => data.BusinessDate.slice(0, 4) <= year), 'year');
   const earlier = firstOpenYear(ledger, Number(year));
   if (earlier) fail(`Close the year ${earlier} first. Each year is closed before the one after it.`, 'year');
 

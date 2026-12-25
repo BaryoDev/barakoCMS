@@ -7,6 +7,7 @@ import { PaperTable } from '../../hotel/screens/paper-table.mjs';
 import { ReportPrint } from '../../hotel/screens/report-kit.mjs';
 import { Signatures } from '../../hotel/screens/signatures.mjs';
 import { NO_NUMBER, ShiftNotice, above, flat, named, plural, said, theOne, useTill, useWaiting } from './common.mjs';
+import { lateWords } from '../../shared/own-shift.mjs';
 import { isManager } from './approve.mjs';
 import { closeNoted } from './noted.mjs';
 import { cashRows, meansRows, overShortWords, paymentColumns, readShift, salesRows } from './shift-data.mjs';
@@ -24,8 +25,13 @@ export function Shift({ store, ctx, run, navigate, params }) {
 
 function PastShifts({ rows, staff, navigate }) {
   return html`<${Panel} title="Earlier shifts"><${ListTable} caption="Earlier shifts" file="shifts" rows=${rows} sort="-ClosedAt" pageSize=${10} onOpen=${(s) => navigate('pos-shift', { id: s.id })} empty=${{ title: 'No closed shifts yet' }} columns=${[
-    { key: 'Number', title: 'Shift', value: (s) => s.Number ?? NO_NUMBER }, { key: 'cashier', title: 'Cashier', value: (s) => staff.find((p) => p.id === s.Cashier)?.Name ?? '' }, { key: 'Drawer', title: 'Drawer' }, { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'ClosedAt', title: 'Closed', type: 'datetime' },
+    { key: 'Number', title: 'Shift', value: (s) => s.Number ?? NO_NUMBER }, { key: 'cashier', title: 'Cashier', value: (s) => staff.find((p) => p.id === s.Cashier)?.Name ?? '' }, { key: 'Drawer', title: 'Drawer' }, { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'late', title: 'Entered late', value: lateWords }, { key: 'ClosedAt', title: 'Closed', type: 'datetime' },
     { key: 'CountedCash', title: 'Cash counted', type: 'money' }, { key: 'OverShort', title: 'Over or short', type: 'money', total: true }]} /><//>`;
+}
+
+/** Shifts for entries that came late are open beside the one of today, and are reached only from here. */
+function LateShifts({ till, shown, navigate }) {
+  return till.late.filter((s) => s.id !== shown).map((s) => html`<${Notice} key=${s.id} tone="wait" title=${`A shift for late entries of ${showDate(s.BusinessDate)} is open`} action=${html`<${Button} onClick=${() => navigate('pos-shift', { id: s.id })}>Look at it<//>`}>New sales do not go into it. Close it when everything is entered.<//>`);
 }
 
 const lastOf = (past, drawer) => past.filter((s) => s.Drawer === drawer).sort((a, b) => (a.ClosedAt < b.ClosedAt ? 1 : -1))[0];
@@ -46,6 +52,7 @@ function OpenShift({ ctx, run, till, past, navigate }) {
   const before = lastOf(past, form.values.drawer.trim());
   const diff = before && counted.sub(dec(before.CountedCash ?? 0));
   return html`<${Screen} title="Open a shift" sub=${showDate(ctx.businessDate)}>
+    <${LateShifts} ...${{ till, navigate }} />
     ${till.drawers.length > 0 && html`<${ShiftNotice} ...${{ till, ctx, navigate }} what="Open your own shift below." />`}
     ${!till.me && html`<${Notice} tone="wait" title="You cannot open a shift yet">Your sign-in is not linked to your name in the staff list. Ask the owner to link it in Setup, Staff.<//>`}
     <${Form} form=${form} big submitLabel="Open the shift"><${Stack}>
@@ -68,11 +75,13 @@ function OneShift({ store, ctx, run, navigate, till, past, id }) {
   const s = r?.shift;
   const open = s?.state === 'Open';
   const mayClose = open && (isManager(ctx) || s.Cashier === till.me?.id);
-  if (closing && open) return html`<${CloseShift} ...${{ store, ctx, run, till, report: r, onBack: () => setClosing(false), onClosed: () => { setClosing(false); ctx.update({ shift: null, businessDate: null }); navigate('pos-shift', { id }); } }} />`;
+  if (closing && open) return html`<${CloseShift} ...${{ store, ctx, run, till, report: r, onBack: () => setClosing(false), onClosed: () => { setClosing(false); if (ctx.shift === id) ctx.update({ shift: null, businessDate: null }); navigate('pos-shift', { id }); } }} />`;
   return html`<${Screen} title=${s ? named('Shift', s.Number) : 'Shift'} sub=${s && `${r.cashier}, ${s.Drawer}. Opened ${showTime(s.OpenedAt)}. ${open ? 'Open now' : `Closed ${showTime(s.ClosedAt)}${r.closedBy && ` by ${r.closedBy}`}`}`}
     more=${s && html`<${Button} icon="print" onClick=${() => setPrinting(true)}>Print the shift report<//><${Button} onClick=${() => setEarlier(true)}>Earlier shifts<//>`}
     main=${s && (mayClose ? html`<${Button} main icon="lock" onClick=${() => setClosing(true)}>Count and close the shift<//>` : !open && !till.shift && till.holds && html`<${Button} main onClick=${() => navigate('pos-shift')}>Open a new shift<//>`)}>
     <${Loading} of=${read}>${() => html`<${Stack}>
+      <${LateShifts} ...${{ till, shown: id, navigate }} />
+      ${lateWords(s) && html`<${Notice} tone="wait" title="This shift was entered late">${lateWords(s)}.<//>`}
       ${!open && html`<${Notice} tone=${overShortWords(r.overShort) === 'Exact' ? 'good' : 'wait'} title=${overShortWords(r.overShort) === 'Exact' ? 'The cash was exact' : `${overShortWords(r.overShort)} by ${money(dec(r.overShort).abs(), { currency: true })}`}>${s.CloseNote || 'This shift is closed and can no longer change.'}<//>`}
       <${KeyFigures} label="This shift"><${KeyFigure} label="Sales" type="money" value=${r.vat.total} note=${plural(r.sales.count, 'sale')} /><${KeyFigure} label="Cash that should be there" type="money" value=${r.expectedCash} />
         <${KeyFigure} label="Voided" value=${r.sales.voided} /><${KeyFigure} label="Returns" value=${r.sales.returns} /><//>
@@ -147,7 +156,7 @@ function ShiftSheet({ r, small }) {
   const closing = pieces(s.ClosingCount);
   const others = r.differences ? [['Card', 'card'], ['Cheque', 'cheque'], ['E-wallet and bank', 'other']].filter(([, key]) => r.counted[key] !== null).flatMap(([label, key]) => [[`${label} counted`, money(r.counted[key])], [`${label}, ${overShortWords(r.differences[key]).toLowerCase()}`, money(r.differences[key])]]) : [];
   return html`<${Stack} tight>
-    <${SheetRows} rows=${[[`Cashier: ${r.cashier}`], [`Drawer: ${s.Drawer}`], [`Opened ${showTime(s.OpenedAt)}`], [s.ClosedAt ? `Closed ${showTime(s.ClosedAt)}${r.closedBy && ` by ${r.closedBy}`}` : 'Still open']]} />
+    <${SheetRows} rows=${[[`Cashier: ${r.cashier}`], [`Drawer: ${s.Drawer}`], lateWords(s) && [lateWords(s)], [`Opened ${showTime(s.OpenedAt)}`], [s.ClosedAt ? `Closed ${showTime(s.ClosedAt)}${r.closedBy && ` by ${r.closedBy}`}` : 'Still open']].filter(Boolean)} />
     <${SheetRows} rows=${asText(cashRows(r))} />
     ${opening.length > 0 && html`<${SheetRows} rows=${[['Counted at opening', undefined, 'strong'], ...opening]} />`}
     ${closing.length > 0 && html`<${SheetRows} rows=${[['Counted at closing', undefined, 'strong'], ...closing]} />`}

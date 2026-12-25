@@ -1,6 +1,6 @@
 import { isDay } from '../../../shell/dates.mjs';
 import { contractItems, entriesOf, percentsOf, positionOf } from '../position.mjs';
-import { command, create, fail, find, findProject, needText, stateText, textOf, transition } from './common.mjs';
+import { command, create, fail, find, findProject, needText, notAhead, stateText, textOf, transition } from './common.mjs';
 
 /** { name, customer: { id } or { LastName, FirstName, Company, Phone, Address }, location, scope, startDate, targetDate } */
 export async function createProject(store, input, ctx) {
@@ -32,6 +32,7 @@ export async function completeProject(store, input, ctx) {
   const project = await inState(store, input.project, ['Ongoing']);
   const date = input.date ?? ctx.businessDate;
   if (!isDay(date)) fail('Choose the date.', 'date');
+  notAhead(ctx, date, 'Work is not finished in the future.');
   const [items, entries] = await Promise.all([contractItems(store, project.id), entriesOf(store, project.id)]);
   const percents = percentsOf(entries);
   const unfinished = items.filter((item) => (percents.get(item.id) ?? 0) < 100).length;

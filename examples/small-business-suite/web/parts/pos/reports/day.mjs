@@ -5,7 +5,7 @@ import { byKind, byMeans } from '../../hotel/reports/shift.mjs';
 import { dayFigures } from '../../shared/drawer.mjs';
 import { isMoneyBack, loadSale, methodName, moneyIn } from '../commands/money.mjs';
 import { discountOf } from '../commands/pricing.mjs';
-import { customerName, customersOf, figures, soldIn, vatSummary } from './sales.mjs';
+import { cashierName, customerName, customersOf, figures, soldIn, vatSummary } from './sales.mjs';
 import { drawerFigures } from './shift.mjs';
 
 /**
@@ -56,7 +56,7 @@ export async function ticket(store, { sale: id }) {
   const loaded = await loadSale(store, id);
   const { sale, lines, payments } = loaded;
   const [[business], customer, shift, methods] = await Promise.all([listAll(store, 'business'), sale.Customer ? store.get(sale.Customer) : null, getOne(store, 'shift', sale.Shift, 'The shift was not found.'), listAll(store, 'payMethod')]);
-  const cashier = await store.get(sale.Cashier);
+  const staff = await listAll(store, 'staff');
   const named = byId(methods);
   const posted = payments.filter((p) => p.state === 'Posted' || sale.state === 'Voided');
   const original = sale.ReturnOf ? await store.get(sale.ReturnOf) : null;
@@ -67,7 +67,7 @@ export async function ticket(store, { sale: id }) {
   return {
     title: { Return: 'Return slip', Layaway: 'Layaway' }[sale.Kind] ?? 'Sales slip', notice: 'Not an official receipt', width: '80mm',
     business: business ? { name: business.Name, address: business.Address ?? '', phone: business.Phone ?? '', taxId: business.TaxId ?? '', footer: business.PrintFooter ?? '' } : null,
-    number: sale.Number, state: sale.state, date: sale.BusinessDate, at: sale.CompletedAt ?? sale.OpenedAt, cashier: cashier ? flat(cashier).Name : '', drawer: shift.Drawer,
+    number: sale.Number, state: sale.state, date: sale.BusinessDate, at: sale.CompletedAt ?? sale.OpenedAt, cashier: cashierName(staff, sale), drawer: shift.Drawer,
     customer: customerName(customer?.data) || sale.CustomerName || '', returnOf: original?.data.Number ?? null, reason: sale.Reason ?? '', due: sale.DueDate ?? null,
     lines: shown, items: sumOf(lines, (line) => (line.Unit === 'kilo' ? 1 : line.Qty)).toNumber(),
     discountIds: [...new Map(lines.filter((line) => line.DiscountIds).map((line) => [line.DiscountIds, { kind: line.DiscountKind, id: line.DiscountIds, name: line.DiscountNames ?? '' }])).values()],

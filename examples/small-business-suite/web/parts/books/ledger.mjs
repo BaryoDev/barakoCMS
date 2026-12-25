@@ -1,6 +1,6 @@
 // Reading the journal. Every report and the year end add up the same way, here.
 import { dec } from '../../engine/decimal.mjs';
-import { addDays } from '../../shell/dates.mjs';
+import { addDays, isDay } from '../../shell/dates.mjs';
 
 export const ZERO = dec(0);
 export const amount = (value) => dec(value ?? 0);
@@ -14,6 +14,12 @@ export async function loadLedger(store) {
   const byCode = new Map(accounts.map((entry) => [entry.data.Code, entry.data]).sort(([a], [b]) => compare(a, b)));
   entries.sort((a, b) => compare(a.data.BusinessDate, b.data.BusinessDate) || compare(a.data.Number ?? '', b.data.Number ?? ''));
   return { accounts: byCode, entries, capped: Boolean(accounts.capped || entries.capped) };
+}
+
+/** The entries of days that do not exist and were not taken back. An earlier edition took any two digits as a month or a day. */
+export function withoutDay(entries) {
+  const reversed = new Set(entries.map(({ data }) => data.Reverses));
+  return entries.filter(({ id, data }) => !isDay(data.BusinessDate) && !data.Reverses && !reversed.has(id));
 }
 
 export const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);

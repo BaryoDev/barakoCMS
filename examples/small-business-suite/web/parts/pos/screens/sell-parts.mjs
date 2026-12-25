@@ -1,7 +1,7 @@
 import { html, Button, Notice, Panel, Row, Stack, StatusTag, dec, money, qty, showDate, sum, useLoad } from '../../../shell/kit.mjs';
 import { vatSummary } from '../reports/sales.mjs';
 import { discountOf } from '../commands/pricing.mjs';
-import { openAccounts } from '../commands/money.mjs';
+import { owedOnAccount } from '../../shared/credit.mjs';
 import { Sums } from '../../hotel/screens/sums.mjs';
 import { saysVat } from './catalog.mjs';
 import { DISCOUNT_KINDS, above, customerName, itemsIn, vatRows } from './common.mjs';
@@ -12,8 +12,7 @@ import { isChanged } from './ticket.mjs';
 export function useAccount(store, id) {
   const read = useLoad(async () => {
     if (!id) return null;
-    const [entry, open] = await Promise.all([store.get(id), openAccounts(store, { customer: id })]);
-    const owed = sum(open.map((row) => row.owed));
+    const [entry, { owed }] = await Promise.all([store.get(id), owedOnAccount(store, id)]);
     const { CreditLimit } = entry.data;
     const limit = CreditLimit === undefined || CreditLimit === null ? null : dec(CreditLimit);
     return { id, name: customerName(entry.data), phone: entry.data.Phone ?? '', address: entry.data.Address ?? '', owed, limit, room: limit && limit.sub(owed) };
@@ -24,7 +23,7 @@ export function useAccount(store, id) {
 
 export function creditText({ limit, room, owed }) {
   if (!owed) return '';
-  if (!limit) return owed.isZero() ? 'No credit limit set. Owes nothing.' : `No credit limit set. Owes ${money(owed)}.`;
+  if (!limit) return `No credit limit yet. Each sale on account needs the owner or a supervisor. Owes ${owed.isZero() ? 'nothing' : money(owed)}.`;
   return `Credit limit ${money(limit)}, ${above(room) ? `${money(room)} left` : 'nothing left'}.`;
 }
 

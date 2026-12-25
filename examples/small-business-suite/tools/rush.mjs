@@ -93,6 +93,18 @@ export class Rush {
     for (let from = 0; from < steps.length; from += 100) await owner.batch(steps.slice(from, from + 100), { key: randomUUID() });
   }
 
+  /** A second person of the front desk with a drawer of their own, because one person has one open shift. Made once: a server takes five new accounts an hour. */
+  secondClerk() {
+    this.second ??= (async () => {
+      const { baseUrl, password, username, mark } = this;
+      const { 'Front desk': store } = await prepareServer({ baseUrl, packageDocument, roles: ['Front desk'], username, password });
+      const staff = randomUUID();
+      await this.owner.batch([{ op: 'create', contentType: 'staff', id: staff, data: { Name: `Eva ${mark}`, Position: 'Front desk', UserId: store.user.id } }], { key: randomUUID() });
+      return { store, staff };
+    })();
+    return this.second;
+  }
+
   /** Each clerk works on a device of their own: another store object on the same sign-in. */
   device(store = this.crew) {
     // With more than one send, what met a server that is too busy goes out again under the same key, as the queue of the suite does
@@ -308,8 +320,10 @@ export class Rush {
   async oneDrawer() {
     const scene = 'open a shift on the same drawer';
     const drawer = `Rush ${this.mark}`;
-    const answers = await this.together(scene, this.crowd, (_, store) => this.do('openShift', { drawer, openingCash: 500, cashier: this.ids['Front desk'] }, { store }));
+    const one = await this.secondClerk();
+    const answers = await this.together(scene, this.crowd, () => this.do('openShift', { drawer, openingCash: 500, cashier: one.staff }, { store: this.device(one.store) }));
     this.same(scene, 'shifts opened', [1, 1], [this.wins(answers).length, (await this.owner.list('shift', { where: { Drawer: drawer } })).length]);
+    for (const { result: { shift } } of this.wins(answers)) await this.do('closeShift', { shift, counted: { cash: 500 } }, { store: this.device(one.store), shift });
   }
 
   /** A charge is saved while the guest is checked out. Whoever is first, nobody may leave with an open bill unnoticed. */
@@ -329,13 +343,17 @@ export class Rush {
   /** The count of a shift must hold every payment that was saved in it. */
   async payWhileClosing() {
     const scene = 'take payments while the shift is being closed';
+    const one = await this.secondClerk();
     for (let round = 0; round < 10; round++) {
-      const { shift } = await this.do('openShift', { drawer: `Closing ${this.mark} ${round}`, openingCash: 0, cashier: this.ids['Front desk'] }, { store: this.device() });
+      const { shift } = await this.do('openShift', { drawer: `Closing ${this.mark} ${round}`, openingCash: 0, cashier: one.staff }, { store: this.device(one.store) });
       const { booking } = await this.do('book', this.guest([this.rooms[0]], 1, { input: { arrival: plus(this.today, 30 + round), departure: plus(this.today, 31 + round), checkInNow: false } }));
-      await this.together(scene, 2, (i, store) => (i === 1 ? this.do('closeShift', { shift, counted: { cash: 0 }, note: 'x' }, { store, shift })
-        : this.do('takePayment', { booking, method: this.ids.Cash, amount: 100 }, { store, shift })));
+      await this.together(scene, 2, (i) => (i === 1 ? this.do('closeShift', { shift, counted: { cash: 0 }, note: 'x' }, { store: this.device(one.store), shift })
+        : this.do('takePayment', { booking, method: this.ids.Cash, amount: 100 }, { store: this.device(one.store), shift })));
       const [entry, report] = [await this.owner.get(shift), await shiftReport(this.owner, { shift })];
-      if (entry.state !== 'Closed') continue;
+      if (entry.state !== 'Closed') {
+        await this.do('closeShift', { shift, counted: { cash: 0 }, note: 'x' }, { store: this.device(one.store), shift });
+        continue;
+      }
       const paid = sum(await this.owner.list('payment', { where: { Shift: shift }, state: 'Posted' }), (payment) => payment.data.Amount);
       if (entry.data.ExpectedCash !== paid) return this.differs(scene, 'a payment is in a closed shift but not in its count', `round ${round + 1}, two clerks at once: the shift was closed with ${entry.data.ExpectedCash} expected, and holds ${paid} of payments; the shift report shows ${report.expected?.cash}`);
     }

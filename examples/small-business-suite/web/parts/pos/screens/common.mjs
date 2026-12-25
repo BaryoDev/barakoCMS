@@ -12,7 +12,7 @@ export const SELLERS = ['Cashier', 'Front desk', 'Supervisor'];
 export const READERS = [...SELLERS, 'Bookkeeper'];
 export const MANAGERS = ['Supervisor', 'Bookkeeper'];
 
-export const flat = (entry) => ({ ...entry.data, id: entry.id, state: entry.state, createdBy: entry.createdBy, pending: entry.pending === true });
+export const flat = (entry) => ({ ...entry.data, id: entry.id, state: entry.state, createdAt: entry.createdAt, createdBy: entry.createdBy, pending: entry.pending === true });
 export const isPractice = (store) => store instanceof LocalStore;
 export const customerName = (c) => (c ? c.Company || [c.FirstName, c.LastName].filter(Boolean).join(' ') : '');
 export const staffOf = (staff, user) => staff.find((s) => s.UserId && s.UserId === user.id) ?? null;

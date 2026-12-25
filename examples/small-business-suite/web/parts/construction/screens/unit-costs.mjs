@@ -2,7 +2,7 @@ import { html, Screen, Button, Columns, Form, Loading, MoneyInput, Panel, Quanti
 import { buildUp } from '../costing.mjs';
 import { saveUnitCost } from '../commands.mjs';
 import { unitCostList } from '../reports.mjs';
-import { ListTable, Steps, isMine, percentOf, php, rateOf, typed } from './common.mjs';
+import { ListTable, NotHere, Steps, isMine, percentOf, php, rateOf, typed } from './common.mjs';
 
 const columns = [
   { key: 'name', title: 'Work', wrap: true }, { key: 'code', title: 'Code' }, { key: 'division', title: 'Part of the work' }, { key: 'unit', title: 'Unit' }, { key: 'material', title: 'Materials', type: 'money' }, { key: 'labour', title: 'Labour', type: 'money' },
@@ -71,8 +71,9 @@ function Lines({ form, ctx, group }) {
 }
 
 export function UnitCostScreen({ store, ctx, run, navigate, params }) {
-  const read = useLoad(async () => (params.id ? (await store.get(params.id)).data : false), [store, params.id]);
+  const read = useLoad(async () => (params.id ? (await store.get(params.id))?.data ?? { isMissing: true } : false), [store, params.id]);
   if (read.value === null) return html`<${Screen} title="Unit cost"><${Loading} of=${read}>${() => null}<//><//>`;
+  if (read.value.isMissing) return html`<${NotHere} title="Unit cost" what="unit cost" navigate=${navigate} to="construction-unit-costs" list="All unit costs" />`;
   return html`<${UnitCostForm} key=${params.id ?? 'new'} ...${{ store, ctx, run, navigate }} data=${read.value || null} />`;
 }
 

@@ -5,7 +5,9 @@ import * as changes from './commands/changes.mjs';
 import * as charges from './commands/charges.mjs';
 import * as payments from './commands/payments.mjs';
 import * as shifts from './commands/shifts.mjs';
+import * as posting from './commands/posting.mjs';
 import { onBill } from './commands/save.mjs';
+import { onDrawer } from '../shared/turns.mjs';
 
 export const book = onBill(booking.book);
 export const [checkIn, checkOut, cancelBooking, markNoShow, reopenBooking, extendStay, shortenStay, moveRoom] = [
@@ -25,5 +27,5 @@ export { tooBig } from './commands/booking.mjs';
 export { mergeCustomers } from './commands/customers.mjs';
 export { openShift } from './commands/shifts.mjs';
 export { setRoomState, blockRoom, unblockRoom } from './commands/rooms.mjs';
-export { postDay } from './commands/posting.mjs';
+export const postDay = onDrawer(posting.postDay);
 export { betterDiscount } from './commands/discounts.mjs';

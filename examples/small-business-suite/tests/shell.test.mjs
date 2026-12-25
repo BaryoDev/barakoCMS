@@ -259,6 +259,46 @@ test('A save that waits for the internet says so', async () => {
   assert.equal(said[1].detail, 'Marked now.');
 });
 
+test('The news that an entry is sent later turns into what went wrong once the server refuses it', async () => {
+  const toasts = makeToasts();
+  const keys = ['k1', 'k2', 'k3'];
+  const run = makeRunner({
+    ctx: { id: newId, now: new Date(), businessDate: '2026-12-24', user: { id: 'u' }, tenant: { id: 't' } }, toasts, submit: async () => ({ queued: true, key: keys.shift() }),
+  });
+  const tell = {};
+  const steps = [{ op: 'create', contentType: 'payment', id: 'p1', data: {} }];
+  let items = [];
+  const store = { status: { online: true }, queue: () => items, definition: () => ({ displayName: 'Payment' }), on: (what, fn) => { tell[what] = fn; } };
+  watchQueue(store, { lasting: true, news: toasts });
+  await run(() => {}, {}, { saved: { title: 'Payment of 300.00 taken', undo: () => {} } });
+
+  items = [{ key: 'other', steps, status: 'conflict', message: 'Only 0 left.' }, { key: 'k1', steps, status: 'waiting' }];
+  tell.queue();
+  assert.deepEqual(toasts.list().map((t) => [t.tone, t.title]), [['good', 'Payment of 300.00 taken']]);
+  items = [{ key: 'k1', steps, status: 'conflict', message: 'This bill is settled.' }];
+  tell.queue();
+  tell.queue();
+  assert.equal(toasts.list().length, 1);
+  const [{ tone, title, detail, undo }] = toasts.list();
+  assert.deepEqual([tone, title, undo], ['bad', 'Not accepted: Payment of 300.00 taken', undefined]);
+  assert.match(detail, /^This bill is settled\. It is not saved on the server\. Press "Not accepted"/);
+  toasts.close(toasts.list()[0].id);
+  tell.queue();
+  assert.equal(toasts.list().length, 0);
+});
+
+test('A save that waits behind a refused entry says so, and not that the internet is gone', async () => {
+  const said = [];
+  const run = makeRunner({
+    ctx: { id: newId, now: new Date(), businessDate: '2026-12-24', user: { id: 'u' }, tenant: { id: 't' } },
+    toasts: { good: () => assert.fail('It was called saved.'), info: (m) => said.push(m) }, submit: async () => ({ queued: true, behind: true }),
+  });
+  await run(() => {}, {}, { saved: 'Stock moved' });
+  await run(() => {}, {});
+  assert.deepEqual(said.map((m) => m.title), ['Stock moved: kept, not sent yet', 'Kept, not sent yet']);
+  assert.match(said[0].detail, /^It builds on an entry that was not accepted, so it waits on this device and no list counts it yet\./);
+});
+
 test('A save the slow server has not confirmed is never called saved', async () => {
   const said = [];
   const run = makeRunner({
@@ -322,7 +362,12 @@ test('The status line shows the queue, and stays calm while a save is on its way
   state = { ...state, waiting: 1, conflicts: 1, online: true };
   items = [{ key: 'k1', steps, status: 'conflict', message: 'The room is taken.' }];
   tell.change();
-  assert.deepEqual([watched.status().refused, watched.status().items[0].status], [1, 'conflict']);
+  assert.deepEqual([watched.status().refused, watched.status().items[0].status, watched.status().items[0].again], [1, 'conflict', false]);
+
+  items = [{ key: 'k1', steps: [{ op: 'create', contentType: 'supplierPayment', id: 's1', data: { Supplier: 'x' } }], status: 'conflict', message: 'Somebody else changed this at the same moment.' }];
+  tell.change();
+  assert.equal(watched.status().items[0].again, true);
+  assert.match(watched.status().items[0].message, /Press "Enter it again"/);
 });
 
 test('A clear refusal is not a retry: the corrected entry gets new ids', async () => {

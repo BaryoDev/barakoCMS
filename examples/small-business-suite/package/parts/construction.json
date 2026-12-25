@@ -79,13 +79,13 @@
       {
        "kind": "pattern",
        "field": "StartDate",
-       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+       "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
        "message": "Start date must be a date written year-month-day."
       },
       {
        "kind": "pattern",
        "field": "TargetDate",
-       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+       "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
        "message": "Target date must be a date written year-month-day."
       }
      ],
@@ -95,12 +95,14 @@
      "name": "contract-date",
      "when": "Transition",
      "transition": "Award",
+     "timeZone": "Asia/Manila",
      "all": [
       {
        "kind": "pattern",
        "field": "ContractDate",
-       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
-      }
+       "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$"
+      },
+      {"kind":"field","field":"ContractDate","op":"lte","value":"$TODAY","message":"A contract is not signed in the future."}
      ],
      "message": "Contract date must be a date written year-month-day."
     },
@@ -108,12 +110,14 @@
      "name": "completed-date",
      "when": "Transition",
      "transition": "Complete",
+     "timeZone": "Asia/Manila",
      "all": [
       {
        "kind": "pattern",
        "field": "CompletedOn",
-       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
-      }
+       "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$"
+      },
+      {"kind":"field","field":"CompletedOn","op":"lte","value":"$TODAY","message":"Work is not finished in the future."}
      ],
      "message": "Completed on must be a date written year-month-day."
     },
@@ -184,7 +188,7 @@
       {
        "kind": "pattern",
        "field": "EffectiveFrom",
-       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+       "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
        "message": "Effective from must be a date written year-month-day."
       }
      ],
@@ -663,17 +667,37 @@
       {
        "kind": "pattern",
        "field": "EstimateDate",
-       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+       "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
        "message": "Estimate date must be a date written year-month-day."
       },
       {
        "kind": "pattern",
        "field": "ValidUntil",
-       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+       "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
        "message": "Valid until must be a date written year-month-day."
       }
      ],
      "message": "Check the dates."
+    },
+    {
+     "name": "not-ahead",
+     "when": "Save",
+     "timeZone": "Asia/Manila",
+     "all": [
+      {"kind":"field","field":"EstimateDate","op":"lte","value":"$TODAY","if":[{"kind":"stored","field":"EstimateDate","op":"ne","value":"{{EstimateDate}}"}]}
+     ],
+     "message": "A quotation is not dated in the future."
+    },
+    {
+     "name": "decided-date",
+     "when": "Transition",
+     "transition": "Accept",
+     "timeZone": "Asia/Manila",
+     "all": [
+      {"kind":"pattern","field":"DecidedOn","value":"^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$","message":"The day of the answer must be a date written year-month-day."},
+      {"kind":"field","field":"DecidedOn","op":"lte","value":"$TODAY"}
+     ],
+     "message": "The client does not answer in the future."
     },
     {
      "name": "vat-only-when-registered",
@@ -1289,6 +1313,8 @@
     {"name":"Pays","displayName":"Newest billing it pays","type":"reference","referenceType":"projectEntry"},
     {"name":"Shift","displayName":"Shift","type":"reference","referenceType":"shift"},
     {"name":"EnteredBy","displayName":"Entered by","type":"string"},
+    {"name":"VatBack","displayName":"VAT that goes back","type":"decimal"},
+    {"name":"VatFirst","displayName":"The VAT is rounded, and the net is the rest","type":"decimal"},
     {
      "name": "Gross",
      "displayName": "This billing",
@@ -1304,7 +1330,7 @@
      "type": "money",
      "currency": "PHP",
      "computed": {
-      "expression": "iif(coalesce(VatRate, 0) > 0, Gross - round(Gross / (1 + VatRate), 2), 0)"
+      "expression": "iif(Gross < 0 and coalesce(VatBack, -1) >= 0, 0 - VatBack, iif(coalesce(VatRate, 0) = 0, 0, iif(coalesce(VatFirst, 0) > 0, round(Gross - Gross / (1 + VatRate), 2), Gross - round(Gross / (1 + VatRate), 2))))"
      }
     },
     {
@@ -1367,15 +1393,52 @@
     {
      "name": "dates",
      "when": "Save",
+     "let": [
+      {"kind":"field","ref":"{{Cancels}}","contentType":"projectEntry","field":"BusinessDate","as":"of"}
+     ],
      "all": [
       {
        "kind": "pattern",
        "field": "BusinessDate",
-       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+       "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
+       "if": [{"kind":"field","field":"BusinessDate","op":"ne","value":"{{let.of}}"}],
        "message": "Business date must be a date written year-month-day."
       }
      ],
      "message": "Check the dates."
+    },
+    {
+     "name": "vat-first",
+     "when": "Save",
+     "let": [
+      {"kind":"value","value":"1","as":"one"}
+     ],
+     "set": {"VatFirst":"{{let.one}}"},
+     "message": "The VAT inside an amount is worked out and rounded, and the net is the rest."
+    },
+    {
+     "name": "vat-back",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Cancels","op":"empty","value":""}
+     ],
+     "all": [
+      {"kind":"field","field":"VatBack","op":"empty","value":""}
+     ],
+     "message": "VAT that goes back is only on an entry that cancels an earlier one."
+    },
+    {
+     "name": "not-ahead",
+     "when": "Save",
+     "timeZone": "Asia/Manila",
+     "let": [
+      {"kind":"field","ref":"{{Cancels}}","contentType":"projectEntry","field":"BusinessDate","as":"of"}
+     ],
+     "all": [
+      {"kind":"field","field":"BusinessDate","op":"gte","value":"{{let.of}}","if":[{"kind":"field","field":"let.of","op":"notEmpty","value":""}],"message":"An entry is not cancelled on a day before it was posted."},
+      {"kind":"field","field":"BusinessDate","op":"lte","value":"$TODAY","if":[{"kind":"field","field":"BusinessDate","op":"ne","value":"{{let.of}}"}]}
+     ],
+     "message": "A billing or a payment is not dated in the future."
     },
     {
      "name": "month-of-date",
@@ -2217,6 +2280,7 @@
       {"kind":"field","field":"Kind","op":"eq","value":"Cancel"}
      ],
      "let": [
+      {"kind":"field","ref":"{{Cancels}}","contentType":"projectEntry","field":"Vat","as":"vatBack"},
       {
        "kind": "field",
        "ref": "{{Cancels}}",
@@ -2330,7 +2394,24 @@
       },
       {"kind":"field","field":"Pays","op":"eq","value":"{{let.pays}}"}
      ],
+     "set": {"VatBack":"{{let.vatBack}}"},
      "message": "A cancelling entry must carry the exact opposite of the entry it cancels."
+    },
+    {
+     "name": "same-drawer",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Cancels","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{Cancels}}","contentType":"projectEntry","field":"Shift","as":"was"}
+     ],
+     "all": [
+      {"kind":"field","field":"Shift","op":"empty","value":"","if":[{"kind":"field","field":"let.was","op":"empty","value":""}],"message":"This cash did not go through a drawer, so it is not taken back through one."},
+      {"kind":"field","field":"Shift","op":"eq","value":"{{let.was}}","if":[{"kind":"field","field":"let.was","op":"notEmpty","value":""},{"kind":"state","ref":"{{let.was}}","contentType":"shift","op":"eq","value":"Open"}],"message":"This cash went through a drawer that is still open. Take it back through the same drawer."},
+      {"kind":"field","field":"Shift","op":"notEmpty","value":"","if":[{"kind":"field","field":"let.was","op":"notEmpty","value":""}]}
+     ],
+     "message": "The shift of this cash is closed, so its report is final. Open a shift first, whose report then shows the cash."
     },
     {
      "name": "pays-a-billing",
@@ -2492,6 +2573,8 @@
     {"name":"StockMove","displayName":"Stock movement","type":"reference","referenceType":"stockMove"},
     {"name":"Shift","displayName":"Shift","type":"reference","referenceType":"shift"},
     {"name":"EnteredBy","displayName":"Entered by","type":"string"},
+    {"name":"VatBack","displayName":"VAT that goes back","type":"decimal"},
+    {"name":"VatFirst","displayName":"The VAT is rounded, and the net is the rest","type":"decimal"},
     {"name":"Approval","displayName":"Approval","type":"reference","referenceType":"approval"},
     {"name":"ApprovedBy","displayName":"Approved by","type":"reference","referenceType":"staff"},
     {"name":"ClerkDay","displayName":"Who paid it, and the day","type":"string"},
@@ -2511,7 +2594,7 @@
      "type": "money",
      "currency": "PHP",
      "computed": {
-      "expression": "iif(coalesce(VatRate, 0) = 0, 0, iif(coalesce(PriceIncludesVat, false), Amount - round(Amount / (1 + VatRate), 2), round(Amount * VatRate, 2)))"
+      "expression": "iif(Qty < 0 and coalesce(VatBack, -1) >= 0, 0 - VatBack, iif(coalesce(VatRate, 0) = 0, 0, iif(coalesce(PriceIncludesVat, false), iif(coalesce(VatFirst, 0) > 0, round(Amount - Amount / (1 + VatRate), 2), Amount - round(Amount / (1 + VatRate), 2)), round(Amount * VatRate, 2))))"
      }
     },
     {
@@ -2562,11 +2645,31 @@
       {
        "kind": "pattern",
        "field": "BusinessDate",
-       "value": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+       "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$",
        "message": "Business date must be a date written year-month-day."
       }
      ],
      "message": "Check the dates."
+    },
+    {
+     "name": "vat-first",
+     "when": "Save",
+     "let": [
+      {"kind":"value","value":"1","as":"one"}
+     ],
+     "set": {"VatFirst":"{{let.one}}"},
+     "message": "The VAT inside an amount is worked out and rounded, and the net is the rest."
+    },
+    {
+     "name": "vat-back",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Reverses","op":"empty","value":""}
+     ],
+     "all": [
+      {"kind":"field","field":"VatBack","op":"empty","value":""}
+     ],
+     "message": "VAT that goes back is only on a cost that takes an earlier one back."
     },
     {
      "name": "month-of-date",
@@ -2679,6 +2782,7 @@
       {"kind":"field","field":"Reverses","op":"notEmpty","value":""}
      ],
      "let": [
+      {"kind":"field","ref":"{{Reverses}}","contentType":"projectCost","field":"InputVat","as":"vatBack"},
       {
        "kind": "field",
        "ref": "{{Reverses}}",
@@ -2818,7 +2922,52 @@
       },
       {"kind":"field","field":"let.reverses","op":"empty","value":""}
      ],
+     "set": {"VatBack":"{{let.vatBack}}"},
      "message": "A reversal must carry the exact opposite of the entry it reverses."
+    },
+    {
+     "name": "same-drawer",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Reverses","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{Reverses}}","contentType":"projectCost","field":"Shift","as":"was"}
+     ],
+     "all": [
+      {"kind":"field","field":"Shift","op":"empty","value":"","if":[{"kind":"field","field":"let.was","op":"empty","value":""}],"message":"This cash did not go through a drawer, so it is not taken back through one."},
+      {"kind":"field","field":"Shift","op":"eq","value":"{{let.was}}","if":[{"kind":"field","field":"let.was","op":"notEmpty","value":""},{"kind":"state","ref":"{{let.was}}","contentType":"shift","op":"eq","value":"Open"}],"message":"This cash went through a drawer that is still open. Take it back through the same drawer."},
+      {"kind":"field","field":"Shift","op":"notEmpty","value":"","if":[{"kind":"field","field":"let.was","op":"notEmpty","value":""}]}
+     ],
+     "message": "The shift of this cash is closed, so its report is final. Open a shift first, whose report then shows the cash."
+    },
+    {
+     "name": "entered-by",
+     "when": "Save",
+     "let": [
+      {"kind":"value","value":"$CURRENT_USER","as":"me"}
+     ],
+     "set": {"EnteredBy":"{{let.me}}"},
+     "message": "Who wrote a cost is the person signed in."
+    },
+    {
+     "name": "own-cost-or-office",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Reverses","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{Reverses}}","contentType":"projectCost","field":"EnteredBy","as":"writer"},
+      {"kind":"value","value":"$CURRENT_USER","as":"me"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Owner","as":"owner"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Supervisor","as":"supervisor"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Bookkeeper","as":"bookkeeper"},
+      {"kind":"value","value":"{{= ifeq(let.writer, let.me, 1, 0) + let.owner + let.supervisor + let.bookkeeper }}","as":"may"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.may","op":"gt","value":"0"}
+     ],
+     "message": "This cost was written by somebody else. The bookkeeper, a supervisor or the owner can take it back."
     },
     {
      "name": "one-day-a-worker",
@@ -2890,8 +3039,8 @@
       {"kind":"field","ref":"{{Reverses}}","contentType":"projectCost","field":"BusinessDate","as":"of"}
      ],
      "all": [
-      {"kind":"field","field":"BusinessDate","op":"gte","value":"{{let.contract}}","if":[{"kind":"field","field":"Reverses","op":"empty","value":""},{"kind":"field","field":"let.start","op":"empty","value":""}]},
-      {"kind":"field","field":"BusinessDate","op":"gte","value":"{{let.contract}}","if":[{"kind":"field","field":"Reverses","op":"empty","value":""},{"kind":"field","field":"let.start","op":"notEmpty","value":""},{"kind":"field","field":"BusinessDate","op":"lt","value":"{{let.start}}"}]},
+      {"kind":"field","field":"BusinessDate","op":"gte","value":"{{let.contract}}","if":[{"kind":"field","field":"Reverses","op":"empty","value":""},{"kind":"field","field":"let.contract","op":"lte","value":"$TODAY"},{"kind":"field","field":"let.start","op":"empty","value":""}]},
+      {"kind":"field","field":"BusinessDate","op":"gte","value":"{{let.contract}}","if":[{"kind":"field","field":"Reverses","op":"empty","value":""},{"kind":"field","field":"let.contract","op":"lte","value":"$TODAY"},{"kind":"field","field":"let.start","op":"notEmpty","value":""},{"kind":"field","field":"BusinessDate","op":"lt","value":"{{let.start}}"}]},
       {"kind":"field","field":"BusinessDate","op":"gte","value":"{{let.of}}","if":[{"kind":"field","field":"Reverses","op":"notEmpty","value":""}],"message":"A cost is not taken back on a day before it was posted."},
       {"kind":"field","field":"BusinessDate","op":"lte","value":"$TODAY","if":[{"kind":"field","field":"BusinessDate","op":"ne","value":"{{let.of}}"}],"message":"A cost is not dated in the future."}
      ],
@@ -3163,7 +3312,7 @@
  "roles": {
   "Site engineer": {
    "description": "Posts site costs and the percent of work done",
-   "systemCapabilities": []
+   "systemCapabilities": ["view_sensitive", "view_hidden"]
   }
  },
  "permissionRules": {

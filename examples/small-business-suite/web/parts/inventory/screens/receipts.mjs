@@ -1,13 +1,13 @@
 import { html, Button, Choice, DateRange, Loading, Stack, StatusTag, useLoad, useState } from '../../../shell/kit.mjs';
 import { useDays } from '../../hotel/screens/report-kit.mjs';
-import { Page } from './common.mjs';
+import { Page, numberColumn } from './common.mjs';
 import { readReceipts } from './data.mjs';
 import { List } from './list.mjs';
 
 export const receiptWords = (r) => (r.isReturn ? 'Sent back' : r.someBack ? 'Part sent back' : 'Received');
 export const ReceiptTag = ({ receipt }) => html`<${StatusTag} tone=${receipt.isReturn ? 'neutral' : receipt.someBack ? 'wait' : 'good'}>${receiptWords(receipt)}<//>`;
 const columns = [
-  { key: 'Number', title: 'Delivery' }, { key: 'status', title: 'Status', value: receiptWords, render: (r) => html`<${ReceiptTag} receipt=${r} />` }, { key: 'supplierName', title: 'Supplier' }, { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'total', title: 'Total', type: 'money', total: true },
+  numberColumn('Delivery'), { key: 'status', title: 'Status', value: receiptWords, render: (r) => html`<${ReceiptTag} receipt=${r} />` }, { key: 'supplierName', title: 'Supplier' }, { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'total', title: 'Total', type: 'money', total: true },
   { key: 'SupplierInvoice', title: 'Their number' }, { key: 'orderNumber', title: 'Order', desk: true }, { key: 'place', title: 'Place', desk: true },
 ];
 

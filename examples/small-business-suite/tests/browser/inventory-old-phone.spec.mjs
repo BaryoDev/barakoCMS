@@ -11,7 +11,6 @@ import { pathToFileURL } from 'node:url';
 import { ApiStore } from '../../web/engine/api-store.mjs';
 import { submit } from '../../web/demo/shop.mjs';
 import { packageDocument } from '../../web/package/suite.mjs';
-import { addItem, addSupplier, receiveDelivery } from '../../web/parts/inventory/commands.mjs';
 import { supplierBills } from '../../web/parts/inventory/payables.mjs';
 import { setUpBusiness } from '../../tools/setup-business.mjs';
 import { serve, WEB } from './server.mjs';
@@ -97,6 +96,7 @@ const browser = await chromium.launch();
 let page;
 try {
   const { setUpBusiness: setUpBefore } = await import(pathToFileURL(path.join(SUITE_BEFORE, 'tools/setup-business.mjs')).href);
+  const { addItem, addSupplier, receiveDelivery } = await import(pathToFileURL(path.join(SUITE_BEFORE, 'web/parts/inventory/commands.mjs')).href);
   await setUpBefore(plan, (what, text) => assert.notEqual(what, 'differs', text));
   const owner = await signInTo('olga');
   const run = (command, input) => submit(owner, command, input, { now: new Date(), businessDate: new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10), user: owner.user, id });

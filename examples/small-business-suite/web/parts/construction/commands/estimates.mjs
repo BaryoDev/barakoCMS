@@ -3,7 +3,7 @@ import { isDay } from '../../../shell/dates.mjs';
 import { entriesOf, overpaidOf, positionOf } from '../position.mjs';
 import { AT_ONCE, copyId, copyNote, copyNoteOf, needWhole } from './estimate-copies.mjs';
 import {
-  ZERO, amount, command, create, dated, fail, find, findProject, moneyFrom, needText, numberFrom, openDate, rateFrom, stateText, textOf, transition, vatClaimOn, vatOfContract, vatRateOn,
+  ZERO, amount, command, create, dated, fail, find, findProject, moneyFrom, needText, notAhead, numberFrom, pastDate, rateFrom, stateText, textOf, transition, vatClaimOn, vatOfContract, vatRateOn,
 } from './common.mjs';
 
 const RATES = [['overheadRate', 'OverheadRate', 'Indirect cost'], ['contingencyRate', 'ContingencyRate', 'Contingency'], ['profitRate', 'ProfitRate', 'Profit'], ['vatRate', 'VatRate', 'VAT']];
@@ -28,6 +28,7 @@ export async function createEstimate(store, input, ctx) {
   if (kind === 'Variation') refuseAfterRelease(positionOf(await entriesOf(store, project.id)), 'project');
   const date = input.date ?? ctx.businessDate;
   if (!isDay(date) || (input.validUntil && !isDay(input.validUntil))) fail('Choose the date.', 'date');
+  notAhead(ctx, date, 'A quotation is not dated in the future.');
   const { rates, TaxSetting } = await (kind === 'Variation' ? variationRates : quotationRates)(store, input, project, date);
   const versions = await store.list('estimate', { where: { Project: project.id, Kind: kind } });
   const version = Math.max(0, ...versions.map(({ data }) => data.Version)) + 1;
@@ -193,7 +194,7 @@ export async function acceptEstimate(store, input, ctx) {
   sentOnly(estimate);
   const { Kind, Total, Title, VatRate } = estimate.data;
   const project = await findProject(store, estimate.data.Project);
-  const date = await openDate(store, input, ctx);
+  const date = await pastDate(store, input, ctx);
   const entries = await entriesOf(store, project.id);
   const steps = [transition(estimate.id, 'Accept', { DecidedOn: date })];
   const warnings = [];

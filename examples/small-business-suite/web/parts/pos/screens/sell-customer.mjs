@@ -53,6 +53,6 @@ export function NewCustomer({ ctx, run, typed = '', onSaved, onClose }) {
       <${TextInput} label="Business name" ...${form.field('Company')} /><${TextInput} label="Phone" type="tel" ...${form.field('Phone')} />
     <//>
     <${TextInput} label="Address" ...${form.field('Address')} />
-    ${isManager(ctx) ? html`<${MoneyInput} label="Credit limit" min="0" hint="The most this customer may owe. Leave it empty for no limit." ...${form.field('CreditLimit')} />` : html`<p class="hint">A supervisor sets the credit limit.</p>`}
+    ${isManager(ctx) ? html`<${MoneyInput} label="Credit limit" min="0" hint="Up to this amount a cashier may sell on account. Without a limit each time needs an approval." ...${form.field('CreditLimit')} />` : html`<p class="hint">The owner or a supervisor sets the credit limit. Until then each sale on account needs their approval.</p>`}
   <//><//><//>`;
 }

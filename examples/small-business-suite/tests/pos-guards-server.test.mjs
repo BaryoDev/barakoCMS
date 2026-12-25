@@ -3,7 +3,9 @@
 // The server needs the settings in package/dist/self-transitions.example.txt. The test installs the shop and makes the staff; it can run again.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { ApiStore } from '../web/engine/api-store.mjs';
+import { OfflineStore } from '../web/engine/offline-store.mjs';
 import { run } from '../web/engine/run.mjs';
 import * as stock from '../web/parts/inventory/commands.mjs';
 import * as till from '../web/parts/pos/commands.mjs';
@@ -57,7 +59,12 @@ async function signIn(name) {
 }
 
 let ready;
-const start = () => (ready ??= prepare());
+/** One person has one shift of a day open at a time, so a test that closed the drawer leaves it to the next one to open another. */
+async function start() {
+  const shop = await (ready ??= prepare());
+  if ((await shop.owner.store.get(shop.shift)).state !== 'Open') await openDrawer(shop);
+  return shop;
+}
 async function prepare() {
   const document = packageDocument('shop');
   await setUpBusiness({
@@ -76,14 +83,26 @@ async function prepare() {
   steps.push({ op: 'create', contentType: 'itemTerms', id: id(), data: { Item: items.basic, Vat: 'Vatable', BasicGoods: true } });
   await admin.batch(steps, { key: id() });
   const shop = { admin, cashier, other, supervisor, owner, desk, keeper, staff, methods, place, tax, items };
-  shop.shift = await openDrawer(shop);
+  await openDrawer(shop);
   return shop;
 }
 
 const shiftData = (staff, more = {}) => ({ Cashier: staff, Drawer: `T-${id().slice(0, 8)}`, BusinessDate: DAY, OpenedAt: now(), OpeningCash: 0, ...more });
-async function openDrawer({ cashier, staff }, more) {
-  const made = await cashier.create('shift', shiftData(staff.jun, more));
+const at = (store, shift) => ({ now: new Date(), businessDate: DAY, user: { ...store.user }, shift, settings: {}, id });
+async function closeDrawers({ owner, staff }) {
+  for (const Cashier of [staff.jun, staff.mia]) {
+    for (const { id: shift } of await owner.store.list('shift', { where: { Cashier }, state: 'Open' })) {
+      const { expected } = await shiftReport(owner.store, { shift });
+      await run(owner.store, till.closeShift, { shift, counted: { cash: Number(expected.cash) }, note: 'Next test' }, at(owner.store, shift));
+    }
+  }
+}
+/** Closes the drawer of the test before and opens another one for the cashier. */
+async function openDrawer(shop, more) {
+  await closeDrawers(shop);
+  const made = await shop.cashier.create('shift', shiftData(shop.staff.jun, more));
   assert.equal(made.why, '');
+  shop.shift = made.id;
   return made.id;
 }
 
@@ -238,9 +257,13 @@ test('Goods kept in stock are not sold without taking them out of stock', live, 
 
 test('A shift is opened for oneself and for today, and money keeps its day and its way to pay', live, async () => {
   const shop = await start();
+  refused(await shop.cashier.create('shift', shiftData(shop.staff.jun)), /OneOpenShiftPerPersonAndDay/);
+  await closeDrawers(shop);
   refused(await shop.cashier.create('shift', shiftData(shop.staff.mia)), /person who works in it/);
   refused(await shop.cashier.create('shift', shiftData(shop.staff.jun, { BusinessDate: dayBack(30) })), /for today/);
   refused(await shop.cashier.create('shift', shiftData(shop.staff.jun, { BusinessDate: dayBack(-30) })), /for today/);
+  refused(await shop.cashier.create('shift', shiftData(shop.staff.jun, { BusinessDate: dayBack(-1) })), /for today/);
+  await openDrawer(shop);
   const sale = await newSale(shop);
   refused(await shop.cashier.create('payment', payData(shop, { Sale: sale, BusinessDate: dayBack(1) })), /day of its shift/);
   refused(await shop.cashier.create('payment', payData(shop, { Sale: sale, MethodKind: 'Card' })), /way to pay/);
@@ -257,7 +280,7 @@ test('A shift is closed by its cashier with the cash that the server adds up', l
   refused(await shop.other.move(shop.shift, 'Close', close()), /own cashier/);
   refused(await shop.cashier.move(shop.shift, 'Close', close({ ExpectedCash: 1000, OverShort: 0 })), /should hold 1120/);
   refused(await shop.cashier.move(shop.shift, 'Close', close({ OverShort: 0 })), /Over or short/);
-  refused(await shop.cashier.move(shop.shift, 'Close', close({ Key: base.shift })), /own id/);
+  refused(await shop.cashier.move(shop.shift, 'Close', close({ Key: id() })), /own id/);
   accepted(await shop.cashier.move(shop.shift, 'Close', close()));
 });
 
@@ -298,6 +321,7 @@ test('Amounts nobody means are refused', live, async () => {
 
 test('A shift of an earlier day is opened only with an approval for that shift and that day', live, async () => {
   const shop = await start();
+  await closeDrawers(shop);
   const Key = id();
   const day = dayBack(3);
   const late = (more) => shop.cashier.create('shift', shiftData(shop.staff.jun, { Key, BusinessDate: day, ...more }), Key);
@@ -308,8 +332,9 @@ test('A shift of an earlier day is opened only with an approval for that shift a
   const Approval = await approved(shop, { Action: 'LateShift', Subject: Key, BusinessDate: day });
   accepted(await late({ Approval }));
   assert.equal((await shop.cashier.get(Key)).data.BusinessDate, day);
+  await closeDrawers(shop);
   const again = id();
-  refused(await shop.cashier.create('shift', shiftData(shop.staff.jun, { Key: again, BusinessDate: day, Approval }), again), /./);
+  refused(await shop.cashier.create('shift', shiftData(shop.staff.jun, { Key: again, BusinessDate: day, Approval }), again), /not for this shift and its day/);
 });
 
 test('Money and the close of a shift take turns, also when the requests are written by hand', live, async () => {
@@ -558,15 +583,79 @@ test('An owner or supervisor may use the drawer of somebody else, and the server
   assert.equal((await shop.owner.get(drawer)).data.ClosedBy, noel);
 });
 
-test('A payment that arrives late goes to the shift it was taken in, also when its cashier works in another by now', live, async () => {
+test('A payment that arrives late goes to the shift it was taken in, and the next shift waits until that one is closed', live, async () => {
   const shop = await start();
-  const [morning, evening] = [await openDrawer(shop), await openDrawer(shop)];
-  const sale = await newSale(shop, { Shift: evening });
-  accepted(await shop.cashier.create('payment', payData(shop, { Shift: evening, Sale: sale, Amount: 10 })));
-  const earlier = await newSale(shop, { Shift: morning });
-  const late = await shop.cashier.create('payment', payData(shop, { Shift: morning, Sale: earlier, Amount: 20 }));
+  const morning = await openDrawer(shop);
+  refused(await shop.cashier.create('shift', shiftData(shop.staff.jun)), /OneOpenShiftPerPersonAndDay/);
+  const earlier = await newSale(shop);
+  const late = await shop.cashier.create('payment', payData(shop, { Sale: earlier, Amount: 20 }));
   accepted(late);
   assert.equal((await shop.owner.get(late.id)).data.Shift, morning);
+  const evening = await openDrawer(shop);
+  assert.notEqual(evening, morning);
+  assert.equal((await shop.owner.store.get(morning)).state, 'Closed');
+  accepted(await shop.cashier.create('payment', payData(shop, { Shift: evening, Sale: await newSale(shop), Amount: 10 })));
+});
+
+/** The supervisor's own device. `lose` drops the answer to the next save that the server keeps, after it was kept. */
+async function shakyDevice() {
+  const wire = { lose: false, kept: [], refusals: [] };
+  const send = async (url, options) => {
+    const response = await fetch(url, options);
+    if (!url.endsWith('/batch')) return response;
+    if (!response.ok) { wire.refusals.push(await response.clone().text()); return response; }
+    const isSale = options.body.includes('"saleLine"');
+    if (isSale) wire.kept.push({ body: options.body, key: options.headers['Idempotency-Key'] });
+    if (!isSale || !wire.lose) return response;
+    wire.lose = false;
+    throw new TypeError('fetch failed');
+  };
+  const document = packageDocument('shop');
+  const api = new ApiStore({ baseUrl: SUITE_SERVER, packageDocument: document, fetch: send });
+  await api.login('noel@staff.invalid', STAFF_PASSWORD);
+  return { wire, api, offline: new OfflineStore(api, { packageDocument: document, selfTransitions: JSON.parse(readFileSync(new URL('../package/dist/self-transitions.json', import.meta.url), 'utf8')), timeZone: 'Asia/Manila', schedule: () => 0 }) };
+}
+
+test('A save that runs again after a left turn is cleared is kept once, also when its first answer is lost', live, async () => {
+  const shop = await start();
+  const shift = await openDrawer(shop);
+  const leaveOne = async () => {
+    const turn = id();
+    accepted(await shop.cashier.send([{ op: 'create', contentType: 'turn', id: turn, data: { Shift: shift } }, { op: 'transition', id: turn, transition: 'Take' }]));
+    return turn;
+  };
+  const sell = (store) => run(store, till.sell, { lines: [{ item: shop.items.service, qty: 1 }], payments: [{ method: shop.methods.Cash }] }, at(store, shift));
+  const saved = async () => {
+    const [payments, sales] = await Promise.all([shop.owner.store.list('payment', { where: { Shift: shift } }), shop.owner.store.list('sale', { where: { Shift: shift } })]);
+    return [payments.length, sales.length, sales.filter((sale) => sale.state === 'Completed').length];
+  };
+  const { wire, api, offline } = await shakyDevice();
+
+  let left = await leaveOne();
+  await assert.rejects(sell(shop.cashier.store), /The owner or a supervisor clears it/);
+  assert.deepEqual(await saved(), [0, 0, 0]);
+  wire.lose = true;
+  await assert.rejects(sell(api), { offline: true });
+  assert.match(wire.refusals.join(' '), /left a change on this bill or shift half done/);
+  assert.equal((await shop.owner.store.get(left)).state, 'Dropped');
+  assert.deepEqual(await saved(), [1, 1, 1]);
+  assert.equal(wire.kept.length, 1);
+  assert.equal((await api.send(wire.kept[0].body, wire.kept[0].key)).replayed, true);
+  assert.deepEqual(await saved(), [1, 1, 1]);
+
+  left = await leaveOne();
+  wire.refusals.length = 0;
+  wire.lose = true;
+  assert.equal((await sell(offline)).queued, true);
+  assert.match(wire.refusals.join(' '), /left a change on this bill or shift half done/);
+  for (let round = 0; round < 5 && offline.queue().length > 0; round++) await offline.sync();
+  assert.equal(offline.queue().length, 0);
+  assert.equal((await shop.owner.store.get(left)).state, 'Dropped');
+  assert.equal(wire.kept.length, 4);
+  assert.equal(new Set(wire.kept.slice(2).map(({ key }) => key)).size, 1);
+  assert.deepEqual(await saved(), [2, 2, 2]);
+  await sell(shop.cashier.store);
+  assert.deepEqual(await saved(), [3, 3, 3]);
 });
 
 test('Rates that were replaced are refused from the day of the new ones', live, async () => {

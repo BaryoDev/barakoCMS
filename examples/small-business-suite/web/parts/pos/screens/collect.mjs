@@ -1,4 +1,4 @@
-import { html, Choice, Columns, Dialog, Form, MoneyInput, Notice, Stack, TextInput, checkMoney, dec, money, useForm } from '../../../shell/kit.mjs';
+import { html, Button, Choice, Columns, Dialog, Form, MoneyInput, Notice, Stack, TextInput, checkMoney, dec, money, useForm, useRef } from '../../../shell/kit.mjs';
 import { above } from './common.mjs';
 import { collectNoted } from './noted.mjs';
 
@@ -20,15 +20,16 @@ export function SlipFields({ form, method }) {
 export function CollectDialog({ run, me, methods, customer, sale, name, owed, onClose }) {
   const offered = moneyMethods(methods);
   const methodOf = (id) => offered.find((m) => m.id === id);
+  const cashBox = useRef(null);
   const form = useForm({
     initial: { method: offered[0]?.id ?? '', amount: dec(owed).toFixed(2), tendered: '', reference: '', bank: '', chequeNumber: '' },
     check: (v) => ({
       amount: readable(v.amount) && (!above(v.amount) ? 'Type an amount above zero.' : dec(v.amount).cmp(dec(owed)) > 0 && `Only ${money(owed)} is owed.`),
-      tendered: readable(v.tendered) && readable(v.amount) && dec(v.tendered).cmp(dec(v.amount)) < 0 && 'This is less than the amount to pay. Lower the amount for a part payment.', ...checkSlip(methodOf(v.method), v),
+      tendered: methodOf(v.method)?.Kind === 'Cash' && (!v.tendered.trim() || (readable(v.tendered) && !above(v.tendered))) ? 'Type the cash received, or press Exact.' : readable(v.tendered) && readable(v.amount) && dec(v.tendered).cmp(dec(v.amount)) < 0 && 'This is less than the amount to pay. Lower the amount for a part payment.', ...checkSlip(methodOf(v.method), v),
     }),
     submit: async (v) => {
       const cash = methodOf(v.method).Kind === 'Cash';
-      await run(collectNoted, { ...(sale ? { sale } : { customer }), by: me?.id, method: v.method, amount: v.amount, ...(cash ? { tendered: v.tendered || undefined } : { reference: v.reference.trim(), bank: v.bank.trim(), chequeNumber: v.chequeNumber.trim() }) }, {
+      await run(collectNoted, { ...(sale ? { sale } : { customer }), by: me?.id, method: v.method, amount: v.amount, ...(cash ? { tendered: v.tendered } : { reference: v.reference.trim(), bank: v.bank.trim(), chequeNumber: v.chequeNumber.trim() }) }, {
         saved: ({ result: r }) => ({ title: `${money(r.amount, { currency: true })} collected from ${name}`, detail: [above(r.change) && `Give ${money(r.change, { currency: true })} change.`, above(r.left) ? `${money(r.left, { currency: true })} is still owed${sale ? ' on this sale' : ''}.` : 'Nothing is owed any more.'].filter(Boolean).join(' ') }),
       });
       onClose();
@@ -36,12 +37,14 @@ export function CollectDialog({ run, me, methods, customer, sale, name, owed, on
   });
   const v = form.values;
   const method = methodOf(v.method);
+  const exact = () => { form.set({ tendered: v.amount }); cashBox.current?.focus(); };
   const change = method?.Kind === 'Cash' && readable(v.tendered) && readable(v.amount) ? dec(v.tendered).sub(dec(v.amount)) : null;
   return html`<${Dialog} open title=${`Collect from ${name}`} onClose=${onClose}><${Form} form=${form} big submitLabel="Save the payment" onCancel=${onClose}><${Stack}>
     <${Notice} tone="info" title=${`${money(owed, { currency: true })} is owed`}>${sale ? 'On this sale.' : 'The oldest sale is paid first.'}<//>
     <${Choice} label="Paid by" required options=${offered.map((m) => ({ value: m.id, label: m.Name }))} ...${form.field('method')} />
-    <${MoneyInput} label="Amount to pay" big required min="0" autoFocus ...${form.field('amount')} />
-    ${method?.Kind === 'Cash' && html`<${MoneyInput} label="Cash received" min="0" hint="Fill this in to see the change." ...${form.field('tendered')} />`}
+    <${MoneyInput} label="Amount to pay" big required min="0" ...${form.field('amount')} />
+    ${method?.Kind === 'Cash' && html`<div><${MoneyInput} label="Cash received" big autoFocus inputRef=${cashBox} min="0" ...${form.field('tendered')} />
+      <div style=${{ marginTop: 'var(--gap)' }}><${Button} hotkey="F8" onClick=${exact}>Exact<//></div></div>`}
     <${SlipFields} form=${form} method=${method} />
     ${change && change.cmp(0) >= 0 && html`<p role="status" style=${{ fontSize: '1.75rem', fontWeight: 650 }}>Change ${money(change)}</p>`}
   <//><//><//>`;

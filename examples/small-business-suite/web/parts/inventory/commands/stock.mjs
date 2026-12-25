@@ -6,7 +6,7 @@
 // centavo for the whole movement, and the last piece takes all the value that is left. Goods sold before they were
 // received go out at the last average, and the delivery that covers them carries the difference as CostFix.
 import {
-  ZERO, byId, cost4, create, dec, fail, first, isBlank, itemsFor, levelId, listAll, orZero, qtyText, stored, transition,
+  ZERO, byId, cost4, costFrom, create, dec, fail, first, isBlank, itemsFor, levelId, listAll, orZero, qtyText, stored, transition,
 } from './common.mjs';
 
 async function stockSettings(store) {
@@ -131,4 +131,4 @@ export function noRepeats(lines) {
   }
 }
 
-export const unitCostOf = (line, item, level) => (isBlank(line.unitCost) ? (level?.average.isZero() ? dec(item.Cost ?? 0) : level?.average ?? ZERO) : dec(line.unitCost));
+export const unitCostOf = (line, item, level) => (isBlank(line.unitCost) ? (level?.average.isZero() ? dec(item.Cost ?? 0) : level?.average ?? ZERO) : costFrom(line.unitCost, 'unitCost'));

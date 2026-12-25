@@ -15,13 +15,13 @@ they may create, with their own sign-in. It is never edited or deleted. The entr
 | `Reason`, `BusinessDate` | Why, and the day it is good for. |
 
 Actions in use: `Refund`, `DepositReturn` (payment, subject: the sale or booking), `Return` (sale, subject: the sale that is returned from),
-`Discount` (sale line: any reduction the law does not set, subject: the sale), `Credit` (sale over the credit limit, subject: the sale),
+`Discount` (sale line: any reduction the law does not set, subject: the sale), `Credit` (sale over the credit limit, or any sale on account to a customer without one, subject: the sale),
 `Cancel` (a sale or line cancelled at the till, for the note in the log),
 `Voucher` (cash voucher by a clerk above the limit, subject: the name of who is paid),
 `ProjectCost` (costs of a project paid at once above the same limit, subject: the project; one approval covers all costs that name it, up to the amount together),
 `Bill` (hotel: everything one save takes off a bill below the list or the law, or takes back; one approval covers all its lines, up to the amount
-together; subject: the booking), `CheckOut` (leaving with an amount open, subject: the booking), `CreditLimit` (a stay on account over the limit, subject:
-the booking), `LateShift` (a shift of an earlier day, subject: the id the new shift will have, `BusinessDate`: its real day). Add yours to this list.
+together; subject: the booking), `CheckOut` (leaving with an amount open, subject: the booking), `CreditLimit` (a stay on account over the limit, or to a customer without
+one, subject: the booking), `LateShift` (a shift of an earlier day, subject: the id the new shift will have, `BusinessDate`: its real day), `StockValue` (goods found or opened in the stock at more than twice their usual cost, subject: the item). Add yours to this list.
 
 ## On your content type
 

@@ -28,5 +28,5 @@ export async function stayAccounts(store, { customer, date = '9999-12-31' } = {}
   return Object.assign(rows, { capped: found.some((list) => list.capped) });
 }
 
-/** How far this would go over the customer's limit, or null when no limit is written down. */
-export const overLimit = (customer, owed, more) => (isBlank(customer.CreditLimit) ? null : owed.add(more).sub(customer.CreditLimit));
+/** What somebody has to agree to: how far this goes over the customer's limit, or all of it when no limit is written down. */
+export const overLimit = (customer, owed, more) => (isBlank(customer.CreditLimit) ? more : owed.add(more).sub(customer.CreditLimit));

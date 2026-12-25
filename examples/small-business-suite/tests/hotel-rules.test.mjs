@@ -107,6 +107,8 @@ async function moneyOffNeedsApproval(desk) {
     item: { Kind: 'Item', Item: item.id, UnitPrice: low(item.Price) },
   };
   assert.equal(Object.keys(cases).length, 10);
+  // A night has one room charge, so the first one goes before another is tried.
+  await desk.send(desk.void(desk.main.id, { VoidApproval: await desk.agreed(), VoidTakenOff: desk.main.Gross }));
   const wrongOnes = [];
   for (const more of [{ Action: 'Refund' }, { Amount: 0 }, { Subject: crypto.randomUUID() }, { BusinessDate: '2020-01-01' }]) wrongOnes.push(await desk.agreed(more));
   const most = { TakenOff: 100000, ApprovedBy: desk.boss };
@@ -126,7 +128,8 @@ async function moneyOffNeedsApproval(desk) {
   assert.equal((await desk.lines()).length, 13);
   // One approval covers several lines, but not more than its amount together.
   const small = await desk.agreed({ Amount: 80 });
-  const off = () => desk.line({ Kind: 'Deduction', UnitPrice: -50, TakenFrom: desk.main.id, TakenOff: 50, ApprovedBy: desk.boss, Approval: small });
+  const from = (await desk.lines()).find((l) => l.Kind === 'Room' && l.RoomNight && l.state === 'Posted').id;
+  const off = () => desk.line({ Kind: 'Deduction', UnitPrice: -50, TakenFrom: from, TakenOff: 50, ApprovedBy: desk.boss, Approval: small });
   await desk.send(off());
   await desk.refuses(off(), NEEDS, 'a second deduction on the same approval');
 }
@@ -169,7 +172,7 @@ async function pricesFromTheLists(desk) {
   const held = (data) => ({ op: 'create', contentType: 'roomNight', id: ctx.id(), data: { Room: desk.room.id, Booking: desk.booking, Hold: 'Guest', Night: `2${ctx.departure.slice(1, 3)}9${ctx.departure.slice(4)}`, MadeOn: ctx.businessDate, ...data } });
   await desk.refuses(held({}), /price of this night from the list/, 'a night without a price');
   await desk.refuses(held({ Rate: desk.otherRate.id }), NEEDS, 'the price of another room type');
-  await desk.send(held({ Rate: rate.id }), desk.line(plain), desk.line({ Kind: 'Room', ...night, UnitPrice: rate.WithBreakfast }));
+  await desk.send(held({ Rate: rate.id }), desk.line(plain), desk.line({ Kind: 'ExtraBed', ...night, UnitPrice: rate.ExtraBed }));
 }
 
 async function inTurnOnly(desk) {
@@ -241,7 +244,28 @@ async function goesWithItsCharge(desk) {
   await assert.rejects(desk.store.batch(inTurn(ctx, { bills: [desk.booking, over] }, move), { key: ctx.id() }), (error) => error.status === 422 && /moves only to a bill that is still open/.test(error.message));
 }
 
+/** What an approval was given for, once and for no more, and one whole charge for a night. */
+async function coversWhatWasAsked(desk) {
+  const { store, ctx, item, night, rate, boss } = desk;
+  const approved = async (Amount, TakenOff) => ({ ApprovedBy: boss, Approval: await desk.agreed({ Amount }), TakenOff });
+  await desk.refuses(desk.line({ Kind: 'Item', Item: item.id, UnitPrice: item.Price, ...await approved(100, -6000) }), /never below zero/, 'an amount below zero to make room on an approval');
+  await desk.refuses(desk.line({ Kind: 'Deduction', UnitPrice: -6000, ...await approved(100, 100) }), NEEDS, 'more than was approved');
+
+  const cheap = desk.line({ Kind: 'Item', Item: item.id, UnitPrice: Number(item.Price) - 1, ...await approved(1, 1) });
+  await desk.send(cheap);
+  await desk.refuses(desk.line({ Kind: 'Item', Item: item.id, UnitPrice: Number(item.Price) - 1, Qty: 200, BasedOn: cheap.id }), NEEDS, 'many more at a price that was agreed for one');
+  await desk.refuses(desk.line({ Kind: 'Room', ...night, UnitPrice: rate.WithBreakfast }), /already has its room charge/, 'a second charge for the night');
+  await desk.refuses([desk.void(desk.main.id, { VoidApproval: await desk.agreed(), VoidTakenOff: desk.main.Gross }), desk.line({ Kind: 'Room', ...night, UnitPrice: rate.WithBreakfast, Qty: 0.01 })], /one whole night/, 'a hundredth of a night');
+  await desk.refuses(desk.line({ Kind: 'Deduction', UnitPrice: -10, TakenFrom: desk.main.id, ServiceRate: 0.5, ...await approved(10, 10) }), /VAT and the service charge of the charge|tax setting/, 'a deduction at other rates than its charge');
+
+  // A booking is not called off while its charges stand, and a free night frees nothing else.
+  const free = { op: 'transition', id: night.RoomNight, transition: 'Release', data: { EndedOn: ctx.businessDate } };
+  await desk.refuses([free, { op: 'transition', id: desk.booking, transition: 'Cancel', data: { Key: desk.booking, EndReason: 'By hand' } }], /still open on this booking/, 'called off with money open');
+  assert.equal((await store.get(desk.booking)).state, 'Reserved');
+}
+
 const CHECKS = {
+  'An approval covers what it was asked for, and a night has one whole charge': coversWhatWasAsked,
   'Money off a bill needs an approval the store checks, not a name': moneyOffNeedsApproval,
   'A charge is taken off once, with approval, and not both ways': takenOffOnce,
   'VAT, service charge and price are those of the lists': pricesFromTheLists,
@@ -373,14 +397,17 @@ test('The server writes the usual price and who wrote a charge, and a charge is 
   const [line] = await rows(hotel.store, 'folioLine');
   assert.deepEqual([line.UnitPrice, Number(line.UsualPrice), line.EnteredBy], [1008, 1120, CLERK.id]);
   const { Gross, EntitledGross, EntitledDue, LessVat, StatutoryDiscount, RestDue, OtherDiscount, ExemptSales, TaxBase, VatAmount, VatableSales, ServiceCharge, LineTotal, state, id, ...typed } = line;
+  await hotel.as(OWNER).do('voidCharge', { line: id, reason: 'Written again' });
+  hotel.as(CLERK);
   const send = (more) => {
     const Key = crypto.randomUUID();
     return hotel.store.batch(inTurn(hotel.ctx, { bills: [booking] }, [{ op: 'create', contentType: 'folioLine', id: Key, data: { ...typed, Key, ...more } }]), { key: Key }).then(() => hotel.store.get(Key));
   };
   const { data } = await send({ UsualPrice: '1', EnteredBy: OWNER.id });
   assert.deepEqual([Number(data.UsualPrice), data.EnteredBy], [1120, CLERK.id]);
-  await assert.rejects(send({ MadeOn: day(-3) }), /on the day it is made/);
-  await assert.rejects(send({ MadeOn: day(3) }), /on the day it is made/);
+  const loose = { Kind: 'Other', Room: null, RoomNight: null, Night: null };
+  await assert.rejects(send({ ...loose, MadeOn: day(-3) }), /on the day it is made/);
+  await assert.rejects(send({ ...loose, MadeOn: day(3) }), /on the day it is made/);
 });
 
 test('On a running server a clerk is refused by the server itself', live, async (t) => {
@@ -392,7 +419,7 @@ test('On a running server a clerk is refused by the server itself', live, async 
   const [store, supervisor] = await Promise.all([SUITE_CLERK, SUITE_SUPERVISOR].map(signIn));
   const manila = (time) => new Date(time + 8 * 3600000).toISOString().slice(0, 10);
   const names = Object.entries(CHECKS);
-  assert.equal(names.length, 7);
+  assert.equal(names.length, 8);
   let shift = null;
   for (const [name, check] of names) {
     await t.test(name, async () => {

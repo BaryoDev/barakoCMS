@@ -9,7 +9,8 @@ import { toasts } from './notices.mjs';
 import { bringLists } from './offline.mjs';
 import { moveToShift, openLateShift, placesFor, sendLateShift } from './closed-shift.mjs';
 import { today } from './dates.mjs';
-import { refusalWords } from './errors.mjs';
+import { FITS_AGAIN, refusalWords } from './errors.mjs';
+import { canEnterAgain, sendAgainAs, workOutAgain } from './enter-again.mjs';
 import { entryWords } from './entry-words.mjs';
 
 // A send that takes less than this is not worth a word: the status would flicker at every save.
@@ -66,17 +67,29 @@ export async function takenOut(store) {
   return Promise.all(entries.map(async (entry) => ({ ...entry, title: titleOf(store, entry), lines: await linesOf(store, entry.steps, { onPaper: true }) })));
 }
 
+/** What a refused entry comes to on the account as it is now, with what others wrote there since in words. */
+async function lookAgain(store, key, ctx) {
+  const inWords = async (error, { meanwhile = [], ...made }) => ({
+    ...made, error, meanwhile: await Promise.all(meanwhile.map(async (one) => ({ ...one, line: (await linesOf(store, [{ op: 'create', contentType: one.type, id: one.id, data: one.data }]))[0] }))),
+  });
+  return workOutAgain(store, key, ctx).then((made) => inWords(null, made), (error) => inWords(error, { meanwhile: error.meanwhile }));
+}
+
 async function openShifts(store) {
   const [shifts, staff] = await Promise.all([store.list('shift', { state: 'Open' }), store.list('staff').catch(() => [])]);
   return shifts.map(({ id, data }) => ({ id, day: data.BusinessDate, label: [data.Drawer, staff.find((one) => one.id === data.Cashier)?.data.Name, data.BusinessDate].filter(Boolean).join(', ') }));
 }
 
 /** The shell's view of an OfflineStore: status in the words the status line uses, and what a person can do about it. */
-export function watchQueue(store, { lasting, later = setTimeout, clockAhead = () => null }) {
+export function watchQueue(store, { lasting, later = setTimeout, clockAhead = () => null, news = toasts }) {
   const listeners = new Set();
   const read = () => {
     const { online, slow = false, needsSignIn, waiting, conflicts, others = 0 } = store.status;
-    const items = store.queue().map((item) => ({ ...item, title: titleOf(store, item), message: refusalWords(item.message, (type) => store.definition(type)) }));
+    const definitionOf = (type) => store.definition(type);
+    const items = store.queue().map((item) => {
+      const again = canEnterAgain(item, definitionOf);
+      return { ...item, title: titleOf(store, item), again, message: again ? FITS_AGAIN : refusalWords(item.message, definitionOf) };
+    });
     return { mode: 'server', lasting, online, slow, needsSignIn, waiting, refused: conflicts, others, items, clockAhead: clockAhead() };
   };
   let shown = read();
@@ -84,6 +97,7 @@ export function watchQueue(store, { lasting, later = setTimeout, clockAhead = ()
   const show = () => { timer = null; shown = read(); listeners.forEach((tell) => tell(shown)); };
   const changed = () => {
     const now = read();
+    now.items.filter((item) => item.status === 'conflict').forEach((item) => news.refused(item.key, item.message));
     const worse = now.waiting > shown.waiting && now.online && now.refused === shown.refused;
     if (!worse) { clearTimeout(timer); show(); } else timer ??= later(show, QUIET_MS);
   };
@@ -162,6 +176,8 @@ export async function connectServer(baseUrl, config, { packageDocument, selfTran
       const to = place.value === 'new' ? await openLateShift(offline, { from, day, id, ...(place.late && await agree(id)) }) : place.value;
       return moveToShift(offline, { from, to, day: place.day, reason });
     },
+    lookAgain: (key, ctx) => lookAgain(offline, key, ctx),
+    sendAgainAs: (made) => sendAgainAs(offline, made),
     sendLateShift: (key, shift, agreed) => sendLateShift(offline, { key, shift, ...agreed }),
     retry: (key) => offline.retry(key),
     discard: (key, note) => offline.discard(key, note),

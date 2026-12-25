@@ -2,7 +2,7 @@
 import { dec, sum } from '../../../shell/kit.mjs';
 import { saysVat } from '../../hotel/reports/reading.mjs';
 import { byId, listAll } from '../../inventory/commands/common.mjs';
-import { figures, group, soldIn, vatSummary } from '../reports/sales.mjs';
+import { cashierName, figures, group, soldIn, typedBy, vatSummary } from '../reports/sales.mjs';
 import { dayReport } from '../reports.mjs';
 import { itemsIn } from './common.mjs';
 import { salesOf } from './sale-data.mjs';
@@ -40,7 +40,7 @@ const unit = (line) => dec(line.Qty).mul(dec(line.Factor));
 
 export async function tillSales(store, range) {
   const [sold, list, staff, items, categories, levels] = await Promise.all([soldIn(store, range), salesOf(store, range), listAll(store, 'staff'), listAll(store, 'item'), listAll(store, 'itemCategory'), store.can('read', 'stockLevel') ? listAll(store, 'stockLevel') : null]);
-  const [people, goods, kinds] = [byId(staff), byId(items), byId(categories)];
+  const [goods, kinds] = [byId(items), byId(categories)];
   const by = (keyOf, describe) => group(sold.lines, keyOf).map(([key, lines]) => ({ id: key, ...describe(key, lines), ...row(lines) }));
   const paid = list.rows.filter((s) => ['Completed', 'Returned'].includes(s.state)).flatMap((s) => {
     const rest = s.total.sub(sum(s.paid.map((p) => p.amount)));
@@ -52,7 +52,7 @@ export async function tillSales(store, range) {
   ]);
   return {
     all: row(sold.lines), saysVat: await saysVat(store, range, sold.lines), methods, capped: Boolean(sold.capped || list.capped),
-    cashiers: by((l) => l.sale.Cashier, (id) => ({ name: people.get(id)?.Name ?? 'Unknown' })), days: by((l) => l.BusinessDate, (date) => ({ date })),
+    cashiers: by((l) => `${l.sale.Cashier}|${typedBy(staff, l.sale)}`, (key, [{ sale }]) => ({ name: cashierName(staff, sale) || 'Unknown' })), days: by((l) => l.BusinessDate, (date) => ({ date })),
     items: by((l) => l.Item, (id, lines) => {
       const item = goods.get(id);
       return { code: item?.Code ?? '', name: item?.Name ?? lines[0].Description, category: kinds.get(item?.Category)?.Name ?? '', unit: item?.Unit ?? '', qty: sum(lines.map(unit)), onHand: item?.TrackStock && levels ? sum(levels.filter((s) => s.Item === id).map((s) => s.Balance)) : null };

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { run } from '../web/engine/run.mjs';
 import { depositToBank } from '../web/parts/books/commands.mjs';
 import { dayReport, multiShiftSummary } from '../web/parts/hotel/reports.mjs';
-import { Hotel, OWNER, day } from './hotel-helper.mjs';
+import { CLERK, Hotel, OWNER, day } from './hotel-helper.mjs';
 
 async function desk() {
   const hotel = (await Hotel.open({ shift: false })).as(OWNER);
@@ -12,7 +12,10 @@ async function desk() {
   let booking;
   return {
     hotel,
-    open: async (openingCash, time, drawer = 'Front desk') => { hotel.at(0, time); return (await does('openShift', { drawer, openingCash }, null)).shift; },
+    open: async (openingCash, time, drawer = 'Front desk', user = OWNER) => {
+      hotel.at(0, time).as(user);
+      try { return (await does('openShift', { drawer, openingCash }, null)).shift; } finally { hotel.as(OWNER); }
+    },
     close: (shift, cash, time, note) => { hotel.at(0, time); return does('closeShift', { shift, counted: { cash }, note }, shift); },
     async take(shift, amount) {
       hotel.ctx.shift = shift;
@@ -80,7 +83,7 @@ test('Two drawers side by side are added up, and each hands over only to itself'
   // Day: 1,000 + 500 at opening, 1,900 in, 100 put in = 3,500 should be there. 2,700 + 795 = 3,495 is: 5 short.
   const d = await desk();
   const front = await d.open(1000, '07:00');
-  const till = await d.open(500, '08:00', 'Till');
+  const till = await d.open(500, '08:00', 'Till', CLERK);
   await d.take(front, 1200);
   await d.take(till, 300);
   await d.close(front, 2200, '15:00');
@@ -96,7 +99,7 @@ test('Two drawers side by side are added up, and each hands over only to itself'
 test('A drawer written a little differently is the same drawer, but two that are open at once are two', async () => {
   const d = await desk();
   const first = await d.open(1000, '07:00', 'Front desk');
-  const other = await d.open(700, '08:00', 'FRONT DESK');
+  const other = await d.open(700, '08:00', 'FRONT DESK', CLERK);
   await d.close(first, 1000, '12:00');
   const next = await d.open(1000, '12:05', 'front  desk');
   for (const [shift, cash] of [[other, 700], [next, 1000]]) await d.close(shift, cash, '18:00');

@@ -71,6 +71,7 @@ export async function defaultRate(store, room) {
 export async function rateFor(store, room, rateId) {
   if (!rateId) return defaultRate(store, room);
   const rate = await getOne(store, 'roomRate', rateId, 'Choose a price for the room.', 'rooms');
+  if (rate.Inactive) fail(`The price ${rate.Name} is not used any more. Choose another one.`, 'rooms');
   if (rate.RoomType !== room.RoomType) fail(`The price ${rate.Name} is for another type of room than ${room.Code}.`, 'rooms');
   return rate;
 }

@@ -70,15 +70,15 @@ async function signIn(page, name) {
   await reach(page);
 }
 
-async function device(name) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+async function device(name, { width = 1280, withShift = true } = {}) {
+  const context = await browser.newContext({ viewport: { width, height: 860 } });
   const page = await context.newPage();
   page.problems = [];
   page.on('pageerror', (error) => page.problems.push(error.message));
   await page.goto(SUITE_URL);
   await signIn(page, name);
   await page.waitForFunction(() => localStorage.getItem('suite:offline-kept') === 'true', null, { timeout: 40_000 });
-  await shift(page);
+  if (withShift) await shift(page);
   return page;
 }
 
@@ -255,7 +255,22 @@ check('Two devices sell the last piece, one of them offline: the later one is sh
   await done(away);
 });
 
-check('Two devices take a payment on one bill, one of them offline: the later one is shown with what to do', async () => {
+/** Presses the button of the one refused entry, reads what changed, and sends it. */
+async function enterAgain(page, name, says) {
+  const [before] = await queue(page);
+  await page.locator('dialog[open]').last().getByRole('button', { name: 'Enter it again' }).click();
+  const box = page.locator('dialog[open]').last();
+  const send = box.getByRole('button', { name: 'Send it like this' });
+  await send.waitFor();
+  for (const words of says) await box.getByText(words).first().waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0, 'Something is wider than the screen.');
+  await shot(page, `${name}-again`);
+  assert.deepEqual((await queue(page))[0], before, 'Something changed before anybody pressed.');
+  await send.click();
+  await page.waitForFunction(() => window.suite.store.queue().length === 0);
+}
+
+check('Two devices take a payment on one bill, one of them offline: the later one is entered again as the bill is now', async () => {
   if (!hotel) return;
   const [away, near] = [await device(SUITE_TILL), await device(SUITE_FRONT)];
   const booking = await guest(near);
@@ -272,16 +287,56 @@ check('Two devices take a payment on one bill, one of them offline: the later on
   await dialog.getByText(/amount 300\.00/).waitFor();
   await dialog.getByText(/Another device saved an entry on the same record first/).waitFor();
   await shot(away, 'same-bill');
-  await dialog.getByRole('button', { name: 'Take it out' }).click();
-  await away.getByLabel('Why is it taken out?').fill('Entered again');
-  await away.locator('dialog[open]').last().getByRole('button', { name: 'Take it out' }).click();
-  await away.waitForFunction(() => window.suite.store.queue().length === 0);
-  await does(away, 'hotel', 'takePayment', { booking, method: 'Cash', amount: 300 });
-  await settled(away);
+  await enterAgain(away, 'same-bill', [/amount 200\.00/]);
   const amounts = await near.evaluate(async (id) => (await window.suite.store.list('payment', { where: { Booking: id } })).map((entry) => Number(entry.data.Amount)).sort(), booking);
   assert.deepEqual(amounts, [200, 300]);
   await done(near);
   await done(away);
+});
+
+for (const width of [390, 1280]) check(`Two devices pay one supplier, one of them offline: the later one is entered again, at ${width} wide`, async () => {
+  const cheque = (await boss.list('payMethod')).find((method) => method.data.Kind === 'Cheque').id;
+  const { id: supplier } = (await run(boss, stock.addSupplier, { name: `Mabini Trading ${randomUUID().slice(0, 6)}` }, ctx())).result;
+  const [item, [{ id: location }]] = [await goods('Rice', 1), await boss.list('location')];
+  await run(boss, stock.receiveDelivery, { supplier, location, lines: [{ item, qty: 10, unitCost: 100 }] }, ctx());
+  const pay = (amount) => ({ supplier, amount, method: cheque, chequeNumber: `C-${amount}`, bank: 'BPI', note: 'Collected at the counter' });
+  const away = await device(SUITE_BOSS, { width, withShift: false });
+  await goOffline(away);
+  const id = await away.evaluate(async (input) => (await window.suite.run((await import('/parts/inventory/commands.mjs')).paySupplier, input, { saved: 'Supplier paid' })).result.id, pay(300));
+  await away.getByText(/sent by itself later/).waitFor();
+  await run(boss, stock.paySupplier, pay(200), ctx());
+  await goOnline(away);
+  await settled(away);
+  assert.deepEqual((await queue(away)).map((one) => one.status), ['conflict']);
+  await away.getByText('Not accepted: Supplier paid').waitFor();
+  assert.equal(await away.getByText(/sent by itself later/).count(), 0);
+  await away.getByRole('button', { name: /not accepted/ }).first().click();
+  await away.locator('.queue').getByText(/amount 300\.00/).waitFor();
+  await shot(away, `supplier-refused-${width}`);
+  await enterAgain(away, `supplier-${width}`, [/amount 200\.00/, /Owed before this/, '800.00', '500.00']);
+  const paid = await boss.list('supplierPayment', { where: { Supplier: supplier } });
+  assert.deepEqual(paid.map(({ data }) => [Number(data.Seq), Number(data.Amount), data.ChequeNumber]).sort(), [[1, 200, 'C-200'], [2, 300, 'C-300']]);
+  assert.equal(paid.find((one) => one.id === id).data.Note, 'Collected at the counter');
+  await done(away);
+});
+
+check('Without internet the page opens again, and a second tab says that the first one is to be used', async () => {
+  const page = await device(SUITE_BOSS, { withShift: false });
+  await goOffline(page);
+  const second = await page.context().newPage();
+  await second.goto(SUITE_URL);
+  await second.getByText(/already open in another tab of this browser/).waitFor();
+  await second.screenshot(SHOTS ? { path: `${SHOTS}/second-tab.png` } : {});
+  await page.close();
+  await second.reload();
+  await second.locator('.rail').waitFor();
+  await reach(second);
+  const name = `Bodega ${randomUUID().slice(0, 6)}`;
+  assert.equal((await does(second, 'inventory', 'addSupplier', { name })).queued, true);
+  await goOnline(second);
+  await settled(second);
+  assert.equal((await boss.list('supplier', { where: { Name: name } })).length, 1);
+  await second.context().close();
 });
 
 check('With the usual setting both sell the last piece, and the count goes below zero with nothing lost', async () => {

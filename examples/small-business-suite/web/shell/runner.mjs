@@ -1,6 +1,7 @@
 import { isUncertain } from './errors.mjs';
 
 const KEPT_HERE = 'No internet: it is kept on this device and sent by itself later. If it gets a number, that comes then.';
+const BEHIND = 'It builds on an entry that was not accepted, so it waits on this device and no list counts it yet. Press "Not accepted" and settle that one first.';
 
 // It must not say saved, for nobody knows yet, and a second entry would be a second sale.
 const NOT_YET = {
@@ -8,10 +9,14 @@ const NOT_YET = {
   detail: 'What you entered is kept on this device, which keeps trying by itself. Do not enter it a second time. If it gets a number, that comes when it is saved.',
 };
 
+const wordsOf = (said) => (typeof said === 'string' ? { title: said } : said ?? {});
+
 function withQueue(said) {
-  const message = typeof said === 'string' ? { title: said } : said;
+  const message = wordsOf(said);
   return { ...message, detail: [message.detail, KEPT_HERE].filter(Boolean).join(' ') };
 }
+
+const behindAnother = ({ title } = {}) => ({ title: title ? `${title}: kept, not sent yet` : 'Kept, not sent yet', detail: BEHIND });
 
 /**
  * Wraps the engine's run. When an answer is lost, nobody knows whether the server saved. The next try of the same command with the
@@ -51,8 +56,10 @@ export function makeRunner({ submit, ctx, toasts, isSlow = () => false }) {
     uncertain.delete(about);
     const said = typeof options.saved === 'function' ? options.saved(result) : options.saved;
     const slow = result?.queued && isSlow();
-    if (slow) toasts.info(NOT_YET);
-    else if (said) toasts.good(result?.queued ? withQueue(said) : said);
+    const { key } = result ?? {};
+    if (result?.behind) toasts.info(behindAnother(wordsOf(said)));
+    else if (slow) toasts.info({ ...NOT_YET, key });
+    else if (said) toasts.good(result?.queued ? { ...withQueue(said), key } : said);
     return result;
   };
 }

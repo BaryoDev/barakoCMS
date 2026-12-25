@@ -1,7 +1,9 @@
 // Stock that moves without a sale or a delivery: opening stock, adjustments, own use, transfers and counts.
 import {
-  STEP_LIMIT, cmp, command, create, dec, fail, getOne, isBlank, itemsFor, listAll, nowText, orZero, qtyFrom, reasonOf, today, transition,
+  MOST, STEP_LIMIT, cmp, command, create, dec, exactCostFrom, fail, getOne, isBlank, itemsFor, listAll, monthOf, notMore, nowText, numberFrom, priceFrom, qtyFrom, reasonOf, shareOf, sumOf, today,
+  transition, ZERO,
 } from './common.mjs';
+import { approvalFor } from '../../shared/approval.mjs';
 import { suggestion } from './prices.mjs';
 import { bringIn, carry, noRepeats, openLevels, placeFor, stockItems, takeOut, unitCostOf } from './stock.mjs';
 
@@ -9,7 +11,7 @@ const TOO_MANY = 'This is too many items for one step. Save them in smaller grou
 
 export function moveStep(ctx, { kind, item, location, reason, note, source, staff }) {
   return create('stockMove', ctx.id(), {
-    Kind: kind, Item: item.id, Location: location, BusinessDate: today(ctx), At: nowText(ctx), Reason: reason, Note: note, SourceId: source, Staff: staff,
+    Kind: kind, Item: item.id, Location: location, BusinessDate: today(ctx), Period: monthOf(today(ctx)), At: nowText(ctx), Reason: reason, Note: note, SourceId: source, Staff: staff,
   });
 }
 
@@ -22,6 +24,21 @@ async function prepare(store, input) {
   return { place, items, levels };
 }
 
+/** What a place can hold, or all that is there when an earlier edition let more in. */
+const mostLeaving = (level) => level.balance.max(MOST.stock);
+
+const leaving = (line, level) => qtyFrom(line.qty, 'qty', { most: mostLeaving(level) });
+
+/** Goods that come in for more than twice the usual cost would lift the value of all of them. The server asks for the same approval. */
+async function unusual(store, input, ctx, { item, level, qty, cost, step, reason }) {
+  const [most, value] = [level.average.max(item.Cost ?? 0).mul(2).mul(qty).round(2).add(0.01), qty.mul(cost).round(2)];
+  if (value.cmp(most) <= 0) return [];
+  const { approve } = await approvalFor(store, input, ctx, `${item.Name} for more than twice its usual cost`);
+  const approval = approve({ action: 'StockValue', subject: item.id, amount: value, reason });
+  step.data.Approval = approval.id;
+  return [approval];
+}
+
 /** Nobody asks for the cost here, so stock that is worth nothing is let in and said out loud. */
 function comeIn(levels, item, location, qty, cost, step) {
   if (cost.isZero()) levels.warnings.push(`${item.Name} came in at no cost, so it has no value until a delivery with a cost.`);
@@ -32,13 +49,15 @@ function comeIn(levels, item, location, qty, cost, step) {
 export async function enterOpeningStock(store, input, ctx) {
   const { place, items, levels } = await prepare(store, input);
   noRepeats(input.lines);
-  const steps = input.lines.flatMap((line) => {
+  const steps = [];
+  for (const line of input.lines) {
     const item = items.get(line.item);
     const level = levels.of(item, place.id);
     if (level.made) fail(`${item.Name} already has stock movements here. Use an adjustment instead.`, 'lines');
-    const qty = qtyFrom(line.qty);
-    return comeIn(levels, item, place.id, qty, unitCostOf(line, item, level), moveStep(ctx, { kind: 'Opening', item, location: place.id, note: input.note }));
-  });
+    const qty = qtyFrom(line.qty, 'qty', { most: MOST.stock });
+    const [cost, step] = [unitCostOf(line, item, level), moveStep(ctx, { kind: 'Opening', item, location: place.id, note: input.note })];
+    steps.push(...await unusual(store, input, ctx, { item, level, qty, cost, step, reason: input.note || 'Opening stock' }), ...comeIn(levels, item, place.id, qty, cost, step));
+  }
   return finish(ctx, steps, levels, { id: place.id });
 }
 
@@ -50,15 +69,24 @@ export async function adjustStock(store, input, ctx) {
   if (input.reason === 'Other' && isBlank(input.note)) fail('Write what happened.', 'note');
   const { place, items, levels } = await prepare(store, input);
   noRepeats(input.lines);
-  const steps = input.lines.flatMap((line) => {
+  const steps = [];
+  for (const line of input.lines) {
     const item = items.get(line.item);
     const level = levels.of(item, place.id);
-    const change = isBlank(line.newQty) ? dec(line.qty ?? 0) : qtyFrom(line.newQty, 'newQty', { zero: true }).sub(level.balance);
-    return changeSteps(levels, item, place.id, change, line, moveStep(ctx, { kind: 'Adjust', item, location: place.id, reason: input.reason, note: input.note }));
-  });
+    const change = isBlank(line.newQty) ? changeFrom(line.qty, level) : qtyFrom(line.newQty, 'newQty', { zero: true, most: MOST.stock }).sub(level.balance);
+    const step = moveStep(ctx, { kind: 'Adjust', item, location: place.id, reason: input.reason, note: input.note });
+    const agreed = change.cmp(0) > 0 ? await unusual(store, input, ctx, { item, level, qty: change, cost: unitCostOf(line, item, level), step, reason: input.note || input.reason }) : [];
+    steps.push(...agreed, ...changeSteps(levels, item, place.id, change, line, step));
+  }
   steps.push(...levels.finishLeft());
   if (steps.length === 0) fail('Nothing would change.', 'lines');
   return finish(ctx, steps, levels, { id: place.id });
+}
+
+function changeFrom(value, level) {
+  const change = numberFrom(value, 'qty', 'The quantity') ?? ZERO;
+  notMore(change.abs(), change.cmp(0) < 0 ? mostLeaving(level) : MOST.stock, 'The quantity', 'qty');
+  return change;
 }
 
 function changeSteps(levels, item, location, change, line, step) {
@@ -72,7 +100,7 @@ export async function issueStock(store, input, ctx) {
   const { place, items, levels } = await prepare(store, input);
   const steps = input.lines.flatMap((line) => {
     const item = items.get(line.item);
-    return takeOut(levels, item, place.id, qtyFrom(line.qty), moveStep(ctx, { kind: 'Issue', item, location: place.id, note: input.note, source: input.source }));
+    return takeOut(levels, item, place.id, leaving(line, levels.of(item, place.id)), moveStep(ctx, { kind: 'Issue', item, location: place.id, note: input.note, source: input.source }));
   });
   return finish(ctx, steps, levels, { id: place.id });
 }
@@ -81,14 +109,17 @@ export async function issueStock(store, input, ctx) {
 export async function returnIssued(store, input, ctx) {
   const move = await getOne(store, 'stockMove', input.move, 'Choose what was taken.', 'move');
   if (move.Kind !== 'Issue') fail('Only stock that was taken for use can be put back here.', 'move');
-  const back = (await listAll(store, 'stockMove', { where: { SourceId: move.id, Kind: 'IssueBack' } })).reduce((sum, row) => sum.add(row.StockQty), dec(0));
+  const before = await listAll(store, 'stockMove', { where: { SourceId: move.id, Kind: 'IssueBack' } });
+  const back = sumOf(before, 'StockQty');
   const taken = dec(move.StockQty).neg();
-  const qty = isBlank(input.qty) ? taken.sub(back) : qtyFrom(input.qty);
+  const qty = isBlank(input.qty) ? taken.sub(back) : qtyFrom(input.qty, 'qty', { most: taken.max(MOST.stock) });
   if (qty.cmp(0) <= 0 || qty.add(back).cmp(taken) > 0) fail(`Only ${taken.sub(back).toString()} can still be put back.`, 'qty');
   const item = (await itemsFor(store, [move.Item])).get(move.Item);
   const levels = await openLevels(store, [{ item, location: move.Location }]);
   const step = moveStep(ctx, { kind: 'IssueBack', item, location: move.Location, note: input.note, source: move.id });
-  return finish(ctx, bringIn(levels, item, move.Location, qty, dec(move.StockValue).neg().mul(qty).div(taken), step), levels, { id: step.id });
+  // What all of it together comes to, less what came back before, so that nothing is lost when it comes back in parts.
+  const value = shareOf(dec(move.StockValue).neg(), taken, ZERO, back.add(qty)).sub(sumOf(before, 'StockValue')).max(0);
+  return finish(ctx, bringIn(levels, item, move.Location, qty, value, step), levels, { id: step.id });
 }
 
 /** { from, to, lines: [{ item, qty }], note, staff }. Both sides are in one batch, so nothing is ever on the road and in neither place. */
@@ -101,7 +132,7 @@ export async function transferStock(store, input, ctx) {
   const steps = input.lines.flatMap((line) => {
     const item = items.get(line.item);
     const step = (kind, location) => moveStep(ctx, { kind, item, location, source: head.id });
-    return carry(levels, item, from.id, to.id, qtyFrom(line.qty), step('TransferOut', from.id), step('TransferIn', to.id));
+    return carry(levels, item, from.id, to.id, leaving(line, levels.of(item, from.id)), step('TransferOut', from.id), step('TransferIn', to.id));
   });
   return finish(ctx, [head, ...steps], levels, { id: head.id });
 }
@@ -115,8 +146,8 @@ export async function recordCount(store, input, ctx) {
   noRepeats(input.lines);
   const Lines = input.lines.map((line) => ({
     Item: line.item,
-    Expected: (isBlank(line.expected) ? levels.of(items.get(line.item), place.id).balance : dec(line.expected)).toNumber(),
-    Counted: qtyFrom(line.counted, 'counted', { zero: true }).toNumber(),
+    Expected: (numberFrom(line.expected, 'expected', 'The quantity on hand') ?? levels.of(items.get(line.item), place.id).balance).toNumber(),
+    Counted: qtyFrom(line.counted, 'counted', { zero: true, most: MOST.stock }).toNumber(),
   }));
   const step = create('stockCount', ctx.id(), { Location: place.id, BusinessDate: today(ctx), CountedBy: input.countedBy, Note: input.note, Lines });
   return command(ctx, [step], { id: step.id, differences: Lines.filter((line) => line.Expected !== line.Counted).length });
@@ -163,29 +194,38 @@ export async function cancelCount(store, input, ctx) {
   return command(ctx, [transition(count.id, 'Cancel', { EndReason: reasonOf(input, 'cancelling the count') })], { id: count.id });
 }
 
+/** How many of the item its other unit holds, such as 24 in a case. */
+function factorFrom(value) {
+  const factor = numberFrom(value, 'units', 'What the unit holds') ?? fail('Write how many the unit holds.', 'units');
+  if (factor.cmp(0) <= 0) fail('What the unit holds must be more than zero.', 'units');
+  return notMore(factor, MOST.qty, 'What the unit holds', 'units').toNumber();
+}
+
 /**
  * A new item with its other units, tax class and opening stock. Somebody who may not set prices only suggests one, for the owner to accept:
  * { code, barcode, name, category, kind, unit, price, cost, trackStock, reorderLevel, discountEligible, vat, basicGoods, units: [{ name, factor, price, barcode }], opening: { location, qty } }.
  */
 export async function addItem(store, input, ctx) {
   for (const [field, what] of [['code', 'code'], ['name', 'name'], ['unit', 'unit, such as piece or kilo']]) if (isBlank(input[field])) fail(`Write the ${what}.`, field);
+  const [cost, price, reorderLevel] = [exactCostFrom(input.cost), priceFrom(input.price), numberFrom(input.reorderLevel, 'reorderLevel', 'The reorder level')];
+  const opening = numberFrom(input.opening?.qty, 'opening', 'The quantity') ?? ZERO;
   const id = ctx.id();
   const kind = input.kind ?? 'Goods';
   const maySetPrice = store.can('create', 'itemPrice');
   const step = create('item', id, {
-    Code: input.code, Barcode: input.barcode, Name: input.name, Category: input.category, Kind: kind, Unit: input.unit, Price: input.price, Cost: input.cost,
-    TrackStock: input.trackStock ?? kind !== 'Service', ReorderLevel: input.reorderLevel, DiscountEligible: input.discountEligible ?? false,
+    Code: input.code, Barcode: input.barcode, Name: input.name, Category: input.category, Kind: kind, Unit: input.unit, Price: price?.toNumber(), Cost: cost?.toNumber(),
+    TrackStock: input.trackStock ?? kind !== 'Service', ReorderLevel: reorderLevel?.toNumber(), DiscountEligible: input.discountEligible ?? false,
   });
   if (!maySetPrice) step.data.Price = null; // The server asks to see that there is none; left out is not enough.
-  const steps = [step, ...(input.units ?? []).map((unit) => create('itemUnit', ctx.id(), { Item: id, Name: unit.name, Factor: unit.factor, Price: unit.price, Barcode: unit.barcode }))];
+  const steps = [step, ...(input.units ?? []).map((unit) => create('itemUnit', ctx.id(), { Item: id, Name: unit.name, Factor: factorFrom(unit.factor), Price: priceFrom(unit.price, 'units')?.toNumber(), Barcode: unit.barcode }))];
   if ((input.vat && input.vat !== 'Vatable') || input.basicGoods) steps.push(create('itemTerms', ctx.id(), { Item: id, Vat: input.vat ?? 'Vatable', BasicGoods: Boolean(input.basicGoods) }));
   if (!maySetPrice && !isBlank(input.price)) steps.push(suggestion(store, { id, unitCost: input.cost, price: input.price, staff: input.staff }, ctx));
-  if (!input.opening || orZero(input.opening.qty).isZero()) return command(ctx, steps, { id });
+  if (opening.isZero()) return command(ctx, steps, { id });
   if (!step.data.TrackStock) fail('An item without stock cannot have opening stock.', 'opening');
   const place = await placeFor(store, input.opening.location);
   const item = { ...step.data, id };
   const levels = await openLevels(store, [{ item, location: place.id }]);
-  const qty = qtyFrom(input.opening.qty, 'opening');
-  const opening = comeIn(levels, item, place.id, qty, dec(input.cost ?? 0), moveStep(ctx, { kind: 'Opening', item, location: place.id }));
-  return finish(ctx, [...steps, ...opening], levels, { id });
+  const qty = qtyFrom(opening, 'opening', { most: MOST.stock });
+  const comes = comeIn(levels, item, place.id, qty, cost ?? ZERO, moveStep(ctx, { kind: 'Opening', item, location: place.id }));
+  return finish(ctx, [...steps, ...comes], levels, { id });
 }

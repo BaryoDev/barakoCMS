@@ -4,7 +4,7 @@ import { CODES } from '../web/parts/books/chart.mjs';
 import { balanceSheet, trialBalance } from '../web/parts/books/reports.mjs';
 import * as commands from '../web/parts/construction/commands.mjs';
 import * as reports from '../web/parts/construction/reports.mjs';
-import { newBusiness, refusedByStore } from './books-helper.mjs';
+import { inBooks, newBusiness, refusedByStore } from './books-helper.mjs';
 import { approvedVariation, rawEntry, rawProgress, signedProject } from './construction-helper.mjs';
 
 const percents = (items, ...values) => items.map((item, index) => ({ item, percent: values[index] }));
@@ -185,6 +185,6 @@ test('The store takes entries only for a signed, open project, in the right mont
   await refusedByStore(store, [rawEntry(project, 2, { ...advance, Period: '2026-04' })], 422, /2026-04 does not hold the date 2026-03-10/);
   await refusedByStore(store, [rawEntry(project, 2, advance, '10/03/2026')], 422, /dates|date written/);
   await store.batch([rawEntry(project, 2, advance)]);
-  await store.batch([{ op: 'create', contentType: 'periodClose', id: crypto.randomUUID(), data: { Period: '2026-02', ClosedBy: 'Tester' } }]);
+  await store.batch(inBooks([{ op: 'create', contentType: 'periodClose', id: crypto.randomUUID(), data: { Period: '2026-02', ClosedBy: 'Tester' } }]));
   await refusedByStore(store, [rawEntry(project, 3, advance, '2026-02-20')], 422, /2026-02 is closed/);
 });

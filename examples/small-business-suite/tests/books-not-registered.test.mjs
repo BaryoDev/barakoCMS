@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { CODES } from '../web/parts/books/chart.mjs';
 import * as books from '../web/parts/books/commands.mjs';
 import * as reports from '../web/parts/books/reports.mjs';
-import { journalOf, newBusiness, refusedByStore } from './books-helper.mjs';
+import { inBooks, journalOf, newBusiness, refusedByStore } from './books-helper.mjs';
 
 const NEVER = [{ from: '2020-01-01', registered: false }];
 const ENDS = [{ from: '2020-01-01' }, { from: '2026-03-11', registered: false }];
@@ -62,7 +62,7 @@ test('A day of goods or of projects cannot claim VAT for a business that never w
   assert.equal(sent.length, 2);
   for (const step of sent) await refusedByStore(business.store, [step], 422, /never registered for VAT/);
   const registered = await newBusiness();
-  for (const step of sent) await registered.store.batch([step]);
+  for (const step of sent) await registered.store.batch(inBooks([step]));
 });
 
 test('Registered until 10 March: a voucher of that day keeps its VAT, also when it is voided later, and one of 11 March has none', async () => {

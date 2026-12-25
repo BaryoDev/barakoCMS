@@ -3,16 +3,16 @@
 import { showDate } from '../../../shell/dates.mjs';
 import { askedOf, contractItems, entriesOf, namesOf, newestPaid, overpaidOf, paymentsOf, percentsOf, positionOf, standing } from '../position.mjs';
 import {
-  ZERO, amount, amountAboveZero, command, create, dated, dec, drawerFor, fail, find, findProject, isBlank, moneyFrom, needText, numberFrom, openDate, stateText, textOf, vatOfContract,
+  VAT_FIRST, ZERO, amount, amountAboveZero, command, create, dated, dec, drawerFor, fail, find, findProject, isBlank, moneyFrom, needText, numberFrom, pastDate, stateText, textOf, undoDate, vatOfContract,
 } from './common.mjs';
 
 const MEANS = ['Cash', 'Card', 'Cheque', 'EWallet', 'BankTransfer'];
 const HUNDRED = dec(100);
 
-async function open(store, input, ctx, states = ['Ongoing', 'Completed']) {
+async function open(store, input, ctx, { states = ['Ongoing', 'Completed'], of } = {}) {
   const project = await findProject(store, input.project);
   if (!states.includes(project.state)) fail(`${stateText(project)}.`, 'project');
-  const [date, entries] = await Promise.all([openDate(store, input, ctx), entriesOf(store, project.id)]);
+  const [date, entries] = await Promise.all([of ? undoDate(store, ctx, of, input.date) : pastDate(store, input, ctx), entriesOf(store, project.id)]);
   return { project, date, entries, position: positionOf(entries) };
 }
 
@@ -22,7 +22,7 @@ function entryStep(ctx, { project, entries, date }, data) {
 
 /** { project, amount, date, description }: without an amount, the contract's advance rate times the contract. */
 export async function billAdvance(store, input, ctx) {
-  const at = await open(store, input, ctx, ['Ongoing']);
+  const at = await open(store, input, ctx, { states: ['Ongoing'] });
   const { contract, advance, advanceLeft, billed } = at.position;
   const agreed = contract.mul(amount(at.project.data.AdvanceRate)).round(2).sub(advance);
   const asked = input.amount === undefined ? agreed : amountAboveZero(input.amount);
@@ -54,7 +54,7 @@ export async function draftProgress(store, input, { project, entries, position, 
     fail(`Together this is ${toDate.toFixed(2)}, above the contract of ${position.contract.toFixed(2)}. Mark the work that was taken off as done too, because it lowers the total: ${takenOff.join(', ')}.`, 'percents');
   }
   const { RetentionRate } = project.data;
-  const data = { Kind: 'Progress', Progress: lines, GrossToDate: toDate.toNumber(), PreviousGross: position.billed.toNumber(), RetentionRate, ...await vatOfContract(store, project, date) };
+  const data = { Kind: 'Progress', Progress: lines, GrossToDate: toDate.toNumber(), PreviousGross: position.billed.toNumber(), RetentionRate, ...VAT_FIRST, ...await vatOfContract(store, project, date) };
   const plain = store.preview('projectEntry', data);
   data.Recovery = recoveryOf(input, project, position, { gross: amount(plain.Gross), retention: amount(plain.Retention), isLast: toDate.eq(position.contract) }).toNumber();
   return { lines, data, preview: store.preview('projectEntry', data) };
@@ -170,7 +170,7 @@ export async function cancelEntry(store, input, ctx) {
   if (['Contract', 'Variation'].includes(data.Kind)) fail('A contract or a variation order is changed by another variation order.', 'entry');
   if (data.Kind === 'Cancel') fail('This entry is itself a cancellation.', 'entry');
   const reason = needText(input.reason, 'Write the reason.', 'reason');
-  const at = await open(store, { ...input, project: data.Project }, ctx);
+  const at = await open(store, { ...input, project: data.Project }, ctx, { of: data });
   if (at.entries.some((entry) => entry.data.Cancels === id)) fail('This entry was already cancelled.', 'entry');
   refuseStanding(at, { id, data });
   if (at.date < data.BusinessDate) fail('It cannot be cancelled on a date before it was posted.', 'date');

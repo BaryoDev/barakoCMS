@@ -176,3 +176,16 @@ test('A package that differs from the committed one has a higher version', { ski
   const [now, before] = [edition(), committed()];
   assert.ok(now.content === before.content ? now.version === before.version : isHigher(now.version, before.version), `Edition ${now.version} against ${before.version}`);
 });
+
+// An entry can be sent as Sensitive or Hidden. One that somebody at work does not see still counts in the drawer and on the bill.
+test('Every role of every package sees entries of every level', () => {
+  const { files } = buildPackages(readParts(join(root, 'parts')), edition().version);
+  const packages = Object.entries(files).filter(([name]) => name.endsWith('.json')).map(([name, text]) => [name, JSON.parse(text)]).filter(([, document]) => document.roles);
+  assert.equal(packages.length, 4);
+  for (const [name, document] of packages) {
+    const roles = Object.entries(document.roles);
+    assert.ok(roles.length >= 5, `${name} has only ${roles.length} roles`);
+    const blind = roles.filter(([, role]) => !['view_sensitive', 'view_hidden'].every((right) => role.systemCapabilities?.includes(right)));
+    assert.deepEqual(blind.map(([role]) => role), [], name);
+  }
+});

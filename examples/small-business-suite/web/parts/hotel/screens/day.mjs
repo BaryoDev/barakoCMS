@@ -25,6 +25,7 @@ const priceColumns = [
 const whoColumns = [{ key: 'by', title: 'Written by', value: (p) => p.by || 'Not in the staff list' }, { key: 'approvedBy', title: 'Approved by', value: (p) => p.approvedBy || 'Nobody' }];
 const typedColumns = [...priceColumns, { key: 'amount', title: 'Amount', type: 'money', total: true }, ...whoColumns];
 const cheaperColumns = [...priceColumns, { key: 'usual', title: 'Usual price', type: 'money' }, { key: 'below', title: 'Less than usual', type: 'money', total: true }, ...whoColumns];
+const unchargedColumns = [{ key: 'room', title: 'Room' }, { key: 'guest', title: 'Guest' }, { key: 'number', title: 'Bill' }];
 const isMoney = (p) => !['FromDeposit', 'OnCredit', 'ToRoom'].includes(p.MethodKind);
 const signed = (p) => (GIVEN_BACK.includes(p.Kind) ? dec(p.Amount).neg() : dec(p.Amount));
 
@@ -96,17 +97,18 @@ function Tables({ r, see }) {
 }
 
 /** The whole day, also when one shift is chosen: a price belongs to the bill and not to a drawer. */
-function UnusualPrices({ of: { typed, cheaper, capped }, navigate }) {
+function UnusualPrices({ of: { typed, cheaper, uncharged, capped }, navigate }) {
   const table = (caption, rows, columns, title) => html`<h3>${caption}</h3><${DataTable} caption=${caption} rows=${rows} columns=${columns} capped=${capped} onOpen=${(p) => navigate('hotel-bill', { id: p.Booking })} openLabel="Open the bill of" empty=${{ title }} />`;
   return html`<${Panel} title="Prices typed by hand and cheaper than usual"><${Stack}>
     <p>Everything written on this day, also for nights to come. Nothing here has to be wrong. Ask about what you do not expect.</p>
     ${table('Typed by hand', typed, typedColumns, 'No price was typed by hand')}
     ${table('Cheaper than usual', cheaper, cheaperColumns, 'No price was below the usual one')}
+    ${table('Nights without a charge', uncharged, unchargedColumns, 'Every night of this day is charged')}
   <//><//>`;
 }
 
-const unusualRows = ({ typed, cheaper, cheaperTotal }) => [
-  ['Prices typed by hand and cheaper than usual', undefined, 'strong'], ['Typed by hand', count(typed)], ['Cheaper than usual', count(cheaper)], ['Less than the usual price', money(cheaperTotal)]];
+const unusualRows = ({ typed, cheaper, cheaperTotal, uncharged }) => [
+  ['Prices typed by hand and cheaper than usual', undefined, 'strong'], ['Typed by hand', count(typed)], ['Cheaper than usual', count(cheaper)], ['Less than the usual price', money(cheaperTotal)], ['Nights without a charge', count(uncharged)]];
 
 const count = (x) => String(Array.isArray(x) ? x.length : x?.rows?.length ?? x ?? 0);
 

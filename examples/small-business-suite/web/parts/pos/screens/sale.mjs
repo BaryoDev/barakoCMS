@@ -5,6 +5,7 @@ import { saysVat } from '../../hotel/reports/reading.mjs';
 import { Sums } from '../../hotel/screens/sums.mjs';
 import { isMoneyBack, loadSale, methodName, positionOf } from '../commands/money.mjs';
 import { discountOf } from '../commands/pricing.mjs';
+import { cashierName } from '../reports/sales.mjs';
 import { DISCOUNT_KINDS, NO_NUMBER, PAYMENT_KINDS, SaleTag, ShiftNotice, above, customerName, named, theOne, useLists, useTill } from './common.mjs';
 import { ApproveDialog, actAs, isManager } from './approve.mjs';
 import { CollectDialog } from './collect.mjs';
@@ -74,7 +75,7 @@ export function Sale({ store, ctx, run, navigate, params }) {
     main=${finished && above(data.owed) && till.holds && html`<${Button} main onClick=${() => setOpen('collect')}>Collect ${money(data.owed)}<//>`}>
     <${Loading} of=${read}>${() => html`<${Stack}>
       ${finished && (till.holds || above(data.owed)) && html`<${ShiftNotice} ...${{ till, ctx, navigate }} what="Goods can be taken back, and money collected, only while your shift is open." />`}
-      <${SaleStory} data=${data} nameOf=${nameOf} navigate=${navigate} />
+      <${SaleStory} data=${data} cashier=${cashierName(till.staff, sale)} nameOf=${nameOf} navigate=${navigate} />
       ${noVoid && html`<p class="hint">${noVoid}</p>`}
       <${Panel} title=${sale.Kind === 'Return' ? 'What came back' : 'What was sold'}><${DataTable} caption="Items" columns=${filled(lineColumns, data.lines, ['Description', 'Qty', 'Unit', 'UnitPrice', 'LineTotal'])} rows=${data.lines} empty=${{ title: 'No items', body: 'This entry was dropped before anything was sold.' }} /><//>
       <${Columns} min=${340}>
@@ -95,7 +96,7 @@ export function Sale({ store, ctx, run, navigate, params }) {
   <//>`;
 }
 
-function SaleStory({ data, nameOf, navigate }) {
+function SaleStory({ data, cashier, nameOf, navigate }) {
   const { sale, customer, original, owed, lines } = data;
   const ids = [...new Set(lines.filter((l) => l.DiscountIds).map((l) => `${DISCOUNT_KINDS[l.DiscountKind]} ID ${l.DiscountIds}${l.DiscountNames ? `, ${l.DiscountNames}` : ''}`))];
   return html`<${Stack}>
@@ -103,7 +104,7 @@ function SaleStory({ data, nameOf, navigate }) {
     ${sale.state === 'Cancelled' && html`<${Notice} tone="info" title="Dropped before it was paid">${sale.EndReason}<//>`}
     ${original && html`<${Notice} tone="info" title=${`Goods back from ${theOne('sale', original.data.Number)}`} action=${html`<${Button} onClick=${() => navigate('pos-sale', { id: original.id })}>Open the sale<//>`}>${sale.Reason}<//>`}
     <${Facts} items=${[
-      ['Status', html`<${SaleTag} sale=${{ ...sale, pending: data.pending }} />`], ['Customer', customerName(customer) || sale.CustomerName || 'Walk-in'], ['Cashier', nameOf(sale.Cashier)], ['Shift', data.shiftNumber ?? NO_NUMBER],
+      ['Status', html`<${SaleTag} sale=${{ ...sale, pending: data.pending }} />`], ['Customer', customerName(customer) || sale.CustomerName || 'Walk-in'], ['Cashier', cashier], ['Shift', data.shiftNumber ?? NO_NUMBER],
       sale.ApprovedBy && ['Approved by', nameOf(sale.ApprovedBy)], sale.DueDate && ['To be paid by', showDate(sale.DueDate)], above(owed) && ['Still owed', money(owed, { currency: true })], ids.length > 0 && ['Discount', ids.join('; ')], sale.Label && ['Held as', sale.Label],
       sale.DeliverTo && ['Deliver to', sale.DeliverTo], sale.DeliverTo && sale.DeliverOn && ['Deliver on', showDate(sale.DeliverOn)], sale.DeliverTo && sale.DeliveryNote && ['Instruction', sale.DeliveryNote]]} />
   <//>`;

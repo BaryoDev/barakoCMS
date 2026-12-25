@@ -321,11 +321,13 @@ async function contract(input) {
   for (const { amount, reference_number: reference } of input.payments) await desk.payMade(booking, amount, { reference });
 
   const paper = await eventContract(desk.store, { booking }, desk.ctx);
+  // The suite leaves the place empty for a payment without a reference. The facts write that as NA, or as nothing.
+  const withoutReference = input.payments.some((p) => p.reference_number === '') ? '' : 'NA';
   const { rows } = await salesByKind(desk.store, { from: desk.day, to: desk.day });
   const ofKind = (...kinds) => money(sumOf(rows.filter((row) => kinds.includes(row.kind)), 'total'));
   return compared(before.eventContract(input), {
     packages: ofKind('Package'), function_rooms: ofKind('Function'), other_charges: ofKind('Other', 'Deduction'), total: money(paper.totals.charges), paid: money(paper.totals.paid), balance: money(paper.totals.balance),
-    paid_per_reference: paper.payments.map((p) => ({ reference_number: p.Reference ?? 'NA', amount: money(p.Amount) })),
+    paid_per_reference: paper.payments.map((p) => ({ reference_number: p.Reference ?? withoutReference, amount: money(p.Amount) })),
   }, whyOf('hotel_event_contract', input));
 }
 
@@ -455,7 +457,7 @@ async function reserve(desk, facts, nights) {
  * Facts with a figure the suite does not take, such as a price below zero, have no answer there, or one without that figure. Any other refusal is a
  * fault here.
  */
-const answered = (work, earlier) => async (input) => {
+const answered = (work, earlier) => Object.assign(async (input) => {
   try {
     const answer = await work(input);
     if (!hasFigureOutOfBounds(input)) return answer;
@@ -464,7 +466,7 @@ const answered = (work, earlier) => async (input) => {
     if (!['CommandError', 'StoreError'].includes(error.name) || !hasFigureOutOfBounds(input)) throw error;
     return compared(earlier(input), {}, { all: 'notTaken' });
   }
-};
+}, { earlier });
 
 export const HOTEL = {
   hotel_room_nights: answered(roomNights, before.roomNights),

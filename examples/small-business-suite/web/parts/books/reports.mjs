@@ -1,6 +1,7 @@
 // The books' reports. Pure: they read the store and give plain data, amounts as numbers with two decimals.
 import { ACCOUNTS, CODES } from './chart.mjs';
-import { ZERO, amount, compare, dayBefore, isIncomeOrExpense, linesOf, loadLedger, money, net, sumLines, total } from './ledger.mjs';
+import { ZERO, amount, compare, dayBefore, isIncomeOrExpense, linesOf, loadLedger, money, net, sumLines, total, withoutDay } from './ledger.mjs';
+import { monthsOf } from './commands/periods.mjs';
 
 const CASH_GROUP = ACCOUNTS.find((account) => account.Code === CODES.cash).Group;
 const NO_FUND = { Code: '', Name: 'General (no fund named)', Kind: 'Unrestricted' };
@@ -104,13 +105,21 @@ export async function cashBook(store, { from, to, account } = {}) {
   return { from: from ?? null, to: to ?? null, books, totals: { opening: sum('opening'), in: sum('in'), out: sum('out'), closing: sum('closing') }, capped };
 }
 
+/** The people of the business by the sign-in they use. */
+export async function namesOf(store) {
+  const staff = store.can('read', 'staff') ? await store.list('staff') : [];
+  return new Map(staff.filter(({ data }) => data.UserId).map(({ data }) => [data.UserId, data.Name]));
+}
+/** Who wrote an entry. The store knows it for one that an earlier edition wrote without its sign-in, as long as nobody changed the entry since. */
+export const writerOf = (names, { data, createdBy }) => names.get(data.EnteredBy ?? createdBy) ?? '';
+
 /** The entries between two dates, each with its lines. */
 export async function journalList(store, { from, to, origin } = {}) {
-  const { accounts, entries, capped } = await loadLedger(store);
+  const [{ accounts, entries, capped }, names] = await Promise.all([loadLedger(store), namesOf(store)]);
   const rows = entries
     .filter(({ data }) => (!from || data.BusinessDate >= from) && (!to || data.BusinessDate <= to) && (!origin || data.Origin === origin))
     .map((entry) => ({
-      ...head(entry), reverses: entry.data.Reverses ?? '',
+      ...head(entry), by: writerOf(names, entry), reverses: entry.data.Reverses ?? '',
       reversedBy: entries.find((other) => other.data.Reverses === entry.id)?.id ?? '',
       total: money(total(entry.data.Lines.map((line) => line.Debit))),
       lines: entry.data.Lines.map((line) => ({ ...line, name: accounts.get(line.Account)?.Name ?? '' })),
@@ -186,23 +195,25 @@ export async function depositList(store, { from, to, all = false } = {}) {
 }
 
 async function papers(store, type, { from, to, all }, more) {
-  const held = await store.list(type);
+  const [held, names] = await Promise.all([store.list(type), namesOf(store)]);
   const rows = held
     .filter(({ data, state }) => (!from || data.BusinessDate >= from) && (!to || data.BusinessDate <= to) && (all || state === 'Posted'))
-    .map((entry) => ({ id: entry.id, number: entry.data.Number ?? '', date: entry.data.BusinessDate, amount: entry.data.Amount, voided: entry.state === 'Voided', voidReason: entry.data.VoidReason ?? '', shift: entry.data.Shift ?? '', ...more(entry) }))
+    .map((entry) => ({ id: entry.id, number: entry.data.Number ?? '', date: entry.data.BusinessDate, amount: entry.data.Amount, voided: entry.state === 'Voided', voidReason: entry.data.VoidReason ?? '', shift: entry.data.Shift ?? '', by: writerOf(names, entry), ...more(entry) }))
     .sort((a, b) => compare(a.date, b.date) || compare(a.number, b.number));
   return { from: from ?? null, to: to ?? null, rows, total: money(total(rows.filter((row) => !row.voided).map((row) => row.amount))), capped: Boolean(held.capped) };
 }
 
 /** The months that hold entries, and whether each is closed. */
 export async function months(store) {
-  const [{ entries, capped }, closes] = await Promise.all([loadLedger(store), store.list('periodClose')]);
+  const [{ entries, capped }, closes, names] = await Promise.all([loadLedger(store), store.list('periodClose'), namesOf(store)]);
   const closed = new Map(closes.filter((entry) => entry.state === 'Closed').map((entry) => [entry.data.Period, entry]));
-  const periods = [...new Set([...entries.map((entry) => entry.data.Period), ...closed.keys()])].sort(compare);
+  const opened = new Map(closes.filter((entry) => entry.state === 'Reopened').sort((a, b) => compare(a.updatedAt, b.updatedAt)).map(({ data }) => [data.Period, names.get(data.ReopenedBy) ?? '']));
+  const periods = [...new Set([...monthsOf(entries), ...closed.keys()])].sort(compare);
   return {
     rows: periods.map((period) => ({
-      period, closed: closed.has(period), closedBy: closed.get(period)?.data.ClosedBy ?? '', close: closed.get(period)?.id ?? null,
+      period, closed: closed.has(period), closedBy: closerOf(names, closed.get(period)), openedBy: closed.has(period) ? '' : opened.get(period) ?? '', close: closed.get(period)?.id ?? null,
       entries: entries.filter((entry) => entry.data.Period === period).length,
-    })), capped,
+    })), capped, wrongDates: withoutDay(entries).map(head),
   };
 }
+const closerOf = (names, close) => (close ? names.get(close.data.EnteredBy) ?? close.data.ClosedBy ?? '' : '');

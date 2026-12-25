@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Hotel, SUPERVISOR, day, refused, senior } from './hotel-helper.mjs';
+import { CLERK, Hotel, SUPERVISOR, day, refused, senior } from './hotel-helper.mjs';
 import { dayReport, shiftReport } from '../web/parts/hotel/reports.mjs';
 import { CODES } from '../web/parts/books/chart.mjs';
 import { inTurn } from '../web/parts/shared/turns.mjs';
@@ -173,13 +173,29 @@ test('A charge on credit moves to accounts receivable and never into the drawer'
   assert.deepEqual([await hotel.inBooks(CODES.receivable, day(0)), await hotel.inBooks(CODES.guestLedger, day(0))], [1120, 0]);
 });
 
+test('A shift for late entries stands beside the one of today, and the night shift does not', async () => {
+  const hotel = await Hotel.open({ shift: false });
+  hotel.as(SUPERVISOR).at(1);
+  const open = (drawer, more = {}) => hotel.do('openShift', { drawer, openingCash: 0, ...more });
+  await open('Late', { businessDate: day(0) });
+  await refused(open('Late 2', { businessDate: day(0) }), /already have an open shift at drawer Late/);
+  await open('Front');
+  await refused(open('Bar'), /already have an open shift at drawer/);
+  assert.deepEqual((await hotel.store.list('shift', { state: 'Open' })).map((s) => s.data.BusinessDate).sort(), [day(0), day(1)]);
+
+  const night = await Hotel.open();
+  night.at(1, '01:00');
+  await refused(night.do('openShift', { drawer: 'Bar', openingCash: 0 }), /already have an open shift at drawer Front/);
+});
+
 test('Two drawers on one day are added up in the day report and shown apart', async () => {
   const hotel = await Hotel.open();
   const booking = await hotel.book({ nights: 2 });
   const first = hotel.ctx.shift;
   await hotel.pay(booking, 1000);
   await refused(hotel.do('openShift', { drawer: 'Front', openingCash: 0 }), /already has an open shift/);
-  await hotel.do('openShift', { drawer: 'Bar', openingCash: 200 }).then((r) => { hotel.ctx.shift = r.shift; });
+  await refused(hotel.do('openShift', { drawer: 'Bar', openingCash: 200 }), /already have an open shift at drawer Front/);
+  await hotel.as(CLERK).do('openShift', { drawer: 'Bar', openingCash: 200 }).then((r) => { hotel.ctx.shift = r.shift; });
   await hotel.pay(booking, 1240);
   const report = await dayReport(hotel.store, { date: day(0) });
   assert.equal(report.shifts.length, 2);

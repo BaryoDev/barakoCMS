@@ -48,6 +48,11 @@ test('Vouchers and deposits from before an upgrade count as they did, and can be
   const { steps, result: alone } = await before.books.payVoucher(oldOwner.store, { ...water, amount: 7 }, { now: new Date(), businessDate: DAY, user: oldOwner.store.user, shift, settings: {}, id });
   await oldOwner.store.batch(steps.filter((step) => step.contentType !== 'journal'), { key: id() });
   const waiting = await phone.run(before.books.payVoucher, { ...water, amount: 3 }, shift);
+  // Days that do not exist. They were taken then, and a month that is not one could never be closed.
+  const wrong = ['2025-02-30', '2025-13-05'].map((BusinessDate) => ({ op: 'create', contentType: 'journal', id: id(), data: {
+    BusinessDate, Period: BusinessDate.slice(0, 7), Key: `manual:${id()}`, Origin: 'Manual', Description: 'Wrong date', Lines: [{ Account: '2010', Debit: 9, Credit: 0 }, { Account: '3010', Debit: 0, Credit: 9 }],
+  } }));
+  for (const step of wrong) await oldOwner.store.batch([step], { key: id() });
 
   const told = [];
   await now.setUpBusiness({ ...plan, upgrade: true }, (what, text) => { assert.notEqual(what, 'differs', text); told.push(text); });
@@ -73,4 +78,14 @@ test('Vouchers and deposits from before an upgrade count as they did, and can be
   const clerk = await now.signIn('karla');
   await clerk.run(now.books.payVoucher, { ...water, amount: 60 }, shift);
   assert.deepEqual(await held(), { supplies: 100, cash: -100, bank: 0, vouchers: 100, deposits: 0 });
+
+  const written = (await now.reports.journalList(owner.store)).rows.filter((row) => wrong.some((step) => step.id === row.id));
+  assert.deepEqual(written.map((row) => [row.date, row.by]), [['2025-02-30', 'Olga Sy'], ['2025-13-05', 'Olga Sy']]);
+  for (const [index, period] of ['2025-02', '2026-01'].entries()) {
+    const close = () => owner.run(now.books.closeMonth, { period });
+    await assert.rejects(close, new RegExp(`${written[index].number} is dated ${written[index].date}, which is not a day of the calendar. Reverse it`));
+    await owner.run(now.books.reverseEntry, { entry: wrong[index].id, reason: 'No such day' });
+    await close();
+  }
+  assert.deepEqual((await now.reports.months(owner.store)).wrongDates, []);
 });

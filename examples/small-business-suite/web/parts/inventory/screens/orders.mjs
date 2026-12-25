@@ -1,11 +1,11 @@
 import { html, Button, Loading, Stack, Tabs, useLoad, useState } from '../../../shell/kit.mjs';
-import { OrderTag, Page, orderWords } from './common.mjs';
+import { OrderTag, Page, orderWords, numberColumn } from './common.mjs';
 import { readOrders } from './data.mjs';
 import { List } from './list.mjs';
 
 const TABS = { open: ['Draft', 'Approved'], done: ['Closed', 'Cancelled'] };
 const columns = [
-  { key: 'Number', title: 'Order' }, { key: 'status', title: 'Status', value: orderWords, render: (r) => html`<${OrderTag} order=${r} />` }, { key: 'supplierName', title: 'Supplier' }, { key: 'OrderDate', title: 'Day', type: 'date', desk: true }, { key: 'ExpectedOn', title: 'Expected', type: 'date' },
+  numberColumn('Order'), { key: 'status', title: 'Status', value: orderWords, render: (r) => html`<${OrderTag} order=${r} />` }, { key: 'supplierName', title: 'Supplier' }, { key: 'OrderDate', title: 'Day', type: 'date', desk: true }, { key: 'ExpectedOn', title: 'Expected', type: 'date' },
   { key: 'total', title: 'Total', type: 'money', total: true }, { key: 'received', title: 'Received', type: 'money', total: true }, { key: 'place', title: 'Deliver to', desk: true }, { key: 'TermsDays', title: 'Days to pay', type: 'number', desk: true },
 ];
 

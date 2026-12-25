@@ -1,4 +1,5 @@
 import { html, Screen, Panel, Stack, Row, Columns, Button, Facts, Loading, Notice, TextInput, Form, useForm, useEffect, useLoad, useState, dec, money, showDate, showTime } from '../../../shell/kit.mjs';
+import { lateWords } from '../../shared/own-shift.mjs';
 import { openShift } from '../commands.mjs';
 import { dayReport, inHouse, shiftReport } from '../reports.mjs';
 import { ListTable } from './list-table.mjs';
@@ -12,7 +13,7 @@ import { Sums } from './sums.mjs';
 
 export function Shift({ store, ctx, run, navigate, params }) {
   const drawer = useShift(store, ctx);
-  const { own, open, drawers, choose, loading } = drawer;
+  const { own, late, open, drawers, choose, loading } = drawer;
   const past = useRows(store, 'shift', { state: 'Closed', limit: 400 });
   const shown = params.id ?? own?.id;
   // The form must not change under somebody who is already counting, so it waits once for the staff and the earlier shifts.
@@ -23,15 +24,20 @@ export function Shift({ store, ctx, run, navigate, params }) {
   if (!shown && lists.error) return html`<${Screen} title="Shift"><${Loading} of=${lists}>${() => null}<//><//>`;
   if (!shown && !ready) return html`<${Screen} title="Shift"><p class="waiting" role="status">Getting the shift...</p><//>`;
   if (!shown && !drawer.holds) return html`<${Screen} title="Shifts"><${NoShift} drawer=${drawer} /><${PastShifts} rows=${past.rows} navigate=${navigate} /><//>`;
-  if (!shown) return html`<${OpenShift} ...${{ ctx, run, past: past.rows, open, others, choose, staff: lists.value.staff, navigate }} />`;
-  return html`<${OneShift} key=${shown} ...${{ store, ctx, run, navigate, id: shown, past: past.rows, own, others }} />`;
+  if (!shown) return html`<${OpenShift} ...${{ ctx, run, past: past.rows, open, others, late, choose, staff: lists.value.staff, navigate }} />`;
+  return html`<${OneShift} key=${shown} ...${{ store, ctx, run, navigate, id: shown, past: past.rows, own, others, late }} />`;
 }
 
 function PastShifts({ rows, navigate }) {
   return html`<${Panel} title="Earlier shifts"><${ListTable} caption="Earlier shifts" file="shifts" rows=${rows} sort="-Number" pageSize=${20} onOpen=${(s) => navigate('hotel-shift', { id: s.id })}
     empty=${{ title: 'No closed shifts yet' }} columns=${[
-      numberColumn('Shift'), { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'OpenedAt', title: 'Opened', type: 'datetime' }, { key: 'ClosedAt', title: 'Closed', type: 'datetime' },
+      numberColumn('Shift'), { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'late', title: 'Entered late', value: lateWords }, { key: 'OpenedAt', title: 'Opened', type: 'datetime' }, { key: 'ClosedAt', title: 'Closed', type: 'datetime' },
       { key: 'CountedCash', title: 'Cash counted', type: 'money' }, { key: 'OverShort', title: 'Over or short', type: 'money' }]} /><//>`;
+}
+
+/** Shifts for entries that came late are open beside the one of today, and are reached only from here. */
+function LateShifts({ late, shown, navigate }) {
+  return late.filter((s) => s.id !== shown).map((s) => html`<${Notice} key=${s.id} tone="wait" title=${`A shift for late entries of ${showDate(s.BusinessDate)} is open`} action=${html`<${Button} onClick=${() => navigate('hotel-shift', { id: s.id })}>Look at it<//>`}>New payments do not go into it. Close it when everything is entered.<//>`);
 }
 
 /** The drawers other people work from now, for an owner or supervisor who has to look or to close one. */
@@ -39,7 +45,7 @@ function OtherShifts({ others, navigate }) {
   return others.length > 0 && html`<${Panel} title="Other open shifts"><${Row}>${others.map((d) => html`<${Button} key=${d.id} onClick=${() => navigate('hotel-shift', { id: d.id })}>${d.name}<//>`)}<//><//>`;
 }
 
-function OpenShift({ ctx, run, past, open, others, choose, staff, navigate }) {
+function OpenShift({ ctx, run, past, open, others, late, choose, staff, navigate }) {
   const inUse = open.map((s) => s.Drawer);
   const last = [...past].sort((a, b) => (a.ClosedAt < b.ClosedAt ? 1 : -1)).find((s) => !inUse.includes(s.Drawer));
   const me = staff.find((s) => s.UserId && s.UserId === ctx.user.id);
@@ -57,6 +63,7 @@ function OpenShift({ ctx, run, past, open, others, choose, staff, navigate }) {
   const counted = countTotal(form.values.count);
   const before = [...past].sort((a, b) => (a.ClosedAt < b.ClosedAt ? 1 : -1)).find((x) => x.Drawer === form.values.drawer.trim());
   return html`<${Screen} title="Open a shift" sub=${showDate(ctx.businessDate)}>
+    <${LateShifts} late=${late} navigate=${navigate} />
     ${!me && html`<${Notice} tone="wait" title="You cannot open a shift yet">Your sign-in is not linked to your name in the staff list. Ask the owner to link it in Setup, Staff.<//>`}
     <${Form} form=${form} big submitLabel="Open the shift" hotkey="F9"><${Stack}>
       <p>Count the cash in the drawer before you take any money. Type how many pieces there are of each.</p>
@@ -92,18 +99,20 @@ function Sales({ r }) {
     <${Sums} label="Sales of the day" rows=${[...r.chargesByKind.map((k) => [`${CHARGE_KINDS[k.kind] ?? k.kind} (${k.count})`, k.total]), ['Total charges', r.vat.total, 'total'], r.saysVat && ['VAT in it', r.vat.vat, 'note'], ['Senior and PWD discount given', r.vat.statutoryDiscount, 'note']]} /><//>`;
 }
 
-function OneShift({ store, ctx, run, navigate, id, past, own, others }) {
+function OneShift({ store, ctx, run, navigate, id, past, own, others, late }) {
   const read = useLoad(() => readShift(store, id, ctx), [store, id]);
   const [closing, setClosing] = useState(false);
   const [printing, setPrinting] = useState(false);
   const r = read.value;
   const s = r?.shift;
   const open = s?.state === 'Open';
-  const mayClose = open && (s.id === own?.id || isManager(ctx));
+  const mayClose = open && (s.id === own?.id || late.some((one) => one.id === s.id) || isManager(ctx));
   if (closing && mayClose) return html`<${CloseShift} ...${{ store, ctx, run, report: r, onBack: () => setClosing(false), onClosed: () => { setClosing(false); navigate('hotel-shift', { id }); } }} />`;
   return html`<${Screen} title=${s ? named('Shift', s.Number) : 'Shift'} sub=${s && `${s.Drawer}. Opened ${showTime(s.OpenedAt)}. ${open ? 'Open now' : `Closed ${showTime(s.ClosedAt)}`}`}
     more=${s && html`${mayClose ? html`<${Button} main icon="lock" hotkey="F9" onClick=${() => setClosing(true)}>Count and close the shift<//>` : !own && html`<${Button} main onClick=${() => navigate('hotel-shift')}>Open a new shift<//>`}<${Button} icon="print" onClick=${() => setPrinting(true)}>Print the shift report<//>`}>
+    <${LateShifts} late=${late} shown=${id} navigate=${navigate} />
     <${Loading} of=${read}>${() => html`<${Stack}>
+      ${lateWords(s) && html`<${Notice} tone="wait" title="This shift was entered late">${lateWords(s)}.<//>`}
       ${!open && html`<${Notice} tone=${overShortWords(r.overShort) === 'Exact' ? 'good' : 'wait'} title=${overShortWords(r.overShort) === 'Exact' ? 'The cash was exact' : `The cash was ${overShortWords(r.overShort).toLowerCase()} by ${money(String(r.overShort).replace('-', ''), { currency: true })}`}>${s.CloseNote || 'This shift is closed and can no longer change.'}<//>`}
       ${open && html`<${Reminders} r=${r} navigate=${navigate} />`}
       <${Columns} min=${320}>

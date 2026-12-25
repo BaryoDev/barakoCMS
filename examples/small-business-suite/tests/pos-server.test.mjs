@@ -26,7 +26,9 @@ async function start() {
   if (!await mine()) await store.batch([create('staff', id(), { Name: 'Who runs the test', Position: 'Owner', UserId: store.user.id })]);
   const cashier = await mine();
   const ctx = { now: new Date(), businessDate: day, user: store.user, id };
-  ctx.shift = (await submit(store, till.openShift, { drawer: `Test ${id().slice(0, 8)}`, cashier: cashier.id, openingCash: 0, businessDate: day }, ctx)).id;
+  // One person has one open shift a day, so the tests that follow use the one the first opened.
+  const [open] = await store.list('shift', { state: 'Open', where: { Cashier: cashier.id, BusinessDate: day } });
+  ctx.shift = open?.id ?? (await submit(store, till.openShift, { drawer: `Test ${id().slice(0, 8)}`, cashier: cashier.id, openingCash: 0, businessDate: day }, ctx)).id;
   const cash = (await listAll(store, 'payMethod')).find((method) => method.Kind === 'Cash').id;
   const goods = async (qty) => (await submit(store, stock.addItem, { code: `T-${id()}`, name: 'Last piece', unit: 'piece', price: 10, cost: 6, opening: { qty } }, ctx)).id;
   return { store, ctx, cash, goods };
@@ -59,7 +61,7 @@ test('Forty tills sell the last piece at the same moment, and exactly one sale i
 test('The same money is collected once, however many tills send it', live, async () => {
   const { store, ctx, cash, goods } = await start();
   const customer = ctx.id();
-  await store.batch([{ op: 'create', contentType: 'customer', id: customer, data: { LastName: 'Digal' } }]);
+  await store.batch([{ op: 'create', contentType: 'customer', id: customer, data: { LastName: 'Digal', CreditLimit: 1000 } }]);
   const credit = (await listAll(store, 'payMethod')).find((method) => method.Kind === 'OnCredit').id;
   await submit(store, till.sell, { customer, lines: [{ item: await goods(5), qty: 5 }], payments: [{ method: credit }] }, ctx);
   const built = await Promise.all(Array.from({ length: 10 }, () => till.collect(store, { customer, method: cash }, ctx)));

@@ -1,7 +1,7 @@
 // The last step of every command that changes a bill: it takes a turn on what it changes, puts the steps in the order the store can check them,
 // and adds the approvals the store will ask for. What needs one is worked out here exactly as the rules in package/parts/hotel.json do.
 import { approvalFor, isApproval } from '../../shared/approval.mjs';
-import { STEP_LIMIT, ZERO, dec, fail, isBlank, orZero, stored } from './common.mjs';
+import { STEP_LIMIT, ZERO, dayOf, dec, fail, isBlank, later, orZero, stored, sumOf } from './common.mjs';
 import { accountOf, inTurn, turnsOf } from '../../shared/turns.mjs';
 import { deductionsFollow } from './deductions.mjs';
 import { linesOf, nightsOf } from './history.mjs';
@@ -10,6 +10,7 @@ const isNew = (step, type) => step.op === 'create' && step.contentType === type;
 const isVoid = (step) => step.op === 'transition' && step.transition === 'Void';
 const isRelease = (step) => step.op === 'transition' && step.transition === 'Release';
 const above = (amount) => (amount.cmp(0) > 0 ? amount : ZERO);
+const BY_THE_NIGHT = ['Room', 'Function', 'ExtraBed', 'ExtraBreakfast'];
 
 const ENDS = ['CheckIn', 'CheckOut', 'Cancel', 'MarkNoShow', 'Reopen'];
 const CHANGES = ['folioLine', 'roomNight', 'payment'];
@@ -136,35 +137,55 @@ class Book {
     return amount.isZero() ? null : { bill: (await this.line(step.id)).Booking, amount, field: 'VoidApproval', with: { VoidTakenOff: stored(amount) } };
   }
 
-  /** Nothing when the night was given up, else what the charges in its place do not make good. */
+  /** Nothing when the night was given up before it was used, else what the charges in its place do not make good. */
   async #takenOff(id) {
     const line = await this.line(id);
-    if (line.RoomNight && (this.#steps.some((s) => isRelease(s) && s.id === line.RoomNight) || (await this.get(line.RoomNight))?.state === 'Released')) return ZERO;
+    if (BY_THE_NIGHT.includes(line.Kind) && !isBlank(line.RoomNight) && await this.#neverUsed(line)) return ZERO;
     const again = [...this.made.values()].filter((data) => data.Replaces === id);
     return above(again.reduce((left, data) => left.sub(dec(data.Qty).mul(data.UnitPrice).round(2)), orZero(line.Gross)));
   }
 
+  /** Once the guest has checked in, tonight counts as used: only a night that is still to come costs nothing to give up. */
+  async #neverUsed({ RoomNight, Booking }) {
+    const night = await this.night(RoomNight);
+    if (night.Booking !== Booking) return false;
+    if (!this.#steps.some((s) => isRelease(s) && s.id === RoomNight)) return night.Unused === 'yes';
+    return isBlank((await this.get(Booking))?.data.ActualIn) || night.Night > this.#clockDay();
+  }
+
+  #clockDay = () => (this.#store.can('create', 'approval') ? later(dayOf(this.#ctx.now), dayOf(new Date())) : dayOf(this.#ctx.now));
+
   async #belowList(line) {
     const old = await this.#follows(line);
     const [qty, price] = [dec(line.Qty), dec(line.UnitPrice)];
-    const listed = orZero(await this.#listPrice(line, price));
-    const gross = above(qty.mul(price));
+    const listed = await this.#floor(line, orZero(await this.#listPrice(line, price)));
+    const gross = above(qty.mul(price).round(2));
     const setting = await this.data(line.TaxSetting);
     const byLaw = { PWD: setting.PwdRate, Senior: setting.SeniorRate, Athlete: setting.SeniorRate, SoloParent: setting.SeniorRate }[line.DiscountKind];
     const beyond = (value, most) => above(orZero(value).sub(orZero(most)));
     const vatOff = line.RemovesVat && !['Senior', 'PWD'].includes(line.DiscountKind) ? orZero(line.VatRate) : ZERO;
-    const share = beyond(line.PercentOff, old?.PercentOff).div(100).add(beyond(line.DiscountRate, orZero(byLaw).max(orZero(old?.DiscountRate)))).add(vatOff);
+    const shareBeyond = (one) => beyond(line.PercentOff, one?.PercentOff).div(100).add(beyond(line.DiscountRate, orZero(byLaw).max(orZero(one?.DiscountRate)))).add(vatOff);
+    // What was agreed counts for as many as it was agreed for. The rest is new.
+    const kept = old ? qty.min(old.Qty) : ZERO;
+    const more = qty.sub(kept);
+    const share = kept.mul(shareBeyond(old)).add(more.mul(shareBeyond(null))).div(qty);
     const noNight = !old && isBlank(line.RoomNight) && ['Room', 'Function'].includes(line.Kind) ? gross.max(1) : ZERO;
-    const low = above((old ? listed.min(old.UnitPrice) : listed).sub(price)).mul(qty);
+    const low = above(listed.min(old?.UnitPrice ?? listed).sub(price)).mul(kept).add(above(listed.sub(price)).mul(more));
     return low.add(gross.mul(share).add(beyond(line.AmountOff, old?.AmountOff)).min(gross)).add(noNight).round(2);
   }
 
-  /** The charge of the same thing on the same bill whose price and discount this one keeps. */
+  /** A guest who stays longer keeps the price of the list they came in on, when the list went up since. A price that somebody agreed to is not carried on like that. */
+  async #floor(line, listed) {
+    const old = isBlank(line.BasedOn) || isBlank(line.RoomNight) ? null : await this.line(line.BasedOn);
+    if (old?.AtList !== 'yes' || old.Booking !== line.Booking || old.Kind !== line.Kind) return listed;
+    const [now, then] = await Promise.all([this.night(line.RoomNight), this.night(old.RoomNight)]);
+    return now.Rate && now.Rate === then.Rate && now.Breakfast === then.Breakfast ? listed.min(old.UnitPrice) : listed;
+  }
+
+  /** The charge of the same thing on the same bill whose price and discount this one keeps. What was agreed once is only kept by the line in its place. */
   async #follows(line) {
-    if (isBlank(line.BasedOn)) return null;
+    if (isBlank(line.BasedOn) || line.Replaces !== line.BasedOn) return null;
     const old = await this.line(line.BasedOn);
-    // A deduction that was agreed once is not agreed a second time: it is only kept by the line that takes its place.
-    if (line.Kind === 'Deduction' && line.Replaces !== line.BasedOn) return null;
     return ['Booking', 'Kind', 'Item', 'Package'].every((name) => (old[name] ?? '') === (line[name] ?? '')) ? old : null;
   }
 
@@ -185,9 +206,10 @@ class Book {
     const old = isBlank(line.Replaces) ? null : await this.line(line.Replaces);
     if (old && old.Package === line.Package && dec(old.UnitPrice).eq(line.UnitPrice)) return true;
     const own = [...this.made.values()];
-    const isSame = (one) => one.Package === line.Package && one.Booking === line.Booking;
+    const isSame = (one) => one.Kind === 'Package' && one.Package === line.Package && one.Booking === line.Booking;
     if (own.slice(0, own.indexOf(line)).some(isSame)) return true;
-    return (await this.#store.list('folioLine', { where: { Booking: line.Booking, Package: line.Package }, state: 'Posted', limit: 1 })).length > 0;
+    const found = await this.#store.list('folioLine', { where: { Booking: line.Booking, Kind: 'Package', Package: line.Package }, state: 'Posted' });
+    return sumOf(found, (one) => one.data.Qty).cmp(0) > 0;
   }
 
   /** A price belongs to one type of room. After a move it is kept only within that type. */

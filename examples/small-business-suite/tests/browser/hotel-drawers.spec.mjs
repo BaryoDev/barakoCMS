@@ -12,7 +12,7 @@ async function book({ page, go, button, main }, name, room) {
   await page.getByRole('heading', { name }).waitFor();
 }
 
-const pay = async ({ button, dialog, closed }) => { await button(/^Save the payment/, dialog).click(); await closed(); };
+const pay = async ({ button, dialog, closed }) => { await button(/^Exact/, dialog).click(); await button(/^Save the payment/, dialog).click(); await closed(); };
 
 await check('drawers', 'money goes into the own drawer, or into one chosen by name', async (hotel) => {
   const { page, main, dialog, keep, button, box, go, sees, closed, text } = hotel;

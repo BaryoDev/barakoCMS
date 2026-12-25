@@ -19,10 +19,10 @@ export const PEOPLE = {
 };
 
 /** goods: { key: { price, cost, opening, basic, medicine, exempt, service, reorder } }. Every price includes VAT. */
-export async function openShop({ goods, packageName = 'shop', vat = true, belowZero = 'Refuse', openingCash = 1000 } = {}) {
+export async function openShop({ goods, packageName = 'shop', vat = true, belowZero = 'Refuse', openingCash = 1000, document = packageDocument(packageName), persistence } = {}) {
   const clock = { now: manila(DAY, 9) };
   const luck = dice(7);
-  const store = new LocalStore(packageDocument(packageName), { user: { id: 'u-setup', name: 'Setup', roles: ['SuperAdmin'] }, clock: () => clock.now, selfTransitions, timeZone: 'Asia/Manila' });
+  const store = new LocalStore(document, { ...(persistence && { persistence }), user: { id: 'u-setup', name: 'Setup', roles: ['SuperAdmin'] }, clock: () => clock.now, selfTransitions, timeZone: 'Asia/Manila' });
   const places = await setUpShop(store, { day: DAY, id: luck.id, vat, belowZero, users: Object.values(PEOPLE) });
   const shop = {
     ...places, store, place: places.store, clock, luck, day: DAY, shift: null, items: {},

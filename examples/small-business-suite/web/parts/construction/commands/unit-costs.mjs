@@ -22,13 +22,15 @@ export async function saveUnitCost(store, input, ctx) {
     Output: numberFrom(input.output, 'output', 'The output') ?? 1, MinorTools: rateFrom(input.minorTools, 'minorTools', 'Minor tools'),
     Materials: lines.materials, Labour: lines.labour, Equipment: lines.equipment,
   });
+  const date = input.date ?? ctx.businessDate;
+  if (!isDay(date)) fail('Choose the date.', 'date');
   const revisions = await store.list('unitCost', { where: { Code: code } });
   const revision = Math.max(0, ...revisions.map(({ data }) => data.Revision)) + 1;
   const current = revisions.find((entry) => entry.state === 'Current');
   const id = ctx.id();
   const steps = [...(current ? [transition(current.id, 'Supersede')] : []), create('unitCost', id, {
     Code: code, Revision: revision, Name: needText(input.name, 'Write a name.', 'name'), Division: input.division, Unit: needText(input.unit, 'Write the unit.', 'unit'),
-    EffectiveDate: input.date ?? ctx.businessDate, Note: input.note, ...priced,
+    EffectiveDate: date, Note: input.note, ...priced,
   })];
   return command(ctx, input, steps, { id, revision, directCost: store.preview('unitCost', priced).DirectCost });
 }

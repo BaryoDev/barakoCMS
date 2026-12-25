@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CODES } from '../web/parts/books/chart.mjs';
 import { dated, id, isLive, make, manilaToday, move, oldDay, openBusiness } from './access-helper.mjs';
-import { taxSettings } from './books-helper.mjs';
+import { inBooks, taxSettings } from './books-helper.mjs';
 import { addDays } from '../web/shell/dates.mjs';
 import { inTurn } from '../web/parts/shared/turns.mjs';
 
@@ -133,7 +133,7 @@ test(`A line of an entry is one amount in centavos on one side, ${where}`, async
     'both sides': [line(CODES.supplies, 5, 5), line(CODES.cash, 5, 5)],
   };
   for (const [what, lines] of Object.entries(bad)) {
-    const { status, text } = await (await business()).send('Bookkeeper', [manual(lines)]);
+    const { status, text } = await (await business()).send('Bookkeeper', inBooks([manual(lines)]));
     assert.ok([400, 422].includes(status), `${what} was answered with ${status} ${text}`);
   }
   await refused('Bookkeeper', manual([line(CODES.supplies, 100.004), line(CODES.cash, 0, 100)]), /centavo/);
@@ -208,7 +208,7 @@ test(`Several small vouchers of one clerk count together, also in one save and a
   await refused('Cashier', voucher(0.01), /approv/);
 
   await leaveRoom(at, 'Cashier', LIMIT);
-  const answers = await Promise.all(Array.from({ length: 8 }, () => at.send('Cashier', voucher(600))));
+  const answers = await Promise.all(Array.from({ length: 8 }, () => at.send('Cashier', inBooks(voucher(600)))));
   assert.equal(answers.length, 8);
   assert.equal(answers.filter(({ status }) => status === 200).length, 1, JSON.stringify(answers));
   assert.ok(answers.every(({ status }) => [200, 409, 422].includes(status)), JSON.stringify(answers));
@@ -343,7 +343,7 @@ test(`A reversal has every line on the other side, ${where}`, async () => {
     'one account on both sides': [line(CODES.cash, 5000), line(CODES.supplies, 300), line(CODES.rent, 0, 5000), line(CODES.cash, 0, 300)],
   };
   for (const [what, lines] of Object.entries(wrong)) {
-    const { status, text } = await (await business()).send('Bookkeeper', [back(...lines)]);
+    const { status, text } = await (await business()).send('Bookkeeper', inBooks([back(...lines)]));
     assert.equal(status, 422, `${what} was answered with ${status} ${text}`);
     assert.match(text, /exact opposite/);
   }

@@ -4,7 +4,7 @@ import { DISCOUNT_FIELDS, lawAt } from './discounts.mjs';
 import { linesOf } from './history.mjs';
 import { taxFields } from './tax.mjs';
 
-const TAX_FIELDS = ['TaxSetting', 'PriceIncludesVat', 'VatRate', 'ServiceRate'];
+export const TAX_FIELDS = ['TaxSetting', 'PriceIncludesVat', 'VatRate', 'ServiceRate'];
 const FACTS = ['Booking', 'Kind', 'Description', 'Room', 'RoomNight', 'Item', 'Package', 'Night', 'Qty', 'UnitPrice', 'TakenFrom', 'ExemptBack'];
 
 const pick = (row, names) => Object.fromEntries(names.filter((name) => row[name] !== undefined && row[name] !== null).map((name) => [name, row[name]]));

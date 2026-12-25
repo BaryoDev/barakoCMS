@@ -36,6 +36,7 @@ async function offlineHours(hotel) {
   await closed();
   const left = (await text()).match(/Left to pay (?:PHP )?([\d,]+\.\d\d)/)[1];
   await button(/^Take payment/).click();
+  await button(/^Exact/, dialog).click();
   await button(/^Save the payment/, dialog).click();
   await closed();
   await main.getByLabel('How the total is made up').getByText(/Left to pay (?:PHP )?0\.00/).or(main.getByText('Nothing is left to pay')).first().waitFor();

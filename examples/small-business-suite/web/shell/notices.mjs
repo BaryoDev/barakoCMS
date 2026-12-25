@@ -29,6 +29,11 @@ export function makeToasts() {
     close: (id) => change((now) => now.filter((t) => t.id !== id)),
     /** News follows a person to the next screen, where a save often leads, and is gone on the one after that. */
     moved: () => change((now) => now.filter((t) => t.tone === 'bad' || !t.moved).map((t) => ({ ...t, moved: true }))),
+    /** News of an entry that was to be sent later turns into what went wrong when the server refuses it. key: the entry it is about. */
+    refused: (key, why) => {
+      const about = (toast) => toast.key === key && toast.tone !== 'bad';
+      if (list.some(about)) change((now) => now.map((toast) => (about(toast) ? { id: toast.id, tone: 'bad', key, title: `Not accepted: ${toast.title}`, detail: `${why} It is not saved on the server. Press "Not accepted" to settle it.` } : toast)));
+    },
     clear: () => change(() => []),
     list: () => list,
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },

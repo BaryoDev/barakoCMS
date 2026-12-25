@@ -1,7 +1,7 @@
 import { html, Button, Columns, DataTable, DateRange, Facts, KeyFigure, KeyFigures, Loading, Notice, Panel, SheetRows, SheetTable, Stack, Tabs, CsvExport, addDays, money, qty, showDate, useLoad, useState } from '../../../shell/kit.mjs';
 import { ReportPrint } from '../../hotel/screens/report-kit.mjs';
 import { priceHistory, stockCard } from '../reports.mjs';
-import { MOVES, Page, inLarger, plural, reasonText, useNarrow } from './common.mjs';
+import { MOVES, Page, inLarger, plural, numberColumn, reasonText, useNarrow } from './common.mjs';
 import { lastCosts, readReceipts, readStock } from './data.mjs';
 import { ItemDialog } from './item-dialog.mjs';
 import { ShortTable } from './list.mjs';
@@ -61,7 +61,7 @@ function Card({ store, ctx, navigate, params, item, row, lists, bought, lastCost
       <${Moves} key=${place} ...${{ store, ctx, item, place }} />
     <//>
     <${Panel} title="Last deliveries"><${DataTable} caption="Last deliveries" rows=${bought} onOpen=${(r) => navigate('inventory-receipt', { id: r.receipt })} empty=${{ title: 'Never bought through here', body: 'Deliveries of this item will be listed here.' }}
-      columns=${[{ key: 'number', title: 'Delivery' }, { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'supplierName', title: 'Supplier' }, { key: 'Qty', title: 'Quantity', type: 'qty' }, { key: 'Unit', title: 'Unit' }, { key: 'UnitCost', title: 'Cost each', type: 'money' }]} /><//>
+      columns=${[numberColumn('Delivery', 'number'), { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'supplierName', title: 'Supplier' }, { key: 'Qty', title: 'Quantity', type: 'qty' }, { key: 'Unit', title: 'Unit' }, { key: 'UnitCost', title: 'Cost each', type: 'money' }]} /><//>
     ${prices.length > 0 && html`<${Panel} title="Prices set before"><${ShortTable} caption="Prices set before" rows=${prices} columns=${priceColumns(item)} /><//>`}
   <//>`;
 }

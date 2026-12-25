@@ -1,6 +1,6 @@
-import { html, Screen, Button, Dialog, Facts, KeyFigure, KeyFigures, Loading, Notice, Panel, Columns, Row, Stack, StatusTag, Tabs, useAction, useLoad, useState, dec, showDate, money, qty } from '../../../shell/kit.mjs';
+import { html, Screen, Button, Dialog, Facts, KeyFigure, KeyFigures, Loading, Notice, Panel, Columns, Row, Stack, StatusTag, Tabs, useAction, useLoad, useState, dec, showDate, today, money, qty } from '../../../shell/kit.mjs';
 import { budgetVsActual, contractLedger, estimateList, projectSummary } from '../reports.mjs';
-import { Bar, COST_KINDS, ENTRY_KINDS, EstimateTag, ListTable, MEANS, ProjectTag, Steps, estimateState, isMine, percentOf } from './common.mjs';
+import { Bar, COST_KINDS, ENTRY_KINDS, EstimateTag, ListTable, MEANS, NotHere, ProjectTag, Steps, estimateState, isMine, percentOf } from './common.mjs';
 import { BudgetTable } from './budget.mjs';
 import { CostList } from './cost-list.mjs';
 import { AdvanceDialog, CollectDialog, CompleteDialog, GiveBackDialog, useProjectSteps } from './project-dialogs.mjs';
@@ -8,7 +8,9 @@ import { NewEstimate } from './estimate-form.mjs';
 import { StatementPaper, hasStatement } from './statement.mjs';
 
 async function readProject(store, id) {
-  const [entry, summary, ledger, estimates, budget] = await Promise.all([store.get(id), projectSummary(store, { project: id }), contractLedger(store, { project: id }), estimateList(store, { project: id }), budgetVsActual(store, { project: id })]);
+  const entry = id ? await store.get(id) : null;
+  if (!entry) return { isMissing: true };
+  const [summary, ledger, estimates, budget] = await Promise.all([projectSummary(store, { project: id }), contractLedger(store, { project: id }), estimateList(store, { project: id }), budgetVsActual(store, { project: id })]);
   const { contract, advance } = summary.position;
   const agreed = dec(contract).mul(dec(entry.data.AdvanceRate ?? 0)).round(2).sub(dec(advance));
   return { terms: entry.data, summary, ledger, estimates: estimates.rows, budget, agreed: agreed.cmp(0) > 0 ? agreed : null };
@@ -40,6 +42,13 @@ function OverpaidNotice({ summary: { overpaid, unbilled, state, position }, may,
   return html`<${Notice} tone="wait" title=${`The client was billed ${money(overpaid, { currency: true })} too much`} action=${may && html`<${Button} onClick=${() => show('give-back')}>Give it back<//>`}>
     ${isUndone ? `${money(unbilled, { currency: true })} of the contract is not billed yet. Bill it first if that work was done: the advance pays for it. Give back only what is left.`
     : 'The advance is more than the work still to bill and the retention together. Give the difference back to the client before the project is closed.'}<//>`;
+}
+
+/** A year typed wrong in an earlier edition. Such an entry is in no report of today, and a payment of today cannot be for it. */
+function AheadNotice({ rows }) {
+  const ahead = rows.filter((row) => row.date > today() && !row.cancelledBy && !row.cancels && !changesContract(row));
+  if (ahead.length === 0) return null;
+  return html`<${Notice} tone="wait" title="A date here is still to come">${ahead.map((row) => `${row.number} is dated ${showDate(row.date)}`).join(', ')}. Cancel it from the billings, the newest first, and enter it again with the right date.<//>`;
 }
 
 function OtherSteps({ data, next, navigate, show, steps, store }) {
@@ -131,6 +140,7 @@ function Estimates({ data, navigate, show, store }) {
 export function ProjectScreen({ store, ctx, run, navigate, params }) {
   const read = useLoad(() => readProject(store, params.id), [store, params.id]);
   if (!read.value) return html`<${Screen} title="Project"><${Loading} of=${read}>${() => null}<//><//>`;
+  if (read.value.isMissing) return html`<${NotHere} title="Project" what="project" navigate=${navigate} />`;
   return html`<${ProjectPage} ...${{ store, ctx, run, navigate }} data=${read.value} first=${params.tab} />`;
 }
 
@@ -149,6 +159,7 @@ function ProjectPage({ store, ctx, run, navigate, data, first }) {
   return html`<${Screen} title=${summary.name} sub=${html`${[summary.number, summary.client].filter(Boolean).join(', ')} <${ProjectTag} state=${summary.state} />`}
     main=${next && html`<${Button} main big busy=${act.busy} onClick=${next.go}>${next.label}<//>`} more=${html`<${OtherSteps} ...${{ data, next, navigate, show, steps, store }} />`}>
     ${data.ledger.capped && html`<${Notice} tone="wait">This project has more entries than can be read at once, so the figures are not complete.<//>`}
+    <${AheadNotice} rows=${data.ledger.rows} />
     <${OverpaidNotice} ...${{ summary, show }} may=${isMine(store, 'projectEntry')} />
     ${!['Bidding', 'Lost'].includes(summary.state) && html`<${KeyFigures} label="The project in short">
       <${KeyFigure} label="Contract" type="money" value=${position.contract} /><${KeyFigure} label="Billed" type="money" value=${position.billed} note=${`${qty(summary.percentBilled)}% of the contract`} />

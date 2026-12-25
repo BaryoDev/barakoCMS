@@ -1,6 +1,6 @@
 // What the stock screens show, put together from the reports. The figures themselves come from the reports and the ledger, never from here.
 import { ZERO, addDays, between, byId, dec, isBlank, listAll, orZero, stored, sumOf } from '../commands/common.mjs';
-import { movements, onHand } from '../ledger.mjs';
+import { CORRECTIONS, movements, onHand, withoutCounterpart } from '../ledger.mjs';
 import { payables, purchaseOrders, reorder, stockOnHand } from '../reports.mjs';
 import { inLarger, readLists } from './common.mjs';
 
@@ -111,21 +111,23 @@ export async function readSuppliers(store, ctx) {
   return { rows: rows.sort((a, b) => a.Name.localeCompare(b.Name)), seesMoney: Boolean(owed), capped: Boolean(owed?.capped || orders.capped) };
 }
 
-/** Counts and adjustments of these days: `papers` one row for each time somebody saved, `lines` one row for each item. */
+/** Counts, adjustments and what was taken for use on these days, and what names something that is not there: `papers` one row for each time somebody saved, `lines` one row for each item. */
 export async function readAdjustments(store, { from, to }) {
   const [moves, counts, items, places, staff, notes] = await Promise.all([
     movements(store, { from, to }), between(store, 'stockCount', { from, to }), listAll(store, 'item'), listAll(store, 'location'), listAll(store, 'staff'), store.can('read', 'auditNote') ? listAll(store, 'auditNote') : [],
   ]);
   const [item, place, person, count] = [items, places, staff, counts].map(byId);
+  const alone = await withoutCounterpart(store, moves);
+  const signedIn = new Map(staff.filter((row) => row.UserId).map((row) => [row.UserId, row]));
   const said = new Map(notes.filter((note) => note.SubjectId).map((note) => [note.SubjectId, note]));
-  const lines = moves.filter((move) => ['Adjust', 'Count'].includes(move.kind)).map((move) => {
+  const lines = moves.filter((move) => CORRECTIONS.has(move.kind) || alone.has(move.id)).map((move) => {
     const source = move.kind === 'Count' ? count.get(move.parent) : null;
     const note = said.get(source?.id ?? move.id);
     const cost = move.qty.isZero() ? ZERO : move.value.div(move.qty).round(4);
     return {
-      id: move.id, paper: source?.id ?? `${move.at}|${move.location}|${move.reason}|${move.note}`, date: move.date, at: move.at, kind: move.kind, number: source?.Number ?? '', reason: move.reason, note: source ? [source.Note, note?.Detail].filter(Boolean).join('. ') : move.note,
+      id: move.id, paper: source?.id ?? `${alone.has(move.id) ? move.id : ''}${move.kind}|${move.at}|${move.location}|${move.reason}|${move.note}`, date: move.date, at: move.at, kind: move.kind, alone: alone.has(move.id), number: source?.Number ?? '', reason: move.reason, note: source ? [source.Note, note?.Detail].filter(Boolean).join('. ') : move.note,
       itemId: move.item, code: item.get(move.item)?.Code ?? '', name: item.get(move.item)?.Name ?? '', unit: item.get(move.item)?.Unit ?? '', place: place.get(move.location)?.Name ?? '',
-      before: move.after.sub(move.qty).toNumber(), after: move.after.toNumber(), qty: move.qty.toNumber(), cost: cost.toNumber(), value: stored(move.value), person: person.get(source?.CountedBy ?? note?.Staff)?.Name ?? '',
+      before: move.after.sub(move.qty).toNumber(), after: move.after.toNumber(), qty: move.qty.toNumber(), cost: cost.toNumber(), value: stored(move.value), person: (person.get(source?.CountedBy ?? note?.Staff) ?? signedIn.get(move.by))?.Name ?? '',
     };
   }).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
   const papers = [...groupBy(lines, (line) => line.paper)].map(([id, list]) => ({ ...list[0], id, person: list.find((line) => line.person)?.person ?? '', count: list.length, value: stored(sumOf(list, 'value')), lines: list }));

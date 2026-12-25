@@ -72,7 +72,7 @@ function CardStep(props) {
     ${law && kind !== 'Athlete' && above(catalog.settings.BasicWeeklyCap) && html`<${Checkbox} label="The booklet shows basic goods bought in other shops this week" value=${v.elsewhere} onValue=${(elsewhere) => form.set({ elsewhere })} />
       ${v.elsewhere && html`<${MoneyInput} label="Amount already used this week" required min="0" ...${form.field('usedElsewhere')} />`}`}
     ${sums.error && html`<p class="hint">${sums.error}</p>`}
-    ${sums.lines && html`<${Panel} title="How it is worked out"><${Explained} lines=${sums.lines} law=${law} cap=${catalog.settings.BasicWeeklyCap} saysVat=${saysVat(catalog, sums.lines)} />${(sums.warnings ?? []).map((text) => html`<${Notice} key=${text} tone="info">${text}<//>`)}<//>`}
+    ${sums.lines && html`<${Panel} title="How it is worked out"><${Explained} lines=${sums.lines} law=${law} cap=${catalog.settings.BasicWeeklyCap} basicRate=${catalog.settings.BasicRate} saysVat=${saysVat(catalog, sums.lines)} />${(sums.warnings ?? []).map((text) => html`<${Notice} key=${text} tone="info">${text}<//>`)}<//>`}
   <//><//><//>`;
 }
 
@@ -87,7 +87,7 @@ const total = (lines, field) => sum(lines.map((l) => l[field]));
 const percentOf = (rate) => `${qty(dec(rate).mul(100))}%`;
 
 /** The sum in the words a cashier can read out. */
-function Explained({ lines, law, cap, saysVat: hasVat }) {
+function Explained({ lines, law, cap, basicRate, saysVat: hasVat }) {
   const full = lines.filter((l) => above(l.DiscountRate));
   const basic = lines.filter((l) => above(l.BasicCovered));
   const rest = lines.filter((l) => !full.includes(l) && !basic.includes(l));
@@ -101,7 +101,7 @@ function Explained({ lines, law, cap, saysVat: hasVat }) {
   const cut = total(basic, 'OtherDiscount');
   return html`<${Stack} tight>
     ${full.length > 0 && html`<p><strong>Medicines and other goods with the full discount.</strong> ${names(full)}: ${money(total(full, 'Gross'))}. ${above(lessVat) ? `The VAT of ${money(lessVat)} comes off first, which leaves ${money(without)}. ` : ''}Then ${percentOf(full[0].DiscountRate)} of ${money(without)} comes off: ${money(total(full, 'StatutoryDiscount'))}.</p>`}
-    ${basic.length > 0 && html`<p><strong>Basic goods.</strong> ${names(basic)}: ${percentOf(cut.div(covered).round(4))} of ${money(covered)} comes off: ${money(cut)}. ${hasVat ? 'The VAT stays in. ' : ''}One ID gets this on ${money(cap)} of goods a week.</p>`}
+    ${basic.length > 0 && html`<p><strong>Basic goods.</strong> ${names(basic)}: ${percentOf(basicRate)} of ${money(covered)} comes off: ${money(cut)}. ${hasVat ? 'The VAT stays in. ' : ''}One ID gets this on ${money(cap)} of goods a week.</p>`}
     ${rest.length > 0 && html`<p><strong>No discount by law.</strong> ${names(rest)}.</p>`}
     <${Sums} rows=${[['Before discount', gross], !lessVat.isZero() && ['VAT taken off', lessVat.neg()], ['Discount', pays.sub(gross).add(lessVat)], ['To pay', pays, 'total']]} />
     ${!below(pays.sub(gross)) && html`<p class="hint">Nothing on the sale has this discount yet. It counts for goods added later.</p>`}

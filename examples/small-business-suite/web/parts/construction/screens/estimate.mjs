@@ -1,16 +1,18 @@
-import { html, Screen, Button, Checkbox, Columns, DataTable, DateInput, Dialog, Empty, Form, Loading, Notice, Panel, QuantityInput, Row, Stack, checkQuantity, dec, money, qty, showDate, useAction, useConfirm, useEffect, useForm, useLoad, useState } from '../../../shell/kit.mjs';
+import { html, Screen, Button, Checkbox, Columns, DataTable, DateInput, Dialog, Empty, Form, Loading, Notice, Panel, QuantityInput, Row, Stack, checkQuantity, dec, money, qty, showDate, today, useAction, useConfirm, useEffect, useForm, useLoad, useState } from '../../../shell/kit.mjs';
 import { acceptEstimate, declineEstimate, dropEstimate, removeItem, reviseEstimate, sendEstimate } from '../commands.mjs';
 import { estimateSheet } from '../reports.mjs';
 import { copyLeft } from '../commands/estimate-copies.mjs';
 import { advanceNotice } from '../commands/estimates.mjs';
-import { Bar, EstimateTag, Steps, isMine, php, rateOf } from './common.mjs';
+import { Bar, EstimateTag, NotHere, Steps, isMine, php, rateOf } from './common.mjs';
 import { RatesDialog } from './estimate-form.mjs';
 import { copyRest, priceSteps } from './estimate-steps.mjs';
 import { ItemDialog, ratesOf } from './item-dialog.mjs';
 import { QuotationPaper } from './quotation.mjs';
 
 async function readEstimate(store, id) {
-  const [entry, sheet, costs] = await Promise.all([store.get(id), estimateSheet(store, { estimate: id }), store.list('unitCost', { state: 'Current' })]);
+  const entry = id ? await store.get(id) : null;
+  if (!entry) return { isMissing: true };
+  const [sheet, costs] = await Promise.all([estimateSheet(store, { estimate: id }), store.list('unitCost', { state: 'Current' })]);
   const missing = entry.state === 'Draft' ? await copyLeft(store, entry) : null;
   return { entry, sheet, missing, unitCosts: [...costs].sort((a, b) => a.data.Name.localeCompare(b.data.Name)) };
 }
@@ -57,7 +59,7 @@ function AcceptDialog({ ctx, run, sheet, onClose, onSaved }) {
   const percent = (name, label, hint) => html`<${QuantityInput} label=${label} hint=${hint} unit="%" places=${2} max=${100} ...${form.field(name)} />`;
   return html`<${Dialog} open title=${isContract ? 'The client accepts' : 'The client accepts the change'} onClose=${onClose}><${Form} form=${form} submitLabel=${isContract ? 'Sign the contract' : 'Add it to the contract'} onCancel=${onClose}>
     <p>${sheet.title}, <strong>${php(sheet.totals.total)}</strong></p>
-    <${DateInput} label=${isContract ? 'Contract signed on' : 'Accepted on'} required ...${form.field('date')} />
+    <${DateInput} label=${isContract ? 'Contract signed on' : 'Accepted on'} required max=${today()} ...${form.field('date')} />
     ${isContract && html`${percent('retention', 'Retention', 'The share of each billing the client keeps until the work is finished.')}
       ${percent('advance', 'Advance payment', 'The share of the contract paid before the work starts. Empty means none.')}
       ${dec(rateOf(form.values.advance)).isZero() ? null : html`<${Checkbox} label="Take back the same share from each billing" ...${form.field('same')} />${!form.values.same && percent('recovery', 'Taken back from each billing', '')}`}
@@ -88,6 +90,7 @@ function Items({ sheet, draft, onAdd, onChange, onRemove }) {
 export function EstimateScreen({ store, ctx, run, navigate, params }) {
   const read = useLoad(() => readEstimate(store, params.id), [store, params.id]);
   if (!read.value) return html`<${Screen} title="Quotation"><${Loading} of=${read}>${() => null}<//><//>`;
+  if (read.value.isMissing) return html`<${NotHere} title="Quotation" what="quotation" navigate=${navigate} />`;
   return html`<${EstimatePage} key=${params.id} ...${{ store, ctx, run, navigate }} data=${read.value} fill=${params.fill === '1'} />`;
 }
 

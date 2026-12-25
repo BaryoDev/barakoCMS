@@ -1,5 +1,5 @@
 // What is asked before something changes on a project: a payment, the advance, the end of the work, and what follows it.
-import { html, Dialog, Form, MoneyInput, Choice, TextInput, DateInput, Notice, useForm, useConfirm, checkMoney, dec, showDate } from '../../../shell/kit.mjs';
+import { html, Dialog, Form, MoneyInput, Choice, TextInput, DateInput, Notice, useForm, useConfirm, checkMoney, dec, showDate, today } from '../../../shell/kit.mjs';
 import { billAdvance, cancelEntry, closeProject, collect, completeProject, giveBack, loseProject, releaseRetention, reopenProject, resumeProject } from '../commands.mjs';
 import { CashDrawer, useShift } from './cash.mjs';
 import { MEANS, Steps, optionsOf, php, typed } from './common.mjs';
@@ -24,7 +24,7 @@ export function CollectDialog({ store, ctx, run, project, owed, onClose }) {
     <${Choice} label="Paid by" required options=${optionsOf(MEANS)} ...${form.field('method')} />
     <${CashDrawer} drawer=${drawer} means=${method} into />
     <${TextInput} label="Cheque or reference number" ...${form.field('reference')} />
-    <${DateInput} label="Date received" required ...${form.field('date')} />
+    <${DateInput} label="Date received" required max=${today()} ...${form.field('date')} />
   <//><//>`;
 }
 
@@ -46,7 +46,7 @@ export function GiveBackDialog({ store, ctx, run, project, overpaid, owed, onClo
     <${Steps} label="What is paid out" rows=${[dec(owed).cmp(0) > 0 && { label: 'Taken off what the client still owes', value: back.min(dec(owed)) }, { label: 'Paid out', value: paid, strong: true }]} />
     ${!paid.isZero() && html`<${Choice} label="Paid by" required options=${optionsOf(MEANS)} ...${form.field('method')} /><${CashDrawer} drawer=${drawer} means=${form.values.method} />
       <${TextInput} label="Cheque or reference number" ...${form.field('reference')} />`}
-    <${DateInput} label="Date" required ...${form.field('date')} />
+    <${DateInput} label="Date" required max=${today()} ...${form.field('date')} />
   <//><//>`;
 }
 
@@ -60,7 +60,7 @@ export function AdvanceDialog({ ctx, run, project, agreed, onClose }) {
   });
   return html`<${Dialog} open title="Bill the advance payment" onClose=${onClose}><${Form} form=${form} submitLabel="Bill the advance" onCancel=${onClose}>
     <${MoneyInput} label="Amount" hint="As agreed in the contract. It is taken back little by little from the progress billings." required ...${form.field('amount')} />
-    <${DateInput} label="Date" required ...${form.field('date')} />
+    <${DateInput} label="Date" required max=${today()} ...${form.field('date')} />
   <//><//>`;
 }
 
@@ -73,7 +73,7 @@ export function CompleteDialog({ ctx, run, project, onClose }) {
     },
   });
   return html`<${Dialog} open title="Mark the work as finished" size="small" onClose=${onClose}><${Form} form=${form} submitLabel="The work is finished" onCancel=${onClose}>
-    <${DateInput} label="Finished on" required ...${form.field('date')} />
+    <${DateInput} label="Finished on" required max=${today()} ...${form.field('date')} />
   <//><//>`;
 }
 
@@ -103,6 +103,6 @@ export function useProjectSteps({ run, project, act }) {
     reopen: step({ title: `Open ${project.name} again?`, body: 'Billings, payments and costs can then be posted to it until it is closed again.', confirmLabel: 'Open it again', reason: 'Why is it opened again?' }, reopenProject, of, { title: `${project.name} is open again` }),
     lose: step({ title: 'The bid was not won?', body: 'The project moves to the closed list with its quotations.', confirmLabel: 'It was not won', danger: true, reason: 'Why was it not won?' }, loseProject, of, { title: `${project.name} is marked as not won` }),
     resume: step({ title: 'Go on with the work?', body: 'The project becomes ongoing again.', confirmLabel: 'Go on', reason: 'Why does the work go on?' }, resumeProject, of, { title: `${project.name} is ongoing again` }),
-    cancel: (entry) => step({ title: `Cancel ${entry.number}?`, body: `${entry.description} of ${showDate(entry.date)}. An entry with the opposite amounts is posted today and both stay in the list.`, confirmLabel: 'Cancel it', danger: true, reason: 'Why is it cancelled?' }, cancelEntry, { entry: entry.id }, { title: `${entry.number} is cancelled`, detail: 'What the client owes is worked out again.' }),
+    cancel: (entry) => step({ title: `Cancel ${entry.number}?`, body: `${entry.description} of ${showDate(entry.date)}. An entry with the opposite amounts is posted ${entry.date > today() ? 'on the same date' : 'today'} and both stay in the list.`, confirmLabel: 'Cancel it', danger: true, reason: 'Why is it cancelled?' }, cancelEntry, { entry: entry.id }, { title: `${entry.number} is cancelled`, detail: 'What the client owes is worked out again.' }),
   };
 }

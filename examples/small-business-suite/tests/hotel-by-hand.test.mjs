@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mirrorId } from '../web/parts/hotel/commands/lines.mjs';
 import { dayEntry } from '../web/parts/hotel/commands/posting.mjs';
-import { inTurn } from '../web/parts/shared/turns.mjs';
+import { inBooksTurn, inTurn } from '../web/parts/shared/turns.mjs';
 import { CLERK, Hotel, OWNER, SUPERVISOR, day, refused } from './hotel-helper.mjs';
 
 const CASHIER = { id: '10000000-0000-4000-8000-000000000004', name: 'Cam Dizon', role: 'Cashier', roles: ['Cashier'] };
@@ -126,7 +126,7 @@ test('The desk cannot make up a hotel day, and one made up in the office is put 
   const hotel = await open();
   await hotel.pay(hotel.booking, 3040);
   const made = { BusinessDate: day(0), Period: day(0).slice(0, 7), Key: `hotel:${day(0)}:1`, SourceId: `hotel:${day(0)}`, Origin: 'Hotel', Description: 'Made up', Lines: [{ Account: '1010', Debit: 5000, Credit: 0 }, { Account: '4010', Debit: 0, Credit: 5000 }] };
-  const post = () => hotel.store.batch([{ op: 'create', contentType: 'journal', id: crypto.randomUUID(), data: made }], { key: crypto.randomUUID() });
+  const post = () => hotel.store.batch(inBooksTurn({ id: () => crypto.randomUUID() }, [{ op: 'create', contentType: 'journal', id: crypto.randomUUID(), data: made }]), { key: crypto.randomUUID() });
   for (const user of [CLERK, CASHIER]) await said((hotel.as(user), post()), 403, /./);
   await (hotel.as(BOOKKEEPER), post());
   assert.equal(await hotel.inBooks('1010', day(0)), 5000);

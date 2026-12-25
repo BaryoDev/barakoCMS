@@ -68,7 +68,7 @@ test('Stock on hand cannot be typed over or moved without a line that says why',
   shop.store.user = { id: 'u-any', roles: ['SuperAdmin'] };
   await assert.rejects(shop.store.update(level.id, { Item: level.Item, Location: level.Location }), { status: 403 });
   await assert.rejects(shop.store.batch([{ op: 'create', contentType: 'stockLevel', id: crypto.randomUUID(), data: { Item: level.Item, Location: shop.warehouse, Before: 50 } }]), { status: 422 });
-  await assert.rejects(shop.store.batch([move('Issue', { MoveQty: 1 }), move('Settle')]), { status: 400 });
+  await assert.rejects(shop.store.batch([move('Issue', { MoveQty: 1 }), move('Settle')]), { status: 422 });
   await shop.store.batch([move('Issue', { MoveQty: 1 })]);
   assert.equal((await checkStock(shop.store)).rows.length, 1); // the check finds a level that was moved outside the program
 });
@@ -102,7 +102,7 @@ test('A count posts only the differences, and goods sold after counting are not 
   const count = await shop.as('clerk').run(stock.recordCount, { countedBy: shop.staff['Stock clerk'], lines: [{ item: shop.items.soap, counted: 8 }, { item: shop.items.mug, counted: 5 }, { item: shop.items.cup, counted: 4 }] });
   assert.equal(count.differences, 2);
   await sell(shop, 3);
-  await assert.rejects(shop.as('clerk').run(stock.postCount, { count: count.id }), { status: 403 });
+  await refuses(shop.as('clerk').run(stock.postCount, { count: count.id }), /posted by the owner or a supervisor/);
   const posted = await shop.as('owner').run(stock.postCount, { count: count.id });
   assert.deepEqual([posted.posted, posted.left], [2, 0]);
   assert.deepEqual([(await shop.onHand('soap')).qty, (await shop.onHand('mug')).qty, (await shop.onHand('cup')).qty], [5, 5, 4]);

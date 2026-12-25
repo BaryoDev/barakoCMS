@@ -11,7 +11,7 @@ const DELIVERY = { to: ' 12 Mabini Street, Sample Town ', on: '2026-07-08', note
 
 async function shopWithCustomer() {
   const shop = await openShop({ goods: GOODS });
-  const customer = await shop.add('customer', { LastName: 'Digal', FirstName: 'Marites', Address: 'Loboc' });
+  const customer = await shop.add('customer', { LastName: 'Digal', FirstName: 'Marites', Address: 'Loboc', CreditLimit: 5000 });
   shop.as('cashier');
   return { shop, customer };
 }

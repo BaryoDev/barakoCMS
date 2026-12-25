@@ -1,6 +1,7 @@
 // Journal entries: by hand, reversed, and the balances a business starts with.
 import { CODES } from '../chart.mjs';
-import { ZERO, amount, cents, command, compare, create, dated, fail, find, isBlank, moneyFrom, needText, openDate, textOf, vatClaimOn } from './common.mjs';
+import { isDay } from '../../../shell/dates.mjs';
+import { ZERO, amount, cents, command, compare, create, dateToUndo, dated, fail, find, isBlank, moneyFrom, needText, pastDate, textOf, vatClaimOn } from './common.mjs';
 
 const MAX_LINES = 200;
 const PARTS = { Hotel: 'the hotel part', Till: 'the till', Stock: 'the stock part', Purchase: 'the purchasing part', Project: 'the project part' };
@@ -51,7 +52,7 @@ function typedLine(line) {
 
 /** { date, description, lines: [{ account, debit, credit, memo, party, project, fund }] } */
 export async function postEntry(store, input, ctx) {
-  const date = await openDate(store, input, ctx);
+  const date = await pastDate(store, input, ctx);
   const description = needText(input.description, 'Write what this entry is for.', 'description');
   const lines = (input.lines ?? []).map(typedLine);
   await checkCodes(store, lines.map((line) => line.Account), lines.map((line) => line.Fund));
@@ -76,13 +77,14 @@ export function refuseBeforeClosedYear(entries, year, field) {
 export async function reverseEntry(store, input, ctx) {
   const entry = await find(store, 'journal', input.entry, 'Choose the entry to reverse.', 'entry');
   const { data } = entry;
-  if (PARTS[data.Origin]) fail(`This entry was posted by ${PARTS[data.Origin]}. Correct it there, then post the day again.`, 'entry');
+  // The day posting of a part never comes to a day that does not exist, so nothing else can take such an entry back.
+  if (PARTS[data.Origin] && isDay(data.BusinessDate)) fail(`This entry was posted by ${PARTS[data.Origin]}. Correct it there, then post the day again.`, 'entry');
   if (data.Origin === 'Cash' && (await store.get(data.SourceId))?.state !== 'Voided') fail('This entry belongs to a cash voucher or a bank deposit. Void that instead.', 'entry');
   if (data.Reverses) fail('This entry is itself a reversal. Post the right entry instead.', 'entry');
   const reason = needText(input.reason, 'Write the reason.', 'reason');
   if (data.Origin === 'Closing') refuseBeforeClosedYear(await store.list('journal'), data.BusinessDate.slice(0, 4), 'entry');
   // Dated in another year, the reversal of a year end would leave last year's income in this year's reports.
-  const date = await openDate(store, data.Origin === 'Closing' ? { date: data.BusinessDate } : input, ctx);
+  const date = await dateToUndo(store, data.BusinessDate, data.Origin === 'Closing' ? { date: data.BusinessDate } : input, ctx);
   if (date < data.BusinessDate) fail('The reversal cannot be dated before the entry it reverses.', 'date');
   const id = ctx.id();
   return command(ctx, input, [await reversal(store, entry, { id, date, reason })], { id, date });
@@ -99,7 +101,7 @@ export async function reversal(store, entry, { id, date, reason }) {
 
 /** { date, lines: [{ account, debit, credit, party, fund }], balanceTo }: what is left over goes to the owner's capital. */
 export async function openingBalances(store, input, ctx) {
-  const date = await openDate(store, input, ctx);
+  const date = await pastDate(store, input, ctx);
   const held = (await store.list('journal', { where: { Origin: 'Opening' } })).sort((a, b) => compare(a.createdAt, b.createdAt));
   const reversed = new Set(held.map(({ data }) => data.Reverses));
   const standing = held.find((entry) => !entry.data.Reverses && !reversed.has(entry.id));

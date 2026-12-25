@@ -14,7 +14,7 @@ const SOURCES = [
 const asMove = ({ type, at, kind, parent }) => (row) => ({
   id: row.id, type, kind: kind(row), at: at(row), date: row.BusinessDate, item: row.Item, location: row.Location, level: row.Level, seq: row.StockSeq, parent: parent(row),
   qty: dec(row.StockQty), value: orZero(row.StockValue).add(orZero(row.CostFix)), costFix: orZero(row.CostFix), after: dec(row.StockAfter), valueAfter: dec(row.ValueAfter),
-  note: row.Note ?? '', reason: row.Reason ?? '',
+  note: row.Note ?? '', reason: row.Reason ?? '', source: row.SourceId ?? null, by: row.EnteredBy ?? null,
 });
 
 /** Movements of one level, or of every level dated within { from, to }. */
@@ -24,6 +24,55 @@ export async function movements(store, { level, from, to }) {
     return { capped: rows.capped, rows: rows.filter((row) => row.Level).map(asMove(source)) };
   }));
   return Object.assign(lists.flatMap(({ rows }) => rows), { capped: lists.some(({ capped }) => capped) });
+}
+
+/** Kinds that change the stock without a sale, a delivery or another place. */
+export const CORRECTIONS = new Set(['Adjust', 'Count', 'Issue', 'IssueBack']);
+const PAIRS = { TransferOut: 'TransferIn', TransferIn: 'TransferOut', ConvertOut: 'ConvertIn', ConvertIn: 'ConvertOut' };
+const LEAVES = new Set(['TransferOut', 'ConvertOut', 'Issue']);
+const COMES = new Set(['Opening', 'TransferIn', 'ConvertIn', 'IssueBack', 'SaleVoid']);
+
+/**
+ * The ids of movements that say they belong to something that is not there: a transfer that arrived nowhere or twice, a voided sale nobody voided. The
+ * rules refuse these now, but an older edition let them in, and nobody would look for goods that left as an opening stock.
+ */
+export async function withoutCounterpart(store, moves) {
+  const told = moves.filter((move) => move.type === 'stockMove');
+  const read = new Map();
+  const once = (id, ask) => read.get(id) ?? read.set(id, ask()).get(id);
+  const entry = (id) => once(id, () => store.get(id));
+  const siblings = (id) => once(`of ${id}`, async () => (await listAll(store, 'stockMove', { where: { SourceId: id } })).map(asMove(SOURCES[0])).reverse());
+  const checks = await Promise.all(told.map(async (move) => ((await isExplained(store, move, { entry, siblings })) ? null : move.id)));
+  return new Set(checks.filter(Boolean));
+}
+
+async function isExplained(store, move, { entry, siblings }) {
+  const { kind, qty, source } = move;
+  if ((LEAVES.has(kind) && qty.cmp(0) > 0) || (COMES.has(kind) && qty.cmp(0) < 0)) return false;
+  if (kind === 'Opening') return Number(move.seq) <= 1;
+  if (kind === 'Issue') return !source || (has(store, 'project') && (!store.can('read', 'project') || (await entry(source))?.type.toLowerCase() === 'project'));
+  if (PAIRS[kind]) return Boolean(source) && pairOf(move, await siblings(source));
+  if (kind === 'IssueBack') return Boolean(source) && withinTaken(move, await siblings(source), (await entry(source))?.data);
+  if (kind === 'SaleVoid') return Boolean(source) && broughtBack(store, move, await siblings(source), entry);
+  return true;
+}
+
+/** Matches what left with what arrived, one for one, in the order they were written. */
+function pairOf(move, all) {
+  const isTransfer = move.kind.startsWith('Transfer');
+  const same = (kind) => all.filter((other) => other.kind === kind && (!isTransfer || (other.item === move.item && other.qty.abs().eq(move.qty.abs()))));
+  return same(move.kind).findIndex((other) => other.id === move.id) < same(PAIRS[move.kind]).length;
+}
+
+const upTo = (move, all) => sumOf(all.slice(0, all.findIndex((other) => other.id === move.id) + 1), 'qty');
+const withinTaken = (move, all, taken) => taken?.Kind === 'Issue' && upTo(move, all.filter((other) => other.kind === 'IssueBack')).add(taken.StockQty).cmp(0) <= 0;
+
+async function broughtBack(store, move, all, entry) {
+  if (!has(store, 'sale')) return false;
+  if (!store.can('read', 'sale') || !store.can('read', 'saleLine')) return true;
+  if ((await entry(move.source))?.state !== 'Voided') return false;
+  const sold = sumOf(await listAll(store, 'saleLine', { where: { Sale: move.source, Level: move.level } }), 'StockQty');
+  return upTo(move, all.filter((other) => other.kind === 'SaleVoid' && other.level === move.level)).add(sold).cmp(0) <= 0;
 }
 
 /** What a level holds. A movement that was started and never told why is not counted, because the next one undoes it. */

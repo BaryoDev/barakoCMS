@@ -4,7 +4,9 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { HOTEL_REASONS } from '../web/compare/explain/hotel-reasons.mjs';
+import { REFUSED_REASONS } from '../web/compare/explain/refused.mjs';
 import { REASON_TEXTS } from '../web/compare/explain/shop-reasons.mjs';
+import { FACTS_NO_FIGURE } from './differences/facts.mjs';
 import { HOTEL_GROUPS, HOTEL_NO_FIGURE } from './differences/hotel.mjs';
 import { SHOP_GROUPS, SHOP_NO_FIGURE } from './differences/shop.mjs';
 
@@ -17,6 +19,8 @@ export const PARTS = [
   { name: 'Hotel', groups: HOTEL_GROUPS, noFigure: HOTEL_NO_FIGURE, reasons: single(HOTEL_REASONS) },
   { name: 'Shop', groups: SHOP_GROUPS, noFigure: SHOP_NO_FIGURE, reasons: single(REASON_TEXTS) },
 ];
+/** The same in the hotel and in the shop. */
+export const REFUSED = { name: 'Facts', groups: [], noFigure: FACTS_NO_FIGURE, reasons: REFUSED_REASONS };
 
 /** Every entry once, and an error when a reason has no entry or an entry has no reason. */
 export function entriesOf({ name, groups, noFigure, reasons }) {
@@ -88,7 +92,7 @@ function withoutFigure(parts) {
 
 export function differencesPage() {
   const parts = PARTS.map((part) => ({ ...part, entries: entriesOf(part) }));
-  return `${[INTRO, askFirst(parts), ...parts.map(partOf), withoutFigure(parts)].join('\n').trimEnd()}\n`;
+  return `${[INTRO, askFirst(parts), ...parts.map(partOf), withoutFigure([...parts, { ...REFUSED, entries: entriesOf(REFUSED) }])].join('\n').trimEnd()}\n`;
 }
 
 export const pageIsCurrent = () => readFileSync(TARGET, 'utf8') === differencesPage();

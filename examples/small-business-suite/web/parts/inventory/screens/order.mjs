@@ -1,8 +1,9 @@
 import { html, Button, DataTable, Facts, Loading, Notice, Panel, SheetRows, SheetTable, Stack, money, qty, showDate, sum, useAction, useConfirm, useLoad, useState } from '../../../shell/kit.mjs';
 import { ReportPrint } from '../../hotel/screens/report-kit.mjs';
 import { staffOf } from '../../hotel/commands/rooms.mjs';
+import { approver } from './together.mjs';
 import { approveOrder, cancelOrder, closeOrder } from '../commands.mjs';
-import { OrderTag, Page, nameIn, orderStatus, plural } from './common.mjs';
+import { OrderTag, Page, nameIn, orderStatus, plural, NO_NUMBER, named, numberColumn, theOne, TheOne } from './common.mjs';
 import { readOrder } from './data.mjs';
 import { NewOrder } from './order-form.mjs';
 
@@ -31,9 +32,9 @@ function OneOrder({ store, ctx, run, navigate, params }) {
     const yes = await ask({ title, body, confirmLabel: label, danger: true, reason: 'Why?' });
     if (yes) await go(() => run(command, { order: order.id, reason: yes.reason }, { saved: done }));
   };
-  const cancel = () => end(cancelOrder, `Cancel order ${order.Number}?`, 'Nothing was received. It stays in the list as cancelled.', 'Cancel the order', `Order ${order.Number} is cancelled`);
-  const close = () => end(closeOrder, `Close order ${order.Number}?`, 'What was received stays. What has not come is no longer expected.', 'Close the order', `Order ${order.Number} is closed`);
-  const approve = () => go(async () => run(approveOrder, { order: order.id, approvedBy: (await staffOf(store, ctx))?.id }, { saved: { title: `Order ${order.Number} is approved`, detail: 'It can now be sent and received. To stop it, cancel it before anything comes.' } }));
+  const cancel = () => end(cancelOrder, `Cancel ${theOne('order', order.Number)}?`, 'Nothing was received. It stays in the list as cancelled.', 'Cancel the order', `${TheOne('Order', order.Number)} is cancelled`);
+  const close = () => end(closeOrder, `Close ${theOne('order', order.Number)}?`, 'What was received stays. What has not come is no longer expected.', 'Close the order', `${TheOne('Order', order.Number)} is closed`);
+  const approve = () => go(async () => run(approveOrder, { order: order.id, approvedBy: approver(await staffOf(store, ctx), ctx) }, { saved: { title: `${TheOne('Order', order.Number)} is approved`, detail: 'It can now be sent and received. To stop it, cancel it before anything comes.' } }));
   const copy = () => navigate('inventory-order', { copy: { from: order.Number, supplier: order.Supplier, place: order.Location, terms: order.TermsDays, note: order.Note, lines: order.lines.map((line) => ({ item: line.Item, unit: line.Unit, qty: line.Qty, cost: line.UnitCost })) } });
   const main = order.state === 'Draft' && may('Approve') ? html`<${Button} main icon="check" busy=${busy} onClick=${approve}>Approve the order<//>`
     : order.state === 'Approved' && store.can('create', 'receipt') && html`<${Button} main icon="stock" hotkey="F2" onClick=${() => navigate('inventory-receive', { id: order.id })}>Receive a delivery<//>`;
@@ -42,7 +43,7 @@ function OneOrder({ store, ctx, run, navigate, params }) {
     ${order.state === 'Draft' && may('Cancel') && html`<${Button} danger busy=${busy} onClick=${cancel}>Cancel the order<//>`}
     ${order.state === 'Approved' && !came && may('Withdraw') && html`<${Button} danger busy=${busy} onClick=${cancel}>Cancel the order<//>`}
     ${order.state === 'Approved' && came && may('Close') && html`<${Button} busy=${busy} onClick=${close}>Close the order<//>`}`;
-  return html`<${Page} title=${`Order ${order.Number}`} sub=${html`${order.supplierName} <${OrderTag} order=${order} />`} main=${main} more=${more}>
+  return html`<${Page} title=${named('Order', order.Number)} sub=${html`${order.supplierName} <${OrderTag} order=${order} />`} main=${main} more=${more}>
     <${Stack}>
       ${order.state === 'Draft' && !may('Approve') && html`<${Notice} tone="wait" title="It waits for approval">The owner or a supervisor opens it and presses Approve. Then goods can be received.<//>`}
       ${orderStatus(order) === 'Part' && html`<${Notice} tone="info" title=${`${plural(order.lines.filter((line) => line.left > 0).length, 'item')} still to come`}>Receive the next delivery on this same order. If the rest will not come, close the order.<//>`}
@@ -51,7 +52,7 @@ function OneOrder({ store, ctx, run, navigate, params }) {
       ${order.Note && html`<${Notice} title="Note for the supplier">${order.Note}<//>`}
       <${Panel} title="Items"><${DataTable} caption="Items of the order" columns=${lineColumns(order)} rows=${order.lines} /><//>
       ${['Approved', 'Closed'].includes(order.state) && html`<${Panel} title="Deliveries"><${DataTable} caption="Deliveries of this order" rows=${receipts} onOpen=${(r) => navigate('inventory-receipt', { id: r.id })} empty=${{ title: 'Nothing was received yet', body: 'Each delivery is listed here, and what is still to come goes down.' }}
-        columns=${[{ key: 'Number', title: 'Delivery' }, { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'SupplierInvoice', title: 'Their number' }, { key: 'receivedBy', title: 'Received by' }, { key: 'total', title: 'Total', type: 'money', total: true }]} /><//>`}
+        columns=${[numberColumn('Delivery'), { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'SupplierInvoice', title: 'Their number' }, { key: 'receivedBy', title: 'Received by' }, { key: 'total', title: 'Total', type: 'money', total: true }]} /><//>`}
     <//>
     ${printing && html`<${OrderPrint} ...${{ store, ctx, order, lists }} onClose=${() => setPrinting(false)} />`}
   <//>`;
@@ -64,7 +65,7 @@ function OrderPrint({ store, ctx, order, lists, onClose }) {
   const place = lists.places.find((p) => p.id === order.Location) ?? {};
   const rows = order.lines.map((line) => ({ ...line, code: line.item?.Code ?? '' }));
   const columns = [{ key: 'code', title: 'Code' }, { key: 'name', title: 'Item' }, { key: 'Unit', title: 'Unit' }, { key: 'Qty', title: 'Quantity', value: (line) => qty(line.Qty), type: 'qty' }, costOf, amount];
-  return html`<${ReportPrint} name="purchase-order" store=${store} ctx=${ctx} title=${order.state === 'Draft' ? 'Purchase order, not approved yet' : order.state === 'Cancelled' ? 'Purchase order, cancelled' : 'Purchase order'} number=${order.Number} onClose=${onClose}>${() => html`<${Stack}>
+  return html`<${ReportPrint} name="purchase-order" store=${store} ctx=${ctx} title=${order.state === 'Draft' ? 'Purchase order, not approved yet' : order.state === 'Cancelled' ? 'Purchase order, cancelled' : 'Purchase order'} number=${order.Number || NO_NUMBER} onClose=${onClose}>${() => html`<${Stack}>
     <${SheetRows} rows=${[['Order date', showDate(order.OrderDate)], ['Supplier', supplier.Name], supplier.Contact && ['Contact', [supplier.Contact, supplier.Phone].filter(Boolean).join(', ')], supplier.Address && ['Address', supplier.Address], ['Deliver to', [order.place, place.Address].filter(Boolean).join(', ')],
       ['Expected on', showDate(order.ExpectedOn) || 'As soon as you can'], ['Terms', order.TermsDays ? `${order.TermsDays} days` : 'On delivery'], order.Note && ['Instructions', order.Note]]} />
     <${SheetTable} columns=${columns} rows=${rows} totals=${false} /><${SheetRows} rows=${[['Total, VAT included', money(sum(rows.map((line) => line.LineTotal)), { currency: true }), 'strong']]} />

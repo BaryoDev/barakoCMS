@@ -1,7 +1,8 @@
-import { html, Button, Dialog, DataTable, Facts, Notice, Loading, Select, SheetRows, SheetTable, Stack, StatusTag, useAction, useConfirm, useLoad, useState, showDate, monthStart, addDays } from '../../../shell/kit.mjs';
+import { html, Button, Dialog, DataTable, Facts, Notice, Loading, Select, SheetRows, SheetTable, Stack, StatusTag, useAction, useConfirm, useLoad, useState, isDay, showDate, monthStart, addDays } from '../../../shell/kit.mjs';
 import { reverseEntry } from '../commands.mjs';
+import { hasWrongDate } from '../commands/common.mjs';
 import { journalList } from '../reports.mjs';
-import { ORIGINS, originOptions, plural, useProjectNames, useShown } from './common.mjs';
+import { ORIGINS, dateText, originOptions, plural, useProjectNames, useShown } from './common.mjs';
 import { Paper as PrintSheet, ReportPage, Signatures } from './report.mjs';
 import { daysLeft } from './posting.mjs';
 
@@ -16,7 +17,7 @@ const lineColumns = (projects) => [
 
 export function EntryPaper({ store, ctx, entry, columns, onClose }) {
   return html`<${PrintSheet} name="journal-entry" ...${{ store, ctx, onClose }} title="Journal entry" number=${entry.number}>
-    <${SheetRows} rows=${[['Date', showDate(entry.date)], ['For', entry.description], ['Posted from', ORIGINS[entry.origin] ?? entry.origin]]} />
+    <${SheetRows} rows=${[['Date', dateText(entry.date)], ['For', entry.description], ['Posted from', ORIGINS[entry.origin] ?? entry.origin]]} />
     <${SheetTable} columns=${columns} rows=${entry.lines} />
     <${Signatures} names=${['Prepared by', 'Checked by']} />
   <//>`;
@@ -31,24 +32,26 @@ export function EntryDialog({ store, ctx, run, id, onClose }) {
   const [printing, setPrinting] = useState(false);
   const entry = read.value;
   const columns = lineColumns(projects);
-  const mayReverse = entry && REVERSIBLE.includes(entry.origin) && !entry.reverses && !entry.reversedBy && store.can('create', 'journal');
+  const mayReverse = entry && (REVERSIBLE.includes(entry.origin) || !isDay(entry.date)) && !entry.reverses && !entry.reversedBy && store.can('create', 'journal');
   const reverse = async () => {
-    const yes = await ask({ title: `Reverse ${entry.number}?`, body: 'An entry with the opposite amounts is posted today. Both stay in the journal.', confirmLabel: 'Post the reversal', danger: true, reason: 'Why is it reversed?' });
+    const day = hasWrongDate(ctx, entry.date) ? 'gets the same date, so the two cancel each other in every report' : 'is posted today';
+    const yes = await ask({ title: `Reverse ${entry.number}?`, body: `An entry with the opposite amounts ${day}. Both stay in the journal.`, confirmLabel: 'Post the reversal', danger: true, reason: 'Why is it reversed?' });
     if (yes) await act.go(() => run(reverseEntry, { entry: entry.id, reason: yes.reason }, { saved: { title: `${entry.number} is reversed`, detail: 'Write the right entry now if one is needed.' } }));
   };
   const footer = entry && html`${mayReverse && html`<${Button} danger busy=${act.busy} onClick=${reverse}>Reverse it<//>`}<${Button} main icon="print" onClick=${() => setPrinting(true)}>Print<//>`;
   if (printing) return html`<${EntryPaper} ...${{ store, ctx, entry, columns }} onClose=${() => setPrinting(false)} />`;
   return html`<${Dialog} open title=${entry ? `Entry ${entry.number}` : 'Entry'} size="large" onClose=${onClose} footer=${footer}>
     <${Loading} of=${read}>${() => (entry ? html`<${Stack}>
+      ${!isDay(entry.date) && !entry.reversedBy && !entry.reverses && html`<${Notice} tone="bad" title="This date is not a day of the calendar">Reverse the entry, then write it again with the right date. Until then the month cannot be closed.<//>`}
       ${entry.reversedBy && html`<${Notice} tone="wait">This entry was reversed. A later entry cancels it.<//>`}
-      <${Facts} items=${[['Date', showDate(entry.date)], ['Posted from', ORIGINS[entry.origin] ?? entry.origin], ['For', entry.description]]} />
+      <${Facts} items=${[['Date', dateText(entry.date)], ['Posted from', ORIGINS[entry.origin] ?? entry.origin], ['For', entry.description], entry.by && ['Written by', entry.by]].filter(Boolean)} />
       <${DataTable} caption="Lines" columns=${columns} rows=${entry.lines} rowKey=${(line) => entry.lines.indexOf(line)} phone="cards" />
     <//>` : html`<${Notice} tone="wait">This entry is no longer there.<//>`)}<//>
   <//>`;
 }
 
 const columns = [
-  { key: 'number', title: 'Number' }, { key: 'date', title: 'Date', type: 'date' }, { key: 'origin', title: 'Posted from', value: (row) => ORIGINS[row.origin] ?? row.origin },
+  { key: 'number', title: 'Number' }, { key: 'date', title: 'Date', type: 'date', render: (row) => dateText(row.date) }, { key: 'origin', title: 'Posted from', value: (row) => ORIGINS[row.origin] ?? row.origin },
   { key: 'description', title: 'Description', wrap: true, render: (row) => html`${row.description}${row.reversedBy && html` <${StatusTag}>Reversed<//>`}` },
   { key: 'total', title: 'Amount', type: 'money', total: true },
 ];

@@ -42,6 +42,7 @@ else {
     assert.ok((await text(total)).includes(`Left to pay ${due}`), 'The voided charge is off the bill.');
 
     await button(/^Take payment/).click();
+    await button(/^Exact/, dialog).click();
     await button(/^Save the payment/, dialog).click();
     await closed();
     await main.getByRole('table', { name: 'Payments' }).getByRole('button', { name: /^Open/ }).first().click();
@@ -51,6 +52,7 @@ else {
     await save('Void it');
     await button(/^Take payment/).waitFor();
     await button(/^Take payment/).click();
+    await button(/^Exact/, dialog).click();
     await button(/^Save the payment/, dialog).click();
     await closed();
     await button(/^Check out/, main).click();

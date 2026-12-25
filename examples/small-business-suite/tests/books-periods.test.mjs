@@ -5,7 +5,7 @@ import { CODES } from '../web/parts/books/chart.mjs';
 import * as books from '../web/parts/books/commands.mjs';
 import * as reports from '../web/parts/books/reports.mjs';
 import { LocalStore } from '../web/engine/local-store.mjs';
-import { newBusiness, packageDocument, refusedByStore, selfTransitions } from './books-helper.mjs';
+import { inBooks, newBusiness, packageDocument, refusedByStore, selfTransitions } from './books-helper.mjs';
 
 const post = (business, date, debit, credit, amount) => business.do(books.postEntry, { date, description: 'Test', lines: [{ account: debit, debit: amount }, { account: credit, credit: amount }] });
 const retained = async (business, to) => {
@@ -78,7 +78,7 @@ test('The store closes no month that still runs, whoever asks', async () => {
   const close = (Period) => [{ op: 'create', contentType: 'periodClose', id: crypto.randomUUID(), data: { Period, ClosedBy: 'Tester' } }];
   await refusedByStore(store, close('2026-03'), 422, /2026-03 is not over yet/);
   await refusedByStore(store, close('2026-04'), 422, /2026-04 is not over yet/);
-  await store.batch(close('2026-02'));
+  await store.batch(inBooks(close('2026-02')));
 });
 
 async function withShift(business, date) {
@@ -127,9 +127,7 @@ test('The store refuses a paper of another day out of the drawer', async () => {
 async function fromEarlier(fill) {
   const old = structuredClone(packageDocument);
   const types = old.contentTypes;
-  for (const name of ['cashVoucher', 'bankDeposit']) {
-    types[name].rules = [];
-  }
+  for (const name of ['cashVoucher', 'bankDeposit', 'journal']) types[name].rules = [];
   const business = await newBusiness();
   const before = new LocalStore(old, { user: business.store.user, selfTransitions, timeZone: 'Asia/Manila', clock: () => new Date('2026-03-10T04:00:00Z') });
   await before.importAll(await business.store.exportAll());
@@ -162,7 +160,7 @@ test('A voucher of an earlier edition can be voided, whether its entry is there 
 test('A voucher without its entry, or with an entry that says something else, is refused by the store', async () => {
   const business = await newBusiness();
   for (const [command, input, account] of [[books.payVoucher, PAID, 'PaidFrom'], [books.depositToBank, { amount: 100, fee: 5 }, 'FromAccount']]) {
-    const { steps } = await command(business.store, input, business.ctx);
+    const steps = (await command(business.store, input, business.ctx)).steps.filter(({ op, contentType }) => op === 'create' && contentType !== 'turn');
     const [entry, paper] = steps;
     assert.deepEqual(steps.map((step) => step.contentType), ['journal', command === books.payVoucher ? 'cashVoucher' : 'bankDeposit']);
     const saying = (more) => ({ ...paper, data: { ...paper.data, ...more } });
@@ -172,6 +170,6 @@ test('A voucher without its entry, or with an entry that says something else, is
       [entry, saying(paper.data.Lines ? { Lines: [{ Account: CODES.rent, Amount: 100 }] } : { Fee: 6 })],
     ];
     for (const sent of wrong) await refusedByStore(business.store, sent, 422, /together with its journal entry|no '?journal|not found|does not exist/i);
-    await business.store.batch(steps);
+    await business.store.batch(inBooks(steps));
   }
 });

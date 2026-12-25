@@ -2,7 +2,11 @@ import { html, useEffect, useState, Button, Notice, Screen, SearchPicker, Select
 import { isBlank, listAll } from '../commands/common.mjs';
 import { plural } from '../../hotel/screens/common.mjs';
 
-export { above, below, flat, isManager, METHOD_KINDS, plural } from '../../hotel/screens/common.mjs';
+export { above, below, flat, isManager, METHOD_KINDS, NO_NUMBER, named, numberColumn, plural } from '../../hotel/screens/common.mjs';
+
+/** Inside a sentence and at its start, for an entry that may still wait for its number. */
+export const theOne = (what, number) => (number ? `${what} ${number}` : `the new ${what}`);
+export const TheOne = (what, number) => (number ? `${what} ${number}` : `The new ${what.toLowerCase()}`);
 
 export const KEEPERS = ['Stock clerk', 'Supervisor'];
 export const READERS = [...KEEPERS, 'Bookkeeper'];

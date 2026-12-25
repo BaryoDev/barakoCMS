@@ -1,6 +1,6 @@
 // Packs and what is inside them: a case that is sold whole and also opened to sell by the piece. The pack and the piece are two items, each with its own
 // stock. For goods that are only bought by the case and sold by the piece, one item with another unit is enough and nothing has to be opened.
-import { command, countFrom, create, dec, fail, getOne, isBlank, itemsFor, listAll, nowText, qtyFrom, qtyText, today } from './common.mjs';
+import { MOST, command, countFrom, create, dec, fail, getOne, isBlank, itemsFor, listAll, notMore, nowText, qtyFrom, qtyText, today } from './common.mjs';
 import { moveStep } from './moves.mjs';
 import { convert, openLevels, placeFor } from './stock.mjs';
 
@@ -25,7 +25,7 @@ export async function openPack(store, input, ctx) {
 /** { pack, packs or pieces, location, staff, note }: loose pieces put back in a pack. The pieces must fill whole packs. */
 export async function makePack(store, input, ctx) {
   const pack = await loadPack(store, input.pack);
-  const packs = isBlank(input.pieces) ? wholePacks(input.packs) : filledBy(pack, qtyFrom(input.pieces, 'pieces'));
+  const packs = isBlank(input.pieces) ? wholePacks(input.packs) : filledBy(pack, qtyFrom(input.pieces, 'pieces', { most: MOST.stock }));
   return change(store, input, ctx, { pack, way: 'Make', packs, from: pack.inside, out: packs.mul(pack.Factor), to: pack.item, made: packs, transition: 'Repack' });
 }
 
@@ -36,7 +36,11 @@ async function loadPack(store, id) {
   return { ...pack, item: items.get(pack.Item), inside: items.get(pack.Holds) };
 }
 
-const wholePacks = (value) => dec(countFrom(value, 'packs', 'The number of packs') || fail('Write how many packs.', 'packs'));
+function wholePacks(value) {
+  const packs = dec(countFrom(value, 'packs', 'The number of packs') || fail('Write how many packs.', 'packs'));
+  if (packs.cmp(0) < 0) fail('The number of packs must be more than zero.', 'packs');
+  return notMore(packs, MOST.qty, 'The number of packs', 'packs');
+}
 
 function filledBy({ item, inside, Factor }, pieces) {
   const packs = pieces.div(Factor).round(0);

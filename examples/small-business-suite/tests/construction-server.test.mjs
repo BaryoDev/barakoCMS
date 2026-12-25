@@ -11,7 +11,7 @@ import { closeMonth, closeYear, depositToBank, payVoucher, postEntry, reopenMont
 import { balanceSheet, incomeStatement, trialBalance } from '../web/parts/books/reports.mjs';
 import * as commands from '../web/parts/construction/commands.mjs';
 import * as reports from '../web/parts/construction/reports.mjs';
-import { driver, journalOf, packageDocument, refusedByStore, taxSettings } from './books-helper.mjs';
+import { driver, inBooks, journalOf, packageDocument, refusedByStore, taxSettings } from './books-helper.mjs';
 import { approvedVariation, rawEntry, rawProgress, signedProject } from './construction-helper.mjs';
 
 const { SUITE_SERVER, SUITE_USER = 'admin', SUITE_PASSWORD = '' } = process.env;
@@ -113,7 +113,7 @@ test('A closed month refuses every kind of posting on the server, and the year e
   await refusedByStore(store, [rawEntry(project, 2, { Kind: 'Advance', Advance: 5 }, date)], 422, /is closed/);
   await assert.rejects(() => business.do(payVoucher, { date, payee: 'X', purpose: 'X', account: CODES.rent, amount: 1 }), /is closed/);
   await business.do(reopenMonth, { period, note: 'Late bill' });
-  await store.batch([journalOf([[CODES.cash, 1, 0], [CODES.otherIncome, 0, 1]], { date })]);
+  await store.batch(inBooks([journalOf([[CODES.cash, 1, 0], [CODES.otherIncome, 0, 1]], { date })]));
 
   const { netIncome } = await incomeStatement(store, { from: `${year}-01-01`, to: `${year}-12-31` });
   await business.do(closeYear, { year });

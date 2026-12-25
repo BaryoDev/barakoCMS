@@ -1,5 +1,5 @@
-import { html, Button, Dialog, Facts, Loading, Notice, Stack, StatusTag, useAction, useConfirm, useLoad, useState, showDate, qty } from '../../../shell/kit.mjs';
-import { reverseCost } from '../commands.mjs';
+import { html, Button, Dialog, Facts, Loading, Notice, Stack, StatusTag, useAction, useConfirm, useLoad, useState, showDate, today, qty } from '../../../shell/kit.mjs';
+import { mayReverse, reverseCost } from '../commands.mjs';
 import { costLedger } from '../reports.mjs';
 import { COST_KINDS, ListTable, PAID_FROM, isMine, php } from './common.mjs';
 
@@ -13,12 +13,15 @@ export function CostDialog({ store, run, row, onClose }) {
   const ask = useConfirm();
   const act = useAction();
   const undo = async () => {
-    const yes = await ask({ title: 'Take this cost back?', body: `${row.description}, ${php(row.paid)}. The opposite is posted today and both stay in the list.`, confirmLabel: 'Take it back', danger: true, reason: 'What was wrong?' });
+    const yes = await ask({ title: 'Take this cost back?', body: `${row.description}, ${php(row.paid)}. The opposite is posted ${row.date > today() ? 'on the same date' : 'today'} and both stay in the list.`, confirmLabel: 'Take it back', danger: true, reason: 'What was wrong?' });
     if (yes) await act.go(async () => { await run(reverseCost, { cost: row.id, reason: yes.reason }, { saved: { title: `${row.description} is taken back`, detail: 'Post the right cost now if there is one.' } }); onClose(); });
   };
-  const mayUndo = isMine(store, 'projectCost') && !row.isReversal && !row.isReversed;
+  const canUndo = isMine(store, 'projectCost') && !row.isReversal && !row.isReversed;
+  const may = useLoad(() => canUndo && mayReverse(store, { user: store.user }, { EnteredBy: row.enteredBy }), [store, row.id]);
+  const mayUndo = canUndo && may.value;
   return html`<${Dialog} open title=${row.description} onClose=${onClose} footer=${mayUndo && html`<${Button} danger busy=${act.busy} onClick=${undo}>Take it back<//>`}><${Stack}>
     ${row.isReversed && html`<${Notice} tone="wait">This cost was taken back.<//>`}
+    ${canUndo && may.value === false && html`<${Notice}>Somebody else wrote this cost. The bookkeeper, a supervisor or the owner can take it back.<//>`}
     <${Facts} items=${[['Date', showDate(row.date)], ['Kind', COST_KINDS[row.kind]], row.party && ['From or by', row.party], ['Quantity', `${qty(row.qty)} ${row.unit}`], ['Price of one', php(row.rate)], ...(hasVat([row]) ? [['Cost without VAT', php(row.cost)], ['VAT', php(row.inputVat)]] : [['Cost', php(row.cost)]]), ['Paid or owed', php(row.paid)], ['Paid from', PAID_FROM[row.paidFrom]], row.reference && ['Reference', row.reference]].filter(Boolean)} />
   <//><//>`;
 }
