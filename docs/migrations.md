@@ -302,6 +302,11 @@ file keeps the slow check: each start reads every entry of the default tenant, a
 command timeout and fail the seed, which leaves `/health/ready` unhealthy. `db-assert` does not report the missing index,
 so check `db-migrate --status`.
 
+`migrations/6.0.0/content-schedule-index.sql` adds the index the scheduled publishing check reads to find entries with a
+publish, unpublish or sensitivity time, and its rollback only drops it. A new database gets it with its content table. An
+upgraded database without the file works as before and reads every entry of a tenant on each check, once a minute.
+`db-assert` does not report the missing index, so check `db-migrate --status`.
+
 `migrations/6.0.0/content-slug-key.sql` adds the `slug_key` column to the content table, and the index that a read by slug
 and the slug check on create use. `migrations/6.0.0/content-list-columns.sql` adds the four `list_` columns and the index
 `mt_doc_contents_idx_list` that a plain public list (no filter, sort, near or `changedSince`) is read and counted from. It
