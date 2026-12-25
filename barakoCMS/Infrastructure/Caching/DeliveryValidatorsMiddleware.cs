@@ -1,4 +1,6 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.OutputCaching;
+using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 
 namespace barakoCMS.Infrastructure.Caching;
@@ -55,8 +57,18 @@ internal sealed class DeliveryValidatorsMiddleware(RequestDelegate next)
 
         if (buffer.Length > 0)
         {
+            SkipStorageWhenOverLimit(context, buffer.Length);
             buffer.Position = 0;
             await buffer.CopyToAsync(original, context.RequestAborted);
         }
+    }
+
+    // The output cache does not keep a body over its limit, yet hands a waiting request the headers it
+    // saved for one. Told before the first write, it saves none and that request runs on its own.
+    private static void SkipStorageWhenOverLimit(HttpContext context, long length)
+    {
+        var limit = context.RequestServices.GetRequiredService<IOptions<OutputCacheOptions>>().Value.MaximumBodySize;
+        if (length > limit && context.Features.Get<IOutputCacheFeature>() is { } caching)
+            caching.Context.AllowCacheStorage = false;
     }
 }
