@@ -33,17 +33,29 @@ internal static class BlankParts
 
         foreach (var list in shape.Lists)
         {
-            var count = (values.Find(list.List) as FormList)?.Items.Count ?? 0;
-            foreach (var path in (list.Items?.Where(i => i < count) ?? Enumerable.Range(0, count)).SelectMany(item => list.Paths.Select(p => p[0] == '/' ? p[1..] : $"{list.List}.{item}.{p}")))
+            foreach (var path in Places(list, values, blank: false).SelectMany(item => list.Paths.Select(p => p[0] == '/' ? p[1..] : $"{list.List}.{item}.{p}")))
             {
                 yield return (WithoutRows(path), IsBlank(values.Find(path)));
             }
+        }
+
+        // An item that is blank as a whole is one blank, and not one for each value it could have had.
+        foreach (var (list, _) in shape.Lists.SelectMany(l => Places(l, values, blank: true).Select(item => (l.List, item))).Distinct())
+        {
+            yield return (list, true);
         }
 
         foreach (var list in shape.Lists.Where(l => l.FixedPlaces).Select(l => l.List).Distinct().Where(l => values.Find(l) is FormBlank))
         {
             yield return (list, true);
         }
+    }
+
+    /// <summary>The places on the form for the items of a list that are blank as a whole, or for the others.</summary>
+    private static IEnumerable<int> Places(ShapeList list, FormData values, bool blank)
+    {
+        var items = (values.Find(list.List) as FormList)?.Items ?? [];
+        return (list.Items ?? Enumerable.Range(0, items.Count)).Where(i => i < items.Count && items[i] is FormBlank == blank);
     }
 
     private static bool IsBlank(FormData? value) => value is null or FormBlank;

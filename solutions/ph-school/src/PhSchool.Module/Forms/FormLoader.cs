@@ -82,7 +82,7 @@ internal sealed class FormLoader(
             FormKind.Month => await OfMonthAsync(profile, section, month, FormStays.Of(id, enrolments, members), await PlanAsync(source, entry, month, ct), http, ct),
             FormKind.Register => await OfRegisterAsync(profile, section, entry, enrolments, members, http, ct),
             FormKind.Books => new LoadedForm(BooksForm.Of(profile, section, members)),
-            FormKind.SeniorCompleters => new LoadedForm(CompleterForm.Of(profile, section, await SeesGradesAsync(http, ct) ? await CompletersAsync(section, members, ct) : null)),
+            FormKind.SeniorCompleters => new LoadedForm(CompleterForm.Of(profile, section, members, await SeesGradesAsync(http, ct) ? await CompletersAsync(section, members, ct) : null)),
             FormKind.SeniorStatus => new LoadedForm(StatusForm.Of(profile, section, members, await SeesGradesAsync(http, ct) ? await YearsOfAsync(entry, ct) : null)),
             _ => new LoadedForm(SectionForm.Of(profile, section, members, await SeesGradesAsync(http, ct) ? await YearsOfAsync(entry, ct) : null)),
         };

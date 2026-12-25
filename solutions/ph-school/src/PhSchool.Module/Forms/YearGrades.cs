@@ -15,6 +15,9 @@ internal static class YearGrades
     public const string NoAverage = "There is no general average while a term is open, and none at a grade level that has ratings.";
     private const string OtherLevels = "The form counts by the descriptors of DepEd Order 8, s. 2015. The grading of this school year has others, so this table stays empty.";
 
+    /// <summary>The word of the report card beside such a grade.</summary>
+    private const string DidNotPass = "Did not pass";
+
     private const string NoneSettled = "It is not settled for any of these learners how the year ended.";
 
     /// <summary>The lines of the table of levels, which stay empty.</summary>
@@ -31,8 +34,24 @@ internal static class YearGrades
         _ => null,
     });
 
-    public static FormData NotPassed(EndOfYear? year) =>
-        year?.Card?.PromotionResult?.FailedAreas is { Count: > 0 } failed ? Text(string.Join(", ", failed)) : Blank;
+    /// <summary>
+    /// The learning areas with a final grade that did not pass. The result of a year without credit names every area, also
+    /// one that was passed or has no final grade, and the forms ask for the ratings.
+    /// </summary>
+    public static IReadOnlyList<string> NotPassed(EndOfYear? year) => year?.Card is { PromotionResult: { } result } card
+        ? [.. result.FailedAreas.Where(area => card.Rows.Any(r => string.Equals(r.Area, area, StringComparison.OrdinalIgnoreCase) && r.Remark == DidNotPass))]
+        : [];
+
+    /// <summary>Why somebody is retained or irregular with learning areas that did pass.</summary>
+    /// <param name="status">What the form says of them.</param>
+    /// <param name="years">The years of everybody on the form.</param>
+    public static IEnumerable<FormNote> WithoutCredit(string status, IEnumerable<EndOfYear?> years)
+    {
+        var without = years.Count(y => y is { Outcome: PromotionOutcome.Retained, Card.PromotionResult: { } result } && result.FailedAreas.Count > NotPassed(y).Count);
+        return without == 0
+            ? []
+            : [new("boys", $"{status}, because the school gave no credit for the year because of absences: {without.Counted("learner")}. Only what has a final grade that did not pass is listed.")];
+    }
 
     /// <summary>A grade as a number, a rating as text, and nothing as a blank.</summary>
     public static FormData Written(string? printed) =>

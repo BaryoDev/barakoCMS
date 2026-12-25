@@ -55,8 +55,29 @@ internal sealed class SchoolEntryHook : IContentLifecycleHook
             }
         }
 
+        TrimGroups(context.Data, name);
         errors.AddRange(CleanNames(context.Data, definition));
         return errors;
+    }
+
+    private static void TrimGroups(IDictionary<string, object> data, string type)
+    {
+        foreach (var field in SchoolTypeDefinitions.GroupedBy.GetValueOrDefault(type, []))
+        {
+            if (!data.TryGetValue(field, out var typed) || typed is not string text)
+            {
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                data.Remove(field);
+            }
+            else
+            {
+                data[field] = SchoolMapper.OneLine(text);
+            }
+        }
     }
 
     private static IEnumerable<string> CleanNames(IDictionary<string, object> data, ContentTypeDefinition type)

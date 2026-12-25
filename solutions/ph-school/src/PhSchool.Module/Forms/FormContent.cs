@@ -40,9 +40,9 @@ internal static class SchoolHeading
             yield break;
         }
 
-        foreach (var (field, part) in new[] { ("SchoolId", "id"), ("District", "district"), ("Division", "division"), ("Region", "region") })
+        foreach (var (name, part) in new[] { ("school ID", "id"), ("district", "district"), ("division", "division"), ("region", "region") })
         {
-            yield return new FormNote($"{root}.{part}", $"The school profile has no {field}.");
+            yield return new FormNote($"{root}.{part}", $"The school profile has no {name}.");
         }
     }
 

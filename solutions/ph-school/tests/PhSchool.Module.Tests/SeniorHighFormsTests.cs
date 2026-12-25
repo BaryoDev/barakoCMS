@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using barakoCMS.Models;
 using FluentAssertions;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Forms;
@@ -78,6 +79,61 @@ public class SeniorHighFormsTests(SchoolHost host)
         settled["SHSF-5A"].Should().Contain("O45", "Regular").And.Contain("S27", "1").And.NotContainKey("J45");
     }
 
+    /// <summary>The first learner has 90 in what was graded, and the second one also has a subject that was not passed.</summary>
+    [Fact]
+    public async Task A_year_without_credit_lists_only_the_subjects_with_a_final_grade_that_did_not_pass_and_says_why()
+    {
+        var year = await YearSchool.StartAsync(host, 11, "Sample Core One", "Sample Core Two", "Sample Core Three");
+        foreach (var (name, first) in new[] { ("Alpa", 90), ("Bagsak", 70) })
+        {
+            var enrolment = await GradedAsync(year, name, "male", [first, 90]);
+            await year.GradeAsync(enrolment, "Sample Core Three", 90, 90);
+            await year.AttendAsync(enrolment, absent: 2);
+            await ShouldBeAsync(await year.DecideAsync(enrolment, "absences", ("Exempted", false)), HttpStatusCode.OK);
+        }
+
+        await year.LockAsync(terms: 2);
+        var (open, _) = await DrawAsync(year.School, "sf5a-shs", $"sectionId={year.Section}", MadeUpBlank.Of("sf5a-shs"));
+        foreach (var taught in year.Classes.Values)
+        {
+            await ShouldBeAsync(await year.LockAsync(taught, year.Terms[2]), HttpStatusCode.OK);
+        }
+
+        var (ended, check) = await DrawAsync(year.School, "sf5a-shs", $"sectionId={year.Section}", MadeUpBlank.Of("sf5a-shs"));
+        var (promotion, said) = await DrawAsync(year.School, "sf5", $"sectionId={year.Section}", FormsFromRecordsTests.Blank("sf5", official: false));
+
+        open["SHSF-5A"].Should().Contain("O13", "Irregular").And.Contain("O14", "Irregular").And.NotContainKeys("J13", "J14");
+        ended["SHSF-5A"].Should().Contain("O13", "Irregular").And.Contain("J14", "Sample Core One").And.Contain("R28", "2").And.NotContainKey("J13");
+        Notes(check).Should().ContainSingle(n => n.StartsWith("Irregular, because the school gave no credit for the year because of absences: 2 learners."));
+        promotion.Values.Should().ContainSingle().Which.Should().Contain("G13", "RETAINED").And.Contain("I14", "Sample Core One").And.NotContainKey("I13");
+        Notes(said).Should().ContainSingle(n => n.StartsWith("Retained, because the school gave no credit for the year because of absences: 2 learners."));
+        Reasons(check).Concat(Reasons(said)).Should().NotContain(r => r.Contains("passed every"), "nobody graded the third subject in the last term");
+    }
+
+    [Fact]
+    public async Task A_track_typed_with_a_space_at_its_end_is_the_same_track()
+    {
+        var year = await YearSchool.StartAsync(host, 11, "Sample Core One");
+        await NameAsync(year, year.Section, " Academic,  sample strand ");
+        await year.EnrolAsync("Alpa");
+        var other = await year.School.AddSectionAsync("Sample Yakal", year.School.Teacher, grade: 11);
+        await year.EnrolAsync("Beta", other);
+        await using (var session = host.OpenSession(year.School.Slug))
+        {
+            var stored = (await session.LoadAsync<Content>(other, TestContext.Current.CancellationToken))!;
+            stored.Data["TrackStrand"] = $"{Track} ";
+            session.Store(stored);
+            await session.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        var (sheets, _) = await DrawAsync(year.School, "sf6-shs", "schoolYear=2027", MadeUpBlank.Of("sf6-shs"));
+
+        (await year.School.StoredAsync(year.Section))!.Data["TrackStrand"].Should().Be(Track);
+        sheets["SHSF6"].Should().Contain("A13", Track).And.NotContainKey("A14");
+        await NameAsync(year, year.Section, "  ");
+        (await year.School.StoredAsync(year.Section))!.Data.Should().NotContainKey("TrackStrand");
+    }
+
     [Fact]
     public async Task SF6_for_senior_high_has_a_line_for_each_track()
     {
@@ -121,6 +177,7 @@ public class SeniorHighFormsTests(SchoolHost host)
         }
 
         await year.LockAsync();
+        await ShouldBeAsync(await StepAsync(year.School.Registrar, await year.EnrolAsync("Lumipat"), "TransferredOut", "2027-08-01", "Sample reason"), HttpStatusCode.OK);
 
         var (sheets, check) = await DrawAsync(year.School, "sf5b-shs", $"sectionId={year.Section}", MadeUpBlank.Of("sf5b-shs"));
 
@@ -130,7 +187,8 @@ public class SeniorHighFormsTests(SchoolHost host)
             ["E3"] = "Sample School of Kathang-isip", ["Q5"] = "2027-2028", ["T5"] = "Sample Kamagong 12", ["E7"] = Track, ["C15"] = "Alpa, Subok", ["S15"] = "Y",
             ["X17"] = "1", ["Y17"] = "0", ["Z17"] = "1", ["X21"] = "0", ["Z25"] = "1",
         }).And.NotContainKeys("C16", "C45", "E5", "T15", "X31", "Z34");
-        Notes(check).Should().Contain(n => n.StartsWith("Passed Grade 12 and not listed: 2 learners.")).And.NotContain(n => n.Contains("Dayo"));
+        Notes(check).Should().Contain(n => n.StartsWith("Passed Grade 12 and not listed: 2 learners.")).And.NotContain(n => n.Contains("Dayo"))
+            .And.ContainSingle(n => n.StartsWith("1 learner who left is not listed."));
         Reasons(check).Should().Contain(r => r.StartsWith("summary.certificates: "));
     }
 
@@ -145,7 +203,7 @@ public class SeniorHighFormsTests(SchoolHost host)
         SeniorYear[] years = [.. before.Select(start => new SeniorYear(11, start, start == before[^1])), new SeniorYear(12, 2027, true)];
         var member = new SectionMember(new Enrolment("sample-2", learner.Id, section.SchoolYear, section.GradeLevel, section.Id, EnrolmentStatus.Enrolled, null, null), learner);
 
-        var form = CompleterForm.Of(null, section, [new Completer(member, years)]);
+        var form = CompleterForm.Of(null, section, [member], [new Completer(member, years)]);
 
         form.Values.Find("boys.0.name").Should().NotBeNull();
         (form.Values.Find("boys.0.completedInTwoYears") is FormText { Value: var written } ? written : null).Should().Be(expected);
@@ -172,6 +230,23 @@ public class SeniorHighFormsTests(SchoolHost host)
         sheets.Values.SelectMany(s => s.Values).Should().NotContain(["80", "85", "90", "Sample Core One"], "a term is not a quarter, and a subject is not of one semester");
         Reasons(check).Should().Contain(r => r.StartsWith("semesters.electives: ")).And.Contain(r => r.StartsWith("eligibility: "));
         Notes(check).Should().Contain(n => n.Contains("three terms") && n.Contains("by hand"));
+    }
+
+    [Theory]
+    [InlineData(11, 12)]
+    [InlineData(12, 11)]
+    public async Task SF10_with_one_year_of_two_says_only_that_the_other_grade_level_is_empty(int grade, int missing)
+    {
+        var year = await YearSchool.StartAsync(host, grade, "Sample Core One");
+        await ShouldBeAsync(await year.School.UpdateAsync(year.School.Registrar, year.Section, ("AdviserName", "Guro Halimbawa")), HttpStatusCode.OK);
+        var learner = await LearnerAsync(year, "Alpa", "male");
+        await year.School.EnrolAsync(learner, year.Section, grade);
+
+        var (_, check) = await DrawAsync(year.School, "sf10-sshs-2026", $"learnerId={learner}", MadeUpBlank.Of("sf10-sshs-2026"));
+
+        Reasons(check).Should().ContainSingle(r => r.StartsWith("semesters: ")).Which.Should().Contain($"no year of Grade {missing} here").And.NotContain($"Grade {grade}");
+        Reasons(check).Should().NotContain(r => r.Contains("names no section") || r.Contains("names no adviser"));
+        Reasons(check).Should().Contain("semesters.school.id: The school profile has no school ID.");
     }
 
     [Fact]

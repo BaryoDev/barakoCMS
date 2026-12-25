@@ -70,6 +70,12 @@ public static class SchoolTypeDefinitions
         [SchoolTypes.Guardian] = ["Name"],
     };
 
+    /// <summary>The fields the forms group by. They are stored without spaces at the ends and with one between words.</summary>
+    internal static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> GroupedBy = new Dictionary<string, IReadOnlyList<string>>
+    {
+        [SchoolTypes.Section] = ["TrackStrand"],
+    };
+
     /// <summary>The fields this module declares on a type, or null for a type that is not one of these.</summary>
     internal static IReadOnlyList<string>? FieldNames(string contentType) => FieldNamesByType.Value.GetValueOrDefault(contentType);
 

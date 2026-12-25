@@ -50,6 +50,9 @@ public static class SchoolMapper
     /// </summary>
     public static string? ToName(string? stored) => PersonNames.Clean(stored).Value ?? stored;
 
+    /// <summary>Text that groups entries, without the spaces nobody sees that would make two groups of one.</summary>
+    public static string OneLine(string typed) => string.Join(' ', typed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
     /// <param name="entry">The section.</param>
     /// <param name="schoolYear">The school year entry the section points at.</param>
     public static Section ToSection(Content entry, Content schoolYear)
@@ -59,7 +62,7 @@ public static class SchoolMapper
         return new Section(
             entry.Id.ToString(), read.RequiredText("Name"), read.RequiredGradeLevel("GradeLevel"), ToSchoolYear(schoolYear), ToName(read.Text("AdviserName")))
         {
-            TrackStrand = read.Text("TrackStrand"),
+            TrackStrand = read.Text("TrackStrand") is { } track ? OneLine(track) : null,
         };
     }
 

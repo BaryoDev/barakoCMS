@@ -24,19 +24,12 @@ internal static class SeniorStatus
     public static FormData Word(bool? regular) => Text(regular switch { true => "Regular", false => "Irregular", _ => null });
 
     /// <summary>
-    /// The subjects with a final grade that is not passed. One passed in the Summer Remedial Class is none, and neither is one
-    /// with a passing grade in a year without credit, because the form asks for the ratings.
+    /// The subjects with a final grade that did not pass, without those passed in the Summer Remedial Class.
     /// </summary>
     public static IReadOnlyList<string> BackSubjects(EndOfYear? year)
     {
-        if (year?.Card is not { PromotionResult: { } result } card)
-        {
-            return [];
-        }
-
-        var cleared = result.Remedials.Where(r => r.Remedial.Passed).Select(r => r.Name);
-        return [.. result.FailedAreas.Except(cleared, StringComparer.OrdinalIgnoreCase)
-            .Where(area => !card.Rows.Any(r => string.Equals(r.Area, area, StringComparison.OrdinalIgnoreCase) && r.Remark == "Passed"))];
+        var cleared = (year?.Card?.PromotionResult?.Remedials ?? []).Where(r => r.Remedial.Passed).Select(r => r.Name);
+        return [.. YearGrades.NotPassed(year).Except(cleared, StringComparer.OrdinalIgnoreCase)];
     }
 
     /// <summary>Blank while nobody's year is settled, because a zero would say that nobody is irregular.</summary>

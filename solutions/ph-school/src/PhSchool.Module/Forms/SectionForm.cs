@@ -11,7 +11,7 @@ namespace PhSchool.Module.Forms;
 internal static class SectionForm
 {
     private const string NoAction = "It is not settled yet how the year ended for these learners. The report card says what is open.";
-    private const string NothingFailed = "These learners passed every learning area, or it is not settled yet.";
+    private const string NothingFailed = "These learners have no learning area with a final grade that did not pass, or it is not settled yet.";
     private const string NoScreening = "The scores of the kindergarten checklist are not kept here.";
 
     /// <summary>What <see cref="Of"/> gives, also as an empty value. A map that asks for anything else cannot be filled yet.</summary>
@@ -42,7 +42,8 @@ internal static class SectionForm
             ("summary", years is null || kindergarten ? Blank : YearGrades.Counts(OutcomesOf(boys), OutcomesOf(girls))),
             ("adviser", Text(section.AdviserName)),
             ("schoolHead", SchoolHeading.Head(school)));
-        return new FormContent(values, [.. SectionRoll.LeftOut(members), .. years is null ? [] : YearGrades.Undecided("boys", boys.Concat(girls).Select(YearOf))],
+        List<EndOfYear?> listed = [.. boys.Concat(girls).Select(YearOf)];
+        return new FormContent(values, [.. SectionRoll.LeftOut(members), .. years is null ? [] : YearGrades.Undecided("boys", listed).Concat(YearGrades.WithoutCredit("Retained", listed))],
         [
             .. SchoolHeading.WhyBlank("school", school), SectionRoll.NoAdviser,
             .. SectionRoll.Each("lrn", SectionRoll.NoLrn),
@@ -60,7 +61,7 @@ internal static class SectionForm
         ("name", Text(SchoolHeading.FullName(member.Learner))),
         ("generalAverage", YearGrades.Average(year)),
         ("actionTaken", YearGrades.Action(year)),
-        ("areasNotMet", YearGrades.NotPassed(year)),
+        ("areasNotMet", Text(string.Join(", ", YearGrades.NotPassed(year)))),
         ("standardScore", Blank),
         ("interpretation", Blank),
         ("appraisal", Blank));

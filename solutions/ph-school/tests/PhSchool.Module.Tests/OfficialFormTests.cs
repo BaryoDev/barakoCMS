@@ -46,6 +46,11 @@ public class OfficialFormTests(SchoolHost host)
                 "sf4-school SchoolYear schoolYear+month", "sf4-shs SchoolYear schoolYear+month", "sf5 Section sectionId",
                 "sf5a-shs Section sectionId", "sf5b-shs Section sectionId", "sf5k Section sectionId", "sf6 SchoolYear schoolYear", "sf6-shs SchoolYear schoolYear",
                 "sf7-school SchoolYear schoolYear", "sf7-shs SchoolYear schoolYear", "sf8 Section sectionId");
+        forms.Where(f => f.GetProperty("grades").ValueKind == JsonValueKind.Object)
+            .Select(f => $"{f.GetProperty("id").GetString()} {f.GetProperty("grades").GetProperty("from").GetInt32()}-{f.GetProperty("grades").GetProperty("to").GetInt32()}")
+            .Should().Equal(
+                "sf1-school 0-10", "sf1-shs 11-12", "sf2-school 0-10", "sf2-shs 11-12", "sf3-school 0-10", "sf3-shs 11-12", "sf4-school 0-10", "sf4-shs 11-12",
+                "sf5a-shs 11-12", "sf5b-shs 12-12", "sf5k 0-0", "sf6-shs 11-12", "sf7-school 0-10", "sf7-shs 11-12");
         FormSource.For(new HashSet<string> { "school", "sample" }, FormMedium.OfficialBlank).Should().BeNull("a form that asks for something else is not offered");
         foreach (var (path, why) in new[] { ($"sf5k/fill?sectionId={school.Section}", "Kindergarten"), ($"sf2-shs/fill?sectionId={school.Section}&month=2027-07", "Grade 11 to Grade 12"), ($"sf5b-shs/fill?sectionId={school.Section}", "for Grade 12") })
         {

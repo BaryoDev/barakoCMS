@@ -12,9 +12,6 @@ import { partButtons } from './parts.js';
 const blanks = new Map();
 const WHOLE = 'school';
 const FOR = { Learner: 'A learner', Section: 'A section', SchoolYear: 'The whole school', SectionOrSchoolYear: 'A section or the whole school' };
-// The server refuses a section of another grade level but does not say beforehand which it takes.
-const GRADES = { sf5k: [0, 0], 'sf5b-shs': [12, 12] };
-const gradesOf = f => GRADES[f.id] ?? (f.id.endsWith('-shs') ? [11, 12] : isOurs(f) ? [0, 10] : [0, 12]);
 const isOurs = f => f.medium === 'SchoolLayout';
 
 const known = () => keepFor('forms', 15 * 60_000, async () => (await get('/api/schools/forms')).forms);
@@ -47,8 +44,7 @@ async function needsOf(office, f) {
   const fields = [];
   const all = await kept('section', { SchoolYear: office.year.id });
   if (needs.has('sectionId')) {
-    const [from, to] = gradesOf(f);
-    const sections = all.filter(s => s.GradeLevel >= from && s.GradeLevel <= to).sort((a, b) => a.GradeLevel - b.GradeLevel || byName(a.Name, b.Name)).map(s => [s.id, sectionName(s)]);
+    const sections = all.filter(s => !f.grades || (s.GradeLevel >= f.grades.from && s.GradeLevel <= f.grades.to)).sort((a, b) => a.GradeLevel - b.GradeLevel || byName(a.Name, b.Name)).map(s => [s.id, sectionName(s)]);
     fields.push({ name: 'sectionId', label: 'Section', type: 'choice', required: true, options: needs.has('schoolYear') ? [[WHOLE, 'The whole school'], ...sections] : sections });
   }
   if (needs.has('learnerId')) fields.push({ name: 'learnerId', label: 'Learner', type: 'pick', required: true, find: byTyping(office) });
@@ -84,8 +80,9 @@ async function one(office, id) {
   const fields = await needsOf(office, f);
   const sections = fields.find(x => x.name === 'sectionId');
   if (sections && !sections.options.length) {
-    const [from, to] = gradesOf(f);
-    return [back, top(called, f.title), h('p.note', { id: 'no-section' }, `This form is for ${from === to ? grade(from) : `${grade(from)} to ${grade(to)}`}, and ${yearName(office.year.StartYear)} has no such section yet.`)];
+    const { from, to } = f.grades ?? {};
+    const why = f.grades ? `This form is for ${from === to ? grade(from) : `${grade(from)} to ${grade(to)}`}, and ${yearName(office.year.StartYear)} has no such section yet.` : `${yearName(office.year.StartYear)} has no section yet.`;
+    return [back, top(called, f.title), h('p.note', { id: 'no-section' }, why)];
   }
 
   const entry = entryForm({

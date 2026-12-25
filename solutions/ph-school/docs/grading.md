@@ -131,6 +131,9 @@ go into them. So:
   that Regular is every subject passed in both semesters. We read it as every subject of the three terms (`sf5a.regular`).
 - A learner who failed a subject and passed the Summer Remedial Class is Regular (`sf5a.remedial`). While the class is
   still to come, the learner is in no count, as on SF5 and SF6.
+- A learner who got no credit for the year because of absences is Irregular, also while a term is not locked. The column of
+  subjects lists only those with a final grade that did not pass, so it can be empty. The check of the form says why. SF5
+  does the same with a learner who is retained for that reason.
 - SF5B lists who passed every subject of Grade 11 and Grade 12 in this school (`sf5b.complete`). It answers Y when the two
   years follow each other, N when there were more than two, and nothing when there was a year between them.
 - Both SF10 forms work out the final grade and the average from the quarters. The quarters are empty, so these are too.

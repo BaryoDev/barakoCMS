@@ -42,9 +42,11 @@ internal static class StatusForm
                 ("firstSemester", Blank), ("secondSemester", Blank), ("schoolYear", years is null ? Blank : SeniorStatus.Counts(StatusOf(boys), StatusOf(girls))))),
             ("adviser", Text(section.AdviserName)),
             ("schoolHead", SchoolHeading.Head(school)));
+        List<EndOfYear?> listed = [.. boys.Concat(girls).Select(YearOf)];
+        IEnumerable<FormNote> ofTheYears = [SeniorStatus.Meaning("boys"), .. YearGrades.Undecided("boys", listed), .. YearGrades.WithoutCredit("Irregular", listed)];
         return new FormContent(
             values,
-            [.. SectionRoll.LeftOut(members), .. years is null ? [] : YearGrades.Undecided("boys", boys.Concat(girls).Select(YearOf)).Prepend(SeniorStatus.Meaning("boys"))],
+            [.. SectionRoll.LeftOut(members), .. years is null ? [] : ofTheYears],
             [.. SchoolHeading.WhyBlank("school", school), .. WhyBlank(years is not null)]);
     }
 
@@ -52,7 +54,7 @@ internal static class StatusForm
     [
         SectionRoll.NoAdviser,
         .. SectionRoll.Each("lrn", SectionRoll.NoLrn),
-        .. SectionRoll.Each("backSubjects", read ? "These learners passed every subject, or it is not settled yet." : YearGrades.NotRead),
+        .. SectionRoll.Each("backSubjects", read ? "These learners have no subject with a final grade that did not pass, or it is not settled yet." : YearGrades.NotRead),
         .. SectionRoll.Each("semesterStatus", SeniorStatus.NoSemester),
         .. SectionRoll.Each("schoolYearStatus", read ? "It is not settled yet how the year ended for these learners. The report card says what is open." : YearGrades.NotRead),
         .. new[] { "semester", "summary.firstSemester", "summary.secondSemester" }.Select(p => new FormNote(p, SeniorStatus.NoSemester)),

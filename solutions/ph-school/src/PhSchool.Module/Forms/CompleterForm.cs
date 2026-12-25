@@ -46,8 +46,9 @@ internal static class CompleterForm
 
     /// <param name="profile">The school profile, or null.</param>
     /// <param name="section">The section of Grade 12.</param>
-    /// <param name="members">Everybody in the section, or null when the caller may not read grades.</param>
-    public static FormContent Of(Content? profile, Section section, IReadOnlyList<Completer>? members)
+    /// <param name="everybody">Every enrolment in the section.</param>
+    /// <param name="members">Who stayed, with their years, or null when the caller may not read grades.</param>
+    public static FormContent Of(Content? profile, Section section, IReadOnlyList<SectionMember> everybody, IReadOnlyList<Completer>? members)
     {
         var school = SchoolHeading.Read(profile);
         var byMember = (members ?? []).Where(m => m.IsComplete).ToDictionary(m => m.Member);
@@ -65,7 +66,7 @@ internal static class CompleterForm
             ("summary", Object(("completed", byMember.Count == 0 ? Blank : Counts(Listed(boys), Listed(girls))), ("certificates", Blank))),
             ("adviser", Text(section.AdviserName)),
             ("schoolHead", SchoolHeading.Head(school)));
-        return new FormContent(values, [.. Notes(members, byMember.Count)], [.. SchoolHeading.WhyBlank("school", school), .. WhyBlank(members is not null)]);
+        return new FormContent(values, [.. SectionRoll.LeftOut(everybody), .. Notes(members, byMember.Count)], [.. SchoolHeading.WhyBlank("school", school), .. WhyBlank(members is not null)]);
     }
 
     private static IEnumerable<FormNote> Notes(IReadOnlyList<Completer>? members, int listed)

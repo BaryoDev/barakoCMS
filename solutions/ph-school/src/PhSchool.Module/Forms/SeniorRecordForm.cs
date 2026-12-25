@@ -50,7 +50,7 @@ internal static class SeniorRecordForm
             ("semesters", writesYears ? List(halves) : Blank),
             .. (older ? KnownOfTheOlder : Known).Where(k => k is not ("learner" or "semesters") && !k.Contains('/')).Select(k => (k, Blank)),
         ]);
-        return new FormContent(values, [.. writesYears ? Notes(senior, stayed) : []], [.. SchoolHeading.WhyBlank("semesters.school", school), .. WhyBlank(older)]);
+        return new FormContent(values, [.. writesYears ? Notes(senior, stayed) : []], [.. SchoolHeading.WhyBlank("semesters.school", school), .. WhyBlank(older, NoYear(stayed))]);
     }
 
     private static FormData ToHalf(Enrolment year, FormData school, IReadOnlyDictionary<Guid, Section> sections)
@@ -78,7 +78,14 @@ internal static class SeniorRecordForm
         }
     }
 
-    private static IEnumerable<FormNote> WhyBlank(bool older) =>
+    private static string NoYear(ILookup<int, Enrolment> stayed) => (stayed.Contains(11), stayed.Contains(12)) switch
+    {
+        (true, false) => "There is no year of Grade 12 here that can be written, so its two halves stay empty.",
+        (false, true) => "There is no year of Grade 11 here that can be written, so its two halves stay empty.",
+        _ => "The learner has no year of senior high school here that can be written.",
+    };
+
+    private static IEnumerable<FormNote> WhyBlank(bool older, string noYear) =>
     [
         new("learner.lrn", "The learner has no LRN yet."),
         new("learner.nameExtension", "No name extension is recorded for the learner."),
@@ -86,7 +93,7 @@ internal static class SeniorRecordForm
         new("learner.shsAdmissionDate", "The day of admission to senior high school is not kept apart from the enrolments. Write it by hand."),
         new("semesters", older
             ? "Every block of this form is one semester with two quarters. The school has three terms, and a term is not a semester, so the blocks stay empty."
-            : "The learner has no year of senior high school here that can be written."),
+            : noYear),
         new("semesters.section", "The enrolment names no section."),
         new("semesters.adviser", "The section names no adviser."),
         new("semesters.electives", OwnLists), new("semesters.track", OwnLists), new("academicElectives", OwnLists), new("techProElectives", OwnLists),

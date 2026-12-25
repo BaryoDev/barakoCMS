@@ -123,7 +123,9 @@ term grade is never written in a box for a semester or a quarter. What each form
 
 SF5A and SF6 print what Regular means: every subject passed in both semesters. We take it as every subject of the
 school year. A learner who passed the Summer Remedial Class counts as Regular. One who still has it to take is in no
-count. These are our reading, and they are marked as open in `docs/grading.md`.
+count. A learner who got no credit for the year because of absences is Irregular. The list of subjects then has only those
+with a final grade that did not pass, so it can be empty. The form says how many learners that is about. These are our
+reading, and they are marked as open in `docs/grading.md`.
 
 There is no official blank of a report card, SF9, for senior high school among the files on the site. The report card of
 this system is the school's own layout there too.
@@ -134,8 +136,11 @@ this system is the school's own layout there too.
   already chosen. Open every copy in Excel and choose the right one.
 - **SF2-SHS, tardy learners.** The form wants half of the box shaded. The system writes letters only. Shade
   the boxes yourself.
-- **SF10-ES and SF10-JHS, tick boxes for eligibility.** They are drawings. Tick them by hand. In the older
-  SF10-SHS the system can tick them.
+- **SF10-ES and SF10-JHS, tick boxes for eligibility.** They are drawings. Tick them by hand. The older
+  SF10-SHS has boxes in the cells. What a learner finished before is not kept here, so they stay empty. Tick them
+  yourself.
+- **SF10-SHS 2026, the word NAME.** The form prints it where the teacher of a remedial class goes. The system leaves
+  those lines as they are. Write the name there yourself.
 - **SF5, SF10-ES and SF10-JHS, page numbers or number of pages.** Write them after printing.
 - **BEEF.** Write the school year, the grade level, the 4Ps household number, the track and the strand. The
   parent or guardian signs.
@@ -154,10 +159,8 @@ into one, and tells you each time. This happens in:
 In SF3-SHS the dates have no year, because the columns are too narrow for it. The form asks for month, day and
 year. The system writes the month and day, such as 10/15, and tells you. The school year is at the top.
 
-Some printed text is also written over:
-
-- SF1-SHS prints the row numbers in the LRN column. The LRN takes the place of the number.
-- SF10-SHS 2026 prints the word NAME on some lines for the teacher. The teacher's name takes its place.
+Some printed text is also written over. SF1-SHS prints the row numbers in the LRN column. The LRN takes the place of
+the number.
 
 ## Look at these before you print
 
