@@ -201,6 +201,30 @@ internal sealed class TestSchool
 
     public void EditPayments(string learnerId, Func<SubsidyPayment, SubsidyPayment> change) => Edit(Payments, p => p.LearnerId == learnerId, change);
 
+    /// <summary>Puts what a finding names back as it was before the mistake, and takes away what the mistake added.</summary>
+    public void PutRight(TestSchool clean, VoucherFinding finding)
+    {
+        HashSet<string> ids = [.. finding.Records.Select(r => r.Id)];
+        Restore(Learners, clean.Learners, l => l.Id, ids);
+        Restore(Enrolments, clean.Enrolments, e => e.LearnerId, ids);
+        Restore(Grants, clean.Grants, g => g.LearnerId, ids);
+        Restore(Attendance, clean.Attendance, a => a.LearnerId, ids);
+        Restore(Charges, clean.Charges, c => c.LearnerId, ids);
+        Restore(Credits, clean.Credits, c => c.LearnerId, ids);
+        Restore(Payments, clean.Payments, p => p.LearnerId, ids);
+        Restore(Documents, clean.Documents, d => d.LearnerId, ids);
+        Restore(Transfers, clean.Transfers, t => t.LearnerId, ids);
+        Restore(Bills, clean.Bills, b => b.BillingId, ids);
+        Restore(Lines, clean.Lines, l => finding.Code == VoucherCodes.NotBilled || finding.Code == VoucherCodes.MoneyWithoutClaim ? l.LearnerId : l.Id, ids);
+        Summarise();
+    }
+
+    private static void Restore<T>(List<T> now, List<T> before, Func<T, string> key, HashSet<string> ids)
+    {
+        now.RemoveAll(x => ids.Contains(key(x)));
+        now.AddRange(before.Where(x => ids.Contains(key(x))));
+    }
+
     public void EditProgramme(string id, Func<VoucherProgramme, VoucherProgramme> change) => Edit(Programmes, p => p.Id == id, change);
 
     public static Centavos AmountFor(string programme, GradeLevel grade) => programme switch

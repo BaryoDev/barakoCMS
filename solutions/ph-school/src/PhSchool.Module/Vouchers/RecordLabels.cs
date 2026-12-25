@@ -1,10 +1,11 @@
 using System.Globalization;
-using System.Security.Claims;
 using System.Text.RegularExpressions;
 using barakoCMS.Models;
 using Marten;
+using Microsoft.AspNetCore.Http;
 using PhSchool.Module.ContentTypes;
 using PhSchool.Module.Features;
+using PhSchool.Module.Forms;
 using PhSchool.Module.Loading;
 using PhSchool.Module.Mapping;
 using PhSchool.Rules.Model;
@@ -16,7 +17,7 @@ namespace PhSchool.Module.Vouchers;
 /// Names for the records a check found. The rules write ids and never a name, so that nothing about a child
 /// is in their text. A person needs the name, and gets it only for a learner they may read.
 /// </summary>
-internal sealed partial class RecordLabels(IQuerySession session, SchoolEntries entries, SchoolCaller caller)
+internal sealed partial class RecordLabels(IQuerySession session, SchoolEntries entries, SchoolCaller caller, LearnerSight sight)
 {
     private const string Unseen = "a learner";
     private const string Unknown = "a record that is not here";
@@ -25,7 +26,7 @@ internal sealed partial class RecordLabels(IQuerySession session, SchoolEntries 
     private readonly Dictionary<Guid, (string? Label, string InText)> _labels = [];
 
     /// <summary>Loads what the findings point at. A record of another school is not found, as if it never was.</summary>
-    public async Task ReadAsync(ClaimsPrincipal user, IReadOnlyList<VoucherFinding> findings, CancellationToken ct)
+    public async Task ReadAsync(HttpContext http, IReadOnlyList<VoucherFinding> findings, CancellationToken ct)
     {
         Guid[] ids =
         [
@@ -45,7 +46,7 @@ internal sealed partial class RecordLabels(IQuerySession session, SchoolEntries 
 
         var years = await entries.TargetsAsync(enrolments.Values, "SchoolYear", ct);
         var bills = await entries.TargetsAsync(byType[SchoolTypes.BillingLine], "Statement", ct);
-        await NameAsync(user, [.. enrolments.Values, .. byType[SchoolTypes.BillingLine], .. byType[SchoolTypes.TransferRecord]], byType[SchoolTypes.Learner], ct);
+        await NameAsync(http, [.. enrolments.Values, .. byType[SchoolTypes.BillingLine], .. byType[SchoolTypes.TransferRecord]], byType[SchoolTypes.Learner], ct);
 
         foreach (var entry in found)
         {
@@ -64,12 +65,57 @@ internal sealed partial class RecordLabels(IQuerySession session, SchoolEntries 
         return words.EndsWith('.') && sentence.AsSpan(m.Index + m.Length).StartsWith(".") ? words[..^1] : words;
     });
 
-    private async Task NameAsync(ClaimsPrincipal user, IReadOnlyList<Content> owned, IEnumerable<Content> learners, CancellationToken ct)
+    private async Task NameAsync(HttpContext http, IReadOnlyList<Content> owned, IEnumerable<Content> learners, CancellationToken ct)
     {
         Guid[] ids = [.. owned.Select(o => new EntryReader(o, o.ContentType).Reference("Learner")).OfType<Guid>().Distinct()];
         foreach (var learner in (await session.LoadManyAsync<Content>(ct, ids)).Concat(learners).DistinctBy(l => l.Id))
         {
-            _names[learner.Id] = await caller.MayAsync(user, "read", learner, ct) ? PersonNames.Display(SchoolMapper.ToLearner(learner)) : null;
+            _names[learner.Id] = await caller.MayAsync(http.User, "read", learner, ct) ? PersonNames.Display(SchoolMapper.ToLearner(learner)) : null;
+        }
+
+        await TellApartAsync(http, ct);
+    }
+
+    /// <summary>Two learners may go by one name. The other one need not be in any finding, so the whole school is looked at.</summary>
+    private async Task TellApartAsync(HttpContext http, CancellationToken ct)
+    {
+        var named = _names.Values.OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (named.Count == 0)
+        {
+            return;
+        }
+
+        var school = await session.Query<Content>().Where(c => c.ContentType == SchoolTypes.Learner).OrderBy(c => c.Id).Take(SchoolEntries.MostInASchool).ToListAsync(ct);
+        List<Namesakes.Shown> shown = [];
+        foreach (var same in school.Select(l => (Entry: l, Name: NameOf(l))).Where(l => l.Name is not null && named.Contains(l.Name)).GroupBy(l => l.Name, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
+        {
+            foreach (var (entry, name) in same)
+            {
+                var seen = await sight.AsShownAsync(entry, http, ct);
+                shown.Add(new Namesakes.Shown(entry.Id.ToString(), name!, seen.Date("BirthDate"), seen.Text("Lrn")));
+            }
+        }
+
+        foreach (var (id, label) in Namesakes.TellApart(shown, id => $"record {id[^4..]}"))
+        {
+            var learner = Guid.Parse(id);
+            if (_names.GetValueOrDefault(learner) is not null)
+            {
+                _names[learner] = label;
+            }
+        }
+    }
+
+    private static string? NameOf(Content learner)
+    {
+        try
+        {
+            return PersonNames.Display(SchoolMapper.ToLearner(learner));
+        }
+        catch (UnreadableRecordException)
+        {
+            // A learner who is in no finding does not stop the check.
+            return null;
         }
     }
 

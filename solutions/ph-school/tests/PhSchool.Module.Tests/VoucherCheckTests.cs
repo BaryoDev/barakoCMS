@@ -212,6 +212,40 @@ public class VoucherCheckTests(SchoolHost host)
         }
     }
 
+    [Theory]
+    [InlineData("2014-05-06", "born 2014-02-03")]
+    [InlineData("2014-02-03", "LRN")]
+    public async Task Learners_with_one_name_are_told_apart_by_what_the_reader_may_see(string otherBorn, string shown)
+    {
+        var voucher = await VoucherSchool.OpenAsync(host, holders: 2);
+        var school = voucher.School;
+        var (lrn, lastName) = voucher.NextPerson();
+        var (otherLrn, _) = voucher.NextPerson();
+        await voucher.AddLineAsync(await school.AddLearnerAsync(lastName, lrn), lrn, "SAMPLE-CERT-X");
+        async Task<(string? Label, string Problem)> SaidToAsync(HttpClient reader)
+        {
+            var finding = Findings(await CheckAsync(reader)).Single(f => Code(f) == "VCH-NO-ENROLMENT");
+            return (Label(finding, "Learner"), finding.GetProperty("problem").GetString()!);
+        }
+
+        (await SaidToAsync(school.Registrar)).Label.Should().Be($"{lastName}, Subok");
+
+        // The other one is in the school and in no finding.
+        var data = TestSchool.LearnerData(lastName, otherLrn);
+        data["BirthDate"] = otherBorn;
+        var other = await school.AddAsync(school.Registrar, SchoolTypes.Learner, data);
+
+        var registrar = await SaidToAsync(school.Registrar);
+        registrar.Label.Should().Be($"{lastName}, Subok, {(shown == "LRN" ? $"LRN {lrn}" : shown)}");
+        registrar.Problem.Should().Contain(registrar.Label!);
+        (await SaidToAsync(school.Auditor)).Label.Should().Be($"{lastName}, Subok, LRN {lrn}", "an auditor may not see a birth date");
+        var checker = await StaffRoles.SignInWithAsync(host, school, SchoolTypes.Guardian, [SchoolCapabilities.CheckVouchers], SchoolTypes.BillingLine, SchoolTypes.Learner);
+        (await SaidToAsync(checker)).Label.Should().StartWith($"{lastName}, Subok, record ").And.NotContain(lrn).And.NotContain(other.ToString());
+
+        await ReplaceLineAsync(voucher, 0, lrn: "999900009999");
+        Label(Findings(await CheckAsync(school.Registrar)).Single(f => Code(f) == "VCH-LRN-DIFFERS"), "Learner").Should().Be($"{voucher.Holders[0].LastName}, Subok");
+    }
+
     [Fact]
     public async Task Each_kind_of_record_reaches_the_check()
     {

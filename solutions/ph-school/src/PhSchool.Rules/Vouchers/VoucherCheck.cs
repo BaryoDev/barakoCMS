@@ -20,7 +20,8 @@ public static class VoucherCheck
         GrantChecks grants = new(index, log, finder, receipts);
         ContinuingChecks continuing = new(index, log, grants);
         MoneyChecks money = new(index, log, grants, receipts);
-        ReceiptChecks received = new(index, log, grants, receipts);
+        CancelledPaidLines cancelled = new(log);
+        ReceiptChecks received = new(index, log, grants, receipts, cancelled);
         DocumentChecks documents = new(index, log, grants);
         CoverageChecks coverage = new(index, log, grants, continuing, attendance, receipts);
         ReadinessChecks readiness = new(index, log);
@@ -57,7 +58,7 @@ public static class VoucherCheck
         continuing.Transferees();
         documents.Missing();
         documents.WhenTheyCame();
-        new UnclaimedMoney(index, log, receipts).Report();
+        new UnclaimedMoney(index, log, receipts, cancelled).Report();
         money.AgainstTheGrant();
         money.OfTheProgrammeUnderTheFamily();
         received.AgainstTheLines();

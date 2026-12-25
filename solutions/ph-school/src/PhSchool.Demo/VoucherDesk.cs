@@ -168,9 +168,10 @@ internal static class VoucherDesk
     /// <summary>The rules write record ids only. The longest id goes first, because learner-1 is inside learner-11.</summary>
     private static string WithNames(string text, DemoState state)
     {
-        foreach (Learner learner in state.Learners.OrderByDescending(l => l.Id.Length))
+        IReadOnlyDictionary<string, string> names = Namesakes.TellApart(state.Learners.Select(l => new Namesakes.Shown(l.Id, PersonNames.Display(l), l.BirthDate, l.Lrn)), id => id.Replace("learner-", "record ", StringComparison.Ordinal));
+        foreach (Learner learner in state.Learners.DistinctBy(l => l.Id).OrderByDescending(l => l.Id.Length))
         {
-            string name = PersonNames.Display(learner);
+            string name = names[learner.Id];
             text = text
                 .Replace($"billed learner {learner.Id}", name, StringComparison.Ordinal)
                 .Replace($"Learner {learner.Id}", name, StringComparison.Ordinal)

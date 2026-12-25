@@ -38,7 +38,7 @@ function links(office, f, group) {
   if (!accounts && !(me.reads('learner') && me.reads('enrolment'))) return null;
   const bills = me.reads('billing-line') ? [...new Map(f.records.filter(r => r.kind === 'Billing').map(r => [r.id, r])).values()].slice(0, MOST_LINKS) : [];
   const here = bills.map(bill => linkButton(`Open ${bill.label ?? 'the bill'}`, () => office.go('vouchers', { part: 'billings', billing: bill.id })));
-  const nameOf = r => known.some(x => x.id !== r.id && x.label === r.label) ? `${r.label}, ${recordCode(r.id)}` : r.label;
+  const nameOf = r => known.some(x => x.id !== r.id && x.label === r.label) ? `${say(r.label)}, ${recordCode(r.id)}` : say(r.label);
   if (known.length <= MOST_LINKS) for (const r of known) here.push(linkButton(accounts ? `Open the account of ${nameOf(r)}` : `Open ${nameOf(r)}`, () => office.go(accounts ? 'payments' : 'learners', { learner: r.id })));
   return here.length > 0 && h('p.pair.on-screen', null, here);
 }

@@ -3,7 +3,7 @@ using PhSchool.Rules.Model;
 namespace PhSchool.Rules.Vouchers;
 
 /// <summary>Money a programme paid for somebody who is on none of its bills.</summary>
-internal sealed class UnclaimedMoney(VoucherIndex index, FindingLog log, Receipts receipts)
+internal sealed class UnclaimedMoney(VoucherIndex index, FindingLog log, Receipts receipts, CancelledPaidLines cancelledPaid)
 {
     private readonly HashSet<string> _billedProgrammes = [.. index.Records.BillingLines.Where(l => l.SchoolYear == index.Year).Select(l => l.ProgrammeId)];
     private readonly HashSet<(string, string)> _billed = [.. index.AllLiveLines.Select(l => (l.LearnerId, l.ProgrammeId))];
@@ -81,6 +81,13 @@ internal sealed class UnclaimedMoney(VoucherIndex index, FindingLog log, Receipt
         string action = reason.IsOnlyMissing
             ? $"Look first whether the payment belongs to another learner, and correct the entry if so. If it is for this learner, put the learner on the bill it was for. If there is no such bill, the money goes back: PHP {kept}."
             : $"Look first whether the payment was posted to the right learner and programme, and correct the entry if not. If all of it is right, the money goes back: PHP {kept}. Post the return with its day.";
+        if (reason.IsOnlyMissing && cancelled.Concat(without).ToList() is { Count: > 0 } lines)
+        {
+            cancelledPaid.Add(new CancelledPaidLines.Entry(
+                learner, lines, CancelledPaidLines.Rest.None, [], kept, records, () => log.Add(VoucherCodes.MoneyWithoutClaim, reason.Severity, records, problem, evidence, action)));
+            return;
+        }
+
         if (reason.Rule is { } rule)
         {
             log.AddByRule(VoucherCodes.MoneyWithoutClaim, rule, "billing cut-off", records, problem, evidence, action, reason.Severity);

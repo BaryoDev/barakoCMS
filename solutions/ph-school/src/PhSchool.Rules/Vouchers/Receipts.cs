@@ -20,7 +20,7 @@ internal sealed class Receipts
             .Where(p => p.SchoolYear == index.Year)
             .OrderBy(p => p.Id, StringComparer.Ordinal)
             .ToLookup(p => (p.LearnerId, p.ProgrammeId));
-        _programmesOnAccounts = [.. _onAccount.Select(p => p.Key.Programme)];
+        _programmesOnAccounts = [.. _onAccount.Where(p => p.Any(x => x.Amount > Centavos.Zero)).Select(p => p.Key.Programme)];
         List<VoucherBillingLine> cancelled =
         [
             .. index.Records.BillingLines
@@ -45,6 +45,14 @@ internal sealed class Receipts
     /// <summary>Cancelled lines that say money was received for them.</summary>
     public IReadOnlyList<VoucherBillingLine> OnCancelledLines(string learner, string programme) => [.. _cancelled[(learner, programme)]];
 
+    /// <summary>The same without lines that only gave their money to a new one: same part of the year, amount and day.</summary>
+    public IReadOnlyList<VoucherBillingLine> CancelledAndNotReplaced(string learner, string programme) =>
+        [.. _cancelled[(learner, programme)].Where(c => !_asRead[(learner, programme)].Any(l => l.Instalment == c.Instalment && l.ReceivedAmount == c.ReceivedAmount && l.ReceivedOn == c.ReceivedOn))];
+
+    /// <summary>A school that writes what came in on the lines still has to post on the account what went back.</summary>
+    public bool HasOnlyReturns(string learner, string programme) =>
+        _onAccount[(learner, programme)].ToList() is { Count: > 0 } account && account.TrueForAll(p => p.Amount <= Centavos.Zero);
+
     /// <summary>Cancelled lines that say nothing was received, for a part of the year that no other line bills.</summary>
     public IReadOnlyList<VoucherBillingLine> OnCancelledLinesWithoutAmount(string learner, string programme) =>
         [.. _cancelledWithout[(learner, programme)].Where(c => !_asRead[(learner, programme)].Any(l => RepeatedBills.BillTheSamePart(c, l)))];
@@ -62,7 +70,7 @@ internal sealed class Receipts
             back -= Math.Min(amount, 0);
         }
 
-        long onLines = _live[(learner, programme)].Concat(_cancelled[(learner, programme)]).Sum(l => l.ReceivedAmount?.Value ?? 0);
+        long onLines = _live[(learner, programme)].Concat(CancelledAndNotReplaced(learner, programme)).Sum(l => l.ReceivedAmount?.Value ?? 0);
         return (new Centavos(came > 0 ? came : onLines), new Centavos(back));
     }
 
@@ -70,6 +78,12 @@ internal sealed class Receipts
     public Centavos Kept(string learner, string programme, IEnumerable<VoucherBillingLine>? lines = null)
     {
         IReadOnlyList<SubsidyPayment> account = OnAccount(learner, programme);
+        if (HasOnlyReturns(learner, programme))
+        {
+            (Centavos came, Centavos back) = InAndOut(learner, programme);
+            return came - back;
+        }
+
         return new Centavos(account.Count > 0
             ? account.Sum(p => p.Amount.Value)
             : (lines ?? OnCancelledLines(learner, programme)).Sum(l => l.ReceivedAmount?.Value ?? 0));
