@@ -45,10 +45,27 @@ internal sealed class SchoolUpdater(IServiceProvider services, IDocumentStore st
             return;
         }
 
-        if (report.Created.Count + report.FieldsAdded.Count + report.RulesTakenOver.Count > 0)
+        if (report.HasChanges)
         {
             await session.SaveChangesAsync(ct);
             logger.LogInformation("School {School} was brought up to date: {Added}", slug, string.Join(", ", report.Created.Concat(report.FieldsAdded).Concat(report.RulesTakenOver)));
+        }
+
+        Say(logger, slug, report.Grades);
+    }
+
+    public static void Say(ILogger logger, string slug, KeptAtUpdate grades)
+    {
+        if (grades.Kept.Count > 0)
+        {
+            logger.LogWarning(
+                "School {School} had terms that were locked before grades were kept. Their grades are kept from now on as the records give them today: {Terms}",
+                slug, string.Join("; ", grades.Kept));
+        }
+
+        if (grades.NotKept.Count > 0)
+        {
+            logger.LogError("School {School} has locked terms whose grades could not be kept, so they still change with their records: {Reasons}", slug, string.Join("; ", grades.NotKept));
         }
     }
 }

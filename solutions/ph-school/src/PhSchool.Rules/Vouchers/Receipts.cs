@@ -8,6 +8,9 @@ internal sealed class Receipts
 {
     private readonly ILookup<(string Learner, string Programme), SubsidyPayment> _onAccount;
     private readonly ILookup<(string Learner, string Programme), VoucherBillingLine> _cancelled;
+    private readonly ILookup<(string Learner, string Programme), VoucherBillingLine> _cancelledWithout;
+    private readonly ILookup<(string Learner, string Programme), VoucherBillingLine> _live;
+    private readonly ILookup<(string Learner, string Programme), VoucherBillingLine> _asRead;
     private readonly HashSet<string> _programmesOnAccounts;
     private readonly HashSet<(string Learner, string Programme)> _reported = [];
 
@@ -18,10 +21,16 @@ internal sealed class Receipts
             .OrderBy(p => p.Id, StringComparer.Ordinal)
             .ToLookup(p => (p.LearnerId, p.ProgrammeId));
         _programmesOnAccounts = [.. _onAccount.Select(p => p.Key.Programme)];
-        _cancelled = index.Records.BillingLines
-            .Where(l => l.Status == BillingLineStatus.Cancelled && l.SchoolYear == index.Year && l.ReceivedAmount > Centavos.Zero)
-            .OrderBy(l => l.Id, StringComparer.Ordinal)
-            .ToLookup(l => (l.LearnerId, l.ProgrammeId));
+        List<VoucherBillingLine> cancelled =
+        [
+            .. index.Records.BillingLines
+                .Where(l => l.Status == BillingLineStatus.Cancelled && l.SchoolYear == index.Year)
+                .OrderBy(l => l.Id, StringComparer.Ordinal),
+        ];
+        _cancelled = cancelled.Where(l => l.ReceivedAmount > Centavos.Zero).ToLookup(l => (l.LearnerId, l.ProgrammeId));
+        _cancelledWithout = cancelled.Where(l => !(l.ReceivedAmount > Centavos.Zero)).ToLookup(l => (l.LearnerId, l.ProgrammeId));
+        _asRead = index.LiveLines.ToLookup(l => (l.LearnerId, l.ProgrammeId));
+        _live = index.AllLiveLines.ToLookup(l => (l.LearnerId, l.ProgrammeId));
         People = [.. _onAccount.Select(p => p.Key).Concat(_cancelled.Select(p => p.Key)).Distinct().OrderBy(p => p.Learner, StringComparer.Ordinal).ThenBy(p => p.Programme, StringComparer.Ordinal)];
     }
 
@@ -36,6 +45,27 @@ internal sealed class Receipts
     /// <summary>Cancelled lines that say money was received for them.</summary>
     public IReadOnlyList<VoucherBillingLine> OnCancelledLines(string learner, string programme) => [.. _cancelled[(learner, programme)]];
 
+    /// <summary>Cancelled lines that say nothing was received, for a part of the year that no other line bills.</summary>
+    public IReadOnlyList<VoucherBillingLine> OnCancelledLinesWithoutAmount(string learner, string programme) =>
+        [.. _cancelledWithout[(learner, programme)].Where(c => !_asRead[(learner, programme)].Any(l => RepeatedBills.BillTheSamePart(c, l)))];
+
+    /// <summary>What came in and what went back, from the account, or from the lines when the account shows only the return.</summary>
+    public (Centavos Came, Centavos WentBack) InAndOut(string learner, string programme)
+    {
+        long came = 0;
+        long back = 0;
+        ILookup<string?, SubsidyPayment> voids = OnAccount(learner, programme).ToLookup(p => p.TakesBackId);
+        foreach (SubsidyPayment payment in OnAccount(learner, programme).Where(p => p.TakesBackId is null))
+        {
+            long amount = payment.Amount.Value + voids[payment.Id].Sum(v => v.Amount.Value);
+            came += Math.Max(amount, 0);
+            back -= Math.Min(amount, 0);
+        }
+
+        long onLines = _live[(learner, programme)].Concat(_cancelled[(learner, programme)]).Sum(l => l.ReceivedAmount?.Value ?? 0);
+        return (new Centavos(came > 0 ? came : onLines), new Centavos(back));
+    }
+
     /// <summary>What was received and not returned, from the account when it shows anything, or else from the lines.</summary>
     public Centavos Kept(string learner, string programme, IEnumerable<VoucherBillingLine>? lines = null)
     {
@@ -49,6 +79,20 @@ internal sealed class Receipts
     public bool IsReported(string learner, string programme) => _reported.Contains((learner, programme));
 
     public void Report(IEnumerable<(string Learner, string Programme)> people) => _reported.UnionWith(people);
+
+    /// <summary>A sentence on the money for two bills of the same learners, empty when none is written down.</summary>
+    public string OnTwoBills(string earlier, string later, IReadOnlyList<VoucherBillingLine> ofLater)
+    {
+        HashSet<(string, string)> people = [.. ofLater.Select(l => (l.LearnerId, l.ProgrammeId))];
+        Centavos On(string bill) => new(people.Sum(p => _live[p].Where(l => l.BillingId == bill).Sum(l => l.ReceivedAmount?.Value ?? 0)));
+        if (On(later) > Centavos.Zero)
+        {
+            return $" The programme paid PHP {On(earlier)} on bill {earlier} and PHP {On(later)} on bill {later}.";
+        }
+
+        Centavos onAccounts = new(people.Sum(p => _onAccount[p].Sum(x => x.Amount.Value)));
+        return onAccounts > Centavos.Zero ? $" The accounts of these learners show PHP {onAccounts} from the programme." : string.Empty;
+    }
 
     /// <summary>What the programme paid more than once when several lines bill one part of the year.</summary>
     public Centavos PaidAgain(LearnerCase learner, string programme, IReadOnlyList<VoucherBillingLine> repeated)
@@ -79,11 +123,11 @@ internal sealed class Receipts
 
         if (received > 0)
         {
-            return $", and the money goes back: PHP {new Centavos(received)} was already received";
+            return $", and ask the programme office how the money goes back: PHP {new Centavos(received)} was already received";
         }
 
         return lines.Any(l => l.Status == BillingLineStatus.Paid && l.ReceivedAmount is null)
-            ? ", and the money goes back, because the line is marked paid"
+            ? ", and ask the programme office how the money goes back, because the line is marked paid"
             : string.Empty;
     }
 }

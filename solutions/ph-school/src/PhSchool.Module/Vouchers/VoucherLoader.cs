@@ -57,6 +57,7 @@ internal sealed class VoucherLoader(IQuerySession session, SchoolEntries entries
             BillingSummary = await SummaryAsync([.. statements.Where(s => PointsAt(s, year))], ct),
             TransferRecords = await TransfersAsync(learnerIds, [.. enrolmentEntries.Where(e => new EntryReader(e, SchoolTypes.Enrolment).RequiredReference("SchoolYear") == year.Id)], ct),
             Receivables = [.. statements.Where(s => PointsAt(s, year) && (HasLines(s, lines) || new EntryReader(s, SchoolTypes.BillingStatement).Date("PaidOn") is not null)).Select(VoucherMapper.ToReceivable)],
+            CheckedPairs = VoucherMapper.ToCheckedPairs(learners),
             AsOf = asOf,
         };
         return new LoadedVouchers(records, statements.Count(s => PointsAt(s, year)));

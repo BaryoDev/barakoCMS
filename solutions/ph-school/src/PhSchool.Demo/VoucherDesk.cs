@@ -21,15 +21,20 @@ internal static class VoucherDesk
             records = planted.Plant(records);
         }
 
-        IReadOnlyList<VoucherFinding> found = VoucherCheck.Run(records);
-        Finding[] findings = [.. found.Select(f => Word(f, state))];
+        // A planted case may change a name, so the names come from the records that were checked.
+        DemoState named = state with { Learners = records.Learners };
+        IEnumerable<VoucherFinding> found = VoucherCheck.Run(records).OrderBy(f => VoucherGroups.OrderOf(f.Code));
         return new VoucherReport(
-            [.. PlantedMistakes.All.Select(m => new MistakeChoice(m.Code, m.Label, m.IsRare))],
+            [.. PlantedMistakes.All.Select(m => new MistakeChoice(m.Code, m.Label, m.Group))],
             planted is null ? null : WithNames(planted.What, state),
-            [.. records.BillingLines.Select(l => Row(state, l))],
-            records.BillingLines.Aggregate(Centavos.Zero, (sum, l) => sum + l.Amount).ToString(),
+            records.Receivables is [{ BilledOn: { } sent }, ..] ? $"The bill sent on {Say.Day(sent)}" : "The draft bill",
+            [.. records.BillingLines.Select(l => Row(named, l))],
+            Total(records.BillingLines.Select(l => l.Amount)),
+            records.BillingLines.Any(l => l.ReceivedAmount is not null) ? Total(records.BillingLines.Select(l => l.ReceivedAmount ?? Centavos.Zero)) : null,
             Say.Day(state.VoucherBook.CutOff),
-            findings);
+            [.. found.Select(f => Word(f, named))]);
+
+        static string Total(IEnumerable<Centavos> amounts) => amounts.Aggregate(Centavos.Zero, (sum, amount) => sum + amount).ToString();
     }
 
     public static VoucherRecords Records(DemoState state)
@@ -134,15 +139,16 @@ internal static class VoucherDesk
     }
 
     private static VoucherRow Row(DemoState state, VoucherBillingLine line) => new(
-        line.Id,
+        WithNames($"Line {line.Id}", state),
         WithNames(line.LearnerId, state),
         line.CertificateNumber ?? "",
         line.Amount.ToString(),
-        Accounts.Statement(state, line.LearnerId).Totals.SubsidyCredits.ToString());
+        Accounts.Statement(state, line.LearnerId).Totals.SubsidyCredits.ToString(),
+        line.ReceivedAmount?.ToString());
 
     private static Finding Word(VoucherFinding finding, DemoState state) => new(
         finding.Code,
-        VoucherWords.Heading(finding.Code),
+        VoucherGroups.TitleOf(finding.Code),
         finding.Severity,
         WithNames(finding.Problem, state),
         WithNames(finding.Evidence, state),
@@ -166,18 +172,26 @@ internal static class VoucherDesk
         {
             string name = PersonNames.Display(learner);
             text = text
+                .Replace($"billed learner {learner.Id}", name, StringComparison.Ordinal)
                 .Replace($"Learner {learner.Id}", name, StringComparison.Ordinal)
                 .Replace($"learner {learner.Id}", name, StringComparison.Ordinal)
                 .Replace(learner.Id, name, StringComparison.Ordinal);
         }
 
         return text
+            .Replace($"The programme {Programme}", "ESC", StringComparison.Ordinal)
             .Replace($"programme {Programme}", "ESC", StringComparison.Ordinal)
             .Replace($"under {Programme}", "under ESC", StringComparison.Ordinal)
             .Replace($"section {state.Section.Id}", $"section {state.Section.Name}", StringComparison.Ordinal)
             .Replace("programme", "program", StringComparison.Ordinal)
-            .Replace("line line-", "line-", StringComparison.Ordinal)
-            .Replace("grant grant-", "grant-", StringComparison.Ordinal)
+            .Replace("line-3-again", "7", StringComparison.Ordinal)
+            .Replace("enrolment-3-again", "another one", StringComparison.Ordinal)
+            .Replace(" line-", " ", StringComparison.Ordinal)
+            .Replace(" grant-", " grant ", StringComparison.Ordinal)
+            .Replace("rant grant ", "rant ", StringComparison.Ordinal)
+            .Replace(" bill-", " ", StringComparison.Ordinal)
+            .Replace(" enrolment-", " ", StringComparison.Ordinal)
+            .Replace(" for esc", " for ESC", StringComparison.Ordinal)
             .Replace("..", ".", StringComparison.Ordinal);
     }
 }

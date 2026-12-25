@@ -16,7 +16,7 @@ internal static partial class PlantedMistakes
 
     public static IReadOnlyList<PlantedMistake> All { get; } =
     [
-        .. Standing(), .. Identity(), .. Grants(), .. Money(), .. MoneyReceived(), .. Records(), .. Coverage(),
+        .. Standing(), .. Identity(), .. Grants(), .. Money(), .. MoneyReceived(), .. Records(), .. Coverage(), .. SecondReview(), .. FourthReview(),
     ];
 
     private static PlantedMistake[] Standing() =>
@@ -191,12 +191,12 @@ internal static partial class PlantedMistakes
         new("line dated last year", VoucherCodes.SchoolYearDiffers, Warning, On(TestSchool.Esc, (s, id) =>
             s.EditLines(id, l => l with { SchoolYear = TestSchool.LastYear }))),
         new("one instalment too large and one below zero", VoucherCodes.AmountNotPossible, Error, On(TestSchool.Senior, (s, id) =>
-            s.EditLines(id, l => l with { Amount = Centavos.FromPesos(l.Instalment == 1 ? 50_000m : -32_499.50m) }))),
+            s.EditLines(id, l => l with { Amount = Centavos.FromPesos(l.BillingId == "bill-shs-voucher-1" ? 50_000m : -32_499.50m) }))),
         new("third instalment of two", VoucherCodes.InstalmentWrong, Error, On(TestSchool.Senior, (s, id) =>
-            TestSchool.Edit(s.Lines, l => l.LearnerId == id && l.Instalment == 2, l => l with { Instalment = 3 }))),
+            TestSchool.Edit(s.Lines, l => l.LearnerId == id && l.BillingId == SecondBill, l => l with { Instalment = 3 }))),
         new("whole year billed as the first instalment", VoucherCodes.InstalmentWrong, Error, On(TestSchool.Senior, (s, id) =>
         {
-            TestSchool.Remove(s.Lines, l => l.LearnerId == id && l.Instalment == 2);
+            TestSchool.Remove(s.Lines, l => l.LearnerId == id && l.BillingId == SecondBill);
             s.EditLines(id, l => l with { Amount = s.Grants.Single(g => g.LearnerId == id).Amount });
         })),
         new("a second funder pays more than is left", VoucherCodes.AboveCharges, Warning, OnBilled((s, id) =>
@@ -243,7 +243,7 @@ internal static partial class PlantedMistakes
         new("credit of the draft instalment voided", VoucherCodes.CreditVoided, Warning, On(TestSchool.Senior, (s, id) =>
         {
             SubsidyCredit whole = s.Credits.Single(c => c.LearnerId == id);
-            Centavos draft = s.Lines.Single(l => l.LearnerId == id && l.Instalment == 2).Amount;
+            Centavos draft = s.Lines.Single(l => l.LearnerId == id && l.BillingId == SecondBill).Amount;
             s.Credits.Remove(whole);
             s.Credits.Add(whole with { Id = whole.Id + "-1", Amount = whole.Amount - draft });
             s.Credits.Add(whole with { Id = whole.Id + "-2", Amount = draft });

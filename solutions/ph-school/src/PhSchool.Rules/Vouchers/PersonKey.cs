@@ -52,8 +52,8 @@ internal sealed record PersonKey(string Key, string MiddleName, string Suffix, D
     private IReadOnlyList<string> FirstNames { get; init; } = [];
 
     /// <summary>
-    /// How two children with one birth date and sex are almost the same, or null when they are not, or when they are
-    /// simply the same. A weak likeness is one that twins or strangers can have too.
+    /// How two children of one sex are almost the same, or null when they are not, or when they are simply the same.
+    /// Their birth dates are the same or one step apart. A weak likeness is one that twins or strangers can have too.
     /// </summary>
     public Likeness? AlmostLike(PersonKey other)
     {
@@ -65,6 +65,18 @@ internal sealed record PersonKey(string Key, string MiddleName, string Suffix, D
         string mine = string.Concat(FirstNames);
         string theirs = string.Concat(other.FirstNames);
         bool sameFirst = mine == theirs;
+        if (BirthDate != other.BirthDate)
+        {
+            return AlmostLikeOnAnotherDay(other, mine, theirs);
+        }
+
+        if (!sameFirst && LastName == theirs && other.LastName == mine)
+        {
+            return Agree(Initial(MiddleName), Initial(other.MiddleName))
+                ? new Likeness("The surname of one is the first name of the other, as when the two are typed in each other's box.", IsStrong: true)
+                : null;
+        }
+
         bool sameMiddle = MiddleName.Length > 0 && MiddleName == other.MiddleName;
         if (LastName == other.LastName)
         {
@@ -95,6 +107,29 @@ internal sealed record PersonKey(string Key, string MiddleName, string Suffix, D
             ? new Likeness("Their first names are the same and the surname is another one. One record has no middle name to compare.", IsStrong: false)
             : null;
     }
+
+    private Likeness? AlmostLikeOnAnotherDay(PersonKey other, string mine, string theirs)
+    {
+        (DateOnly first, DateOnly later) = BirthDate < other.BirthDate ? (BirthDate, other.BirthDate) : (other.BirthDate, BirthDate);
+        if (!OneStepLater(first).Contains(later) || !Agree(Initial(MiddleName), Initial(other.MiddleName)))
+        {
+            return null;
+        }
+
+        string apart = later == first.AddDays(1) ? "day" : first.Year == later.Year ? "month" : "year";
+        if (LastName == other.LastName && mine == theirs)
+        {
+            return new Likeness($"Their names are the same, and their birth dates are one {apart} apart.", IsStrong: MiddleName.Length > 0 && MiddleName == other.MiddleName);
+        }
+
+        return (LastName == other.LastName && IsOneLetterApart(mine, theirs)) || (mine == theirs && IsOneLetterApart(LastName, other.LastName))
+            ? new Likeness($"Their names are one letter apart, and their birth dates are one {apart} apart.", IsStrong: false)
+            : null;
+    }
+
+    /// <summary>The later dates that one wrong day, month or year makes of this one.</summary>
+    public static IEnumerable<DateOnly> OneStepLater(DateOnly date) =>
+        new[] { date.AddDays(1), date.AddMonths(1), date.AddYears(1) }.Where((d, i) => i == 0 || d.Day == date.Day);
 
     /// <summary>True when the shorter list is the longer one with some names left out.</summary>
     private static bool IsPartOf(IReadOnlyList<string> some, IReadOnlyList<string> all)

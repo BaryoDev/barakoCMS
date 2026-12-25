@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using barakoCMS.Models;
 using FluentAssertions;
+using Npgsql;
 using PhSchool.Module.ContentTypes;
 using Xunit;
 using static PhSchool.Module.Tests.TestSchool;
@@ -32,15 +33,15 @@ public class VoucherCheckTests(SchoolHost host)
         said.Should().NotBeEmpty();
         said.Where(p => p.Contains("has not been supplied")).Should().BeEmpty();
         said.Where(p => p.Contains("has no summary by grade")).Should().BeEmpty();
-        Findings(report).Should().Contain(f => Code(f) == "VCH-INFO-AWAITING-PAYMENT" && f.GetProperty("evidence").GetString()!.Contains("14 day(s) ago"));
+        Findings(report).Should().Contain(f => Code(f) == "VCH-INFO-AWAITING-PAYMENT" && f.GetProperty("evidence").GetString()!.Contains("14 days ago"));
 
         var earlier = Findings(await ReadAsync(voucher.School.Auditor, "/api/schools/vouchers/check?schoolYear=2027&asOf=2027-07-01"));
         earlier.Should().Contain(f => Code(f) == "VCH-INFO-AWAITING-PAYMENT" && f.GetProperty("evidence").GetString()!.Contains("which is after the day of this check, "));
-        earlier.Should().NotContain(f => f.GetProperty("evidence").GetString()!.Contains("day(s) ago"));
+        earlier.Should().NotContain(f => f.GetProperty("evidence").GetString()!.Contains("days ago"));
     }
 
     [Fact]
-    public async Task A_school_with_nothing_in_it_is_warned_and_not_called_clean()
+    public async Task A_school_with_nothing_in_it_is_told_so_and_not_warned()
     {
         var school = await TestSchool.OpenAsync(host);
 
@@ -48,8 +49,9 @@ public class VoucherCheckTests(SchoolHost host)
 
         Checked(report).Should().Be((0, 0, 0, 0));
         report.GetProperty("errors").GetInt32().Should().Be(0);
-        report.GetProperty("warnings").GetInt32().Should().Be(1);
-        Code(Mistakes(report).Should().ContainSingle().Subject).Should().Be("VCH-NOTHING-BILLED");
+        report.GetProperty("warnings").GetInt32().Should().Be(0);
+        var note = Findings(report).Where(f => Code(f) == "VCH-NOTHING-BILLED").Should().ContainSingle().Subject;
+        note.GetProperty("evidence").GetString().Should().Be("The year has 0 enrolments, 0 grants, 0 bills and no billing line.");
     }
 
     [Fact]
@@ -63,7 +65,7 @@ public class VoucherCheckTests(SchoolHost host)
         Checked(empty).Should().Be((1, 1, 0, 1));
         var warning = Mistakes(empty).Should().ContainSingle().Subject;
         Code(warning).Should().Be("VCH-NOTHING-BILLED");
-        warning.GetProperty("evidence").GetString().Should().Be("The year has 1 enrolment(s), 1 grant(s), 1 bill(s) and no billing line.");
+        warning.GetProperty("evidence").GetString().Should().Be("The year has 1 enrolment, 1 grant, 1 bill and no billing line.");
         Records(warning).Should().Equal(("Programme", "sample-first"));
 
         // A line under the first programme leaves the second as the one with grants and no bill.
@@ -78,8 +80,95 @@ public class VoucherCheckTests(SchoolHost host)
         var second = Mistakes(half).Where(f => Code(f) == "VCH-PROGRAMME-NOT-BILLED").Should().ContainSingle().Subject;
         Severity(second).Should().Be("Warning");
         Records(second).Should().Equal(("Programme", "sample-second"));
-        second.GetProperty("evidence").GetString().Should().Be("There are 1 active grant(s).");
+        second.GetProperty("evidence").GetString().Should().Be("There is 1 active grant.");
         Mistakes(half).Should().NotContain(f => Code(f) == "VCH-NOTHING-BILLED");
+    }
+
+    [Fact]
+    public async Task Grants_without_a_bill_are_a_note_until_the_cut_off_has_passed()
+    {
+        var school = await TestSchool.OpenAsync(host);
+        var voucher = new VoucherSchool(school);
+        await voucher.EnterProgrammeAsync(2);
+        await AddGrantAsync(school, VoucherSchool.Programme, "SAMPLE-CERT-1");
+        async Task<JsonElement> OnAsync(string day) => await ReadAsync(school.Auditor, $"/api/schools/vouchers/check?schoolYear=2027&asOf={day}");
+
+        Findings(await OnAsync("2027-09-15")).Where(f => Code(f) == "VCH-NOTHING-BILLED").Select(Severity).Should().Equal("Info");
+        Findings(await OnAsync("2027-09-16")).Where(f => Code(f) == "VCH-NOTHING-BILLED").Select(Severity).Should().Equal("Warning");
+
+        // Another programme is billed, so the note is about the first one alone.
+        var bill = await school.AddAsync(school.Registrar, SchoolTypes.BillingStatement, new { SchoolYear = school.Year, Program = "sample-second", Number = "SAMPLE-2" });
+        await school.AddAsync(school.Registrar, SchoolTypes.BillingLine, new
+        {
+            Statement = bill, Learner = await school.AddLearnerAsync("Nasingil", "999900008888"), Lrn = "999900008888", CertificateNumber = "SAMPLE-CERT-3", GradeLevel = 7, Amount = 9000, Status = "sent",
+        });
+        string[] codes = ["VCH-PROGRAMME-NOT-BILLED", "VCH-NO-BILLING-YET"];
+        Findings(await OnAsync("2027-09-15")).Where(f => codes.Contains(Code(f)) || Code(f).Contains("BILLING-YET")).Select(Severity).Should().Equal("Info");
+        Findings(await OnAsync("2027-09-16")).Where(f => codes.Contains(Code(f))).Select(Severity).Should().Equal("Warning");
+    }
+
+    [Fact]
+    public async Task Two_children_somebody_compared_are_not_asked_about_again()
+    {
+        var voucher = await VoucherSchool.OpenAsync(host);
+        var school = voucher.School;
+        var (one, other) = (voucher.Holders[0], voucher.Holders[1]);
+        async Task<int> AskedAsync() => Findings(await CheckAsync(school.Auditor)).Count(f => Code(f) == "VCH-PROBABLE-DUPLICATE");
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, other.Learner, ("LastName", one.LastName)), HttpStatusCode.OK);
+        (await AskedAsync()).Should().Be(1);
+
+        // Without who compared them it is not a record of anything.
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, other.Learner, ("NotTheSameAs", one.Learner), ("ComparedOn", "2027-10-02")), HttpStatusCode.OK);
+        (await AskedAsync()).Should().Be(1);
+
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, other.Learner, ("ComparedBy", "Sample Registrar")), HttpStatusCode.OK);
+        (await AskedAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task The_day_of_an_award_a_waived_paper_and_a_part_payment_reach_the_check()
+    {
+        var voucher = await VoucherSchool.OpenAsync(host);
+        var school = voucher.School;
+        var (late, waived) = (voucher.Holders[0], voucher.Holders[1]);
+        var grant = (await ListIdsAsync(school.Auditor, SchoolTypes.SubsidyGrant, $"&filter[Enrolment][eq]={late.Enrolment}")).Should().ContainSingle().Subject;
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, grant, ("AwardedOn", "2027-10-03")), HttpStatusCode.OK);
+        var paper = (await ListIdsAsync(school.Auditor, SchoolTypes.LearnerDocument, $"&filter[Learner][eq]={waived.Learner}")).Should().ContainSingle().Subject;
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, paper, ("Status", "waived")), HttpStatusCode.OK);
+        await ShouldBeAsync(await school.UpdateAsync(school.Registrar, late.Line, ("ReceivedAmount", 5000m), ("ReceivedOn", "2027-10-10")), HttpStatusCode.OK);
+
+        var report = await CheckAsync(school.Auditor);
+
+        Findings(report).Should().Contain(f => Code(f) == "VCH-INFO-GRANT-AFTER-BILL").And.Contain(f => Code(f) == "VCH-INFO-PART-PAID");
+        var missing = Mistakes(report).Should().ContainSingle().Subject;
+        Code(missing).Should().Be("VCH-DOCUMENTS-MISSING");
+        missing.GetProperty("evidence").GetString().Should().Contain("The school waived sample form");
+    }
+
+    [Fact]
+    public async Task A_name_with_an_initial_ends_a_sentence_with_one_full_stop()
+    {
+        var voucher = await VoucherSchool.OpenAsync(host);
+        await ReplaceLineAsync(voucher, 0, lrn: "999900009999");
+        await ShouldBeAsync(await voucher.School.UpdateAsync(voucher.School.Registrar, voucher.Holders[0].Learner, ("MiddleName", "Reserba")), HttpStatusCode.OK);
+
+        var error = Mistakes(await CheckAsync(voucher.School.Auditor)).Should().ContainSingle().Subject;
+
+        error.GetProperty("problem").GetString().Should().Be($"The LRN on the bill is not the LRN on record for learner {voucher.Holders[0].LastName}, Subok R.");
+    }
+
+    [Fact]
+    public async Task A_section_without_attendance_is_called_by_its_name()
+    {
+        var voucher = await VoucherSchool.OpenAsync(host);
+        var section = await voucher.School.AddAsync(voucher.School.Registrar, SchoolTypes.Section, new { SchoolYear = voucher.School.Year, GradeLevel = 7, Name = "Sample Mahogany" });
+        var (lrn, lastName) = voucher.NextPerson();
+        var learner = await voucher.School.AddLearnerAsync(lastName, lrn);
+        await voucher.School.EnrolAsync(learner, section);
+        await voucher.AddLineAsync(learner, lrn, "SAMPLE-CERT-X");
+
+        Findings(await CheckAsync(voucher.School.Auditor)).Select(f => f.GetProperty("problem").GetString())
+            .Should().Contain("Attendance for section Sample Mahogany has not been supplied.");
     }
 
     [Fact]
@@ -239,7 +328,7 @@ public class VoucherCheckTests(SchoolHost host)
 
         var found = Mistakes(report).Should().ContainSingle().Subject;
         Code(found).Should().Be("VCH-NOT-MARKED-PAID");
-        found.GetProperty("problem").GetString().Should().Be("Bill SAMPLE-1 is marked paid and 2 of its 2 line(s) are not.");
+        found.GetProperty("problem").GetString().Should().Be("Bill SAMPLE-1 is marked paid, and 2 of its 2 lines are not.");
         report.GetRawText().Should().NotContainEquivalentOf("bill bill ").And.NotContainEquivalentOf("billing bill ");
     }
 
@@ -338,7 +427,7 @@ public class VoucherCheckTests(SchoolHost host)
 
         Mistakes(notYet).Should().BeEmpty("nobody billed is in Grade 8");
         now.Select(Code).Should().Equal("VCH-DOCUMENTS-MISSING", "VCH-DOCUMENTS-MISSING");
-        now[0].GetRawText().Should().Contain("sample-certificate");
+        now[0].GetRawText().Should().Contain("sample certificate");
     }
 
     [Fact]
@@ -371,15 +460,18 @@ public class VoucherCheckTests(SchoolHost host)
             await school.AddAsync(school.Teacher, SchoolTypes.AttendanceDay, new { Enrolment = enrolment, school.Section, Day = $"2027-07-{day:00}", Mark = "absent" });
         }
 
-        await using (var elsewhere = host.OpenSession((await TestSchool.OpenAsync(host)).Slug))
+        // The same enrolment and section in another school, which no save would take.
+        var other = await TestSchool.OpenAsync(host);
+        var present = await other.AddAsync(other.Teacher, SchoolTypes.AttendanceDay, new { Enrolment = await other.EnrolAsync(await other.AddLearnerAsync()), other.Section, Day = "2027-07-20", Mark = "present" });
+        await using (var db = new NpgsqlConnection(host.ConnectionString))
         {
-            elsewhere.Store(new Content
-            {
-                Id = Guid.NewGuid(),
-                ContentType = SchoolTypes.AttendanceDay,
-                Data = new() { ["Enrolment"] = enrolment.ToString(), ["Section"] = school.Section.ToString(), ["Day"] = "2027-07-20", ["Mark"] = "present" },
-            });
-            await elsewhere.SaveChangesAsync(Ct);
+            await db.OpenAsync(Ct);
+            await using var same = new NpgsqlCommand(
+                "update mt_doc_contents set data = jsonb_set(jsonb_set(data, '{Data,Enrolment}', to_jsonb(@enrolment)), '{Data,Section}', to_jsonb(@section)) where id = @id", db);
+            same.Parameters.AddWithValue("enrolment", enrolment.ToString());
+            same.Parameters.AddWithValue("section", school.Section.ToString());
+            same.Parameters.AddWithValue("id", present);
+            (await same.ExecuteNonQueryAsync(Ct)).Should().Be(1);
         }
 
         var found = Findings(await CheckAsync(school.Principal)).Where(f => Severity(f) == "Error").ToList();

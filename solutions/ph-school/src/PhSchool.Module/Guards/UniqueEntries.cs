@@ -16,6 +16,14 @@ namespace PhSchool.Module.Guards;
 /// <remarks>The answer is core's own, so a caller sees no difference.</remarks>
 internal static class UniqueEntries
 {
+    /// <summary>
+    /// One paper of a kind for a learner and year. Kinds are one in any case and with any blanks around them, and the
+    /// papers that say no year are of one year here.
+    /// </summary>
+    public const string OnePaper = "OneItemPerKindAndYear";
+
+    private static readonly JsonElement Nothing = JsonSerializer.SerializeToElement(string.Empty);
+
     private sealed record Held(Content Entry, UniquenessRule Rule, IReadOnlyList<(string Field, JsonElement Value)> Values)
     {
         public string Key { get; } = $"unique:{Entry.ContentType}:{Rule.Name}:{JsonSerializer.Serialize(Values.Select(v => v.Value))}";
@@ -62,7 +70,10 @@ internal static class UniqueEntries
     private static Task<bool> StoredAsync(IDocumentSession session, Held held, Func<IQueryable<Content>, IQueryable<Content>> among, CancellationToken ct)
     {
         var type = held.Entry.ContentType;
-        var conditions = held.Values.Select(v => v.Value.ValueKind == JsonValueKind.String ? $"{EntrySql.Text(v.Field)} = ?" : $"{EntrySql.Json(v.Field)} = ?::jsonb");
+        var conditions = held.Values.Select(v => v.Value.ValueKind != JsonValueKind.String ? $"{EntrySql.Json(v.Field)} = ?::jsonb"
+            : IsKind(held.Rule, v.Field) ? $"lower(btrim({EntrySql.Text(v.Field)})) = ?"
+            : v.Value.GetString()!.Length == 0 ? $"coalesce({EntrySql.Text(v.Field)}, '') = ?"
+            : $"{EntrySql.Text(v.Field)} = ?");
         List<object> values = [.. held.Values.Select(v => v.Value.ValueKind == JsonValueKind.String ? v.Value.GetString()! : v.Value.GetRawText())];
         if (held.Rule.WhenState is { } state)
         {
@@ -79,7 +90,7 @@ internal static class UniqueEntries
     {
         foreach (var rule in SchoolTypeDefinitions.CheckedHere.GetValueOrDefault(entry.ContentType, []))
         {
-            var values = rule.Fields.Select(f => (Field: f, Value: ValueOf(entry, f))).ToList();
+            var values = rule.Fields.Select(f => (Field: f, Value: Compared(rule, f, ValueOf(entry, f)))).ToList();
             if (values.TrueForAll(v => v.Value is not null)
                 && (rule.WhenState is null || rule.WhenState == (entry.LifecycleState ?? SchoolTypeDefinitions.InitialState(entry.ContentType))))
             {
@@ -87,6 +98,12 @@ internal static class UniqueEntries
             }
         }
     }
+
+    private static bool IsKind(UniquenessRule rule, string field) => rule.Name == OnePaper && field == "Kind";
+
+    private static JsonElement? Compared(UniquenessRule rule, string field, JsonElement? value) =>
+        IsKind(rule, field) && value is { ValueKind: JsonValueKind.String } kind ? JsonSerializer.SerializeToElement(kind.GetString()!.Trim().ToLowerInvariant())
+        : value ?? (rule.Name == OnePaper && field == "SchoolYear" ? Nothing : null);
 
     private static JsonElement? ValueOf(Content entry, string field)
     {

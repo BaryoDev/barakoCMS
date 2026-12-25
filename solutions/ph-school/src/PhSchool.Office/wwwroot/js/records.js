@@ -85,6 +85,12 @@ const members = path => keepFor(path, MINUTE, async () => {
   const names = ownNames(rows.map(l => ({ id: l.learnerId, name: l.displayName })), l => l.name);
   return rows.map(l => ({ ...l, displayName: names.get(l.learnerId) }));
 });
+// What was entered in a class for one term. A list the role may not read is null, and shown as empty.
+export async function classRecords(cls, term) {
+  const answer = await get(`/api/schools/classes/${cls}/records?termId=${term}`);
+  return Object.fromEntries(['items', 'scores', 'excuses', 'ratings', 'yearEndRatings'].map(list => [list, answer[list] ?? []]));
+}
+export const sectionMarks = async (section, day) => (await get(`/api/schools/sections/${section}/attendance?from=${day}&to=${day}`)).marks;
 export const classList = id => members(`/api/schools/classes/${id}/learners`);
 export const sectionList = id => members(`/api/schools/sections/${id}/learners`);
 

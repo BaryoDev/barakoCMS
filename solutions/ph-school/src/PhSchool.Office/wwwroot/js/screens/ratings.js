@@ -1,7 +1,7 @@
 import { saveCells } from '../cells.js';
-import { askWhy, standing } from '../clearing.js';
+import { askWhy, showWhy, standing } from '../clearing.js';
 import { done, fill, h, mainButton, message, select } from '../dom.js';
-import { all } from '../records.js';
+import { classRecords } from '../records.js';
 import { capital, count, statusWords, theTerm } from '../words.js';
 import { changed, settled } from '../work.js';
 
@@ -20,9 +20,10 @@ const parted = value => { const [code, ...narrative] = value.split('|'); return 
 export async function ratingsPart(page) {
   const { cls, term, terms } = page;
   const isLast = term === terms.at(-1);
-  const termOnly = () => all('learning-rating', { Class: cls.id, Term: term.id });
-  const wholeYear = () => all('year-end-rating', { Class: cls.id });
-  const [given, year] = (await Promise.all([termOnly(), isLast ? wholeYear() : []])).map(standing);
+  const read = () => classRecords(cls.id, term.id);
+  const nameOf = r => r.enrolmentId;
+  const entered = await read();
+  const [given, year] = [entered.ratings, entered.yearEndRatings].map(standing);
   const came = page.cameWithGrade();
   // The section a learner left can still correct a rating of a term they were there in.
   const wasHere = l => l.status !== 'Moved' || term.StartsOn < l.leftOn;
@@ -34,9 +35,9 @@ export async function ratingsPart(page) {
   const go = mainButton('', save, { id: 'save-ratings' });
 
   const rows = page.learners.map(l => {
-    const own = given.find(r => r.Enrolment === l.enrolmentId);
-    const end = year.find(r => r.Enrolment === l.enrolmentId);
-    return { l, code: own?.Code ?? '', narrative: own?.Narrative ?? '', end: end?.Code ?? '', was: spelled(own?.Code, own?.Narrative ?? ''), wasEnd: end?.Code ?? '', open: mayWrite && wasHere(l), came: came.has(l.enrolmentId) };
+    const own = given.find(r => nameOf(r) === l.enrolmentId);
+    const end = year.find(r => nameOf(r) === l.enrolmentId);
+    return { l, code: own?.code ?? '', narrative: own?.narrative ?? '', end: end?.code ?? '', was: spelled(own?.code, own?.narrative ?? ''), wasEnd: end?.code ?? '', open: mayWrite && wasHere(l), came: came.has(l.enrolmentId) };
   });
   const now = r => spelled(r.code.trim(), r.narrative.trim());
   const termDiffers = r => r.open && !r.came && (now(r) !== r.was || (!r.code.trim() && r.narrative.trim() !== ''));
@@ -66,9 +67,9 @@ export async function ratingsPart(page) {
   // The two lists of entries behind the boxes, each with what one row of it holds.
   const Class = cls.id;
   const LISTS = [
-    { type: 'learning-rating', path: 'ratings', load: termOnly, box: 'codeBox', keep: 'was', differs: termDiffers, valueOf: r => r.Cleared ? '' : spelled(r.Code, r.Narrative ?? ''), nowOf: now,
+    { type: 'learning-rating', path: 'ratings', of: answer => answer.ratings, box: 'codeBox', keep: 'was', differs: termDiffers, valueOf: r => r.cleared ? '' : spelled(r.code, r.narrative ?? ''), nowOf: now,
       where: r => ({ Class, Term: term.id, Enrolment: r.l.enrolmentId }), more: r => ({ Code: r.code.trim(), Narrative: r.narrative.trim() || undefined }), empty: r => { r.code = r.narrative = ''; }, back: r => { [r.code, r.narrative] = parted(r.was); } },
-    ...(isLast ? [{ type: 'year-end-rating', path: 'year-end-ratings', load: wholeYear, box: 'endBox', keep: 'wasEnd', differs: yearDiffers, valueOf: r => r.Cleared ? '' : r.Code, nowOf: r => r.end.trim(),
+    ...(isLast ? [{ type: 'year-end-rating', path: 'year-end-ratings', of: answer => answer.yearEndRatings, box: 'endBox', keep: 'wasEnd', differs: yearDiffers, valueOf: r => r.cleared ? '' : r.code, nowOf: r => r.end.trim(),
       where: r => ({ Class, Enrolment: r.l.enrolmentId }), more: r => ({ Code: r.end.trim() }), empty: r => { r.end = ''; }, back: r => { r.end = r.wasEnd; } }] : []),
   ];
   const show = r => { for (const [box, field] of [['codeBox', 'code'], ['narrativeBox', 'narrative'], ['endBox', 'end']]) if (r[box]) r[box].value = r[field]; };
@@ -76,11 +77,11 @@ export async function ratingsPart(page) {
   // What the server holds for a row, after somebody else changed it.
   const learn = (list, problems) => { for (const [id, { was }] of problems) if (was !== undefined) rowOf(id)[list.keep] = was; };
 
-  async function saveOne(list) {
+  async function saveOne(list, there) {
     const changing = rows.filter(list.differs);
     const typed = changing.filter(list.nowOf);
     const { saved, problems } = await saveCells({
-      type: list.type, load: list.load, nameOf: r => r.Enrolment, valueOf: list.valueOf, say: r => r.Code,
+      type: list.type, load: () => list.of(there), nameOf, valueOf: list.valueOf, say: r => r.code,
       changes: new Map(typed.map(r => [r.l.enrolmentId, { was: r[list.keep], now: list.nowOf(r), data: { ...list.where(r), ...list.more(r) } }])),
     });
     for (const [id, value] of saved) rowOf(id)[list.keep] = value;
@@ -99,7 +100,8 @@ export async function ratingsPart(page) {
     let emptied = [];
     try {
       const answers = [];
-      for (const list of LISTS) answers.push(await saveOne(list));
+      const there = await read();
+      for (const list of LISTS) answers.push(await saveOne(list, there));
       const wrong = answers.flatMap(a => a.wrong);
       const n = answers.reduce((sum, a) => sum + a.n, 0);
       emptied = answers.filter(a => a.emptied.length);
@@ -118,8 +120,8 @@ export async function ratingsPart(page) {
 
   function askAbout([{ list, emptied }, ...later]) {
     const why = askWhy({
-      type: list.type, path: list.path, one: 'rating',
-      cells: emptied.map(r => ({ name: r.l.enrolmentId, text: `${r.l.displayName}: ${parted(r[list.keep])[0]}`, was: r[list.keep], where: list.where(r), valueOf: list.valueOf })),
+      path: list.path, one: 'rating', load: async () => list.of(await read()), nameOf, valueOf: list.valueOf,
+      cells: emptied.map(r => ({ name: r.l.enrolmentId, text: `${r.l.displayName}: ${parted(r[list.keep])[0]}`, was: r[list.keep] })),
       cancel: () => { for (const r of emptied) { list.back(r); show(r); } fill(outcome); showCount(); },
       after(taken, problems) {
         for (const id of taken) { const r = rowOf(id); r[list.keep] = ''; list.empty(r); show(r); }
@@ -133,7 +135,7 @@ export async function ratingsPart(page) {
       },
     });
     outcome.append(why);
-    why.querySelector('textarea').focus();
+    showWhy(why);
   }
 
   showCount();

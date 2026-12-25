@@ -89,18 +89,20 @@ function blamed(problem, field, fields) {
  * A form for one entry of a type, drawn from what the server says the type holds.
  * `fixed` is set without asking, `leaveOut` is not shown, `lockedAfter` cannot be changed once saved, `onlyLater`
  * is shown only then, `onlyWhen` only when what is stored says so, and `must` is needed here though the type can be saved without it.
- * What the server refuses without naming a box is said at the box `blame`.
+ * What the server refuses without naming a box is said at the box `blame`. `agree` is a yes or no field that the
+ * server asks for by its name, and what the person is asked then: { field, title, text, yes }.
  */
-export async function editor({ type, id, fixed = {}, leaveOut = [], lockedAfter = [], onlyLater = [], onlyWhen = {}, must = [], values = {}, only, blame, action, after, cancel, ...words }) {
+export async function editor({ type, id, fixed = {}, leaveOut = [], lockedAfter = [], onlyLater = [], onlyWhen = {}, must = [], values = {}, only, blame, agree, action, after, cancel, ...words }) {
   const [definition, existing] = await Promise.all([shape(type), id ? open(id) : null]);
   const notNow = Object.keys(onlyWhen).filter(name => !existing || !onlyWhen[name](existing.data));
-  const hidden = [...Object.keys(fixed), ...leaveOut, ...notNow, ...(id ? lockedAfter : onlyLater)];
+  const hidden = [agree?.field, ...Object.keys(fixed), ...leaveOut, ...notNow, ...(id ? lockedAfter : onlyLater)];
   const fields = await Promise.all(definition.fields
     .filter(f => !hidden.includes(f.name) && (!only || only.includes(f.name)))
     .map(f => must.includes(f.name) ? { ...f, isRequired: true } : f)
     .map(f => toField(f, words, existing ? existing.data[f.name] : values[f.name])));
   // Choosing a person also fills in the name that is printed, unless one stands there already.
   let filled = '';
+  let agreed = null;
   const nameFor = () => {
     for (const f of fields) {
       const printed = node.box(`${f.name}Name`);
@@ -110,7 +112,13 @@ export async function editor({ type, id, fixed = {}, leaveOut = [], lockedAfter 
   const node = form({
     onedit: nameFor, fields, action: action ?? (id ? 'Save the change' : 'Save'), cancel, wide: true,
     async save(typed, key, touched) {
-      try { return await store(typed, key, touched); } catch (problem) { throw blame ? blamed(problem, blame, fields) : problem; }
+      try { return await store(typed, key, touched); } catch (problem) {
+        if (agree && problem instanceof Refused && problem.status === 400 && problem.reasons.some(r => r.text.includes(agree.field))) {
+          problem.question = { ...agree, accept: () => { agreed = JSON.stringify(typed); } };
+          throw problem;
+        }
+        throw blame ? blamed(problem, blame, fields) : problem;
+      }
     },
   });
   async function store(typed, key, touched) {
@@ -120,7 +128,7 @@ export async function editor({ type, id, fixed = {}, leaveOut = [], lockedAfter 
       await change(type, id, data, existing.tag, key);
       return () => after(id, typed);
     }
-    const made = await create(type, { ...typed, ...fixed }, key);
+    const made = await create(type, { ...typed, ...fixed, ...(agreed === JSON.stringify(typed) && { [agree.field]: true }) }, key);
     return () => after(made, typed);
   }
   return node;

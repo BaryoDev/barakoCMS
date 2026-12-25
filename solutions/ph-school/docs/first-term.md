@@ -189,6 +189,9 @@ Nothing is erased. What was wrong stays on record, and the right entry stands ne
 | A learner in the wrong section | The registrar opens the learner and presses **Move to another section**. The first day in the new section decides whose attendance it is. |
 | A learner added twice | The registrar opens the second one and presses **Cancel this** with the reason. When the fees are charged already, the cashier voids them. The name stays in the list, so choose the one that is enrolled. |
 | The year was finished for the wrong learner | The registrar opens the learner and presses **It was completed by mistake**. |
+| A class was forgotten, and every term of its section is locked | Add it under **School set-up**. The page asks first, because nobody in that section has a general average or can be promoted until the new class has its grades and its terms are locked. |
+| The voucher check asks whether twins are one child | Compare their birth certificates. The registrar then presses **Two different children, checked** under the question. |
+| The voucher programme paid only a part | The cashier opens the bill under **Vouchers**, **Billings**, and presses **Change** at the learner. Type what came in so far and leave the status as sent. When the rest comes, type the new total and choose Paid. |
 | What the voucher programme paid was typed wrong | The cashier opens the bill under **Vouchers**, **Billings**, and presses **Change** at the learner. Type the right amount and the **Reason for the correction**. What stood there before stays under it. |
 | A report card was given out with a mistake | Correct the records first. Then give out a new card. It gets the next version number, and the old one stays in the list with what is different. |
 | Somebody forgot their password | `admin` opens **Staff** and presses **New password**. |
@@ -228,6 +231,7 @@ differ and nobody finds out why, or when the privacy officer says so.
 Do this each week and before every update. How to update is in the README under "Updating". Type the commands in a terminal, in the `run` folder. People can go on working.
 
 1. Type `docker compose run --rm backup`. It says **Made backups/** and a name such as `school-2027-06-14-170000.tar`, and how many records are in it.
+   "So there is no new backup" means that it stopped. It says why, which is mostly a full disk. Put that right and type it again.
 2. Copy that file from `run/backups` to a disk that is encrypted, and lock the disk away from the computer.
    The file is not encrypted by itself. It holds every record of every child and the passwords of the system.
 3. Delete older files from `run/backups` once they are on the disk.
@@ -239,11 +243,14 @@ Nobody gets a message when a week is forgotten, so give this to one person by na
 This is what to do when the first computer is broken or stolen. Try it before the first real learner goes in, and once each term.
 
 1. Install Docker on the new computer. Copy the whole project folder there, in the same version or a newer one.
+   An older one refuses the backup and says that it "was made by a newer version". The backup is good then, only the folder is too old.
 2. Make the `.env` file in the `run` folder again, with `SAMPLE_SCHOOLS=false`. It is not in the backup.
 3. Put the backup file in `run/backups` there.
 4. In the `run` folder type `docker compose run --rm restore` and, after a space, the name of your file.
 5. Read what it says. **Restored** and "every table has as many rows as when it was made" is good. "Nothing was changed" means that it stopped, and why.
-   Do not delete the backup then. Unless it says **damaged**, the file is good and something else is wrong, such as a full disk. After a power cut type the same again.
+   Do not delete the backup then. Unless it says **damaged**, the file is good and something else is wrong, such as a full disk.
+   After a power cut, or when somebody stopped it, type the same again, or start the school as in step 6. What was begun is then finished
+   or taken away by itself, and the school is never half of the backup.
 6. Type `docker compose up --build --detach --wait`. The first time takes several minutes.
 7. Open the page and sign in as yourself. Everybody keeps their own password, and `admin` has the one of the old computer. `docker compose run --rm passwords` shows it, unless somebody changed it on the page.
 8. Compare the number of learners enrolled, and the balance of one learner, with what you know.

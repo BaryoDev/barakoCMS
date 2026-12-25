@@ -18,7 +18,7 @@ public class ReceiptTests
         VoucherFinding finding = Only(school, VoucherCodes.PaidTooMuch);
 
         finding.Severity.Should().Be(FindingSeverity.Error);
-        finding.Evidence.Should().Contain("bill PHP 9,000.25").And.Contain("PHP 18,000.50 was received").And.Contain("PHP 9,000.25 too much");
+        finding.Evidence.Should().Contain("bills PHP 9,000.25").And.Contain("PHP 18,000.50 was received").And.Contain("PHP 9,000.25 too much");
         finding.Action.Should().Contain("the money goes back: PHP 9,000.25");
     }
 
@@ -189,7 +189,7 @@ public class ReceiptTests
         VoucherFinding finding = VoucherCheck.Run(school.ToRecords()).Should().ContainSingle(f => f.Code == VoucherCodes.PaidLate).Subject;
 
         finding.Severity.Should().Be(FindingSeverity.Info);
-        finding.Evidence.Should().Contain("1 day(s) after");
+        finding.Evidence.Should().Contain("1 day after");
         finding.Rule.Should().Be(Ra12327.PaymentPeriod);
 
         TestSchool.Edit(school.Bills, b => b.BillingId == "bill-shs-voucher-1", b => b with { PaidOn = TestSchool.PapersCompleteOn.AddDays(60) });

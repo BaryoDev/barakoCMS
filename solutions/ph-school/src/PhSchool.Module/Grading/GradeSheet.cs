@@ -56,11 +56,13 @@ internal sealed record TermOutcome(TermMark Mark, AnswerState State, IReadOnlyLi
     public bool HasMark => Mark.Grade is not null || Rating is not null;
 
     /// <summary>This outcome as it was locked, beside what the records give now.</summary>
-    public TermOutcome Kept(TermOutcome? today) => this with
+    /// <param name="today">What they give, or null when it cannot be said.</param>
+    /// <param name="lockedIn">The class whose lock keeps it, as a person says it.</param>
+    public TermOutcome Kept(TermOutcome? today, string lockedIn) => this with
     {
         IsLocked = true,
         ChangedSince = today is null || (today.Mark.Grade == Mark.Grade && today.Rating == Rating) ? null
-            : $"The records behind this grade changed after the lock: today they give {today.Mark.Grade?.ToString(CultureInfo.InvariantCulture) ?? today.Rating?.Code ?? "no grade"}. Reopen the term to use them.",
+            : $"The records behind this grade changed after the lock: today they give {today.Mark.Grade?.ToString(CultureInfo.InvariantCulture) ?? today.Rating?.Code ?? "no grade"}. To use them, reopen the term for {lockedIn}.",
     };
 }
 

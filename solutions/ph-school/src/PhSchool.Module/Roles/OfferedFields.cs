@@ -16,12 +16,13 @@ public sealed class OfferedFields
     public Dictionary<string, List<string>> Fields { get; set; } = [];
 
     /// <summary>
-    /// What versions that wrote nothing down here had already added to a type without giving it to the roles. Never add to it:
-    /// a field of a later version is found by itself.
+    /// What a school that never wrote this down is given: every field that came after the first roles. Add each field of a
+    /// later version here too, because such a school can skip versions.
     /// </summary>
     internal static readonly IReadOnlySet<(string Type, string Field)> NewWhenFirstKept = new HashSet<(string, string)>
     {
         (SchoolTypes.Learner, "MothersMaidenName"), (SchoolTypes.Learner, "MotherTongue"),
+        (SchoolTypes.Learner, "NotTheSameAs"), (SchoolTypes.Learner, "ComparedBy"), (SchoolTypes.Learner, "ComparedOn"),
         (SchoolTypes.Enrolment, "MovedOn"), (SchoolTypes.Enrolment, "SectionsBefore"), (SchoolTypes.Enrolment, "UndoReason"), (SchoolTypes.Enrolment, "FirstAttendance"),
         (SchoolTypes.BillingLine, "CorrectionReason"), (SchoolTypes.BillingLine, "ReceivedBefore"),
         (SchoolTypes.HeadDecision, "CancelReason"),

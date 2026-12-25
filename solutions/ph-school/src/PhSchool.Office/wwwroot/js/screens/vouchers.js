@@ -1,8 +1,9 @@
 import { get } from '../api.js';
-import { button, facts, figure, fill, h, linkButton, message, table, top } from '../dom.js';
+import { button, done, facts, figure, fill, h, linkButton, message, table, top } from '../dom.js';
 import { recordList } from '../list.js';
 import { everybody, kept, namesOf, staffMember, toldApart } from '../records.js';
 import { byName, count, grade, peso, plainWords, shortDate, sumOf, today, yearName } from '../words.js';
+import { mayCompare } from './compared.js';
 import { countsOf, findingsOf } from './findings.js';
 import { partButtons } from './parts.js';
 
@@ -15,13 +16,15 @@ const saidOf = c => c.billingLines === 0 ? NOTHING
 async function check(office) {
   const box = h('div', { id: 'check' });
   const day = h('input', { id: 'as-of', type: 'date', value: today(), onchange: e => { if (e.target.value) look(e.target.value); } });
-  async function look(asOf) {
+  const compares = await mayCompare(office);
+  async function look(asOf, news) {
     box.classList.add('busy');
     const answer = await get(`/api/schools/vouchers/check?schoolYear=${office.year.StartYear}&asOf=${asOf}`);
     const looked = answer.checked;
     box.classList.remove('busy');
     const found = answer.errors || looked.billingLines ? ` ${countsOf(answer)} on ${shortDate(answer.asOf)}.` : '';
-    fill(box, h(looked.billingLines ? 'p.space-below' : 'p.note.space-below', { role: 'status', id: 'check-counts' }, saidOf(looked), found), findingsOf(office, answer.findings));
+    fill(box, news && h('div.space-below', null, done(news)), h(looked.billingLines ? 'p.space-below' : 'p.note.space-below', { role: 'status', id: 'check-counts' }, saidOf(looked), found), findingsOf(office, answer.findings, compares && (said => look(asOf, said))));
+    if (news) box.querySelector('.done').focus();
   }
   await look(day.value);
   return [
@@ -63,6 +66,9 @@ function correction(office, said) {
   return node;
 }
 
+// A programme may pay a bill in parts. The line stays sent until the rest is there.
+const isPart = l => l.Status === 'sent' && l.ReceivedAmount > 0 && l.ReceivedAmount < l.Amount;
+
 async function oneBilling(office, id) {
   const back = h('p', null, linkButton('Back to all billings', () => office.go('vouchers', { part: 'billings' })));
   const bill = (await kept('billing-statement', { SchoolYear: office.year.id })).find(b => b.id === id);
@@ -72,14 +78,18 @@ async function oneBilling(office, id) {
     back, facts([['Billing', bill.Number], ['Programme', bill.Program], ['Billed on', shortDate(bill.BilledOn)], ['Paid on', shortDate(bill.PaidOn) ?? 'Not yet']]),
     await recordList(office, {
       type: 'billing-line', title: 'Learners in it', one: 'a line', where: { Statement: id }, prepare: async rows => { nameOf = await namesOf(rows.map(l => l.Learner), office.me.reads('learner')); },
-      editing: { fixed: { Statement: id }, leaveOut: ['ReceivedBefore'], onlyWhen: { CorrectionReason: l => l.Status === 'paid' }, labels: { CorrectionReason: 'Reason for the correction' }, hints: { CorrectionReason: 'Needed when the amount or the day received changes. Both stay on record.' } }, sort: (a, b) => byName(nameOf(a.Learner), nameOf(b.Learner)),
+      editing: { fixed: { Statement: id }, leaveOut: ['ReceivedBefore'], onlyWhen: { CorrectionReason: l => l.Status === 'paid' }, labels: { CorrectionReason: 'Reason for the correction' }, hints: { ReceivedAmount: 'Everything that came in for this learner so far. For a first part, leave the status as sent, and type the new total when the rest comes.', CorrectionReason: 'Needed when the amount or the day received changes. Both stay on record.' } }, sort: (a, b) => byName(nameOf(a.Learner), nameOf(b.Learner)),
       note: 'The cashier writes here what was received, and posts the same money on the account of each learner under Payments.',
       columns: [
         { label: 'Learner', cell: l => nameOf(l.Learner) }, { label: 'Grade level', cell: l => grade(l.GradeLevel) }, { label: 'Billed', num: true, cell: l => peso(l.Amount) },
-        { label: 'Status', cell: l => plainWords(l.Status) }, { label: 'Received', num: true, cell: l => [l.ReceivedAmount == null ? '' : peso(l.ReceivedAmount), l.ReceivedBefore?.split('\n').map(said => correction(office, said))] },
+        { label: 'Status', cell: l => plainWords(l.Status) }, { label: 'Received', num: true, cell: l => [l.ReceivedAmount == null ? '' : peso(l.ReceivedAmount), isPart(l) && h('small', { 'data-to-come': '' }, `A first part. ${peso(sumOf([l.Amount, -l.ReceivedAmount]))} is still to come.`), l.ReceivedBefore?.split('\n').map(said => correction(office, said))] },
 
       ],
-      more: rows => rows.length > 0 && h('p.space-above', { id: 'billed-total' }, `${count(rows.filter(r => r.Status !== 'cancelled').length, 'learner')}, together `, h('b', null, peso(sumOf(rows.filter(r => r.Status !== 'cancelled').map(r => r.Amount)))), '.'),
+      more: rows => {
+        const billed = rows.filter(r => r.Status !== 'cancelled');
+        const received = sumOf(billed.map(r => r.ReceivedAmount ?? 0));
+        return rows.length > 0 && h('p.space-above', { id: 'billed-total' }, `${count(billed.length, 'learner')}, together `, h('b', null, peso(sumOf(billed.map(r => r.Amount)))), '.', received > 0 && ` Received so far ${peso(received)}.`);
+      },
     }),
     await recordList(office, {
       type: 'billing-summary-line', title: 'Summary sent with it', one: 'a summary line', where: { Statement: id }, editing: { fixed: { Statement: id } }, sort: (a, b) => a.GradeLevel - b.GradeLevel, note: 'Type what the paper says. The check compares it with the lines above.',

@@ -126,7 +126,7 @@ public class RuleStatusTests
 
     [Theory]
     [InlineData("2027-11-05", "Payment is due by 2027-11-05.")]
-    [InlineData("2027-11-06", "is 1 day(s) late.")]
+    [InlineData("2027-11-06", "is 1 day late.")]
     public void An_unpaid_bill_shows_its_age_against_the_60_days_in_the_law(string asOf, string expected)
     {
         TestSchool school = StartingTable();

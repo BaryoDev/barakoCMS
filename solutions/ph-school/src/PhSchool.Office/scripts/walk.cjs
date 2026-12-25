@@ -99,6 +99,8 @@ async function office(browser, state, role, school = 'sample-one', who = { name:
       is(`${role} ${width} keeps on the computer`, stored, JSON.stringify([{ 'school-office-school': school }, ['school-office']]));
       const told = log.urls.concat(page.url()).map(decodeURIComponent).filter(u => /Halimbawa|Subok|Kunwari|onerror|9999\d{8}|eyJ/.test(u));
       is(`${role} ${width} puts private things in an address`, told, []);
+      // A school year of these is thousands of entries. The module answers one class and term, or one section and day, at once.
+      is(`${role} ${width} reads scores, ratings or marks entry by entry`, log.urls.filter(u => /contentType=(class-record-item|score|score-excuse|learning-rating|year-end-rating|attendance-day)&/.test(u)), []);
       await page.click('#sign-out');
       await page.waitForSelector('[data-field=password]');
       is(`${role} ${width} tells the server of the sign-out`, log.signedOut, 1);
@@ -144,7 +146,7 @@ const saved = page => page.waitForSelector('.done:focus');
 const parts = Object.assign({}, ...['office', 'teacher', 'setup', 'records', 'safety', 'care', 'grades', 'cards', 'staff', 'money', 'paper'].map(file => require(`./walk-${file}.cjs`)));
 
 // What only one of the two widths may do at a time, since both work on the records of the same school.
-const SHARED = { cashier: 'money', leaving: 'money', vouchers: 'money', safety: 'money', grades: 'money', ratings: 'money', cards: 'money', anotherPerson: 'money' };
+const SHARED = { cashier: 'money', leaving: 'money', vouchers: 'money', safety: 'money', grades: 'money', ratings: 'money', cards: 'money', anotherPerson: 'money', twoChildren: 'money', voucherMoney: 'money' };
 const turns = new Map();
 async function inTurn(name, run) {
   const before = turns.get(name);

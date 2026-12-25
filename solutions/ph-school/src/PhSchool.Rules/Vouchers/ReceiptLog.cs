@@ -58,6 +58,12 @@ internal sealed class ReceiptLog(VoucherIndex index, FindingLog log)
     private void AddForTheBill(string billing, List<Receipt> all)
     {
         Centavos total = new(all.Sum(r => r.Amount.Value));
+        if (all[0].Code == VoucherCodes.PaidShort)
+        {
+            AddShortForTheBill(billing, all, total);
+            return;
+        }
+
         string together = total == Centavos.Zero ? string.Empty : $" Together that is PHP {total}.";
         log.Add(
             all[0].Code,
@@ -66,5 +72,20 @@ internal sealed class ReceiptLog(VoucherIndex index, FindingLog log)
             $"One mistake is on all {all.Count} learners of bill {billing}, so it is probably in the bill.",
             $"For example: {all[0].Problem} {all[0].Evidence}{together}",
             all[0].Action(total));
+    }
+
+    /// <summary>A programme that pays every learner of a bill less has probably paid a part, so the bill itself is not blamed.</summary>
+    private void AddShortForTheBill(string billing, List<Receipt> all, Centavos total)
+    {
+        List<(long Billed, long Received)> sums = [.. all.Select(r => (r.Lines.Sum(l => l.Amount.Value), r.Lines.Sum(l => l.ReceivedAmount?.Value ?? 0)))];
+        (long billed, long received) = sums[0];
+        bool isSame = sums.TrueForAll(s => s.Received == received || Math.Abs((s.Received * billed) - (received * s.Billed)) <= billed);
+        log.Add(
+            VoucherCodes.PaidShort,
+            all[0].Severity,
+            [Ref.Billing(billing), .. all.SelectMany(r => Ref.Lines(r.Lines).Append(Ref.Learner(r.Learner.LearnerId)))],
+            $"The programme paid less than was billed for all {all.Count} learners of bill {billing}.",
+            $"For example: {all[0].Evidence} Together that is PHP {total}." + (isSame ? " Every learner got the same amount or share, so it may be a first part." : string.Empty),
+            $"Look at the payment advice of the programme. If it is a first part, add the rest to each line when it comes. If not, ask the programme office why PHP {total} is missing. The families are not billed for it until that is known.");
     }
 }
