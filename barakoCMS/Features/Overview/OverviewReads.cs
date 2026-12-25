@@ -27,7 +27,9 @@ internal static class OverviewReads
         foreach (var source in sources)
         {
             var times = await source
-                .Where(c => c.Status == ContentStatus.Scheduled && c.ScheduledPublishAt <= horizon)
+                // The null test drops no row. It is what lets ScheduledEntryIndex serve this read.
+                .Where(c => c.Status == ContentStatus.Scheduled && c.ScheduledPublishAt != null
+                    && c.ScheduledPublishAt <= horizon)
                 .OrderBy(c => c.ScheduledPublishAt)
                 .Take(cap)
                 .Select(c => new { c.ScheduledPublishAt })
