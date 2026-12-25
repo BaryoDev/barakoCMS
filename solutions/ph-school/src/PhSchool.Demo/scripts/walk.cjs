@@ -334,7 +334,7 @@ const SCHOOL_FORMS = {
   SF7: { sheets: 2, has: /School personnel/, empty: /Fund source, appointment, degree, major and minor/ },
 };
 async function schoolForms(on, frame, shot, own) {
-  assert.match(await on('#own-layout').textContent(), /school’s own layout\. It is not the official form/);
+  assert.match(await on('#own-layout').textContent(), /school's own layout\. It is not the official form/);
   assert.deepEqual(await on('#school-form option').evaluateAll(all => all.map(o => o.value)), Object.keys(SCHOOL_FORMS));
   for (const [code, { sheets, has, empty }] of Object.entries(SCHOOL_FORMS)) {
     await on('#school-form').selectOption(code);
