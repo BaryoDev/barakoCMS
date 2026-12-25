@@ -6,7 +6,11 @@ const PAUSE = 200;
 
 /** Runs a command without saving it and prices the charges it would post. The command and the store's formulas are the ones that will be used. */
 export async function priceOf(store, command, input, ctx) {
-  const { steps } = await command(store, input, ctx);
+  return pricedSteps(store, (await command(store, input, ctx)).steps);
+}
+
+/** The charges among these steps, as the store will price them. */
+export function pricedSteps(store, steps) {
   const lines = steps.filter((s) => s.op === 'create' && s.contentType === 'folioLine').map((s) => s.data);
   return Promise.all(lines.map((data) => store.preview('folioLine', data)));
 }

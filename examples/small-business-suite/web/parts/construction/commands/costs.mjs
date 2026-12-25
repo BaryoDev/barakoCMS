@@ -1,6 +1,7 @@
 // What a project cost. Costs are only added: a mistake is reversed and the right cost posted.
-import { today, showDate } from '../../../shell/dates.mjs';
+import { addDays, today, showDate } from '../../../shell/dates.mjs';
 import { staffOf } from '../../hotel/commands/rooms.mjs';
+import { supplierBills } from '../../inventory/payables.mjs';
 import { approvalFor } from '../../shared/approval.mjs';
 import { VAT_FIRST, ZERO, amount, command, create, dated, dec, drawerFor, fail, find, findProject, needText, numberFrom, pastDate, rateFrom, stateText, textOf, undoDate, vatClaimOn } from './common.mjs';
 
@@ -82,9 +83,18 @@ async function asTyped(store, input, date) {
   };
 }
 
+const dueOn = (date, supplier) => addDays(date, supplier.data.TermsDays ?? 0);
+
+/** Who is owed for a cost on account and when it is due. Paid at once, nobody is owed, and a name in words is enough. */
+async function owedTo(store, input, date) {
+  if (input.paidFrom !== 'Payable') return { Party: textOf(input.party) };
+  const supplier = await find(store, 'supplier', input.supplier, 'Choose the supplier who is paid later.', 'supplier');
+  return { Party: supplier.data.Name, Supplier: supplier.id, DueDate: dueOn(date, supplier) };
+}
+
 /**
- * { project, kind, workItem, description, party, item, qty, unit, rate, vatRate, priceIncludesVat, paidFrom, reference, sourceKey, date, stockMove, approvedBy, approvalReason }
- * Goods from the stock name the movement that took them out for this project, which says what they are and what they cost.
+ * { project, kind, workItem, description, supplier, party, item, qty, unit, rate, vatRate, priceIncludesVat, paidFrom, reference, sourceKey, date, stockMove, approvedBy, approvalReason }
+ * On account it names the `supplier` who is owed, else only a `party` in words. Goods from the stock name the movement that took them out for this project, which says what they are and what they cost.
  */
 export async function addCost(store, input, ctx) {
   const project = await openProject(store, input.project);
@@ -95,7 +105,7 @@ export async function addCost(store, input, ctx) {
   const date = await costDate(store, input, ctx, project);
   const id = ctx.id();
   const data = {
-    Project: project.id, WorkItem: input.workItem, Kind: input.kind, ...dated(date), Party: textOf(input.party), ...await (input.paidFrom === 'Stock' ? fromStock(store, input, project) : asTyped(store, input, date)),
+    Project: project.id, WorkItem: input.workItem, Kind: input.kind, ...dated(date), ...await owedTo(store, input, date), ...await (input.paidFrom === 'Stock' ? fromStock(store, input, project) : asTyped(store, input, date)),
     PaidFrom: input.paidFrom, Reference: input.reference, SourceKey: input.sourceKey, Shift: await drawerFor(store, ctx, { means: input.paidFrom, date }),
   };
   const { Cost, InputVat, Paid } = store.preview('projectCost', data);
@@ -108,7 +118,7 @@ export async function addLabourDay(store, input, ctx) {
   const project = await openProject(store, input.project);
   const date = await costDate(store, input, ctx, project);
   const paidFrom = input.paidFrom ?? 'Wages';
-  if (!SOURCES.includes(paidFrom) || paidFrom === 'Stock') fail('Choose how the wages are paid.', 'paidFrom');
+  if (!SOURCES.includes(paidFrom) || ['Stock', 'Payable'].includes(paidFrom)) fail('Choose how the wages are paid.', 'paidFrom');
   const rows = (input.rows ?? []).filter((row) => row.worker);
   if (rows.length === 0) fail('Add at least one worker.', 'rows');
   const times = new Times(store);
@@ -210,4 +220,24 @@ export async function reverseCost(store, input, ctx) {
     Description: `Reversal of ${data.Description}: ${reason}`,
   });
   return command(ctx, input, [step], { id: reversal });
+}
+
+/**
+ * { costs, supplier }: names who is owed for costs on account that were posted before a supplier was asked for. It is done once: to change it, take the
+ * cost back and post it again.
+ */
+export async function nameSupplier(store, input, ctx) {
+  const supplier = await find(store, 'supplier', input.supplier, 'Choose the supplier who is paid later.', 'supplier');
+  const ids = [...new Set(input.costs ?? [])];
+  if (ids.length === 0) fail('Choose the cost.', 'costs');
+  const paid = new Set((await supplierBills(store)).rows.filter((bill) => !bill.Supplier && bill.paid.cmp(ZERO) > 0).map((bill) => bill.id));
+  const steps = [];
+  for (const id of ids) {
+    const { data } = await find(store, 'projectCost', id, 'Choose the cost.', 'costs');
+    if (data.PaidFrom !== 'Payable' || data.Reverses) fail(`${data.Description} is not on account, so nobody is owed for it.`, 'costs');
+    if (data.Supplier || (await store.list('costSupplier', { where: { Cost: id } })).length > 0) fail(`${data.Description} already names its supplier.`, 'costs');
+    if (paid.has(id)) fail(`${data.Description} was already paid, or a part of it, with a voucher. Pay what is left with a voucher too.`, 'costs');
+    steps.push(create('costSupplier', ctx.id(), { Cost: id, Supplier: supplier.id, DueDate: dueOn(data.BusinessDate, supplier) }));
+  }
+  return command(ctx, input, steps, { supplier: supplier.id, count: steps.length }, 'One step names about ninety costs. Name the first ones, then the rest.');
 }

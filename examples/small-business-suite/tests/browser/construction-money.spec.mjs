@@ -135,3 +135,71 @@ await check('construction-wrong-year', 'a contract and a billing dated 2062 are 
   assert.equal(await main.getByText('The billing is saved').count(), 0);
   await keep('year');
 }, { business: 'sample', extra: SHRUNK });
+
+/** 224,000 with 15% in advance, 33,600, all paid. 40 of 100 cu m of fill are billed. */
+const SIGNED = sampleWith(`
+  const step = (contentType, data) => ({ op: 'create', contentType, id: newId(), data });
+  await store.batch([step('staff', { Name: 'Owner', Position: 'Owner', UserId: users.find((user) => user.role === 'Owner').id }),
+    step('taxSetting', { EffectiveFrom: '2020-01-01', VatRegistered: true, VatRate: 0.12, PricesIncludeVat: true, SeniorRate: 0.2, PwdRate: 0.2, ServiceRate: 0, RoomShare: 'OwnShare' })], { key: newId() });
+  await run(books.setUpChart, {});
+  const { id: project } = await run(commands.createProject, { name: 'Sample house' });
+  const made = await run(commands.createEstimate, { project, vatRate: 0.12, items: [{ itemNo: 'A', division: 'Site works', description: 'Fill', unit: 'cu m', qty: 100, material: 1000 }, { itemNo: 'B', division: 'Masonry', description: 'Wall', unit: 'sq m', qty: 50, material: 2000 }] });
+  await run(commands.sendEstimate, { estimate: made.id });
+  await run(commands.acceptEstimate, { estimate: made.id, retentionRate: 0.1, advanceRate: 0.15 });
+  await run(commands.billAdvance, { project });
+  await run(commands.billProgress, { project, percents: [{ item: made.items[0], percent: 40 }] });
+  await run(commands.collect, { project, amount: 67200, method: 'BankTransfer' });
+`);
+
+await check('construction-less-work', 'a variation order takes work off the contract, down to the work not billed yet', async (at) => {
+  const { button, box, sees, keep, page, dialog, main, closed, pick, figure } = at;
+  const variation = async (title, qty) => {
+    await page.getByRole('tab', { name: /Quotations/ }).click();
+    await button('New variation order').click();
+    await box('Title').fill(title);
+    await button('Add the work items', dialog).click();
+    await closed();
+    await button('Add work items').click();
+    await box('Materials').fill('1000');
+    await box('Work, as the client reads it').fill('Fill that is not needed');
+    await box('How much').fill(qty);
+    await box('Unit').fill('cu m');
+    await pick('Part of the work', 'Site works', dialog);
+    await keep(`item${qty}`);
+    await button('Add the work item', dialog).click();
+    await page.getByText('Fill that is not needed is added').first().waitFor();
+    await button('Done', dialog).click();
+    await closed();
+    await button('Give it to the client').click();
+    await button('It goes to the client', dialog).click();
+    await closed();
+    await button('The client accepts').click();
+  };
+  await main.getByText('Sample house').first().click();
+  // 44,800 is billed of 224,000, so 179,200 is left: 160 cu m of 1,120. One more cannot be taken off.
+  await variation('Too much off', '-161');
+  await dialog.getByRole('button', { name: /accept|contract/i }).last().click();
+  await sees(/below the 44800\.00 already billed/, dialog);
+  await keep('too-much-off');
+  await page.keyboard.press('Escape');
+  await closed();
+  await button('Go to the project').click();
+  await variation('Less fill', '-50');
+  await dialog.getByRole('button', { name: /accept|contract/i }).last().click();
+  await closed();
+  // 50 x 1,120 = 56,000 off: 168,000 is left, 44,800 of it billed.
+  await page.getByRole('tab', { name: 'Overview' }).click();
+  assert.equal(await figure('Contract with variation orders'), '168,000.00');
+  await keep('less');
+  await button('Bill the work done', main).click();
+  await button('Everything is finished').click();
+  await sees('PHP 123,200.00');
+  await button('Check the amounts').click();
+  // 10% of 123,200 is kept, 12,320. Of the advance 33,600 less 6,720 is left, 26,880, and the last billing takes all of it: 84,000 to pay.
+  await sees('12,320.00');
+  await sees('26,880.00');
+  await sees('84,000.00');
+  await keep('last-billing');
+  await button('Save the billing').click();
+  await main.getByText('The billing is saved').first().waitFor();
+}, { business: 'sample', extra: SIGNED });

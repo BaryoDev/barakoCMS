@@ -1,4 +1,4 @@
-import { html, Button, Checkbox, Choice, Columns, DataTable, Form, Loading, Notice, QuantityInput, Row, Select, Stack, Tabs, TextInput, checkQuantity, qty, useForm, useLoad, useKept, useState } from '../../../shell/kit.mjs';
+import { html, Button, Checkbox, Choice, Columns, DataTable, Form, Loading, Notice, QuantityInput, Row, Select, Stack, Tabs, TextInput, checkQuantity, dec, qty, useForm, useLoad, useKept, useState } from '../../../shell/kit.mjs';
 import { staffOf } from '../../hotel/commands/rooms.mjs';
 import { recordCount } from '../commands.mjs';
 import { isBlank, listAll } from '../commands/common.mjs';
@@ -6,13 +6,14 @@ import { COUNT_STATE, CountTag, ItemPicker, NoPlaces, Page, PlaceSelect, asOptio
 import { CountFile } from './count-file.mjs';
 import { OneCount } from './count-one.mjs';
 import { readStock } from './data.mjs';
+import { FirstGoods } from './first-goods.mjs';
 import { LineList, Narrow, Wide, focusLine, toNextBox } from './lines.mjs';
 import { CountSheet } from './stock-print.mjs';
 
 async function readCounts(store) {
   const [counts, places, staff] = await Promise.all(['stockCount', 'location', 'staff'].map((type) => listAll(store, type)));
   const rows = counts.map((c) => ({ ...c, place: nameIn(places, c.Location), person: nameIn(staff, c.CountedBy), items: c.Lines.length, differences: c.Lines.filter((line) => line.Expected !== line.Counted).length }));
-  return { rows, open: rows.filter((c) => c.state === 'Open').length, capped: counts.capped };
+  return { rows, open: rows.filter((c) => c.state === 'Open').length };
 }
 
 export const Count = (props) => (props.params.id ? html`<${OneCount} key=${props.params.id} ...${props} />` : html`<${CountStart} ...${props} />`);
@@ -25,7 +26,7 @@ function CountStart(props) {
   return html`<${Page} title="Count stock" sub="Count what is on the shelf and type it. Only what you typed is saved, so you can count a part at a time.">
     ${waiting > 0 && tab === 'now' && html`<${Notice} tone="wait" title=${`${plural(waiting, 'count')} ${waiting === 1 ? 'waits' : 'wait'} for posting`} action=${html`<${Button} onClick=${() => setTab('past')}>See the counts<//>`}>Stock changes only when the differences are posted.<//>`}
     <${Tabs} label="Counts" value=${tab} onValue=${setTab} tabs=${[{ id: 'now', title: 'Count now' }, { id: 'past', title: 'Counts made', count: read.value?.rows.length }]}>
-      ${tab === 'now' ? html`<${CountNow} ...${props} />` : html`<${Loading} of=${read}>${() => html`<${DataTable} caption="Counts made" rows=${read.value.rows} capped=${read.value.capped} sort="-Number" onOpen=${(r) => navigate('inventory-count', { id: r.id })} empty=${{ title: 'No counts yet', body: 'A count you save is listed here.' }}
+      ${tab === 'now' ? html`<${CountNow} ...${props} />` : html`<${Loading} of=${read}>${() => html`<${DataTable} caption="Counts made" rows=${read.value.rows} sort="-Number" onOpen=${(r) => navigate('inventory-count', { id: r.id })} empty=${{ title: 'No counts yet', body: 'A count you save is listed here.' }}
         columns=${[numberColumn('Count'), { key: 'state', title: 'Status', value: (r) => COUNT_STATE[r.state]?.[1], render: (r) => html`<${CountTag} state=${r.state} />` }, { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'place', title: 'Place' }, { key: 'items', title: 'Items counted', type: 'number' }, { key: 'differences', title: 'Differences', type: 'number' }, { key: 'person', title: 'Counted by' }]} />`}<//>`}
     <//>
   <//>`;
@@ -63,12 +64,13 @@ function CountForm({ store, ctx, run, navigate, stock }) {
   const rows = wanted.slice(0, limit);
   const count = typed(v).length;
   const go = (item) => { form.set({ category: '', show: 'all' }); setLimit(Math.max(limit, stock.rows.findIndex((r) => r.id === item.id) + STEP)); focusLine(item.id); };
-  const off = (r) => { const text = v[`is-${r.id}`]; if (isBlank(text) || checkQuantity(text, { places: 4 })) return null; return Number(text) - here(r); };
+  const off = (r) => { const text = v[`is-${r.id}`]; if (isBlank(text) || checkQuantity(text, { places: 4 })) return null; return dec(text).sub(here(r)).toNumber(); };
   const columns = [
     v.peek && { key: 'here', title: 'The list says', phone: 'half', render: (r) => `${qty(here(r))} ${r.unit}` },
     { key: 'is', title: 'Counted', box: true, width: 200, phone: v.peek ? 'half' : 'full', render: (r) => html`<${QuantityInput} label=${`Counted: ${r.name}`} hideLabel places=${4} unit=${r.unit} onEnter=${toNextBox} ...${form.field(`is-${r.id}`)} />` },
     v.peek && { key: 'off', title: 'Difference', phone: 'half', last: true, render: (r) => { const by = off(r); return by === null ? '' : by === 0 ? 'None' : html`<strong>${by > 0 ? '+' : ''}${qty(by)}</strong>`; } },
   ];
+  const comeIn = typed(v).filter((r) => off(r) > 0).map((r) => ({ item: r.id, name: r.name }));
   const fill = (found) => form.set(Object.fromEntries(found.map((f) => [`is-${f.item}`, f.counted])));
   const choices = html`<${Stack}>
     <${Narrow}><${Select} label="Only this category" options=${[{ value: '', label: 'All categories' }, ...asOptions(categories)]} ...${form.field('category')} /><//>
@@ -85,6 +87,7 @@ function CountForm({ store, ctx, run, navigate, stock }) {
     ${wanted.length > limit && html`<${Button} onClick=${() => setLimit(limit + STEP)}>Show more, ${wanted.length - limit} left<//>`}
     ${form.errors.lines && html`<${Notice} tone="bad" live title=${form.errors.lines} />`}
     <${Narrow}><${Columns} min=${220}><${Select} label="Counted by" options=${asOptions(inUse(lists.staff))} ...${form.field('by')} value=${v.by || (me.value?.id ?? '')} /><${TextInput} label="Note" ...${form.field('note')} /><//><//>
+    ${comeIn.length > 0 && html`<${Narrow}><${FirstGoods} ...${{ store, ctx }} place=${v.place} rows=${comeIn} then="post the count" /><//>`}
     <p class="hint">Save as soon as a shelf is counted. What is sold after that is not taken for a difference.</p>
   <//><//>
   ${open === 'print' && html`<${CountSheet} ...${{ store, ctx, rows: wanted, placeName: nameIn(lists.places, v.place) }} onClose=${() => setOpen('')} />`}

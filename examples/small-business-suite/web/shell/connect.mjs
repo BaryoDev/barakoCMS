@@ -75,9 +75,9 @@ async function seed(store, business, user, options) {
 }
 
 /** The practice people carry the names the sample business has on its staff list. */
-async function namedFromStaff(store, users) {
+export async function namedFromStaff(store, users) {
   const staff = await store.list('staff').catch(() => []);
-  return users.map((user) => ({ ...user, name: staff.find(({ data }) => data.Position === user.role)?.data.Name ?? user.name }));
+  return users.map((user) => ({ ...user, name: staff.find(({ data }) => data.UserId === user.id)?.data.Name ?? user.name }));
 }
 
 async function connectDemo() {

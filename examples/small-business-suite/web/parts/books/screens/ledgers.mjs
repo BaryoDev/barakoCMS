@@ -55,7 +55,7 @@ export function CashBookReport({ store, ctx, run }) {
     paper=${(value) => value.books.map((book) => html`<${Stack} key=${book.code}><${SheetRows} rows=${[[text(book), undefined, 'strong'], ['At the start', money(book.opening)]]} /><${SheetTable} columns=${cashColumns} rows=${book.rows} /><${SheetRows} rows=${[['At the end', money(book.closing), 'strong']]} /><//>`)}>
     ${(value, { file }) => (value.books.length === 0 ? html`<${Empty} title="No money moved on these days" />` : value.books.map((book) => html`<${Panel} key=${book.code} title=${text(book)}><${Stack}>
       <p>Began with ${money(book.opening)} and ended with <strong>${money(book.closing, { currency: true })}</strong>.</p>
-      <${ListTable} file=${`${file}-${book.code}`} caption=${text(book)} columns=${cashColumns} rows=${book.rows} rowKey=${(row) => book.rows.indexOf(row)} capped=${value.capped} onOpen=${(row) => setShown(row.id)} empty=${{ title: 'Nothing moved here on these days' }} />
+      <${ListTable} file=${`${file}-${book.code}`} caption=${text(book)} columns=${cashColumns} rows=${book.rows} rowKey=${(row) => book.rows.indexOf(row)} onOpen=${(row) => setShown(row.id)} empty=${{ title: 'Nothing moved here on these days' }} />
     <//><//>`))}
   <//>
   ${shown && html`<${EntryDialog} ...${{ store, ctx, run }} id=${shown} onClose=${() => setShown('')} />`}`;

@@ -1,12 +1,12 @@
 // Posts the till's day to the books: what was sold, the VAT in it, the discounts, how it was paid, what customers owe, and what the goods cost.
 import { CODES, MEANS } from '../books/chart.mjs';
-import { ZERO, between, byId, dec, fail, has, isDay, listAll, orZero, sumOf } from '../inventory/commands/common.mjs';
-import { Entry, POSTS_TO, postDifference } from '../inventory/posting.mjs';
+import { ZERO, between, byId, dec, fail, has, isDay, listAll, namedBy, orZero, sumOf } from '../inventory/commands/common.mjs';
+import { Entry, POSTS_TO, People, postDifference } from '../inventory/posting.mjs';
 import { STATUTORY, discountOf } from './commands/pricing.mjs';
 import { drawerFigures } from './reports/shift.mjs';
 import { isMoneyBack } from './commands/money.mjs';
 
-const nameOf = (customer) => customer?.Company || [customer?.LastName, customer?.FirstName].filter(Boolean).join(', ') || 'Customer';
+const nameOf = (customer) => customer.Company || [customer.LastName, customer.FirstName].filter(Boolean).join(', ');
 
 /** Sales are posted before the discount, which has its own account, so the books show what was given away. */
 function postLine(entry, line) {
@@ -47,22 +47,24 @@ async function postOverShort(entry, store, shift) {
 /** What the books should show for the day, from the sales, payments and closed shifts as they are now. */
 export async function dayEntry(store, date) {
   const day = { from: date, to: date };
-  const [sales, lines, payments, moves, shifts, customers] = await Promise.all([
+  const [sales, lines, payments, moves, shifts] = await Promise.all([
     between(store, 'sale', day), between(store, 'saleLine', day), between(store, 'payment', day), between(store, 'stockMove', day, { Kind: 'SaleVoid' }),
-    listAll(store, 'shift', { where: { BusinessDate: date }, state: 'Closed' }), listAll(store, 'customer'),
+    listAll(store, 'shift', { where: { BusinessDate: date }, state: 'Closed' }),
   ]);
-  if ([sales, lines, payments, moves].some((rows) => rows.capped)) fail('This day has too many entries to post from here.', 'date');
+  const paid = payments.filter((p) => p.Sale && p.state === 'Posted');
   const known = byId(sales);
-  const named = byId(customers);
-  const partyOf = (sale) => (sale.Customer ? nameOf(named.get(sale.Customer)) : '');
-  const entry = new Entry();
+  // A payment of today can be for a sale of an earlier or a later day, and its customer is needed too.
+  const others = await namedBy(store, 'sale', paid.map((p) => p.Sale).filter((id) => !known.has(id)));
+  const people = new People(await namedBy(store, 'customer', [...sales, ...others.values()].map((sale) => sale.Customer)), nameOf, 'Customer');
+  const partyOf = (sale) => (sale.Customer ? people.of(sale.Customer, `the customer of ${sale.Number ?? 'a sale'}`) : '');
+  const entry = new Entry(people);
   for (const line of lines) {
     if (known.get(line.Sale)?.state !== 'Voided') postLine(entry, line);
     postCost(entry, line);
   }
   for (const move of moves) postCost(entry, move);
-  for (const payment of payments.filter((p) => p.Sale && p.state === 'Posted')) {
-    const sale = known.get(payment.Sale) ?? await saleOf(store, payment.Sale);
+  for (const payment of paid) {
+    const sale = known.get(payment.Sale) ?? others.get(payment.Sale) ?? fail(`The sale of payment ${payment.Number} was not found. This day cannot be posted.`, 'date');
     postPayment(entry, payment, sale, partyOf(sale));
   }
   for (const sale of sales.filter((row) => row.Kind === 'Layaway' && ['Completed', 'Returned'].includes(row.state))) {
@@ -73,13 +75,8 @@ export async function dayEntry(store, date) {
   return entry;
 }
 
-async function saleOf(store, id) {
-  const entry = await store.get(id);
-  return { ...entry.data, id, state: entry.state };
-}
-
 /** { date }. Can be run again at any time: it posts only what is not there yet. */
-export async function postDay(store, { date }, ctx) {
+export async function postDay(store, { date, look }, ctx) {
   if (!isDay(date)) fail('Choose the day.', 'date');
-  return postDifference(store, ctx, { origin: 'Till', date, wanted: await dayEntry(store, date), what: 'Sales at the till' });
+  return postDifference(store, ctx, { origin: 'Till', date, wanted: await dayEntry(store, date), what: 'Sales at the till', look });
 }

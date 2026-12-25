@@ -26,6 +26,9 @@ export async function approvalFor(store, input, ctx, what) {
   return { staff, approver, approve };
 }
 
+/** Who did what a note tells. A supervisor who approves at the till sends the change and its note under their own name; the approval keeps who asked. */
+export const askedBy = (note, approval) => (note.Staff === note.ApprovedBy && approval?.RequestedBy) || note.Staff;
+
 export const isApproval = (step) => step.op === 'create' && step.contentType === 'approval';
 
 /** Saves approvals under the sign-in of who agreed. This device then reads them, or it would refuse what names them while something still waits to be sent. */

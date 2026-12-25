@@ -5,13 +5,14 @@ import { BOOKING_STATUS, inUse, plural, useLists, numberColumn } from './common.
 import { ListTable } from './list-table.mjs';
 import { ReportPrint as PrintSheet, ReportScreen } from './report-kit.mjs';
 
-const added = (key, title, totals) => ({ key, title, type: 'money', total: totals?.[key] ?? true });
+const added = (key, title, totals) => ({ key, title, type: 'money', total: totals?.[key] ?? false });
 const roomsText = { key: 'rooms', title: 'Room', value: (r) => r.rooms.filter(Boolean).join(', ') };
 const blank = { from: '', to: '', state: '', room: '', agent: '' };
 const FEW = 200;
+const MANY = 5000;
 
 const columns = (totals) => [
-  { key: 'GuestName', title: 'Guest' }, numberColumn('Bill'), { key: 'Arrival', title: 'Arrives', type: 'date' }, { key: 'Departure', title: 'Leaves', type: 'date' }, { key: 'nights', title: 'Nights', type: 'number', total: totals?.nights ?? true }, roomsText,
+  { key: 'GuestName', title: 'Guest' }, numberColumn('Bill'), { key: 'Arrival', title: 'Arrives', type: 'date' }, { key: 'Departure', title: 'Leaves', type: 'date' }, { key: 'nights', title: 'Nights', type: 'number', total: totals?.nights ?? false }, roomsText,
   { key: 'state', title: 'Status', value: (r) => BOOKING_STATUS[r.state]?.label ?? r.state }, added('balance', 'Left to pay', totals), added('charges', 'Charges', totals), added('discounts', 'Discounts', totals), added('paid', 'Paid', totals)];
 
 /** Every booking ever made. Without dates it shows the newest ones, and a search looks through all of them. */
@@ -25,7 +26,7 @@ export function Bookings({ store, ctx, navigate }) {
   useEffect(() => { const timer = setTimeout(() => setSearch(typed.trim()), 300); return () => clearTimeout(timer); }, [typed]);
   const wrongWay = only.from && only.to && only.to < only.from;
   const asked = JSON.stringify([only, search, many]);
-  const read = useLoad(async () => (wrongWay ? null : { ...await pastBookings(store, { ...only, search, limit: many ? 5000 : FEW }), asked }), [store, asked]);
+  const read = useLoad(async () => (wrongWay ? null : { ...await pastBookings(store, { ...only, search, limit: many ? MANY : FEW }), asked }), [store, asked]);
   const v = read.value;
   // While the answer to a new question is on its way, the list still shows the old one. That must not get on paper.
   const isOld = v?.asked !== asked;
@@ -44,13 +45,13 @@ export function Bookings({ store, ctx, navigate }) {
     <//>
     ${(filtered || typed) && html`<${Row}><${Button} quiet onClick=${() => { setOnly(blank); setTyped(''); }}>Clear the search<//><//>`}
     <${Loading} of=${read}>${() => v && html`<${Stack}>
-      <p role="status">${isOld ? 'Searching...' : more ? `The newest ${v.rows.length} of ${plural(v.found, 'booking')}. The totals are for the ones shown.` : plural(v.found, 'booking')}</p>
-      <${ListTable} caption="Bookings" search=${false} file="bookings" columns=${columns(v.totals)} rows=${v.rows} onOpen=${(r) => navigate('hotel-bill', { id: r.id })} openLabel="Open the bill of"
+      <p role="status">${isOld ? 'Searching...' : plural(v.found, 'booking')}</p>
+      <${ListTable} caption="Bookings" search=${false} file="bookings" capped=${more && 'Search, or choose days of arrival, to find the others.'} columns=${columns(v.totals)} rows=${v.rows} onOpen=${(r) => navigate('hotel-bill', { id: r.id })} openLabel="Open the bill of"
         empty=${filtered ? { title: 'No booking matches', body: 'Type less, or clear the search.' } : { title: 'No bookings yet' }} />
-      ${more && !many && html`<${Row}><${Button} onClick=${() => setMany(true)}>Show all ${v.found}<//><//>`}
+      ${more && !many && html`<${Row}><${Button} onClick=${() => setMany(true)}>${v.found > MANY ? `Show the newest ${MANY}` : `Show all ${v.found}`}<//><//>`}
     <//>`}<//>
     ${printing && html`<${PrintSheet} name="bookings-list" store=${store} ctx=${ctx} title="Bookings" onClose=${() => setPrinting(false)}>${() => html`<${Stack}>
-      <${SheetRows} rows=${[['Arriving', when], ['Bookings', String(v.rows.length)]]} /><${PaperTable} columns=${columns(v.totals)} rows=${v.rows} /><//>`}<//>`}
+      <${SheetRows} rows=${[['Arriving', when], ['Bookings', more ? `The newest ${v.rows.length} of ${v.found}, without totals` : String(v.found)]]} /><${PaperTable} columns=${columns(v.totals)} rows=${v.rows} /><//>`}<//>`}
   <//>`;
 }
 
@@ -59,7 +60,7 @@ const negative = (key, title, valueOf, total) => ({ key, title, type: 'money', v
 const givenBack = (v) => negative('refunds', 'Given back', (r) => dec(r.refunds), v.totals);
 /** Few enough to be read on paper: what was taken off is one column, added up by kind below the table, and a column without any amount is left out. */
 const paperColumns = (v) => [
-  { key: 'GuestName', title: 'Guest' }, { ...numberColumn('Bill'), nowrap: true, paperWidth: 3 }, { key: 'checkedOut', title: 'Checked out', type: 'date' }, added('gross', 'Price', v.totals),
+  { key: 'guest', title: 'Guest and bill', value: (r) => `${r.GuestName}, ${numberColumn('Bill').value(r)}`, paperWidth: 2.5 }, { key: 'checkedOut', title: 'Checked out', type: 'date' }, { key: 'nights', title: 'Nights', type: 'number', total: v.totals.nights, paperWidth: 0 }, added('gross', 'Price', v.totals),
   negative('less', 'Less', (r) => dec(r.lessVat).add(dec(r.statutoryDiscount)).add(dec(r.otherDiscount)), v.totals), added('charges', 'Charges', v.totals), added('received', 'Received', v.totals),
   isSome(v.totals.refunds) && givenBack(v), v.rows.some((r) => isSome(r.onCredit)) && added('onCredit', 'On account', v.totals), v.rows.some((r) => isSome(r.balance)) && added('balance', 'Left to pay', v.totals)].filter(Boolean);
 

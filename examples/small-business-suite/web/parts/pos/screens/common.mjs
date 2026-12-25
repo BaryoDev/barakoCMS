@@ -7,7 +7,7 @@ export { NO_NUMBER, named } from '../../hotel/screens/common.mjs';
 /** Inside a sentence. */
 export const theOne = (what, number) => (number ? `${what} ${number}` : `the new ${what}`);
 
-export { above, below, inUse, plural, said, useLists, METHOD_KINDS, PAYMENT_KINDS, DISCOUNT_KINDS } from '../../hotel/screens/common.mjs';
+export { above, below, inUse, plural, said, useLists, METHOD_KINDS, DISCOUNT_KINDS, paymentName } from '../../hotel/screens/common.mjs';
 
 export const SELLERS = ['Cashier', 'Front desk', 'Supervisor'];
 export const READERS = [...SELLERS, 'Bookkeeper'];

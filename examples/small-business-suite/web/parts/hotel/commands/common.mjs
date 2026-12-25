@@ -7,7 +7,8 @@ export { CommandError, dec };
 export { addDays, daysBetween, dayOf, eachDay, isDay, showDate } from '../../../shell/dates.mjs';
 
 export const STEP_LIMIT = 100;
-export const LIST_LIMIT = 5000;
+/** The most entries one list reads. A list that grows with the years must ask for less than all of it long before this. */
+export const MOST_READ = 50_000;
 export const ZERO = dec(0);
 
 export const fail = (message, field) => { throw new CommandError(message, { field }); };
@@ -51,6 +52,8 @@ export const nowText = (ctx) => new Date(ctx.now).toISOString();
 export const reasonOf = (input, what) => String(input.reason ?? input.note ?? '').trim() || fail(`Write the reason for ${what}.`, 'reason');
 export const later = (a, b) => (a > b ? a : b);
 export const dayText = (day) => showDate(day, 'short');
+/** For what is kept: a note is read years later, so it says the year. */
+export const datedText = (day) => showDate(day, 'plain');
 
 export function dayFrom(value, field, name) {
   if (!isDay(value)) fail(`Choose the ${name} date.`, field);
@@ -66,12 +69,27 @@ export function command(ctx, steps, result, tooMany = 'This is too much for one 
   return { steps, key: ctx.id(), result: { warnings: [], ...result }, tooMany };
 }
 
+/** Every entry that fits. When there are more than can be read it fails: a part of them would give amounts that are wrong, and nobody would see it. */
 export async function listAll(store, type, query = {}) {
-  const rows = await store.list(type, { limit: LIST_LIMIT, ...query });
-  const found = rows.map(flat);
-  found.capped = Boolean(rows.capped);
+  const found = await listSome(store, type, { limit: MOST_READ, ...query });
+  if (found.capped) throw cutOff(store.definition(type)?.displayName ?? type, found.fromDevice);
   return found;
 }
+
+function cutOff(name, onDevice) {
+  const error = new CommandError(onDevice ? 'This device has no connection and does not hold all the entries this needs. Try again when it is connected.'
+    : `There are more entries under "${name}" than can be read at once, so nothing is shown: a part of them would give wrong amounts.`);
+  return Object.assign(error, { cutOff: true, onDevice: Boolean(onDevice) });
+}
+
+/** The newest entries, at most `limit` of them. `capped` is true when there are more, and `total` says how many. For a list that says so itself. */
+export async function listSome(store, type, query) {
+  const rows = await store.list(type, query);
+  return Object.assign(rows.map(flat), { total: rows.total, capped: Boolean(rows.capped), fromDevice: Boolean(rows.fromDevice) });
+}
+
+/** How many entries there are, voided ones included. */
+export const countOf = async (store, type, where) => (await store.list(type, { where, limit: 1 })).total;
 
 export async function getOne(store, type, id, missing, field) {
   const entry = id ? await store.get(id) : null;

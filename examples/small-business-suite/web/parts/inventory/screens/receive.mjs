@@ -16,7 +16,7 @@ function ChooseOrder({ store, ctx, navigate }) {
   const come = (row) => plural(row.lines.filter((line) => line.left > 0).length, 'item');
   return html`<${Page} title="Receive a delivery" sub="Which order did it come from?" main=${html`<${Button} main=${read.value?.rows.length === 0} onClick=${free}>Receive without an order<//>`}>
     <${Loading} of=${read}>${() => html`<${Stack}><${ShortTable} caption="Orders that are still to come" columns=${[{ key: 'supplierName', title: 'Supplier' }, numberColumn('Order'), { key: 'OrderDate', title: 'Ordered on', type: 'date', desk: true }, { key: 'ExpectedOn', title: 'Expected', value: (r) => dueWords(r.ExpectedOn, ctx.businessDate).replace('Due ', '') }, { key: 'come', title: 'Still to come', value: come }, { key: 'status', title: 'Status', value: orderWords, render: (r) => html`<${OrderTag} order=${r} />` }]}
-      rows=${read.value.rows} capped=${read.value.capped} openLabel="Receive from" onOpen=${(r) => navigate('inventory-receive', { id: r.id })} empty=${{ title: 'No approved order is waiting', body: 'An order must be approved before it can be received. You can also receive goods that have no order.' }} /><//>`}<//>
+      rows=${read.value.rows} openLabel="Receive from" onOpen=${(r) => navigate('inventory-receive', { id: r.id })} empty=${{ title: 'No approved order is waiting', body: 'An order must be approved before it can be received. You can also receive goods that have no order.' }} /><//>`}<//>
   <//>`;
 }
 

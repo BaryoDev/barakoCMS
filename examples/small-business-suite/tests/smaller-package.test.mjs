@@ -2,7 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiStore } from '../web/engine/api-store.mjs';
+import { OfflineStore } from '../web/engine/offline-store.mjs';
 import { drawerFigures } from '../web/parts/shared/drawer.mjs';
+import { keepBalances } from '../web/parts/shared/keep-balances.mjs';
 import { packageDocument } from './pos-helper.mjs';
 
 const SHOP = packageDocument('shop').contentTypes;
@@ -12,7 +14,7 @@ const answer = (status, body) => new Response(JSON.stringify(body), { status, he
 const refuses = (name, reason) => answer(400, { status: 400, errors: [{ name, reason }] });
 
 /** A server with some types: a type it does not know has no field to filter by, and nothing in it. */
-function serverWith(types, entries = {}) {
+function serverWith(types, entries = {}, role = 'Cashier') {
   const asked = [];
   const refused = [];
   const fetch = async (url) => {
@@ -30,7 +32,7 @@ function serverWith(types, entries = {}) {
     return answer(200, { items, totalItems: items.length });
   };
   const store = new ApiStore({ baseUrl: 'http://shop.invalid', packageDocument: packageDocument('full'), fetch });
-  store.resume({ token: 'x', user: { id: id(), roles: ['Cashier'] }, tenant: 'main' });
+  store.resume({ token: 'x', user: { id: id(), roles: [role] }, tenant: 'main' });
   return { store, asked, refused };
 }
 
@@ -60,4 +62,17 @@ test('A type the server does not have is refused once, not for every shift, and 
   types.projectCost = FULL.projectCost;
   entries.projectCost = [{ id: id(), contentType: 'projectCost', lifecycleState: 'Posted', data: { Paid: 5, Shift: 's' } }];
   assert.equal((await store.list('projectCost', { where: { Shift: 's' } })).length, 1);
+});
+
+test('Keeping the balances asks nothing that a server with fewer parts refuses, also through the store a page works with', async () => {
+  for (const name of ['construction', 'hotel', 'shop']) {
+    const { contentTypes } = packageDocument(name);
+    for (const asPage of [(api) => api, (api) => new OfflineStore(api, { packageDocument: packageDocument('full'), schedule: () => 0 })]) {
+      const { store, asked, refused } = serverWith(contentTypes, {}, 'Bookkeeper');
+      await keepBalances(asPage(store), { id, businessDate: '2026-07-06' });
+      assert.ok(asked.filter((type) => !contentTypes[type]).length > 0, name);
+      assert.ok(asked.length > 20, `${name}: ${asked.length}`);
+      assert.deepEqual(refused, [], name);
+    }
+  }
 });

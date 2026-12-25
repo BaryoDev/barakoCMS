@@ -3,6 +3,7 @@ import {
   ZERO, amountFrom, create, dec, fail, getOne, isBlank, listAll, nowText, peso, stored, sumOf,
 } from '../../inventory/commands/common.mjs';
 import { findMethod } from '../../shared/pay-methods.mjs';
+import { salesMaybeOwed } from '../on-account.mjs';
 
 export async function openShiftOf(store, ctx) {
   const text = 'Open a shift first. The till sells only while a shift is open.';
@@ -121,12 +122,9 @@ export function positionOf({ sale, lines, payments, returns }, date = '9999-12-3
 
 /** Completed sales with a part on account, with what is still owed on each. */
 export async function openAccounts(store, { customer, date } = {}) {
-  const credits = await listAll(store, 'payment', { where: { Kind: 'OnAccount', ...(customer && { Customer: customer }) }, state: 'Posted' });
-  const ids = [...new Set(credits.map((row) => row.Sale).filter(Boolean))];
-  const sales = await Promise.all(ids.map((id) => loadSale(store, id)));
+  const sales = await Promise.all((await salesMaybeOwed(store, { customer, date })).map((id) => loadSale(store, id)));
   const rows = sales.filter(({ sale }) => sale.Kind !== 'Return').map((loaded) => ({ ...loaded, ...positionOf(loaded, date) })).filter((row) => !row.owed.isZero());
-  rows.sort((a, b) => ((a.sale.DueDate ?? '') + a.sale.Number < (b.sale.DueDate ?? '') + b.sale.Number ? -1 : 1));
-  return Object.assign(rows, { capped: credits.capped });
+  return rows.sort((a, b) => ((a.sale.DueDate ?? '') + a.sale.Number < (b.sale.DueDate ?? '') + b.sale.Number ? -1 : 1));
 }
 
 /** What a customer may still buy on account, or null while no limit is set. It is below zero when more is owed than the limit. */

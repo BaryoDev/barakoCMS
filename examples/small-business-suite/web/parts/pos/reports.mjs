@@ -1,4 +1,4 @@
-// The till reports. Each reads the store and gives plain data; `capped: true` says that not everything could be read.
+// The till reports. Each reads the store and gives plain data.
 export { customerCredit, customerStatement, layaways, parkedTickets, receivables } from './reports/accounts.mjs';
 export { dayReport, ticket } from './reports/day.mjs';
 export { deliveryPapers } from './reports/delivery.mjs';

@@ -28,8 +28,10 @@ export class RangeView {
   async list(type, query = {}) {
     const where = query.where ?? {};
     if (this.#isInside(type, where)) {
-      const all = await this.#once(`range ${type}`, () => this.store.list(type, { where: { BusinessDate: { gte: this.from, lte: this.to } } }));
-      if (!all.capped) return this.#pick(all, type, where, query.state);
+      // Too many for one look: then the days are asked for one by one.
+      const tooMany = (error) => { if (!error.cutOff) throw error; return null; };
+      const all = await this.#once(`range ${type}`, () => this.store.list(type, { where: { BusinessDate: { gte: this.from, lte: this.to } } }).catch(tooMany));
+      if (all) return this.#pick(all, type, where, query.state);
     }
     return this.#once(JSON.stringify([type, query]), () => this.store.list(type, query));
   }

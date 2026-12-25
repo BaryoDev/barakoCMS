@@ -3,13 +3,15 @@
 // `node --test tests/*.test.mjs` skips, none is left out: this program does not start when one is missing from the list below.
 //
 //   SUITE_SQL="docker exec -i <container> psql -U postgres" SUITE_CONNECTION="Host=127.0.0.1;Port=5432;Username=postgres;Password=..." \
-//     node tests/run-with-server.mjs --dll <folder>/BarakoCMS.Suite.dll --before <folder of edition 0.3.17> [--only rush,pos-live] [--times 3]
+//     node tests/run-with-server.mjs --dll <folder>/BarakoCMS.Suite.dll --before <folder of edition 0.3.17> \
+//     --recent <folder of edition 0.3.33> [--only rush,pos-live] [--times 3]
 //
 // SUITE_SQL is a command that reads SQL and may make databases; it gets -d <database> behind it. SUITE_CONNECTION is how the server reaches the same
 // PostgreSQL, without the database. A PostgreSQL as shipped takes 100 connections and the server may ask for as many, which rush.mjs with its 200
 // clerks at once gets to: Maximum Pool Size=80 behind SUITE_CONNECTION keeps the server below it. BarakoCMS.Suite comes from
 // `dotnet publish BarakoCMS.Suite`. The edition before may be 0.3.17 or an earlier one:
 // `git worktree add /tmp/earlier <commit>`, and name /tmp/earlier/examples/small-business-suite.
+// The recent edition is the last one that was in use, 0.3.33 of commit a5b76b8: the upgrade from there is tried too.
 //
 // --only takes parts of names, --times repeats each on a new server, --list shows the names, --logs says where the output goes, --port is 5480.
 // The passwords are made for the run and go with it. The databases it makes are taken away again. It takes about two hours.
@@ -32,7 +34,7 @@ import { serve } from './browser/server.mjs';
 const SUITE = fileURLToPath(new URL('..', import.meta.url));
 const read = (path) => readFileSync(join(SUITE, path), 'utf8');
 const { values: flags } = parseArgs({ options: {
-  dll: { type: 'string' }, before: { type: 'string' }, only: { type: 'string' }, times: { type: 'string', default: '1' }, list: { type: 'boolean' },
+  dll: { type: 'string' }, before: { type: 'string' }, recent: { type: 'string' }, only: { type: 'string' }, times: { type: 'string', default: '1' }, list: { type: 'boolean' },
   logs: { type: 'string', default: join(tmpdir(), 'suite-with-server') }, port: { type: 'string', default: '5480' },
 } });
 const { SUITE_SQL, SUITE_CONNECTION } = process.env;
@@ -50,6 +52,7 @@ const asAdmin = ({ password }) => ({ SUITE_SERVER: url, SUITE_USER: 'admin', SUI
 const asStaff = ({ people }) => ({ SUITE_SERVER: url, SUITE_PASSWORDS: people });
 const inBrowser = ({ people }) => ({ SUITE_API: url, SUITE_PASSWORDS: people });
 const upgraded = (given) => ({ ...asAdmin(given), SUITE_BEFORE: resolve(flags.before) });
+const upgradedLately = (given) => ({ ...upgraded(given), SUITE_BEFORE: resolve(flags.recent) });
 const offline = ({ people, password, front }) => ({ SUITE_URL: front, SUITE_API: url, SUITE_PASSWORDS: people, SUITE_ADMIN_PASSWORD: password });
 const RUNS = [
   { file: 'compare-with-server.test.mjs', as: 'small package', allow: 'tests/fixtures/mini-self-transitions.json', env: ({ password }) => ({ SUITE_TEST_SERVER: url, SUITE_ADMIN_PASSWORD: password }) },
@@ -63,19 +66,24 @@ const RUNS = [
   { file: 'construction-hidden-server.test.mjs', kind: 'full', staff: EVERY_ROLE, env: asStaff },
   { file: 'construction-race-server.test.mjs', kind: 'full', staff: EVERY_ROLE, env: asStaff },
   { file: 'construction-server.test.mjs', install: 'construction', env: asAdmin },
+  { file: 'hotel-ledger-server.test.mjs', env: asAdmin },
   { file: 'hotel-races.server.test.mjs', env: asAdmin },
   { file: 'hotel-rules.test.mjs', kind: 'hotel', goods: { code: 'SOAP', name: 'Soap', unit: 'piece', price: 25, cost: 15, opening: { qty: 10 } }, env: ({ shared }) => ({ SUITE_SERVER: url, SUITE_CLERK: `carla@${STAFF_DOMAIN}`, SUITE_SUPERVISOR: `noel@${STAFF_DOMAIN}`, SUITE_STAFF_PASSWORD: shared }) },
   { file: 'inventory-access.test.mjs', env: asAdmin },
   { file: 'inventory-bills.test.mjs', as: 'VAT', env: (given) => ({ ...asAdmin(given), SUITE_VAT: 'yes' }) },
   { file: 'inventory-bills.test.mjs', as: 'no VAT', env: (given) => ({ ...asAdmin(given), SUITE_VAT: 'no' }) },
+  { file: 'inventory-details-server.test.mjs', env: upgradedLately },
   { file: 'inventory-upgrade-server.test.mjs', as: 'VAT', env: (given) => ({ ...upgraded(given), SUITE_VAT: 'yes' }) },
   { file: 'inventory-upgrade-server.test.mjs', as: 'no VAT', env: (given) => ({ ...upgraded(given), SUITE_VAT: 'no' }) },
   { file: 'pos-guards-server.test.mjs', env: asAdmin },
   { file: 'pos-rooms-server.test.mjs', env: asAdmin },
   { file: 'pos-server.test.mjs', install: 'shop', env: asAdmin },
+  { file: 'shop-ledger-server.test.mjs', install: 'shop', env: asAdmin },
   { file: 'setup-server.test.mjs', env: asAdmin },
   { file: 'upgrade-keeps-amounts-server.test.mjs', as: 'VAT', env: (given) => ({ ...upgraded(given), SUITE_VAT: 'yes' }) },
   { file: 'upgrade-keeps-amounts-server.test.mjs', as: 'no VAT', env: (given) => ({ ...upgraded(given), SUITE_VAT: 'no' }) },
+  { file: 'upgrade-keeps-amounts-server.test.mjs', as: 'from the recent edition, VAT', env: (given) => ({ ...upgradedLately(given), SUITE_VAT: 'yes' }) },
+  { file: 'upgrade-keeps-amounts-server.test.mjs', as: 'from the recent edition, no VAT', env: (given) => ({ ...upgradedLately(given), SUITE_VAT: 'no' }) },
   { file: 'browser/hotel-server.spec.mjs', kind: 'full', env: asStaff },
   { file: 'browser/hotel-server-day.spec.mjs', kind: 'full', env: asStaff },
   { file: 'browser/smaller-server.spec.mjs', as: 'shop', kind: 'shop', env: inBrowser },
@@ -231,7 +239,7 @@ async function main() {
   if (flags.list) return console.log(chosen.map(nameOf).join('\n'));
   const left = missing();
   if (left.length > 0) throw new Error(`These tests can use a server and are not in the list: ${left.join(', ')}`);
-  if (!flags.dll || !flags.before || !SUITE_SQL || !SUITE_CONNECTION) throw new Error('Say --dll and --before, and set SUITE_SQL and SUITE_CONNECTION. The top of this file says what they are.');
+  if (!flags.dll || !flags.before || !flags.recent || !SUITE_SQL || !SUITE_CONNECTION) throw new Error('Say --dll, --before and --recent, and set SUITE_SQL and SUITE_CONNECTION. The top of this file says what they are.');
   if (await fetch(`${url}/health`).then(() => true, () => false)) throw new Error(`Something answers at ${url} already. Name another --port.`);
   mkdirSync(flags.logs, { recursive: true });
   const folder = mkdtempSync(join(tmpdir(), 'suite-people-'));

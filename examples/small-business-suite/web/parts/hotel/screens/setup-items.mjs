@@ -1,4 +1,5 @@
-import { html, Screen, Tabs, TextInput, QuantityInput, StatusTag, Button, useKept, useState, dec, qty, sum } from '../../../shell/kit.mjs';
+import { html, Screen, Tabs, TextInput, QuantityInput, StatusTag, Button, useKept, useLoad, useState, dec, qty, sum } from '../../../shell/kit.mjs';
+import { costsWithoutVat } from '../../inventory/item-costs.mjs';
 import { isManager } from './common.mjs';
 import { SetupList } from './setup-list.mjs';
 import { itemFields, itemForm, checkItem, saveItem } from './setup-item-form.mjs';
@@ -17,8 +18,8 @@ const onHand = (lists, item) => {
 /** The barcode of a box finds the item in it. */
 const boxBarcodes = (item, lists) => (lists.itemUnit ?? []).filter((unit) => unit.Item === item.id).map((unit) => `${unit.Name} ${unit.Barcode ?? ''}`).join(' ');
 
-const columns = (lists) => {
-  const profit = (r) => profitOf(r, lists);
+const columns = (noVat) => (lists) => {
+  const profit = (r) => profitOf(r, lists, noVat);
   return [
     { key: 'Name', title: 'Item' }, { key: 'Code', title: 'Code' }, { key: 'Barcode', title: 'Barcode' }, { key: 'Category', title: 'Category', value: (r) => nameIn(lists.itemCategory, r.Category) },
     { key: 'Unit', title: 'Unit' }, { key: 'Cost', title: 'Cost', type: 'money' }, { key: 'markup', title: 'Mark-up %', type: 'number', value: (r) => profit(r).markup },
@@ -57,11 +58,12 @@ export function SetupItems(props) {
   const { store, ctx, run } = props;
   const [tab, setTab] = useKept('tab', 'items');
   const [loading, setLoading] = useState(null);
+  const { value: noVat } = useLoad(() => costsWithoutVat(store), [store]);
   return html`<${Screen} title="Items" sub=${subOf(ctx.tenant?.parts)}>
     <${Tabs} label="Items" value=${tab} onValue=${setTab} tabs=${[{ id: 'items', title: 'Items' }, { id: 'categories', title: 'Categories' }]}>
       ${tab === 'categories' ? html`<${SetupList} key="categories" embedded ...${props} ...${categories} />`
         : html`<${SetupList} key="items" embedded store=${store} ctx=${ctx} type="item" title="Item list" one="an item" sort="Name" size="large" print="item-list" printColumns=${paper} lists=${['itemCategory', 'itemUnit', 'itemTerms', 'taxSetting', 'stockLevel'].filter((t) => store.definition(t))}
-          columns=${columns} toForm=${itemForm} check=${checkItem} search=${boxBarcodes} fields=${(form, lists, entry, all) => itemFields(form, lists, entry, store, all)} save=${(change) => saveItem({ store, ctx, run, ...change })}
+          columns=${columns(noVat)} toForm=${itemForm} check=${checkItem} search=${boxBarcodes} fields=${(form, lists, entry, all) => itemFields(form, lists, entry, store, all, noVat)} save=${(change) => saveItem({ store, ctx, run, ...change })}
           more=${({ all, lists }) => isManager(ctx) && html`<${Button} disabled=${!lists} onClick=${() => setLoading({ all, lists })}>Load from a file<//>`} />`}
     <//>
     ${loading && html`<${LoadItems} ...${{ store, ctx, run }} items=${loading.all} lists=${loading.lists} onClose=${() => setLoading(null)} />`}

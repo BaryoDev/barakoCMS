@@ -1,10 +1,10 @@
 // What the reports say of money, prices and guests: the same figure as on the bill, and nothing that happened is left out.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Hotel, SUPERVISOR, day, refused, senior } from './hotel-helper.mjs';
+import { CLERK, Hotel, OWNER, SUPERVISOR, day, refused, senior } from './hotel-helper.mjs';
 import { belowZero, kindRows, meansRows, paymentColumns, slipRows, slipWords } from '../web/parts/hotel/screens/money-report.mjs';
 import { totalsOf } from '../web/shell/table.mjs';
-import { activityLog, agentCommission, dayReport, housekeeping, multiShiftSummary, pastBookings, registrationCard, roomRevenue, salesByBooking, salesByKind, shiftReport } from '../web/parts/hotel/reports.mjs';
+import { activityLog, agentCommission, dayReport, discountRegister, housekeeping, multiShiftSummary, pastBookings, registrationCard, roomRevenue, salesByBooking, salesByKind, shiftReport } from '../web/parts/hotel/reports.mjs';
 
 test('Paid in the lists is what the bill says: money given back is taken off', async () => {
   const hotel = await Hotel.open();
@@ -52,6 +52,33 @@ test('A price that a supervisor lowered keeps the name of who agreed to it when 
   await hotel.do('setBreakfast', { booking, room: hotel.ids['101'], on: true });
   const { cheaper } = (await dayReport(hotel.store, { date: day(0) })).unusualPrices;
   assert.deepEqual(cheaper.map((p) => [p.by, p.approvedBy]), [['Sol Cruz', 'Sol Cruz']]);
+});
+
+test('A price picked from the list needs nobody, and a later discount does not put other names on it', async () => {
+  const hotel = await Hotel.open({ shift: false });
+  await hotel.as(SUPERVISOR).openShift(1000, 'Second desk');
+  const booking = await hotel.book({ from: 1 });
+  await hotel.do('changeRate', { booking, room: hotel.ids['101'], rate: hotel.ids.lowRate, reason: 'Low season' });
+  const read = async () => (await dayReport(hotel.store, { date: day(0) })).unusualPrices.cheaper.map((p) => [p.price, p.by, p.approvedBy, p.isListed]);
+  assert.deepEqual(await read(), [[1008, 'Sol Cruz', '', true]]);
+  await hotel.as(CLERK);
+  await hotel.do('applyDiscount', { booking, discount: { kind: 'Promo', percentOff: 10 }, approvedBy: hotel.ids.Owner, reason: 'Opening offer' });
+  assert.deepEqual(await read(), [[1008, 'Sol Cruz', '', true]]);
+  assert.deepEqual((await discountRegister(hotel.store, { from: day(1), to: day(1) })).rows.map((r) => r.approvedBy), [OWNER.name]);
+});
+
+test('A price and a discount approved by two people keep each their own name', async () => {
+  const hotel = await Hotel.open();
+  const booking = await hotel.book({ from: 1 });
+  const line = async () => (await hotel.bill(booking)).lines.find((l) => l.Kind === 'Room' && !l.isReversal && !l.isReversed).id;
+  await hotel.do('applyDiscount', { booking, discount: { kind: 'Promo', percentOff: 10 }, approvedBy: hotel.ids.Supervisor, reason: 'Opening offer' });
+  await hotel.do('correctCharge', { booking, line: await line(), change: { unitPrice: 900 }, approvedBy: hotel.ids.Owner, reason: 'Noise next door' });
+  const { cheaper } = (await dayReport(hotel.store, { date: day(0) })).unusualPrices;
+  assert.deepEqual(cheaper.map((p) => [p.price, p.approvedBy, p.isListed]), [[900, OWNER.name, false]]);
+  const register = async () => (await discountRegister(hotel.store, { from: day(1), to: day(1) })).rows.map((r) => r.approvedBy);
+  assert.deepEqual(await register(), [SUPERVISOR.name]);
+  await hotel.do('applyDiscount', { booking, discount: { kind: 'Promo', percentOff: 20 }, approvedBy: hotel.ids.Owner, reason: 'Opening offer' });
+  assert.deepEqual(await register(), [OWNER.name], 'a larger discount was agreed anew');
 });
 
 test('A kept booking shows the guest it was merged into, on the bill and on paper', async () => {

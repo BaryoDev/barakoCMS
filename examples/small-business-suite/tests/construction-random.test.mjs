@@ -9,6 +9,7 @@ import { addDays } from '../web/shell/dates.mjs';
 import { entriesOf, percentsOf } from '../web/parts/construction/position.mjs';
 import * as reports from '../web/parts/construction/reports.mjs';
 import { newBusiness } from './books-helper.mjs';
+import { hardware } from './construction-helper.mjs';
 
 const STEPS = Number(process.env.STEPS ?? 1500);
 const SEEDS = process.env.SEED ? [Number(process.env.SEED)] : [1, 2];
@@ -51,7 +52,7 @@ const DOES = {
     await business.do(commands.cancelEntry, { entry: entry.id, reason: 'Wrong' });
     job.paid -= cents(entry.collected);
   },
-  async cost({ business, luck }, job) { await business.do(commands.addCost, { project: job.id, kind: 'Material', description: 'Sand', rate: priceOf(luck), paidFrom: luck.pick(['Cash', 'Payable', 'Bank']) }); },
+  async cost({ business, luck }, job) { await business.do(commands.addCost, { project: job.id, kind: 'Material', description: 'Sand', rate: priceOf(luck), paidFrom: luck.pick(['Cash', 'Payable', 'Bank']), supplier: await hardware(business.store) }); },
   async complete({ business }, job) { await business.do(commands.completeProject, { project: job.id }); },
   async resume({ business }, job) { await business.do(commands.resumeProject, { project: job.id, reason: 'More work' }); },
   async release({ business }, job) { await business.do(commands.releaseRetention, { project: job.id }); },

@@ -1,4 +1,4 @@
-import { html, Button, Dialog, Notice, SheetRows, Stack, showDate, useState } from '../../../shell/kit.mjs';
+import { html, Button, Dialog, SheetRows, Stack, showDate, useState } from '../../../shell/kit.mjs';
 import { PaperTable } from '../../hotel/screens/paper-table.mjs';
 import { ReportPrint } from '../../hotel/screens/report-kit.mjs';
 
@@ -19,7 +19,7 @@ export function CountSheet({ store, ctx, rows, placeName, onClose }) {
   <//>`}<//>`;
 }
 
-export function StockPrint({ store, ctx, rows, placeName, date, capped, onClose }) {
+export function StockPrint({ store, ctx, rows, placeName, date, onClose }) {
   const [kind, setKind] = useState('');
   if (!kind) {
     return html`<${Dialog} open title="What to print?" size="small" onClose=${onClose}><${Stack} tight>
@@ -29,6 +29,5 @@ export function StockPrint({ store, ctx, rows, placeName, date, capped, onClose 
   if (kind === 'count') return html`<${CountSheet} ...${{ store, ctx, rows, placeName, onClose }} />`;
   return html`<${ReportPrint} name="stock-list" store=${store} ctx=${ctx} title="Stock list" onClose=${onClose}>${() => html`<${Stack}>
     <${SheetRows} rows=${[['As it stood on', showDate(date)], ['Place', placeName]]} />
-    ${capped && html`<${Notice} tone="wait">This list was cut off and is not complete.<//>`}
-    <${PaperTable} columns=${amounts} rows=${[...rows].sort(byName)} totals=${!capped} /><//>`}<//>`;
+    <${PaperTable} columns=${amounts} rows=${[...rows].sort(byName)} /><//>`}<//>`;
 }

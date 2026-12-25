@@ -264,7 +264,7 @@ button.figure:hover { background: var(--shade); }
 .sheet-table th, .sheet-table td { padding: 4px 6px; text-align: left; border-bottom: 1px solid #999; }
 .sheet-table thead th { border-bottom: 2px solid #000; }
 .sheet-table .is-number { text-align: right; white-space: nowrap; }
-.sheet-table .is-nowrap { white-space: nowrap; }
+.sheet .is-nowrap { white-space: nowrap; }
 .sheet-table tfoot td { font-weight: 700; border-bottom: 0; }
 
 @media (max-width: 699px) {

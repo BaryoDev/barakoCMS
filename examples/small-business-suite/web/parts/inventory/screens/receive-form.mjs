@@ -3,6 +3,7 @@ import { staffOf } from '../../hotel/commands/rooms.mjs';
 import { receiveDelivery } from '../commands.mjs';
 import { isBlank, taxOn } from '../commands/common.mjs';
 import { vatFor } from '../commands/purchases.mjs';
+import { withoutVat } from '../../shared/item-cost.mjs';
 import { ItemPicker, PlaceSelect, above, asOptions, factorOf, holds, inUse, runNumbered, unitOptions, TheOne } from './common.mjs';
 import { LineList, Narrow, Wide, focusLine, lineTotal, toNextBox } from './lines.mjs';
 import { ItemDialog } from './item-dialog.mjs';
@@ -14,7 +15,7 @@ const nowOf = (v, row) => v[`now-${row.key}`] ?? (row.free || row.again ? '' : S
 
 const itemLines = (order, extra, lists) => [
   ...(order?.lines ?? []).map((line) => ({ key: line.id, line, item: line.item, name: line.name, unit: line.Unit, ordered: line.Qty, before: line.received, left: line.left, cost: line.UnitCost })),
-  ...extra.map((id) => lists.items.find((item) => item.id === id)).filter(Boolean).map((item) => ({ key: item.id, item, name: item.Name, unit: item.Unit, cost: item.Cost, free: true })),
+  ...extra.map((id) => lists.items.find((item) => item.id === id)).filter(Boolean).map((item) => ({ key: item.id, item, name: item.Name, unit: item.Unit, free: true })),
 ];
 
 /** One line for each line of the order, then whatever else came. Goods that came in more than one lot have a line for each lot, and what is still to come goes down from line to line. */
@@ -33,7 +34,16 @@ export function ReceiveForm({ store, ctx, run, navigate, order, lists }) {
   const me = useLoad(() => staffOf(store, ctx), [store, ctx.user.id]);
   const registered = useLoad(async () => Boolean((await taxOn(store, ctx.businessDate)).VatRegistered), [store, ctx.businessDate]);
   const vat = useLoad(async () => vatFor(store, await taxOn(store, ctx.businessDate), { ChargesVat: true }, new Map(lists.items.map((item) => [item.id, item]))), [store, ctx.businessDate, lists.items]);
-  const costFor = (v, row) => v[`cost-${row.key}`] ?? cost2(row.cost);
+  const isAdded = (v) => Boolean(lists.suppliers.find((s) => s.id === v.supplier)?.ChargesVat && registered.value && v.vat === 'no');
+  // The cost on an order and on an item has the VAT in it, and their paper may not.
+  const usualCost = (v, row) => {
+    const cost = row.free ? (isBlank(row.item.Cost) ? '' : dec(row.item.Cost).mul(factorOf(row.item, lists.units, v[`unit-${row.key}`] ?? row.unit))) : row.cost;
+    return isBlank(cost) ? '' : cost2(withoutVat(cost, (isAdded(v) && vat.value?.[row.item.id]) || 0));
+  };
+  const costFor = (v, row) => {
+    const sameUnit = row.again && v[`unit-${row.key}`] === v[`unit-${row.of}`];
+    return v[`cost-${row.key}`] ?? (sameUnit ? v[`cost-${row.of}`] : undefined) ?? usualCost(v, row);
+  };
   const overBy = (v, row) => (row.free ? dec(0) : read(nowOf(v, row)).sub(row.left));
   const amountOf = (v, row, vatOnTop) => lineTotal(store, nowOf(v, row), costFor(v, row), v.cheaper ? v[`off-${row.key}`] : '', vatOnTop);
   const atNoCost = (v, row) => above(read(nowOf(v, row))) && amountOf(v, row) !== '' && dec(amountOf(v, row)).isZero();
@@ -67,18 +77,18 @@ export function ReceiveForm({ store, ctx, run, navigate, order, lists }) {
   const rows = linesOf(order, v, lists);
   const supplier = lists.suppliers.find((s) => s.id === v.supplier);
   const amount = (row) => amountOf(v, row);
-  const isOnTop = Boolean(supplier?.ChargesVat && registered.value && v.vat === 'no');
+  const isOnTop = isAdded(v);
   const net = sum(rows.map(amount));
   const bill = isOnTop && vat.value ? sum(rows.map((row) => amountOf(v, row, vat.value[row.item.id]))) : net;
   const all = (value) => form.set(Object.fromEntries(rows.filter((row) => !row.free).map((row) => [`now-${row.key}`, value(row)])));
   const add = (item) => {
-    if (!v.extra.includes(item.id)) form.set({ extra: [...v.extra, item.id], [`unit-${item.id}`]: item.Unit, [`now-${item.id}`]: '', [`cost-${item.id}`]: cost2(item.Cost) });
+    if (!v.extra.includes(item.id)) form.set({ extra: [...v.extra, item.id], [`unit-${item.id}`]: item.Unit, [`now-${item.id}`]: '', [`cost-${item.id}`]: undefined });
     focusLine(item.id);
   };
   const addLot = (row) => {
     const of = row.of ?? row.key;
     const key = `${of}#${1 + Math.max(1, ...v.again.map((line) => Number(line.key.split('#')[1])))}`;
-    form.set({ again: [...v.again, { key, of }], [`unit-${key}`]: v[`unit-${row.key}`], [`cost-${key}`]: costFor(v, row) });
+    form.set({ again: [...v.again, { key, of }], [`unit-${key}`]: v[`unit-${row.key}`] });
     focusLine(key);
   };
   const takeOff = (row) => {
@@ -86,13 +96,13 @@ export function ReceiveForm({ store, ctx, run, navigate, order, lists }) {
     else if (row.free) form.set({ extra: v.extra.filter((id) => id !== row.key), again: v.again.filter((line) => line.of !== row.key) });
     else form.set({ [`now-${row.key}`]: '' });
   };
-  const setUnit = (row, unit) => form.set({ [`unit-${row.key}`]: unit, ...(!isBlank(row.item.Cost) && { [`cost-${row.key}`]: dec(row.item.Cost).mul(factorOf(row.item, lists.units, unit)).toFixed(2) }) });
+  const setUnit = (row, unit) => form.set({ [`unit-${row.key}`]: unit, ...(!isBlank(row.item.Cost) && { [`cost-${row.key}`]: undefined }) });
   const due = supplier && v.terms !== '' && !checkQuantity(v.terms, { places: 0 }) ? addDays(ctx.businessDate, Number(v.terms)) : '';
   return html`<${Wide}><${Form} form=${form} hotkey="F9" submitLabel="Save the delivery"><${Stack}>
     ${!order && html`<${Narrow}><${Select} label="Supplier" required options=${asOptions(inUse(lists.suppliers))} ...${form.field('supplier')} onValue=${(id) => form.set({ supplier: id, terms: String(lists.suppliers.find((s) => s.id === id)?.TermsDays ?? '') })} /><//>`}
     <${Panel} title="What came" action=${html`<strong>${money(net, { currency: true })}</strong>`}><${Stack}>
       ${order && html`<${Row}><${Button} onClick=${() => all((row) => String(row.left))}>All of it came<//><${Button} onClick=${() => all(() => '')}>Clear, I will type it<//><//>`}
-      <${LineList} title="What came" rows=${rows} columns=${columnsFor({ form, order, lists, costFor, amount, setUnit })} name=${(row) => row.name} sub=${(row) => subOf(row, lists, v)} detail=${(row) => detailOf(row, { form, over: overBy(v, row), isFree: atNoCost(v, row), today: ctx.businessDate, addLot })}
+      <${LineList} title="What came" rows=${rows} columns=${columnsFor({ form, order, lists, costFor, usualCost, amount, setUnit })} name=${(row) => row.name} sub=${(row) => subOf(row, lists, v)} detail=${(row) => detailOf(row, { form, over: overBy(v, row), isFree: atNoCost(v, row), today: ctx.businessDate, addLot })}
         onRemove=${rows.some((row) => row.free || row.again) ? takeOff : undefined} empty=${{ title: 'No items yet', body: 'Find the first one below.' }} />
       ${form.errors.lines && html`<${Notice} tone="bad" live title=${form.errors.lines} />`}
       <${Narrow}><${ItemPicker} label=${order ? 'Something else came too' : 'Add an item'} items=${inUse(lists.items).filter((item) => !order?.lines.some((line) => line.Item === item.id))} units=${lists.units} onPick=${add} onNew=${store.can('create', 'item') && ((name) => setFresh(name))} />
@@ -109,7 +119,7 @@ export function ReceiveForm({ store, ctx, run, navigate, order, lists }) {
       <p class="hint">It is entered for today, ${showDate(ctx.businessDate)}.</p>
     <//><//><//>
   <//><//>
-  ${fresh !== null && html`<${ItemDialog} ...${{ store, ctx, run, name: fresh }} onSaved=${(id, typed) => { form.set({ extra: [...v.extra, id], [`unit-${id}`]: typed.Unit, [`now-${id}`]: '', [`cost-${id}`]: typed.Cost }); focusLine(id); }} onClose=${() => setFresh(null)} />`}<//>`;
+  ${fresh !== null && html`<${ItemDialog} ...${{ store, ctx, run, name: fresh }} onSaved=${(id, typed) => { form.set({ extra: [...v.extra, id], [`unit-${id}`]: typed.Unit, [`now-${id}`]: '' }); focusLine(id); }} onClose=${() => setFresh(null)} />`}<//>`;
 }
 
 function subOf(row, lists, v) {
@@ -136,10 +146,10 @@ function overOf(row, { form, over, isFree }) {
   return html`${gift}<${Notice} tone="wait" title=${`${qty(over)} more than was still to come`}><div style=${{ maxWidth: '460px' }}><${TextInput} label=${`Why take more ${row.name}?`} ...${form.field(`why-${row.key}`)} required /></div><//>`;
 }
 
-function columnsFor({ form, order, lists, costFor, amount, setUnit }) {
+function columnsFor({ form, order, lists, costFor, usualCost, amount, setUnit }) {
   const v = form.values;
   const box = (name, row, value) => ({ ...form.field(`${name}-${row.key}`), ...(value !== undefined && { value }), hideLabel: true });
-  const costNote = (row) => (!row.free && !checkQuantity(costFor(v, row)) && costFor(v, row) !== '' && !dec(costFor(v, row)).eq(dec(row.cost)) ? html`<small class="hint">ordered at ${money(row.cost)}</small>` : null);
+  const costNote = (row) => (!row.free && !checkQuantity(costFor(v, row)) && costFor(v, row) !== '' && !dec(costFor(v, row)).eq(usualCost(v, row)) ? html`<small class="hint">ordered at ${money(usualCost(v, row))}</small>` : null);
   const still = (row) => (row.free ? '' : qty(dec(row.left).sub(read(nowOf(v, row))).max(0)));
   return [
     order && { key: 'ordered', title: 'Ordered', render: (row) => (row.free ? 'No' : row.again ? '' : qty(row.ordered)) }, order && { key: 'before', title: 'Came before', render: (row) => (row.free || row.again ? '' : qty(row.before)) },

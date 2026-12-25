@@ -1,4 +1,4 @@
-import { html, Dialog, Stack, Row, Button, Facts, Panel, Loading, Notice, DataTable, useLoad, useState, money, sum, showDate, dec } from '../../../shell/kit.mjs';
+import { html, StatusTag, Dialog, Stack, Row, Button, Facts, Panel, Loading, Notice, DataTable, useLoad, useState, money, sum, showDate, dec } from '../../../shell/kit.mjs';
 import { pastBookings } from '../reports.mjs';
 import { usesPart } from '../../shared/owed.mjs';
 import { customerIds } from '../commands/customers.mjs';
@@ -17,7 +17,7 @@ async function recordsOf(store, id) {
   const all = async (type) => (store.definition(type) ? (await Promise.all(ids.map((one) => store.list(type, { where: { Customer: one } })))).flat().map(flat) : []);
   const stays = mayReadStays(store) ? Promise.all(ids.map((customer) => pastBookings(store, { customer }))) : [];
   const [bookings, sales] = await Promise.all([stays, all('sale')]);
-  return { bookings: bookings.flatMap(({ rows }) => rows).sort((a, b) => (a.Arrival < b.Arrival ? 1 : -1)), sales: sales.sort((a, b) => (a.BusinessDate < b.BusinessDate ? 1 : -1)) };
+  return { stayed: bookings.reduce((all, { found }) => all + found, 0), bookings: bookings.flatMap(({ rows }) => rows).sort((a, b) => (a.Arrival < b.Arrival ? 1 : -1)), sales: sales.sort((a, b) => (a.BusinessDate < b.BusinessDate ? 1 : -1)) };
 }
 
 export function CustomerView({ store, ctx, run, navigate, row: c, owes, close, change, onChanged }) {
@@ -35,9 +35,20 @@ export function CustomerView({ store, ctx, run, navigate, row: c, owes, close, c
   <//><//>`;
 }
 
-function Records({ bookings, sales, stays, navigate }) {
-  return html`${(stays || bookings.length > 0) && html`<${Panel} title=${bookings.length ? plural(bookings.length, 'booking') : 'Bookings'}><${DataTable} caption="Bookings" rows=${bookings} onOpen=${(b) => navigate('hotel-bill', { id: b.id })} openLabel="Open bill" empty=${{ title: 'No bookings' }} columns=${[
+const SALE_STATE = { Completed: 'Finished', Returned: 'All returned', Voided: 'Voided', Open: 'On hold', Cancelled: 'Dropped' };
+const saleState = (sale) => (sale.Kind === 'Return' && sale.state === 'Completed' ? 'Return' : SALE_STATE[sale.state] ?? sale.state);
+
+/** Only what stands is counted. A return is no sale, and takes its amount off. */
+export function salesTitle(sales) {
+  const standing = sales.filter((s) => ['Completed', 'Returned'].includes(s.state));
+  const returns = standing.filter((s) => s.Kind === 'Return').length;
+  const counts = [plural(standing.length - returns, 'sale'), returns > 0 && plural(returns, 'return')].filter(Boolean).join(' and ');
+  return `${counts}, ${money(sum(standing.map((s) => dec(s.Total ?? 0))))} in all`;
+}
+
+function Records({ stayed, bookings, sales, stays, navigate }) {
+  return html`${(stays || bookings.length > 0) && html`<${Panel} title=${stayed ? plural(stayed, 'booking') : 'Bookings'}><${DataTable} caption="Bookings" capped=${stayed > bookings.length && 'Search in "All bookings" to find the others.'} rows=${bookings} onOpen=${(b) => navigate('hotel-bill', { id: b.id })} openLabel="Open bill" empty=${{ title: 'No bookings' }} columns=${[
     numberColumn('Bill'), { key: 'Arrival', title: 'Arrived', type: 'date' }, { key: 'Departure', title: 'Left', type: 'date' }, { key: 'state', title: 'Status', value: (b) => BOOKING_STATUS[b.state]?.label ?? b.state }]} /><//>`}
-  ${sales.length > 0 && html`<${Panel} title=${`${plural(sales.length, 'sale')}, ${money(sum(sales.filter((s) => s.state !== 'Voided').map((s) => dec(s.Total ?? 0))))} in all`}><${DataTable} caption="Sales" rows=${sales} columns=${[
-    numberColumn('Sale'), { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'Total', title: 'Amount', type: 'money' }]} /><//>`}`;
+  ${sales.length > 0 && html`<${Panel} title=${salesTitle(sales)}><${DataTable} caption="Sales" rows=${sales} columns=${[
+    numberColumn('Sale'), { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'state', title: 'Status', value: saleState, render: (s) => (s.state === 'Voided' ? html`<${StatusTag} tone="bad">Voided<//>` : saleState(s)) }, { key: 'Total', title: 'Amount', type: 'money' }]} /><//>`}`;
 }

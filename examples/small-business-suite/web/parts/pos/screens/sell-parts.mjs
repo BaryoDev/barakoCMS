@@ -92,7 +92,7 @@ export function TotalPanel({ ticket, sums, catalog, account, narrow, any, total,
     ${(sums.value?.warnings ?? []).map((text) => html`<${Notice} key=${text} tone="info">${text}<//>`)}
     <div style=${{ display: 'grid', gap: 'var(--gap)' }}>
       <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}><span><strong>${account.name || (account.loading ? '...' : 'Walk-in customer')}</strong>
-        ${creditText(account) && html`<br /><span style=${small}>${creditText(account)}</span>`}</span><${Button} hotkey="F6" onClick=${actions.onCustomer}>Customer<//></div>
+        ${creditText(account) && html`<br /><span style=${small}>${creditText(account)}</span>`}</span><span style=${{ flex: 'none' }}><${Button} hotkey="F6" onClick=${actions.onCustomer}>Customer<//></span></div>
       <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}><span>${ticket.discount ? html`<strong>${discountText(ticket.discount)}</strong>` : 'No discount'}</span>
         <${Button} hotkey="F4" disabled=${!any} onClick=${actions.onDiscount}>Discount<//></div>
       <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}><span>${ticket.delivery ? html`<strong>Deliver ${ticket.delivery.on ? showDate(ticket.delivery.on, 'short') : ''}</strong><br /><span style=${small}>${ticket.delivery.to}</span>` : 'Not for delivery'}</span>

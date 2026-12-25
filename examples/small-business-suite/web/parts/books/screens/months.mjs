@@ -2,20 +2,21 @@ import { html, Screen, Button, DataTable, Dialog, Empty, Loading, Notice, Panel,
 import { monthOf } from '../ledger.mjs';
 import { closeMonth, closeYear, emptyMonths, reopenMonth, yearToClose } from '../commands.mjs';
 import { months } from '../reports.mjs';
+import { useKeeping } from '../../shared/keep-balances.mjs';
 import { lastDayOf, monthName, plural } from './common.mjs';
 import { daysLeft } from './posting.mjs';
 import { postDays } from './post.mjs';
 
 /** The oldest month that is over and still open, with the days of it that are not in the books. */
 async function readMonths(store, ctx) {
-  const { rows, capped, wrongDates } = await months(store);
+  const { rows, wrongDates } = await months(store);
   const now = monthOf(ctx.businessDate);
   const next = rows.find((row) => !row.closed && row.period < now)?.period ?? null;
   // The empty months since the last entry are closed with it, so a day in one of them is looked for as well.
   const before = rows.findLast((row) => row.period < next)?.period;
   const left = next ? await daysLeft(store, { from: before ? addDays(lastDayOf(before), 1) : `${next}-01`, to: lastDayOf(next) }, ctx) : [];
   const empty = next ? emptyMonths(rows.map((row) => row.period), next) : [];
-  return { rows: [...rows].reverse(), next, left, empty, last: rows.findLast((row) => row.closed)?.period ?? null, year: await yearToClose(store, ctx), now, capped, wrongDates };
+  return { rows: [...rows].reverse(), next, left, empty, last: rows.findLast((row) => row.closed)?.period ?? null, year: await yearToClose(store, ctx), now, wrongDates };
 }
 
 /** A day of the last closed month that was sold or changed after it was closed. The reports of that month are short of it. */
@@ -65,6 +66,7 @@ function YearDialog({ year, run, onClose }) {
 
 export function MonthsScreen({ store, ctx, run, navigate }) {
   const read = useLoad(() => readMonths(store, ctx), [store, ctx.businessDate]);
+  useKeeping(store, ctx, read.value);
   const [closingYear, setClosingYear] = useState(false);
   const act = useAction();
   const ask = useConfirm();
@@ -92,8 +94,8 @@ export function MonthsScreen({ store, ctx, run, navigate }) {
     <${Loading} of=${read}>${(({ value }) => (value.rows.length === 0 && value.wrongDates.length === 0 ? html`<${Empty} title="The books are still empty" body="Months appear here once there are entries." />` : html`<${Stack}>
       <${WrongDates} entries=${value.wrongDates} navigate=${navigate} />
       <${ClosedWithout} ...${{ store, ctx }} last=${value.last} />
-      <${NextMonth} ...${{ value, act, close, navigate }} post=${(days) => act.go(() => postDays(run, toast, days))} />
-      <${Panel} title="Months"><${DataTable} caption="Months" columns=${columns(value)} rows=${value.rows} rowKey=${(row) => row.period} capped=${value.capped} /><//>
+      <${NextMonth} ...${{ value, act, close, navigate }} post=${(days) => act.go(() => postDays(run, toast, days, { store, ctx }))} />
+      <${Panel} title="Months"><${DataTable} caption="Months" columns=${columns(value)} rows=${value.rows} rowKey=${(row) => row.period} /><//>
     <//>`))}<//>
     ${closingYear && html`<${YearDialog} ...${{ run }} year=${read.value.year} onClose=${() => setClosingYear(false)} />`}
   <//>`;

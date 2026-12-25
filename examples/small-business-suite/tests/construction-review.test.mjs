@@ -9,7 +9,7 @@ import { trialBalance } from '../web/parts/books/reports.mjs';
 import { drawerFigures } from '../web/parts/shared/drawer.mjs';
 import { inTurn } from '../web/parts/shared/turns.mjs';
 import { newBusiness, refusedByStore } from './books-helper.mjs';
-import { PLAIN_ITEMS, rawEntry, signedProject } from './construction-helper.mjs';
+import { PLAIN_ITEMS, hardware, rawEntry, signedProject } from './construction-helper.mjs';
 import { DAY, openShop } from './pos-helper.mjs';
 
 const create = (contentType, data) => ({ op: 'create', contentType, id: crypto.randomUUID(), data });
@@ -200,7 +200,7 @@ test('The VAT inside a price is worked out and rounded, and the rest is the cost
   const { id: supplier } = await shop.run(stock.addSupplier, { name: 'Wholesale', chargesVat: true });
   await shop.run(stock.receiveDelivery, { supplier, location: shop.place, includesVat: true, lines: [{ item: shop.items.nails, qty: 1, unitCost: 805.14 }] });
   const [delivered] = (await shop.rows('receiptLine')).filter((line) => line.UnitCost === 805.14);
-  const made = await does(commands.addCost, { kind: 'Material', description: 'Sand', rate: 805.14, vatRate: 0.12, paidFrom: 'Payable' });
+  const made = await does(commands.addCost, { kind: 'Material', description: 'Sand', rate: 805.14, vatRate: 0.12, paidFrom: 'Payable', supplier });
   assert.deepEqual([made.inputVat, made.cost], [86.27, 718.87]);
   assert.equal(made.inputVat, delivered.InputVat);
   const { id: extra } = await does(commands.createEstimate, { kind: 'Variation', items: [{ itemNo: 'C', division: 'X', description: 'More', unit: 'lot', qty: 1, material: 718.88 }] });
@@ -217,7 +217,7 @@ test('VAT that goes back is only on what takes an earlier entry back', async () 
   const { shop, project, does } = await withDrawer();
   const [advance] = await shop.store.list('projectEntry');
   await refusedByStore(shop.store, [rawEntry(project, 2, { Kind: 'Collection', Pays: advance.id, Collected: 10, MethodKind: 'Cheque', VatBack: 5 }, DAY)], 422, /only on an entry that cancels/);
-  const { id } = await does(commands.addCost, { kind: 'Other', description: 'Rent', rate: 100, paidFrom: 'Payable' });
+  const { id } = await does(commands.addCost, { kind: 'Other', description: 'Rent', rate: 100, paidFrom: 'Payable', supplier: await hardware(shop.store) });
   const { data } = await shop.store.get(id);
   await refusedByStore(shop.store, [create('projectCost', opposite({ ...data, Qty: -1 }, { VatBack: 5 }))], 422, /only on a cost that takes/);
 });
@@ -237,7 +237,7 @@ test('What an earlier edition rounded the other way is taken back to the centavo
   await business.do(commands.acceptEstimate, { estimate, retentionRate: 0 });
   const does = (command, input) => business.do(command, { project, ...input });
   // The contract is 1,610.28 and half of it is 805.14.
-  const { id: cost } = await does(commands.addCost, { kind: 'Material', description: 'Sand', rate: 805.14, vatRate: 0.12, paidFrom: 'Payable' });
+  const { id: cost } = await does(commands.addCost, { kind: 'Material', description: 'Sand', rate: 805.14, vatRate: 0.12, paidFrom: 'Payable', supplier: await hardware(store) });
   const bill = await does(commands.billProgress, { percents: [{ item, percent: 50 }] });
   assert.equal(bill.gross, 805.14);
   await asBefore(store, cost, { InputVat: 86.26, Cost: 718.88, VatFirst: undefined });
@@ -269,7 +269,7 @@ test('A site engineer takes back only the own costs, and the office those of eve
   await store.batch([create('staff', { Name: 'Site', Position: 'Site engineer', UserId: people.engineer.id }), create('staff', { Name: 'Books', Position: 'Bookkeeper', UserId: people.keeper.id })]);
   const as = (who) => { store.user = people[who]; ctx.user = people[who]; };
   const does = (command, input) => business.do(command, { project, ...input });
-  const onAccount = { kind: 'Other', description: 'Rent', rate: 50000, paidFrom: 'Payable' };
+  const onAccount = { kind: 'Other', description: 'Rent', rate: 50000, paidFrom: 'Payable', supplier: await hardware(store) };
   as('keeper');
   const big = await does(commands.addCost, onAccount);
   as('engineer');

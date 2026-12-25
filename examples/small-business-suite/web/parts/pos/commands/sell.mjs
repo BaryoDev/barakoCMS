@@ -1,5 +1,6 @@
 // Selling. A sale is one batch: the ticket, its payments, its lines with their stock, and the step that completes it. The server refuses to complete a
 // sale whose payments do not add up to its lines, so a half-paid or half-saved sale cannot exist.
+import { countOf } from '../../../engine/whole.mjs';
 import {
   STEP_LIMIT, ZERO, command, create, dueAfter, fail, getOne, isBlank, isDay, listAll, nowText, orZero, reasonOf, stored, sumOf, transition,
 } from '../../inventory/commands/common.mjs';
@@ -41,7 +42,7 @@ function deliveryOf({ delivery, customer }) {
 function remembered(input, priced, agreed) {
   const lines = input.lines.map((line, index) => {
     const { UnitPrice, ListPrice, Qty, Factor } = priced.lines[index].data;
-    return { ...line, price: UnitPrice, keptPrice: ListPrice, pieces: stored(orZero(Qty).mul(Factor)) };
+    return { ...line, price: UnitPrice, keptPrice: ListPrice, pieces: orZero(Qty).mul(Factor).toNumber() };
   });
   const promised = priced.lines.map(({ data }) => data).filter((data) => !isBlank(data.ListPrice)).map(({ Item, Unit, ListPrice }) => ({ Item, Unit, Price: ListPrice, As: `${Item}|${Unit}|${ListPrice}` }));
   const kept = { lines, discount: input.discount ?? null, approval: agreed.id ? { id: agreed.id, by: agreed.by, amount: agreed.amount } : null, total: stored(priced.total), was: input.was };
@@ -109,8 +110,8 @@ async function onAccount(store, at, settings, input, credit) {
   if (customer.state === 'Merged') fail('This customer was joined with another one. Choose the other one.', 'customer');
   const { owed } = await owedOnAccount(store, customer.id);
   const over = withinCredit({ settings, customer, owed, more: credit });
-  const before = await listAll(store, 'payment', { where: { Kind: 'OnAccount', Customer: customer.id } });
-  return { DueDate: input.dueDate ?? dueAfter(at, customer.DaysToPay ?? settings.CreditDays), CreditSeq: before.length + 1, over };
+  const before = await countOf(store, 'payment', { Kind: 'OnAccount', Customer: customer.id });
+  return { DueDate: input.dueDate ?? dueAfter(at, customer.DaysToPay ?? settings.CreditDays), CreditSeq: before + 1, over };
 }
 
 /** Nobody typed that this sale needs an approval, so an owner at the till is told as well, and has to say yes by name. */

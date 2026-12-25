@@ -1,4 +1,5 @@
 // One shift at the front desk, open or closed.
+import { markCollected } from '../../shared/collected.mjs';
 import { drawerFigures } from '../../shared/drawer.mjs';
 import { dec, flat, getOne, listAll, orZero, stored } from '../commands/common.mjs';
 import { isPaidOut } from '../commands/money.mjs';
@@ -27,10 +28,10 @@ export async function shiftReport(store, { shift: id }) {
 /** Each payment once, with the booking number, the guest and the way it was paid. */
 export async function withNames(store, payments) {
   const ids = [...new Set(payments.map((p) => p.Booking).filter(Boolean))];
-  const [bookings, methods] = await Promise.all([Promise.all(ids.map((id) => store.get(id))), listAll(store, 'payMethod')]);
+  const [marked, bookings, methods] = await Promise.all([markCollected(store, payments), Promise.all(ids.map((id) => store.get(id))), listAll(store, 'payMethod')]);
   const booked = new Map(bookings.filter(Boolean).map((b) => [b.id, flat(b)]));
   const named = new Map(methods.map((m) => [m.id, m.Name]));
-  return payments.map((p) => ({
+  return marked.map((p) => ({
     ...p, bookingNumber: booked.get(p.Booking)?.Number ?? '', guest: booked.get(p.Booking)?.GuestName ?? '', methodName: named.get(p.Method) ?? p.MethodKind, paidOut: isPaidOut(p),
   }));
 }

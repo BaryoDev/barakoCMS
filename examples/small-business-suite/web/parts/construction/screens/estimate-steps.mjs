@@ -34,7 +34,7 @@ export function priceSteps(parts, { overhead, contingency, profit, vat, stacked 
     { label: 'Contingency', note: `For what cannot be foreseen: ${contingency}% of the ${on('direct cost', 'direct and indirect cost')}`, value: parts.contingency },
     { label: 'Profit', note: `${profit}% of the ${on('direct cost', 'three amounts above')}`, value: parts.profit },
     vat === '0' ? null : { label: 'VAT', note: `${vat}% of all of the above`, value: parts.vat },
-    parts.rounding ? { label: 'Rounding', note: 'Each unit price is rounded to the centavo', value: parts.rounding } : null,
+    parts.rounding ? { label: 'Rounding', note: 'The client pays by the unit, and the price of each unit is rounded to the centavo', value: parts.rounding } : null,
     { label: 'Price to the client', value: parts.total, strong: true },
   ];
 }

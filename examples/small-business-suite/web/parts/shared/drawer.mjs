@@ -71,7 +71,7 @@ export async function drawerFigures(store, shift) {
   const net = (wanted) => moneyBy(payments, wanted).net;
   const figures = moneyFigures(payments, shift.OpeningCash, takenOut);
   return {
-    payments, capped: rows.capped, ...figures,
+    payments, ...figures,
     expected: {
       cash: figures.expectedCash, card: stored(net((p) => p.MethodKind === 'Card')), cheque: stored(net((p) => p.MethodKind === 'Cheque').sub(outOf(takenOut, 'cheque'))),
       other: stored(net((p) => OTHER_MEANS.has(p.MethodKind))),
@@ -83,9 +83,9 @@ export async function drawerFigures(store, shift) {
 /** Cash that goes out of a drawer that never held it was taken from another drawer, or written down by mistake. The cash is gone either way, so this only says so. */
 export async function drawerWarnings(store, shift, method, amount) {
   if (method.Kind !== 'Cash') return [];
-  const { expected, capped } = await drawerFigures(store, shift);
+  const { expected } = await drawerFigures(store, shift);
   const left = dec(expected.cash).sub(amount);
-  return capped || left.cmp(0) >= 0 ? [] : [`By what is written down, ${peso(left.neg())} more cash went out of this drawer than was in it. Check that the money came out of this drawer.`];
+  return left.cmp(0) >= 0 ? [] : [`By what is written down, ${peso(left.neg())} more cash went out of this drawer than was in it. Check that the money came out of this drawer.`];
 }
 
 const nameOf = (shift) => String(shift.Drawer ?? '').trim().replace(/\s+/g, ' ').toLowerCase();

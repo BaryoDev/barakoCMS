@@ -763,6 +763,31 @@
     }
    ]
   },
+  "keptBalance": {
+   "displayName": "Kept balance",
+   "fields": [
+    {"name":"Of","displayName":"What was added up","type":"string","isRequired":true},
+    {"name":"Until","displayName":"To the end of","type":"string","isRequired":true},
+    {"name":"Part","displayName":"Part, 0 for the first","type":"int","isRequired":true,"validationRules":{"min":0}},
+    {"name":"Parts","displayName":"How many parts follow","type":"int"},
+    {"name":"Counts","displayName":"Entries it was made from","type":"json"},
+    {"name":"Rows","displayName":"Balances","type":"json"},
+    {"name":"Key","displayName":"Own id","type":"string","isRequired":true}
+   ],
+   "uniqueness": [
+    {"name":"OneKey","fields":["Key","Part"]}
+   ],
+   "rules": [
+    {
+     "name": "dates",
+     "when": "Save",
+     "all": [
+      {"kind":"pattern","field":"Until","value":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$","message":"Write the day as year-month-day."}
+     ],
+     "message": "Check the date."
+    }
+   ]
+  },
   "fund": {
    "displayName": "Fund",
    "fields": [
@@ -1718,6 +1743,24 @@
    "read": {
     "enabled": true
    }
+  },
+  "Owner/keptBalance": {
+   "create": {"enabled":true},
+   "read": {"enabled":true}
+  },
+  "Supervisor/keptBalance": {
+   "create": {"enabled":true},
+   "read": {"enabled":true}
+  },
+  "Bookkeeper/keptBalance": {
+   "create": {"enabled":true},
+   "read": {"enabled":true}
+  },
+  "Front desk/keptBalance": {
+   "read": {"enabled":true,"conditions":{"Of":{"_in":["tillAccounts", "guestLedger"]}}}
+  },
+  "Cashier/keptBalance": {
+   "read": {"enabled":true,"conditions":{"Of":{"_in":["tillAccounts"]}}}
   },
   "Owner/fund": {
    "create": {

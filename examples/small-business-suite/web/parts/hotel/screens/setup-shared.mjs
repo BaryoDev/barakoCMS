@@ -10,7 +10,7 @@ const share = (percent) => dec(percent || 0).div(100).toNumber();
 const percent = (part) => qty(dec(part ?? 0).mul(100));
 
 const methods = {
-  type: 'payMethod', title: 'Ways to pay', one: 'a way to pay', intro: 'What the desk and the till can choose when money is taken.', sort: 'Sort',
+  type: 'payMethod', title: 'Ways to pay', one: 'a way to pay', intro: 'What can be chosen when money is taken or paid.', sort: 'Sort',
   columns: () => [{ key: 'Name', title: 'Name' }, { key: 'Kind', title: 'Counts as', value: (r) => METHOD_KINDS[r.Kind] }, { key: 'NeedsReference', title: 'Asks for a reference', value: (r) => (r.NeedsReference ? 'Yes' : 'No') }, { key: 'Sort', title: 'Order', type: 'number' }],
   toForm: (r) => ({ Name: r?.Name ?? '', Kind: r?.Kind ?? 'Cash', NeedsReference: Boolean(r?.NeedsReference), Sort: String(r?.Sort ?? ''), inUse: !r?.Inactive }),
   check: (v, { all }) => ({ Name: all.some((r) => same(r.Name, v.Name)) && 'Another way to pay has this name.' }),

@@ -4,7 +4,7 @@ import { saysVat } from '../hotel/reports/reading.mjs';
 import { discountRegister as ofTill } from '../pos/reports.mjs';
 import { cmp, groupBy, stored, sumOf } from '../hotel/commands/common.mjs';
 
-const NOTHING = { rows: [], capped: false };
+const NOTHING = { rows: [] };
 const MONEY = ['gross', 'lessVat', 'discount', 'total'];
 
 const fromHotel = (row) => ({ ...row, where: 'Hotel' });
@@ -13,7 +13,7 @@ const fromTill = (row) => ({
   gross: row.gross, lessVat: row.lessVat, discount: row.discount, total: row.total,
 });
 
-/** { from, to }: { rows, totals, saysVat, capped }. A business that has only one of the two gets that one. */
+/** { from, to }: { rows, totals, saysVat }. A business that has only one of the two gets that one. */
 export async function allDiscounts(store, { from, to }) {
   const range = { from, to };
   const [vat, hotel, till] = await Promise.all([
@@ -23,5 +23,5 @@ export async function allDiscounts(store, { from, to }) {
   ]);
   const rows = [...hotel.rows.map(fromHotel), ...till.rows.map(fromTill)].sort((a, b) => cmp(a.date, b.date) || cmp(a.where, b.where) || cmp(a.number, b.number));
   const totals = [...groupBy(rows, 'kind')].map(([kind, of]) => ({ kind, count: of.length, ...Object.fromEntries(MONEY.map((name) => [name, stored(sumOf(of, name))])) }));
-  return { from, to, rows, totals, saysVat: Boolean(vat || hotel.saysVat), capped: Boolean(hotel.capped || till.capped) };
+  return { from, to, rows, totals, saysVat: Boolean(vat || hotel.saysVat) };
 }

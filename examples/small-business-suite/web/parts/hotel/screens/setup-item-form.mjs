@@ -76,12 +76,18 @@ export async function saveItem({ store, ctx, run, entry, values: v, lists }) {
 /** Said when the cost is another one than the price was set for. The price stays until somebody takes the other one. */
 const KeptPrice = ({ other, price, markup, onUse, what = 'price' }) => other && html`<${Notice} tone="wait" live title=${`The ${what} stays ${peso(number(price))}`} action=${html`<${Button} onClick=${onUse}>Use ${peso(other.price)}<//>`}>With the new cost that is a mark-up of ${percent(markup)}. The mark-up was ${percent(other.markup)} before; keeping it gives ${peso(other.price)}.<//>`;
 
-function Prices({ form, tax }) {
+/** Said under the cost, because a cost with VAT and one without look the same. */
+function costHint(tax, { Vat, Kind, TrackStock }, chargesVat) {
+  if (!tax?.VatRegistered || Vat !== 'Vatable' || Kind === 'Service' || !TrackStock) return 'What you pay for one.';
+  return chargesVat ? 'What you pay for one, with the VAT in it.' : 'What you pay for one. The supplier charges no VAT.';
+}
+
+function Prices({ form, tax, chargesVat }) {
   const v = form.values;
-  const e = earned({ cost: v.Cost, price: v.Price, vat: v.Vat }, tax);
+  const e = earned({ cost: v.Cost, price: v.Price, vat: v.Vat, chargesVat }, tax);
   const other = sameMarkup({ agreedCost: v.agreedCost, cost: v.Cost, price: v.Price });
   return html`<${Columns} min=${170}>
-      <${MoneyInput} label="Cost" min="0" ...${form.field('Cost')} onValue=${(cost) => form.set(typedCost(v, cost))} /><${QuantityInput} label="Mark-up" unit="%" places=${2} ...${form.field('markup')} onValue=${(markup) => form.set(typedMarkup(v, markup))} />
+      <${MoneyInput} label="Cost" min="0" hint=${costHint(tax, v, chargesVat)} ...${form.field('Cost')} onValue=${(cost) => form.set(typedCost(v, cost))} /><${QuantityInput} label="Mark-up" unit="%" places=${2} ...${form.field('markup')} onValue=${(markup) => form.set(typedMarkup(v, markup))} />
       <${MoneyInput} label="Price" min="0" ...${form.field('Price')} onValue=${(price) => form.set(typedPrice(v, price))} /><//>
     <${KeptPrice} other=${other} price=${v.Price} markup=${v.markup} onUse=${() => form.set(typedPrice(v, other.price))} />
     <p class="hint">${e.amount === null ? 'Type a cost and a mark-up to work out the price, or type the price.' : `Each ${v.Unit || 'one'} earns ${money(e.amount, { currency: true })} ${tax?.VatRegistered ? 'after VAT, ' : 'or '}${e.percent}% of the price${tax?.VatRegistered ? ' without VAT' : ''}.`}</p>`;
@@ -90,16 +96,16 @@ function Prices({ form, tax }) {
 const costOfUnit = (cost, factor) => { const [c, f] = [number(cost), number(factor)]; return c && !c.isZero() && f && f.cmp(0) > 0 ? c.mul(f).round(4) : null; };
 
 /** What one of a larger unit costs and earns, from the cost of the smallest unit. */
-function UnitMoney({ unit, v, tax, name, onUse }) {
+function UnitMoney({ unit, v, tax, chargesVat, name, onUse }) {
   const cost = costOfUnit(v.Cost, unit.factor);
   if (!cost) return null;
-  const e = earned({ cost: cost.toString(), price: unit.price, vat: v.Vat }, tax);
+  const e = earned({ cost: cost.toString(), price: unit.price, vat: v.Vat, chargesVat }, tax);
   const other = sameMarkup({ agreedCost: costOfUnit(unit.agreedCost, unit.factor)?.toString(), cost: cost.toString(), price: unit.price });
   return html`<p class="hint">One ${name} costs ${peso(cost)}, for ${qty(number(unit.factor))} ${v.Unit}. ${e.markup === null ? 'It has no price of its own.' : `The mark-up is ${percent(e.markup)}, and each earns ${peso(e.amount)}${tax?.VatRegistered ? ' after VAT' : ''}.`}</p>
     <${KeptPrice} other=${other} price=${unit.price} markup=${e.markup} what=${`price of one ${name}`} onUse=${() => onUse(other.price)} />`;
 }
 
-function Units({ form, tax }) {
+function Units({ form, tax, chargesVat }) {
   const units = form.values.units;
   const set = (i, patch) => form.set({ units: units.map((u, n) => (n === i ? { ...u, ...patch } : u)) });
   const { Unit } = form.values;
@@ -108,7 +114,7 @@ function Units({ form, tax }) {
     ${units.map((u, i) => html`<${Stack} tight key=${u.id ?? `new${i}`}><${Columns} min=${150}>
       <${TextInput} label=${`Unit ${i + 1}`} placeholder="box" value=${u.name} onValue=${(name) => set(i, { name })} /><${QuantityInput} label=${`Unit ${i + 1} contains`} unit=${Unit} value=${u.factor} onValue=${(factor) => set(i, { factor })} />
       <${MoneyInput} label=${`Unit ${i + 1} price`} min="0" value=${u.price} onValue=${(price) => set(i, { price, agreedCost: form.values.Cost })} /><${TextInput} label=${`Unit ${i + 1} barcode`} value=${u.barcode} onValue=${(barcode) => set(i, { barcode })} /><//>
-      <${UnitMoney} unit=${u} v=${form.values} tax=${tax} name=${u.name.trim() || `Unit ${i + 1}`} onUse=${(price) => set(i, { price, agreedCost: form.values.Cost })} />
+      <${UnitMoney} unit=${u} v=${form.values} tax=${tax} chargesVat=${chargesVat} name=${u.name.trim() || `Unit ${i + 1}`} onUse=${(price) => set(i, { price, agreedCost: form.values.Cost })} />
       <${Row}>${u.id ? html`<${Checkbox} label=${`Unit ${i + 1} is in use`} value=${u.use} onValue=${(use) => set(i, { use })} />` : html`<${Button} quiet icon="trash" onClick=${() => form.set({ units: units.filter((_, n) => n !== i) })}>Take off unit ${i + 1}<//>`}<//><//>`)}
     ${form.errors.units && html`<${Notice} tone="bad" live title=${form.errors.units} />`}
     <${Row}><${Button} icon="plus" onClick=${() => form.set({ units: [...units, blankUnit] })}>Add a unit<//><//>
@@ -124,18 +130,21 @@ function UnitPicker({ form, inUse }) {
   return html`<div onBlurCapture=${leave}><${SearchPicker} label="Smallest unit" required placeholder="Choose one, or type a new one" ...${form.field('Unit')} options=${names.map((n) => ({ id: n, title: n }))} find=${find} /></div>`;
 }
 
-export function itemFields(form, lists, entry, store, all = []) {
+/** `noVat` holds the items whose cost has no VAT in it. */
+export function itemFields(form, lists, entry, store, all = [], noVat = undefined) {
   const tax = taxNow(lists.taxSetting);
   const goods = form.values.Kind !== 'Service';
+  const isStocked = goods && form.values.TrackStock;
+  const chargesVat = isStocked && !noVat?.has(entry?.id);
   return html`
     <${Columns} min=${220}><${TextInput} label="Name" required ...${form.field('Name')} /><${TextInput} label="Code" required ...${form.field('Code')} /><${TextInput} label="Barcode" hint="Click here and scan it." ...${form.field('Barcode')} />
       <${Select} label="Category" placeholder="No category" options=${lists.itemCategory.map((c) => ({ value: c.id, label: c.Name }))} ...${form.field('Category')} /><//>
     <${Columns} min=${220}><${Choice} label="Kind" options=${Object.entries(ITEM_KINDS).map(([value, label]) => ({ value, label }))} ...${form.field('Kind')} />
       <${UnitPicker} form=${form} inUse=${['piece', 'kilo', 'bottle', 'box', ...all.map((item) => item.Unit), ...(lists.itemUnit ?? []).map((u) => u.Name)]} /><//>
-    <${Prices} form=${form} tax=${tax} />
+    <${Prices} form=${form} tax=${tax} chargesVat=${chargesVat} />
     <${Columns} min=${260}>${store.definition('itemTerms') && html`<${Choice} label="VAT" options=${VAT} ...${form.field('Vat')} />`}
       <${Stack} tight><${Checkbox} label="Senior and PWD discount allowed" ...${form.field('DiscountEligible')} />${store.definition('itemTerms') && html`<${Checkbox} label="Basic goods, for the 5 percent discount" ...${form.field('BasicGoods')} />`}<//><//>
-    ${goods && html`<${Columns} min=${260}><${Checkbox} label="Keep stock of this item" hint="Opening stock is entered under Stock, as a count." ...${form.field('TrackStock')} />${form.values.TrackStock && html`<${QuantityInput} label="Say it is low at" unit=${form.values.Unit} ...${form.field('ReorderLevel')} />`}<//>`}
-    ${store.definition('itemUnit') && goods && html`<${Units} form=${form} tax=${tax} />`}
+    ${goods && html`<${Columns} min=${260}><${Checkbox} label="Keep stock of this item" hint="Opening stock is entered under Stock, as a count, at the cost written here." ...${form.field('TrackStock')} />${form.values.TrackStock && html`<${QuantityInput} label="Say it is low at" unit=${form.values.Unit} ...${form.field('ReorderLevel')} />`}<//>`}
+    ${store.definition('itemUnit') && goods && html`<${Units} form=${form} tax=${tax} chargesVat=${chargesVat} />`}
     ${entry && html`<${Checkbox} label="This item is in use" hint="An item not in use cannot be sold. Past sales stay." ...${form.field('use')} />`}`;
 }

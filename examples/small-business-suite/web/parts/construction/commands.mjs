@@ -10,5 +10,5 @@ export { addWorker, saveUnitCost, setDayRate } from './commands/unit-costs.mjs';
 export { acceptEstimate, addItems, copyItems, createEstimate, declineEstimate, dropEstimate, removeItem, reviseEstimate, sendEstimate } from './commands/estimates.mjs';
 export { closeProject, completeProject, createProject, loseProject, reopenProject, resumeProject } from './commands/projects.mjs';
 export { billAdvance, billProgress, releaseRetention } from './commands/billing.mjs';
-export { costRoom, mayReverse } from './commands/costs.mjs';
+export { costRoom, mayReverse, nameSupplier } from './commands/costs.mjs';
 export const postDay = onDrawer(posting.postDay);

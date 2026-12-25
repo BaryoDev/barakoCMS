@@ -50,7 +50,7 @@ export function CostsReport({ store, ctx, run }) {
   return html`<${ReportPage} ...${{ store, ctx }} deps=${[project, kind]} title="Project costs" sub="Every cost posted to a project." name="project-costs" load=${(range) => costLedger(store, { ...range, project: project || undefined, kind: kind || undefined })}
     filters=${html`<${Columns} min=${220}><${Select} label="Project" value=${project} onValue=${setProject} options=${[{ value: '', label: 'Every project' }, ...projects.rows.map((row) => ({ value: row.id, label: row.title }))]} /><${Select} label="Kind of cost" value=${kind} onValue=${setKind} options=${[{ value: '', label: 'Every kind' }, ...optionsOf(COST_KINDS)]} /><//>`}
     columns=${({ rows }) => (project ? costColumns(rows) : withProject(costColumns(rows)))} sort="-date" onOpen=${setShown} empty=${{ title: 'No costs on these days' }} />
-    ${shown && html`<${CostDialog} ...${{ store, run }} row=${shown} onClose=${() => setShown(null)} />`}`;
+    ${shown && html`<${CostDialog} ...${{ store, ctx, run }} row=${shown} onClose=${() => setShown(null)} />`}`;
 }
 
 const labourColumns = [

@@ -4,6 +4,7 @@ import { cancelCount } from '../commands.mjs';
 import { countReport } from '../reports.mjs';
 import { CountTag, Page, nameIn, plural, readLists, NO_NUMBER, named, theOne, TheOne } from './common.mjs';
 import { readPosting } from './data.mjs';
+import { FirstGoods } from './first-goods.mjs';
 import { Signatures } from './order.mjs';
 import { postCountWithNote } from './together.mjs';
 
@@ -42,6 +43,7 @@ export function OneCount({ store, ctx, run, navigate, params }) {
       <${KeyFigures} label="The count"><${KeyFigure} label="Items counted" type="number" value=${rows.length} /><${KeyFigure} label="Differences" type="number" value=${differences} tone=${differences ? 'wait' : 'good'} note=${differences ? '' : 'Everything agrees'} /><${KeyFigure} label="Value of the differences" type="money" value=${total} note="At average cost" /><//>
       ${wrong.length > 0 && wrong.length < rows.length && html`<${Choice} label="Show" hideLabel value=${view} onValue=${setShow} options=${[{ value: 'wrong', label: 'Only differences' }, { value: 'all', label: 'All that was counted' }]} />`}
       <${DataTable} key=${view} caption="Items counted" columns=${columns} rows=${view === 'wrong' ? wrong : rows} onOpen=${(r) => navigate('inventory-item', { id: r.item, location: count.Location })} openLabel="Open the stock card of" />
+      ${count.state === 'Open' && html`<${FirstGoods} ...${{ store, ctx }} place=${count.Location} rows=${rows.filter((r) => r.difference > 0)} then="post the count" />`}
       ${count.state === 'Open' && html`<${PostForm} key=${count.id} ...${{ store, run, count, differences }} />`}
     <//>
     ${printing && html`<${ReportPrint} name="stock-count" store=${store} ctx=${ctx} title=${count.state === 'Open' ? 'Stock count, not posted yet' : 'Stock count'} number=${count.Number || NO_NUMBER} onClose=${() => setPrinting(false)}>${() => html`<${Stack}>

@@ -114,7 +114,8 @@ await check('items', 'Items, their units and a file of items', async (h) => {
   assert.equal(await box('Price', dialog).inputValue(), '28.00');
   await box('Price', dialog).fill('33.60');
   assert.equal(await box('Mark-up', dialog).inputValue(), '68');
-  await sees('Each piece earns PHP 10.00 after VAT, 33.3% of the price without VAT.', dialog);
+  // 33.60 / 1.12 = 30.00, less 20.00 / 1.12 = 17.86, because the cost has VAT in it too.
+  await sees('Each piece earns PHP 12.14 after VAT, 40.5% of the price without VAT.', dialog);
   await button('Add a unit', dialog).click();
   await box('Unit 1', dialog).fill('box');
   await button('Save', dialog).click();

@@ -3,7 +3,7 @@ import {
 } from './common.mjs';
 import { approval, billOf, lowerPrice, manualIn, note } from './approvals.mjs';
 import { CUSTOMER_FIELDS, currentCustomer, customerIds, nameOf } from './customers.mjs';
-import { choiceOf, chooseDiscount, discountsOf, isByLaw } from './discounts.mjs';
+import { choiceOf, chooseDiscount, discountsOf, isByLaw, sizeText } from './discounts.mjs';
 import { changeState, holdNight } from './history.mjs';
 import { enterRooms } from './keys.mjs';
 import { newLine, withRates } from './lines.mjs';
@@ -78,9 +78,8 @@ export async function agreedDiscount(store, input, ctx, booking) {
   const given = input.discount ?? input.discounts;
   const asked = manualIn(input, given);
   if (!asked) return [];
-  const { percentOff, amountOff } = [given].flat().find((d) => d?.kind === 'Manual');
   const who = await approval(store, asked, ctx, 'A discount agreed by hand');
-  const size = [!isBlank(percentOff) && `${percentOff} percent`, !isBlank(amountOff) && `PHP ${dec(amountOff).toFixed(2)} a charge`].filter(Boolean).join(' and ');
+  const size = sizeText(discountsOf([given].flat().find((d) => d?.kind === 'Manual'))[0]);
   return [note(ctx, { action: 'Discount agreed', ...billOf(booking), detail: `${size} off`, reason: input.reason }, who)];
 }
 

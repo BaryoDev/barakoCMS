@@ -12,19 +12,19 @@ const SOURCES = [
   { part: 'inventory', title: 'Stock', reads: 'stockMove', load: () => import('../../inventory/posting.mjs') },
   {
     part: 'construction', title: 'Projects', reads: 'projectEntry', load: () => import('../../construction/commands/post-day.mjs'),
-    days: async (store, to) => (await (await import('../../construction/reports/costs.mjs')).daysToPost(store, { to })).rows,
+    days: async (store, range) => (await (await import('../../construction/reports/costs.mjs')).daysToPost(store, range)).rows,
   },
 ];
 const AT_ONCE = 4;
 
 export const sourcesOf = (store, { tenant }) => SOURCES.filter(({ part, reads }) => store.definition(reads) && (!tenant?.parts || tenant.parts.includes(part)));
 
-/** What each part would post for a day now: [{ part, title, lines, total }], empty when the books already hold it. */
+/** What each part would post for a day now: [{ part, title, lines, total, problem }], empty when the books already hold it. With a `problem` it cannot be posted. */
 export async function draftDay(store, date, ctx, sources = sourcesOf(store, ctx)) {
   const found = [];
   for (const { part, title, load } of sources) {
-    const { steps } = await (await load()).postDay(store, { date, look: true }, ctx);
-    for (const { data } of steps) found.push({ part, title, lines: data.Lines, total: data.Lines.reduce((sum, line) => sum.add(dec(line.Debit)), dec(0)).toNumber() });
+    const { steps, result } = await (await load()).postDay(store, { date, look: true }, ctx);
+    for (const { data } of steps) found.push({ part, title, lines: data.Lines, total: data.Lines.reduce((sum, line) => sum.add(dec(line.Debit)), dec(0)).toNumber(), problem: result.problem ?? '' });
   }
   return found;
 }
@@ -50,12 +50,12 @@ export async function daysLeft(store, { from, to }, ctx) {
   const last = to < ctx.businessDate ? to : ctx.businessDate;
   const days = eachDay(from, last);
   const view = new RangeView(store, { from, to: last });
-  const sources = await Promise.all(sourcesOf(store, ctx).map(async (source) => ({ ...source, only: source.days && new Set(await source.days(store, last)) })));
+  const sources = await Promise.all(sourcesOf(store, ctx).map(async (source) => ({ ...source, only: source.days && new Set(await source.days(store, { from, to: last })) })));
   const rows = [];
   for (let at = 0; at < days.length; at += AT_ONCE) {
     rows.push(...await Promise.all(days.slice(at, at + AT_ONCE).map(async (date) => {
       const found = await draftDay(view, date, ctx, sources.filter((source) => !source.only || source.only.has(date)));
-      return { date, closed: closed.has(monthOf(date)), parts: found.map((entry) => entry.title), total: found.reduce((sum, entry) => sum.add(dec(entry.total)), dec(0)).toNumber() };
+      return { date, closed: closed.has(monthOf(date)), parts: found.map((entry) => (entry.problem ? `${entry.title} (name not found)` : entry.title)), total: found.reduce((sum, entry) => sum.add(dec(entry.total)), dec(0)).toNumber() };
     })));
   }
   return rows.filter((row) => row.parts.length > 0);

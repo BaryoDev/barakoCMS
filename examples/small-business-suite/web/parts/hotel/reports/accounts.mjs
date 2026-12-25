@@ -18,7 +18,7 @@ export async function customerAccounts(store, { date: asked } = {}, ctx) {
     customer: id, name: nameOf(known.get(id)), phone: known.get(id).Phone ?? '', creditLimit: known.get(id).CreditLimit ?? null, ...agesAt(list, date),
     stays: list.map((row) => ({ id: row.booking.id, number: row.booking.Number, date: row.date, due: row.due, owed: stored(row.owed), age: ageOf(row.due, date) })),
   }));
-  return { date, rows: rows.sort((a, b) => cmp(a.name, b.name)), totals: agesAt(open, date), capped: accounts.capped };
+  return { date, rows: rows.sort((a, b) => cmp(a.name, b.name)), totals: agesAt(open, date) };
 }
 
 const WHAT = { Payment: 'Stay', Refund: 'Taken off', OnAccount: 'Payment' };
@@ -38,5 +38,5 @@ export async function customerStatement(store, { customer: id, from = '0000-01-0
     balance = balance.add(row.amount);
     return { ...row, amount: stored(row.amount), charge: row.amount.cmp(0) > 0 ? stored(row.amount) : 0, payment: row.amount.cmp(0) < 0 ? stored(row.amount.neg()) : 0, balance: stored(balance) };
   });
-  return { customer, name: nameOf(customer), from, to: until, opening, rows, closing: stored(balance), ages: agesAt(accounts, until), capped: accounts.capped };
+  return { customer, name: nameOf(customer), from, to: until, opening, rows, closing: stored(balance), ages: agesAt(accounts, until) };
 }

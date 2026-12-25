@@ -1,6 +1,6 @@
 // Sales reports. A returned line is a line with a quantity below zero on the day it came back, so every total here is what was sold less what was
 // returned that day. Voided sales are left out and shown on their own.
-import { between, byId, cmp, dec, listAll, orZero, stored, sumOf } from '../../inventory/commands/common.mjs';
+import { between, byId, cmp, dec, listAll, nameFrom, namedBy, orZero, stored, sumOf } from '../../inventory/commands/common.mjs';
 import { STATUTORY, discountOf } from '../commands/pricing.mjs';
 import { isMoneyBack, methodName } from '../commands/money.mjs';
 
@@ -21,7 +21,7 @@ const hourOf = (instant) => (new Date(instant).getUTCHours() + MANILA_HOURS) % 2
 export async function soldIn(store, { from, to }) {
   const [sales, lines] = await Promise.all([between(store, 'sale', { from, to }), between(store, 'saleLine', { from, to })]);
   const known = byId(sales.filter((sale) => FINISHED.has(sale.state)));
-  return { sales: [...known.values()], all: sales, lines: lines.filter((line) => known.has(line.Sale)).map((line) => ({ ...line, sale: known.get(line.Sale) })), capped: Boolean(sales.capped || lines.capped) };
+  return { sales: [...known.values()], all: sales, lines: lines.filter((line) => known.has(line.Sale)).map((line) => ({ ...line, sale: known.get(line.Sale) })) };
 }
 
 /** The money figures of any set of lines. `net` is without VAT; the margin is profit as a share of net sales. */
@@ -55,9 +55,9 @@ function visits(lines) {
 const byTotal = (a, b) => b.total - a.total || cmp(a.name, b.name);
 
 async function salesBy(store, range, keyOf, describe, order = byTotal) {
-  const { lines, capped } = await soldIn(store, range);
+  const { lines } = await soldIn(store, range);
   const rows = group(lines, keyOf).map(([key, list]) => ({ ...describe(key, list), ...visits(list), ...figures(list) }));
-  return { rows: rows.sort(order), total: { ...visits(lines), ...figures(lines) }, capped };
+  return { rows: rows.sort(order), total: { ...visits(lines), ...figures(lines) } };
 }
 
 export const salesByDay = (store, range) => salesBy(store, range, (line) => line.BusinessDate, (date) => ({ date, name: date }), (a, b) => cmp(a.date, b.date));
@@ -121,25 +121,26 @@ export async function salesByMeans(store, range) {
     return { method: id, name: methodName(named, list[0]), means: list[0].MethodKind, count: list.length, received: stored(taken), refunded: stored(back), net: stored(taken.sub(back)), isMoney: !['OnCredit', 'ToRoom'].includes(list[0].MethodKind) };
   }).sort((a, b) => b.net - a.net || cmp(a.name, b.name));
   const money = rows.filter((row) => row.isMoney);
-  return { rows, total: { received: stored(sumOf(money, 'received')), refunded: stored(sumOf(money, 'refunded')), net: stored(sumOf(money, 'net')) }, capped: payments.capped };
+  return { rows, total: { received: stored(sumOf(money, 'received')), refunded: stored(sumOf(money, 'refunded')), net: stored(sumOf(money, 'net')) } };
 }
 
 /** Every discount given, line by line, with the ID it was given on: { from, to }. A returned line takes its discount back. */
 export async function discountRegister(store, range) {
-  const [{ lines, capped }, staff, customers] = await Promise.all([soldIn(store, range), listAll(store, 'staff'), listAll(store, 'customer')]);
-  const [people, buyers] = [byId(staff), byId(customers)];
-  const rows = lines.filter((line) => !discountOf(line).isZero() || !orZero(line.LessVat).isZero()).sort((a, b) => cmp(a.BusinessDate, b.BusinessDate) || cmp(a.sale.Number, b.sale.Number) || a.LineNo - b.LineNo).map((line) => ({
+  const [{ lines }, staff] = await Promise.all([soldIn(store, range), listAll(store, 'staff')]);
+  const cut = lines.filter((line) => !discountOf(line).isZero() || !orZero(line.LessVat).isZero());
+  const [people, buyers] = [byId(staff), await namedBy(store, 'customer', cut.map((line) => line.sale.Customer))];
+  const rows = cut.sort((a, b) => cmp(a.BusinessDate, b.BusinessDate) || cmp(a.sale.Number, b.sale.Number) || a.LineNo - b.LineNo).map((line) => ({
     id: line.id, date: line.BusinessDate, sale: line.Sale, number: line.sale.Number, kind: line.DiscountKind, idNumber: line.DiscountIds ?? '', customer: line.DiscountNames ?? '', name: line.Description, qty: line.Qty,
     gross: line.Gross, lessVat: line.LessVat, discount: stored(discountOf(line)), basicCovered: line.BasicCovered ?? null, reason: line.PriceReason ?? '', total: line.LineTotal,
-    buyer: customerName(buyers.get(line.sale.Customer)) || line.sale.CustomerName || '', approvedBy: people.get(line.ApprovedBy)?.Name ?? '',
+    buyer: nameFrom(buyers, line.sale.Customer, customerName) || line.sale.CustomerName || '', approvedBy: people.get(line.ApprovedBy)?.Name ?? '',
   }));
   const totals = group(rows, (row) => row.kind).map(([kind, list]) => ({ kind, count: list.length, gross: stored(sumOf(list, 'gross')), lessVat: stored(sumOf(list, 'lessVat')), discount: stored(sumOf(list, 'discount')) }));
-  return { rows, totals, capped };
+  return { rows, totals };
 }
 
 /** Returns, voided sales, dropped tickets and lowered prices: { from, to }. */
 export async function returnsAndVoids(store, range) {
-  const { all, lines, capped } = await soldIn(store, range);
+  const { all, lines } = await soldIn(store, range);
   const people = await listAll(store, 'staff');
   const staff = byId(people);
   const totals = new Map(group(lines, (line) => line.Sale).map(([id, list]) => [id, sumOf(list, 'LineTotal')]));
@@ -151,7 +152,7 @@ export async function returnsAndVoids(store, range) {
   const lowered = lines.filter((line) => !line.ReturnOf && line.ListPrice != null && dec(line.UnitPrice).cmp(line.ListPrice) < 0).map((line) => ({
     id: line.id, number: line.sale.Number, date: line.BusinessDate, name: line.Description, listPrice: line.ListPrice, price: line.UnitPrice, qty: line.Qty, reason: line.PriceReason ?? '', approvedBy: staff.get(line.ApprovedBy)?.Name ?? '',
   }));
-  return { returns, voids, dropped, lowered, totals: { returns: stored(sumOf(returns, 'amount')), voids: stored(sumOf(voids, 'amount')) }, capped };
+  return { returns, voids, dropped, lowered, totals: { returns: stored(sumOf(returns, 'amount')), voids: stored(sumOf(voids, 'amount')) } };
 }
 
 

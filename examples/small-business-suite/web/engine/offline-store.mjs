@@ -29,7 +29,7 @@
 //
 // The persistence belongs to one tenant on one device.
 
-import { lower, PackageView, plain, same, StoreError } from './package.mjs';
+import { CutOff, lower, PackageView, plain, same, StoreError } from './package.mjs';
 import { LocalStore, MemoryPersistence, withTotals } from './local-store.mjs';
 import { conditionsOf, meets } from './filters.mjs';
 import { deepEqual } from './validate.mjs';
@@ -58,6 +58,9 @@ export class OfflineStore {
   #reader;
   #sitting = 0;
   #cache = new Map();
+  /** How far back this device holds every entry of a type: { since, upTo }, moments of writing. '' is from the beginning. */
+  #whole = new Map();
+  #answered = new Set();
   #unread = new Set();
   #queue = [];
   #log = [];
@@ -117,8 +120,10 @@ export class OfflineStore {
       this.#reader = userId;
       const stripped = this.#queue.filter((item) => this.#strip(item));
       const logs = this.#log.filter((entry) => this.#withoutPersonal(entry.steps, this.#neverSent()));
-      await this.#persistence.commit({ put: [['reader', userId], ...stripped.map(queueRecord), ...logs.map((entry) => [`log:${pad(entry.seq)}`, entry])], remove: [...this.#cache.keys()].map((id) => `cache:${id}`) });
+      await this.#persistence.commit({ put: [['reader', userId], ...stripped.map(queueRecord), ...logs.map((entry) => [`log:${pad(entry.seq)}`, entry])], remove: [...[...this.#cache.keys()].map((id) => `cache:${id}`), ...[...this.#whole.keys()].map((name) => `whole:${name}`)] });
       this.#cache.clear();
+      this.#whole.clear();
+      this.#answered.clear();
       this.#unread.clear();
       this.#changed.clear();
       await this.#rebuild();
@@ -201,13 +206,21 @@ export class OfflineStore {
     }
   }
 
+  /** Sends steps nobody waits for, such as a sum kept for later. Without a connection it fails, and nothing is left in the queue. */
+  async batchNow(steps, options) {
+    await this.#ready();
+    return this.#reach(() => this.#api.batch(steps, options));
+  }
+
   // Reading
 
-  async list(typeName, { where = {}, state, limit } = {}) {
+  async list(typeName, { where = {}, state, limit, oldest = false, upTo } = {}) {
     await this.#ready();
-    const from = await this.#fetched(() => this.#fetchList(typeName, { where, state, limit }));
+    const query = { where, state, limit, ...(oldest && { oldest }), ...(upTo && { upTo }) };
+    const from = await this.#fetched(() => this.#fetchList(typeName, query));
     this.#copy.user = this.user;
-    const local = await this.#copy.list(typeName, { where, state, limit });
+    const local = await this.#copy.list(typeName, query);
+    if (from === null && !this.#holdsAll(typeName, query)) return this.#partly(typeName, local, limit);
     const pending = this.#pendingIds();
     const found = local.map((entry) => (pending.has(entry.id) ? { ...entry, pending: true } : entry));
     const total = from?.capped ? Math.max(from.total, found.length + 1) : local.total;
@@ -228,6 +241,14 @@ export class OfflineStore {
     const entry = await this.#copy.get(wanted);
     if (!from && !entry) throw new StoreError(0, 'This entry is not on this device, and the server could not be reached.', { offline: true });
     return entry;
+  }
+
+  /** Without a connection a list of which older entries are missing is refused like one that is cut off, unless a part of it was asked for. */
+  #partly(typeName, local, limit) {
+    if (limit === undefined) throw new CutOff('This device has no connection and does not hold all the entries this needs. Try again when it is connected.', { onDevice: true });
+    const pending = this.#pendingIds();
+    const found = local.map((entry) => (pending.has(entry.id) ? { ...entry, pending: true } : entry));
+    return Object.defineProperty(withTotals(found, Math.max(local.total, found.length + 1)), 'fromDevice', { value: true });
   }
 
   /** Brings lists onto the device for later: prepare([{ type, where, state, limit }]). */
@@ -623,7 +644,36 @@ export class OfflineStore {
     const listed = new Set(fetched.map((entry) => entry.id));
     const gone = fetched.capped ? [] : (await this.#matchingCache(typeName, options)).filter((entry) => !listed.has(entry.id) && entry.moment <= began).map((entry) => entry.id);
     await this.#remember(fetched, gone, sitting);
+    if (sitting === this.#sitting) await this.#noteWhole(typeName, options, fetched);
     return fetched;
+  }
+
+  async #noteWhole(typeName, { where = {}, state, oldest }, fetched) {
+    if (!fetched.capped) this.#answered.add(askedAs(typeName, { where, state }));
+    if (state !== undefined || oldest || Object.keys(where).length > 0) return;
+    const name = lower(typeName);
+    const before = this.#whole.get(name);
+    const [first, last] = [fetched[0]?.createdAt ?? '', fetched.at(-1)?.createdAt ?? ''];
+    const since = !fetched.capped ? '' : before && last <= before.upTo ? before.since : last;
+    const now = { since, upTo: first > (before?.upTo ?? '') ? first : before?.upTo ?? '' };
+    if (before?.since === now.since && before.upTo === now.upTo) return;
+    this.#whole.set(name, now);
+    await this.#persistence.commit({ put: [[`whole:${name}`, now]] });
+  }
+
+  /**
+   * Whether every entry a list asks for is on this device. Where only the newest were taken along, that is known of a day after the oldest
+   * of them, of what belongs to an entry written after it, and of what the server answered in full before.
+   */
+  #holdsAll(typeName, { where = {}, state }) {
+    const since = this.#whole.get(lower(typeName))?.since;
+    if (!since || [state, undefined].some((one) => this.#answered.has(askedAs(typeName, { where, state: one })))) return true;
+    return conditionsOf(this.#packages.type(typeName), where).some(({ name, op, value }) => {
+      if (WRITTEN_ON.has(name)) return ['is', 'eq', 'gt', 'gte'].includes(op) && String(value).slice(0, 10) > since.slice(0, 10);
+      if (!['is', 'eq'].includes(op)) return false;
+      const named = this.#cache.get(lower(String(value)));
+      return this.#pendingIds().has(lower(String(value))) || (named !== undefined && named.createdAt >= since);
+    });
   }
 
   #matchingCache(typeName, { where = {}, state }) {
@@ -747,6 +797,7 @@ export class OfflineStore {
     if (tenant === undefined) await this.#persistence.commit({ put: [['tenant', this.#api.tenant ?? null]] });
     for (const [key, value] of [...records].sort(([a], [b]) => (a < b ? -1 : 1))) {
       if (key.startsWith('cache:')) this.#cache.set(value.id, { ...value, moment: 0 });
+      else if (key.startsWith('whole:')) this.#whole.set(key.slice('whole:'.length), value);
       else if (key.startsWith('queue:')) this.#queue.push({ ...value, direct: false });
       else if (key.startsWith('log:')) this.#log.push({ ...value, seq: Number(key.split(':')[1]) });
     }
@@ -821,6 +872,9 @@ const queuedAnswer = (item) => ({ steps: stepsOf(item), queued: true });
 
 const isAnsweredAlready = (error) => error.status === 409 && /Idempotency-Key.*already processed/i.test(error.message);
 const isBusy = (error) => error.status === 409 && /(in progress|has not finished|Try again)/i.test(error.message);
+/** What is written on a day has that day or a later one as its moment of writing. */
+const WRITTEN_ON = new Set(['BusinessDate', 'At', 'PaidAt']);
+const askedAs = (typeName, { where = {}, state }) => JSON.stringify([lower(typeName), where, state === undefined ? null : lower(state)]);
 const isPassing = (error) => error.offline || error.status >= 500 || error.status === 408 || error.status === 429;
 const isTooSlow = (error) => error.status >= 500 || error.cause?.name === 'TimeoutError';
 const isRefused = (item) => Boolean(item.refused);

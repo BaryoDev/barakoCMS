@@ -2,6 +2,7 @@ import { html, Dialog, Form, Loading, Notice, Stack, dec, useForm, useLoad, useT
 import { checkItem, itemFields, itemForm, saveItem } from '../../hotel/screens/setup-item-form.mjs';
 import { staffOf } from '../../hotel/commands/rooms.mjs';
 import { setPrice } from '../commands.mjs';
+import { costsWithoutVat } from '../item-costs.mjs';
 import { flat } from './common.mjs';
 
 const NEEDED = ['itemCategory', 'itemUnit', 'itemTerms', 'taxSetting'];
@@ -11,7 +12,7 @@ export function ItemDialog({ store, ctx, run, id, name = '', onSaved, onClose })
   const read = useLoad(async () => {
     const types = NEEDED.filter((type) => store.definition(type));
     const [entry, all, ...lists] = await Promise.all([id ? store.get(id) : null, store.list('item'), ...types.map((type) => store.list(type))]);
-    return { entry, all: all.map(flat), lists: Object.fromEntries(types.map((type, i) => [type, lists[i].map(flat)])) };
+    return { entry, all: all.map(flat), noVat: entry ? await costsWithoutVat(store, [flat(entry)]) : undefined, lists: Object.fromEntries(types.map((type, i) => [type, lists[i].map(flat)])) };
   }, [store]);
   return html`<${Dialog} open title=${id ? 'Change the item' : 'New item'} size="large" onClose=${onClose}>
     <${Loading} of=${read}>${() => html`<${ItemForm} ...${{ store, ctx, run, name, onSaved, onClose }} ...${read.value} />`}<//>
@@ -25,7 +26,7 @@ async function keepPrice({ store, ctx, run, item, values: { Price, Cost } }) {
   await run(setPrice, { item: item.id, cost: Cost || undefined, price: Price, staff: (await staffOf(store, ctx))?.id });
 }
 
-function ItemForm({ store, ctx, run, entry, all, lists, name, onSaved, onClose }) {
+function ItemForm({ store, ctx, run, entry, all, lists, noVat, name, onSaved, onClose }) {
   const toast = useToast();
   const maySetPrice = store.can('create', 'itemPrice');
   const form = useForm({
@@ -44,5 +45,5 @@ function ItemForm({ store, ctx, run, entry, all, lists, name, onSaved, onClose }
   });
   return html`<${Form} form=${form} submitLabel="Save the item" onCancel=${onClose}><${Stack}>
     ${!maySetPrice && html`<${Notice} tone="info" title="The price is only suggested">The owner or a supervisor sets it. Other units with a price are theirs to add too.<//>`}
-    ${itemFields(form, lists, entry, store, all)}<//><//>`;
+    ${itemFields(form, lists, entry, store, all, noVat)}<//><//>`;
 }

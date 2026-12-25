@@ -6,19 +6,19 @@ import { trialBalance } from '../web/parts/books/reports.mjs';
 import * as commands from '../web/parts/construction/commands.mjs';
 import * as reports from '../web/parts/construction/reports.mjs';
 import { newBusiness, refusedByStore } from './books-helper.mjs';
-import { signedProject } from './construction-helper.mjs';
+import { hardware, signedProject } from './construction-helper.mjs';
 
-const cement = { kind: 'Material', description: 'Cement', party: 'Hardware', qty: 100, unit: 'bag', rate: 280, vatRate: 0.12, paidFrom: 'Payable' };
+const cement = { kind: 'Material', description: 'Cement', qty: 100, unit: 'bag', rate: 280, vatRate: 0.12, paidFrom: 'Payable' };
 const balances = async (store) => Object.fromEntries((await trialBalance(store)).rows.map((row) => [row.code, row.debit - row.credit]));
 
 test('Materials bought with VAT cost the project the price without it', async () => {
   const business = await newBusiness();
   const { project, items } = await signedProject(business);
   // 100 x 280.00 = 28,000.00 = 25,000.00 + VAT 3,000.00
-  const bought = await business.do(commands.addCost, { project, workItem: items[0], ...cement });
+  const bought = await business.do(commands.addCost, { project, workItem: items[0], ...cement, supplier: await hardware(business.store) });
   assert.deepEqual([bought.cost, bought.inputVat, bought.paid], [25000, 3000, 28000]);
   // 10 x 12.3456 = 123.46, no VAT
-  const nails = { project, kind: 'Material', description: 'Nails', qty: 10, unit: 'kg', rate: 12.3456, paidFrom: 'Payable', sourceKey: 'issue-1' };
+  const nails = { project, kind: 'Material', description: 'Nails', qty: 10, unit: 'kg', rate: 12.3456, paidFrom: 'Payable', supplier: await hardware(business.store), sourceKey: 'issue-1' };
   const issued = await business.do(commands.addCost, nails);
   assert.equal(issued.cost, 123.46);
   await assert.rejects(() => business.do(commands.addCost, nails), /already posted/);
@@ -46,7 +46,7 @@ test('A day of labour uses the rate in force that day, and no one works two days
 test('Budget against actual by work item, with what belongs to no item apart', async () => {
   const business = await newBusiness();
   const { project, items } = await signedProject(business);
-  await business.do(commands.addCost, { project, workItem: items[0], ...cement });
+  await business.do(commands.addCost, { project, workItem: items[0], ...cement, supplier: await hardware(business.store) });
   await business.do(commands.addCost, { project, workItem: items[1], kind: 'Subcontract', description: 'Wall', rate: 60000, paidFrom: 'Bank' });
   await business.do(commands.addCost, { project, kind: 'Other', description: 'Permit', rate: 1500, paidFrom: 'Cash' });
   await business.do(commands.billProgress, { project, percents: [{ item: items[0], percent: 30 }, { item: items[1], percent: 50 }] });
@@ -65,7 +65,7 @@ test('Budget against actual by work item, with what belongs to no item apart', a
 test('A cost is reversed once, exactly, and the store refuses anything else', async () => {
   const business = await newBusiness();
   const { project } = await signedProject(business);
-  const { id } = await business.do(commands.addCost, { project, ...cement });
+  const { id } = await business.do(commands.addCost, { project, ...cement, supplier: await hardware(business.store) });
   const { Amount, InputVat, Cost, Paid, ...data } = (await business.store.get(id)).data;
   const reversal = (more) => [{ op: 'create', contentType: 'projectCost', id: crypto.randomUUID(), data: { ...data, Qty: -100, Reverses: id, ...more } }];
   await refusedByStore(business.store, reversal({ Qty: -99 }), 422, /exact opposite/);
@@ -83,10 +83,10 @@ test('A cost is reversed once, exactly, and the store refuses anything else', as
 test('Posting the day again posts only what came late, or nothing', async () => {
   const business = await newBusiness();
   const { project } = await signedProject(business);
-  await business.do(commands.addCost, { project, ...cement });
+  await business.do(commands.addCost, { project, ...cement, supplier: await hardware(business.store) });
   assert.equal((await business.do(commands.postDay, {})).posted, true);
   assert.equal((await business.do(commands.postDay, {})).posted, false);
-  await business.at('2026-03-15').do(commands.addCost, { project, ...cement, qty: 10, date: '2026-03-10' });
+  await business.at('2026-03-15').do(commands.addCost, { project, ...cement, supplier: await hardware(business.store), qty: 10, date: '2026-03-10' });
   assert.deepEqual((await reports.daysToPost(business.store)).rows, ['2026-03-10']);
   const { id } = await business.do(commands.postDay, { date: '2026-03-10' });
   // 10 x 280.00 = 2,800.00 = 2,500.00 + 300.00
@@ -102,21 +102,21 @@ test('Posting the day again posts only what came late, or nothing', async () => 
 test('A closed month takes no cost and no billing', async () => {
   const business = await newBusiness({ date: '2026-02-10' });
   const { project, items } = await signedProject(business);
-  await business.do(commands.addCost, { project, ...cement });
+  await business.do(commands.addCost, { project, ...cement, supplier: await hardware(business.store) });
   await business.do(commands.postDay, {});
   await business.at('2026-03-05').do(closeMonth, { period: '2026-02' });
-  await assert.rejects(() => business.do(commands.addCost, { project, ...cement, date: '2026-02-20' }), /2026-02 is closed/);
+  await assert.rejects(async () => business.do(commands.addCost, { project, ...cement, supplier: await hardware(business.store), date: '2026-02-20' }), /2026-02 is closed/);
   await assert.rejects(() => business.do(commands.billProgress, { project, date: '2026-02-20', percents: [{ item: items[0], percent: 5 }] }), /2026-02 is closed/);
   const { Amount, InputVat, Cost, Paid, ...data } = (await business.store.list('projectCost'))[0].data;
   await refusedByStore(business.store, [{ op: 'create', contentType: 'projectCost', id: crypto.randomUUID(), data }], 422, /2026-02 is closed/);
-  await business.do(commands.addCost, { project, ...cement });
+  await business.do(commands.addCost, { project, ...cement, supplier: await hardware(business.store) });
 });
 
 test('A site engineer posts costs but cannot sign, bill or read the ledger', async () => {
   const owner = await newBusiness();
   const { project } = await signedProject(owner);
   owner.store.user = { id: crypto.randomUUID(), name: 'Site', roles: ['Site engineer'] };
-  await owner.do(commands.addCost, { project, ...cement });
+  await owner.do(commands.addCost, { project, ...cement, supplier: await hardware(owner.store) });
   await assert.rejects(() => owner.do(commands.billAdvance, { project }), /Forbidden/);
   assert.equal(owner.store.can('read', 'journal'), false);
   assert.equal(owner.store.can('transition', 'estimate', 'Accept'), false);
@@ -139,7 +139,7 @@ test('What was posted is never edited, whoever asks', async () => {
   const business = await newBusiness();
   const { store } = business;
   const { project } = await signedProject(business);
-  const { id: cost } = await business.do(commands.addCost, { project, ...cement });
+  const { id: cost } = await business.do(commands.addCost, { project, ...cement, supplier: await hardware(business.store) });
   store.user = { ...store.user, roles: ['SuperAdmin'] };
   for (const id of [(await store.list('projectEntry'))[0].id, cost]) {
     const { data } = await store.get(id);

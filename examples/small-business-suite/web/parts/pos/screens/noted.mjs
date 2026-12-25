@@ -4,7 +4,7 @@
 import { STEP_LIMIT, command, create, fail, isBlank, transition } from '../../inventory/commands/common.mjs';
 import { note } from '../../hotel/commands/approvals.mjs';
 import { approvalFor, isApproval } from '../../shared/approval.mjs';
-import { addLayawayDeposit, cancelLayaway, closeShift, collect, dropTicket, parkTicket, releaseLayaway, returnGoods, sell, startLayaway, voidSale } from '../commands.mjs';
+import { addLayawayDeposit, cancelLayaway, collect, dropTicket, parkTicket, releaseLayaway, returnGoods, sell, startLayaway, voidSale } from '../commands.mjs';
 import { idsUntil } from '../commands/sell.mjs';
 import { quick } from './catalog.mjs';
 
@@ -71,7 +71,6 @@ export const dropNoted = noted(dropTicket);
 export const voidNoted = noted(voidSale);
 export const returnNoted = noted(returnGoods);
 export const collectNoted = noted(collect);
-export const closeNoted = noted(closeShift);
 /** A sale given up before it was paid leaves nothing but this line. */
 export const justNote = noted(async (store, input, ctx) => command(ctx, [], {}));
 

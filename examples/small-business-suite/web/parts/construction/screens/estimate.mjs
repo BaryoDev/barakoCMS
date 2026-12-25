@@ -57,7 +57,7 @@ function AcceptDialog({ ctx, run, sheet, onClose, onSaved }) {
   const { retention, advance, recovery, same } = form.values;
   const notice = isContract && advanceNotice(sheet.totals.total, { RetentionRate: rateOf(retention), AdvanceRate: rateOf(advance), RecoveryRate: rateOf(same ? advance : recovery) });
   const percent = (name, label, hint) => html`<${QuantityInput} label=${label} hint=${hint} unit="%" places=${2} max=${100} ...${form.field(name)} />`;
-  return html`<${Dialog} open title=${isContract ? 'The client accepts' : 'The client accepts the change'} onClose=${onClose}><${Form} form=${form} submitLabel=${isContract ? 'Sign the contract' : 'Add it to the contract'} onCancel=${onClose}>
+  return html`<${Dialog} open title=${isContract ? 'The client accepts' : 'The client accepts the change'} onClose=${onClose}><${Form} form=${form} submitLabel=${isContract ? 'Sign the contract' : sheet.totals.total < 0 ? 'Take it off the contract' : 'Add it to the contract'} onCancel=${onClose}>
     <p>${sheet.title}, <strong>${php(sheet.totals.total)}</strong></p>
     <${DateInput} label=${isContract ? 'Contract signed on' : 'Accepted on'} required max=${today()} ...${form.field('date')} />
     ${isContract && html`${percent('retention', 'Retention', 'The share of each billing the client keeps until the work is finished.')}
@@ -119,7 +119,6 @@ function EstimatePage({ store, ctx, run, navigate, data, fill }) {
     ${sheet.state !== 'Accepted' && html`<${Button} quiet onClick=${() => navigate('construction-project', { id: sheet.project.id })}>Go to the project<//>`}
     ${mine && may('Drop') && html`<${Button} quiet icon="trash" onClick=${steps.drop}>Set aside<//>`}`;
   return html`<${Screen} title=${sheet.title} sub=${html`${[sheet.number, sheet.project.name, sheet.project.client, showDate(sheet.date)].filter(Boolean).join(', ')} <${EstimateTag} state=${sheet.state} />`} main=${main} more=${more}>
-    ${sheet.capped && html`<${Notice} tone="wait">There are more work items than can be read at once, so the totals are not complete.<//>`}
     ${sheet.state === 'Declined' && entry.data.EndReason && html`<${Notice} title="The client said no">${entry.data.EndReason}<//>`}
     ${missing && html`<${Unfinished} ...${{ run, missing }} id=${sheet.id} start=${fill && mine} />`}
     <${Items} ...${{ sheet, draft }} onAdd=${() => show('item')} onChange=${change} onRemove=${steps.remove} />

@@ -69,6 +69,7 @@ export function errorText(error) {
   const status = Number(error?.status) || null;
   if (status >= 500 || error?.cause?.name === 'TimeoutError') return { ...SLOW };
   if (isNetwork(error)) return { ...OFFLINE };
+  if (error?.cutOff) return { title: 'There is too much to read at once', detail: plainDetail(error.message), todo: '', retry: false };
   const detail = plainDetail(error?.message);
   const known = BY_STATUS[status];
   if (known) return { ...known, detail, retry: status === 429 };

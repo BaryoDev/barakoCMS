@@ -1,7 +1,8 @@
 import {
-  html, Screen, Stack, Row, Loading, DateRange, DateInput, Button, TextInput, DataTable, CsvExport, PrintSheet, SheetTable, SheetRows, Notice, KeyFigure, KeyFigures, useLoad, useKept, useState, showDate, money, isDay,
+  html, Screen, Stack, Row, Loading, DateRange, DateInput, Button, TextInput, DataTable, CsvExport, PrintSheet, SheetTable, SheetRows, KeyFigure, KeyFigures, useLoad, useKept, useState, showDate, money, isDay,
 } from '../../../shell/kit.mjs';
 import { cellValue } from '../../../shell/csv.mjs';
+import { useKeeping } from '../../shared/keep-balances.mjs';
 import { useReportRange } from '../../shared/report-days.mjs';
 
 export const rangeText = ({ from, to }) => `${showDate(from)} to ${showDate(to)}`;
@@ -27,7 +28,7 @@ export function searchRows(columns, rows, text) {
 const SEARCH_FROM = 6;
 
 /** A table with a search box once it is long, and a button to save what is shown as a spreadsheet. `outOf` is how many there are when only some of them are shown, and `elsewhere` what to say when the one looked for is not among those. */
-export function ListTable({ file, columns, rows, empty, capped, outOf = rows.length, elsewhere, ...table }) {
+export function ListTable({ file, columns, rows, empty, outOf = rows.length, elsewhere, ...table }) {
   const [find, setFind] = useKept(`find ${table.caption ?? file}`, '');
   const found = searchRows(columns, rows, find);
   // A total given by the report is of every row, so while searching the table adds up what it shows.
@@ -35,9 +36,9 @@ export function ListTable({ file, columns, rows, empty, capped, outOf = rows.len
   return html`<${Stack}>
     ${rows.length > 0 && html`<${Row} end>
       ${(outOf >= SEARCH_FROM || find) && html`<div style=${{ flex: '1 1 240px', maxWidth: '420px', marginRight: 'auto' }}><${TextInput} label="Search" value=${find} onValue=${setFind} placeholder="Type any part" /></div>`}
-      <${CsvExport} name=${file} columns=${shown} rows=${found} capped=${capped} />
+      <${CsvExport} name=${file} columns=${shown} rows=${found} />
     <//>`}
-    <${DataTable} ...${table} columns=${shown} rows=${found} capped=${capped} empty=${find ? { title: 'Nothing matches', body: elsewhere ?? 'Type less, or check the spelling.' } : empty} />
+    <${DataTable} ...${table} columns=${shown} rows=${found} empty=${find ? { title: 'Nothing matches', body: elsewhere ?? 'Type less, or check the spelling.' } : empty} />
   <//>`;
 }
 
@@ -56,6 +57,7 @@ export function ReportPage({ store, ctx, title, sub, name, by = 'range', dayLabe
   const ready = by === 'range' ? isRange(range) : isDay(date);
   const read = useLoad(() => (ready ? load(chosen) : null), [store, JSON.stringify(chosen), ...deps]);
   const { value } = read;
+  useKeeping(store, ctx, value);
   const top = (value && figures?.(value)) || [];
   const list = value && columns ? rows(value) : [];
   const said = value && warning?.(value);
@@ -71,13 +73,12 @@ export function ReportPage({ store, ctx, title, sub, name, by = 'range', dayLabe
       ${said}
       ${top.length > 0 && html`<${KeyFigures} label=${title}>${top.map((figure) => html`<${KeyFigure} key=${figure.label} ...${figure} />`)}<//>`}
       ${children?.(value, { file })}
-      ${columns && html`<${ListTable} ...${table} file=${file} caption=${title} columns=${columns(value)} rows=${list} capped=${value.capped} empty=${table.empty ?? { title: 'Nothing on these days', body: 'Choose other days to see more.' }} />`}
+      ${columns && html`<${ListTable} ...${table} file=${file} caption=${title} columns=${columns(value)} rows=${list} empty=${table.empty ?? { title: 'Nothing on these days', body: 'Choose other days to see more.' }} />`}
     <//>`}<//>
     ${printing && value && html`<${Paper} ...${{ store, ctx, name, title }} onClose=${() => setPrinting(false)}>
       <${SheetRows} rows=${[when, ...(paper ? [] : top.map((figure) => [figure.label, figureText(figure)]))]} />
       ${said}
-      ${value.capped && html`<${Notice} tone="wait">This list was cut off. Choose fewer days.<//>`}
-      ${paper ? paper(value) : html`<${SheetTable} columns=${columns(value)} rows=${list} totals=${!value.capped} />`}
+      ${paper ? paper(value) : html`<${SheetTable} columns=${columns(value)} rows=${list} />`}
     <//>`}
   <//>`;
 }

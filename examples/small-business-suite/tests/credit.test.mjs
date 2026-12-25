@@ -28,7 +28,7 @@ async function both() {
 test('A stay on account leaves less to buy on account at the till', async () => {
   const { shop, customer, charge, buy } = await both();
   await charge();
-  assert.deepEqual(await customerCredit(shop.store, { customer }), { limit: 1500, owed: 1000, left: 500, capped: false });
+  assert.deepEqual(await customerCredit(shop.store, { customer }), { limit: 1500, owed: 1000, left: 500 });
   await assert.rejects(buy(4), /PHP 100\.00 over the credit limit/);
   await buy(3);
   assert.equal((await customerCredit(shop.store, { customer })).owed, 1450);

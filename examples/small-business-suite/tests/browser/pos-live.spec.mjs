@@ -2,7 +2,7 @@
 //
 //   SUITE_API=http://127.0.0.1:5005 SUITE_PASSWORDS=~/suite-passwords.csv node tests/browser/pos-live.spec.mjs
 //
-// SUITE_TILL is the cashier, jun when left out, and SUITE_BOSS a supervisor, noel. It makes entries, so run it on a server made for trying.
+// SUITE_TILL is the cashier, jun when left out, SUITE_BOSS a supervisor, noel, and SUITE_OWNER the owner, liza. It makes entries, so run it on a server made for trying.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -16,14 +16,15 @@ import { packageDocument } from '../../web/package/suite.mjs';
 import { STAFF_DOMAIN } from '../../tools/setup-business.mjs';
 import { together } from './server.mjs';
 
-const { SUITE_API, SUITE_PASSWORDS, SUITE_TILL = 'jun', SUITE_BOSS = 'noel', SHOTS } = process.env;
+const { SUITE_API, SUITE_PASSWORDS, SUITE_TILL = 'jun', SUITE_BOSS = 'noel', SUITE_OWNER = 'liza', SHOTS } = process.env;
 if (!SUITE_API || !SUITE_PASSWORDS) throw new Error('Set SUITE_API and SUITE_PASSWORDS. The top of this file says what they are.');
 const passwords = new Map(readFileSync(SUITE_PASSWORDS, 'utf8').trim().split('\n').slice(1).map((line) => line.trim().split(',')));
 const root = process.env.PLAYWRIGHT_ROOT ?? execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim();
 const { chromium } = createRequire(`${root}/`)('playwright');
 
-const boss = new ApiStore({ baseUrl: SUITE_API, packageDocument });
+const [boss, owner] = [SUITE_BOSS, SUITE_OWNER].map(() => new ApiStore({ baseUrl: SUITE_API, packageDocument }));
 await boss.login(`${SUITE_BOSS}@${STAFF_DOMAIN}`, passwords.get(SUITE_BOSS));
+await owner.login(`${SUITE_OWNER}@${STAFF_DOMAIN}`, passwords.get(SUITE_OWNER));
 const code = `T-${randomUUID().slice(0, 8)}`;
 const item = (await run(boss, addItem, { code, name: `Soap ${code}`, unit: 'piece', price: 25, cost: 15, opening: { qty: 50 } }, { now: new Date(), businessDate: today(), user: boss.user, id: randomUUID })).result.id;
 const onHand = async () => (await boss.list('stockLevel', { where: { Item: item } }))[0].data.Balance;
@@ -84,6 +85,44 @@ async function noApprovalOffline({ page, main, dialog, press, closed }) {
   await press('Use this price', dialog);
   await dialog.getByText('New price for one').first().waitFor();
   await page.keyboard.press('Escape');
+  await closed();
+}
+
+/** The owner says whether goods taken off a sale that is not saved yet need a supervisor. The till reads it when it opens. */
+async function unsavedNeedsApproval(value) {
+  const [settings] = await owner.list('shopSetting');
+  await owner.update(settings.id, { ...settings.data, UnsavedNeedsApproval: value });
+}
+async function takenOff({ page, main, dialog, press, closed }, width) {
+  const askToTakeOff = async (needs) => {
+    await unsavedNeedsApproval(needs);
+    await page.reload();
+    await page.getByRole('combobox', { name: 'Scan or type an item' }).waitFor();
+    await page.keyboard.type(code);
+    await page.keyboard.press('Enter');
+    await main.getByRole('button', { name: /^Pay/, disabled: false }).waitFor();
+    await page.keyboard.press('F3');
+    await press('Take it off', dialog);
+    await dialog.getByLabel('Why?').fill(`Too dear at ${width}`);
+  };
+  await askToTakeOff(false);
+  assert.equal(await dialog.getByLabel("Supervisor's password").count(), 0, 'no supervisor is asked');
+  await press('Take it off', dialog);
+  await closed();
+  await main.getByText('Ready for the next customer').waitFor();
+  const said = async () => (await boss.list('auditNote')).filter(({ data }) => JSON.stringify(data).includes(`Too dear at ${width}`));
+  for (let i = 0; i < 20 && (await said()).length === 0; i++) await page.waitForTimeout(500);
+  const notes = await said();
+  assert.equal(notes.length, 1, 'the activity log on the server says it once');
+  assert.equal(notes[0].data.Action, 'Line taken off a sale');
+  await askToTakeOff(true);
+  await dialog.getByLabel("Supervisor's password").waitFor();
+  await page.keyboard.press('Escape');
+  await closed();
+  await press(/^Pay/, main);
+  await dialog.getByLabel('Cash received').waitFor();
+  await press(/^Exact/, dialog);
+  await press('Finish the sale', dialog);
   await closed();
 }
 
@@ -166,8 +205,11 @@ async function atWidth(width) {
     await go('#pos-sales');
     await main.getByText('Finished').first().waitFor();
     await picture('sent');
+
+    await go('#pos-sell');
+    await takenOff({ page, main, dialog, press, closed }, width);
     assert.deepEqual(problems, []);
-    console.log(`ok   a void, a lower price and a return by password, then two sales without internet that arrive once, at ${width} px`);
+    console.log(`ok   a void, a lower price and a return by password, two sales without internet that arrive once, and a line taken off as the owner allows, at ${width} px`);
   } catch (error) {
     process.exitCode = 1;
     await picture('failed');

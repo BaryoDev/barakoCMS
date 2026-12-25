@@ -32,7 +32,7 @@ export async function tillDay(store, { date, cashier }) {
   const name = byId(staff).get(cashier)?.Name;
   return {
     date, cashier: name ?? null, ...all, vatSummary: vatSummary(lines), saysVat: day.saysVat, cash: cashier ? null : day.cash, ways: [...ways], rest, returns: counted.filter((s) => s.Kind === 'Return').length,
-    voided: { count: voided.length, amount: sum(voided.map((s) => s.total)) }, shifts: day.drawers.filter((d) => !name || d.cashier === name), collected: cashier ? null : day.account.collected, capped: Boolean(sold.capped || list.capped || day.capped),
+    voided: { count: voided.length, amount: sum(voided.map((s) => s.total)) }, shifts: day.drawers.filter((d) => !name || d.cashier === name), collected: cashier ? null : day.account.collected,
   };
 }
 
@@ -60,7 +60,7 @@ export async function tillSales(store, range) {
     { id: name, method: `${name}, all cashiers`, cashier: '', isSubtotal: true, count: ofMethod.length, amount: sum(ofMethod.map((p) => p.amount)) },
   ]);
   return {
-    all: row(sold.lines), saysVat: await saysVat(store, range, sold.lines), methods, capped: Boolean(sold.capped || list.capped),
+    all: row(sold.lines), saysVat: await saysVat(store, range, sold.lines), methods,
     cashiers: by((l) => `${l.sale.Cashier}|${typedBy(staff, l.sale)}`, (key, [{ sale }]) => ({ name: cashierName(staff, sale) || 'Unknown' })), days: by((l) => l.BusinessDate, (date) => ({ date })),
     items: by((l) => l.Item, (id, lines) => {
       const item = goods.get(id);

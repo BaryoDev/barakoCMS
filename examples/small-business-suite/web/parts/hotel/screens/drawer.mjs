@@ -1,17 +1,23 @@
-import { html, Button, Notice, Row, Select, Stack, useEffect, useState } from '../../../shell/kit.mjs';
+import { html, Button, Notice, Row, Select, Stack, useEffect, useLoad, useState } from '../../../shell/kit.mjs';
+import { CLOSED_SHIFT, stillIn } from '../../../engine/still-in.mjs';
 import { ownShifts } from '../../shared/own-shift.mjs';
-import { isManager, useRows } from './common.mjs';
+import { flat, isManager, useRows } from './common.mjs';
 
 // The drawer of somebody else that an owner or supervisor chose by name, kept only while the page is open.
 const chosen = new Map();
 const keyOf = (ctx) => `${ctx.tenant.id}|${ctx.user.id}`;
+
+function useOpenShifts(store) {
+  const { value, loading, error } = useLoad(async () => (await stillIn(store, 'shift', { state: 'Open', ended: CLOSED_SHIFT })).map(flat), [store]);
+  return { rows: value ?? [], loading: loading && value === null, error };
+}
 
 /**
  * The shift that money goes into: the own one of whoever is signed in, or one that an owner or supervisor chose by name. Never just any
  * that is open, because its cashier would answer for cash they never saw. Every screen is told of it through ctx.
  */
 export function useShift(store, ctx) {
-  const [open, staff] = [useRows(store, 'shift', { state: 'Open' }), useRows(store, 'staff')];
+  const [open, staff] = [useOpenShifts(store), useRows(store, 'staff')];
   const [, redraw] = useState(0);
   const loading = open.loading || staff.loading;
   const error = open.error || staff.error;

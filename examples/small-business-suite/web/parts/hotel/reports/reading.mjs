@@ -1,5 +1,5 @@
 // How the reports read the store: ranges of days, and names looked up once.
-import { LIST_LIMIT, addDays, dayFrom, daysBetween, dec, fail, flat, groupBy, listAll, orZero, stored, sumOf } from '../commands/common.mjs';
+import { addDays, dayFrom, daysBetween, dec, fail, flat, groupBy, listAll, orZero, stored, sumOf } from '../commands/common.mjs';
 import { isReversal, mirrorId } from '../commands/lines.mjs';
 
 export { groupBy } from '../commands/common.mjs';
@@ -12,7 +12,7 @@ export function rangeOf({ from, to }) {
 }
 
 /** Entries whose day field falls in the range, both ends included. */
-export const between = (store, type, field, { from, to }, state) => listAll(store, type, { where: { [field]: { gte: from, lte: to } }, state, limit: LIST_LIMIT * 10 });
+export const between = (store, type, field, { from, to }, state) => listAll(store, type, { where: { [field]: { gte: from, lte: to } }, state });
 
 /** Moments are kept in world time, so a range of local days asks for a day more on both sides and the days are then compared exactly. */
 export const aroundDays = ({ from, to }) => ({ gte: addDays(from, -1), lte: addDays(to, 2) });
@@ -58,20 +58,26 @@ export async function byId(store, ids) {
 }
 
 /**
- * Who approved each charge: Map id -> staff id. A charge that took the place of an approved one keeps that approval without asking again, so the name
- * is on the first of them. isKept(line, old) says whether what was approved is still the same thing.
+ * The charge where something was agreed first: Map id -> charge. A charge that took the place of another one keeps what was agreed for it without
+ * asking again, and may name who approved a later change. isKept(line, old) says whether what is asked about came from the old one.
  */
-export async function approversOf(store, lines, isKept = () => true) {
-  const found = new Map(lines.filter((line) => line.ApprovedBy).map((line) => [line.id, line.ApprovedBy]));
-  let open = lines.filter((line) => !line.ApprovedBy && line.Replaces).map((line) => ({ id: line.id, last: line }));
+export async function originsOf(store, lines, isKept) {
+  const origins = new Map(lines.map((line) => [line.id, line]));
+  let open = lines.filter((line) => line.Replaces).map(({ id }) => id);
   for (let hops = 0; open.length > 0 && hops < 50; hops += 1) {
-    const before = await byId(store, open.map(({ last }) => last.Replaces));
-    open = open.map(({ id, last }) => ({ id, last: before.get(last.Replaces), from: last })).filter(({ last, from }) => last && isKept(from, last));
-    open.filter(({ last }) => last.ApprovedBy).forEach(({ id, last }) => found.set(id, last.ApprovedBy));
-    open = open.filter(({ last }) => !last.ApprovedBy && last.Replaces);
+    const before = await byId(store, open.map((id) => origins.get(id).Replaces));
+    open = open.filter((id) => {
+      const old = before.get(origins.get(id).Replaces);
+      if (!old || !isKept(origins.get(id), old)) return false;
+      origins.set(id, old);
+      return Boolean(old.Replaces);
+    });
   }
-  return found;
+  return origins;
 }
+
+/** True when a charge has no more of these than the one before it. */
+export const notMore = (line, old, names) => names.every((name) => orZero(line[name]).cmp(orZero(old[name])) <= 0);
 
 const LINE_KINDS = ['Room', 'ExtraBed', 'ExtraBreakfast', 'LateCheckOut', 'Item', 'Function', 'Package', 'Restaurant', 'Other', 'Deduction'];
 

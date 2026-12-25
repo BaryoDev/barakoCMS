@@ -10,12 +10,13 @@
 //   timeZone          the zone $TODAY uses in a rule that names none
 //   isCopy            this store holds a part of what a server has: numbered fields stay empty for the server to fill, and an entry that is
 //                     named and is not here is not refused, since the server may well have it
+//   listCap           how many entries a list holds that was asked for without a limit. This store has everything here, so there is none by itself
 //
 // An answer of batch is { steps: [{ index, op, id, state }] }. A refused batch changes nothing and throws StoreError.
 
 import { Dec, dec } from './decimal.mjs';
 import { evaluateRules, UnsupportedRule, wallClock } from './rules.mjs';
-import { asJson, keyOf, lower, NO_REASON, PackageView, plain, same, StoreError, valueOf } from './package.mjs';
+import { asJson, CutOff, keyOf, lower, NO_REASON, PackageView, plain, same, StoreError, valueOf } from './package.mjs';
 import { validateEntry } from './validate.mjs';
 import { conditionsOf, meets } from './filters.mjs';
 import { MemoryPersistence } from './persistence.mjs';
@@ -38,17 +39,19 @@ export class LocalStore {
   #selfTransitions;
   #timeZone;
   #isCopy;
+  #listCap;
   #listeners = new Set();
   #state = new State();
   #turn;
 
-  constructor(packageDocument, { persistence = new MemoryPersistence(), clock = () => new Date(), user, selfTransitions = {}, timeZone = 'UTC', isCopy = false } = {}) {
+  constructor(packageDocument, { persistence = new MemoryPersistence(), clock = () => new Date(), user, selfTransitions = {}, timeZone = 'UTC', isCopy = false, listCap = Infinity } = {}) {
     this.#view = packageDocument instanceof PackageView ? packageDocument : new PackageView(packageDocument);
     this.#persistence = persistence;
     this.#clock = clock;
     this.#selfTransitions = new Set(Object.entries(selfTransitions).flatMap(([type, names]) => names.map((name) => lower(`${type}/${name}`))));
     this.#timeZone = timeZone;
     this.#isCopy = isCopy;
+    this.#listCap = listCap;
     this.user = user;
     this.#follow(persistence.load().then((records) => this.#state.load(records)));
   }
@@ -89,20 +92,26 @@ export class LocalStore {
     });
   }
 
-  async list(typeName, { where = {}, state, limit = Infinity } = {}) {
+  /**
+   * Newest first, or oldest first. With a `limit` the answer may be cut off, and says so in `capped`. Without one it never is: a list
+   * that is too long is refused, so nobody can add up a part of it by mistake. `upTo` lets one list be longer than others.
+   */
+  async list(typeName, { where = {}, state, limit, oldest = false, upTo = 0 } = {}) {
     await this.#ready();
     const type = this.#knownType(typeName);
     const wanted = conditionsOf(type, where);
     const found = [];
     let total = 0;
-    for (const entry of this.#state.newestFirst(type.name)) {
+    const most = limit ?? Math.max(this.#listCap, upTo);
+    const entries = [...this.#state.newestFirst(type.name)];
+    for (const entry of oldest ? entries.reverse() : entries) {
       if (state !== undefined && !same(entry.state, state)) continue;
       if (!meets(entry.data, wanted)) continue;
       if (!this.#view.allows(this.user, 'read', type.name, { entry })) continue;
       total++;
-      if (found.length < limit) found.push(this.#shown(entry));
+      if (found.length < most) found.push(this.#shown(entry));
     }
-    return withTotals(found, total);
+    return neverCut(withTotals(found, total), limit);
   }
 
   async get(id) {
@@ -239,6 +248,12 @@ export class LocalStore {
 export function withTotals(entries, total) {
   Object.defineProperties(entries, { total: { value: total }, capped: { value: entries.length < total } });
   return entries;
+}
+
+/** Refuses a list that was cut off when nobody asked for a part of it. */
+export function neverCut(list, limit) {
+  if (list.capped && limit === undefined) throw new CutOff();
+  return list;
 }
 
 function publicEntry({ id, type, data, state, status, createdAt, createdBy, updatedAt, lastModifiedBy, version }) {

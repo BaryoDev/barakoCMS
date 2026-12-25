@@ -1,5 +1,5 @@
 import { html, Screen, Stack, Tabs, Button, Notice, Loading, KeyFigures, KeyFigure, useLoad, useKept, dec, showDate, addDays, daysBetween } from '../../../shell/kit.mjs';
-import { arrivals, bill, departures, housekeeping, inHouse } from '../reports.mjs';
+import { arrivals, bill, departures, housekeeping, inHouse, LATE_DAYS, openBookings } from '../reports.mjs';
 import { ListTable } from './list-table.mjs';
 import { NoShift, useShift } from './drawer.mjs';
 import { BOOKING_STATUS, BookingTag, flat, plural, named, needsWork, numberColumn } from './common.mjs';
@@ -22,8 +22,8 @@ async function fullRow(store, booking) {
 }
 
 async function readDesk(store, day, ctx) {
-  const [coming, leaving, staying, rooms, reserved, tonight, lastNight] = await Promise.all([
-    ...[arrivals, departures, inHouse, housekeeping].map((report) => report(store, { date: day }, ctx)), store.list('booking', { state: 'Reserved' }),
+  const [coming, leaving, staying, rooms, unended, tonight, lastNight] = await Promise.all([
+    ...[arrivals, departures, inHouse, housekeeping].map((report) => report(store, { date: day }, ctx)), openBookings(store, day),
     ...[day, addDays(day, -1)].map((night) => store.list('roomNight', { where: { Night: night }, state: 'Held' })),
   ]);
   const eats = (list) => new Set(list.filter((n) => n.data.Breakfast).map((n) => n.data.Booking));
@@ -31,10 +31,10 @@ async function readDesk(store, day, ctx) {
   const here = mark([...coming.rows, ...staying.rows], tonight);
   const going = mark(leaving.rows, lastNight);
   const known = new Map([...going, ...here].map((r) => [r.id, r]));
-  const ahead = await Promise.all(reserved.map(flat).filter((b) => !known.has(b.id)).map((b) => fullRow(store, b)));
+  const ahead = await Promise.all(unended.filter((b) => !known.has(b.id)).map((b) => fullRow(store, b)));
   const open = [...known.values(), ...ahead].filter((b) => ['Reserved', 'InHouse'].includes(b.state));
   const pick = (rows) => rows.map((r) => known.get(r.id));
-  return { coming: pick(coming.rows), leaving: going, staying: pick(staying.rows), rooms: rooms.rows, open: open.sort((a, b) => (a.Arrival < b.Arrival ? -1 : a.Arrival > b.Arrival ? 1 : 0)) };
+  return { coming: pick(coming.rows), leaving: going, staying: pick(staying.rows), rooms: rooms.rows, open: open.sort((a, b) => (a.Arrival < b.Arrival ? -1 : a.Arrival > b.Arrival ? 1 : 0)), forgotten: unended.forgotten };
 }
 
 export function Desk({ store, ctx, navigate }) {
@@ -50,7 +50,7 @@ export function Desk({ store, ctx, navigate }) {
   <//>`;
 }
 
-function Today({ day, coming, leaving, staying, rooms, open, tab, setTab, navigate }) {
+function Today({ day, coming, leaving, staying, rooms, open, forgotten, tab, setTab, navigate }) {
   const expected = coming.filter((r) => r.state === 'Reserved');
   const going = leaving.filter((r) => r.state === 'InHouse');
   const late = staying.filter((r) => r.Departure < day);
@@ -73,6 +73,7 @@ function Today({ day, coming, leaving, staying, rooms, open, tab, setTab, naviga
     <//>
     ${late.length > 0 && html`<${Notice} tone="wait" title=${`${plural(late.length, 'guest')} should have left before today`}>${late.map((r) => `${r.GuestName}, room ${(r.rooms ?? []).join(', ')}`).join('. ')}. Open the bill to extend the stay or check out.<//>`}
     ${paid.length > 0 && html`<${Notice} tone="info" title=${`${plural(paid.length, 'guest')} leaving today paid in full`}>${paid.map((r) => r.GuestName).join(', ')}. Check them out when they hand in the key.<//>`}
+    ${tab === 'open' && forgotten > 0 && html`<${Notice} tone="wait" title=${`${plural(forgotten, 'more booking')} should have ended more than ${LATE_DAYS} days ago`}>Nobody checked them in or cancelled them. Find them under All bookings, with the status Reserved.<//>`}
     <${Tabs} label="Guests" value=${tab} onValue=${setTab} tabs=${[
       { id: 'coming', title: 'Arriving', count: expected.length }, { id: 'leaving', title: 'Leaving', count: going.length }, { id: 'staying', title: 'In house', count: staying.length }, { id: 'open', title: 'Open bookings', count: open.length }]}>
       <${ListTable} key=${tab} file=${`${tabName[tab]}-${day}`} caption="Guests" columns=${columns} rows=${rows} openLabel="Open the bill of" onOpen=${(r) => navigate('hotel-bill', { id: r.id })} empty=${{ title: empty }} />

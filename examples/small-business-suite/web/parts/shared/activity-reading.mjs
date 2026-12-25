@@ -1,7 +1,7 @@
 // How the activity report reads the store: each kind of entry for some days, and the ones they name once.
+import { whole } from '../../engine/whole.mjs';
 import { addDays, dayOf } from '../hotel/commands/common.mjs';
 
-export const LOG_LIMIT = 20000;
 const flat = (entry) => ({
   ...entry.data, id: entry.id, state: entry.state, createdAt: entry.createdAt, updatedAt: entry.updatedAt, madeBy: entry.createdBy, by: entry.lastModifiedBy, byName: entry.lastModifiedByName ?? '',
 });
@@ -20,7 +20,6 @@ export function group(rows, keyOf) {
 }
 
 export class Reading {
-  capped = false;
   #store;
   #range;
 
@@ -35,26 +34,22 @@ export class Reading {
 
   has = (type) => Boolean(this.#store.definition(type)) && this.#store.can('read', type);
 
-  async list(type, query = {}) {
-    if (!this.has(type)) return [];
-    const rows = await this.#store.list(type, { limit: LOG_LIMIT, ...query });
-    this.capped ||= Boolean(rows.capped);
-    return rows.map(flat);
-  }
+  /** Every one of them, or a refusal in words: with a part of the list, something that was done would seem never to have happened. `by` is the field with its day. */
+  list = async (type, query = {}, by) => (this.has(type) ? (await whole(this.#store, type, query, { by })).map(flat) : []);
 
   #within = (day) => day >= this.#range.from && day <= this.#range.to;
 
   /** By a field that holds a business day. */
-  days = (type, field, state) => this.list(type, { where: { [field]: this.span }, ...(state && { state }) });
+  days = (type, field, state) => this.list(type, { where: { [field]: this.span }, ...(state && { state }) }, field);
 
-  /** Entries that reached their last state on these days. Only for a kind that seldom ends that way, because all of them are read. */
-  changed = async (type, state) => (await this.list(type, { state })).filter((row) => this.#within(dayOf(row.updatedAt)));
+  /** Entries that reached their last state on these days. The moment of it is not a field, so all that ever ended that way are read: `mark` is the reason that each of them has. */
+  changed = async (type, state, mark) => (await this.list(type, { state, ...(mark && { where: { [mark]: { ne: '' } } }) })).filter((row) => this.#within(dayOf(row.updatedAt)));
 
   /** Entries that nobody changes, by the day they were written. */
   written = async (type, where) => (await this.list(type, where && { where })).filter((row) => this.#within(dayOf(row.createdAt)));
 
   /** Moments are kept in world time, so a day more is asked on both sides. A note is written a day later when a shift runs past midnight. */
-  notes = () => this.list('auditNote', { where: { At: { gte: addDays(this.#range.from, -1), lte: addDays(this.#range.to, 2) } } });
+  notes = () => this.list('auditNote', { where: { At: { gte: addDays(this.#range.from, -1), lte: addDays(this.#range.to, 2) } } }, 'At');
 
   async byId(type, ids, known = []) {
     const found = new Map(known.map((row) => [row.id, row]));

@@ -5,6 +5,7 @@ import {
   acceptEstimate, addCost, addLabourDay, addWorker, billAdvance, billProgress, closeProject, collect, completeProject, createEstimate, createProject, postDay,
   releaseRetention, reviseEstimate, saveUnitCost, sendEstimate, setDayRate,
 } from '../parts/construction/commands.mjs';
+import { addSupplier, paySupplier, postDay as postStockDay } from '../parts/inventory/commands.mjs';
 import { contractLedger } from '../parts/construction/reports.mjs';
 import { dec } from '../engine/decimal.mjs';
 import { addDays, today as todayInManila, weekdayOf } from '../shell/dates.mjs';
@@ -15,6 +16,7 @@ const BUSINESS = {
   Name: 'Kalachuchi Builders', Address: '27 Kalachuchi Road, Tagbilaran City, Bohol', Phone: '038 555 0163', Kind: 'Construction', PrintFooter: 'Prices are good for thirty days.',
 };
 const TAX = { EffectiveFrom: '2024-01-01', VatRegistered: true, VatRate: VAT, PricesIncludeVat: true, SeniorRate: 0.2, PwdRate: 0.2, ServiceRate: 0, RoomShare: 'OwnShare' };
+const WAYS_TO_PAY = [['Cash', 'Cash', false], ['Cheque', 'Cheque', false], ['Bank transfer', 'BankTransfer', true], ['E-wallet', 'EWallet', true]];
 const STAFF = [['Rogelio Tampus', 'Owner'], ['Ana Lituanas', 'Supervisor'], ['Dodong Balili', 'Site engineer'], ['Grace Omila', 'Bookkeeper']];
 const OPENING = [
   [CODES.cash, 35000, 0], [CODES.bank, 900000, 0], [CODES.equipment, 640000, 0], [CODES.accumulatedDepreciation, 0, 120000], [CODES.payable, 0, 85000], [CODES.loansPayable, 0, 300000],
@@ -52,6 +54,7 @@ const COURT = [
 const BLEACHERS = [['CONC', 6], ['RSB', 420], ['FRM', 48]];
 const CREW_A = [['Pedro Ramos', 'Mason', 800], ['Lando Suarez', 'Carpenter', 800], ['Berto Mejia', 'Steelman', 800], ['Jomar Cuizon', 'Helper', 600], ['Nilo Abing', 'Helper', 600], ['Rico Datu', 'Helper', 600]];
 const CREW_B = [['Efren Basalo', 'Mason', 800], ['Totoy Lagura', 'Steelman', 800], ['Arnel Pilapil', 'Helper', 600], ['Dante Gomez', 'Helper', 600]];
+const DAYS_TO_PAY = 25;
 const SUPPLIERS = { EXC: 'Bohol Aggregates Sample', GRV: 'Bohol Aggregates Sample', default: 'Mabini Hardware Sample' };
 
 // The percent of each work item done by the end of each stretch of work: [first day, last day, percents in the order of the items].
@@ -85,7 +88,7 @@ export async function buildConstruction(store, { today = todayInManila(), users 
 
 class Site {
   constructor(store, today, users) {
-    Object.assign(this, { store, today, users, house: { crew: [], work: HOUSE_WORK }, court: { crew: [], work: COURT_WORK }, bills: [], wages: 0 });
+    Object.assign(this, { store, today, users, house: { crew: [], work: HOUSE_WORK }, court: { crew: [], work: COURT_WORK }, suppliers: new Map(), bills: [], wages: 0 });
     this.ctx = { id: idMaker(today), user: { id: store.user?.id ?? 'demo', name: 'Rogelio Tampus', role: 'Owner' }, shift: null, settings: {} };
     this.setDay(FIRST_DAY);
   }
@@ -106,6 +109,7 @@ class Site {
     const create = (contentType, data) => ({ op: 'create', contentType, id: this.ctx.id(), data });
     const steps = [create('taxSetting', TAX), ...STAFF.map(([Name, Position], i) => create('staff', { Name, Position, UserId: this.signInOf(Position, i), Role: Position, SignIn: Name.split(' ')[0].toLowerCase() }))];
     if ((await this.store.list('business')).length === 0) steps.unshift(create('business', BUSINESS));
+    if ((await this.store.list('payMethod')).length === 0) steps.push(...WAYS_TO_PAY.map(([Name, Kind, NeedsReference], i) => create('payMethod', { Name, Kind, NeedsReference, Sort: i + 1 })));
     await this.store.batch(steps, { key: this.ctx.id() });
     await this.run(setUpChart);
     await this.run(openingBalances, { lines: OPENING.map(([account, debit, credit]) => ({ account, debit, credit })) });
@@ -117,6 +121,12 @@ class Site {
   /** What the server lets a person do goes by their staff entry, so each one is linked to the practice user of that position. */
   signInOf(position, i) {
     return (i === 0 && this.store.user?.id) || this.users.find((user) => user.role === position)?.id;
+  }
+
+  /** The supplier of this name, added the first time something is bought there. */
+  async supplier(name) {
+    if (!this.suppliers.has(name)) this.suppliers.set(name, (await this.run(addSupplier, { name, chargesVat: true, termsDays: DAYS_TO_PAY })).id);
+    return this.suppliers.get(name);
   }
 
   items(list) {
@@ -133,6 +143,7 @@ class Site {
     for (const job of [this.house, this.court]) await this.work(job);
     await this.office();
     await this.run(postDay);
+    await this.run(postStockDay, { date: this.ctx.businessDate });
     if (Number(this.ctx.businessDate.slice(8)) === 10) await this.closeLastMonth();
   }
 
@@ -236,7 +247,11 @@ class Site {
   async buy(job, { item, share }) {
     const { data, code } = item;
     const drift = 0.94 + (data.Sort % 5) * 0.03;
-    const cost = (kind, more) => this.run(addCost, { project: job.project, workItem: item.id, kind, vatRate: VAT, paidFrom: 'Payable', ...more }).then(({ paid }) => this.owe(more.party, paid));
+    const cost = async (kind, { party, ...more }) => {
+      const supplier = await this.supplier(party);
+      const { paid } = await this.run(addCost, { project: job.project, workItem: item.id, kind, vatRate: VAT, paidFrom: 'Payable', supplier, ...more });
+      this.bills.push({ supplier, amount: paid, due: this.offset + DAYS_TO_PAY });
+    };
     for (const line of this.buildUps.get(code)?.materials ?? []) {
       const qty = Math.ceil(line.qty * (1 + (line.waste ?? 0) / 100) * data.Qty * share * 10) / 10;
       await cost('Material', { description: line.name, unit: line.unit, qty, rate: Math.round(line.rate * (1 + VAT) * drift * 100) / 100, party: SUPPLIERS[code] ?? SUPPLIERS.default });
@@ -244,10 +259,6 @@ class Site {
     const lump = (amount) => Math.round(amount * share * (1 + VAT) * drift * 100) / 100;
     if (data.BudgetEquipment > 1000) await cost('Equipment', { description: `Equipment, ${data.Description}`, rate: lump(data.BudgetEquipment), party: 'Rental Yard Sample' });
     if (data.BudgetSubcontract > 0) await cost('Subcontract', { description: data.Description, rate: lump(data.BudgetSubcontract), party: `${data.Description} subcontractor` });
-  }
-
-  owe(party, amount) {
-    this.bills.push({ party, amount, due: this.offset + 25 });
   }
 
   /** The crew works where most of the labour budget is still unspent. */
@@ -260,6 +271,11 @@ class Site {
     this.wages += cost;
   }
 
+  async transfer() {
+    this.method ??= (await this.store.list('payMethod')).find(({ data }) => data.Kind === 'BankTransfer').id;
+    return this.method;
+  }
+
   /** Wages on Saturday, suppliers when their bills fall due, and what the office pays every month. */
   async office() {
     const fromBank = (input) => this.run(payVoucher, { paidFrom: CODES.bank, ...input });
@@ -270,9 +286,9 @@ class Site {
     if (this.offset === -145) await fromBank({ payee: SUPPLIERS.default, purpose: 'Bills from before', account: CODES.payable, amount: 85000 });
     const due = this.bills.filter((bill) => bill.due <= this.offset);
     this.bills = this.bills.filter((bill) => bill.due > this.offset);
-    for (const party of new Set(due.map((bill) => bill.party))) {
-      const amount = due.filter((bill) => bill.party === party).reduce((sum, bill) => sum.add(dec(bill.amount)), dec(0));
-      await fromBank({ payee: party, purpose: 'Bills due', account: CODES.payable, amount: amount.toNumber() });
+    for (const supplier of new Set(due.map((bill) => bill.supplier))) {
+      const amount = due.filter((bill) => bill.supplier === supplier).reduce((sum, bill) => sum.add(dec(bill.amount)), dec(0));
+      await this.run(paySupplier, { supplier, amount: amount.toNumber(), method: await this.transfer(), reference: `TR-${this.day_(0).replaceAll('-', '')}${this.offset + 200}` });
     }
     const monthly = MONTHLY[Number(this.ctx.businessDate.slice(8))];
     if (monthly) await fromBank(monthly);

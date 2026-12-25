@@ -64,11 +64,13 @@ await check('books-no-vat-report', 'the VAT summary says on which days the busin
 }, { ...own, start: 'books-vouchers' });
 
 await check('construction-no-vat', 'costs, billings and their papers show no VAT', async (at) => {
-  const { go, box, button, sees, keep, page, dialog, main, text } = at;
+  const { go, box, button, sees, keep, page, dialog, main, text, pick } = at;
   await go('#construction-costs');
   await sees('Posted for');
   await box('What').fill('Portland cement');
   await box('Price of one').fill('1120');
+  await pick('Bought from', 'Mabini Hardware');
+  await button('Save the supplier').click();
   assert.equal(await page.getByLabel(/shows VAT/).count(), 0);
   await keep('cost-form');
   await button('Post the cost').click();

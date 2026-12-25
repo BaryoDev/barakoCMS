@@ -1,4 +1,4 @@
-// A page on the practice contractor, short ways to find things, and a picture of each step. SHOTS=<folder> keeps the pictures.
+// A page on the practice contractor, short ways to find things, and a picture of each step. SHOTS=<folder> keeps the pictures, ONLY=<name> runs one check.
 // With `server` the same is done on a running barakoCMS by one person of the staff.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -36,6 +36,7 @@ async function openPage(browser, site, { name, width, role, start, business, ser
   const expected = server ? /404|status of 4(09|22)/ : /404/;
   page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !expected.test(m.text())) problems.push(m.text()); });
   page.on('pageerror', (e) => problems.push(e.stack));
+  page.on('response', async (answer) => { if (answer.status() === 400) problems.push(`400 at ${answer.url()}: ${await answer.text().catch(() => '')}`.slice(0, 600)); });
   const main = page.locator('main');
   const dialog = page.getByRole('dialog');
   let step = 0;
@@ -79,6 +80,7 @@ export const sampleWith = (seed) => ({
 
 /** Runs the steps on the practice contractor, once on a desk screen and once on a phone. The page must report no fault of its own. */
 export async function check(name, title, steps, { role = 'Owner', start = 'construction-projects', business = 'construction', extra = {}, server = null } = {}) {
+  if (process.env.ONLY && process.env.ONLY !== name) return;
   const answers = { ...extra };
   const site = await serve({ roots: [WEB], extra: answers });
   if (server) answers['/config.json'] = JSON.stringify({ baseUrl: site.url, staffDomain: server.staffDomain });

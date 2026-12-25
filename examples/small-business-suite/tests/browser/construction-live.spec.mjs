@@ -92,6 +92,11 @@ await check('live-costs', 'a Site engineer posts materials and labour on a real 
   await box('What').fill('Hollow blocks');
   await box('Quantity').fill('100');
   await box('Price of one').fill('15');
+  await box('Bought from').click();
+  await box('Bought from').fill(nameOf('Hardware', width));
+  await page.getByRole('option', { name: /Add new supplier/ }).click();
+  await button('Save the supplier', at.dialog).click();
+  await at.closed();
   await button('Post the cost').click();
   await page.getByText(/Hollow blocks posted/).first().waitFor();
   await page.getByRole('radio', { name: 'Labour' }).check();

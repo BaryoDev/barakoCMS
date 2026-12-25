@@ -1,3 +1,4 @@
+import { whole } from '../../../engine/whole.mjs';
 import { ZERO, amount, compare, money } from '../../books/ledger.mjs';
 import { daysBetween } from '../../../shell/dates.mjs';
 import { entriesOf, percentsOf, positionOf, standing } from '../position.mjs';
@@ -8,16 +9,17 @@ export const plainPosition = (position) => Object.fromEntries(Object.entries(pos
 export async function contractLedger(store, { project }) {
   const entries = await entriesOf(store, project);
   const cancelled = new Map(entries.filter(({ data }) => data.Cancels).map(({ id, data }) => [data.Cancels, id]));
+  const ways = entries.some(({ data }) => data.Method) && store.can('read', 'payMethod') ? new Map((await store.list('payMethod')).map(({ id, data }) => [id, data.Name])) : new Map();
   let owed = ZERO;
   const rows = entries.map(({ id, data }) => {
     owed = owed.add(amount(data.Receivable));
     return {
       id, number: data.Number ?? '', seq: data.Seq, date: data.BusinessDate, kind: data.Kind, description: data.Description, contractChange: data.ContractChange ?? 0,
       gross: data.Gross, vat: data.Vat, retention: data.Retention, recovery: data.Recovery ?? 0, netBilled: data.NetBilled, collected: data.Collected ?? 0, withheld: data.Withheld ?? 0,
-      method: data.MethodKind ?? '', reference: data.Reference ?? '', owed: money(owed), cancelledBy: cancelled.get(id) ?? '', cancels: data.Cancels ?? '',
+      method: data.MethodKind ?? '', methodName: ways.get(data.Method) ?? '', reference: data.Reference ?? '', owed: money(owed), cancelledBy: cancelled.get(id) ?? '', cancels: data.Cancels ?? '',
     };
   });
-  return { rows, totals: plainPosition(positionOf(entries)), capped: entries.incomplete };
+  return { rows, totals: plainPosition(positionOf(entries)) };
 }
 
 /** One billing as it goes to the client: work done before, this time and to date, then what is held back. Not an official receipt. */
@@ -42,13 +44,13 @@ export async function billingStatement(store, { entry: id }) {
     contract: money(position.contract), items, toDate: data.GrossToDate ?? 0, previous: data.PreviousGross ?? 0, gross: data.Gross, vat: data.Vat, netOfVat: data.Income,
     retentionRate: data.RetentionRate ?? 0, retention: data.Retention, recovery: data.Recovery ?? 0, advance: data.Advance ?? 0, release: data.Release ?? 0, netBilled: data.NetBilled,
     percentOfContract: position.contract.isZero() ? 0 : money(position.billed.mul(amount(100)).div(position.contract)),
-    retentionHeld: money(position.retentionHeld), advanceLeft: money(position.advanceLeft), note: 'Not an official receipt.', capped: all.incomplete,
+    retentionHeld: money(position.retentionHeld), advanceLeft: money(position.advanceLeft), note: 'Not an official receipt.',
   };
 }
 
 /** What each client owes, with the age of the oldest billing not fully paid. Collections pay the oldest billing first. */
 export async function receivables(store, { date }) {
-  const [projects, all] = await Promise.all([store.list('project'), entriesOf(store)]);
+  const [projects, all] = await Promise.all([whole(store, 'project'), entriesOf(store)]);
   const rows = [];
   for (const project of projects) {
     const entries = all.filter(({ data }) => data.Project === project.id && data.BusinessDate <= date);
@@ -61,7 +63,7 @@ export async function receivables(store, { date }) {
     });
   }
   const sum = (field) => money(rows.reduce((value, row) => value.add(amount(row[field])), ZERO));
-  return { date, rows: rows.sort((a, b) => compare(b.days, a.days)), totals: { owed: sum('owed'), retentionHeld: sum('retentionHeld') }, capped: Boolean(projects.capped) || all.incomplete };
+  return { date, rows: rows.sort((a, b) => compare(b.days, a.days)), totals: { owed: sum('owed'), retentionHeld: sum('retentionHeld') } };
 }
 
 function oldestUnpaid(entries) {

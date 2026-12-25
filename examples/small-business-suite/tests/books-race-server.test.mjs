@@ -40,7 +40,7 @@ async function round(at, type, late) {
   const [paper, close] = await Promise.all([command(stores.Supervisor, input, ctxOf('Supervisor', shift)), till.closeShift(stores.Cashier, { shift, counted: { cash: 1000 } }, ctxOf('Cashier', shift))]);
   const [notPaid, notClosed] = await Promise.all([outcome(wait(late).then(() => stores.Supervisor.batch(paper.steps, { key: paper.key }))), outcome(stores.Cashier.batch(close.steps, { key: close.key }))]);
   const [{ state, data }, papers] = await Promise.all([stores.Supervisor.get(shift), stores.Supervisor.list(type, { where: { Shift: shift }, state: 'Posted' })]);
-  if (state === 'Open') await run(stores.Cashier, till.closeShift, { shift, counted: { cash: 900 } }, ctxOf('Cashier', shift));
+  if (state === 'Open') await run(stores.Cashier, till.closeShift, { shift, counted: { cash: 900 }, note: 'Test' }, ctxOf('Cashier', shift));
   return { notPaid, notClosed, state, expected: data.ExpectedCash, papers: papers.length };
 }
 

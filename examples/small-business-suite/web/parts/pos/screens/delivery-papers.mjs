@@ -33,7 +33,7 @@ export function SalesOrderPrint(props) {
     <${SheetRows} rows=${[['Date', showDate(paper.date)], ...whereRows(paper), ['Payment', paper.terms], paper.due && ['To be paid by', showDate(paper.due)]]} />
     <${PaperTable} columns=${[...GOODS, ...AMOUNTS]} rows=${paper.lines} totals=${false} />
     <${SheetRows} rows=${sums(paper)} />
-    <${Signatures} names=${['Prepared by', 'Approved by', 'Customer']} />
+    <${Signatures} names=${[['Prepared by', paper.cashier], ['Approved by', paper.approvedBy], 'Customer']} />
   <//>`}<//>`;
 }
 

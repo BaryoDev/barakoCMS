@@ -32,6 +32,11 @@ test('The sample has one finished project, fully paid, and one that is still run
   assert.equal((await store.get(pendingVariation)).state, 'Sent');
 });
 
+test('The sample builder can choose how money is taken or paid', async () => {
+  const { store } = await built;
+  assert.deepEqual((await store.list('payMethod')).map(({ data }) => data.Kind).sort(), ['BankTransfer', 'Cash', 'Cheque', 'EWallet']);
+});
+
 test('The balance sheet balances on every day of the sample, and the bank is never overdrawn', async () => {
   const { store } = await built;
   let days = 0;

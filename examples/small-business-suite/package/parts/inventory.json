@@ -2909,6 +2909,7 @@
     {"name":"PaidAt","displayName":"Paid at","type":"datetime","isRequired":true},
     {"name":"Shift","displayName":"Paid from the drawer of shift","type":"reference","referenceType":"shift"},
     {"name":"Receipt","displayName":"For this delivery only","type":"reference","referenceType":"receipt"},
+    {"name":"Cost","displayName":"For this cost of a project only","type":"reference","referenceType":"projectCost"},
     {"name":"Reference","displayName":"Reference","type":"string"},
     {"name":"Bank","displayName":"Bank","type":"string"},
     {"name":"ChequeNumber","displayName":"Cheque number","type":"string"},
@@ -3098,6 +3099,25 @@
       {"kind":"field","field":"Kind","op":"eq","value":"Receipt","ref":"{{Receipt}}","contentType":"receipt"}
      ],
      "message": "That bill is of another supplier, or it is not a delivery."
+    },
+    {
+     "name": "cost-of-its-supplier",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Cost","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{Cost}}","contentType":"projectCost","field":"Supplier","as":"written"},
+      {"kind":"count","contentType":"costSupplier","where":"Cost={{Cost}};Supplier={{Supplier}}","as":"named"},
+      {"kind":"value","value":"{{= ifeq(let.written, Supplier, 1, 0) + let.named }}","as":"is"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.is","op":"gt","value":"0"},
+      {"kind":"field","field":"PaidFrom","op":"eq","value":"Payable","ref":"{{Cost}}","contentType":"projectCost"},
+      {"kind":"field","field":"Reverses","op":"empty","value":"","ref":"{{Cost}}","contentType":"projectCost"},
+      {"kind":"field","field":"Receipt","op":"empty","value":"","message":"A payment is for one bill, or for whatever is owed."}
+     ],
+     "message": "That cost is of another supplier, or it is not on account."
     },
     {
      "name": "kind-of-its-method",

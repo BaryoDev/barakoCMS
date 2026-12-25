@@ -2,6 +2,7 @@ import { html, Checkbox, Choice, Columns, Dialog, Facts, Form, MoneyInput, Notic
 import { DrawerChoice, useShift } from '../../hotel/screens/drawer.mjs';
 import { paySupplier } from '../commands.mjs';
 import { above, runNumbered } from './common.mjs';
+import { billName } from './supplier-bills.mjs';
 
 /** Pays one bill, or whatever is owed, oldest first. The amount starts at what is owed and can be less. */
 export function PaySupplier({ store, ctx, run, supplier, methods, bill, onClose }) {
@@ -21,7 +22,7 @@ export function PaySupplier({ store, ctx, run, supplier, methods, bill, onClose 
       const text = (x) => x.trim() || undefined;
       const { Kind } = methodOf(v);
       await runNumbered({ run, store }, paySupplier, {
-        supplier: supplier.id, method: v.method, amount: v.amount, receipt: bill?.id, reference: Kind === 'Cash' || Kind === 'Cheque' ? undefined : text(v.reference), bank: Kind === 'Cheque' ? text(v.bank) : undefined, chequeNumber: Kind === 'Cheque' ? text(v.chequeNumber) : undefined,
+        supplier: supplier.id, method: v.method, amount: v.amount, [bill?.isCost ? 'cost' : 'receipt']: bill?.id, reference: Kind === 'Cash' || Kind === 'Cheque' ? undefined : text(v.reference), bank: Kind === 'Cheque' ? text(v.bank) : undefined, chequeNumber: Kind === 'Cheque' ? text(v.chequeNumber) : undefined,
         fromDrawer: Kind === 'Cash' && v.drawer, advance: more(v) && v.ahead, note: text(v.note),
       }, (number, r) => ({
         title: `${money(v.amount, { currency: true })} paid to ${supplier.Name}${number && `, ${number}`}`, detail: `${above(r.result.balance) ? `${money(r.result.balance, { currency: true })} is left to pay${bill ? ' on this bill' : ''}.` : 'Nothing is left to pay on it.'} A supervisor or the owner can void a mistake today, under Payments.`,
@@ -32,7 +33,7 @@ export function PaySupplier({ store, ctx, run, supplier, methods, bill, onClose 
   const v = form.values;
   const kind = methodOf(v)?.Kind;
   const list = usable.map((m) => ({ value: m.id, label: m.Name }));
-  return html`<${Dialog} open title=${bill ? `Pay ${bill.number ? `bill ${bill.number}` : 'the new bill'}` : `Pay ${supplier.Name}`} onClose=${onClose}><${Form} form=${form} big hotkey="F9" submitLabel="Save the payment" onCancel=${onClose}><${Stack}>
+  return html`<${Dialog} open title=${bill ? `Pay ${bill.number || bill.what ? `bill ${billName(bill)}` : 'the new bill'}` : `Pay ${supplier.Name}`} onClose=${onClose}><${Form} form=${form} big hotkey="F9" submitLabel="Save the payment" onCancel=${onClose}><${Stack}>
     <${Facts} items=${[['Supplier', supplier.Name], bill?.invoice && ['Their number', bill.invoice], ['Left to pay', money(owed, { currency: true })]]} />
     ${!bill && owed.isZero() && html`<${Notice} tone="info" title="Nothing is owed now">What you pay is kept as paid ahead, for the next delivery.<//>`}
     ${!bill && supplier.bills.length > 1 && html`<p class="hint">It goes to the oldest bills first. To pay one bill, press Pay this next to it.</p>`}

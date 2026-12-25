@@ -61,14 +61,14 @@ export function Sales({ store, ctx, navigate }) {
     <${DateRange} label="Days" value=${range} onValue=${setRange} />
     ${showing && html`<${Columns} min=${170}>${FILTERS.map(([key, label]) => html`<${Select} key=${key} label=${label} options=${choicesIn(all, key)} value=${chosen[key] ?? ALL} onValue=${(value) => setChosen({ ...chosen, [key]: value })} />`)}<//>`}
     <${Loading} of=${read}>${() => html`<${Stack}>
-      ${read.value.capped ? html`<${Notice} tone="wait" title="Too many sales to show at once">Choose fewer days. The totals are left out because they would be wrong.<//>` : html`<${Figures} rows=${picked} />`}
+      <${Figures} rows=${picked} />
       <div style=${{ maxWidth: '460px' }}><${TextInput} label="Search" hideLabel value=${typed} onValue=${setTyped} placeholder="Search, or a sale number of any day" /></div>
       <${OtherDays} ...${{ store, ctx, typed, navigate }} shown=${rows} />
-      <${ListTable} caption="Sales" search=${false} file=${`sales-${range.from}-to-${range.to}`} columns=${columns} rows=${rows} sort="-at" capped=${read.value.capped} onOpen=${(row) => navigate('pos-sale', { id: row.id })} openLabel="Open sale"
+      <${ListTable} caption="Sales" search=${false} file=${`sales-${range.from}-to-${range.to}`} columns=${columns} rows=${rows} sort="-at" onOpen=${(row) => navigate('pos-sale', { id: row.id })} openLabel="Open sale"
         empty=${typed.trim() ? { title: 'Nothing on these days matches', body: 'Type less, check the spelling, or choose other days.' } : { title: used.length ? 'No sale matches the filter' : 'No sales on these days', body: used.length ? 'Choose All in the filter to see the rest.' : 'Choose other days to see more.' }} />
     <//>`}<//>
     ${printing && html`<${ReportPrint} store=${store} ctx=${ctx} name="sales-list" title="Sales" onClose=${() => setPrinting(false)}>${() => html`<${Stack}>
       <${SheetRows} rows=${[['Days', `${showDate(range.from)} to ${showDate(range.to)}`], ...used.map(([key, label]) => [label, chosen[key]]), ['Sales', String(t.count)], t.returns > 0 && ['Returns', String(t.returns)], ['Total', money(t.total), 'strong'], ...t.methods.map(([name, amount]) => [name, money(amount)])]} />
-      <${PaperTable} columns=${columns} rows=${picked} totals=${!read.value.capped} /><//>`}<//>`}
+      <${PaperTable} columns=${columns} rows=${picked} /><//>`}<//>`}
   <//>`;
 }

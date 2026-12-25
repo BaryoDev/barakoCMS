@@ -1,7 +1,8 @@
 // The day at the till on one page, and the printed ticket.
-import { between, byId, cmp, dec, flat, getOne, listAll, orZero, stored, sumOf } from '../../inventory/commands/common.mjs';
+import { NOT_FOUND, between, byId, cmp, dec, getOne, listAll, orZero, stored, sumOf } from '../../inventory/commands/common.mjs';
 import { saysVat } from '../../hotel/reports/reading.mjs';
 import { byKind, byMeans } from '../../hotel/reports/shift.mjs';
+import { isCollectedOn } from '../../shared/collected.mjs';
 import { dayFigures } from '../../shared/drawer.mjs';
 import { isMoneyBack, loadSale, methodName, moneyIn } from '../commands/money.mjs';
 import { discountOf } from '../commands/pricing.mjs';
@@ -14,7 +15,7 @@ import { drawerFigures } from './shift.mjs';
  */
 export async function dayReport(store, { date }) {
   const day = { from: date, to: date };
-  const [{ sales, all, lines, capped }, payments, shifts, staff] = await Promise.all([soldIn(store, day), between(store, 'payment', day), listAll(store, 'shift', { where: { BusinessDate: date } }), listAll(store, 'staff')]);
+  const [{ sales, all, lines }, payments, shifts, staff] = await Promise.all([soldIn(store, day), between(store, 'payment', day), listAll(store, 'shift', { where: { BusinessDate: date } }), listAll(store, 'staff')]);
   const own = payments.filter((p) => p.Sale && p.state === 'Posted');
   const known = byId(all);
   const isLater = (p) => p.Kind === 'Payment' && p.Seq > orZero(known.get(p.Sale)?.Tenders).toNumber();
@@ -42,7 +43,7 @@ export async function dayReport(store, { date }) {
     },
     ...figure, vatSummary: vatSummary(lines), byMeans: byMeans(own), byKind: byKind(own), money: stored(moneyIn(own).sub(toRooms)), toRooms: stored(toRooms),
     account: { added: stored(onAccount), collected: stored(collected) }, deposits: { net: stored(deposits), released: stored(released) }, drawers, cash: dayFigures(ordered, counts), saysVat: await saysVat(store, day, lines),
-    check: stored(dec(figure.total).sub(moneyIn(own)).add(collected).add(deposits).sub(onAccount).sub(released)), capped: Boolean(capped || payments.capped || counts.some((c) => c.capped)),
+    check: stored(dec(figure.total).sub(moneyIn(own)).add(collected).add(deposits).sub(onAccount).sub(released)),
   };
 }
 
@@ -68,11 +69,11 @@ export async function ticket(store, { sale: id }) {
     title: { Return: 'Return slip', Layaway: 'Layaway' }[sale.Kind] ?? 'Sales slip', notice: 'Not an official receipt', width: '80mm',
     business: business ? { name: business.Name, address: business.Address ?? '', phone: business.Phone ?? '', taxId: business.TaxId ?? '', footer: business.PrintFooter ?? '' } : null,
     number: sale.Number, state: sale.state, date: sale.BusinessDate, at: sale.CompletedAt ?? sale.OpenedAt, cashier: cashierName(staff, sale), drawer: shift.Drawer,
-    customer: customerName(customer?.data) || sale.CustomerName || '', returnOf: original?.data.Number ?? null, reason: sale.Reason ?? '', due: sale.DueDate ?? null,
+    customer: customerName(customer?.data) || sale.CustomerName || (sale.Customer ? NOT_FOUND : ''), returnOf: original?.data.Number ?? null, reason: sale.Reason ?? '', due: sale.DueDate ?? null,
     lines: shown, items: sumOf(lines, (line) => (line.Unit === 'kilo' ? 1 : line.Qty)).toNumber(),
     discountIds: [...new Map(lines.filter((line) => line.DiscountIds).map((line) => [line.DiscountIds, { kind: line.DiscountKind, id: line.DiscountIds, name: line.DiscountNames ?? '' }])).values()],
     totals: { gross: stored(sumOf(lines, 'Gross')), ...vatSummary(lines) }, saysVat: await saysVat(store, { from: sale.BusinessDate, to: sale.BusinessDate }, lines),
-    payments: posted.map((p) => ({ kind: p.Kind, name: methodName(named, p), amount: p.Amount, tendered: p.Tendered ?? null, change: p.Change ?? null, reference: p.Reference ?? p.ChequeNumber ?? '' })),
+    payments: posted.map((p) => ({ kind: p.Kind, isLater: isCollectedOn(sale)(p), name: methodName(named, p), amount: p.Amount, tendered: p.Tendered ?? null, change: p.Change ?? null, reference: p.Reference ?? p.ChequeNumber ?? '' })),
     change: stored(sumOf(posted, 'Change')),
   };
 }

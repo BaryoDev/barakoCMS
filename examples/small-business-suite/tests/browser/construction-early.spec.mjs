@@ -24,7 +24,10 @@ const steps = ({ open, label, known, fresh }) => async (at) => {
   await keep('early');
   await page.waitForFunction(([field, name]) => [...document.querySelectorAll('input[role=combobox]')].some((input) => input.value === name && input.labels[0]?.innerText.startsWith(field)), [label, known.name]);
   await box(label).fill('');
-  await typed('Zenaida Nobody');
+  await box(label).fill('Zenaida Nobody');
+  await page.getByRole('option', { name: /^Add new.*Zenaida Nobody/ }).waitFor();
+  await page.getByText('Looking...').waitFor({ state: 'detached' });
+  await page.keyboard.press('Enter');
   await box(fresh.label).waitFor();
   assert.equal(await box(fresh.label).inputValue(), fresh.value);
 };

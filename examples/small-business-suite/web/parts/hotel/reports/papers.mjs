@@ -1,5 +1,5 @@
 // What the registration card and the event contract print. The amounts come from the bill, never worked out again here.
-import { addDays, cmp, dec, eventNameOf, listAll, loadFolio, stayOf, stored, sumOf } from '../commands/common.mjs';
+import { addDays, cmp, dec, eventNameOf, listSome, loadFolio, stayOf, stored, sumOf } from '../commands/common.mjs';
 import { isExtraGuests } from '../commands/charges.mjs';
 import { customerNow } from '../commands/customers.mjs';
 import { standing } from '../commands/lines.mjs';
@@ -11,7 +11,7 @@ async function paperOf(store, id, ctx) {
   const folio = await loadFolio(store, id);
   const lines = standing(folio.lines);
   const [customer, rooms, businesses] = await Promise.all([
-    customerNow(store, folio.booking.Customer), byId(store, [...folio.nights.map((n) => n.Room), ...lines.map((l) => l.Room)]), listAll(store, 'business', { limit: 1 }),
+    customerNow(store, folio.booking.Customer), byId(store, [...folio.nights.map((n) => n.Room), ...lines.map((l) => l.Room)]), listSome(store, 'business', { limit: 1 }),
   ]);
   const types = await byId(store, [...rooms.values()].map((r) => r.RoomType));
   const roomOf = (room) => ({ code: rooms.get(room)?.Code ?? '', type: types.get(rooms.get(room)?.RoomType)?.Name ?? '' });

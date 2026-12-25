@@ -22,7 +22,7 @@ export async function dayReport(store, { date: asked, shift: only } = {}, ctx) {
   const { gross, otherDiscount, ...vat } = lineTotals(lines);
   return {
     date, shift: chosen?.id ?? null, ...money, chargesByKind: kindRows(lines), fromTill: fromTill(lines), vat, saysVat: await saysVat(store, { from: date, to: date }, lines), rooms: { ...roomsOn(stays), nightsSold, revenue, averageRate },
-    ...stays.lists, unusualPrices: unusual, capped: Boolean(money.capped || posted.capped || stays.capped || unusual.capped),
+    ...stays.lists, unusualPrices: unusual,
   };
 }
 
@@ -41,7 +41,7 @@ async function moneyOf(store, shifts) {
       };
     }),
     ...dayFigures(ordered, figures),
-    payments: await withNames(store, payments), capped: figures.some((f) => f.capped),
+    payments: await withNames(store, payments),
   };
 }
 

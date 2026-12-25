@@ -1,6 +1,6 @@
 # Questions for the accountant
 
-Twenty questions on tax and discounts that the law texts we read do not settle for us, most important first. Please answer in a few
+Twenty-one questions on tax and discounts that the law texts we read do not settle for us, most important first. Please answer in a few
 words, and name the rule if you know it. This is not tax advice; it is a list of what we need to be told.
 
 How to read it:
@@ -261,6 +261,19 @@ When it becomes registered, may it claim VAT on goods it already has?
 - **Setting.** No setting yet.
 - **Law.** Tax Code s.110, s.111(A) (transitional input tax) and s.112(B) (cancellation of the registration), as amended by RA 11976: to be confirmed.
 
+## 21. Is the opening stock of a registered business taken in without VAT?
+
+When a VAT-registered business starts with the suite, it counts the goods it already has. Are they worth what was paid with the VAT in it, or
+without? And the same for goods that a count finds where the list had none?
+
+- **Why it matters.** Ten pumps were bought at 1,064.00 each, of which 114.00 is VAT. The opening stock is either 10,640.00 or 9,500.00. One is
+  sold at 1,324.04, which is 1,182.18 without VAT. Its profit is either 118.18 or 232.18. If the business claimed that VAT before it
+  started with the suite, it is in the cost a second time.
+- **Until answered.** The goods are taken in at the cost on the item, with the VAT in it, and no VAT is claimed for them. Goods that come with a
+  delivery are taken in without the VAT that can be claimed.
+- **Setting.** No setting yet. The owner can write the cost without VAT on the item before the count is posted, and the old cost after it.
+- **Law.** Tax Code s.110 (input tax on what was bought) and s.111(A) (transitional input tax), as amended by RA 11976: to be confirmed.
+
 ## Answers
 
 | No. | Answer | Rule or reason | Applies from | Name and date |
@@ -285,3 +298,4 @@ When it becomes registered, may it claim VAT on goods it already has?
 | 18 | | | | |
 | 19 | | | | |
 | 20 | | | | |
+| 21 | | | | |

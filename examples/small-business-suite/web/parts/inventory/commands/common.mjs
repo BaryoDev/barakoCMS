@@ -1,7 +1,8 @@
 // What the stock and till commands share: exact money and quantities, one id per item and place, and reading by day.
-import { amountFrom, countFrom, fail, flat, isBlank, listAll as listEverything, numberFrom, orZero, today } from '../../hotel/commands/common.mjs';
+import { amountFrom, countFrom, fail, flat, isBlank, numberFrom, orZero, today } from '../../hotel/commands/common.mjs';
+import { countOf, whole } from '../../../engine/whole.mjs';
 import { rateOf } from '../../shared/tax-rates.mjs';
-import { addDays, dayOf, daysBetween, eachDay, showDate } from '../../../shell/dates.mjs';
+import { addDays, dayOf, showDate } from '../../../shell/dates.mjs';
 
 export {
   STEP_LIMIT, ZERO, amountFrom, cmp, command, countFrom, create, dec, fail, flat, getOne, isBlank, nowText, numberFrom, orZero, peso, reasonOf,
@@ -11,10 +12,41 @@ export { addDays, dayOf, daysBetween, eachDay, isDay } from '../../../shell/date
 
 export const has = (store, type) => Boolean(store.definition(type));
 
-/** A list this person may not read comes back empty, and an empty list would make a report say zero. So it is refused. */
-export async function listAll(store, type, query) {
+/**
+ * Every entry that fits, never a part of them: a list too long to be read is refused in words. A list this person may not read comes back empty, and
+ * an empty list would make a report say zero. So that is refused too.
+ */
+export async function listAll(store, type, query, { most } = {}) {
+  mustSee(store, type);
+  return (await whole(store, type, query, { by: DAY_OF[type], most })).map(flat);
+}
+
+const [ASKED_ONE_BY_ONE, PAGE] = [50, 100];
+
+/** The entries of these ids by id. They are asked for one by one, unless reading the whole list takes fewer requests. */
+export async function namedBy(store, type, ids) {
+  const wanted = [...new Set(ids)].filter(Boolean);
+  mustSee(store, type);
+  if (wanted.length > ASKED_ONE_BY_ONE && await countOf(store, type) <= wanted.length * PAGE) return byId(await listAll(store, type));
+  return byId((await Promise.all(wanted.map((id) => store.get(id)))).filter(Boolean).map(flat));
+}
+
+/** What a screen or a paper shows for somebody or something that an entry names and that is not there. */
+export const NOT_FOUND = 'Name not found';
+export const nameFrom = (found, id, nameOf = (row) => row.Name) => (!id ? '' : found.has(id) ? nameOf(found.get(id)) : NOT_FOUND);
+
+/** The day of an entry, where it is not called BusinessDate. */
+const DAY_OF = { purchaseOrder: 'OrderDate', auditNote: 'At' };
+
+/** The newest that fit, `limit` of them at most, for a look and never for a sum. */
+export async function listNewest(store, type, query) {
+  mustSee(store, type);
+  const rows = await store.list(type, query);
+  return Object.assign(rows.map(flat), { capped: rows.capped });
+}
+
+function mustSee(store, type) {
   if (!store.can('read', type)) fail(`You may not see "${store.definition(type)?.displayName ?? type}". Ask the owner.`);
-  return listEverything(store, type, query);
 }
 
 export const first = async (store, type) => (await listAll(store, type))[0];
@@ -86,17 +118,8 @@ export async function taxOn(store, day) {
   return rateOf(await listAll(store, 'taxSetting'), day) ?? fail('Set the tax rates first, in Setup, Tax and discounts.');
 }
 
-const DAYS_ASKED_ONE_BY_ONE = 45;
-
 /** Entries of a type dated from one day to another, both included. */
-export async function between(store, type, { from, to }, where = {}) {
-  if (daysBetween(from, to) >= DAYS_ASKED_ONE_BY_ONE) {
-    const rows = await listAll(store, type, { where });
-    return Object.assign(rows.filter((row) => row.BusinessDate >= from && row.BusinessDate <= to), { capped: rows.capped });
-  }
-  const lists = await Promise.all(eachDay(from, to).map((BusinessDate) => listAll(store, type, { where: { ...where, BusinessDate } })));
-  return Object.assign(lists.flat(), { capped: lists.some((rows) => rows.capped) });
-}
+export const between = (store, type, { from, to }, where = {}) => listAll(store, type, { where: { BusinessDate: from === to ? from : { gte: from, lte: to }, ...where } });
 
 export async function itemsFor(store, ids) {
   const unique = [...new Set(ids)];

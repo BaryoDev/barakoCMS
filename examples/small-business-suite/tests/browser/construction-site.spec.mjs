@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { check } from './construction-browser.mjs';
 
 await check('construction-costs', 'materials, labour and taking a cost back', async (at) => {
-  const { go, box, button, sees, keep, page, dialog, main, because, text } = at;
+  const { go, box, button, sees, keep, page, dialog, main, because, text, pick } = at;
   await go('#construction-costs');
   await sees('Posted for');
   await box('What').fill('Portland cement');
@@ -12,6 +12,7 @@ await check('construction-costs', 'materials, labour and taking a cost back', as
   await box('Unit').fill('bag');
   await box('Price of one').fill('280');
   await sees('PHP 5,600.00');
+  await pick('Bought from', 'Mabini Hardware');
   await box('The supplier\'s bill shows VAT').check();
   await keep('material');
   await button('Post the cost').click();
@@ -20,6 +21,7 @@ await check('construction-costs', 'materials, labour and taking a cost back', as
   await main.getByText('Portland cement').first().click();
   await sees('Paid or owed', dialog);
   assert.match(await text(dialog), /Cost without VAT PHP ?5,000\.00/);
+  await sees(/^Mabini Hardware Sample, due/, dialog);
   await keep('cost');
   await button('Take it back').click();
   await because('Wrong quantity');

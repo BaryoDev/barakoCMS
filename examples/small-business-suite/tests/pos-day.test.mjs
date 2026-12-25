@@ -47,7 +47,7 @@ test('Closing the drawer compares the count with what should be there, less what
   await shop.run(stock.receiveDelivery, { supplier, lines: [shop.line('cola', 10, { unitCost: 56 })] });
   await shop.run(stock.paySupplier, { supplier, ...shop.pay('Cash', 300), fromDrawer: true });
   shop.as('cashier');
-  await refuses(shop.run(till.closeShift, { counted: {} }), /Count the cash/);
+  await refuses(shop.run(till.closeShift, { counted: {} }), /The cash counted: write the amount or count the pieces/);
   await refuses(shop.run(till.closeShift, { counted: { cash: 1000 }, count: { 1000: 2 } }), /pieces come to 2000\.00/);
   const closed = await shop.run(till.closeShift, { count: { 1000: 1, 100: 1, 1: 2 }, counted: { other: 80 }, note: 'Ten short' });
   assert.deepEqual([closed.expected.cash, closed.counted.cash, closed.overShort, closed.differences.other], [1112, 1102, -10, 0]);
@@ -109,7 +109,7 @@ test('Deposits on a layaway are held as money of the customer until the goods ar
 test('Cash over or short is posted once the drawer is counted', async () => {
   const shop = await openShop({ goods: GOODS });
   await shop.sell([shop.line('copy', 4)]);
-  await shop.run(till.closeShift, { counted: { cash: 1015 } });
+  await shop.run(till.closeShift, { counted: { cash: 1015 }, note: 'Five short' });
   await shop.as('owner').run(till.postDay, { date: DAY });
   assert.deepEqual(await booksOf(shop.store), { 1010: 15, 2210: -2.14, 4110: -17.86, 6910: 5 });
 });
@@ -123,10 +123,10 @@ test('Sales by day, item, category, cashier, hour and way of paying all come to 
   await shop.sell([shop.line('copy', 10), shop.line('cola', 1)]);
   const range = { from: DAY, to: shop.day };
   for (const report of [salesByDay, salesByItem, salesByCategory, salesByCashier, hourlySales, profitByItem]) {
-    const { rows, total, capped } = await report(shop.store, range);
+    const { rows, total } = await report(shop.store, range);
     assert.ok(rows.length > 0);
     assert.equal(Math.round(rows.reduce((sum, row) => sum + row.total, 0) * 100) / 100, 854, report.name);
-    assert.deepEqual([total.total, total.sales, capped], [854, 4, false], report.name);
+    assert.deepEqual([total.total, total.sales], [854, 4], report.name);
   }
   assert.deepEqual((await salesByDay(shop.store, range)).rows.map((r) => [r.date, r.total]), [[DAY, 692], [shop.day, 162]]);
   assert.deepEqual((await hourlySales(shop.store, range)).rows.map((r) => [r.hour, r.total]), [[9, 692], [15, 162]]);

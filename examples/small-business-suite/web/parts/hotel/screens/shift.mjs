@@ -1,21 +1,23 @@
 import { html, Screen, Panel, Stack, Row, Columns, Button, Facts, Loading, Notice, TextInput, Form, useForm, useEffect, useLoad, useState, dec, money, showDate, showTime } from '../../../shell/kit.mjs';
 import { lateWords } from '../../shared/own-shift.mjs';
 import { shiftName } from '../../shared/shift-name.mjs';
-import { openShift } from '../commands.mjs';
+import { closeShift, openShift } from '../commands.mjs';
 import { dayReport, inHouse, shiftReport } from '../reports.mjs';
 import { ListTable } from './list-table.mjs';
 import { CHARGE_KINDS, above, below, plural, said, useLists, useRows, isManager, named, numberColumn, NO_NUMBER } from './common.mjs';
 import { NoShift, useShift } from './drawer.mjs';
 import { CashCount, countGiven, countTotal } from './cash-count.mjs';
-import { CloseShift } from './shift-close.mjs';
+import { CloseShift } from '../../shared/shift-closing.mjs';
 import { MoneySheet, cashRows, meansRows, paymentColumns, slipRows, slipWords, slipsAreOff } from './money-report.mjs';
 import { ReportPrint as PrintSheet } from './report-kit.mjs';
 import { Sums } from './sums.mjs';
 
+const PAST = 400;
+
 export function Shift({ store, ctx, run, navigate, params }) {
   const drawer = useShift(store, ctx);
   const { own, late, open, drawers, choose, loading } = drawer;
-  const past = useRows(store, 'shift', { state: 'Closed', limit: 400 });
+  const past = useRows(store, 'shift', { state: 'Closed', limit: PAST });
   const shown = params.id ?? own?.id;
   // The form must not change under somebody who is already counting, so it waits once for the staff and the earlier shifts.
   const others = drawers.filter((d) => d.id !== shown);
@@ -30,7 +32,7 @@ export function Shift({ store, ctx, run, navigate, params }) {
 }
 
 function PastShifts({ rows, navigate }) {
-  return html`<${Panel} title="Earlier shifts"><${ListTable} caption="Earlier shifts" file="shifts" rows=${rows} sort="-Number" pageSize=${20} onOpen=${(s) => navigate('hotel-shift', { id: s.id })}
+  return html`<${Panel} title="Earlier shifts">${rows.length >= PAST - 1 && html`<p>The last ${PAST} shifts. For earlier ones open Reports, then Shifts, and choose the days.</p>`}<${ListTable} caption="Earlier shifts" file="shifts" rows=${rows} sort="-Number" pageSize=${20} onOpen=${(s) => navigate('hotel-shift', { id: s.id })}
     empty=${{ title: 'No closed shifts yet' }} columns=${[
       numberColumn('Shift'), { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'late', title: 'Entered late', value: lateWords }, { key: 'OpenedAt', title: 'Opened', type: 'datetime' }, { key: 'ClosedAt', title: 'Closed', type: 'datetime' },
       { key: 'CountedCash', title: 'Cash counted', type: 'money' }, { key: 'OverShort', title: 'Cash over or short', type: 'money' }, { key: 'slips', title: 'Slips', wrap: true, value: (s) => slipWords(s.Report ?? {}) }]} /><//>`;
@@ -108,7 +110,7 @@ function OneShift({ store, ctx, run, navigate, id, past, own, others, late }) {
   const s = r?.shift;
   const open = s?.state === 'Open';
   const mayClose = open && (s.id === own?.id || late.some((one) => one.id === s.id) || isManager(ctx));
-  if (closing && mayClose) return html`<${CloseShift} ...${{ store, ctx, run, report: r, onBack: () => setClosing(false), onClosed: () => { setClosing(false); navigate('hotel-shift', { id }); } }} />`;
+  if (closing && mayClose) return html`<${CloseShift} ...${{ store, run, close: closeShift, report: r, draft: 'hotel-close-shift', onBack: () => setClosing(false), onClosed: () => { ctx.update({ shift: null, businessDate: null }); setClosing(false); navigate('hotel-shift', { id }); } }} />`;
   return html`<${Screen} title=${s ? named('Shift', s.Number) : shiftName(ctx, 'hotel')} sub=${s && `${s.Drawer}. Opened ${showTime(s.OpenedAt)}. ${open ? 'Open now' : `Closed ${showTime(s.ClosedAt)}`}`}
     more=${s && html`${mayClose ? html`<${Button} main icon="lock" hotkey="F9" onClick=${() => setClosing(true)}>Count and close the shift<//>` : !own && html`<${Button} main onClick=${() => navigate('hotel-shift')}>Open a new shift<//>`}<${Button} icon="print" onClick=${() => setPrinting(true)}>Print the shift report<//>`}>
     <${LateShifts} late=${late} shown=${id} navigate=${navigate} />

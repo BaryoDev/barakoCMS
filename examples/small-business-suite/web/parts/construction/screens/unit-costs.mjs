@@ -13,7 +13,7 @@ export function UnitCostsScreen({ store, navigate }) {
   const read = useLoad(() => unitCostList(store), [store]);
   return html`<${Screen} title="Unit costs" sub="What one unit of each kind of work costs you, from its materials, crew and equipment."
     main=${isMine(store, 'unitCost') && html`<${Button} main icon="plus" onClick=${() => navigate('construction-unit-cost')}>New unit cost<//>`}>
-    <${Loading} of=${read}>${({ value }) => html`<${ListTable} file="unit-costs" caption="Unit costs" columns=${columns} rows=${value.rows} sort="name" capped=${value.capped} onOpen=${(row) => navigate('construction-unit-cost', { id: row.id })} empty=${{ title: 'No unit costs yet', body: 'Work one out once and use it in every quotation.' }} />`}<//>
+    <${Loading} of=${read}>${({ value }) => html`<${ListTable} file="unit-costs" caption="Unit costs" columns=${columns} rows=${value.rows} sort="name" onOpen=${(row) => navigate('construction-unit-cost', { id: row.id })} empty=${{ title: 'No unit costs yet', body: 'Work one out once and use it in every quotation.' }} />`}<//>
   <//>`;
 }
 

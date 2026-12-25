@@ -52,7 +52,7 @@ function ended({ given, gone, bookings }) {
     const action = ENDED[booking.state];
     return [{
       id: `ended-${booking.id}`, at: last?.at ?? booking.updatedAt, date: last?.on ?? nights[0].EndedOn, by: booking.by, byName: booking.byName, action, ...billOf(booking),
-      detail: [`${showDate(booking.Arrival, 'short')} to ${showDate(booking.Departure, 'short')}`, !off.isZero() && `${peso(off)} of charges taken off`].filter(Boolean).join(', '),
+      detail: [`${showDate(booking.Arrival, 'plain')} to ${showDate(booking.Departure, 'plain')}`, !off.isZero() && `${peso(off)} of charges taken off`].filter(Boolean).join(', '),
       reason: booking.EndReason, isNote: about(booking.id, action),
     }];
   });
@@ -84,7 +84,7 @@ function discounts({ made, bookings, old }) {
   return group(fresh, (line) => [line.Booking, line.DiscountKind, line.MadeOn].join('|')).map((lines) => {
     const [line] = lines;
     return {
-      id: `discount-${line.id}`, at: line.createdAt, date: line.MadeOn, by: line.EnteredBy, action: 'Discount given', ...billOf(bookings.get(line.Booking)), detail: discountText(lines),
+      id: `discount-${line.id}`, at: line.createdAt, date: line.MadeOn, by: line.EnteredBy, action: 'Discount given', ...billOf(bookings.get(line.Booking)), amount: takenOff(lines), detail: discountText(lines),
       approvedBy: line.ApprovedBy, approvals: lines.map((one) => one.Approval), isNote: about(line.Booking, 'Discount given', ...(isLaw(line.DiscountKind) ? [] : ['Discount agreed'])),
     };
   });
@@ -105,7 +105,7 @@ function deductions({ made, bookings }) {
 
 const closedRooms = (closed, rooms) => group(closed, (night) => [night.Room, night.MadeOn, night.Note].join('|')).map((nights) => ({
   id: `room-${nights[0].id}`, at: nights[0].createdAt, date: nights[0].MadeOn, by: nights.find((night) => night.madeBy)?.madeBy, action: 'Room closed for repair', subject: `Room ${rooms.get(nights[0].Room)?.Code ?? ''}`,
-  detail: `${count(nights.length, 'night')} from ${showDate(nights.map((night) => night.Night).sort()[0], 'short')}`, reason: nights[0].Note, isNote: never,
+  detail: `${count(nights.length, 'night')} from ${showDate(nights.map((night) => night.Night).sort()[0], 'plain')}`, reason: nights[0].Note, isNote: never,
 }));
 
 /** Payments and shifts, of the hotel and the till alike. */

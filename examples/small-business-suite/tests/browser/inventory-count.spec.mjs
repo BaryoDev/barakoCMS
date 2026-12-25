@@ -93,3 +93,39 @@ await check('clerk', 'a stock clerk counts, and a supervisor posts', async (shop
   await keep('clerk-reorder');
   assert.equal(await page.getByText('We owe').count(), 0);
 });
+
+await check('first-goods', 'the forms say at what cost the first goods of a place are taken in, and how to leave the VAT out', async (shop) => {
+  const { box, button, go, keep, main, pick, sees, text } = shop;
+  const words = main.getByText('These are taken in at the cost on the item');
+  await go('#inventory-count');
+  await box(`Counted: ${BLEACH}`).fill('900');
+  await main.page().waitForTimeout(500);
+  assert.equal(await words.count(), 0, 'more of what has an average cost comes in at that cost');
+  await box('Where').selectOption({ label: 'Stock room' });
+  await words.waitFor();
+  await sees('first write the cost without VAT on the item, then post the count, and then write the old cost back');
+  await words.scrollIntoViewIfNeeded();
+  await keep('first-count');
+  await button('Save the count of 1 item').click();
+  await sees('What explains the differences?');
+  await words.waitFor();
+  const worth = main.getByText('Value of the differences').locator('..');
+  const before = await text(worth);
+  assert.match(before, /[1-9]\d*\.\d\d/, `goods without an average cost are not worth nothing: ${before}`);
+  await keep('first-count-post');
+  await box('What explains the differences?').fill('First count of this place');
+  await button('Post 1 difference').click();
+  await main.getByText('Waits for posting').waitFor({ state: 'detached' });
+  assert.equal(await text(worth), before);
+
+  await go('#inventory-adjust');
+  await main.getByRole('radio').first().waitFor();
+  await main.getByRole('radio', { name: /found/i }).first().check();
+  await box('Where').selectOption({ label: 'Stock room' });
+  await pick('Add an item', 'ketchup');
+  await main.getByLabel(/: Banana ketchup/).first().fill('3');
+  await words.waitFor();
+  await sees('then correct the stock, and then write the old cost back');
+  await words.scrollIntoViewIfNeeded();
+  await keep('first-correction');
+});

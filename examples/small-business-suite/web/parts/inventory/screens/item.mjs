@@ -1,8 +1,9 @@
-import { html, Button, Columns, DataTable, DateRange, Facts, KeyFigure, KeyFigures, Loading, Notice, Panel, SheetRows, SheetTable, Stack, Tabs, CsvExport, addDays, money, qty, showDate, useLoad, useKept, useState } from '../../../shell/kit.mjs';
+import { html, Button, Columns, DataTable, DateRange, Facts, KeyFigure, KeyFigures, Loading, Notice, Panel, SheetRows, SheetTable, Stack, Tabs, CsvExport, addDays, dec, money, qty, showDate, useLoad, useKept, useState } from '../../../shell/kit.mjs';
 import { ReportPrint } from '../../hotel/screens/report-kit.mjs';
 import { priceHistory, stockCard } from '../reports.mjs';
 import { MOVES, Page, inLarger, plural, numberColumn, reasonText, useNarrow } from './common.mjs';
-import { lastCosts, readReceipts, readStock } from './data.mjs';
+import { listNewest, nameFrom, namedBy } from '../commands/common.mjs';
+import { lastCosts, readStock } from './data.mjs';
 import { ItemDialog } from './item-dialog.mjs';
 import { ShortTable } from './list.mjs';
 import { PriceDialog, percent } from './price-dialog.mjs';
@@ -25,11 +26,13 @@ const priceColumns = (item) => [
 ];
 
 async function readItem(store, id) {
-  const [{ rows, lists }, receipts] = await Promise.all([readStock(store, {}), readReceipts(store)]);
+  const [{ rows, lists }, newest] = await Promise.all([readStock(store, {}), listNewest(store, 'receiptLine', { where: { Item: id }, limit: 40 })]);
   const entry = await store.get(id);
   if (entry?.type?.toLowerCase() !== 'item') return null;
-  const bought = receipts.rows.filter((r) => !r.isReturn).flatMap((r) => r.lines.filter((line) => line.Item === id).map((line) => ({ ...line, supplierName: r.supplierName, number: r.Number, receipt: r.id })));
-  return { row: rows.find((r) => r.id === id) ?? null, item: { ...entry.data, id }, lists, prices: (await priceHistory(store, { item: id })).rows, bought: bought.slice(0, 10), lastCost: lastCosts(bought).get(id) ?? null };
+  const lines = newest.filter((line) => !line.ReturnOf).slice(0, 10);
+  const [receipts, suppliers] = await Promise.all([namedBy(store, 'receipt', lines.map((line) => line.Receipt)), namedBy(store, 'supplier', lines.map((line) => line.Supplier))]);
+  const bought = lines.map((line) => ({ ...line, supplierName: nameFrom(suppliers, line.Supplier), number: receipts.get(line.Receipt)?.Number, receipt: line.Receipt, paid: dec(line.LineTotal).div(line.Qty).round(2).toNumber() }));
+  return { row: rows.find((r) => r.id === id) ?? null, item: { ...entry.data, id }, lists, prices: (await priceHistory(store, { item: id })).rows, bought, lastCost: lastCosts(bought).get(id) ?? null };
 }
 
 export function Item({ store, ctx, run, navigate, params }) {
@@ -55,13 +58,13 @@ function Card({ store, ctx, navigate, params, item, row, lists, bought, lastCost
   if (!row) return html`<${Notice} tone="info" title="No stock is kept of this item">Turn on "Keep stock of this item" under Change the item.<//>`;
   return html`<${Stack}>
     <${KeyFigures} label="Now"><${KeyFigure} label="On hand, all places" value=${`${qty(row.here)} ${item.Unit}`} tone=${row.mark?.tone === 'info' ? undefined : row.mark?.tone} note=${[row.mark?.words, inLarger(row.here, item, lists.units)].filter(Boolean).join(', ')} />
-      <${KeyFigure} label="Still to come" value=${qty(row.onOrder)} note="On approved orders" /><${KeyFigure} label="Average cost" type="money" value=${row.cost} note=${lastCost === null ? '' : `Last bought at ${money(lastCost)}`} /><${KeyFigure} label="Value at cost" type="money" value=${row.value} /><//>
+      <${KeyFigure} label="Still to come" value=${qty(row.onOrder)} note="On approved orders" /><${KeyFigure} label="Average cost" type="money" value=${row.cost} note=${lastCost === null ? '' : `Last bought at ${money(lastCost)}${dec(bought[0].VatRate ?? 0).cmp(0) > 0 ? ' with VAT' : ''}`} /><${KeyFigure} label="Value at cost" type="money" value=${row.value} /><//>
     <${Facts} items=${[['Price', item.Price ? money(item.Price, { currency: true }) : 'No price'], ['Low at', row.reorderLevel === null ? 'Not set' : `${qty(row.reorderLevel)} ${item.Unit}`], ['Other units', units.length ? units.map((u) => `1 ${u.Name} contains ${qty(u.Factor)} ${item.Unit}`).join('; ') : 'None'], row.reserved > 0 && ['Kept for layaways', qty(row.reserved)]]} />
     <${Tabs} label="Places" value=${place} onValue=${setPlace} tabs=${lists.places.map((p) => ({ id: p.id, title: p.Name, count: qty(row.by[p.id] ?? 0) }))}>
       <${Moves} key=${place} ...${{ store, ctx, item, place }} />
     <//>
     <${Panel} title="Last deliveries"><${DataTable} caption="Last deliveries" rows=${bought} onOpen=${(r) => navigate('inventory-receipt', { id: r.receipt })} empty=${{ title: 'Never bought through here', body: 'Deliveries of this item will be listed here.' }}
-      columns=${[numberColumn('Delivery', 'number'), { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'supplierName', title: 'Supplier' }, { key: 'Qty', title: 'Quantity', type: 'qty' }, { key: 'Unit', title: 'Unit' }, { key: 'UnitCost', title: 'Cost each', type: 'money' }]} /><//>
+      columns=${[numberColumn('Delivery', 'number'), { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'supplierName', title: 'Supplier' }, { key: 'Qty', title: 'Quantity', type: 'qty' }, { key: 'Unit', title: 'Unit' }, { key: 'paid', title: 'Paid for one', type: 'money' }]} /><//>
     ${prices.length > 0 && html`<${Panel} title="Prices set before"><${ShortTable} caption="Prices set before" rows=${prices} columns=${priceColumns(item)} /><//>`}
   <//>`;
 }
@@ -78,8 +81,8 @@ function Moves({ store, ctx, item, place }) {
     <${Columns} min=${300}><${DateRange} label="Days" value=${range} onValue=${setRange} /><//>
     <${Loading} of=${read}>${() => card && html`<${Stack}>
       <p>At the start <strong>${qty(card.opening.qty)}</strong>, at the end <strong>${qty(card.closing.qty)} ${item.Unit}</strong>, ${plural(card.rows.length, 'movement')}.</p>
-      <div class="row"><${Button} icon="print" onClick=${() => setPrinting(true)}>Print the card<//><${CsvExport} name=${`stock-card-${item.Code}`} columns=${columns} rows=${card.rows} capped=${card.capped} /></div>
-      <${DataTable} caption=${`Movements of ${item.Name}`} phone="cards" columns=${narrow ? phoneColumns : columns} rows=${[...card.rows].reverse()} capped=${card.capped} empty=${{ title: 'Nothing moved on these days', body: 'Choose other days to see more.' }} />
+      <div class="row"><${Button} icon="print" onClick=${() => setPrinting(true)}>Print the card<//><${CsvExport} name=${`stock-card-${item.Code}`} columns=${columns} rows=${card.rows} /></div>
+      <${DataTable} caption=${`Movements of ${item.Name}`} phone="cards" columns=${narrow ? phoneColumns : columns} rows=${[...card.rows].reverse()} empty=${{ title: 'Nothing moved on these days', body: 'Choose other days to see more.' }} />
     <//>`}<//>
     ${printing && html`<${ReportPrint} name="stock-card" store=${store} ctx=${ctx} title="Stock card" number=${`${item.Code} ${item.Name}, ${card.location.Name}`} onClose=${() => setPrinting(false)}>${() => html`<${Stack}><${SheetRows} rows=${sums} /><${SheetTable} columns=${columns} rows=${card.rows} /><//>`}<//>`}
   <//>`;

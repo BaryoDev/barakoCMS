@@ -2,6 +2,7 @@ import { html, Button, Choice, Form, Loading, Notice, QuantityInput, Stack, Text
 import { isBlank } from '../commands/common.mjs';
 import { ItemPicker, NoPlaces, Page, PlaceSelect, REASONS, above, inUse, linesText, nameIn, readLists, reasonText } from './common.mjs';
 import { readHere } from './data.mjs';
+import { FirstGoods } from './first-goods.mjs';
 import { LineList, Narrow, Wide, focusLine, toNextBox } from './lines.mjs';
 import { adjustWithNote } from './together.mjs';
 
@@ -16,7 +17,7 @@ export function Adjust(props) {
 const WAY = { out: { title: 'How many are gone', sign: -1 }, in: { title: 'How many were found', sign: 1 }, set: { title: 'How many are there now' } };
 const typed = (text) => (isBlank(text) || checkQuantity(text, { places: 4 }) ? null : dec(text));
 
-function AdjustForm({ store, run, lists, params }) {
+function AdjustForm({ store, ctx, run, lists, params }) {
   const wayOf = (v) => WAY[REASONS.find((r) => r.value === v.reason)?.way ?? 'set'];
   const form = useForm({
     draft: params.item ? `stock-adjust-${params.item}` : 'stock-adjust', initial: { place: params.location || lists.home, reason: '', note: '', lines: params.item ? [params.item] : [] },
@@ -49,6 +50,7 @@ function AdjustForm({ store, run, lists, params }) {
   const valueOf = (item) => changeOf(v, item.id).mul(here?.get(item.id)?.average ?? item.Cost ?? 0).round(2);
   const add = (item) => { if (!v.lines.includes(item.id)) form.set({ lines: [...v.lines, item.id], [`qty-${item.id}`]: '' }); focusLine(item.id); };
   const change = (item) => { const by = changeOf(v, item.id); return by.isZero() ? '0' : `${by.cmp(0) > 0 ? '+' : ''}${qty(by)}`; };
+  const comeIn = items.filter((item) => changeOf(v, item.id).cmp(0) > 0).map((item) => ({ item: item.id, name: item.Name }));
   const columns = [
     { key: 'here', title: 'The list says', render: (item) => qty(at(item.id)) },
     { key: 'qty', title: way.title, box: true, width: 190, phone: 'full', render: (item) => html`<${QuantityInput} label=${`${way.title}: ${item.Name}`} hideLabel places=${4} unit=${item.Unit} onEnter=${toNextBox} ...${form.field(`qty-${item.id}`)} />` },
@@ -60,6 +62,7 @@ function AdjustForm({ store, run, lists, params }) {
     <${LineList} title="Items to correct" rows=${items} columns=${columns} name=${(item) => item.Name} sub=${(item) => item.Code} onRemove=${(item) => form.set({ lines: v.lines.filter((id) => id !== item.id) })} empty=${{ title: 'No items yet', body: 'Find the first one below.' }} />
     ${form.errors.lines && html`<${Notice} tone="bad" live title=${form.errors.lines} />`}
     <${Narrow}><${ItemPicker} items=${inUse(lists.items).filter((i) => i.TrackStock)} units=${lists.units} has=${(item) => `${qty(at(item.id))} ${item.Unit}`} onPick=${add} /><//>
+    ${comeIn.length > 0 && html`<${Narrow}><${FirstGoods} ...${{ store, ctx }} place=${v.place} rows=${comeIn} then="correct the stock" /><//>`}
     ${items.length > 0 && html`<p>Value of the change, at average cost: <strong>${money(sum(items.map(valueOf)), { currency: true })}</strong></p>`}
   <//><//><//>`;
 }

@@ -1,7 +1,7 @@
 import { html } from '../../../shell/kit.mjs';
 import { ReportScreen } from '../../hotel/screens/report-kit.mjs';
 import { payables, purchasesByItem, purchasesBySupplier, valuation } from '../reports.mjs';
-import { numberColumn } from './common.mjs';
+import { billColumn, openBill } from './supplier-bills.mjs';
 import { stockMovement } from './data.mjs';
 
 const keyed = (rows, idOf) => rows.map((row) => ({ ...row, id: idOf(row) }));
@@ -27,7 +27,7 @@ export function StockMovement(props) {
 }
 
 export function Purchases(props) {
-  const load = async (store, range) => { const [s, i] = await Promise.all([purchasesBySupplier(store, range), purchasesByItem(store, range)]); return { suppliers: keyed(s.rows, (r) => r.supplier), items: keyed(i.rows, (r) => r.item), total: s.total, capped: s.capped || i.capped }; };
+  const load = async (store, range) => { const [s, i] = await Promise.all([purchasesBySupplier(store, range), purchasesByItem(store, range)]); return { suppliers: keyed(s.rows, (r) => r.supplier), items: keyed(i.rows, (r) => r.item), total: s.total }; };
   const sums = [money('received', 'Received'), money('returned', 'Sent back'), money('total', 'Total'), money('inputVat', 'VAT in it'), money('net', 'Without VAT')];
   return html`<${ReportScreen} ...${props} name="purchases" title="Purchases" intro="Deliveries, less what was sent back" load=${load}
     figures=${(v) => [{ label: 'Bought', type: 'money', value: v.total.total }, { label: 'VAT in it', type: 'money', value: v.total.inputVat }, { label: 'Without VAT', type: 'money', value: v.total.net }]}
@@ -42,6 +42,6 @@ export function Payables(props) {
   const load = async (store, { date }) => { const v = await payables(store, { date }, props.ctx); return { ...v, rows: keyed(v.rows, (r) => r.supplier), bills: v.rows.flatMap((r) => r.bills.map((bill) => ({ ...bill, name: r.name }))) }; };
   return html`<${ReportScreen} ...${props} by="day" name="payables" title="Owed to suppliers" intro="What was received and not paid, by how late it is" load=${load}
     figures=${(v) => [{ label: 'We owe', type: 'money', value: v.totals.total }, ...AGES.map(([key, label]) => ({ label, type: 'money', value: v.totals[key] }))]}
-    tabs=${[{ id: 'supplier', title: 'By supplier', count: (v) => v.rows.length, sort: '-total', columns: () => [{ key: 'name', title: 'Supplier', wrap: true }, money('total', 'We owe'), ...AGES.map(([key, label]) => money(key, label))], onOpen: (r) => props.navigate('inventory-supplier', { id: r.supplier }), empty: { title: 'Nothing is owed', body: 'Every delivery is paid.' } },
-      { id: 'bill', title: 'By bill', rows: (v) => v.bills, count: (v) => v.bills.length, sort: 'due', columns: () => [{ key: 'name', title: 'Supplier', wrap: true }, numberColumn('Delivery', 'number'), { key: 'invoice', title: 'Their number' }, { key: 'date', title: 'Day', type: 'date' }, { key: 'due', title: 'Due', type: 'date' }, { key: 'age', title: 'How late', value: (r) => ageWords[r.age] }, money('total', 'Total'), money('paid', 'Paid'), money('balance', 'Left to pay')], onOpen: (r) => props.navigate('inventory-receipt', { id: r.id }), empty: { title: 'Nothing is owed', body: 'Every delivery is paid.' } }]} />`;
+    tabs=${[{ id: 'supplier', title: 'By supplier', count: (v) => v.rows.length, sort: '-total', columns: () => [{ key: 'name', title: 'Supplier', wrap: true }, money('total', 'We owe'), ...AGES.map(([key, label]) => money(key, label))], onOpen: (r) => (r.supplier ? props.navigate('inventory-supplier', { id: r.supplier }) : props.navigate('construction-unnamed')), empty: { title: 'Nothing is owed', body: 'Every bill is paid.' } },
+      { id: 'bill', title: 'By bill', rows: (v) => v.bills, count: (v) => v.bills.length, sort: 'due', columns: () => [{ key: 'name', title: 'Supplier', wrap: true }, billColumn, { key: 'invoice', title: 'Their number' }, { key: 'date', title: 'Day', type: 'date' }, { key: 'due', title: 'Due', type: 'date' }, { key: 'age', title: 'How late', value: (r) => ageWords[r.age] }, money('total', 'Total'), money('paid', 'Paid'), money('balance', 'Left to pay')], onOpen: openBill(props.navigate), empty: { title: 'Nothing is owed', body: 'Every bill is paid.' } }]} />`;
 }

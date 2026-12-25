@@ -83,7 +83,7 @@ export function DataTable({ columns, rows, rowKey, caption, onOpen, openLabel = 
   const key = (row, i) => (rowKey ? rowKey(row) : row.id ?? i);
 
   return html`<div class=${`table-block phone-${layout}`}>
-    ${capped && html`<${Notice} tone="wait" title=${`Only the first ${rows.length} rows are here`}>There are more. Choose fewer days or search to see the rest. Totals are left out because they would be wrong.<//>`}
+    ${capped && html`<${Notice} tone="wait" title=${`Only the newest ${rows.length} are here`}>${typeof capped === 'string' ? capped : 'There are older ones.'} Totals are left out, because they would be wrong.<//>`}
     ${layout === 'cards' && html`<label class="sort-by">Sort by <select value=${sort} onChange=${(e) => reorder(e.currentTarget.value)}>
       ${!firstSort && html`<option value="">As listed</option>`}
       ${columns.filter((c) => c.sort !== false).flatMap((c) => ['', '-'].map((way, i) => html`<option value=${`${way}${c.key}`}>${c.title}, ${orderWords(c)[i]}</option>`))}

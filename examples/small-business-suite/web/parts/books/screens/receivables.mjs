@@ -2,7 +2,9 @@ import {
   html, Screen, Button, Checkbox, Choice, Columns, DataTable, DateInput, DateRange, Dialog, Empty, Form, KeyFigure, KeyFigures, Loading, MoneyInput, Notice, Panel, SheetRows, SheetTable, Stack, TextInput,
   useForm, useLoad, useKept, useState, checkMoney, dec, isDay, money, showDate, today,
 } from '../../../shell/kit.mjs';
+import { countOf } from '../../../engine/whole.mjs';
 import { PaperTable } from '../../hotel/screens/paper-table.mjs';
+import { useKeeping } from '../../shared/keep-balances.mjs';
 import { owedColumns, owedPaper } from '../../shared/owed-columns.mjs';
 import { plural, typed } from './common.mjs';
 import { DrawerChoice, DrawerNeeded, useShift } from './drawer.mjs';
@@ -20,8 +22,13 @@ export function ReceivablesScreen({ store, ctx, navigate }) {
   const [date, setDate] = useKept('date', ctx.businessDate);
   const [show, setShow] = useKept('show', 'owing');
   const [printing, setPrinting] = useState(false);
-  const read = useLoad(() => (isDay(date) ? owedAccounts(store, { date }, ctx) : null), [store, date]);
+  const read = useLoad(async () => {
+    if (!isDay(date)) return null;
+    const [owed, everybody] = await Promise.all([owedAccounts(store, { date, all: show === 'all' }, ctx), countOf(store, 'customer')]);
+    return { ...owed, everybody };
+  }, [store, date, show === 'all']);
   const { value } = read;
+  useKeeping(store, ctx, value);
   const rows = value ? value.rows.filter(FITS[show]) : [];
   const owing = value ? value.rows.filter(FITS.owing).length : 0;
   const none = { owing: { title: 'Nobody owes anything', body: 'A stay, a sale or work that is billed and paid later shows here until it is paid.' }, late: { title: 'Nobody is late', body: 'What is owed is not due yet.' }, all: { title: 'No customers yet', body: 'They are added when somebody books, buys on account or gets a quotation.' } }[show];
@@ -30,11 +37,11 @@ export function ReceivablesScreen({ store, ctx, navigate }) {
       <${Choice} label="Show" value=${show} onValue=${setShow} options=${Object.entries(SHOWN).map(([id, label]) => ({ value: id, label }))} /><//>
     <${Loading} of=${read}>${() => value && html`<${Stack}><${NotSeen} hidden=${value.hidden} />
       <${KeyFigures} label="What is owed"><${KeyFigure} label="Owed to the business" type="money" value=${value.totals.owed} note=${plural(owing, 'customer')} /><${KeyFigure} label="Of that, late" type="money" value=${value.totals.late} tone=${dec(value.totals.late).isZero() ? undefined : 'wait'} /><//>
-      <${ListTable} key=${show} caption="Owed by customers" file=${`owed-by-customers-${date}`} columns=${owedColumns(show === 'late' ? null : value.totals)} rows=${rows} capped=${value.capped} outOf=${value.rows.length} elsewhere=${ELSEWHERE[show]} sort=${show === 'all' ? 'name' : '-owed'} onOpen=${(row) => navigate('books-receivable', { id: row.id })} empty=${none} />
+      <${ListTable} key=${show} caption="Owed by customers" file=${`owed-by-customers-${date}`} columns=${owedColumns(show === 'late' ? null : value.totals)} rows=${rows} outOf=${value.everybody} elsewhere=${ELSEWHERE[show]} sort=${show === 'all' ? 'name' : '-owed'} onOpen=${(row) => navigate('books-receivable', { id: row.id })} empty=${none} />
     <//>`}<//>
     ${printing && value && html`<${PrintSheet} name="receivables" ...${{ store, ctx }} title="Owed by customers" onClose=${() => setPrinting(false)}>
       <${SheetRows} rows=${[['Owed at the end of', showDate(date)], ['Shown', SHOWN[show]], ['Customers', String(rows.length)]]} /><${NotSeen} hidden=${value.hidden} />
-      <${PaperTable} columns=${owedPaper()} rows=${rows} totals=${!value.capped} />
+      <${PaperTable} columns=${owedPaper()} rows=${rows} />
     <//>`}
   <//>`;
 }
@@ -113,7 +120,7 @@ const statementColumns = [
 function StatementPaper({ store, ctx, account, range, statement, onClose }) {
   return html`<${PrintSheet} name="statement" ...${{ store, ctx, onClose }} title="Statement of account">
     <${SheetRows} rows=${[['Customer', account.name, 'strong'], account.address && ['Address', account.address], ['Dates', rangeText(range)], ['Balance before', money(statement.opening)]].filter(Boolean)} />
-    <${SheetTable} columns=${statementColumns} rows=${statement.rows} totals=${!statement.capped} />
+    <${SheetTable} columns=${statementColumns} rows=${statement.rows} />
     <${SheetRows} rows=${[[`Amount owed on ${showDate(range.to)}`, php(statement.closing), 'strong']]} />
   <//>`;
 }
@@ -129,7 +136,7 @@ function Statement({ store, ctx, account, navigate, printing, onClose }) {
     <${DateRange} label="Dates" value=${range} onValue=${setRange} />
     <${Loading} of=${read}>${() => value && html`<${Stack}>
       <p>Balance before ${showDate(range.from)}: <strong>${php(value.opening)}</strong></p>
-      <${ListTable} caption="Statement" file=${`statement-${range.from}-to-${range.to}`} columns=${statementColumns} rows=${value.rows} capped=${value.capped} onOpen=${open} empty=${{ title: 'Nothing on these dates', body: 'Choose other dates to see more.' }} />
+      <${ListTable} caption="Statement" file=${`statement-${range.from}-to-${range.to}`} columns=${statementColumns} rows=${value.rows} onOpen=${open} empty=${{ title: 'Nothing on these dates', body: 'Choose other dates to see more.' }} />
       <p>Owed on ${showDate(range.to)}: <strong>${php(value.closing)}</strong></p><//>`}<//>
     ${printing && value && html`<${StatementPaper} ...${{ store, ctx, account, range, onClose }} statement=${value} />`}
   <//><//>`;
@@ -137,12 +144,12 @@ function Statement({ store, ctx, account, navigate, printing, onClose }) {
 
 export function ReceivableScreen({ store, ctx, run, navigate, params }) {
   const read = useLoad(async () => {
-    const { account, hidden, capped } = await owedAccount(store, { id: params.id, date: today() }, ctx);
+    const { account, hidden } = await owedAccount(store, { id: params.id, date: today() }, ctx);
     const parts = partsOf(store, ctx).parts.filter(({ part }) => account?.items.some((item) => item.part === part));
     const takes = parts.filter((source) => store.can('create', source.takes) && (!source.drawer || store.can('create', 'shift')));
     const drawer = takes.some((source) => source.drawer);
     const mine = account && payable(account).filter((item) => takes.some(({ part }) => part === item.part));
-    return { account, hidden, capped, drawer, mine, forCashier: parts.some((source) => source.drawer) && !store.can('create', 'shift'), methods: mine?.length ? await methodsOf(store, drawer) : [] };
+    return { account, hidden, drawer, mine, forCashier: parts.some((source) => source.drawer) && !store.can('create', 'shift'), methods: mine?.length ? await methodsOf(store, drawer) : [] };
   }, [store, params.id]);
   const back = html`<${Button} quiet onClick=${() => navigate('books-receivables')}>All accounts<//>`;
   if (!read.value) return html`<${Screen} title="Customer account"><${Loading} of=${read}>${() => null}<//><//>`;
@@ -151,7 +158,7 @@ export function ReceivableScreen({ store, ctx, run, navigate, params }) {
 }
 
 function AccountPage({ store, ctx, run, navigate, data, back }) {
-  const { account, hidden, capped, mine, methods } = data;
+  const { account, hidden, mine, methods } = data;
   const [asking, show] = useState('');
   const drawer = useShift(store, ctx);
   const takes = mine.length > 0;
@@ -161,7 +168,7 @@ function AccountPage({ store, ctx, run, navigate, data, back }) {
     <${NotSeen} hidden=${hidden} />
     ${(takes ? data.drawer : data.forCashier && payable(account).length > 0) && html`<${DrawerNeeded} ...${{ ctx, drawer, navigate }} />`}
     <${KeyFigures} label="This account"><${KeyFigure} label="Owed now" type="money" value=${account.owed} /><${KeyFigure} label="Of that, late" type="money" value=${account.late} tone=${dec(account.late).cmp(dec(0)) > 0 ? 'wait' : undefined} note=${account.due && `Oldest due ${showDate(account.due)}`} /><//>
-    ${account.items.length > 0 && html`<${Panel} title="Not paid yet"><${DataTable} caption="Not paid yet" columns=${itemColumns} rows=${account.items} rowKey=${(item) => item.key} capped=${capped} onOpen=${(item) => navigate(...item.go)} /><//>`}
+    ${account.items.length > 0 && html`<${Panel} title="Not paid yet"><${DataTable} caption="Not paid yet" columns=${itemColumns} rows=${account.items} rowKey=${(item) => item.key} onOpen=${(item) => navigate(...item.go)} /><//>`}
     <${Statement} ...${{ store, ctx, account, navigate }} printing=${asking === 'print'} onClose=${() => show('')} />
     ${asking === 'collect' && html`<${CollectDialog} ...${{ run, account: { ...account, items: mine }, methods }} drawer=${data.drawer && drawer} onClose=${() => show('')} />`}
   <//><//>`;

@@ -157,12 +157,18 @@ await check('dates', 'the dates of a booking changed before the guest is here, a
   await sees('Arriving early', dialog);
   await button('Change the dates', dialog).click();
   assert.equal(await box('Arrive', dialog).inputValue(), today);
+  assert.equal(await box('Leave', dialog).inputValue(), third, 'who comes early still leaves on the day that was booked');
+  await sees('1 night becomes 2.', dialog);
   await sees('4,480.00', dialog);
   await keep('move-all');
   await save('Save the new dates');
   await settles('4,480.00');
 
   await button('Change dates').click();
+  await box('Arrive', dialog).fill(next);
+  assert.equal(await box('Leave', dialog).inputValue(), fourth, 'opened from the bill, two nights stay two nights');
+  assert.equal(await dialog.getByText(/nights? becomes?/).count(), 0);
+  await box('Arrive', dialog).fill(today);
   await button('Save the new dates', dialog).click();
   await sees('These are the dates it already has.', dialog);
   assert.equal(await box('Approved by', dialog).count(), 0, 'Nobody has to agree before anything is changed.');

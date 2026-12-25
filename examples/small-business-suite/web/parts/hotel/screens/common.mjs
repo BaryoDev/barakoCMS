@@ -19,8 +19,10 @@ export const ROOM_STATE = {
   Cleaning: { label: 'Being cleaned', tone: 'info' },
   OutOfOrder: { label: 'Out of order', tone: 'bad' },
 };
+/** Out of order waits for a repair, not for a cleaner. */
+export const isOut = (room) => room.state === 'OutOfOrder';
 /** Work for housekeeping: a room that is not ready, or one whose guest slept there and stays on. */
-export const needsWork = (room) => !['Clean', 'Inspected'].includes(room.state) || Boolean(room.stayClean);
+export const needsWork = (room) => !['Clean', 'Inspected', 'OutOfOrder'].includes(room.state) || Boolean(room.stayClean);
 export const SOURCES = [
   { value: 'WalkIn', label: 'Walk in' }, { value: 'Phone', label: 'Phone' }, { value: 'Online', label: 'Online' },
   { value: 'Agent', label: 'Agent' }, { value: 'Other', label: 'Other' },
@@ -35,9 +37,9 @@ export const GIVEN_BACK = ['DepositReturn', 'Refund'];
 export const METHOD_KINDS = {
   Cash: 'Cash', Card: 'Card', Cheque: 'Cheque', EWallet: 'E-wallet', BankTransfer: 'Bank transfer', OnCredit: 'On credit', FromDeposit: 'From the deposit', ToRoom: 'To a room',
 };
-const ON_CREDIT = { Payment: 'Charged to account', Refund: 'Taken off the account' };
-/** No money changes hands when a bill goes on account. It comes in later, and is then received on account. */
-export const paymentName = (p) => (p.MethodKind === 'OnCredit' && ON_CREDIT[p.Kind]) || PAYMENT_KINDS[p.Kind] || p.Kind;
+const ON_CREDIT = { Payment: 'Charged to account', OnAccount: 'Charged to account', Refund: 'Taken off the account' };
+/** No money changes hands when a bill goes on account. It comes in later, and is then received on account. The till marks such a payment with isCollected. */
+export const paymentName = (p) => (p.MethodKind === 'OnCredit' && ON_CREDIT[p.Kind]) || (p.isCollected && PAYMENT_KINDS.OnAccount) || PAYMENT_KINDS[p.Kind] || p.Kind;
 export const paidBy = (p) => (p.methodName && p.methodName !== p.MethodKind ? p.methodName : METHOD_KINDS[p.MethodKind] ?? p.MethodKind);
 
 const tag = (map, value) => {
@@ -74,7 +76,7 @@ export const flat = (entry) => ({ ...entry.data, id: entry.id, state: entry.stat
 
 export function useRows(store, type, query) {
   const list = useList(store, type, query);
-  return { ...list, rows: list.rows.map(flat) };
+  return { ...list, rows: list.rows.map(flat), capped: Boolean(list.rows.capped) };
 }
 
 const bySort = (a, b) => (a.Sort ?? 9999) - (b.Sort ?? 9999) || String(a.Code ?? a.Name).localeCompare(String(b.Code ?? b.Name), 'en', { numeric: true });

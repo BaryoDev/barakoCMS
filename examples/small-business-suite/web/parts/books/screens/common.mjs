@@ -1,5 +1,6 @@
 import { useCallback, useLoad, useMemo, useState, dec, parseMoney, showDate } from '../../../shell/kit.mjs';
-import { CASH_CODES } from '../chart.mjs';
+import { usesPart } from '../../shared/owed.mjs';
+import { CASH_CODES, spendingAccounts } from '../chart.mjs';
 import { trialBalance } from '../reports.mjs';
 
 export const KEEPERS = ['Supervisor', 'Bookkeeper'];
@@ -23,8 +24,8 @@ export const typed = (text) => dec(parseMoney(String(text ?? '')).value || 0);
 const ORDER = ['Expense', 'Asset', 'Liability', 'Equity', 'Income'];
 const byKind = (a, b) => ORDER.indexOf(a.Kind) - ORDER.indexOf(b.Kind) || a.Code.localeCompare(b.Code);
 
-/** The accounts and funds a person chooses from. */
-export function useChart(store) {
+/** The accounts and funds a person chooses from. `ctx` says which parts the business uses, for what a voucher can pay. */
+export function useChart(store, ctx = {}) {
   const read = useLoad(async () => {
     const [accounts, funds] = await Promise.all([store.list('account'), store.can('read', 'fund') ? store.list('fund') : []]);
     return { accounts: accounts.map((entry) => entry.data).sort((a, b) => a.Code.localeCompare(b.Code)), funds: funds.map((entry) => entry.data) };
@@ -35,7 +36,7 @@ export function useChart(store) {
   const used = accounts.filter((account) => !account.Inactive);
   const option = (account) => ({ id: account.Code, code: account.Code, title: `${account.Code} ${account.Name}`, sub: account.Group });
   return {
-    ...read, accounts, nameOf, options: used.map(option), spending: [...used].sort(byKind).map(option),
+    ...read, accounts, nameOf, options: used.map(option), spending: spendingAccounts(used, { projects: usesPart(store, ctx, 'construction') }).sort(byKind).map(option),
     cash: used.filter((account) => CASH_CODES.includes(account.Code) || account.Group === 'Cash and bank').map((account) => ({ value: account.Code, label: `${account.Code} ${account.Name}` })),
     funds: funds.filter((fund) => !fund.Inactive).map((fund) => ({ value: fund.Code, label: fund.Name })),
   };
@@ -44,8 +45,8 @@ export function useChart(store) {
 /** What every account holds now by its code, debits less credits. */
 export function useBalances(store) {
   const { value } = useLoad(async () => {
-    const { rows, capped } = await trialBalance(store);
-    return capped ? null : new Map(rows.map((row) => [row.code, dec(row.debit).sub(dec(row.credit))]));
+    const { rows } = await trialBalance(store);
+    return new Map(rows.map((row) => [row.code, dec(row.debit).sub(dec(row.credit))]));
   }, [store]);
   return value;
 }

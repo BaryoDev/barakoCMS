@@ -144,7 +144,9 @@ async function buildJob(before, crowd, luck) {
   const at = (offset) => crowd.worker('rogelio', { day: addDays(TODAY, offset) });
   crowd.as('rogelio');
   const create = (contentType, data) => ({ op: 'create', contentType, id: randomUUID(), data });
+  const hardware = create('supplier', { Name: 'Hardware' });
   await crowd.batch([
+    hardware,
     create('business', { Name: 'Sample Holdings', Kind: 'Office' }),
     create('taxSetting', { EffectiveFrom: '2024-01-01', VatRegistered: true, VatRate: 0.12, PricesIncludeVat: true, SeniorRate: 0.2, PwdRate: 0.2, ServiceRate: 0, RoomShare: 'OwnShare' }),
     create('staff', { Name: 'Rogelio Tampus', Position: 'Owner', UserId: crowd.user.id }),
@@ -176,7 +178,7 @@ async function buildJob(before, crowd, luck) {
   };
   for (let offset = 1 - JOB_DAYS; offset <= 0; offset++) {
     run = at(offset);
-    const buy = async (more) => (await run(construction.addCost, { project, kind: 'Material', description: 'Cement', party: 'Hardware', qty: luck.whole(1, 400) / 10, unit: 'bag', rate: luck.money(3, 480), paidFrom: 'Payable', ...more })).id;
+    const buy = async (more) => (await run(construction.addCost, { project, kind: 'Material', description: 'Cement', supplier: hardware.id, qty: luck.whole(1, 400) / 10, unit: 'bag', rate: luck.money(3, 480), paidFrom: 'Payable', ...more })).id;
     const day = [await buy({ vatRate: VAT }), await buy({ vatRate: VAT, priceIncludesVat: false }), await buy({ vatRate: 0, paidFrom: 'Bank' }), await buy({ vatRate: VAT, qty: 1, rate: luck.half(3, 480), kind: 'Equipment' })];
     if (offset % 3 === 0) await run(construction.reverseCost, { cost: day.splice(luck.whole(0, 3), 1)[0], reason: 'Sent back' });
     kept.costs.push(...day);
@@ -299,7 +301,15 @@ async function everyReport(used, crowd, { job, shop }) {
     for (const part of ['hotel', 'pos']) await keep(part, 'dayReport', { date }, `${part}.dayReport of ${date}`);
     await keep('books', 'trialBalance', { from: date, to: date }, `books.trialBalance of ${date}`);
   }
-  return JSON.parse(JSON.stringify(found));
+  found['inventory.payables'] = toSuppliers(found['inventory.payables']);
+  // Earlier editions said whether a list was cut off. Since 0.3.49 a report is whole or refuses.
+  return JSON.parse(JSON.stringify(found, (key, value) => (key === 'capped' ? undefined : value)));
+}
+
+/** What is owed to the suppliers by name. Since 0.3.52 the report also has what names none, and booksHold compares its total with the books. */
+function toSuppliers({ rows, totals }) {
+  const named = rows.filter((row) => row.supplier);
+  return { rows: named, totals: Object.fromEntries(Object.keys(totals).map((key) => [key, centavos(named, key) / 100])) };
 }
 
 /** Where `is` lacks or changes something of `was`. What is only in `is` is new, and allowed. */
@@ -308,6 +318,23 @@ function changesIn(was, is, path = '') {
   if (is === null || typeof is !== 'object') return [{ path, was, is }];
   const more = Array.isArray(was) && was.length !== is.length ? [{ path: `${path}.length`, was: was.length, is: is.length }] : [];
   return [...more, ...Object.keys(was).flatMap((key) => changesIn(was[key], is[key], `${path}.${key}`))];
+}
+
+/**
+ * What the reports of before say in the words of today, worked out from what was recorded. Two things changed on purpose: since 0.3.49 `paid` of a
+ * booking has the refunds taken off, with `received` for what it was before, and a reduction on a corrected charge names who approved the first one.
+ */
+function inTodaysWords({ reports, entries }) {
+  const said = structuredClone(reports);
+  const sales = said['hotel.salesByBooking'];
+  if (sales.totals.received === undefined) for (const row of [...sales.rows, sales.totals]) Object.assign(row, { received: row.paid, paid: Math.round((row.paid - row.refunds) * 100) / 100 });
+  const lineOf = (id) => entries.folioLine[id]?.data;
+  for (const row of said['hotel.discountRegister'].rows) {
+    let line = lineOf(row.id);
+    while (!line.ApprovedBy && lineOf(line.Replaces)?.DiscountKind === row.kind) line = lineOf(line.Replaces);
+    if (row.approvedBy === '' && line.ApprovedBy) row.approvedBy = entries.staff[line.ApprovedBy].data.Name;
+  }
+  return said;
 }
 
 /** The fields that moved: { 'type.Field': [{ id, was, is }] }. */
@@ -444,6 +471,7 @@ async function booksHold(now, crowd) {
   assert.ok(checked > 10);
   assert.deepEqual([wrong, held('1210')], [[], (await inventory.reports.valuation(store)).total]);
   assert.equal(held('1110'), guests.totals.balance);
+  assert.equal(-held('2010'), (await inventory.reports.payables(store, { date: TODAY }, ctx)).totals.total);
 }
 
 test(`Entries from before the upgrade keep every amount${isRegistered ? '' : ' where the business is not registered for VAT'}`, live, async (t) => {
@@ -479,7 +507,7 @@ test(`Entries from before the upgrade keep every amount${isRegistered ? '' : ' w
   const moved = movedFields(record.entries, await everyEntry(crowd.as('liza'), types));
   for (const name of Object.keys(MAY_MOVE)) delete moved[name];
   await t.test('No old field has another value', () => assert.equal(told(moved), ''));
-  await t.test('The reports of those days are the same', async () => assert.equal(told(Object.groupBy(changesIn(record.reports, await everyReport(now, crowd, record.kept)), ({ path }) => path.split('.').slice(1, 3).join('.'))), ''));
+  await t.test('The reports of those days are the same', async () => assert.equal(told(Object.groupBy(changesIn(inTodaysWords(record), await everyReport(now, crowd, record.kept)), ({ path }) => path.split('.').slice(1, 3).join('.'))), ''));
   for (const [name, finish] of [['job', finishJob], ['shop', finishShop], ['hotel', finishHotel]]) await t.test(`What the ${name} stored can be voided, given back and finished, to the centavo`, () => finish(now, crowd, record.kept[name]));
   await t.test('The books still balance and agree with the bills and the stock', () => booksHold(now, crowd));
 });

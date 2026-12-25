@@ -2,7 +2,7 @@
   "version": 1,
   "package": {
     "name": "small-business-shop",
-    "version": "0.3.49",
+    "version": "0.3.52",
     "title": "Shop till, stock and books",
     "requires": {
       "core": ">=5.0.0"
@@ -4275,6 +4275,77 @@
             }
           ],
           "message": "Somebody may be closing a month at the same moment. Take a turn on the books first, in the same step."
+        }
+      ]
+    },
+    "keptBalance": {
+      "displayName": "Kept balance",
+      "fields": [
+        {
+          "name": "Of",
+          "displayName": "What was added up",
+          "type": "string",
+          "isRequired": true
+        },
+        {
+          "name": "Until",
+          "displayName": "To the end of",
+          "type": "string",
+          "isRequired": true
+        },
+        {
+          "name": "Part",
+          "displayName": "Part, 0 for the first",
+          "type": "int",
+          "isRequired": true,
+          "validationRules": {
+            "min": 0
+          }
+        },
+        {
+          "name": "Parts",
+          "displayName": "How many parts follow",
+          "type": "int"
+        },
+        {
+          "name": "Counts",
+          "displayName": "Entries it was made from",
+          "type": "json"
+        },
+        {
+          "name": "Rows",
+          "displayName": "Balances",
+          "type": "json"
+        },
+        {
+          "name": "Key",
+          "displayName": "Own id",
+          "type": "string",
+          "isRequired": true
+        }
+      ],
+      "uniqueness": [
+        {
+          "name": "OneKey",
+          "fields": [
+            "Key",
+            "Part"
+          ]
+        }
+      ],
+      "rules": [
+        {
+          "name": "dates",
+          "when": "Save",
+          "all": [
+            {
+              "kind": "pattern",
+              "field": "Until",
+              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+              "message": "Write the day as year-month-day."
+            }
+          ],
+          "message": "Check the date."
         }
       ]
     },
@@ -17772,6 +17843,12 @@
           "referenceType": "receipt"
         },
         {
+          "name": "Cost",
+          "displayName": "For this cost of a project only",
+          "type": "reference",
+          "referenceType": "projectCost"
+        },
+        {
           "name": "Reference",
           "displayName": "Reference",
           "type": "string"
@@ -18349,6 +18426,70 @@
             }
           ],
           "message": "That bill is of another supplier, or it is not a delivery."
+        },
+        {
+          "name": "cost-of-its-supplier",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Cost",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Cost}}",
+              "contentType": "projectCost",
+              "field": "Supplier",
+              "as": "written"
+            },
+            {
+              "kind": "count",
+              "contentType": "costSupplier",
+              "where": "Cost={{Cost}};Supplier={{Supplier}}",
+              "as": "named"
+            },
+            {
+              "kind": "value",
+              "value": "{{= ifeq(let.written, Supplier, 1, 0) + let.named }}",
+              "as": "is"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.is",
+              "op": "gt",
+              "value": "0"
+            },
+            {
+              "kind": "field",
+              "field": "PaidFrom",
+              "op": "eq",
+              "value": "Payable",
+              "ref": "{{Cost}}",
+              "contentType": "projectCost"
+            },
+            {
+              "kind": "field",
+              "field": "Reverses",
+              "op": "empty",
+              "value": "",
+              "ref": "{{Cost}}",
+              "contentType": "projectCost"
+            },
+            {
+              "kind": "field",
+              "field": "Receipt",
+              "op": "empty",
+              "value": "",
+              "message": "A payment is for one bill, or for whatever is owed."
+            }
+          ],
+          "message": "That cost is of another supplier, or it is not on account."
         },
         {
           "name": "kind-of-its-method",
@@ -19171,6 +19312,14 @@
         "enabled": true
       }
     },
+    "Bookkeeper/keptBalance": {
+      "create": {
+        "enabled": true
+      },
+      "read": {
+        "enabled": true
+      }
+    },
     "Bookkeeper/location": {
       "read": {
         "enabled": true
@@ -19427,6 +19576,18 @@
         "enabled": true
       }
     },
+    "Cashier/keptBalance": {
+      "read": {
+        "enabled": true,
+        "conditions": {
+          "Of": {
+            "_in": [
+              "tillAccounts"
+            ]
+          }
+        }
+      }
+    },
     "Cashier/location": {
       "read": {
         "enabled": true
@@ -19678,6 +19839,19 @@
       },
       "read": {
         "enabled": true
+      }
+    },
+    "Front desk/keptBalance": {
+      "read": {
+        "enabled": true,
+        "conditions": {
+          "Of": {
+            "_in": [
+              "tillAccounts",
+              "guestLedger"
+            ]
+          }
+        }
       }
     },
     "Front desk/location": {
@@ -20081,6 +20255,14 @@
       }
     },
     "Owner/journal": {
+      "create": {
+        "enabled": true
+      },
+      "read": {
+        "enabled": true
+      }
+    },
+    "Owner/keptBalance": {
       "create": {
         "enabled": true
       },
@@ -20819,6 +21001,14 @@
       }
     },
     "Supervisor/journal": {
+      "create": {
+        "enabled": true
+      },
+      "read": {
+        "enabled": true
+      }
+    },
+    "Supervisor/keptBalance": {
       "create": {
         "enabled": true
       },

@@ -1,4 +1,4 @@
-import { html, Dialog, Form, TextInput, MoneyInput, QuantityInput, SearchPicker, Choice, Columns, checkMoney, checkQuantity, useForm, dec } from '../../../shell/kit.mjs';
+import { html, Dialog, Form, TextInput, MoneyInput, QuantityInput, SearchPicker, Choice, Columns, checkMoney, checkQuantity, parseQuantity, useForm, dec } from '../../../shell/kit.mjs';
 import { addItems } from '../commands.mjs';
 import { Steps, percentOf, php, typed } from './common.mjs';
 import { changeItem, priceSteps } from './estimate-steps.mjs';
@@ -6,6 +6,9 @@ import { changeItem, priceSteps } from './estimate-steps.mjs';
 const COSTS = ['material', 'labour', 'equipment', 'subcontract'];
 const LABELS = { material: 'Materials', labour: 'Labour', equipment: 'Equipment', subcontract: 'Subcontractor' };
 const DIVISIONS = ['General requirements', 'Earthworks', 'Concrete works', 'Masonry', 'Metal works', 'Carpentry', 'Roofing', 'Finishes', 'Doors and windows', 'Electrical', 'Plumbing', 'Site works'];
+// A variation order may take work off. How much may go is checked against what is billed when the client accepts it.
+const leastOf = (isVariation) => (isVariation ? -999999999 : 0);
+const howMuch = ({ qty }) => dec(parseQuantity(qty, { allowNegative: true }).value || 0);
 const BLANK = { from: 'list', unitCost: '', division: '', description: '', unit: '', qty: '', material: '', labour: '', equipment: '', subcontract: '' };
 
 const valuesOf = ({ data }) => ({
@@ -20,7 +23,7 @@ const costsOf = (values, buildUp) => (values.from === 'list'
 /** What one work item comes to, by the same formulas the records use. */
 function priceOf(store, { data }, values, buildUp) {
   const costs = costsOf(values, buildUp);
-  const qty = typed(values.qty);
+  const qty = howMuch(values);
   const priced = store.preview('estimateItem', {
     UnitMaterial: dec(costs.material).toNumber(), UnitLabour: dec(costs.labour).toNumber(), UnitEquipment: dec(costs.equipment).toNumber(), UnitSubcontract: dec(costs.subcontract).toNumber(), Qty: qty.toNumber(),
     OverheadRate: data.OverheadRate, ContingencyRate: data.ContingencyRate, ProfitRate: data.ProfitRate, VatRate: data.VatRate, Stacked: Boolean(data.Stacked),
@@ -32,11 +35,11 @@ export const ratesOf = ({ data }) => ({ overhead: percentOf(data.OverheadRate), 
 
 function check(isVariation) {
   return (values) => {
-    const qty = checkQuantity(values.qty, { required: true, min: isVariation ? undefined : 0 });
+    const qty = checkQuantity(values.qty, { required: true, allowNegative: isVariation, min: leastOf(isVariation) });
     const none = values.from === 'own' && COSTS.every((name) => typed(values[name]).isZero());
     return {
       unitCost: values.from === 'list' && !values.unitCost && 'Choose the work, or write your own cost.', division: !values.division && 'Choose the part of the work.', description: !values.description.trim() && 'Write what the work is.',
-      unit: !values.unit.trim() && 'Write the unit.', qty: qty || (typed(values.qty).isZero() && 'Write how much.'), ...(values.from === 'own' && Object.fromEntries(COSTS.map((name) => [name, checkMoney(values[name])]))), ...(none && { material: 'Write what one unit costs.' }),
+      unit: !values.unit.trim() && 'Write the unit.', qty: qty || (howMuch(values).isZero() && 'Write how much.'), ...(values.from === 'own' && Object.fromEntries(COSTS.map((name) => [name, checkMoney(values[name])]))), ...(none && { material: 'Write what one unit costs.' }),
     };
   };
 }
@@ -67,7 +70,7 @@ export function ItemDialog({ store, run, estimate, item, unitCosts, onClose }) {
     ${values.from === 'own' && html`<${Columns} min=${160}>${COSTS.map((name) => html`<${MoneyInput} key=${name} label=${LABELS[name]} ...${form.field(name)} />`)}<//>`}
     <${TextInput} label="Work, as the client reads it" required ...${form.field('description')} />
     <${Columns} min=${160}>
-      <${QuantityInput} label="How much" required hint=${isVariation ? 'Below zero takes work off the contract.' : undefined} ...${form.field('qty')} /><${TextInput} label="Unit" required placeholder="sq m" ...${form.field('unit')} />
+      <${QuantityInput} label="How much" required min=${leastOf(isVariation)} hint=${isVariation ? 'Below zero takes work off the contract.' : undefined} ...${form.field('qty')} /><${TextInput} label="Unit" required placeholder="sq m" ...${form.field('unit')} />
     <//>
     <${SearchPicker} label="Part of the work" required options=${divisions} create=${{ label: 'Add new part', onCreate: (text) => form.set({ division: text }) }} ...${form.field('division')} />
     <details><summary>Price of one unit: <strong>${php(price.total)}</strong></summary><${Steps} label="Price of one unit" rows=${priceSteps(price, ratesOf(estimate))} /></details>

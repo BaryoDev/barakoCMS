@@ -1,6 +1,6 @@
 // Rooms: which are free, what they cost, how they stand, and closing one for repairs.
 import {
-  addDays, command, create, dayFrom, dayText, dec, eachDay, fail, getOne, isBlank, listAll, later, nowText, today,
+  addDays, command, create, dayFrom, dayText, dec, eachDay, fail, getOne, isBlank, listAll, listSome, later, nowText, today,
 } from './common.mjs';
 import { holdNight, releaseNight } from './history.mjs';
 
@@ -40,13 +40,13 @@ export async function getRoom(store, id, field = 'rooms') {
 
 /** How a room stands now. The store lists the newest first. */
 export async function roomState(store, roomId) {
-  const [newest] = await listAll(store, 'roomState', { where: { Room: roomId }, limit: 1 });
+  const [newest] = await listSome(store, 'roomState', { where: { Room: roomId }, limit: 1 });
   return newest ?? null;
 }
 
 /** How the rooms stand now: { room id: state }. The newest hundred nearly always hold them all; older ones are asked for room by room. */
 export async function roomStates(store) {
-  const [newest, rooms] = await Promise.all([listAll(store, 'roomState', { limit: 100 }), listAll(store, 'room')]);
+  const [newest, rooms] = await Promise.all([listSome(store, 'roomState', { limit: 100 }), listAll(store, 'room')]);
   const found = new Map();
   for (const state of newest) if (!found.has(state.Room)) found.set(state.Room, state);
   const missing = newest.capped ? rooms.filter((room) => !found.has(room.id)) : [];
@@ -117,8 +117,8 @@ export async function blockRoom(store, input, ctx) {
 export async function unblockRoom(store, input, ctx) {
   const room = await getOne(store, 'room', input.room, 'Choose a room.', 'room');
   const from = later(dayFrom(input.from, 'from', 'first'), today(ctx));
-  const held = await listAll(store, 'roomNight', { where: { Room: room.id, Hold: 'Maintenance' }, state: 'Held' });
-  const nights = held.filter((n) => n.Night >= from && (isBlank(input.to) || n.Night < input.to));
+  const held = await listAll(store, 'roomNight', { where: { Room: room.id, Hold: 'Maintenance', Night: { gte: from } }, state: 'Held' });
+  const nights = held.filter((n) => isBlank(input.to) || n.Night < input.to);
   if (nights.length === 0) fail(`Room ${room.Code} is not closed on those days.`, 'from');
   return command(ctx, nights.map((n) => releaseNight(ctx, n)), { id: room.id, room: room.id, nights: nights.length });
 }

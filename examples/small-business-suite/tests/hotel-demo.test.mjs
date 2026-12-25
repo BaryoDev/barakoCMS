@@ -85,7 +85,8 @@ test('Every report over the two weeks has rows and agrees with the others', asyn
   assert.equal(rooms.nightsSold, rooms.byType.reduce((sum, r) => sum + r.nightsSold, 0));
   const [discounts, agents, sources, voids] = await Promise.all([discountRegister(store, range), agentCommission(store, range), bookingsBySource(store, range), voidRegister(store, range)]);
   for (const [name, list] of Object.entries({ discounts, agents, sources, voids })) assert.ok(list.rows.length > 0, name);
-  assert.ok([sales, rooms, discounts, agents, sources, voids].every((r) => r.capped === false));
+  // A list that was cut off gives no report at all: see hotel-cut-off.test.mjs.
+  assert.ok([sales, rooms, discounts, agents, sources, voids].every((r) => !r.capped));
 });
 
 test('Building it again for the same day gives the same entries', async () => {

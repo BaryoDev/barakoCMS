@@ -62,7 +62,7 @@ await check('books-final', 'a voucher of a closed shift cannot be voided, and th
 }, own);
 
 await check('books-left-out', 'days left out of a closed month are listed until the month is opened again', async (at) => {
-  const { go, box, button, sees, keep, main, because, dialog, page } = at;
+  const { go, box, button, sees, keep, main, because, dialog, page, pick } = at;
   const last = await page.evaluate(() => { const [y, m] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date()).split('-').map(Number); return new Date(Date.UTC(y, m - 1, 0)).toISOString().slice(0, 10); });
   await go('#books-months');
   await sees('Months');
@@ -77,6 +77,7 @@ await check('books-left-out', 'days left out of a closed month are listed until 
   await box('What').fill('Late cement');
   await box('Quantity').fill('2');
   await box('Price of one').fill('250');
+  await pick('Bought from', 'Mabini Hardware');
   await button('Post the cost').click();
   await sees(/Late cement/);
   await go('#books-months');

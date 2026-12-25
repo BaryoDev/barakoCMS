@@ -12,7 +12,7 @@ export function Reorder({ store, ctx, run, navigate }) {
   return html`<${Loading} of=${read}>${() => (read.value.lists.places.length === 0 ? html`<${Page} title="What to buy"><${NoPlaces} navigate=${navigate} /><//>` : html`<${ReorderForm} ...${{ store, ctx, run, navigate }} ...${read.value} />`)}<//>`;
 }
 
-function ReorderForm({ store, ctx, run, navigate, rows, lists, costs, lastSupplier, waiting, capped }) {
+function ReorderForm({ store, ctx, run, navigate, rows, lists, costs, lastSupplier, waiting }) {
   const [printing, setPrinting] = useState(false);
   const mayApprove = store.can('transition', 'purchaseOrder', 'Approve');
   const added = (extra) => extra.filter((id) => !rows.some((r) => r.item === id)).map((id) => lists.items.find((i) => i.id === id)).filter(Boolean)
@@ -53,8 +53,7 @@ function ReorderForm({ store, ctx, run, navigate, rows, lists, costs, lastSuppli
   const add = (item) => { if (!lines.some((line) => line.id === item.id)) form.set({ extra: [...form.values.extra, item.id] }); focusLine(item.id); };
   const file = lines.map((line) => ({ ...line, supplierName: nameIn(lists.suppliers, line.supplier) }));
   return html`<${Page} title="What to buy" sub="Items at or under the number you call low, less what is already on order"
-    more=${html`<${Button} icon="print" disabled=${lines.length === 0} onClick=${() => setPrinting(true)}>Print<//><${CsvExport} name=${`reorder-list-${ctx.businessDate}`} columns=${paper} rows=${file} capped=${capped} />`}>
-    ${capped && html`<${Notice} tone="wait" title="Not everything could be read">There are too many entries. Check an item before you order it.<//>`}
+    more=${html`<${Button} icon="print" disabled=${lines.length === 0} onClick=${() => setPrinting(true)}>Print<//><${CsvExport} name=${`reorder-list-${ctx.businessDate}`} columns=${paper} rows=${file} />`}>
     <${Wide}><${Form} form=${form} hotkey="F9" submitLabel=${orders === 0 ? 'Make the orders' : `Make ${plural(orders, 'order')}, ${money(totalOf(chosen), { currency: true })}`}><${Stack}>
       ${lines.length === 0 && html`<${Empty} title="Nothing needs to be bought" body="Every item is above the number you call low, or already on order. You can still add one below." />`}
       ${groups.map((supplier) => {

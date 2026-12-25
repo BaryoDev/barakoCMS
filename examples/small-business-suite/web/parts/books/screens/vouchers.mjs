@@ -135,7 +135,7 @@ function VatToClaim({ form, tax }) {
 
 /** Money out: who, what for, from where. The journal entry is made with it. */
 export function VoucherForm({ store, ctx, run, navigate }) {
-  const chart = useChart(store);
+  const chart = useChart(store, ctx);
   const form = useForm({
     draft: 'books-voucher', initial: { date: ctx.businessDate, payee: '', purpose: '', paidFrom: CODES.cash, reference: '', inputVat: '', fund: '', lines: [oneLine('1')] },
     check: checkVoucher,

@@ -84,7 +84,7 @@ await check('books-closed', 'a closed month refuses an entry until the owner reo
 });
 
 await check('books-days', 'a month lists the days still to post before it is closed', async (at) => {
-  const { go, button, box, sees, keep, page, dialog, main, because } = at;
+  const { go, button, box, sees, keep, page, dialog, main, because, pick } = at;
   const today = await page.evaluate(() => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date()));
   await go('#books-post');
   await main.getByText('Nothing new to post').first().waitFor();
@@ -104,6 +104,7 @@ await check('books-days', 'a month lists the days still to post before it is clo
   await box('Date of the cost').fill(lastMonth(today));
   await box('What').fill('Gravel, late delivery');
   await box('Price of one').fill('1500');
+  await pick('Bought from', 'Mabini Hardware');
   await button('Post the cost').click();
   await page.getByText('Gravel, late delivery posted, PHP 1,500.00').waitFor();
   await go('#books-months');

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ACCOUNTS, CODES } from '../web/parts/books/chart.mjs';
+import { ACCOUNTS, CODES, spendingAccounts } from '../web/parts/books/chart.mjs';
 import * as books from '../web/parts/books/commands.mjs';
 import * as reports from '../web/parts/books/reports.mjs';
 import { daysLeft, postWholeDay } from '../web/parts/books/screens/posting.mjs';
@@ -251,4 +251,14 @@ test('Days of a closed month that are not in the books are listed, marked as clo
   assert.deepEqual(rows, [{ date: '2026-01-20', closed: true, parts: ['Projects'], total: 500 }, { date: '2026-02-03', closed: false, parts: ['Projects'], total: 200 }]);
   assert.deepEqual((await business.do(postWholeDay, { date: '2026-02-03' })).parts, ['Projects']);
   assert.equal((await daysLeft(store, { from: '2026-02-01', to: '2026-02-28' }, { ...business.ctx, tenant: null })).length, 0);
+});
+
+test('A voucher offers the costs of projects only in a business that has projects', async () => {
+  const { store } = await newBusiness();
+  const accounts = (await store.list('account')).map(({ data }) => data);
+  const groups = (projects) => new Set(spendingAccounts(accounts, { projects }).map((account) => account.Group));
+  assert.ok(groups(true).has('Project costs'));
+  assert.ok(groups(false).size > 3);
+  assert.equal(groups(false).has('Project costs'), false);
+  assert.equal(spendingAccounts(accounts, { projects: true }).length - spendingAccounts(accounts, { projects: false }).length, 6);
 });

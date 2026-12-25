@@ -36,7 +36,7 @@ export function BudgetTable({ value, file = 'budget-and-cost', figures = true })
     ${figures && html`<${KeyFigures} label="Budget and cost">${budgetFigures(value).map((figure) => html`<${KeyFigure} key=${figure.label} ...${figure} />`)}<//>`}
     <p class="hint">${value.hasVat && 'Without VAT. '}"Better or worse" is the budget for the work billed so far less what was spent. Below zero means the work cost more than planned.</p>
     ${value.unassigned.total !== 0 && html`<${Notice} tone="wait">Some costs name no work item. They are on the last line.<//>`}
-    <${ListTable} file=${file} caption="Budget against actual cost" columns=${budgetColumns} rows=${rows} capped=${value.capped} onOpen=${setShown} empty=${{ title: 'No budget yet', body: 'The budget comes from the quotation the client accepts.' }} />
+    <${ListTable} file=${file} caption="Budget against actual cost" columns=${budgetColumns} rows=${rows} onOpen=${setShown} empty=${{ title: 'No budget yet', body: 'The budget comes from the quotation the client accepts.' }} />
     ${shown && html`<${KindDialog} row=${shown} onClose=${() => setShown(null)} />`}
   <//>`;
 }

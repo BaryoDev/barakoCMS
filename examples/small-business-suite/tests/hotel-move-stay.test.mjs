@@ -25,7 +25,7 @@ test('A stay moves to later dates of the same length and keeps its deposit', asy
   assert.deepEqual([shown.Arrival, shown.Departure], [day(10), day(12)]);
   const last = await hotel.lastNote();
   assert.equal(last.action, 'Dates changed');
-  assert.match(last.detail, /12 Mar.* to 14 Mar.*, was 5 Mar.* to 7 Mar/);
+  assert.match(last.detail, /12 Mar 2026 to 14 Mar 2026, was 5 Mar 2026 to 7 Mar 2026/);
   assert.equal(await hotel.book({ from: 3, nights: 2 }).then(() => 'free'), 'free', 'the old nights are free again');
 });
 
@@ -161,4 +161,22 @@ test('Many bookings are read together, and one that moved far away still has all
   const found = Object.fromEntries(rows.map((r) => [r.id, [r.Arrival, r.nights, r.charges]]));
   assert.deepEqual([found[booking], found[other]], [[day(1), 3, 3360], [day(60), 3, 3360]]);
   assert.deepEqual([rows[0].id, rows.at(-1).id], [other, booking], 'the newest arrival is first');
+});
+
+test('A booking that moved and was then cancelled, or not used, shows the dates it had last', async () => {
+  const { bill, pastBookings } = await import('../web/parts/hotel/reports.mjs');
+  const hotel = await Hotel.open();
+  const cancelled = await hotel.book({ from: 10, nights: 3 });
+  await hotel.do('moveStay', { booking: cancelled, arrival: day(20), departure: day(22) });
+  await hotel.do('cancelBooking', { booking: cancelled, reason: 'Changed their mind' });
+  const missed = await hotel.book({ rooms: ['102'], from: 5, nights: 2 });
+  await hotel.do('moveStay', { booking: missed, arrival: day(0), departure: day(1) });
+  await hotel.do('markNoShow', { booking: missed, reason: 'Did not come' });
+  const { rows } = await pastBookings(hotel.store);
+  const listed = Object.fromEntries(rows.map((r) => [r.id, [r.state, r.Arrival, r.Departure]]));
+  assert.deepEqual(listed, { [cancelled]: ['Cancelled', day(20), day(22)], [missed]: ['NoShow', day(0), day(1)] });
+  const { booking } = await bill(hotel.store, { booking: cancelled });
+  assert.deepEqual([booking.Arrival, booking.Departure], [day(20), day(22)]);
+  const inRange = async (from, to) => (await pastBookings(hotel.store, { from: day(from), to: day(to) })).rows.map((r) => r.id);
+  assert.deepEqual([await inRange(9, 12), await inRange(19, 21)], [[], [cancelled]]);
 });

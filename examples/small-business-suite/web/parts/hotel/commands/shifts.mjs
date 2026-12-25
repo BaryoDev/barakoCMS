@@ -1,4 +1,5 @@
-import { ZERO, amountFrom, command, create, dayFrom, dec, fail, getOne, isBlank, listAll, nowText, numberFrom, peso, stored, today, transition } from './common.mjs';
+import { ZERO, amountFrom, command, create, dayFrom, dec, fail, flat, getOne, isBlank, nowText, numberFrom, peso, stored, today, transition } from './common.mjs';
+import { CLOSED_SHIFT, stillIn } from '../../../engine/still-in.mjs';
 import { note } from './approvals.mjs';
 import { mayGive } from '../../shared/approval.mjs';
 import { drawerFigures } from '../../shared/drawer.mjs';
@@ -36,11 +37,12 @@ export async function openShift(store, input, ctx) {
   if (cashier && me && cashier.id !== me.id) fail(`A shift is opened by the person who works in it. Ask ${cashier.Name} to sign in.`, 'cashier');
   if (!cashier?.UserId) fail(NOT_LINKED, 'cashier');
   if (cashier.Inactive) fail(`${cashier.Name} is marked as having left in the staff list, so no shift is opened in that name. The owner can change that in Setup, Staff.`, 'cashier');
-  const [same] = await listAll(store, 'shift', { where: { Drawer: drawer }, state: 'Open' });
+  const open = (await stillIn(store, 'shift', { state: 'Open', ended: CLOSED_SHIFT })).map(flat);
+  const same = open.find((shift) => shift.Drawer === drawer);
   if (same) fail(`Drawer ${drawer} already has an open shift, ${same.Number || 'number follows'}. Close it first.`, 'drawer');
   const businessDate = isBlank(input.businessDate) ? today(ctx) : dayFrom(input.businessDate, 'businessDate', 'business');
   // A shift for late entries of an earlier day stands beside the one of today. The night shift does not: it is closed first.
-  const mine = await listAll(store, 'shift', { where: { Cashier: cashier.id }, state: 'Open' });
+  const mine = open.filter((shift) => shift.Cashier === cashier.id);
   const own = mine.find((shift) => shift.BusinessDate === businessDate || (businessDate === today(ctx) && !isLateShift(shift)));
   if (own) fail(`You already have an open shift at drawer ${own.Drawer}, ${own.Number || 'number follows'}. Close it first.`, 'drawer');
   const id = ctx.id();
@@ -68,8 +70,7 @@ export async function closeShift(store, input, ctx) {
   if (shift.state !== 'Open') fail(`${shift.Number ? `Shift ${shift.Number}` : 'This shift, number follows,'} is already closed.`, 'shift');
   const me = await staffOf(store, ctx);
   if (me && me.id !== shift.Cashier && !mayGive(me)) fail('This is the shift of somebody else. Ask them to close it, or the owner or a supervisor.', 'shift');
-  const { payments, capped, ...figures } = await drawerFigures(store, shift);
-  if (capped) fail('This shift has too many payments to add up here. Ask the owner for help.', 'shift');
+  const { payments, capped: _, ...figures } = await drawerFigures(store, shift);
   const counted = { cash: cashCounted(input.counted?.cash, input.count, 'cash', 'The cash counted') };
   for (const name of ['card', 'cheque', 'other']) counted[name] = amountFrom(input.counted?.[name], name, 'The amount counted');
   if (counted.cash.cmp(0) < 0) fail('The cash counted cannot be below zero.', 'cash');

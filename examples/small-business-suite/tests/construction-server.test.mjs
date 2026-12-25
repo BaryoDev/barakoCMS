@@ -12,7 +12,9 @@ import { balanceSheet, incomeStatement, trialBalance } from '../web/parts/books/
 import * as commands from '../web/parts/construction/commands.mjs';
 import * as reports from '../web/parts/construction/reports.mjs';
 import { driver, inBooks, journalOf, packageDocument, refusedByStore, taxSettings } from './books-helper.mjs';
-import { approvedVariation, rawEntry, rawProgress, signedProject } from './construction-helper.mjs';
+import { paySupplier } from '../web/parts/inventory/commands.mjs';
+import { payables, supplierStatement } from '../web/parts/inventory/reports.mjs';
+import { approvedVariation, hardware, rawEntry, rawProgress, signedProject } from './construction-helper.mjs';
 
 const { SUITE_SERVER, SUITE_USER = 'admin', SUITE_PASSWORD = '' } = process.env;
 const live = { skip: SUITE_SERVER ? false : 'SUITE_SERVER is not set' };
@@ -82,7 +84,7 @@ test('The computed prices, the variation and the postings are the same on the se
   const { project, items, estimate } = await signedProject(business, { rates, items: [{ division: 'Concrete works', description: 'Footing', unit: 'cu m', qty: 12.5, material: 4410, labour: 800, equipment: 455 }] });
   assert.equal((await reports.estimateSheet(store, { estimate })).totals.total, 95965.13);
   await approvedVariation(business, project, [{ division: 'Concrete works', description: 'Less footing', unit: 'cu m', qty: -2.5, material: 4410, labour: 800, equipment: 455 }]);
-  await business.do(commands.addCost, { project, workItem: items[0], kind: 'Material', description: 'Cement', qty: 100, unit: 'bag', rate: 280, vatRate: 0.12, paidFrom: 'Payable' });
+  await business.do(commands.addCost, { project, workItem: items[0], kind: 'Material', description: 'Cement', qty: 100, unit: 'bag', rate: 280, vatRate: 0.12, paidFrom: 'Payable', supplier: await hardware(business.store) });
   const { id: worker } = await business.do(commands.addWorker, { name: 'Pedro Ramos', dayRate: 750 });
   await business.do(commands.addLabourDay, { project, rows: [{ worker, workItem: items[0] }] });
   await business.do(commands.billProgress, { project, percents: [{ item: items[0], percent: 50 }] });
@@ -144,6 +146,41 @@ test('What was posted is never edited, not even by the administrator of the serv
     assert.match(await answer.text(), /never edited/, JSON.stringify(change));
     assert.deepEqual((await store.get(id)).data, data);
   }
+});
+
+test('What a project buys on account is owed to its supplier, an old cost gets one once, and the server holds both and the way to pay', live, async () => {
+  const { business, store } = await start();
+  const date = business.ctx.businessDate;
+  const { project, items: [a] } = await signedProject(business, { terms: { retentionRate: 0, advanceRate: 0 } });
+  const id = () => crypto.randomUUID();
+  const make = (contentType, data) => ({ op: 'create', contentType, id: id(), data });
+  const [yard, transfer] = [make('supplier', { Name: `Rental yard ${id()}`, TermsDays: 15 }), make('payMethod', { Name: `North bank ${id()}`, Kind: 'BankTransfer', Sort: 1 })];
+  await store.batch([yard, transfer], { key: id() });
+  const owedTo = async (supplier) => (await payables(store, { date }, business.ctx)).rows.find((row) => row.supplier === supplier)?.total ?? 0;
+  const [nobody, supplier] = [await owedTo(''), yard.id];
+
+  const { id: rent } = await business.do(commands.addCost, { project, kind: 'Equipment', description: 'Mixer', rate: 900, paidFrom: 'Payable', supplier });
+  const old = make('projectCost', { Project: project, Kind: 'Material', ...date0(date), Description: 'Gravel', Party: 'Somebody', Qty: 1, Unit: 'lot', Rate: 250, VatRate: 0, PriceIncludesVat: true, PaidFrom: 'Payable' });
+  await store.batch([old], { key: id() });
+  assert.deepEqual([await owedTo(supplier), await owedTo('') - nobody], [900, 250]);
+  const other = await hardware(store);
+  const pays = (Supplier, Cost) => [make('supplierPayment', { Supplier, Cost, Method: transfer.id, MethodKind: 'BankTransfer', Amount: 1, Seq: 9, ...date0(date), PaidAt: business.ctx.now.toISOString() })];
+  await refusedByStore(store, pays(other, rent), 422, /another supplier/);
+  await refusedByStore(store, pays(supplier, old.id), 422, /another supplier/);
+  await refusedByStore(store, [make('costSupplier', { Cost: rent, Supplier: other, DueDate: date })], 422, /already names its supplier/);
+  await business.do(commands.nameSupplier, { costs: [old.id], supplier });
+  await refusedByStore(store, [make('costSupplier', { Cost: old.id, Supplier: other, DueDate: date })], 409, /./);
+  assert.deepEqual([await owedTo(supplier), await owedTo('') - nobody], [1150, 0]);
+  for (const [cost, amount] of [[rent, 400], [rent, 500], [old.id, 250]]) await business.do(paySupplier, { supplier, cost, amount, method: transfer.id });
+  assert.equal(await owedTo(supplier), 0);
+  assert.deepEqual((await supplierStatement(store, { supplier })).rows.map((row) => row.amount), [900, 250, -400, -500, -250]);
+
+  await business.do(commands.billProgress, { project, percents: [{ item: a, percent: 100 }] });
+  const [billing] = await store.list('projectEntry', { where: { Project: project, Kind: 'Progress' } });
+  await refusedByStore(store, [rawEntry(project, 3, { Kind: 'Collection', Pays: billing.id, Collected: 1, MethodKind: 'Cash', Method: transfer.id }, date)], 422, /not that of the method/);
+  const { id: entry } = await business.do(commands.collect, { project, amount: 100, method: transfer.id });
+  assert.equal((await store.get(entry)).data.Method, transfer.id);
+  await business.do(commands.cancelEntry, { entry, reason: 'Wrong' });
 });
 
 test('An item added while the quotation is being sent never leaves a signed total that is not the sum', live, async () => {

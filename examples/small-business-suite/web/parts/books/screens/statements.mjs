@@ -69,7 +69,7 @@ export function FundsReport({ store, ctx }) {
   return html`<${ReportPage} ...${{ store, ctx }} title="Fund activities" sub="For a non-profit: what each fund began with, received, spent and still holds." name="fund-activities" load=${(range) => activitiesByFund(store, range)}
     paper=${(value) => html`<${SheetTable} columns=${fundColumns} rows=${value.funds} />${value.funds.map((fund) => html`<${SheetRows} key=${fund.code} rows=${onPaper(fund.name, fundDetail(fund))} />`)}`}>
     ${(value, { file }) => html`<${Stack}>
-      <${ListTable} file=${file} caption="Funds" columns=${fundColumns} rows=${value.funds} rowKey=${(fund) => fund.code} capped=${value.capped} empty=${{ title: 'No fund had money on these days', body: 'Add funds under Accounts, then name the fund on a voucher or an entry.' }} />
+      <${ListTable} file=${file} caption="Funds" columns=${fundColumns} rows=${value.funds} rowKey=${(fund) => fund.code} empty=${{ title: 'No fund had money on these days', body: 'Add funds under Accounts, then name the fund on a voucher or an entry.' }} />
       ${value.funds.map((fund) => html`<${Statement} key=${fund.code} title=${fund.name} rows=${fundDetail(fund)} />`)}
     <//>`}
   <//>`;

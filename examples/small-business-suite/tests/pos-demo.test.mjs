@@ -56,3 +56,12 @@ test('The same day always gives the same store', async () => {
   assert.ok(first.length > 400);
   assert.deepEqual(first, second);
 });
+
+test('Today the sample store has a payment by GCash in an open shift, so Setup can show why it stays', async () => {
+  const { store } = await build();
+  const open = (await store.list('shift', { state: 'Open' })).map((shift) => shift.id);
+  assert.equal(open.length, 2);
+  const paid = (await store.list('payment', { where: { BusinessDate: TODAY } })).filter(({ data }) => open.includes(data.Shift));
+  assert.ok(paid.length > 5, `${paid.length} payments today`);
+  assert.ok(paid.some(({ data }) => data.MethodKind === 'EWallet'));
+});

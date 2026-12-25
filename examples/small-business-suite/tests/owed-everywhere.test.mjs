@@ -47,7 +47,7 @@ test('Every place that says what a customer owes says the same', async () => {
 test('A guest of a company is found by the company and by their own name', async () => {
   const { shop, customer } = await customerOfAll();
   const nameless = await shop.add('customer', { LastName: 'Office', Company: 'Sample Elementary School' });
-  const { rows } = await owedAccounts(shop.store, { date: DAY }, shop.ctx());
+  const { rows } = await owedAccounts(shop.store, { date: DAY, all: true }, shop.ctx());
   const names = Object.fromEntries(rows.map((row) => [row.id, row.name]));
   assert.deepEqual([names[customer], names[nameless]], ['Lim Trading, Ana Lim', 'Sample Elementary School, Office']);
 });

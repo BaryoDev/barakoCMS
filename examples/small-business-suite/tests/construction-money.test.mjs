@@ -4,10 +4,11 @@ import assert from 'node:assert/strict';
 import { CODES } from '../web/parts/books/chart.mjs';
 import { trialBalance } from '../web/parts/books/reports.mjs';
 import * as commands from '../web/parts/construction/commands.mjs';
+import { waysToPay } from '../web/parts/construction/ways-to-pay.mjs';
 import { advanceNotice } from '../web/parts/construction/commands/estimates.mjs';
 import * as reports from '../web/parts/construction/reports.mjs';
 import { newBusiness, refusedByStore } from './books-helper.mjs';
-import { approvedVariation, rawEntry, rawProgress, signedProject } from './construction-helper.mjs';
+import { approvedVariation, hardware, rawEntry, rawProgress, signedProject } from './construction-helper.mjs';
 
 const terms = (advanceRate, recoveryRate, retentionRate = 0.1) => ({ terms: { advanceRate, recoveryRate, retentionRate } });
 const less = (qty) => [{ itemNo: 'C', division: 'Site works', description: 'Less fill', unit: 'cu m', qty: -qty, material: 1000 }];
@@ -226,14 +227,14 @@ test('The owner opens a closed project again, with a reason, and nobody else doe
   await does(commands.releaseRetention);
   await pay();
   await does(commands.closeProject);
-  await assert.rejects(() => does(commands.addCost, { kind: 'Other', description: 'Late bill', rate: 500, paidFrom: 'Payable' }), /Closed|closed/);
+  await assert.rejects(async () => does(commands.addCost, { kind: 'Other', description: 'Late bill', rate: 500, paidFrom: 'Payable', supplier: await hardware(store) }), /Closed|closed/);
   await assert.rejects(() => does(commands.reopenProject), /reason/);
   store.user = { ...store.user, roles: ['Supervisor'] };
   await assert.rejects(() => business.do(commands.reopenProject, { project, reason: 'Late bill' }), /Forbidden/);
   store.user = { ...store.user, roles: ['Owner'] };
   await does(commands.reopenProject, { reason: 'Late bill' });
   assert.equal((await now()).state, 'Completed');
-  await does(commands.addCost, { kind: 'Other', description: 'Late bill', rate: 500, paidFrom: 'Payable' });
+  await does(commands.addCost, { kind: 'Other', description: 'Late bill', rate: 500, paidFrom: 'Payable', supplier: await hardware(store) });
   await does(commands.closeProject);
 });
 
@@ -281,4 +282,30 @@ test('A payment is not dated before the billing it pays', async () => {
   await refusedByStore(store, [await early(billing.id)], 422, /billing of 2026-03-20/);
   await refusedByStore(store, [await early(undefined)], 422, /names the billing/);
   await does(commands.collect, { amount: 100, method: 'Cheque', date: '2026-03-20' });
+});
+
+test('A payment of a project is taken by the ways to pay of the business, and keeps the one that was chosen', async () => {
+  const { items: [a, b], project, does, bill, business, store } = await job(terms(0));
+  const way = (Name, Kind, more) => ({ op: 'create', contentType: 'payMethod', id: crypto.randomUUID(), data: { Name, Kind, Sort: 1, ...more } });
+  const [north, south, account, old] = [way('North bank', 'BankTransfer', { NeedsReference: true }), way('South bank', 'BankTransfer', { Sort: 2 }), way('Charge to account', 'OnCredit'), way('Old wallet', 'EWallet', { Inactive: true })];
+  await bill([[a, 50], [b, 50]]);
+  // The list is still empty, so the five kinds stand for it.
+  assert.deepEqual((await waysToPay(store)).map(({ name }) => name), ['Cash', 'Cheque', 'Bank transfer', 'E-wallet', 'Card']);
+  await does(commands.collect, { amount: 100, method: 'Cheque' });
+  await store.batch([north, south, account, old]);
+  assert.deepEqual((await waysToPay(store)).map(({ name }) => name), ['North bank', 'South bank']);
+  await assert.rejects(() => does(commands.collect, { amount: 100, method: north.id }), /reference number of the North bank payment/);
+  await assert.rejects(() => does(commands.collect, { amount: 100, method: account.id }), /way it was paid/);
+  await assert.rejects(() => does(commands.collect, { amount: 100, method: old.id }), /way it was paid/);
+  const { id } = await does(commands.collect, { amount: 100, method: south.id });
+  const { data } = await store.get(id);
+  assert.deepEqual([data.Method, data.MethodKind], [south.id, 'BankTransfer']);
+  const { rows } = await reports.contractLedger(store, { project });
+  assert.deepEqual(rows.filter((row) => row.kind === 'Collection').map((row) => row.methodName), ['', 'South bank']);
+  // The way to pay may be another kind by the time the payment is cancelled.
+  await store.update(south.id, { ...south.data, Kind: 'Cheque' });
+  await does(commands.cancelEntry, { entry: id, reason: 'Wrong' });
+  const seq = (await store.list('projectEntry', { where: { Project: project } })).length + 1;
+  const [billing] = await store.list('projectEntry', { where: { Project: project, Kind: 'Progress' } });
+  await refusedByStore(store, [rawEntry(project, seq, { Kind: 'Collection', Pays: billing.id, Collected: 1, MethodKind: 'Cash', Method: north.id }, business.ctx.businessDate)], 422, /not that of the method/);
 });

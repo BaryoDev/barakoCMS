@@ -120,15 +120,15 @@ test('Every change that takes money off or gives up a booking leaves a note, wit
   // One of two is a senior: 1,120.00 is 1,000.00 without VAT. Half of it, 500.00, loses 60.00 VAT and 100.00 discount: 160.00 a night.
   assert.deepEqual(await notes(hotel), [
     ['Discount given', 'Senior, 4 charges: PHP 640.00 off', ''],
-    ['Stay made longer', 'Until 7 Mar, was 6 Mar. PHP 1,920.00 more', ''],
-    ['Stay made shorter', 'Until 6 Mar, was 7 Mar. PHP 1,920.00 less', ''],
-    ['Room taken off', 'Room 102, 2 nights from 4 Mar. PHP 1,920.00 less. Reason: Friend stays home', ''],
+    ['Stay made longer', 'Until 7 Mar 2026, was 6 Mar 2026. PHP 1,920.00 more', ''],
+    ['Stay made shorter', 'Until 6 Mar 2026, was 7 Mar 2026. PHP 1,920.00 less', ''],
+    ['Room taken off', 'Room 102, 2 nights from 4 Mar 2026. PHP 1,920.00 less. Reason: Friend stays home', ''],
     // 1,008.00 is 900.00 without VAT: 450.00 loses 54.00 and 90.00, so 864.00 a night in place of 960.00.
     ['Price changed', 'Room 101, 2 nights: price Low season. PHP 192.00 less. Reason: Low season', ''],
     ['Discount taken off', '2 charges. PHP 288.00 more', ''],
     ['Discount given', 'Promo, 2 charges: PHP 201.60 off. Reason: Opening offer', 'Sol Cruz'],
-    ['Booking cancelled', '4 Mar to 6 Mar. PHP 1,814.40 less. Reason: Ill', ''],
-    ['No show', '2 Mar to 3 Mar. PHP 2,240.00 less. Reason: Never came', ''],
+    ['Booking cancelled', '4 Mar 2026 to 6 Mar 2026. PHP 1,814.40 less. Reason: Ill', ''],
+    ['No show', '2 Mar 2026 to 3 Mar 2026. PHP 2,240.00 less. Reason: Never came', ''],
   ].map(([action, detail, by]) => [action, detail, by]));
 });
 

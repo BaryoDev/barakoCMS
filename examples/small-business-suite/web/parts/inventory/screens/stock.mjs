@@ -1,4 +1,5 @@
 import { html, Button, Choice, CsvExport, DateInput, KeyFigure, KeyFigures, Loading, Notice, Select, Stack, StatusTag, Tabs, matchOptions, showDate, qty, sum, useLoad, useKept, useState } from '../../../shell/kit.mjs';
+import { useKeeping } from '../../shared/keep-balances.mjs';
 import { NoPlaces, Page, PlaceSelect, asOptions, below, nameIn, plural, useNarrow } from './common.mjs';
 import { readStock } from './data.mjs';
 import { Filters } from './filters.mjs';
@@ -36,6 +37,7 @@ export function Stock({ store, ctx, run, navigate }) {
   const narrow = useNarrow();
   const past = date && date < ctx.businessDate ? date : undefined;
   const read = useLoad(() => readStock(store, { location: location || undefined, date: past }), [store, location, past]);
+  useKeeping(store, ctx, read.value);
   const value = read.value;
   const inCategory = (value?.rows ?? []).filter((r) => !category || r.categoryId === category);
   const low = inCategory.filter((r) => r.isLow);
@@ -51,7 +53,7 @@ export function Stock({ store, ctx, run, navigate }) {
     more=${html`${mayMove && html`<${Button} onClick=${() => navigate('inventory-count')}>Count stock<//>`}<${Button} icon="print" disabled=${!value} onClick=${() => setDialog('print')}>Print<//>${store.can('create', 'item') && html`<${Button} icon="plus" disabled=${!value} onClick=${() => setDialog('item')}>New item<//>`}`}>
     <${Loading} of=${read}>${() => places.length === 0 ? html`<${NoPlaces} navigate=${navigate} />` : html`<${Stack}>
       <${SuggestedPrices} ...${{ store, ctx, run }} />
-      <${Filters} find=${find} setFind=${setFind} chosen=${[placeName, category && nameIn(value.categories, category), past && `at the end of ${showDate(past, 'short')}`].filter(Boolean).join(', ')} tools=${html`<${CsvExport} name=${`stock-list-${past ?? ctx.businessDate}`} columns=${withUnit(columns)} rows=${rows} capped=${value.capped} />`}>
+      <${Filters} find=${find} setFind=${setFind} chosen=${[placeName, category && nameIn(value.categories, category), past && `at the end of ${showDate(past, 'short')}`].filter(Boolean).join(', ')} tools=${html`<${CsvExport} name=${`stock-list-${past ?? ctx.businessDate}`} columns=${withUnit(columns)} rows=${rows} />`}>
         <${PlaceSelect} all places=${places} value=${location} onValue=${setLocation} />
         <${Select} label="Category" value=${category} onValue=${setCategory} options=${[{ value: '', label: 'All categories' }, ...asOptions(value.categories)]} />
         <${DateInput} label="As it stood on" max=${ctx.businessDate} value=${date || ctx.businessDate} onValue=${setDate} />
@@ -62,12 +64,12 @@ export function Stock({ store, ctx, run, navigate }) {
       <${Tabs} label="Figures" value=${tab} onValue=${setTab} tabs=${[{ id: 'many', title: 'How many' }, { id: 'worth', title: 'What it is worth' }]}>
         <${Stack}>
           ${tab === 'worth' && html`<${KeyFigures} label="Value"><${KeyFigure} label="Value at cost" type="money" value=${sum(rows.map((r) => r.value))} note=${placeName} /><${KeyFigure} label="Value at price" type="money" value=${sum(rows.map((r) => r.priceValue))} note="What it would sell for" /><//>`}
-          <${ShortTable} key=${tab} caption=${`Stock, ${placeName}`} columns=${columns} rows=${rows} capped=${value.capped} sort="name" openLabel="Open the stock card of" onOpen=${(r) => navigate('inventory-item', { id: r.id, location })}
+          <${ShortTable} key=${tab} caption=${`Stock, ${placeName}`} columns=${columns} rows=${rows} sort="name" openLabel="Open the stock card of" onOpen=${(r) => navigate('inventory-item', { id: r.id, location })}
             empty=${find ? { title: 'Nothing matches', body: 'Type less, or check the spelling.' } : show === 'all' ? { title: 'No items are kept in stock yet', body: 'Add an item, or turn on "Keep stock" for one you have.' } : { title: show === 'low' ? 'Nothing is low' : 'Nothing is below zero', body: 'Choose All to see every item.' }} />
         <//>
       <//>
     <//>`}<//>
-    ${dialog === 'print' && html`<${StockPrint} ...${{ store, ctx, rows, placeName, date: past ?? ctx.businessDate, capped: value.capped }} onClose=${() => setDialog('')} />`}
+    ${dialog === 'print' && html`<${StockPrint} ...${{ store, ctx, rows, placeName, date: past ?? ctx.businessDate }} onClose=${() => setDialog('')} />`}
     ${dialog === 'item' && html`<${ItemDialog} ...${{ store, ctx, run }} onClose=${() => setDialog('')} />`}
   <//>`;
 }

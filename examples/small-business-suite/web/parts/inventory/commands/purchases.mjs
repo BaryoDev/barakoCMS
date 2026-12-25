@@ -7,6 +7,7 @@ import {
 import { bringIn, openLevels, placeFor, takeOut } from './stock.mjs';
 import { balanceDue, supplierBills } from '../payables.mjs';
 import { isDay } from '../../../shell/dates.mjs';
+import { vatInCost, withoutVat } from '../../shared/item-cost.mjs';
 import { findMethod } from '../../shared/pay-methods.mjs';
 
 const TOO_MANY = 'This is too many items for one delivery. Save it as two deliveries.';
@@ -96,7 +97,7 @@ async function orderLines(store, orderId) {
 /** VAT is on a line only when both sides are registered and the goods are not exempt. */
 export async function vatFor(store, tax, supplier, items) {
   const exempt = new Set(has(store, 'itemTerms') ? (await listAll(store, 'itemTerms')).filter((row) => row.Vat !== 'Vatable').map((row) => row.Item) : []);
-  return Object.fromEntries([...items.keys()].map((id) => [id, tax.VatRegistered && supplier.ChargesVat && !exempt.has(id) ? tax.VatRate : 0]));
+  return Object.fromEntries([...items.keys()].map((id) => [id, vatInCost(tax, exempt.has(id) ? 'Exempt' : 'Vatable', { chargesVat: Boolean(supplier.ChargesVat) })]));
 }
 
 /**
@@ -143,10 +144,11 @@ async function deliveryLine({ store, ctx, supplier, place, items, levels, includ
   const unit = from ? { name: from.Unit, factor: from.Factor } : await unitOf(store, item, line.unit);
   const qty = qtyFrom(line.qty);
   if (from && qty.cmp(from.left) > 0 && isBlank(line.overReason)) fail(`Only ${qtyText(from.left)} of ${item.Name} is still to come. Say why more is accepted.`, 'overReason');
-  const usual = dec(item.Cost ?? 0).mul(unit.factor).toNumber();
+  // A cost on the item or on the order has the VAT in it. A bill that adds the VAT writes it without.
+  const usual = withoutVat(from ? from.UnitCost ?? 0 : dec(item.Cost ?? 0).mul(unit.factor), includesVat ? 0 : vat[item.id]).round(4).toNumber();
   const step = create('receiptLine', ctx.id(), {
     Receipt: receipt, OrderLine: from?.id, Supplier: supplier.id, Item: item.id, Location: place.id, BusinessDate: today(ctx), Unit: unit.name, Factor: unit.factor,
-    Qty: qty.toNumber(), UnitCost: costOf(line.unitCost ?? from?.UnitCost ?? usual, item), AmountOff: discountFrom(line.amountOff),
+    Qty: qty.toNumber(), UnitCost: costOf(line.unitCost ?? usual, item), AmountOff: discountFrom(line.amountOff),
     PriceIncludesVat: includesVat || !(vat[item.id] > 0), VatRate: vat[item.id], TaxSetting: vat[item.id] > 0 ? tax.id : undefined, OverReason: line.overReason,
     Lot: textFrom(line.lot), ExpiresOn: expiryFrom(line.expiresOn, item),
   });
@@ -203,8 +205,9 @@ export async function returnToSupplier(store, input, ctx) {
 }
 
 /**
- * { supplier, method, amount, reference, bank, chequeNumber, receipt, fromDrawer, note }. More than what is owed needs `advance: true`. Two people
- * cannot pay one bill at the same moment: both payments would take the same place in the account, and the server gives a place only once.
+ * { supplier, method, amount, reference, bank, chequeNumber, receipt, cost, fromDrawer, note }: `receipt` or `cost` names the one bill it is for.
+ * More than what is owed needs `advance: true`. Two people cannot pay one bill at the same moment: both payments would take the same place in the
+ * account, and the server gives a place only once.
  */
 export async function paySupplier(store, input, ctx) {
   const supplier = await supplierOf(store, input.supplier);
@@ -220,12 +223,13 @@ export async function paySupplier(store, input, ctx) {
   // The report of the shift counts the money, so the payment has the day of the shift.
   const date = input.fromDrawer ? (await store.get(ctx.shift))?.data.BusinessDate ?? today(ctx) : today(ctx);
   const bills = await supplierBills(store, { supplier: supplier.id });
-  const owed = input.receipt ? bills.rows.find((row) => row.id === input.receipt)?.balance ?? ZERO : balanceDue(bills);
+  const bill = input.receipt ?? input.cost;
+  const owed = bill ? bills.rows.find((row) => row.id === bill)?.balance ?? ZERO : balanceDue(bills);
   if (amount.cmp(owed) > 0 && !input.advance) fail(`Only ${peso(owed)} is owed. Tick "advance" to pay ahead.`, 'amount');
   const seq = (await listAll(store, 'supplierPayment', { where: { Supplier: supplier.id } })).reduce((top, row) => Math.max(top, row.Seq ?? 0), 0) + 1;
   const step = create('supplierPayment', ctx.id(), {
     Supplier: supplier.id, Method: method.id, MethodKind: method.Kind, Amount: stored(amount), Seq: seq, BusinessDate: date, Period: monthOf(date), PaidAt: nowText(ctx), Shift: input.fromDrawer ? ctx.shift : undefined,
-    Receipt: input.receipt, Reference: input.reference, Bank: input.bank, ChequeNumber: input.chequeNumber, Note: input.note,
+    Receipt: input.receipt, Cost: input.cost, Reference: input.reference, Bank: input.bank, ChequeNumber: input.chequeNumber, Note: input.note,
   });
   return command(ctx, [step], { id: step.id, balance: stored(owed.sub(amount)) });
 }

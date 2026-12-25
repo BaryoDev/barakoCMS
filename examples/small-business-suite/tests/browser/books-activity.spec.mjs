@@ -24,6 +24,8 @@ await check('activity-hotel', 'discounts, cancellations and no-shows of the hote
   const { box, main, keep, page } = at;
   // The setup of the tax rates has no page of its own, so it must not look like a link.
   await box('What was done').selectOption({ label: 'Tax and discount rates set' });
+  // That row is in the whole list too, so the others have to be gone first.
+  await main.locator('tbody tr').filter({ hasNotText: 'Tax and discount rates set' }).first().waitFor({ state: 'detached' });
   await main.locator('tbody').getByText('Tax and discount rates set').first().waitFor();
   assert.equal(await main.locator('tbody').getByRole('button').count(), 0, 'a row without a page looks like a link');
   await box('What was done').selectOption({ label: 'Anything' });

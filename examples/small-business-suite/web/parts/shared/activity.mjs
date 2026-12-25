@@ -4,11 +4,15 @@ import { rangeOf } from '../hotel/reports/reading.mjs';
 import { Reading } from './activity-reading.mjs';
 import { billOf, saleOf } from './activity-hotel.mjs';
 import { SOURCES } from './activity-sources.mjs';
+import { askedBy } from './approval.mjs';
 
 const APPROVED = {
   Bill: 'money off a bill', Refund: 'a refund', DepositReturn: 'a deposit given back', CheckOut: 'leaving with an amount open', CreditLimit: 'charging to account', Credit: 'a sale on account', Discount: 'a lower price at the till',
   Return: 'goods taken back', Cancel: 'giving up a sale', LateShift: 'a shift of another day', ProjectCost: 'a large project cost', StockValue: 'an unusual cost of goods', Voucher: 'a large payment',
 };
+
+// What an earlier edition called it, and what it is called now.
+const RENAMED = { 'Shift closed with a difference': 'Shift closed over or short' };
 
 /** The same day, or the next one for work after midnight. */
 const isOn = (date, at) => [date, addDays(date, 1)].includes(dayOf(at));
@@ -23,8 +27,9 @@ export async function activity(store, options) {
   ]);
   const seen = found.flat();
   const heads = await headsOf(reading, notes.map((note) => note.SubjectId));
+  const agreed = await reading.byId('approval', notes.map((note) => note.Approval), approvals);
   const said = notes.map((note) => ({
-    id: note.id, at: note.At, date: dayOf(note.At), staff: note.Staff, action: note.Action, subject: note.Subject, detail: note.Detail, reason: note.Reason, approvedBy: note.ApprovedBy, ...headOf(reading, note, heads),
+    id: note.id, at: note.At, date: dayOf(note.At), staff: askedBy(note, agreed.get(note.Approval)), action: RENAMED[note.Action] ?? note.Action, subject: note.Subject, detail: withAmount(note, seen), reason: note.Reason, approvedBy: note.ApprovedBy, ...headOf(reading, note, heads),
   }));
   const alone = seen.filter((row) => !notes.some((note) => row.isNote(note) && isOn(row.date, note.At)));
   const told = await onlyApproved(reading, { approvals, notes, seen });
@@ -34,7 +39,16 @@ export async function activity(store, options) {
   const words = String(options.search ?? '').trim().toLowerCase();
   const rows = all.filter((row) => (!options.staff || row.staff === options.staff) && (!options.action || row.action === options.action))
     .filter((row) => !words || [row.subject, row.detail, row.name, row.action].some((text) => text.toLowerCase().includes(words)));
-  return { ...range, rows, actions: [...new Set(all.map((row) => row.action))].sort(), capped: reading.capped };
+  return { ...range, rows, actions: [...new Set(all.map((row) => row.action))].sort() };
+}
+
+const hasAmount = (text) => /\d\.\d\d(?!\d|%)/.test(text);
+
+/** A note that says "10% off" or only the goods is told with the amount that its entry has. */
+function withAmount(note, seen) {
+  const detail = note.Detail ?? '';
+  const amount = hasAmount(detail) ? null : seen.find((row) => row.amount && row.isNote(note) && isOn(row.date, note.At))?.amount;
+  return amount ? [detail.replace(/\.$/, ''), peso(amount)].filter(Boolean).join(', ') : detail;
 }
 
 /** An approval that nothing else in the list names: for something that is not listed by itself, or agreed to and never used. */

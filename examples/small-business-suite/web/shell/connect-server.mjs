@@ -1,5 +1,6 @@
 import { ApiStore } from '../engine/api-store.mjs';
 import { OfflineStore, dependsOn, idsOf } from '../engine/offline-store.mjs';
+import { CLOSED_SHIFT, stillIn } from '../engine/still-in.mjs';
 import { IndexedDbPersistence, MemoryPersistence, StoreError } from '../engine/local-store.mjs';
 import { followBusiness, canKeep, TIME_ZONE } from './connect.mjs';
 import { session, drafts } from './session.mjs';
@@ -76,7 +77,7 @@ async function lookAgain(store, key, ctx) {
 }
 
 async function openShifts(store) {
-  const [shifts, staff] = await Promise.all([store.list('shift', { state: 'Open' }), store.list('staff').catch(() => [])]);
+  const [shifts, staff] = await Promise.all([stillIn(store, 'shift', { state: 'Open', ended: CLOSED_SHIFT }), store.list('staff').catch(() => [])]);
   return shifts.map(({ id, data }) => ({ id, day: data.BusinessDate, label: [data.Drawer, staff.find((one) => one.id === data.Cashier)?.data.Name, data.BusinessDate].filter(Boolean).join(', ') }));
 }
 

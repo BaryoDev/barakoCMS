@@ -94,7 +94,7 @@ await check('day', 'a senior sale, a return, the shift and the report of the day
     const slot = main.getByLabel(field);
     if (await slot.count() === 0) continue;
     const said = await slot.locator('xpath=ancestor::div[contains(@class,"field")]').innerText();
-    await slot.fill(said.match(/say ([\d,.]+)\./)[1]);
+    await slot.fill(said.match(/add up to ([\d,.]+)\./)[1]);
   }
   await keep('count');
   await button('Close the shift', main).click();

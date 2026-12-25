@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { listAll } from '../web/parts/inventory/commands/common.mjs';
 import * as stock from '../web/parts/inventory/commands.mjs';
+import { costsToCompare } from '../web/parts/inventory/item-costs.mjs';
 import { paperName } from '../web/parts/inventory/screens/adjustments.mjs';
 import * as data from '../web/parts/inventory/screens/data.mjs';
 import { adjustWithNote, postCountWithNote } from '../web/parts/inventory/screens/together.mjs';
@@ -40,8 +41,8 @@ test('A delivery at another cost changes neither the cost nor the price of the i
   const { newCosts } = await import('../web/parts/inventory/screens/new-costs.mjs');
   const shop = await shopWith();
   const { id } = await receive(shop, [shop.line('milk', 5, { unitCost: 60, amountOff: 50 })]);
-  const { rows: receipts } = await data.readReceipts(shop.store);
-  const rows = newCosts(receipts.find((row) => row.id === id), receipts);
+  const { receipt } = await data.readReceiptWithBacks(shop.store, id);
+  const rows = newCosts(receipt, await costsToCompare(shop.store, receipt));
   assert.equal(rows.length, 1);
   assert.deepEqual([rows[0].cost, rows[0].price, Number(rows[0].markup), Number(rows[0].otherPrice)], [50, 120, 140, 62.5]);
   const milk = await shop.entry(shop.items.milk);
@@ -69,6 +70,14 @@ test('A delivery line keeps its lot number and expiry date, and what goes back t
 
   const { rows } = await data.readExpiry(shop.store, DAY);
   assert.deepEqual(rows.map((row) => [row.lot, row.days, row.qty, row.onHand]), [['L-78', 4, 3, 16], ['L-77', 26, 3, 16]], 'the first to expire on top, less what went back');
+});
+
+test('Goods delivered now with a date long past are on the list, and goods that came and expired long ago are not', async () => {
+  const shop = await shopWith();
+  await receive(shop, [shop.line('milk', 5, { unitCost: 96, lot: 'OLD-NOW', expiresOn: '2020-01-10' }), shop.line('milk', 3, { unitCost: 96, lot: 'GOOD', expiresOn: '2099-01-10' })]);
+  const lotsOn = async (day) => (await data.readExpiry(shop.store, day)).rows.map((row) => row.lot);
+  assert.deepEqual(await lotsOn(DAY), ['OLD-NOW', 'GOOD']);
+  assert.deepEqual(await lotsOn('2030-01-10'), ['GOOD']);
 });
 
 test('An expiry date that is no day of the calendar is refused, in the program and by the rules of the store', async () => {

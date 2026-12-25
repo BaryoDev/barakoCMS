@@ -28,7 +28,7 @@ export function StatementDialog({ store, ctx, customer, onClose }) {
     <${Loading} of=${read}>${() => s && html`<${Stack}>
       <${KeyFigures} label="Account"><${KeyFigure} label="Owed before these days" value=${s.opening} type="money" /><${KeyFigure} label="Owed now" value=${s.closing} type="money" /><//>
       <${Row}><${Button} main icon="print" onClick=${() => setPrinting(true)}>Print the statement<//><${CsvExport} name="statement" columns=${columns} rows=${s.rows} /><//>
-      <${DataTable} caption="Statement" columns=${columns} rows=${s.rows} capped=${s.capped} empty=${{ title: 'Nothing on account on these days', body: 'What is charged to an account and paid later shows here.' }} />
+      <${DataTable} caption="Statement" columns=${columns} rows=${s.rows} empty=${{ title: 'Nothing on account on these days', body: 'What is charged to an account and paid later shows here.' }} />
     <//>`}<//>
   <//><//>`;
 }

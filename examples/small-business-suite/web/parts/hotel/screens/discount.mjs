@@ -3,7 +3,7 @@ import { above } from './common.mjs';
 
 const BY_LAW = ['Senior', 'PWD', 'Athlete'];
 export const isByLaw = (kind) => BY_LAW.includes(kind);
-export const noDiscount = { group: 'None', kind: 'None', people: '1', entitled: '1', cards: [], way: 'percent', percentOff: '', amountOff: '', promo: false };
+export const noDiscount = { group: 'None', kind: 'None', people: '1', entitled: '1', cards: [], percentOff: '', amountOff: '', promo: false };
 
 const CARD = { Senior: 'Senior citizen ID number', PWD: 'PWD ID number', Athlete: 'Athlete ID number' };
 const cardsOf = (v) => Array.from({ length: Math.min(20, Math.max(1, Number(v.entitled) || 1)) }, (_, i) => v.cards[i] ?? { id: '', name: '' });
@@ -16,7 +16,8 @@ export function checkDiscount(v) {
   if (v.kind === 'None') return '';
   if (!isByLaw(v.kind)) {
     if (!v.kind) return 'Choose the kind of discount.';
-    return v.way === 'percent' ? checkQuantity(v.percentOff, { required: true, min: 0, max: 100, places: 2 }) : checkMoney(v.amountOff, { required: true, min: 0 });
+    if (!v.percentOff && !v.amountOff) return 'Fill in the percent, the amount, or both.';
+    return checkQuantity(v.percentOff, { min: 0, max: 100, places: 2 }) || checkMoney(v.amountOff, { min: 0 });
   }
   const count = checkQuantity(v.people, { required: true, min: 1, places: 0 }) || checkQuantity(v.entitled, { required: true, min: 1, places: 0 });
   if (count) return count;
@@ -31,8 +32,8 @@ export function checkDiscount(v) {
 export function toDiscount(v, { draft = false } = {}) {
   if (v.kind === 'None' || !v.kind) return null;
   if (!isByLaw(v.kind)) {
-    const given = v.way === 'percent' ? { percentOff: v.percentOff || '0', amountOff: '' } : { percentOff: '', amountOff: v.amountOff || '0' };
-    return { kind: v.kind, ...given };
+    const [percentOff, amountOff] = draft ? [readable(v.percentOff), checkMoney(v.amountOff) ? '0' : v.amountOff] : [v.percentOff, v.amountOff];
+    return { kind: v.kind, percentOff: percentOff || (amountOff ? '' : '0'), amountOff: amountOff || '' };
   }
   const cards = cardsOf(v);
   const byLaw = {
@@ -67,13 +68,11 @@ export function DiscountFields({ value, onValue, error, label = 'Discount', each
       <${Checkbox} label="The guest also has a promo" hint="The two are not added together. The guest gets the lower price." value=${v.promo} onValue=${(promo) => set({ promo })} />
       ${v.promo && html`<${QuantityInput} label="Promo, percent off" unit="%" places=${2} min="0" max="100" required value=${v.percentOff} onValue=${(percentOff) => set({ percentOff })} />`}`}
     ${v.group === 'Other' && html`
-      <${Columns} min=${200}>
-        <${Select} label="Kind of discount" value=${v.kind} onValue=${(kind) => set({ kind })} options=${[
-          { value: 'Promo', label: 'Promo' }, { value: 'Manual', label: 'Agreed with the guest' }, { value: 'Athlete', label: 'National athlete' }]} />
-        ${!isByLaw(v.kind) && html`<${Choice} label="Taken off as" value=${v.way} onValue=${(way) => set({ way })} options=${[{ value: 'percent', label: 'Percent' }, { value: 'amount', label: 'Amount' }]} />`}
-        ${!isByLaw(v.kind) && (v.way === 'percent'
-          ? html`<${QuantityInput} label="Percent off" name="discount" unit="%" places=${2} min="0" max="100" required value=${v.percentOff} onValue=${(percentOff) => set({ percentOff })} error=${error} />`
-          : html`<${MoneyInput} label=${`Amount off each ${each}`} name="discount" min="0" required value=${v.amountOff} onValue=${(amountOff) => set({ amountOff })} error=${error} />`)}
-      <//>`}
+      <${Select} label="Kind of discount" value=${v.kind} onValue=${(kind) => set({ kind })} options=${[
+        { value: 'Promo', label: 'Promo' }, { value: 'Manual', label: 'Agreed with the guest' }, { value: 'Athlete', label: 'National athlete' }]} />
+      ${!isByLaw(v.kind) && html`<div><${Columns} min=${140}>
+        <${QuantityInput} label="Percent off" name="discount" unit="%" places=${2} min="0" max="100" value=${v.percentOff} onValue=${(percentOff) => set({ percentOff })} error=${error} />
+        <${MoneyInput} label=${`Amount off each ${each}`} min="0" value=${v.amountOff} onValue=${(amountOff) => set({ amountOff })} /><//>
+        <p class="hint">Fill in one of them, or both: the percent is taken off first, then the amount from what is left.</p></div>`}`}
   <//>`;
 }

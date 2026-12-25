@@ -2,10 +2,10 @@
 import { html, SheetRows, Stack, dec, money, showDate, showTime } from '../../../shell/kit.mjs';
 import { PaperTable } from '../../hotel/screens/paper-table.mjs';
 import { ReportPrint } from '../../hotel/screens/report-kit.mjs';
-import { isBlank } from '../../inventory/commands/common.mjs';
+import { NOT_FOUND, isBlank } from '../../inventory/commands/common.mjs';
 import { isMoneyBack, methodName } from '../commands/money.mjs';
 import { discountOf } from '../commands/pricing.mjs';
-import { DISCOUNT_KINDS, NO_NUMBER, PAYMENT_KINDS, above, customerName, named, stateOf } from './common.mjs';
+import { DISCOUNT_KINDS, NO_NUMBER, above, customerName, named, paymentName, stateOf } from './common.mjs';
 import { totalRows } from './sell-parts.mjs';
 
 /** Columns that are empty on every row only take up room, most of all on a phone. */
@@ -30,7 +30,7 @@ const NOTE_ON_SCREEN = [
   { key: 'Reason', title: 'Why', wrap: true }, { key: 'by', title: 'Who', wrap: true, value: (n) => sentence(n.by, agreedBy(n)) },
 ];
 const payment = (methods) => [
-  { key: 'Number', title: 'Payment', value: (p) => p.Number ?? 'Not sent yet' }, { key: 'PaidAt', title: 'Time', type: 'datetime' }, { key: 'Kind', title: 'What', value: (p) => PAYMENT_KINDS[p.Kind] ?? p.Kind },
+  { key: 'Number', title: 'Payment', value: (p) => p.Number ?? 'Not sent yet' }, { key: 'PaidAt', title: 'Time', type: 'datetime' }, { key: 'Kind', title: 'What', value: paymentName },
   { key: 'Method', title: 'Paid by', value: (p) => methodName(methods, p) },
   { key: 'Amount', title: 'Amount', type: 'money', value: (p) => (isMoneyBack(p) ? dec(p.Amount).neg() : p.Amount) }, { key: 'Tendered', title: 'Received', type: 'money' }, { key: 'Change', title: 'Change', type: 'money' }, { key: 'Reference', title: 'Reference', value: (p) => [p.Reference, p.ChequeNumber, p.Bank, p.Note].filter(Boolean).join(', ') },
 ];
@@ -48,13 +48,13 @@ export function factsOf(data, cashier, nameOf) {
   const { sale, customer, owed, lines } = data;
   const ids = [...new Set(lines.filter((l) => l.DiscountIds).map((l) => `${DISCOUNT_KINDS[l.DiscountKind]} ID ${l.DiscountIds}${l.DiscountNames ? `, ${l.DiscountNames}` : ''}`))];
   return [
-    ['Status', data.pending ? 'Waiting to be sent' : stateOf(sale)], ['Customer', customerName(customer) || sale.CustomerName || 'Walk-in'], ['Cashier', cashier], ['Shift', data.shiftNumber ?? NO_NUMBER],
+    ['Status', data.pending ? 'Waiting to be sent' : stateOf(sale)], ['Customer', customerName(customer) || sale.CustomerName || (sale.Customer ? NOT_FOUND : 'Walk-in')], ['Cashier', cashier], ['Shift', data.shiftNumber ?? NO_NUMBER],
     sale.ApprovedBy && ['Approved by', nameOf(sale.ApprovedBy)], sale.DueDate && ['To be paid by', showDate(sale.DueDate)], above(owed) && ['Still owed', money(owed, { currency: true })], ids.length > 0 && ['Discount', ids.join('; ')], sale.Label && ['Held as', sale.Label],
     sale.DeliverTo && ['Deliver to', sale.DeliverTo], sale.DeliverTo && sale.DeliverOn && ['Deliver on', showDate(sale.DeliverOn)], sale.DeliverTo && sale.DeliveryNote && ['Instruction', sale.DeliveryNote],
   ].filter(Boolean);
 }
 
-const endOf = (sale, nameOf) => ({ Voided: `Voided ${showTime(sale.VoidedAt)} by ${nameOf(sale.VoidedBy) || 'a supervisor'}. ${sale.VoidReason}`, Cancelled: `Dropped before it was paid. ${sale.EndReason}` })[sale.state];
+const endOf = (sale, nameOf) => ({ Voided: `Voided ${showTime(sale.VoidedAt)}, approved by ${nameOf(sale.VoidedBy) || 'a supervisor'}. ${sale.VoidReason}`, Cancelled: `Dropped before it was paid. ${sale.EndReason}` })[sale.state];
 
 export function SalePaper({ store, ctx, data, methods, cashier, nameOf, onClose }) {
   const { sale, lines, payments, notes } = data;

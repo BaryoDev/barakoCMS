@@ -5,21 +5,21 @@ import { staffOf } from '../../hotel/commands/rooms.mjs';
 import { returnToSupplier } from '../commands.mjs';
 import { listAll } from '../commands/common.mjs';
 import { Page, above, linesText, runNumbered, NO_NUMBER, named, numberColumn } from './common.mjs';
-import { readReceipts } from './data.mjs';
+import { readReceiptWithBacks } from './data.mjs';
 import { LineList, Wide, toNextBox } from './lines.mjs';
 import { PriceDialog } from './price-dialog.mjs';
+import { costsToCompare } from '../item-costs.mjs';
 import { newCosts } from './new-costs.mjs';
 import { ReceiptTag } from './receipts.mjs';
 import { Signatures } from './order.mjs';
 
 async function readReceipt(store, id) {
-  const { rows } = await readReceipts(store);
-  const receipt = rows.find((row) => row.id === id);
-  if (!receipt) return null;
+  const read = await readReceiptWithBacks(store, id);
+  if (!read) return null;
+  const { receipt, backs } = read;
   const units = await listAll(store, 'itemUnit');
-  const mine = new Set(receipt.lines.map((line) => line.id));
   const ordered = receipt.Order ? new Map((await store.list('purchaseLine', { where: { Order: receipt.Order } })).map((line) => [line.id, line.data.Qty])) : new Map();
-  return { receipt: { ...receipt, lines: receipt.lines.map((line) => ({ ...line, ordered: ordered.get(line.OrderLine) ?? null })) }, backs: rows.filter((row) => row.isReturn && row.lines.some((line) => mine.has(line.ReturnOf))), units: units.filter((unit) => !unit.Inactive), costs: newCosts(receipt, rows) };
+  return { receipt: { ...receipt, lines: receipt.lines.map((line) => ({ ...line, ordered: ordered.get(line.OrderLine) ?? null })) }, backs, units: units.filter((unit) => !unit.Inactive), costs: receipt.isReturn ? [] : newCosts(receipt, await costsToCompare(store, receipt)) };
 }
 
 /** The columns only a delivery with lot numbers or expiry dates has. */
@@ -42,6 +42,7 @@ export function Receipt({ store, ctx, run, navigate, params }) {
   if (!read.value) return html`<${Page} title="Delivery" more=${back}>${read.loading || read.error ? html`<${Loading} of=${read}>${() => null}<//>` : html`<${Notice} tone="wait" title="This delivery is not here">It may belong to another business.<//>`}<//>`;
   const { backs, costs, units } = read.value;
   const receipt = shown(read.value.receipt);
+  const mixed = costs.filter((row) => row.isMixed);
   const canReturn = !receipt.isReturn && store.can('create', 'receipt') && receipt.lines.some((line) => above(line.canGoBack));
   // On a return these are the centavos that the rounded cost of one leaves over.
   const cut = (line) => !receipt.isReturn && above(line.AmountOff);
@@ -53,13 +54,14 @@ export function Receipt({ store, ctx, run, navigate, params }) {
   return html`<${Page} title=${receipt.isReturn ? `Sent back ${receipt.Number || '(number follows)'}` : named('Delivery', receipt.Number)} sub=${html`${receipt.supplierName} <${ReceiptTag} receipt=${receipt} />`}
     more=${html`${back}<${Button} icon="print" onClick=${() => setOpen('print')}>Print<//>${receipt.Order && html`<${Button} onClick=${() => navigate('inventory-order', { id: receipt.Order })}>Open order ${receipt.orderNumber}<//>`}${canReturn && html`<${Button} icon="undo" onClick=${() => setOpen('back')}>Send back or correct<//>`}`}>
     <${Stack}>
-      <${Facts} items=${[['Day', showDate(receipt.BusinessDate)], ['Their number', receipt.SupplierInvoice || 'Not written'], ['Place', receipt.place], !receipt.isReturn && ['To be paid by', showDate(receipt.DueDate)], ['Entered by', receipt.receivedBy || '-'], receipt.BoughtFor && ['For', receipt.BoughtFor], receipt.Note && [receipt.isReturn ? 'Why' : 'Note', receipt.Note]]} />
+      <${Facts} items=${[['Day', showDate(receipt.BusinessDate)], ['Their number', receipt.SupplierInvoice || 'Not written'], ['Place', receipt.place], !receipt.isReturn && ['To be paid by', showDate(receipt.DueDate)], ['Entered by', receipt.receivedBy || '-'], receipt.lines.some((line) => !line.PriceIncludesVat && above(line.VatRate)) && ['VAT', 'Added to the costs, and in the amounts'], receipt.BoughtFor && ['For', receipt.BoughtFor], receipt.Note && [receipt.isReturn ? 'Why' : 'Note', receipt.Note]]} />
       <${Panel} title="Items" action=${html`<${CsvExport} name=${`delivery-${receipt.Number || receipt.BusinessDate}`} columns=${[{ key: 'code', title: 'Code' }, ...columns]} rows=${receipt.lines} />`}><${DataTable} caption="Items of the delivery" columns=${columns} rows=${receipt.lines} /><//>
       ${costs.length > 0 && maySetPrice && html`<${Panel} title="These came at another cost"><${Stack}><p>Their prices did not change. Open one to see the price that keeps the mark-up it had, and decide.</p>
+        ${mixed.length > 0 && html`<p class="hint">${mixed.map((row) => row.name).join(', ')}: one supplier charges VAT and the other does not, so the mark-ups compare what it costs without VAT.</p>`}
         <${DataTable} caption="Goods that came at another cost" rows=${costs} onOpen=${setPricing} openLabel="Look at the price of" columns=${costColumns} /><//><//>`}
       ${backs.length > 0 && html`<${Panel} title="Sent back from this delivery"><${DataTable} caption="Sent back" rows=${backs.map(shown)} onOpen=${(r) => navigate('inventory-receipt', { id: r.id })} columns=${[numberColumn('Paper'), { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'Note', title: 'Why', wrap: true }, { key: 'total', title: 'Total', type: 'money', total: true }]} /><//>`}
     <//>
-    ${pricing && html`<${PriceDialog} ...${{ store, ctx, run, units, item: pricing.item, cost: pricing.cost, markup: pricing.markupBefore ?? '' }} onSaved=${read.reload} onClose=${() => setPricing(null)} />`}
+    ${pricing && html`<${PriceDialog} ...${{ store, ctx, run, units, item: pricing.item, cost: pricing.cost, ...(pricing.isMixed ? { price: pricing.otherPrice } : { markup: pricing.markupBefore ?? '' }) }} onSaved=${read.reload} onClose=${() => setPricing(null)} />`}
     ${open === 'print' && html`<${ReceiptPrint} ...${{ store, ctx, receipt }} onClose=${() => setOpen('')} />`}
     ${open === 'back' && html`<${SendBack} ...${{ store, ctx, run, navigate, receipt }} onClose=${() => setOpen('')} />`}
   <//>`;

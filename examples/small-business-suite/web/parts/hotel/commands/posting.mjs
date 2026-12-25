@@ -6,6 +6,8 @@ import { drawerFigures } from '../../shared/drawer.mjs';
 import { isPaidOut } from './money.mjs';
 import { unchargedNights, unchargedText } from './uncharged.mjs';
 
+export { keepSums } from './bill-sums.mjs';
+
 const INCOME = {
   Room: [CODES.roomIncome, 'Rooms'], ExtraBed: [CODES.roomIncome, 'Extra beds'], LateCheckOut: [CODES.roomIncome, 'Late check-out'],
   ExtraBreakfast: [CODES.foodIncome, 'Breakfast'], Restaurant: [CODES.foodIncome, 'Restaurant'],
@@ -21,6 +23,13 @@ class Entry {
   add(account, memo, amount) {
     const key = `${account}|${memo}`;
     this.amounts.set(key, (this.amounts.get(key) ?? ZERO).add(amount));
+  }
+
+  /** An earlier edition may have called the same amount by another name. That is no reason to post again. */
+  movesNothing() {
+    const accounts = new Map();
+    for (const [key, amount] of this.amounts) { const [account] = key.split('|'); accounts.set(account, (accounts.get(account) ?? ZERO).add(amount)); }
+    return [...accounts.values()].every((amount) => amount.isZero());
   }
 
   lines() {
@@ -71,7 +80,6 @@ export async function dayEntry(store, date) {
   const [lines, payments, shifts] = await Promise.all([
     listAll(store, 'folioLine', { where, state: 'Posted' }), listAll(store, 'payment', { where, state: 'Posted' }), listAll(store, 'shift', { where, state: 'Closed' }),
   ]);
-  if (lines.capped || payments.capped) fail('This day has too many entries to post at once.', 'date');
   const entry = new Entry();
   for (const line of lines) addCharge(entry, line);
   for (const payment of payments) if (payment.Booking) addPayment(entry, payment);
@@ -87,20 +95,26 @@ export async function unchargedOn(store, date) {
   return free.map((night, i) => ({ ...night, booking: bookings[i] && flat(bookings[i]) })).filter(({ booking }) => ['InHouse', 'CheckedOut'].includes(booking?.state));
 }
 
+const markOf = (date) => `hotel:${date}:`;
+
+/** What was posted for this day so far. */
+export const postedOn = async (store, date) => (await listAll(store, 'journal', { where: { BusinessDate: date } })).filter((journal) => journal.Key.startsWith(markOf(date)));
+
+/** The same, with the lines the books still lack. */
+export async function leftToPost(store, date) {
+  const [entry, posted] = await Promise.all([dayEntry(store, date), postedOn(store, date)]);
+  for (const line of posted.flatMap((journal) => journal.Lines)) entry.add(line.Account, line.Memo, dec(line.Credit).sub(line.Debit));
+  return { posted, lines: entry.movesNothing() ? [] : entry.lines() };
+}
+
 export async function postDay(store, input, ctx) {
   const date = dayFrom(input.date, 'date', 'business');
   if (date > today(ctx)) fail(`${dayText(date)} is still to come.`, 'date');
-  const mark = `hotel:${date}:`;
-  const [entry, onDay, warnings] = await Promise.all([
-    dayEntry(store, date), listAll(store, 'journal', { where: { BusinessDate: date } }), unchargedOn(store, date).then((nights) => unchargedText(store, nights)),
-  ]);
-  const posted = onDay.filter((j) => j.Key.startsWith(mark));
-  for (const line of posted.flatMap((j) => j.Lines)) entry.add(line.Account, line.Memo, dec(line.Credit).sub(line.Debit));
-  const lines = entry.lines();
+  const [{ posted, lines }, warnings] = await Promise.all([leftToPost(store, date), unchargedOn(store, date).then((nights) => unchargedText(store, nights))]);
   if (lines.length === 0) return { steps: [], key: ctx.id(), result: { id: null, posted: false, date, lines: [], warnings } };
 
   const step = create('journal', ctx.id(), {
-    BusinessDate: date, Period: date.slice(0, 7), Key: `${mark}${posted.length + 1}`, Origin: 'Hotel',
+    BusinessDate: date, Period: date.slice(0, 7), Key: `${markOf(date)}${posted.length + 1}`, Origin: 'Hotel',
     Description: posted.length === 0 ? `Hotel, ${dayText(date)}` : `Hotel, ${dayText(date)}, changes since it was posted`, Lines: lines,
   });
   return command(ctx, [step], { id: step.id, posted: true, date, lines, warnings });

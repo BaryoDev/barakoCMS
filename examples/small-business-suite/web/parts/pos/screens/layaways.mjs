@@ -6,7 +6,7 @@ import { layaways } from '../reports.mjs';
 import { ApprovalFields, approve, noApproval, withApproval } from './approve.mjs';
 import { useCatalog } from './catalog.mjs';
 import { SlipFields, checkSlip, chooseWay, moneyMethods } from './collect.mjs';
-import { PAYMENT_KINDS, SALE_STATE, ShiftNotice, above, customerName, named, plural, said, useTill } from './common.mjs';
+import { SALE_STATE, ShiftNotice, above, customerName, named, paymentName, plural, said, useTill } from './common.mjs';
 import { DepositFields, blankDeposit, checkDeposit, toDeposit } from './layaway-start.mjs';
 import { cancelLayawayNoted, depositNoted, releaseNoted } from './noted.mjs';
 import { PayDialog } from './sell-pay.mjs';
@@ -27,7 +27,7 @@ export function Layaways({ store, ctx, navigate }) {
   return html`<${Screen} title="Layaways" wide sub="Goods put aside for a customer until they are paid">
     <${Loading} of=${read}>${() => html`<${Stack}>
       ${rows.length > 0 && html`<${KeyFigures} label="Layaways"><${KeyFigure} label="Put aside" value=${rows.length} note=${late ? `${plural(late, 'is', 'are')} past the pick-up day` : undefined} /><${KeyFigure} label="Paid so far" type="money" value=${read.value.totals.paid} /><${KeyFigure} label="Left to pay" type="money" value=${read.value.totals.left} /><//>`}
-      <${ListTable} caption="Layaways" file="layaways" columns=${LISTED} rows=${rows} capped=${read.value.capped} sort="pickUpBy" rowTone=${(row) => (isLate(row.pickUpBy, ctx) ? 'wait' : '')} onOpen=${(row) => navigate('pos-layaway', { id: row.id })} openLabel="Open layaway"
+      <${ListTable} caption="Layaways" file="layaways" columns=${LISTED} rows=${rows} sort="pickUpBy" rowTone=${(row) => (isLate(row.pickUpBy, ctx) ? 'wait' : '')} onOpen=${(row) => navigate('pos-layaway', { id: row.id })} openLabel="Open layaway"
         empty=${{ title: 'Nothing is put aside', body: 'Ring up the goods on the Sell screen, then press Layaway.' }} />
     <//>`}<//>
   <//>`;
@@ -46,7 +46,7 @@ async function readLayaway(store, id) {
 
 const goodsColumns = [{ key: 'name', title: 'Item', wrap: true }, { key: 'qty', title: 'Quantity', type: 'qty' }, { key: 'price', title: 'Price kept', type: 'money' }];
 const paidColumns = (methods) => [
-  { key: 'Number', title: 'Payment', value: (p) => p.Number ?? 'Not sent yet' }, { key: 'PaidAt', title: 'Time', type: 'datetime' }, { key: 'Kind', title: 'What', value: (p) => PAYMENT_KINDS[p.Kind] ?? p.Kind },
+  { key: 'Number', title: 'Payment', value: (p) => p.Number ?? 'Not sent yet' }, { key: 'PaidAt', title: 'Time', type: 'datetime' }, { key: 'Kind', title: 'What', value: paymentName },
   { key: 'Method', title: 'Paid by', value: (p) => methodName(methods, p) }, { key: 'Amount', title: 'Amount', type: 'money' }, { key: 'Reference', title: 'Reference' },
 ];
 

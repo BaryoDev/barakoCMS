@@ -1,4 +1,5 @@
 // Where a project stands with its client, worked out from its entries: contract, billed, held, recovered, owed.
+import { whole } from '../../engine/whole.mjs';
 import { ZERO, amount } from '../books/ledger.mjs';
 
 export const EMPTY_POSITION = Object.freeze({
@@ -7,9 +8,8 @@ export const EMPTY_POSITION = Object.freeze({
 });
 
 export async function entriesOf(store, project) {
-  const entries = await store.list('projectEntry', project ? { where: { Project: project } } : {});
-  const sorted = [...entries].sort((a, b) => a.data.Seq - b.data.Seq);
-  return Object.assign(sorted, { incomplete: Boolean(entries.capped) });
+  const entries = await whole(store, 'projectEntry', project ? { where: { Project: project } } : {});
+  return [...entries].sort((a, b) => a.data.Seq - b.data.Seq);
 }
 
 export function positionOf(entries) {

@@ -1,5 +1,6 @@
 import { html, Screen, Panel, Stack, Columns, Row, DateInput, Choice, Loading, KeyFigures, KeyFigure, DataTable, Dialog, Button, Notice, CsvExport, useLoad, useKept, useState, dec, sum, money } from '../../../shell/kit.mjs';
 import { dayReport } from '../reports.mjs';
+import { ofHotel } from '../reports/reading.mjs';
 import { CHARGE_KINDS, GIVEN_BACK, flat, plural, named } from './common.mjs';
 import { MoneySheet, belowZero, cashRows, dayTitle, isMoney, kindRows, meansName, outsideVat, paymentColumns, percent, slipWords, slipsAreOff } from './money-report.mjs';
 import { ReportPrint as PrintSheet, useDay } from './report-kit.mjs';
@@ -15,16 +16,17 @@ const chargeColumns = [
   { key: 'VatAmount', title: 'VAT', type: 'money', total: true },
   { key: 'LineTotal', title: 'Amount', type: 'money', total: true },
 ];
+/** Names may take two lines, so that who approved a price stays in the window. */
+const folding = (c) => ({ ...c, render: (row) => html`<span style=${{ whiteSpace: 'normal' }}>${c.value(row)}</span>` });
 const priceColumns = [
-  { key: 'kind', title: 'Kind', value: (p) => CHARGE_KINDS[p.kind] ?? p.kind },
   { key: 'description', title: 'Charge', wrap: true },
-  { key: 'guest', title: 'Guest' },
+  folding({ key: 'guest', title: 'Guest', value: (p) => p.guest }),
   { key: 'qty', title: 'Quantity', type: 'number' },
   { key: 'price', title: 'Price', type: 'money' },
 ];
-const whoColumns = [{ key: 'by', title: 'Written by', value: (p) => p.by || 'Not in the staff list' }, { key: 'approvedBy', title: 'Approved by', value: (p) => p.approvedBy || 'Nobody' }];
+const whoColumns = [folding({ key: 'by', title: 'Written by', value: (p) => p.by || 'Not in the staff list' }), folding({ key: 'approvedBy', title: 'Approved by', value: (p) => p.approvedBy || (p.isListed ? 'Not needed, a price of the list' : 'Nobody') })];
 const typedColumns = [...priceColumns, { key: 'amount', title: 'Amount', type: 'money', total: true }, ...whoColumns];
-const cheaperColumns = [...priceColumns, { key: 'usual', title: 'Usual price', type: 'money' }, { key: 'below', title: 'Less than usual', type: 'money', total: true }, ...whoColumns];
+const cheaperColumns = [...priceColumns, { key: 'usual', title: 'Usual', type: 'money' }, { key: 'below', title: 'Below usual', type: 'money', total: true }, ...whoColumns];
 const unchargedColumns = [{ key: 'room', title: 'Room' }, { key: 'guest', title: 'Guest' }, { key: 'number', title: 'Bill' }];
 const signed = (p) => (GIVEN_BACK.includes(p.Kind) ? dec(p.Amount).neg() : dec(p.Amount));
 
@@ -33,7 +35,7 @@ async function readDay(store, day, shift, ctx) {
   const lines = (await store.list('folioLine', { where: { BusinessDate: day }, state: 'Posted' })).map(flat);
   const ids = [...new Set(lines.map((l) => l.Booking))];
   const names = new Map((await Promise.all(ids.map((id) => store.get(id)))).filter(Boolean).map((b) => [b.id, b.data.GuestName]));
-  return { ...report, lines: lines.map((l) => ({ ...l, guest: names.get(l.Booking) ?? '' })) };
+  return { ...report, lines: ofHotel(lines).map((l) => ({ ...l, guest: names.get(l.Booking) ?? '' })) };
 }
 
 export function DayReport({ store, ctx, navigate }) {
@@ -99,8 +101,8 @@ function Tables({ r, see }) {
 }
 
 /** The whole day, also when one shift is chosen: a price belongs to the bill and not to a drawer. */
-function UnusualPrices({ of: { typed, cheaper, uncharged, capped }, navigate }) {
-  const table = (caption, rows, columns, title) => html`<h3>${caption}</h3><${DataTable} caption=${caption} rows=${rows} columns=${columns} capped=${capped} onOpen=${(p) => navigate('hotel-bill', { id: p.Booking })} openLabel="Open the bill of" empty=${{ title }} />`;
+function UnusualPrices({ of: { typed, cheaper, uncharged }, navigate }) {
+  const table = (caption, rows, columns, title) => html`<h3>${caption}</h3><${DataTable} caption=${caption} rows=${rows} columns=${columns} onOpen=${(p) => navigate('hotel-bill', { id: p.Booking })} openLabel="Open the bill of" empty=${{ title }} />`;
   return html`<${Panel} title="Prices typed by hand and cheaper than usual"><${Stack}>
     <p>Everything written on this day, also for nights to come. Nothing here has to be wrong. Ask about what you do not expect.</p>
     ${table('Typed by hand', typed, typedColumns, 'No price was typed by hand')}

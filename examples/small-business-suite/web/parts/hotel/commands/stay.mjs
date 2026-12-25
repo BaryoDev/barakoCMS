@@ -1,6 +1,6 @@
 // What happens to a booking after it is made: check in, check out, cancel, no show, longer, shorter, another room.
 import {
-  STEP_LIMIT, addDays, clockDay, command, dayFrom, dayOf, dayText, daysBetween, dec, fail, getBooking, isBlank, later, listAll, loadFolio, mayApprove, mustBe, nowText, openDay, peso,
+  STEP_LIMIT, addDays, clockDay, command, datedText, dayFrom, dayOf, dayText, daysBetween, dec, fail, getBooking, isBlank, later, listAll, loadFolio, mayApprove, mustBe, nowText, openDay, peso,
   reasonOf, sleptIn, stayOf, stored, sumOf, today,
 } from './common.mjs';
 import { approval, billOf, changeText, note } from './approvals.mjs';
@@ -106,7 +106,7 @@ async function endBooking(store, input, ctx, name, what) {
   const lines = standing(folio.lines).filter((line) => !line.Sale);
   const steps = [
     ...nights.map((n) => releaseNight(ctx, n)), ...lines.flatMap((line) => undoLine(line, ctx, reason)),
-    changeState(ctx, booking, name, name === 'Cancel' ? 'Cancelled' : 'NoShow', { EndReason: reason, Key: booking.id }),
+    changeState(ctx, booking, name, name === 'Cancel' ? 'Cancelled' : 'NoShow', { EndReason: reason, Key: booking.id, ...lastDates(booking, nights) }),
     await endNote(store, ctx, { booking, nights, lines, action: name === 'Cancel' ? 'Booking cancelled' : 'No show', reason }),
   ];
   const owed = owedWithout(folio, lines);
@@ -118,9 +118,15 @@ async function endBooking(store, input, ctx, name, what) {
   return command(ctx, steps, { id: booking.id, booking: booking.id, nightsReleased: nights.length, balance: stored(owed.balance), depositHeld: stored(owed.depositHeld), warnings }, END_IN_PARTS);
 }
 
+/** The nights are given up, so the booking itself has to say which dates it had at the end. They are only written when they are not the first ones. */
+function lastDates(booking, nights) {
+  const { arrival, departure } = stayOf({ booking, nights });
+  return arrival === booking.Arrival && departure === booking.Departure ? {} : { Arrival: arrival, Departure: departure };
+}
+
 async function endNote(store, ctx, { booking, nights, lines, action, reason }) {
   const { arrival, departure } = stayOf({ booking, nights });
-  const detail = `${dayText(arrival)} to ${dayText(departure)}${changeText(sumOf(lines, 'LineTotal').neg())}`;
+  const detail = `${datedText(arrival)} to ${datedText(departure)}${changeText(sumOf(lines, 'LineTotal').neg())}`;
   return note(ctx, { action, ...billOf(booking), detail, reason }, { staff: await staffOf(store, ctx) });
 }
 
@@ -184,7 +190,7 @@ export async function extendStay(store, input, ctx) {
   }));
   const change = await priceAll(store, steps);
   const which = chosen ? `, room ${rooms.map((room) => room.Code).join(', ')}` : '';
-  const kept = note(ctx, { action: 'Stay made longer', ...billOf(folio.booking), detail: `Until ${dayText(departure)}, was ${dayText(until)}${which}${changeText(change)}`, reason: input.reason }, { staff: await staffOf(store, ctx) });
+  const kept = note(ctx, { action: 'Stay made longer', ...billOf(folio.booking), detail: `Until ${datedText(departure)}, was ${datedText(until)}${which}${changeText(change)}`, reason: input.reason }, { staff: await staffOf(store, ctx) });
   const nights = steps.filter((step) => step.contentType === 'roomNight').length;
   return command(ctx, [...steps, kept], { id: folio.booking.id, booking: folio.booking.id, nights, departure, change }, LONGER_IN_PARTS);
 }
@@ -226,7 +232,7 @@ export async function shortenStay(store, input, ctx) {
   const { balance } = owedWithout(folio, dropped.lines);
   const warnings = [...(balance.cmp(0) < 0 ? [`${peso(balance.neg())} was paid too much. Give it back.`] : []), ...strayCharges(folio.lines, left, ctx)];
   const codes = chosen ? (await Promise.all(chosen.map((id) => getRoom(store, id)))).map((room) => room.Code) : [];
-  const detail = `Until ${dayText(departure)}, was ${dayText(stay.departure)}${chosen ? `, room ${codes.join(', ')}` : ''}${changeText(sumOf(dropped.lines, 'LineTotal').neg())}`;
+  const detail = `Until ${datedText(departure)}, was ${datedText(stay.departure)}${chosen ? `, room ${codes.join(', ')}` : ''}${changeText(sumOf(dropped.lines, 'LineTotal').neg())}`;
   const kept = note(ctx, { action: 'Stay made shorter', ...billOf(folio.booking), detail, reason: input.reason }, { staff: await staffOf(store, ctx) });
   return command(ctx, [...dropped.steps, kept], { id: folio.booking.id, booking: folio.booking.id, nightsReleased: unused.length, departure, balance: stored(balance), warnings }, SHORTER_IN_PARTS);
 }

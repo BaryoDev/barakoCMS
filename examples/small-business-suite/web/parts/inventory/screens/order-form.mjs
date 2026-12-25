@@ -1,7 +1,7 @@
 import { html, Button, Columns, DateInput, Form, Loading, MoneyInput, Notice, Panel, QuantityInput, Select, Stack, TextInput, Checkbox, money, qty, sum, useForm, useLoad, useState } from '../../../shell/kit.mjs';
 import { ItemPicker, NoPlaces, Page, PlaceSelect, above, asOptions, factorOf, holds, inUse, readLists, runNumbered, unitOptions, TheOne } from './common.mjs';
-import { lastCosts, readHere } from './data.mjs';
-import { dec, listAll } from '../commands/common.mjs';
+import { boughtLately, lastCosts, readHere } from './data.mjs';
+import { dec } from '../commands/common.mjs';
 import { cancelOrder } from '../commands.mjs';
 import { ItemDialog } from './item-dialog.mjs';
 import { LineList, Narrow, Wide, focusLine, lineTotal, toNextBox } from './lines.mjs';
@@ -11,7 +11,7 @@ import { placeOrder } from './together.mjs';
 export function NewOrder(props) {
   const { store, navigate, params } = props;
   const read = useLoad(async () => {
-    const [lists, bought] = await Promise.all([readLists(store), listAll(store, 'receiptLine')]);
+    const [lists, bought] = await Promise.all([readLists(store), boughtLately(store)]);
     return { lists, costs: lastCosts(bought) };
   }, [store]);
   return html`<${Page} title="New order" sub="Choose the supplier, then add what you want to buy" more=${html`<${Button} icon="left" onClick=${() => navigate('inventory-orders')}>All orders<//>`}>

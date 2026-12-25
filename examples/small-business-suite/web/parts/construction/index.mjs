@@ -7,6 +7,7 @@ import { ProjectScreen } from './screens/project.mjs';
 import { ProjectsScreen } from './screens/projects.mjs';
 import { BudgetReport, CostsReport, LabourReport, ProjectsReport, ReceivablesReport } from './screens/reports.mjs';
 import { UnitCostScreen, UnitCostsScreen } from './screens/unit-costs.mjs';
+import { UnnamedScreen } from './screens/unnamed.mjs';
 import { WorkersScreen } from './screens/workers.mjs';
 
 registerPart({
@@ -20,6 +21,7 @@ registerPart({
     { id: 'project', title: 'Project', roles: BUILDERS, component: ProjectScreen, order: 90, hidden: true },
     { id: 'estimate', title: 'Quotation', roles: BUILDERS, component: EstimateScreen, order: 91, hidden: true },
     { id: 'unit-cost', title: 'Unit cost', roles: BUILDERS, component: UnitCostScreen, order: 92, hidden: true },
+    { id: 'unnamed', title: 'No supplier named', roles: OFFICE, component: UnnamedScreen, order: 93, hidden: true },
   ],
 });
 

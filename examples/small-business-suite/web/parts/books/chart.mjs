@@ -152,3 +152,8 @@ export const MEANS = Object.freeze({
 
 /** Accounts counted as cash in the cash book. */
 export const CASH_CODES = Object.freeze([CODES.cash, CODES.chequesOnHand, CODES.cardClearing, CODES.eWallet, CODES.bank, CODES.pettyCash]);
+
+const OF_PROJECTS = new Set(ACCOUNTS.filter((account) => ['Project costs', 'Project income'].includes(account.Group)).map((account) => account.Code));
+
+/** The accounts a voucher can pay for. One chart serves every business, so those of projects are left out where there are none. */
+export const spendingAccounts = (accounts, { projects }) => accounts.filter((account) => projects || !OF_PROJECTS.has(account.Code));

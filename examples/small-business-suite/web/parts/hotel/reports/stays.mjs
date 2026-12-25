@@ -27,7 +27,7 @@ export async function calendar(store, { from, days = 7, balances: withBalances =
   dayFrom(from, 'from', 'first');
   if (!(days >= 1 && days <= 92)) fail('Show from 1 to 92 days.', 'days');
   const to = addDays(from, days);
-  const [{ all }, states, { held, bookings, nightsOf, capped }] = await Promise.all([guestRooms(store), roomStates(store), staysOn(store, { from, to: addDays(to, -1) })]);
+  const [{ all }, states, { held, bookings, nightsOf }] = await Promise.all([guestRooms(store), roomStates(store), staysOn(store, { from, to: addDays(to, -1) })]);
   const guestNights = held.filter((n) => n.Hold === 'Guest');
   const rooms = all.filter((room) => !room.Inactive || guestNights.some((n) => n.Room === room.id));
   const shown = [...new Set(guestNights.map((n) => n.Booking))].map((id) => bookings.get(id));
@@ -41,7 +41,7 @@ export async function calendar(store, { from, days = 7, balances: withBalances =
     .flatMap((nights) => spans(nights.map((n) => n.Night)).map((span) => ({ room: nights[0].Room, ...span, note: nights[0].Note ?? '' })));
   return {
     from, to, rooms: rooms.map((r) => ({ id: r.id, code: r.Code, type: r.type?.Name ?? '', floor: r.Floor ?? '', state: states.get(r.id)?.State ?? 'Clean', note: states.get(r.id)?.Note ?? '' })),
-    bars: bars.sort((a, b) => cmp(a.from, b.from) || cmp(a.guest, b.guest)), blocks, capped,
+    bars: bars.sort((a, b) => cmp(a.from, b.from) || cmp(a.guest, b.guest)), blocks,
   };
 }
 
@@ -155,7 +155,7 @@ const LISTS = {
  * is over. Every bill is read once, however many of the lists it is on.
  */
 export async function dayOfStays(store, date, names = Object.keys(LISTS)) {
-  const [{ all, guest }, { held, bookings: near, capped }, staying, left] = await Promise.all([
+  const [{ all, guest }, { held, bookings: near }, staying, left] = await Promise.all([
     guestRooms(store), staysOn(store, { from: addDays(date, -1), to: date, asOf: date }),
     listAll(store, 'booking', { where: { Staying: true } }), listAll(store, 'booking', { where: { ActualIn: { lte: addDays(date, 2) }, ActualOut: { gte: addDays(date, -1) } } }),
   ]);
@@ -165,13 +165,13 @@ export async function dayOfStays(store, date, names = Object.keys(LISTS)) {
   const facts = { date, all, guest, inside, bookings, isRoom: new Set(guest.map((r) => r.id)), before: held.filter((n) => n.Night < date), tonight: held.filter((n) => n.Night === date) };
   const ids = Object.fromEntries(names.map((name) => [name, [...new Set(CANDIDATES[name](facts))]]));
   const folios = await foliosOf(store, Object.values(ids).flat().map((id) => known.get(id)), { asOf: date });
-  return { ...facts, lists: Object.fromEntries(names.map((name) => [name, LISTS[name](ids[name].map((id) => folios.get(id)), facts)])), capped: Boolean(capped || staying.capped || left.capped) };
+  return { ...facts, lists: Object.fromEntries(names.map((name) => [name, LISTS[name](ids[name].map((id) => folios.get(id)), facts)])) };
 }
 
 async function listOf(store, name, options, ctx) {
   const date = dateOf(options, ctx);
-  const { lists, capped } = await dayOfStays(store, date, [name]);
-  return { date, rows: lists[name], capped };
+  const { lists } = await dayOfStays(store, date, [name]);
+  return { date, rows: lists[name] };
 }
 
 export const arrivals = (store, options, ctx) => listOf(store, 'arrivals', options, ctx);
@@ -181,7 +181,7 @@ export const inHouse = (store, options, ctx) => listOf(store, 'inHouse', options
 /** `stayClean` is a room to clean although it is not dirty: the guest slept there, stays on, and nobody marked the room today. */
 export async function housekeeping(store, options, ctx) {
   const date = dateOf(options, ctx);
-  const [{ all }, states, people, { held, bookings, capped }] = await Promise.all([guestRooms(store), roomStates(store), listAll(store, 'staff'), staysOn(store, { from: addDays(date, -1), to: date })]);
+  const [{ all }, states, people, { held, bookings }] = await Promise.all([guestRooms(store), roomStates(store), listAll(store, 'staff'), staysOn(store, { from: addDays(date, -1), to: date })]);
   const rooms = all.filter((room) => !room.Inactive);
   const staff = new Map(people.map((p) => [p.id, p]));
   const [before, tonight] = [held.filter((n) => n.Night < date), held.filter((n) => n.Night === date)];
@@ -197,5 +197,5 @@ export async function housekeeping(store, options, ctx) {
       leaving: !staying && last?.state === 'InHouse' ? last.GuestName : '', arriving: !staying && next?.state === 'Reserved' ? next.GuestName : '',
     };
   });
-  return { date, rows, capped };
+  return { date, rows };
 }

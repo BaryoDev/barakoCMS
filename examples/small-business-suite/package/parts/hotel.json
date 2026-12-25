@@ -225,8 +225,8 @@
     "transitions": [
      {"name":"CheckIn","from":"Reserved","to":"InHouse","requiredFields":["ActualIn","Staying","RoomTaken"],"optionalFields":["IdShown","History"]},
      {"name":"CheckOut","from":"InHouse","to":"CheckedOut","requiredFields":["ActualOut","Staying"],"optionalFields":["BalanceNote","History","Approval"]},
-     {"name":"Cancel","from":"Reserved","to":"Cancelled","requiredFields":["EndReason","Key"],"optionalFields":["History"]},
-     {"name":"MarkNoShow","from":"Reserved","to":"NoShow","requiredFields":["EndReason","Key"],"optionalFields":["History"]},
+     {"name":"Cancel","from":"Reserved","to":"Cancelled","requiredFields":["EndReason","Key"],"optionalFields":["History","Arrival","Departure"]},
+     {"name":"MarkNoShow","from":"Reserved","to":"NoShow","requiredFields":["EndReason","Key"],"optionalFields":["History","Arrival","Departure"]},
      {"name":"Reopen","from":"CheckedOut","to":"InHouse","requiredFields":["BalanceNote","Staying"],"optionalFields":["History"]}
     ]
    },

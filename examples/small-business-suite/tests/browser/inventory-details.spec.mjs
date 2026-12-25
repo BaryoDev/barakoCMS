@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { CORD, check, onHand } from './inventory-browser.mjs';
 
 const OIL = 'Cooking oil 1 liter';
+const PAST = new Date(Date.now() - 40 * 86_400_000).toISOString().slice(0, 10);
 const flat = (text) => text.replace(/\s+/g, ' ');
 const paperOf = async ({ page }) => { const paper = page.locator('[data-print]').last(); await paper.waitFor(); return flat(await paper.innerText()); };
 /** The newest paper of a list, by its number. */
@@ -54,6 +55,50 @@ await check('item-cost', 'a new cost never changes a price by itself, and a type
   assert.equal(await box('Price', dialog).inputValue(), '625.00');
 }, { first: 'setup-items' });
 
+await check('cost-with-vat', 'a cost with VAT earns the same on the item as in the sales report, and a delivery with VAT added is no new cost', async (shop) => {
+  const { box, button, closed, dialog, go, keep, main, page, pick, sees, text } = shop;
+  await button('Add an item').click();
+  await box('Name', dialog).fill('Water pump');
+  await box('Code', dialog).fill('TST-07');
+  await box('Cost', dialog).fill('1064');
+  await box('Mark-up', dialog).fill('24.44');
+  await sees('What you pay for one, with the VAT in it.', dialog);
+  // 1,324.04 / 1.12 = 1,182.18, and 1,064.00 / 1.12 = 950.00.
+  assert.match(await text(dialog), /earns PHP 232\.18 after VAT/);
+  await keep('form');
+  await button('Save', dialog).click();
+  await closed();
+  await page.getByLabel(/^Search/).first().fill('TST-07');
+  await sees('Water pump');
+  assert.match(await text(), /232\.18/);
+  await keep('list');
+  const deliver = async (label, came, cost) => {
+    await go('#inventory-receive');
+    await button('Receive without an order').click();
+    await box('Supplier').selectOption({ label });
+    await pick('Add an item', 'water pump');
+    await box('Came now: Water pump').fill('1');
+    assert.equal(await box('Cost of Water pump').inputValue(), '1,064.00');
+    if (came === 'added') await main.getByRole('radio', { name: 'No, VAT is added' }).check();
+    if (came === 'added') assert.equal(await box('Cost of Water pump').inputValue(), '950.00', 'the usual cost, as their paper writes it');
+    if (cost) await box('Cost of Water pump').fill(cost);
+    await keep(`receive-${cost ?? came}`);
+    await button('Save the delivery').click();
+    await page.locator('.toast-text').first().waitFor();
+    await go('#inventory-receipts');
+    await openFirst(shop, 'RR');
+    await sees('Water pump');
+  };
+  await deliver('Chocolate Hills Hardware', 'added');
+  assert.match(await text(), /1,064\.00/);
+  assert.equal(await main.getByText('These came at another cost').count(), 0);
+  await keep('same-cost');
+  await deliver('Chocolate Hills Hardware', 'added', '1000');
+  await sees('These came at another cost');
+  assert.match(await text(), /1,120\.00.*1,393\.73/);
+  await keep('new-cost');
+}, { first: 'setup-items' });
+
 await check('lots', 'lots and expiry dates go from the delivery to its paper, its spreadsheet, a return and the list', async (shop) => {
   const { box, button, closed, dialog, go, keep, page, pick, sees, text } = shop;
   await go('#inventory-receive');
@@ -68,7 +113,7 @@ await check('lots', 'lots and expiry dates go from the delivery to its paper, it
   await button(`${OIL} came in another lot too`).click();
   await box(`Came now: ${OIL}, lot 2`).fill('5');
   await box(`Lot number of ${OIL}, lot 2`).fill('L-78');
-  await box(`Expiry date of ${OIL}, lot 2`).fill('2020-01-10');
+  await box(`Expiry date of ${OIL}, lot 2`).fill(PAST);
   await sees('This date has passed already');
   await keep('two-lots');
   await button('Save the delivery').click();
@@ -80,7 +125,7 @@ await check('lots', 'lots and expiry dates go from the delivery to its paper, it
   await keep('delivery');
   const sheet = await saved(shop, button('Save as spreadsheet'));
   assert.match(sheet, /Lot,Expires on/);
-  assert.match(sheet, /L-78,2020-01-10/);
+  assert.match(sheet, new RegExp(`L-78,${PAST}`));
   await button('Print').click();
   assert.match(await paperOf(shop), /Lot Expires on.*L-77/);
   await escape(page);
@@ -97,15 +142,25 @@ await check('lots', 'lots and expiry dates go from the delivery to its paper, it
   assert.match(await text(), /L-77/);
   await go('#inventory-expiry');
   await sees(/does not know which pieces were sold/);
+  assert.doesNotMatch(await text(), /Counted in/, 'the unit is said once');
   await sees(/days ago/);
   assert.match(await text(), /8/);
   await keep('expiry');
   const list = (await saved(shop, button('Save as spreadsheet'))).trim().split(/\r?\n/);
   assert.equal(list.length, 3);
-  assert.match(list[1], /^2020-01-10,-\d+,Cooking oil 1 liter,L-78,5,/);
+  assert.match(list[1], new RegExp(`^${PAST},-\\d+,Cooking oil 1 liter,L-78,5,bottle,`));
   assert.match(list[2], /^2099-01-10,\d+,Cooking oil 1 liter,L-77,8,/);
   await button('Print').click();
   assert.match(await paperOf(shop), /does not know which pieces were sold.*L-78.*L-77/);
+  const cells = await page.locator('[data-print] .sheet-table tbody td').evaluateAll((all) => all.map((cell) => {
+    const text = document.createRange();
+    text.selectNodeContents(cell);
+    return { text: cell.innerText, lines: new Set([...text.getClientRects()].map((box) => Math.round(box.top))).size };
+  }));
+  assert.equal(cells.length, 16);
+  const broken = cells.filter(({ text, lines }) => lines > 1 && ![OIL, 'Bohol Grocers Supply'].includes(text)).map(({ text }) => text);
+  assert.deepEqual(broken, [], 'no code and no number takes two lines');
+  await keep('expiry-paper');
 });
 
 await check('order-project', 'an order names the project or site, and so does its delivery', async (shop) => {
@@ -175,4 +230,29 @@ await check('papers', 'a correction has its number, a count its poster, and the 
   assert.match(paper, /Posted by/);
   assert.equal(paper.split('Front shelf').length, 2);
   await keep('count-paper');
+});
+
+await check('expiry-empty', 'an expiry list with nothing in it says what is left to do', async (shop) => {
+  const { box, button, go, keep, main, page, pick, sees, text } = shop;
+  await go('#inventory-receive');
+  await button('Receive without an order').click();
+  await box('Supplier').selectOption({ label: 'Bohol Grocers Supply' });
+  await pick('Add an item', 'cooking oil');
+  await box(`Came now: ${OIL}`).fill('1');
+  await main.getByRole('checkbox', { name: 'Write lot numbers and expiry dates' }).check();
+  await box(`Expiry date of ${OIL}`).fill('2099-01-10');
+  await button('Save the delivery').click();
+  await page.locator('.toast-text').first().waitFor();
+  const left = await onHand(shop, OIL, 'bottle');
+  await go('#inventory-adjust');
+  await main.getByRole('radio', { name: 'Damaged' }).check();
+  await pick('Add an item', 'cooking oil');
+  await box(`How many are gone: ${OIL}`).fill(String(left));
+  await button('Correct the stock').click();
+  await sees(/corrected in/, page);
+  await go('#inventory-expiry');
+  await sees('Nothing here');
+  assert.match(await text(), /Tick "Also goods of which none are left"/);
+  assert.doesNotMatch(await text(), /Choose All/);
+  await keep('empty');
 });

@@ -1,8 +1,9 @@
 // What was done that costs money, read from the entries themselves. A note says it in better words, but only a command of the screens writes one:
 // an entry of an earlier edition or of another program has none. Every row knows with `isNote` which note already tells the same.
 import { dayOf, dec, isBlank, orZero, peso, sumOf } from '../hotel/commands/common.mjs';
+import { nameFrom } from '../inventory/commands/common.mjs';
 import { showDate } from '../../shell/dates.mjs';
-import { about, discountText, hasDiscount, hotel, isBelow, isLaw, money, never, saleOf, uniq } from './activity-hotel.mjs';
+import { about, discountText, hasDiscount, hotel, isBelow, isLaw, money, never, saleOf, takenOff, uniq } from './activity-hotel.mjs';
 import { count, group, numbered } from './activity-reading.mjs';
 
 const lastChange = (row) => ({ at: row.updatedAt, date: dayOf(row.updatedAt), by: row.by, byName: row.byName });
@@ -13,7 +14,7 @@ const amountAndNumber = (row) => [peso(row.Amount), row.Number].filter(Boolean).
 const GO_ON = ['Finished as a new sale.', 'Put aside as a layaway.'];
 
 async function till(read) {
-  const [sales, dropped, lines] = await Promise.all([read.days('sale', 'BusinessDate'), read.changed('sale', 'Cancelled'), read.days('saleLine', 'BusinessDate')]);
+  const [sales, dropped, lines] = await Promise.all([read.days('sale', 'BusinessDate'), read.changed('sale', 'Cancelled', 'EndReason'), read.days('saleLine', 'BusinessDate')]);
   const heads = await read.byId('sale', [...lines.map((line) => line.Sale), ...sales.map((sale) => sale.ReturnOf)], sales);
   return [
     ...dropped.filter((sale) => !GO_ON.includes(sale.EndReason)).map((sale) => ({
@@ -21,11 +22,11 @@ async function till(read) {
       reason: sale.EndReason, isNote: about(sale.id, 'Held sale dropped', 'Layaway cancelled'),
     })),
     ...sales.filter((sale) => sale.state === 'Voided').map((sale) => ({
-      id: `void-${sale.id}`, at: sale.VoidedAt, date: sale.BusinessDate, by: sale.by, byName: sale.byName, action: 'Sale voided', ...saleOf(sale), detail: peso(sale.Total), reason: sale.VoidReason, approvedBy: sale.VoidedBy,
+      id: `void-${sale.id}`, at: sale.VoidedAt, date: sale.BusinessDate, by: sale.by, byName: sale.byName, action: 'Sale voided', ...saleOf(sale), amount: sale.Total, detail: peso(sale.Total), reason: sale.VoidReason, approvedBy: sale.VoidedBy,
       isNote: about(sale.id, 'Sale voided'),
     })),
     ...sales.filter((sale) => sale.Kind === 'Return' && sale.state === 'Completed').map((sale) => ({
-      id: `return-${sale.id}`, at: sale.CompletedAt, date: sale.BusinessDate, by: sale.EnteredBy, action: 'Goods taken back', ...saleOf(sale),
+      id: `return-${sale.id}`, at: sale.CompletedAt, date: sale.BusinessDate, by: sale.EnteredBy ?? sale.madeBy, action: 'Goods taken back', ...saleOf(sale), amount: dec(sale.Total).abs(),
       detail: `${peso(dec(sale.Total).abs())}, from sale ${heads.get(sale.ReturnOf)?.Number ?? ''}`.trim(), reason: sale.Reason, approvedBy: sale.ApprovedBy, approvals: [sale.Approval], isNote: about(sale.id, 'Goods taken back'),
     })),
     ...cheaper(lines.filter((line) => !line.ReturnOf && !isBelow(line.Qty)), heads),
@@ -36,7 +37,7 @@ function cheaper(lines, heads) {
   const row = (own) => {
     const sale = heads.get(own[0].Sale);
     return {
-      at: sale?.CompletedAt ?? own[0].createdAt, date: own[0].BusinessDate, by: sale?.EnteredBy, ...saleOf(sale), reason: own.find((line) => line.PriceReason)?.PriceReason,
+      at: sale?.CompletedAt ?? own[0].createdAt, date: own[0].BusinessDate, by: sale?.EnteredBy ?? sale?.madeBy, ...saleOf(sale), reason: own.find((line) => line.PriceReason)?.PriceReason,
       approvedBy: own.find((line) => line.ApprovedBy)?.ApprovedBy, approvals: own.map((line) => line.Approval),
     };
   };
@@ -44,7 +45,7 @@ function cheaper(lines, heads) {
   const cut = lines.filter((line) => !isBlank(line.ListPrice) && dec(line.UnitPrice).cmp(line.ListPrice) < 0);
   return [
     ...group(lines.filter(hasDiscount), (line) => `${line.Sale}|${line.DiscountKind}`).map((own) => ({
-      ...row(own), id: `cut-${own[0].id}`, action: given, detail: discountText(own), isNote: isLaw(own[0].DiscountKind) ? never : about(own[0].Sale, given),
+      ...row(own), id: `cut-${own[0].id}`, action: given, amount: takenOff(own), detail: discountText(own), isNote: isLaw(own[0].DiscountKind) ? never : about(own[0].Sale, given),
     })),
     ...group(cut, (line) => line.Sale).map((own) => ({
       ...row(own), id: `price-${own[0].id}`, action: changed, detail: own.map((line) => `${line.Description}: ${peso(line.UnitPrice)} in place of ${peso(line.ListPrice)}`).join('; '), isNote: about(own[0].Sale, changed),
@@ -58,14 +59,14 @@ const WHY = { OwnUse: 'Own use' };
 
 async function stock(read) {
   const [moves, received, returned, prices, paid, voids] = await Promise.all([
-    read.days('stockMove', 'BusinessDate'), read.days('receiptLine', 'BusinessDate'), read.list('receipt', { where: { Kind: 'Return', BusinessDate: read.span } }), read.days('itemPrice', 'BusinessDate'), read.days('supplierPayment', 'BusinessDate'), read.changed('supplierPayment', 'Voided'),
+    read.days('stockMove', 'BusinessDate'), read.days('receiptLine', 'BusinessDate'), read.list('receipt', { where: { Kind: 'Return', BusinessDate: read.span } }), read.days('itemPrice', 'BusinessDate'), read.days('supplierPayment', 'BusinessDate'), read.changed('supplierPayment', 'Voided', 'VoidReason'),
   ]);
   const over = received.filter((line) => !isBlank(line.OverReason));
   const [items, counts, suppliers, units] = await Promise.all([
     read.byId('item', [...moves, ...over, ...prices].map((row) => row.Item)), read.byId('stockCount', moves.filter((move) => move.Kind === 'Count').map((move) => move.SourceId)),
     read.byId('supplier', [...over, ...returned, ...paid, ...voids].map((row) => row.Supplier)), read.byId('itemUnit', prices.map((row) => row.Unit)),
   ]);
-  const supplierOf = (row) => suppliers.get(row.Supplier)?.Name ?? '';
+  const supplierOf = (row) => nameFrom(suppliers, row.Supplier);
   return [
     ...movedStock(moves, items, counts),
     ...over.map((line) => ({
@@ -79,7 +80,7 @@ async function stock(read) {
       id: `new-price-${row.id}`, at: row.At, date: row.BusinessDate, by: row.madeBy, staff: row.Staff, action: 'Price changed', subject: [items.get(row.Item)?.Name, units.get(row.Unit)?.Name].filter(Boolean).join(', '),
       detail: `From ${peso(row.PriceBefore)} to ${peso(row.Price)}`, reason: row.Reason, isNote: never,
     })),
-    ...paid.map((row) => ({ id: `supplier-${row.id}`, at: row.PaidAt, date: row.BusinessDate, by: row.EnteredBy, action: 'Supplier paid', subject: supplierOf(row), detail: amountAndNumber(row), reason: row.Note, isNote: never })),
+    ...paid.map((row) => ({ id: `supplier-${row.id}`, at: row.PaidAt, date: row.BusinessDate, by: row.EnteredBy ?? row.madeBy, action: 'Supplier paid', subject: supplierOf(row), detail: amountAndNumber(row), reason: row.Note, isNote: never })),
     ...voids.map((row) => ({ ...lastChange(row), id: `supplier-void-${row.id}`, action: 'Payment to a supplier voided', subject: supplierOf(row), detail: amountAndNumber(row), reason: row.VoidReason, isNote: never })),
   ];
 }
@@ -107,7 +108,7 @@ function movedStock(moves, items, counts) {
 
 async function books(read) {
   const [vouchers, voidVouchers, voidDeposits, journals, reopened] = await Promise.all([
-    read.days('cashVoucher', 'BusinessDate'), read.changed('cashVoucher', 'Voided'), read.changed('bankDeposit', 'Voided'), read.written('journal', { Origin: 'Manual' }), read.changed('periodClose', 'Reopened'),
+    read.days('cashVoucher', 'BusinessDate'), read.changed('cashVoucher', 'Voided', 'VoidReason'), read.changed('bankDeposit', 'Voided', 'VoidReason'), read.written('journal', { Origin: 'Manual' }), read.changed('periodClose', 'Reopened'),
   ]);
   return [
     ...vouchers.map((row) => ({
@@ -131,7 +132,7 @@ async function projects(read) {
   const [heads, workers, cancelled] = await Promise.all([
     read.byId('project', [...costs, ...entries].map((row) => row.Project)), read.byId('worker', rates.map((row) => row.Worker)), read.byId('projectEntry', entries.map((row) => row.Cancels)),
   ]);
-  const of = (row) => ({ at: row.createdAt, date: row.BusinessDate, by: row.EnteredBy ?? row.madeBy ?? row.by, subject: heads.get(row.Project)?.Name ?? 'Project', place: ['construction-project', { id: row.Project }], isNote: never });
+  const of = (row) => ({ at: row.createdAt, date: row.BusinessDate, by: row.EnteredBy ?? row.madeBy ?? row.by, subject: nameFrom(heads, row.Project), place: ['construction-project', { id: row.Project }], isNote: never });
   return [
     ...costs.filter((row) => row.Reverses || row.Shift).map((row) => ({
       ...of(row), id: `cost-${row.id}`, action: row.Reverses ? 'Project cost reversed' : 'Project cost paid from the drawer', detail: [row.Description, row.Party, peso(orZero(row.Paid ?? row.Cost).abs())].filter(Boolean).join(', '),

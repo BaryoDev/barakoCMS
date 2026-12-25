@@ -1,10 +1,13 @@
 import { html, Notice, Panel, useEffect, useState, sum } from '../../../shell/kit.mjs';
 import { anyApprover } from './approver.mjs';
-import { priceOf } from './price.mjs';
+import { pricedSteps } from './price.mjs';
 import { Sums } from './sums.mjs';
 
 async function tried(store, ctx, command, input, staff) {
-  const attempt = async (given, asks) => ({ asks, made: await priceOf(store, command, given, ctx), steps: (await command(store, given, ctx)).steps });
+  const attempt = async (given, asks) => {
+    const planned = await command(store, given, ctx);
+    return { asks, made: await pricedSteps(store, planned.steps), ...planned };
+  };
   try {
     return await attempt(input, false);
   } catch (error) {
@@ -14,7 +17,7 @@ async function tried(store, ctx, command, input, staff) {
   }
 }
 
-/** What a change does to the bill, worked out by the command itself without saving. asks says that the owner or a supervisor has to agree. */
+/** What a change does to the bill, worked out by the command itself without saving: { now, next, asks, result }. asks says that the owner or a supervisor has to agree. */
 export function useChange(store, ctx, command, input, lines, staff) {
   const [state, setState] = useState(null);
   const key = input ? JSON.stringify(input) : '';
@@ -24,10 +27,10 @@ export function useChange(store, ctx, command, input, lines, staff) {
     const timer = setTimeout(async () => {
       let next;
       try {
-        const { asks, steps, made } = await tried(store, ctx, command, input, staff);
+        const { asks, steps, made, result } = await tried(store, ctx, command, input, staff);
         const gone = new Set(steps.filter((s) => s.op === 'transition').map((s) => s.id));
         const now = sum(lines.map((l) => l.LineTotal));
-        next = { asks, now, next: sum(lines.filter((l) => !gone.has(l.id)).map((l) => l.LineTotal)).add(sum(made.map((l) => l.LineTotal))) };
+        next = { asks, result, now, next: sum(lines.filter((l) => !gone.has(l.id)).map((l) => l.LineTotal)).add(sum(made.map((l) => l.LineTotal))) };
       } catch (error) { next = { error: error.message }; }
       if (on) setState(next);
     }, 200);

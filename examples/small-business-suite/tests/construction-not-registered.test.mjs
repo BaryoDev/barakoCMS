@@ -7,13 +7,13 @@ import { balanceSheet, trialBalance, vatSummary } from '../web/parts/books/repor
 import * as commands from '../web/parts/construction/commands.mjs';
 import * as reports from '../web/parts/construction/reports.mjs';
 import { newBusiness, refusedByStore } from './books-helper.mjs';
-import { PLAIN_ITEMS, approvedVariation, rawProgress, signedProject } from './construction-helper.mjs';
+import { PLAIN_ITEMS, approvedVariation, hardware, rawProgress, signedProject } from './construction-helper.mjs';
 
 const NEVER = [{ from: '2020-01-01', registered: false }];
 const ENDS = [{ from: '2020-01-01' }, { from: '2026-03-11', registered: false }];
 const STARTS = [{ from: '2020-01-01', registered: false }, { from: '2026-03-11' }];
 const terms = { retentionRate: 0.1 };
-const cement = { kind: 'Material', description: 'Cement', party: 'Hardware', qty: 100, unit: 'bag', rate: 280, paidFrom: 'Payable' };
+const cement = { kind: 'Material', description: 'Cement', qty: 100, unit: 'bag', rate: 280, paidFrom: 'Payable' };
 const settingsOf = async (store) => (await store.list('taxSetting')).sort((a, b) => a.data.EffectiveFrom.localeCompare(b.data.EffectiveFrom)).map(({ id }) => id);
 const costOf = (project, date, more) => [{ op: 'create', contentType: 'projectCost', id: crypto.randomUUID(), data: { Project: project, Kind: 'Material', BusinessDate: date, Period: date.slice(0, 7), Description: 'Cement', Qty: 100, Unit: 'bag', Rate: 280, PaidFrom: 'Payable', PriceIncludesVat: true, VatRate: 0.12, ...more } }];
 const all = (items, percent) => items.map((item) => ({ item, percent }));
@@ -27,10 +27,10 @@ test('Not registered, materials cost the project all that was paid, and a cost w
   const business = await newBusiness({ tax: NEVER });
   const { project } = await signedProject(business, { rates: {}, terms });
   const [setting] = await settingsOf(business.store);
-  await assert.rejects(() => business.do(commands.addCost, { project, ...cement, vatRate: 0.12 }), /not registered for VAT/);
+  await assert.rejects(async () => business.do(commands.addCost, { project, ...cement, supplier: await hardware(business.store), vatRate: 0.12 }), /not registered for VAT/);
   for (const TaxSetting of [undefined, setting]) await refusedByStore(business.store, costOf(project, '2026-03-10', { TaxSetting }), 422, /not registered for VAT/);
   // 100 x 280.00 = 28,000.00, all of it cost.
-  assert.deepEqual(await business.do(commands.addCost, { project, ...cement, priceIncludesVat: true }), { warnings: [], id: (await business.store.list('projectCost'))[0].id, cost: 28000, inputVat: 0, paid: 28000 });
+  assert.deepEqual(await business.do(commands.addCost, { project, ...cement, supplier: await hardware(business.store), priceIncludesVat: true }), { warnings: [], id: (await business.store.list('projectCost'))[0].id, cost: 28000, inputVat: 0, paid: 28000 });
 });
 
 test('Not registered, a quotation, a billing, the books of the day and the closed month hold no VAT', async () => {
@@ -42,7 +42,7 @@ test('Not registered, a quotation, a billing, the books of the day and the close
   const billing = await business.do(commands.billProgress, { project, percents: all(items, 50) });
   // Half is 100,000.00, less a tenth of retention: 90,000.00 to pay.
   assert.deepEqual([billing.gross, billing.vat, billing.netBilled], [100000, 0, 90000]);
-  await business.do(commands.addCost, { project, ...cement });
+  await business.do(commands.addCost, { project, ...cement, supplier: await hardware(business.store) });
   await business.do(commands.postDay);
   const held = await balances(business.store);
   assert.deepEqual([held[CODES.projectIncome], held[CODES.outputVat] ?? 0, held[CODES.projectMaterials], held[CODES.inputVat] ?? 0, held[CODES.payable]], [-100000, 0, 28000, 0, -28000]);
@@ -61,7 +61,7 @@ test('The registration ends on 11 March: what came before keeps its VAT, and lat
   // Half of 224,000.00 is 112,000.00: 100,000.00 of income and 12,000.00 of VAT. Cement 28,000.00 is 25,000.00 and 3,000.00 of VAT.
   const first = await business.do(commands.billProgress, { project, percents: all(items, 50) });
   assert.deepEqual([first.gross, first.vat], [112000, 12000]);
-  const bought = await business.do(commands.addCost, { project, ...cement, vatRate: 0.12 });
+  const bought = await business.do(commands.addCost, { project, ...cement, supplier: await hardware(business.store), vatRate: 0.12 });
   await business.do(commands.postDay);
 
   business.at('2026-03-11');
@@ -93,7 +93,7 @@ test('The registration starts on 11 March: a contract signed before it is billed
   business.at('2026-03-11');
   const billing = await business.do(commands.billProgress, { project, percents: all(items, 50) });
   assert.deepEqual([billing.gross, billing.vat], [100000, 0]);
-  assert.equal((await business.do(commands.addCost, { project, ...cement, vatRate: 0.12 })).inputVat, 3000);
+  assert.equal((await business.do(commands.addCost, { project, ...cement, supplier: await hardware(business.store), vatRate: 0.12 })).inputVat, 3000);
   const { id: bid } = await business.do(commands.createProject, { name: 'Another house', customer: { LastName: 'Dela Cruz', FirstName: 'Juan' } });
   // 100 x 1,120.00 + 50 x 2,240.00 = 224,000.00.
   assert.equal((await business.do(commands.createEstimate, { project: bid, items: PLAIN_ITEMS })).total, 224000);
@@ -112,7 +112,7 @@ test('A new version of a quotation has the VAT of its own date', async () => {
 test('A project day that was entered before the setting changed can still be posted', async () => {
   const business = await newBusiness({ tax: ENDS });
   const { project } = await signedProject(business, { terms });
-  await business.do(commands.addCost, { project, ...cement, vatRate: 0.12 });
+  await business.do(commands.addCost, { project, ...cement, supplier: await hardware(business.store), vatRate: 0.12 });
   await business.at('2026-03-15').do(commands.postDay, { date: '2026-03-10' });
   assert.equal((await balances(business.store))[CODES.inputVat], 3000);
 });

@@ -1,5 +1,6 @@
 // What the till sells, held in memory: a scan must be on the screen at once, also when the server is far or cannot be reached.
 import { dec, money, qty, useCallback, useEffect, useRef, useState } from '../../../shell/kit.mjs';
+import { whole } from '../../../engine/whole.mjs';
 import { levelId } from '../../inventory/commands/common.mjs';
 import { flat } from './common.mjs';
 
@@ -33,7 +34,7 @@ function sellable(item, unit) {
 }
 
 async function readCatalog(store) {
-  const lists = await Promise.all(KEPT.map((type) => (store.definition(type) && store.can('read', type) ? store.list(type) : [])));
+  const lists = await Promise.all(KEPT.map((type) => (store.definition(type) && store.can('read', type) ? whole(store, type) : [])));
   const entries = Object.fromEntries(KEPT.map((type, i) => [type, [...lists[i]]]));
   const rows = Object.fromEntries(KEPT.map((type) => [type, entries[type].map(flat)]));
   const units = rows.itemUnit.filter((unit) => !unit.Inactive);
@@ -67,7 +68,7 @@ export function useCatalog(store) {
   const place = state.catalog?.place;
   useEffect(() => {
     if (!place || !store.definition('stockLevel') || !store.can('read', 'stockLevel')) return;
-    store.list('stockLevel', { where: { Location: place } }).then((rows) => alive.current && setLevels(new Map(rows.map(({ data }) => [data.Item, data.Balance]))), () => {});
+    whole(store, 'stockLevel', { where: { Location: place } }).then((rows) => alive.current && setLevels(new Map(rows.map(({ data }) => [data.Item, data.Balance]))), () => {});
   }, [store, place]);
   const seeLevels = async (items) => {
     const now = await Promise.all(items.map(async (item) => [item, (await store.get(levelId(item, place)).catch(() => null))?.data.Balance]));

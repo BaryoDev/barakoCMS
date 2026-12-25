@@ -19,6 +19,15 @@ export async function signedProject(business, { items = PLAIN_ITEMS, terms = { r
   return { project, estimate: estimate.id, items: estimate.items, tax: TaxSetting };
 }
 
+/** Who is owed for what these tests buy on account: the id of one supplier, added the first time. */
+export async function hardware(store) {
+  const [known] = await store.list('supplier', { where: { Name: 'Hardware' } });
+  if (known) return known.id;
+  const id = crypto.randomUUID();
+  await store.batch([{ op: 'create', contentType: 'supplier', id, data: { Name: 'Hardware', TermsDays: 30 } }]);
+  return id;
+}
+
 export async function approvedVariation(business, project, items) {
   const estimate = await business.do(createEstimate, { project, kind: 'Variation', items });
   await business.do(sendEstimate, { estimate: estimate.id });

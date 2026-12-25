@@ -141,17 +141,23 @@ await check('cleaner', 'housekeeping sees the rooms and no money', async ({ page
   await box('Note', dialog).fill('Broken lamp');
   await button('Save', dialog).click();
   await closed();
-  await page.getByRole('tab', { name: /^To clean/ }).click();
+  await button('Other conditions for room 102').click();
+  await dialog.getByRole('radio', { name: 'To clean' }).check();
+  await button('Save', dialog).click();
+  await closed();
+  await page.getByRole('tab', { name: /^Out of order/ }).click();
   await sees('Broken lamp');
   await keep('board');
+  await page.getByRole('tab', { name: /^To clean/ }).click();
+  await sees('Mark clean');
   const paper = async () => {
     await button(/^Print/, main).click();
     await dialog.getByText('Done by').waitFor();
-    return (await dialog.locator('tbody tr').allInnerTexts()).filter((row) => /^(101|102|201|202|Hall)\b/.test(row.trim()));
+    return (await dialog.locator('.sheet-table').first().locator('tbody tr').allInnerTexts()).filter((row) => /^(101|102|201|202|Hall)\b/.test(row.trim()));
   };
   const toClean = await paper();
   assert.equal(toClean.length, 1, 'Only the room that needs work is on paper.');
-  assert.match(toClean[0], /201/);
+  assert.match(toClean[0], /102/);
   await keep('list');
   await page.keyboard.press('Escape');
   await page.getByRole('tab', { name: /^All/ }).click();

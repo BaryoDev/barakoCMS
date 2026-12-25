@@ -16,7 +16,7 @@ export function Transfer(props) {
   return html`<${Page} title="Move stock" sub="From one place to another, such as the stock room to the shop">
     <${Loading} of=${read}>${() => (places.length < 2 ? (places.length === 0 ? html`<${NoPlaces} navigate=${navigate} />` : html`<${Notice} tone="info" title="There is only one place">Stock can be moved when there are two. The owner adds places in Setup.<//>`) : html`<${Stack}>
       <${MoveForm} ...${props} lists=${read.value.lists} />
-      <${Panel} title="Moved before"><${ShortTable} caption="Moved before" rows=${read.value.past.rows} capped=${read.value.past.capped} sort="-Number" onOpen=${setOpen} empty=${{ title: 'Nothing was moved yet', body: 'Every move is listed here with its number.' }}
+      <${Panel} title="Moved before"><${ShortTable} caption="Moved before" rows=${read.value.past.rows} capped=${read.value.past.capped && 'For older ones open the stock card of the item.'} sort="-Number" onOpen=${setOpen} empty=${{ title: 'Nothing was moved yet', body: 'Every move is listed here with its number.' }}
         columns=${[numberColumn('Move'), { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'from', title: 'From' }, { key: 'to', title: 'To' }, { key: 'count', title: 'Items', type: 'number' }, { key: 'value', title: 'Value', type: 'money', desk: true }, { key: 'person', title: 'By', desk: true }]} /><//>
     <//>`)}<//>
     ${open && html`<${OneMove} ...${props} move=${open} onClose=${() => setOpen(null)} />`}

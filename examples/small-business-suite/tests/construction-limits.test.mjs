@@ -9,7 +9,7 @@ import { dayReport } from '../web/parts/pos/reports.mjs';
 import { withApproval } from '../web/parts/shared/approval.mjs';
 import { drawerFigures } from '../web/parts/shared/drawer.mjs';
 import { newBusiness, refusedByStore } from './books-helper.mjs';
-import { signedProject } from './construction-helper.mjs';
+import { hardware, signedProject } from './construction-helper.mjs';
 import { DAY, openShop } from './pos-helper.mjs';
 
 const create = (contentType, data) => ({ op: 'create', contentType, id: crypto.randomUUID(), data });
@@ -90,7 +90,7 @@ test('Cash above the limit of the vouchers needs an approval, and all of a day c
   await does(commands.reverseCost, { cost: second.id, reason: 'Wrong bill' });
   await does(commands.addCost, cash(400));
   // What is bought on account is not paid yet, so it has no limit here.
-  await does(commands.addCost, cash(5000, { paidFrom: 'Payable' }));
+  await does(commands.addCost, cash(5000, { paidFrom: 'Payable', supplier: await hardware(store) }));
 
   const { id } = await does(withApproval(commands.addCost, owner), cash(2500, { approvedBy, approvalReason: 'Delivery at the gate' }));
   const { Approval, ApprovedBy } = (await store.get(id)).data;
@@ -161,7 +161,7 @@ test('Cash of a project counts in the drawer it went through, cancelled entries 
   await does(commands.addCost, cash(800));
   const back = await does(commands.addCost, cash(300));
   await does(commands.reverseCost, { cost: back.id, reason: 'Returned' });
-  await does(commands.addCost, cash(9999, { paidFrom: 'Payable' }));
+  await does(commands.addCost, cash(9999, { paidFrom: 'Payable', supplier: await hardware(shop.store) }));
 
   shop.as('cashier');
   shop.store.user = shop.user;

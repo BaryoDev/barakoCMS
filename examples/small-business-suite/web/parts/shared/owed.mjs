@@ -1,7 +1,10 @@
 // What customers owe the whole business, gathered from the parts it uses. Every screen and paper that says what somebody owes asks here.
 // Every part keeps its own accounts and takes its own money. Here they are only put side by side, so nothing is counted twice.
+import { whole } from '../../engine/whole.mjs';
 import { ZERO, dec } from '../hotel/commands/common.mjs';
+import { customerIds } from '../hotel/commands/customers.mjs';
 import { ageOf, agesOf } from '../inventory/ages.mjs';
+import { NOT_FOUND, namedBy } from '../inventory/commands/common.mjs';
 import { compare } from '../books/ledger.mjs';
 import { customerNames } from './customer-names.mjs';
 
@@ -22,20 +25,19 @@ function unpaidBills(bills, paid) {
 
 const hotel = {
   part: 'hotel', title: 'Hotel', reads: ['booking', 'payment'], takes: 'payment', drawer: true,
-  async open(store, { date }) {
+  async open(store, { date, id }) {
     const { stayAccounts } = await import('../hotel/commands/accounts.mjs');
-    const stays = await stayAccounts(store, { date });
-    const rows = stays.map(({ booking, payments, due, date: from, owed }) => {
+    const stays = await stayAccounts(store, { date, customer: id });
+    return stays.map(({ booking, payments, due, date: from, owed }) => {
       const paid = total(payments.filter((p) => p.Kind === 'OnAccount'), 'Amount');
       return { customer: booking.Customer, id: booking.id, number: booking.Number, what: `Stay of ${booking.GuestName}`, date: from, due, charged: owed.add(paid), paid, owed, bills: [{ due, owed }], go: ['hotel-bill', { id: booking.id }] };
     });
-    return { rows, capped: stays.capped };
   },
   async statement(store, { customer, to }, ctx) {
     const { customerStatement } = await import('../hotel/reports/accounts.mjs');
-    const { rows, capped } = await customerStatement(store, { customer, to }, ctx);
+    const { rows } = await customerStatement(store, { customer, to }, ctx);
     const what = { Stay: 'Stay, charged to account', Payment: 'Received on account', 'Taken off': 'Taken off the account' };
-    return { rows: rows.map((row) => ({ ...row, what: what[row.what], detail: [row.what === 'Stay' && row.guest, row.reference].filter(Boolean).join(', '), go: ['hotel-bill', { id: row.booking }] })), capped };
+    return rows.map((row) => ({ ...row, what: what[row.what], detail: [row.what === 'Stay' && row.guest, row.reference].filter(Boolean).join(', '), go: ['hotel-bill', { id: row.booking }] }));
   },
   async collect(store, { item, ...payment }, ctx) {
     const { collectAccount } = await import('../hotel/commands/payments.mjs');
@@ -45,19 +47,16 @@ const hotel = {
 
 const till = {
   part: 'pos', title: 'Till', reads: ['sale', 'payment'], takes: 'payment', drawer: true,
-  async open(store, { date }, ctx) {
+  async open(store, { date, ids }, ctx) {
     const { receivables } = await import('../pos/reports/accounts.mjs');
-    const { rows, capped } = await receivables(store, { date }, ctx);
-    return {
-      capped,
-      rows: rows.flatMap(({ customer, sales }) => sales.map(({ id, number, date: day, due, goods, paid, owed }) => ({ customer, id, number: number ?? 'Not sent yet', what: 'Goods on account', date: day, due: due ?? day, charged: dec(goods), paid: dec(paid), owed: dec(owed), bills: [{ due, owed }], go: ['pos-sale', { id }] }))),
-    };
+    const found = await Promise.all((ids ?? [undefined]).map((customer) => receivables(store, { date, customer }, ctx)));
+    return found.flatMap(({ rows }) => rows).flatMap(({ customer, sales }) => sales.map(({ id, number, date: day, due, goods, paid, owed }) => ({ customer, id, number: number ?? 'Not sent yet', what: 'Goods on account', date: day, due: due ?? day, charged: dec(goods), paid: dec(paid), owed: dec(owed), bills: [{ due, owed }], go: ['pos-sale', { id }] })));
   },
   async statement(store, { ids, to }) {
     const { customerStatement } = await import('../pos/reports/accounts.mjs');
     const found = await Promise.all(ids.map((customer) => customerStatement(store, { customer, to })));
     const what = { Sale: 'Goods, charged to account', Payment: 'Received on account', Return: 'Goods returned' };
-    return { rows: found.flatMap(({ rows }) => rows.map((row) => ({ ...row, what: what[row.what], detail: row.reference }))), capped: found.some((one) => one.capped) };
+    return found.flatMap(({ rows }) => rows.map((row) => ({ ...row, what: what[row.what], detail: row.reference })));
   },
   async collect(store, { item, ...payment }, ctx) {
     const { collect } = await import('../pos/commands/after-sale.mjs');
@@ -67,12 +66,15 @@ const till = {
 
 const ENTRY = { Advance: 'Advance billed', Progress: 'Work billed', Release: 'Retention billed', Collection: 'Payment', Cancel: 'Cancelled' };
 
+/** All projects, or those of these customers and this one: { ids, project }. */
+const projectsOf = async (store, { ids, project }) => (await whole(store, 'project')).filter(({ id, data }) => (!ids && !project) || id === project || Boolean(ids?.includes(data.Customer)));
+
 const projects = {
   part: 'construction', title: 'Projects', reads: ['project', 'projectEntry'], takes: 'projectEntry',
-  async open(store, { date }) {
-    const [{ entriesOf, standing }, list] = await Promise.all([import('../construction/position.mjs'), store.list('project')]);
-    const entries = await entriesOf(store);
-    const rows = list.map(({ id, data }) => {
+  async open(store, { date, ...only }) {
+    const [{ entriesOf, standing }, list] = await Promise.all([import('../construction/position.mjs'), projectsOf(store, only)]);
+    const entries = only.ids || only.project ? (await Promise.all(list.map(({ id }) => entriesOf(store, id)))).flat() : await entriesOf(store);
+    return list.map(({ id, data }) => {
       const kept = standing(entries.filter((entry) => entry.data.Project === id && entry.data.BusinessDate <= date)).map((entry) => entry.data);
       const billed = kept.filter((entry) => dec(entry.NetBilled ?? 0).cmp(ZERO) > 0).map((entry) => ({ due: entry.BusinessDate, amount: entry.NetBilled }));
       const paid = total(kept, 'Collected').add(total(kept, 'Withheld'));
@@ -80,15 +82,14 @@ const projects = {
       const bills = unpaidBills(billed, paid);
       return { customer: data.Customer, client: data.ClientName || data.Name, id, number: data.Number ?? '', what: data.Name, date: bills[0]?.due ?? billed[0]?.due ?? '', due: bills[0]?.due ?? '', charged, paid, owed: charged.sub(paid), bills, go: ['construction-project', { id, tab: 'billings' }] };
     });
-    return { rows, capped: Boolean(list.capped) || entries.incomplete };
   },
   async statement(store, { ids, project, to }) {
     const { entriesOf } = await import('../construction/position.mjs');
-    const mine = (await store.list('project')).filter(({ id, data }) => id === project || ids.includes(data.Customer));
+    const mine = await projectsOf(store, { ids, project });
     const found = await Promise.all(mine.map(async ({ id, data }) => (await entriesOf(store, id)).filter((entry) => entry.data.BusinessDate <= to && !dec(entry.data.Receivable ?? 0).isZero()).map((entry) => ({
       id: entry.id, at: entry.createdAt ?? '', date: entry.data.BusinessDate, number: entry.data.Number ?? '', what: ENTRY[entry.data.Kind] ?? entry.data.Kind, detail: [data.Name, entry.data.Reference].filter(Boolean).join(', '), amount: entry.data.Receivable, go: ['construction-project', { id, tab: 'billings' }],
     }))));
-    return { rows: found.flat(), capped: false };
+    return found.flat();
   },
   async collect(store, { item, method, amount, reference, chequeNumber }, ctx) {
     const { collect } = await import('../construction/commands/billing.mjs');
@@ -109,34 +110,49 @@ export function partsOf(store, ctx) {
   return { parts: used.filter(mayRead(store)), hidden: used.filter((source) => !mayRead(store)(source)).map(({ title }) => title) };
 }
 
-/** Follows every customer who was merged into another. */
-async function customersOf(store) {
-  const entries = new Map((await store.list('customer')).map((entry) => [entry.id, entry]));
-  const standsFor = (id) => {
-    let found = entries.get(id);
-    for (let hops = 0; found?.state === 'Merged' && hops < 20; hops++) found = entries.get(found.data.MergedInto);
-    return found?.id ?? id;
+/** Who stands now for each of these customers: a map of their id to the entry, as { id, state, ... }. Somebody who was merged is followed. */
+async function currentOf(store, ids) {
+  const found = new Map();
+  let next = [...new Set(ids)].filter(Boolean);
+  for (let hops = 0; next.length > 0 && hops < 20; hops++) {
+    for (const [id, entry] of await namedBy(store, 'customer', next)) found.set(id, entry);
+    next = [...new Set([...found.values()].filter((entry) => entry.state === 'Merged').map((entry) => entry.MergedInto))].filter((id) => id && !found.has(id));
+  }
+  const follow = (id) => {
+    let entry = found.get(id);
+    for (let hops = 0; entry?.state === 'Merged' && hops < 20; hops++) entry = found.get(entry.MergedInto);
+    return entry;
   };
-  return { entries, standsFor };
+  return new Map(ids.map((id) => [id, follow(id)]));
 }
+
+const projectIn = (id) => (id.startsWith('project-') ? id.slice('project-'.length) : null);
+const accountOf = (customer) => ({ id: customer.id, name: nameOf(customer), phone: customer.Phone ?? '', address: customer.Address ?? '', limit: customer.CreditLimit ?? null, items: [] });
 
 const later = (a, b) => compare(a.due || LAST_DAY, b.due || LAST_DAY) || compare(a.number, b.number);
 
-/** Every account at the end of a day: { date }. Each has `items`, the stays, sales and projects still open, oldest first. Charged and paid are of those only; the statement has everything. */
-export async function owedAccounts(store, { date }, ctx) {
+async function itemsOf(store, options, ctx, parts) {
+  const found = await Promise.all(parts.map(async (source) => (await source.open(store, options, ctx)).map((row) => ({ ...row, part: source.part, from: source.title, key: `${source.part}-${row.id}` }))));
+  return found.flat().filter((row) => !row.owed.isZero());
+}
+
+/**
+ * Every account with something open at the end of a day: { date }, and with { all: true } every other customer too. Each has `items`, the stays, sales and
+ * projects still open, oldest first. Charged and paid are of those only; the statement has everything.
+ */
+export async function owedAccounts(store, { date, all = false }, ctx) {
   const { parts, hidden } = partsOf(store, ctx);
-  const [{ entries, standsFor }, ...found] = await Promise.all([customersOf(store), ...parts.map(async (source) => ({ source, ...(await source.open(store, { date }, ctx)) }))]);
-  const accounts = new Map([...entries.values()].filter((entry) => entry.state !== 'Merged').map(({ id, data }) => [id, { id, name: nameOf(data), phone: data.Phone ?? '', address: data.Address ?? '', limit: data.CreditLimit ?? null, items: [] }]));
-  for (const { source, rows } of found) {
-    for (const row of rows.filter((one) => !one.owed.isZero())) {
-      // A project can have a client who is not on the list of customers.
-      const id = row.customer ? standsFor(row.customer) : `project-${row.id}`;
-      if (!accounts.has(id)) accounts.set(id, { id, name: row.client ?? 'No name', phone: '', address: '', limit: null, items: [] });
-      accounts.get(id).items.push({ ...row, part: source.part, from: source.title, key: `${source.part}-${row.id}` });
-    }
+  const items = await itemsOf(store, { date }, ctx, parts);
+  const [customers, everybody] = await Promise.all([currentOf(store, items.map((row) => row.customer).filter(Boolean)), all ? whole(store, 'customer') : []]);
+  const accounts = new Map(everybody.filter((entry) => entry.state !== 'Merged').map(({ id, data }) => [id, accountOf({ id, ...data })]));
+  for (const row of items) {
+    // A project can have a client who is not on the list of customers.
+    const id = row.customer ? customers.get(row.customer)?.id ?? row.customer : `project-${row.id}`;
+    if (!accounts.has(id)) accounts.set(id, accountOf(customers.get(row.customer) ?? { id, LastName: row.client || (row.customer && NOT_FOUND) }));
+    accounts.get(id).items.push(row);
   }
   const rows = [...accounts.values()].map((account) => withTotals(account, date));
-  return { date, rows: rows.sort((a, b) => a.name.localeCompare(b.name)), totals: totalsOf(rows), hidden, capped: found.some((one) => one.capped) };
+  return { date, rows: rows.sort((a, b) => a.name.localeCompare(b.name)), totals: totalsOf(rows), hidden };
 }
 
 const aged = (items, date) => agesOf(items.flatMap(({ bills }) => bills).map(({ due, owed }) => ({ age: ageOf(due, date), amount: dec(owed) })));
@@ -153,19 +169,27 @@ function withTotals(account, date) {
 const SUMS = ['owed', 'late', 'charged', 'paid', 'notDue', 'days30', 'days60', 'days90', 'over90'];
 const totalsOf = (rows) => Object.fromEntries(SUMS.map((field) => [field, total(rows, field).toNumber()]));
 
+/** One account at the end of a day: { id, date }. `account` is null for somebody who is not on the list, or is there under another entry. */
 export async function owedAccount(store, { id, date }, ctx) {
-  const { rows, hidden, capped } = await owedAccounts(store, { date }, ctx);
-  return { account: rows.find((row) => row.id === id) ?? null, hidden, capped };
+  const { parts, hidden } = partsOf(store, ctx);
+  const project = projectIn(id);
+  if (project) {
+    const items = await itemsOf(store, { date, project }, ctx, parts.filter(({ part }) => part === 'construction'));
+    return { account: items.length > 0 ? withTotals({ ...accountOf({ id, LastName: items[0].client }), items }, date) : null, hidden };
+  }
+  const customer = await store.get(id);
+  if (!customer || customer.state === 'Merged') return { account: null, hidden };
+  const items = await itemsOf(store, { date, id, ids: await customerIds(store, id) }, ctx, parts);
+  return { account: withTotals({ ...accountOf({ id, ...customer.data }), items }, date), hidden };
 }
 
 /** Everything charged to one customer and paid by them, from every part, with the balance after each: { id, from, to }. */
 export async function accountStatement(store, { id, from, to }, ctx) {
-  const { entries, standsFor } = await customersOf(store);
-  const ids = [...entries.keys()].filter((one) => standsFor(one) === id);
-  const project = id.startsWith('project-') ? id.slice('project-'.length) : null;
+  const project = projectIn(id);
+  const ids = project ? [] : await customerIds(store, id);
   const { parts } = partsOf(store, ctx);
   const found = await Promise.all(parts.filter(({ part }) => !project || part === 'construction').map((source) => source.statement(store, { customer: id, ids, project, to }, ctx)));
-  const all = found.flatMap(({ rows }) => rows).sort((a, b) => compare(a.date, b.date) || compare(a.at ?? '', b.at ?? '') || compare(a.number ?? '', b.number ?? ''));
+  const all = found.flat().sort((a, b) => compare(a.date, b.date) || compare(a.at ?? '', b.at ?? '') || compare(a.number ?? '', b.number ?? ''));
   const opening = total(all.filter((row) => row.date < from), 'amount');
   let balance = opening;
   const rows = all.filter((row) => row.date >= from).map((row) => {
@@ -174,5 +198,5 @@ export async function accountStatement(store, { id, from, to }, ctx) {
     const isCharge = amount.cmp(ZERO) > 0;
     return { ...row, charge: isCharge ? amount.toNumber() : null, payment: isCharge ? null : amount.neg().toNumber(), balance: balance.toNumber() };
   });
-  return { opening: opening.toNumber(), rows, closing: balance.toNumber(), capped: found.some((one) => one.capped) };
+  return { opening: opening.toNumber(), rows, closing: balance.toNumber() };
 }

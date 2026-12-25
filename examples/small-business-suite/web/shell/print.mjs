@@ -87,12 +87,17 @@ export function SheetRows({ rows }) {
   return html`<table class="sheet-rows"><tbody>${rows.filter(Boolean).map(([label, amount, look]) => html`<tr class=${look ? `is-${look}` : ''}><td colspan=${amount === undefined ? 2 : 1}>${label}</td>${amount !== undefined && html`<td>${amount}</td>`}</tr>`)}</tbody></table>`;
 }
 
+const CODE = /(-?PHP [\d,.]*\d|(?<![\w-])(?=[A-Z-]*\d)[A-Z\d]+(?:-[A-Z\d]+)+(?![\w-]))/;
+
+/** A code or an amount inside a text stays on one line, or nobody can read it out or look it up. */
+export const unbroken = (text) => (CODE.test(text) ? text.split(CODE).map((part, i) => (i % 2 ? html`<span class="is-nowrap">${part}</span>` : part)) : text);
+
 export function SheetTable({ columns, rows, totals = true }) {
   const added = totals ? totalsOf(columns, rows) : {};
   const look = (c) => classes(isNumeric(c) && 'is-number', (c.nowrap || c.type === 'date') && 'is-nowrap');
   return html`<table class="sheet-table">
     <thead><tr>${columns.map((c) => html`<th class=${look(c)}>${c.title}</th>`)}</tr></thead>
-    <tbody>${rows.map((row) => html`<tr>${columns.map((c) => html`<td class=${look(c)}>${showValue(cellValue(c, row), c.type)}</td>`)}</tr>`)}</tbody>
+    <tbody>${rows.map((row) => html`<tr>${columns.map((c) => html`<td class=${look(c)}>${unbroken(showValue(cellValue(c, row), c.type))}</td>`)}</tr>`)}</tbody>
     ${Object.keys(added).length > 0 && html`<tfoot><tr>${columns.map((c, i) => html`<td class=${look(c)}>${added[c.key] === undefined ? (i === 0 ? 'Total' : '') : showValue(added[c.key], c.type)}</td>`)}</tr></tfoot>`}
   </table>`;
 }

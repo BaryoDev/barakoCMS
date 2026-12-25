@@ -1,6 +1,6 @@
 // Changes to a booking that is already made: another room, a room less, and the price, breakfast and extras of the nights to come.
 import {
-  amountFrom, clockDay, command, countFrom, dayFrom, dayText, dec, fail, isBlank, later, loadFolio, mustBe, peso, reasonOf, stayOf, stored, sumOf, today,
+  amountFrom, clockDay, command, countFrom, datedText, dayFrom, dayText, dec, fail, isBlank, later, loadFolio, mustBe, peso, reasonOf, stayOf, stored, sumOf, today,
 } from './common.mjs';
 import { agreedDiscount, extrasOf, givenDiscounts, mustHaveExtras, nightSteps, priceAll, roomLineText, roomsFor, typedPrice } from './booking.mjs';
 import { billOf, changeText, lowerPrice, note } from './approvals.mjs';
@@ -90,7 +90,7 @@ export async function removeRoom(store, input, ctx) {
   const { balance } = owedWithout(folio, dropped.lines);
   const wasUsed = booking.state === 'InHouse' && !rest.some((n) => n.Room === room.id && n.Night >= today(ctx)) && folio.nights.some((n) => n.Room === room.id && n.Night <= today(ctx));
   const from = chosen.map((n) => n.Night).sort();
-  const detail = `Room ${room.Code}, ${from.length === 1 ? dayText(from[0]) : `${from.length} nights from ${dayText(from[0])}`}${changeText(sumOf(dropped.lines, 'LineTotal').neg())}`;
+  const detail = `Room ${room.Code}, ${from.length === 1 ? datedText(from[0]) : `${from.length} nights from ${datedText(from[0])}`}${changeText(sumOf(dropped.lines, 'LineTotal').neg())}`;
   const kept = note(ctx, { action: 'Room taken off', ...billOf(booking), detail, reason }, { staff: await staffOf(store, ctx) });
   const steps = wasUsed ? [...dropped.steps, ...await leaveRooms(store, ctx, booking.id, room.id), markRoom(ctx, room.id, 'Dirty', { Note: 'Guest gave up this room' })] : dropped.steps;
   const warnings = balance.cmp(0) < 0 ? [`${peso(balance.neg())} was paid too much. Give it back.`] : [];

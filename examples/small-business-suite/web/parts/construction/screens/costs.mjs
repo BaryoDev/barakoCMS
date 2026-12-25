@@ -1,10 +1,12 @@
-import { html, Screen, Checkbox, Choice, Columns, DateInput, Empty, Form, Loading, MoneyInput, Notice, Panel, QuantityInput, SearchPicker, Select, Stack, TextInput, Button, checkQuantity, money, useForm, useLoad, useState, showDate } from '../../../shell/kit.mjs';
+import { html, Screen, Checkbox, Choice, Columns, DateInput, Empty, Form, Loading, MoneyInput, Notice, Panel, QuantityInput, SearchPicker, Select, Stack, TextInput, Button, addDays, checkQuantity, money, useForm, useLoad, useState, showDate } from '../../../shell/kit.mjs';
 import { addCost, addLabourDay } from '../commands.mjs';
+import { SupplierDialog } from '../../inventory/screens/suppliers.mjs';
 import { contractItems } from '../position.mjs';
 import { vatRateOn } from '../commands/common.mjs';
 import { COST_KINDS, PAID_FROM, optionsOf, php, plural, typed, useProjects } from './common.mjs';
 import { CashDrawer, useLargeCost, useShift } from './cash.mjs';
 import { CostList } from './cost-list.mjs';
+import { SupplierPicker, useSuppliers } from './supplier.mjs';
 
 const EXAMPLES = { Material: 'Cement', Equipment: 'Concrete mixer, 2 days', Subcontract: 'Electrical rough-in', Other: 'Barangay clearance' };
 const PARTIES = { Material: 'Bought from', Equipment: 'Rented from', Subcontract: 'Subcontractor', Other: 'Paid to' };
@@ -20,15 +22,17 @@ async function readWorkers(store, date) {
 }
 
 /** Keeps the project, the date and how it is paid for the next line, so a pile of receipts goes fast. */
-function CostForm({ store, large, drawer, kind, project, date, items }) {
+function CostForm({ store, ctx, run, large, drawer, kind, project, date, items }) {
   const vat = useLoad(() => vatRateOn(store, date), [store, date]);
+  const suppliers = useSuppliers(store);
+  const [fresh, setFresh] = useState(null);
   const whole = (values) => typed(values.qty).mul(typed(values.rate)).round(2);
-  const blank = { description: '', party: '', qty: '1', unit: '', rate: '', reference: '' };
+  const blank = { description: '', party: '', supplier: '', qty: '1', unit: '', rate: '', reference: '' };
   const form = useForm({
     draft: `construction-cost-${kind}`, initial: { ...blank, workItem: '', paidFrom: 'Payable', hasVat: false }, after: 'keep',
-    check: ({ description, qty }) => ({ description: !description.trim() && 'Write what it is.', qty: checkQuantity(qty, { required: true, min: 0 }) }),
+    check: ({ description, qty, paidFrom, supplier }) => ({ description: !description.trim() && 'Write what it is.', supplier: paidFrom === 'Payable' && !supplier && 'Choose who is paid later.', qty: checkQuantity(qty, { required: true, min: 0 }) }),
     submit: async ({ hasVat, ...values }) => {
-      const input = { ...values, project, kind, date, workItem: values.workItem || undefined, vatRate: hasVat ? vat.value : 0, priceIncludesVat: true };
+      const input = { ...values, supplier: values.paidFrom === 'Payable' ? values.supplier : undefined, project, kind, date, workItem: values.workItem || undefined, vatRate: hasVat ? vat.value : 0, priceIncludesVat: true };
       await large.pay(addCost, input, { total: whole(values), saved: ({ result }) => ({ title: `${values.description.trim()} posted, ${php(result.paid)}`, detail: 'To undo it, open it in the list below and take it back.' }) });
       form.set(blank);
     },
@@ -38,12 +42,13 @@ function CostForm({ store, large, drawer, kind, project, date, items }) {
     <${Columns} min=${150}><${QuantityInput} label="Quantity" required ...${form.field('qty')} /><${TextInput} label="Unit" placeholder="bag" ...${form.field('unit')} /><${MoneyInput} label="Price of one" required ...${form.field('rate')} /><//>
     <p aria-live="polite">Comes to <strong>${php(whole(form.values))}</strong></p>
     <${Select} label="For the work item" options=${itemOptions(items)} ...${form.field('workItem')} />
-    <${TextInput} label=${PARTIES[kind]} ...${form.field('party')} />
     <${Select} label="Paid from" required options=${optionsOf(PAID_FROM, OFFICE_SOURCES)} ...${form.field('paidFrom')} />
+    ${form.values.paidFrom === 'Payable' ? html`<${SupplierPicker} label=${PARTIES[kind]} ...${{ suppliers, date }} onNew=${setFresh} ...${form.field('supplier')} />` : html`<${TextInput} label=${PARTIES[kind]} ...${form.field('party')} />`}
     <${CashDrawer} drawer=${drawer} means=${form.values.paidFrom} />${large.hint(form.values.paidFrom, whole(form.values))}
     <${TextInput} label="Bill or reference number" ...${form.field('reference')} />
     ${vat.value > 0 && html`<${Checkbox} label="The supplier's bill shows VAT" hint="The VAT in the price is then kept apart from the cost." ...${form.field('hasVat')} />`}
-  <//>`;
+  <//>
+  ${fresh !== null && html`<${SupplierDialog} ...${{ store, ctx, run }} name=${fresh} onSaved=${(id) => { suppliers.reload(); form.set({ supplier: id }); }} onClose=${() => setFresh(null)} />`}`;
 }
 
 function LabourForm({ store, large, drawer, project, date, items, navigate }) {
@@ -86,13 +91,13 @@ export function CostsScreen({ store, ctx, run, navigate, params }) {
   const items = useLoad(() => (chosen ? contractItems(store, chosen) : []), [store, chosen]);
   const drawer = useShift(store, ctx);
   const large = useLargeCost({ store, ctx, run });
-  const given = { store, large, drawer, project: chosen, date, items: items.value ?? [], navigate };
+  const given = { store, ctx, run, large, drawer, project: chosen, date, items: items.value ?? [], navigate };
   return html`<${Screen} title="Post costs" sub="What was used or paid for a project, as it comes.">
     <${Loading} of=${{ ...projects, value: projects.value }}>${() => (projects.rows.length === 0 ? html`<${Empty} title="No ongoing project" body="Costs are posted to a project whose quotation was accepted." />` : html`<${Stack}>
       <${Columns} min=${260}><${SearchPicker} label="Project" required value=${chosen} onValue=${setProject} options=${projects.rows} /><${DateInput} label="Date of the cost" buttons max=${ctx.businessDate} value=${date} onValue=${setDate} /><//>
       <${Choice} label="Kind of cost" value=${kind} onValue=${setKind} options=${optionsOf(COST_KINDS)} />
       ${!chosen ? html`<${Notice}>Choose the project first.<//>` : kind === 'Labour' ? html`<${LabourForm} ...${given} />` : html`<${CostForm} key=${kind} ...${given} kind=${kind} />`}
-      ${chosen && html`<${Panel} title=${`Posted for ${showDate(date)}`}><${CostList} ...${{ store, run }} project=${chosen} from=${date} to=${date} file="costs-of-the-day" empty=${{ title: 'Nothing posted for this day yet' }} /><//>`}
+      ${chosen && html`<${Panel} title=${`Posted for ${showDate(date)}`}><${CostList} ...${{ store, ctx, run }} project=${chosen} from=${date} to=${date} file="costs-of-the-day" empty=${{ title: 'Nothing posted for this day yet' }} /><//>`}
     <//>`)}<//>
     ${large.box}
   <//>`;

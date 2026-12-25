@@ -107,7 +107,7 @@ test('Two sales on account at the same moment cannot pass the credit limit toget
   const { steps, key } = await credit(2);
   await shop.store.batch(steps, { key });
   assert.equal((await receivables(shop.store, { date: DAY })).totals.total, 900);
-  assert.deepEqual(await customerCredit(shop.store, { customer }), { limit: 1000, owed: 900, left: 100, capped: false });
+  assert.deepEqual(await customerCredit(shop.store, { customer }), { limit: 1000, owed: 900, left: 100 });
 });
 
 test('Goods returned from a sale on account lower what is owed before any money is given back', async () => {

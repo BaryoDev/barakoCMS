@@ -83,6 +83,15 @@ To take it back, void each of them. The screen says when another one is left.
 **Cash between two shifts.** When a shift opens with less cash than the last one counted, "Hotel day" shows the difference as "Taken out between
 shifts". The suite does not know where it went. Compare it with your bank slips.
 
+**After some years.** Reports never show a part of the entries as if it were all of them. When there are too many, the page says so and shows no figures. Then choose fewer days.
+
+| What the suite does not do | What it looks like | What to do |
+| :--- | :--- | :--- |
+| **A booking that nobody checked in or cancelled** leaves the lists of the front desk 60 days after its last day. | "Open bookings" says how many there are. | Look in "All bookings" with the status "Reserved", and cancel them or mark that nobody came. |
+| **Looking for a room in the bookings of all years**, when there are more than 2,000 bookings. | "All bookings" asks for days. | Choose the days of arrival as well. |
+| **The guest ledger is compared with the books only when the day is posted.** | It says "Not compared with the books". | Post the day, then open the report again. |
+| **The first guest ledger after an update of an old hotel**, or after a change on a day long ago, adds up all years once. | It takes longer that one time. | Let the owner or a supervisor open it once, or post a day. After that it is quick. |
+
 ## Till
 
 | What the suite cannot stop | What it means for you | Where you see it, and what to do |
@@ -113,6 +122,7 @@ shifts". The suite does not know where it went. Compare it with your bank slips.
 | **Goods moved to another place, or a pack opened, and only the first half was saved.** The screens save both in one step. Another program may leave one half. | The next movement of that item at that place finishes the first half, so that the till can go on. The report of adjustments shows it with "Nothing explains it". | Count the item at both places. |
 | **A sign-in that no staff entry names.** The server cannot see its position. Its permissions still hold. | It can post the difference of a count, when its role may write stock. | Setup, Staff shows who is linked. `node tools/setup-business.mjs --sign-in "Maria Reyes=maria"` links one. |
 | **Which pieces of a lot were sold.** Stock is not kept by lot. | "Expiry dates" lists what was delivered, with the days left. It cannot say how many of a lot are still on the shelf. | Look at the dates on the shelf, and sell the oldest first. |
+| **The VAT in the cost of goods that came in without a delivery**: opening stock, the first count of an item in a place, or goods found where none were before. They are taken in at the cost on the item, with the VAT in it, because no supplier's bill is there to claim it from. | Such goods show less profit in the sales report until they are sold. Ten pumps counted at a cost of 1,064.00 are worth 10,640.00, not 9,500.00. One sold at 1,324.04 shows a profit of 118.18, where a pump from a delivery shows 232.18. | Before the count, write the cost without VAT on the item, post the count, and write the old cost back. Goods from a delivery are always worth their cost without the VAT you can claim. Ask your accountant which is right for you: question 21 in "accountant-questions.md". |
 
 ## Books
 
@@ -136,6 +146,12 @@ The program never does what is in the next table. Somebody who knows how to send
 
 ## Construction
 
+| What the suite does not do | What it looks like | What to do |
+| :--- | :--- | :--- |
+| **A cost on account of an earlier edition does not say who is owed.** It still counts in what you owe, and a page that was open since before the change can send one more. | "Owed to suppliers" has a line "No supplier named", and "Suppliers" says how much it is. | Press "Look at it" there and name the supplier. Then the cost is paid from the page of the supplier. |
+| **An old bill of a project that you paid with a voucher** stands with no supplier: the voucher is counted there, for the oldest bill first. | "No supplier named" shows what is left after your vouchers. | Name only the costs that are still open. Do not name one that a voucher already paid. |
+| **The supplier of a cost is not changed.** | There is no button for it. | Take the cost back with a reason and post it again. |
+
 | What the suite cannot stop | What it means for you | What to do |
 | :--- | :--- | :--- |
 | **A cost bought on account has no limit.** The approval is asked only for money that leaves at once: cash, bank and e-wallet. | A wrong amount on account shows in the costs and in what you owe before it is paid. | Look at "Post costs" and the costs of the project, and compare with the supplier's paper before you pay. |
@@ -151,6 +167,23 @@ The program never does what is in the next table. Somebody who knows how to send
 
 A server that was set up before a project could be opened again needs `Lifecycle__AllowSelfTransition__project__Reopen=true`. Until then somebody else than
 the person who closed it has to open it.
+
+## After many years
+
+The suite never shows a part of the entries as if it were all of them. When there are more than it can read, it says "There is too much to read
+at once" and shows no figure, and nothing is decided on a part. What somebody owes, a credit limit, the stock and the balances of the books do
+not need all entries of all years: once a month they are kept, and only what was entered since is read. The numbers here are for a busy shop,
+with 300 sales a day and 5 items on each.
+
+| What stays limited | What it means for you | What to do |
+| :--- | :--- | :--- |
+| **One look reads 60,000 entries at most.** That is 40 days of the items sold in such a shop, or 200 days of its sales. | A till report or the activity list of a longer time is refused. A long month can take a minute. | Choose one month at a time. The income statement in "Books" adds up a whole year. |
+| **The first time the balances are kept in a business that is years old.** It is done in the background, after the owner, a supervisor or the bookkeeper opened a page such as "Customer accounts", "Trial balance" or "Stock on hand", or posted a day. | It can take some minutes, and until then those pages are slow. If the page is closed too early, it starts again the next time. | Leave the page open for a while, once. |
+| **Something entered late, for a month whose balances were kept.** | Every figure is right at once. Pages are slower until the month is kept again, which happens by itself. | Nothing. |
+| **Somebody sells while the balances are being kept.** What was added up is kept only when nothing came in between. Otherwise it is added up again, and after three tries it is left for the next time such a page is opened. | Every figure is right. In a shop that never stops selling, the pages can stay slower for a day. | Open "Stock on hand" once before the shop opens. |
+| **Days that were never posted to the books.** The list of days to post begins after the last closed month. | With years of open months the list takes long, or is refused. | Post the days and close the months in "Books". |
+| **Without internet a device holds the newest entries.** | An account, a statement or a figure that needs older ones is refused until the device is connected. | Look at old accounts while you have internet. |
+| **Lists for a look, not for a sum,** such as earlier shifts, transfers and the finished orders, show the newest ones and say so. | An older one is not in the list. | The list says where the older ones are found. |
 
 ## Phones and the installation
 

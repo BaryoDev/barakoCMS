@@ -21,8 +21,8 @@ const HELD = ['Deposit held before this', 'Deposit held after it'];
  * facts (a progress billing, a sale on account), so it could come out as another entry than the one that was made.
  */
 const WAYS = [
-  { type: 'projectEntry', kind: 'Collection', account: 'Project', part: project, command: 'collect', says: OWED, after: (result) => result.left, input: (d) => ({ project: d.Project, amount: d.Collected, withheld: d.Withheld, method: d.MethodKind, reference: d.Reference, date: d.BusinessDate, description: d.Description }) },
-  { type: 'supplierPayment', account: 'Supplier', part: purchases, command: 'paySupplier', says: OWED, after: (result) => result.balance, input: (d) => ({ supplier: d.Supplier, receipt: d.Receipt, fromDrawer: Boolean(d.Shift), ...given(d) }) },
+  { type: 'projectEntry', kind: 'Collection', account: 'Project', part: project, command: 'collect', says: OWED, after: (result) => result.left, input: (d) => ({ project: d.Project, amount: d.Collected, withheld: d.Withheld, method: d.Method ?? d.MethodKind, reference: d.Reference, date: d.BusinessDate, description: d.Description }) },
+  { type: 'supplierPayment', account: 'Supplier', part: purchases, command: 'paySupplier', says: OWED, after: (result) => result.balance, input: (d) => ({ supplier: d.Supplier, receipt: d.Receipt, cost: d.Cost, fromDrawer: Boolean(d.Shift), ...given(d) }) },
   { type: 'payment', kind: 'Payment', account: 'Booking', part: hotel, command: 'takePayment', says: OWED, after: (result) => result.balance, input: (d) => ({ booking: d.Booking, ...given(d) }) },
   { type: 'payment', kind: 'Deposit', account: 'Booking', part: hotel, command: 'takeDeposit', says: HELD, adds: true, after: (result) => result.depositHeld, input: (d) => ({ booking: d.Booking, ...given(d) }) },
   { type: 'payment', kind: 'DepositUse', account: 'Booking', part: hotel, command: 'useDeposit', says: OWED, after: (result) => result.balance, input: (d) => ({ booking: d.Booking, amount: d.Amount, note: d.Note }) },

@@ -8,6 +8,7 @@ import { NotAll } from '../../hotel/screens/customer-view.mjs';
 import { limitNote } from '../../hotel/screens/notes.mjs';
 import { customerNames } from '../../shared/customer-names.mjs';
 import { accountStatement, owedAccount, owedAccounts } from '../../shared/owed.mjs';
+import { useKeeping } from '../../shared/keep-balances.mjs';
 import { owedColumns, owedPaper } from '../../shared/owed-columns.mjs';
 import { ShiftNotice, above, flat, plural, useLists, useTill } from './common.mjs';
 import { CollectDialog } from './collect.mjs';
@@ -21,8 +22,9 @@ export function Accounts({ store, ctx, run, navigate }) {
   const [who, setWho] = useKept('who', 'owing');
   const [adding, setAdding] = useState(false);
   const [printing, setPrinting] = useState(false);
-  const read = useLoad(() => (date ? owedAccounts(store, { date }, ctx) : null), [store, date]);
+  const read = useLoad(() => (date ? owedAccounts(store, { date, all: who === 'all' }, ctx) : null), [store, date, who === 'all']);
   const value = read.value;
+  useKeeping(store, ctx, value);
   const owing = value ? value.rows.filter((r) => !dec(r.owed).isZero()) : [];
   const rows = value && who === 'all' ? value.rows : owing;
   return html`<${Screen} title="Customer accounts" wide more=${html`<${Button} icon="print" disabled=${!value} onClick=${() => setPrinting(true)}>Print what is owed<//><${Button} icon="plus" onClick=${() => setAdding(true)}>Add a customer<//>`}>
@@ -31,11 +33,11 @@ export function Accounts({ store, ctx, run, navigate }) {
     <${Loading} of=${read}>${() => value && html`<${Stack}>
       <${NotAll} hidden=${value.hidden} />
       <${KeyFigures} label="What is owed"><${KeyFigure} label="Owed to the shop" type="money" value=${value.totals.owed} note=${plural(owing.length, 'customer')} /><${KeyFigure} label="Late" type="money" value=${value.totals.late} tone=${above(value.totals.late) ? 'wait' : undefined} /><//>
-      <${ListTable} key=${who} caption="Customer accounts" file=${`owed-${date}`} columns=${owedColumns(value.totals)} rows=${rows} capped=${value.capped} sort=${who === 'owing' ? '-owed' : 'name'} onOpen=${(r) => navigate('pos-account', { id: r.id })} empty=${{ title: 'Nobody owes anything', body: 'A sale paid on account shows here until it is paid.' }} />
+      <${ListTable} key=${who} caption="Customer accounts" file=${`owed-${date}`} columns=${owedColumns(value.totals)} rows=${rows} sort=${who === 'owing' ? '-owed' : 'name'} onOpen=${(r) => navigate('pos-account', { id: r.id })} empty=${{ title: 'Nobody owes anything', body: 'A sale paid on account shows here until it is paid.' }} />
     <//>`}<//>
     ${adding && html`<${NewCustomer} ctx=${ctx} run=${run} onClose=${() => setAdding(false)} onSaved=${(id) => navigate('pos-account', { id })} />`}
     ${printing && html`<${ReportPrint} store=${store} ctx=${ctx} name="receivables" title="What customers owe" onClose=${() => setPrinting(false)}>${() => html`<${Stack}>
-      <${SheetRows} rows=${[['Owed at the end of', showDate(date)], ['Customers', String(owing.length)], ['Owed', money(value.totals.owed, { currency: true }), 'strong']]} /><${PaperTable} columns=${owedPaper()} rows=${owing} totals=${!value.capped} /><//>`}<//>`}
+      <${SheetRows} rows=${[['Owed at the end of', showDate(date)], ['Customers', String(owing.length)], ['Owed', money(value.totals.owed, { currency: true }), 'strong']]} /><${PaperTable} columns=${owedPaper()} rows=${owing} /><//>`}<//>`}
   <//>`;
 }
 
@@ -76,7 +78,7 @@ export function Account({ store, ctx, run, navigate, params }) {
         <${ListTable} caption="Statement" file=${`statement-${range.from}-to-${range.to}`} search=${false} columns=${statementColumns.map((c) => ({ ...c, sort: false }))} rows=${statementRows} phone="scroll" />
         <p><strong>Owed at the end: ${money(data.statement.closing, { currency: true })}</strong></p><//>
     <//>`}<//>
-    ${open === 'collect' && html`<${CollectDialog} run=${run} me=${till.me} methods=${lists.value?.payMethod ?? []} customer=${id} name=${name} owed=${data.atTill} onClose=${close} />`}
+    ${open === 'collect' && html`<${CollectDialog} store=${store} ctx=${ctx} run=${run} me=${till.me} methods=${lists.value?.payMethod ?? []} customer=${id} name=${name} owed=${data.atTill} onClose=${close} />`}
     ${open === 'edit' && html`<${EditCustomer} store=${store} ctx=${ctx} customer=${data.customer} onClose=${close} onSaved=${read.reload} />`}
     ${open === 'print' && html`<${ReportPrint} store=${store} ctx=${ctx} name="statement" title="Statement of account" onClose=${close}>${() => html`<${Stack}>
       <${SheetRows} rows=${[['Customer', name], data.customer.Address && ['Address', data.customer.Address], ['Days', `${showDate(range.from)} to ${showDate(range.to)}`], ['Balance before', money(data.statement.opening)]]} />

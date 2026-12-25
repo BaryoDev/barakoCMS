@@ -10,5 +10,5 @@ export async function owedOnAccount(store, customer) {
     store.definition('booking') ? stayAccounts(store, { customer }) : [],
     store.definition('sale') ? customerIds(store, customer).then((ids) => Promise.all(ids.map((id) => openAccounts(store, { customer: id })))) : [],
   ]);
-  return { owed: tickets.reduce((total, rows) => total.add(sumOf(rows, 'owed')), ZERO).add(sumOf(stays, 'owed')), capped: Boolean(stays.capped || tickets.some((rows) => rows.capped)) };
+  return { owed: tickets.reduce((total, rows) => total.add(sumOf(rows, 'owed')), ZERO).add(sumOf(stays, 'owed')) };
 }

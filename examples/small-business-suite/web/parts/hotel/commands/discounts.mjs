@@ -10,7 +10,22 @@ const WORDS = { Senior: 'senior', PWD: 'PWD', Athlete: 'athlete', SoloParent: 's
 // A party package and a hall are agreed as one price for a group, which the discount by law does not cover.
 const OPEN_TO_LAW = new Set(['Room', 'ExtraBed', 'ExtraBreakfast', 'LateCheckOut', 'Item', 'Restaurant', 'Other']);
 
+const USUAL_BY_LAW = new Set(['Room', 'ExtraBed', 'ExtraBreakfast', 'LateCheckOut', 'Item', 'Restaurant']);
+const USUAL_OWN = new Set(['Room', 'Function']);
+
 export const isByLaw = (kind) => BY_LAW.has(kind);
+
+/** Why a charge gets no discount of this kind, in words, or ''. `item` is the entry of the item that was charged. */
+export function noDiscountWhy(kind, line, item) {
+  if (line.Sale) return 'charged at the till, so the discount is given there';
+  if (line.Kind === 'Deduction') return 'a deduction takes no discount';
+  if (!isByLaw(kind)) return '';
+  if (item?.DiscountEligible === false) return `no ${discountWord(kind)} discount: the item is marked that way in Setup`;
+  return OPEN_TO_LAW.has(line.Kind) ? '' : `no ${discountWord(kind)} discount: agreed as one price for a group`;
+}
+
+/** The charges a discount is meant for when nobody chooses: the stay for one by law, the rooms and the hall for one of the hotel's own. */
+export const isUsual = (kind, line, item) => (isByLaw(kind) ? USUAL_BY_LAW : USUAL_OWN).has(line.Kind) && item?.DiscountEligible !== false && !noDiscountWhy(kind, line, item);
 export const DISCOUNT_FIELDS = ['DiscountKind', 'DiscountRate', 'RemovesVat', 'People', 'Entitled', 'PercentOff', 'AmountOff', 'DiscountIds', 'DiscountNames', 'ApprovedBy'];
 
 /** One discount, a list of them, or nothing, as a checked list with at most one by law and one of the hotel's own. */
@@ -43,9 +58,12 @@ function ownDiscount(discount) {
   const amount = numberFrom(discount.amountOff, 'discount', 'The amount off');
   if (percent && (percent.cmp(0) < 0 || percent.cmp(100) > 0)) fail('The percent must be from 0 to 100.', 'discount');
   if (amount && amount.cmp(0) < 0) fail('The amount off cannot be below zero.', 'discount');
-  if (!percent && !amount) fail('Write the percent or the amount to take off.', 'discount');
+  if (!percent && !amount) fail('Write the percent, the amount, or both.', 'discount');
   return { kind: discount.kind, percent, amount, approvedBy: discount.approvedBy };
 }
+
+/** The size of a discount of the hotel's own, in the order it is taken off, or ''. */
+export const sizeText = ({ percent, amount }) => [percent && !percent.isZero() && `${percent} percent`, amount && !amount.isZero() && `PHP ${amount.toFixed(2)} a charge`].filter(Boolean).join(', then ');
 
 /** A card takes off the VAT that the charge itself has, whatever the rates of the business are by now. */
 export const removesVat = (line) => REMOVES_VAT.has(line.DiscountKind) && orZero(line.VatRate).cmp(0) > 0;

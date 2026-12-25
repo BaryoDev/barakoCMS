@@ -20,7 +20,7 @@ export const businesses = [{
     ROOMS.forEach(([code, type], i) => add('room', { Code: code, RoomType: types[type], Floor: code[0], Sort: i }));
     METHODS.forEach(([name, kind, reference], i) => add('payMethod', { Name: name, Kind: kind, Sort: i, NeedsReference: Boolean(reference) }));
     for (const user of users) add('staff', { Name: user.name, Position: user.role, UserId: user.id });
-    add('item', { Code: 'TOWEL', Name: 'Extra towel', Kind: 'Goods', Unit: 'piece', Price: 50 });
+    add('item', { Code: 'TOWEL', Name: 'Extra towel', Kind: 'Goods', Unit: 'piece', Price: 50, DiscountEligible: false });
     await store.batch(steps, { key: `sample-${today()}` });
   },
 }];

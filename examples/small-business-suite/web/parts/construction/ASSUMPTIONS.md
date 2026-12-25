@@ -39,3 +39,4 @@ Added later
 21. When a variation order takes work off and the client paid too much, is the rest given back after the retention and what is still owed were used?
 22. Are costs of a project paid in cash, by bank or e-wallet limited in a day like cash vouchers, unless the owner or a supervisor approves?
 23. May only the owner close a project with approved work that was never billed, and open a closed one again?
+24. Is what a project buys on account owed to a supplier in the list, and due after the days that this supplier gives?

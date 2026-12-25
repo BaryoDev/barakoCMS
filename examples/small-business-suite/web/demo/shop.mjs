@@ -376,7 +376,13 @@ async function oneDay(shop, day, number, { last }) {
   const [shift] = (await listAll(shop.store, 'shift', { where: { BusinessDate: day } })).filter((row) => row.id === shop.shift);
   const { expected } = await drawerFigures(shop.store, shift);
   const off = { 3: -5, 9: 20 }[number] ?? 0;
-  await shop.at(day, 19, 30).run(pos.closeShift, { shift: shop.shift, counted: { ...expected, cash: Math.round((expected.cash + off) * 100) / 100 } });
+  const note = { [-5]: 'Five pesos short, counted twice.', 20: 'Twenty pesos over, counted twice.' }[off];
+  shop.at(day, 19, 30);
+  // The note takes one id more than a closing without one. That one comes from other dice, so what is sold afterwards stays the same.
+  const [ids, spare] = [[shop.luck.id(), shop.luck.id()], dice(number)];
+  shop.ctx.id = () => ids.shift() ?? spare.id();
+  await shop.run(pos.closeShift, { shift: shop.shift, counted: { ...expected, cash: Math.round((expected.cash + off) * 100) / 100 }, note });
+  shop.ctx.id = shop.luck.id;
   if (has(shop.store, 'journal')) {
     await shop.manage(pos.postDay, { date: day });
     await shop.manage(inventory.postDay, { date: day });

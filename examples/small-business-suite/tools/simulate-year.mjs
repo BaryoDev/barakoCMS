@@ -8,9 +8,11 @@
 //     --seconds 50    stop at the end of a day after this long (needs --state)
 //     --skip a,b      leave out events, by the names given to wants() below
 //     --pace 0.4      fewer guests; --start 2026-01-01, the first day; --change-after 160, the day VAT and prices change
+//     --vat no        a business that is not registered for VAT; --vat later, one that registers on the day the prices change
 //     --ledger-every 5, --look-back 2     check the guest ledger every fifth day, and two finished days each evening
 //     --profile       say where the time went; --full, the differences without cutting them short
 //
+// On the first of each month the owner closes the month before, and after 31 December the year.
 // Every difference is printed once with its seed, day and input, and counted after that.
 
 import { spawn } from 'node:child_process';
@@ -21,13 +23,17 @@ import { deserialize, serialize } from 'node:v8';
 import { CommandError } from '../web/engine/errors.mjs';
 import { LocalStore } from '../web/engine/local-store.mjs';
 import { ACCOUNTS, CODES } from '../web/parts/books/chart.mjs';
-import * as commands from '../web/parts/hotel/commands.mjs';
+import * as books from '../web/parts/books/commands.mjs';
+import * as bookReports from '../web/parts/books/reports.mjs';
+import * as hotel from '../web/parts/hotel/commands.mjs';
 import { mirrorId } from '../web/parts/hotel/commands/lines.mjs';
 import * as reports from '../web/parts/hotel/reports.mjs';
 import { withApproval } from '../web/parts/shared/approval.mjs';
 import { saveTaxRates } from '../web/parts/shared/tax-rates.mjs';
 import { inTurn } from '../web/parts/shared/turns.mjs';
 
+const { closeMonth, closeYear, postEntry } = books;
+const commands = { ...hotel, closeMonth, closeYear, postEntry };
 const readJson = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
 export const packageDocument = readJson('../package/dist/hotel.json');
 const selfTransitions = readJson('../package/dist/self-transitions.json');
@@ -108,7 +114,8 @@ export function priced({ qty, unit, vatRate, serviceRate, discount, free = 0 }) 
   const due = law ? share(noVat ? entitled * (10000 - law.rate) : entitled * (10000 - law.rate), noVat ? 10000 + vatRate : 10000) : 0;
   const rest = gross - entitled;
   const restDue = own && rest > 0 ? Math.max(0, share(rest * (10000 - (own.percent ?? 0)), 10000) - (own.off ?? 0)) : rest;
-  const exempt = noVat ? due : free;
+  // Without a rate, as in a business that is not registered, there is no VAT to be free of.
+  const exempt = vatRate === 0 ? 0 : noVat ? due : free;
   const taxed = restDue + due - exempt;
   const vat = share(taxed * vatRate, 10000 + vatRate);
   const service = share((taxed - vat + exempt) * serviceRate, 10000);
@@ -140,7 +147,12 @@ function deductedOver(line, charges) {
 const freedom = ({ discount }) => (BY_LAW.has(discount?.kind) ? `${NO_VAT_FOR.has(discount.kind)} ${discount.people} ${discount.entitled}` : '');
 
 const ZERO_AMOUNTS = Object.fromEntries(Object.keys(AMOUNTS).map((name) => [name, 0]));
-const added = (lines) => lines.reduce((total, { amounts }) => Object.fromEntries(Object.keys(AMOUNTS).map((name) => [name, total[name] + amounts[name]])), ZERO_AMOUNTS);
+/** Only charges with a rate count as vatable in a report. The others have a row of their own. */
+function added(lines) {
+  const total = lines.reduce((all, { amounts }) => Object.fromEntries(Object.keys(AMOUNTS).map((name) => [name, all[name] + amounts[name]])), ZERO_AMOUNTS);
+  const outside = sum(lines.filter((line) => line.vatRate === 0), (line) => line.amounts.vatable);
+  return { ...total, vatable: total.vatable - outside, outside };
+}
 const negative = (amounts) => Object.fromEntries(Object.entries(amounts).map(([name, amount]) => [name, 0 - amount]));
 
 const TYPES = [
@@ -176,6 +188,8 @@ class Record {
   linesOn = new Map();
   taxes = [];
   journal = new Map();
+  /** month -> { account: centavos } */
+  monthly = new Map();
   days = new Map();
   counts = {};
 
@@ -255,8 +269,8 @@ const firstNight = (booking) => booking.nights.map((night) => night.night).sort(
 class Stop extends Error {}
 
 export class Simulation {
-  constructor({ seed = 1, start = '2026-01-01', skip = [], ledgerEvery = 1, lookBack = 3, changeAfter = 160, pace = 1 } = {}) {
-    Object.assign(this, { seed, start, skip: new Set(skip), ledgerEvery, lookBack, changeAfter, pace, chance: new Chance(seed * 7919), offset: 0, times: new Map(), findings: new Map(), record: new Record(), ids: {} });
+  constructor({ seed = 1, start = '2026-01-01', skip = [], ledgerEvery = 1, lookBack = 3, changeAfter = 160, pace = 1, vat = 'yes' } = {}) {
+    Object.assign(this, { vat, seed, start, skip: new Set(skip), ledgerEvery, lookBack, changeAfter, pace, chance: new Chance(seed * 7919), offset: 0, times: new Map(), findings: new Map(), record: new Record(), ids: {} });
     this.ctx = { now: new Date(`${start}T07:00:00+08:00`), businessDate: start, user: null, shift: null, settings: {}, id: () => this.chance.id() };
     this.changes = 0;
     this.commandsRun = 0;
@@ -318,8 +332,8 @@ export class Simulation {
       steps.push({ op: 'create', contentType, id: ids[name], data });
     };
     make('business', 'business', { Name: 'Forty Rooms Inn', Kind: 'Hotel', LateUntil: '16:00', LateRate: 0.5 });
-    make('tax', 'taxSetting', { EffectiveFrom: '2024-01-01', VatRegistered: true, VatRate: 0.12, PricesIncludeVat: true, SeniorRate: 0.2, PwdRate: 0.2, ServiceRate: 0, RoomShare: 'OwnShare' });
-    record.taxes.push({ from: '2024-01-01', vat: 1200, senior: 2000, service: 0 });
+    make('tax', 'taxSetting', { EffectiveFrom: '2024-01-01', VatRegistered: this.vat === 'yes', VatRate: 0.12, PricesIncludeVat: true, SeniorRate: 0.2, PwdRate: 0.2, ServiceRate: 0, RoomShare: 'OwnShare' });
+    record.taxes.push({ from: '2024-01-01', vat: this.vat === 'yes' ? 1200 : 0, senior: 2000, service: 0 });
     for (const user of this.users) make(user.name, 'staff', { Name: user.name, Position: user.role, UserId: user.id });
     for (const kind of Object.keys(MEANS)) make(kind, 'payMethod', { Name: kind, Kind: kind, NeedsReference: ['Card', 'EWallet', 'BankTransfer'].includes(kind) });
     for (const type of TYPES) {
@@ -951,8 +965,8 @@ export class Simulation {
     const room = chance.one([...new Set(booking.nights.map((night) => night.room))]);
     const from = later(this.today, firstNight(booking));
     const moving = booking.nights.filter((night) => night.room === room && night.night >= from);
-    // More than this is refused as too much for one step.
-    if (moving.length === 0 || moving.length > 20) return;
+    // With extras no more than this fits in one step: docs/known-limits.md.
+    if (moving.length === 0 || moving.length > 14) return;
     const inHouse = booking.state === 'InHouse';
     const to = this.freeRooms(moving.map((night) => night.night)).find((id) => !inHouse || (record.rooms.get(id).state === 'Clean' && !record.guestIn(id)));
     if (!to) return;
@@ -1016,7 +1030,9 @@ export class Simulation {
         const line = own.find((each) => each.kind === kind);
         if ((line?.qty ?? 0) === count * 1000) continue;
         if (line) plan.undo.push(line);
-        if (count > 0) plan.lines.push(line ? this.instead(line, { qty: count * 1000 }) : this.instead(main, { kind, qty: count * 1000, unit: prices.bed, date: old.night, discount: BY_LAW.has(main.discount?.kind) ? main.discount : null }));
+        const { vat: vatRate, service: serviceRate } = record.tax(old.night);
+        // A new sale has the rates of its day, also beside a room that was charged before they changed.
+        if (count > 0) plan.lines.push(line ? this.instead(line, { qty: count * 1000 }) : this.instead(main, { kind, vatRate, serviceRate, qty: count * 1000, unit: prices.bed, date: old.night, discount: BY_LAW.has(main.discount?.kind) ? main.discount : null }));
       }
     }
     if (plan.undo.length + plan.lines.length === 0 || (what === 'setBreakfast' && plan.lines.some((line) => line.unit < 0))) return;
@@ -1190,8 +1206,11 @@ export class Simulation {
     this.as(0);
     if (this.offset === this.changeAfter) {
       const from = plus(this.today, 10);
-      const next = chance.one([{ vat: 1000, senior: 2000, service: 1000 }, { vat: 1200, senior: 2500, service: 500 }, { vat: 1300, senior: 2000, service: 0 }]);
-      const data = { EffectiveFrom: from, VatRegistered: true, VatRate: next.vat / 10000, PricesIncludeVat: true, SeniorRate: next.senior / 10000, PwdRate: next.senior / 10000, ServiceRate: next.service / 10000, RoomShare: 'OwnShare' };
+      const next = {
+        yes: () => chance.one([{ vat: 1000, senior: 2000, service: 1000 }, { vat: 1200, senior: 2500, service: 500 }, { vat: 1300, senior: 2000, service: 0 }]),
+        no: () => ({ vat: 0, senior: 2500, service: 500 }), later: () => ({ vat: 1200, senior: 2000, service: 0 }),
+      }[this.vat]();
+      const data = { EffectiveFrom: from, VatRegistered: next.vat > 0, VatRate: (next.vat || 1200) / 10000, PricesIncludeVat: true, SeniorRate: next.senior / 10000, PwdRate: next.senior / 10000, ServiceRate: next.service / 10000, RoomShare: 'OwnShare' };
       await saveTaxRates(this.store, { data, id: chance.id() });
       record.taxes.push({ from, ...next });
     }
@@ -1258,6 +1277,7 @@ export class Simulation {
     this.at('06:30');
     this.asClerk();
     await this.openShift();
+    if (this.today.endsWith('-01')) await this.closeBooks();
     if ([this.changeAfter, this.changeAfter + 5].includes(this.offset)) await this.changeRates();
     const shifts = this.chance.from(2, 3);
     await this.morning();
@@ -1389,7 +1409,7 @@ export class Simulation {
       this.seenMoney.set(booking.id, mark);
       const { totals, booking: shown } = await this.timed('report bill', () => reports.bill(this.store, { booking: booking.id }));
       const { charges, paid, refunded, deposit, balance } = record.owed(booking);
-      const expected = { gross: charges.gross, lessVat: charges.lessVat, charges: charges.total, statutoryDiscount: charges.lawOff, otherDiscount: charges.ownOff, vatable: charges.vatable, vat: charges.vat, exempt: charges.exempt, serviceCharge: charges.service, paid, refunded, depositHeld: deposit, balance };
+      const expected = { gross: charges.gross, lessVat: charges.lessVat, charges: charges.total, statutoryDiscount: charges.lawOff, otherDiscount: charges.ownOff, vatable: charges.vatable, outsideVat: charges.outside, vat: charges.vat, exempt: charges.exempt, serviceCharge: charges.service, paid, refunded, depositHeld: deposit, balance };
       this.same('bill: totals', expected, Object.fromEntries(Object.keys(expected).map((key) => [key, cents(totals[key])])), { booking: booking.id });
       this.same('bill: state and nights', [booking.state, booking.nights.length], [shown.state, shown.nights], { booking: booking.id });
     }
@@ -1433,7 +1453,7 @@ export class Simulation {
       refunds: of(payments, (p) => p.kind === 'Refund'), deposits: ['Deposit', 'DepositUse', 'DepositReturn'].map((kind) => of(payments, (p) => p.kind === kind)),
       byMeans: Object.fromEntries(Object.keys(MEANS).filter((means) => payments.some((p) => p.means === means)).sort().map((means) => [means, sum(payments.filter((p) => p.means === means), signed)])),
       payments: payments.map((payment) => payment.id).sort(), chargesByKind: byKind,
-      vat: [vat.vatable, vat.vat, vat.exempt, vat.lessVat, vat.lawOff, vat.service, vat.total],
+      vat: [vat.vatable, vat.vat, vat.exempt, vat.lessVat, vat.lawOff, vat.service, vat.outside, vat.total],
       rooms: { total: 40, blocked: held.filter((night) => !night.booking).length, occupied, occupancy: share(occupied * 10000, 40) }, nightsSold: nights, revenue, averageRate: nights > 0 ? share(revenue, nights) : 0,
     };
   }
@@ -1456,7 +1476,6 @@ export class Simulation {
     const lists = this.expectedLists();
     for (const key of Object.keys(lists)) if (this.wants(`list-${key}`)) this.sameBookings(`day report: list of ${key}`, lists[key], shown[key]);
     for (const row of report.inHouse) this.same('day report: balance in the list of guests in house', this.record.owed(this.record.bookings.get(row.id)).balance, cents(row.balance), { booking: row.id });
-    if (report.capped) this.differs('day report: capped', this.today);
     return shown;
   }
 
@@ -1494,21 +1513,26 @@ export class Simulation {
     if (result) this.same('journal: debits equal credits', sum(lines, (line) => cents(line.Debit)), sum(lines, (line) => cents(line.Credit)));
     const found = {};
     for (const line of lines) found[line.Account] = (found[line.Account] ?? 0) + cents(line.Debit) - cents(line.Credit);
-    this.same('journal: amounts by account', this.expectedJournal(), Object.fromEntries(Object.entries(found).filter(([, amount]) => amount !== 0).sort()));
+    const own = this.expectedJournal();
+    const month = record.monthly.get(today.slice(0, 7)) ?? {};
+    for (const [account, amount] of Object.entries(own)) month[account] = (month[account] ?? 0) + amount;
+    record.monthly.set(today.slice(0, 7), month);
+    this.same('journal: amounts by account', own, Object.fromEntries(Object.entries(found).filter(([, amount]) => amount !== 0).sort()));
     for (const [account, amount] of Object.entries(found)) record.journal.set(account, (record.journal.get(account) ?? 0) + amount);
   }
 
   /** What guests owe and what is held for them: the record, the report and the books must say the same. */
   async checkLedger() {
     const { record, today } = this;
-    const ledger = await this.timed('report guestLedger', () => reports.guestLedger(this.store, { date: today }, this.ctx));
+    // Too much to read ends no year: the bills and the books are still compared.
+    const ledger = await this.timed('report guestLedger', () => reports.guestLedger(this.store, { date: today }, this.ctx)).catch((error) => { if (error.cutOff) return null; throw error; });
+    if (!ledger) return this.differs('guest ledger: too much to read', `day ${this.offset}`);
     let [balance, deposit] = [0, 0];
     for (const booking of record.bookings.values()) {
       const owed = record.owed(booking);
       balance += owed.balance - sum(record.posted(booking).filter((line) => line.date > today), (line) => line.amounts.total);
       deposit += owed.deposit;
     }
-    if (ledger.capped) return this.differs('guest ledger: capped', `day ${this.offset}`);
     this.same('guest ledger: totals', [balance, deposit], [cents(ledger.totals.balance), cents(ledger.totals.depositHeld)]);
     this.same('guest ledger: equals the books', [balance, deposit], [record.journal.get(CODES.guestLedger) ?? 0, -(record.journal.get(CODES.depositsHeld) ?? 0)]);
     return this.same('guest ledger: ages add up', cents(ledger.totals.balance), sum(ledger.ages, (age) => cents(age.balance)));
@@ -1544,9 +1568,9 @@ export class Simulation {
     const total = added(lines);
     this.same('month: nights and revenue are the sum of the days', [sum(days, ([, d]) => d.nightsSold), sum(days, ([, d]) => d.revenue)], [revenue.nightsSold, cents(revenue.revenue)]);
     this.same('month: rooms add up', revenue.nightsSold, sum(revenue.byRoom, (row) => row.nightsSold));
-    this.same('month: sales', [total.gross, total.lawOff, total.ownOff, total.vatable, total.vat, total.exempt, total.service, total.total],
-      ['gross', 'statutoryDiscount', 'otherDiscount', 'vatable', 'vat', 'exempt', 'serviceCharge', 'total'].map((key) => cents(sales.totals[key])));
-    this.same('month: sales are the sum of the days', sum(days, ([, d]) => d.vat[6]), cents(sales.totals.total));
+    this.same('month: sales', [total.gross, total.lawOff, total.ownOff, total.vatable, total.vat, total.exempt, total.outside, total.service, total.total],
+      ['gross', 'statutoryDiscount', 'otherDiscount', 'vatable', 'vat', 'exempt', 'outsideVat', 'serviceCharge', 'total'].map((key) => cents(sales.totals[key])));
+    this.same('month: sales are the sum of the days', sum(days, ([, d]) => d.vat.at(-1)), cents(sales.totals.total));
     const off = lines.filter((line) => line.discount);
     this.same('month: discount register', [off.length, sum(off, (line) => line.amounts.lawOff + line.amounts.ownOff), sum(off, (line) => line.amounts.lessVat)],
       [discounts.rows.length, sum(discounts.rows, (row) => cents(row.discount)), sum(discounts.rows, (row) => cents(row.lessVat))]);
@@ -1554,13 +1578,72 @@ export class Simulation {
     this.same('month: commission of agents', [came.length, sum(came, (b) => share(record.owed(b).charges.total * 75, 1000) + 5000)], [commission.rows.length, cents(commission.total)]);
   }
 
+  // Closing the books
+
+  /** On the first of a month the owner closes the month before it, and on 1 January the year first. */
+  async closeBooks() {
+    const { record, today } = this;
+    const period = plus(today, -1).slice(0, 7);
+    if (!today.endsWith('-01') || !record.monthly.has(period) || record.counts[`closed ${period}`]) return;
+    this.as(0);
+    const to = plus(today, -1);
+    await this.checkClosedMonth(period, to);
+    if (period.endsWith('-12')) await this.closeOldYear(period.slice(0, 4), to);
+    if (await this.act('closeMonth', { period })) record.counts[`closed ${period}`] = 1;
+    const entry = { date: today, description: 'Bank charge', lines: [{ account: CODES.overShort, debit: 10 }, { account: CODES.cash, credit: 10 }] };
+    await commands.postEntry(this.store, entry, this.ctx);
+    await this.mistake('an entry in a closed month', 'postEntry', { ...entry, date: to });
+    await this.mistake('closing a month twice', 'closeMonth', { period });
+    await this.checkOldDay(to);
+    if (this.ctx.shift) this.backAtDesk();
+  }
+
+  /** The morning after the last day, before anybody opens a shift. */
+  async lastClosing() {
+    this.ctx.businessDate = plus(this.start, this.offset);
+    this.at('06:20');
+    this.ctx.shift = null;
+    await this.closeBooks();
+  }
+
+  /** The reports of a month against the amounts by account that the record has for each of its days. */
+  async checkClosedMonth(period, to) {
+    const own = this.record.monthly.get(period);
+    const range = { from: `${period}-01`, to };
+    const [trial, income, vat] = await this.timed('books of a month', () => Promise.all([
+      bookReports.trialBalance(this.store, range), bookReports.incomeStatement(this.store, range), bookReports.vatSummary(this.store, range),
+    ]));
+    if (trial.capped) this.differs('books: capped', period);
+    this.same('month in the books: trial balance', sorted(own), sorted(Object.fromEntries(trial.rows.map((row) => [row.code, cents(row.debits) - cents(row.credits)]))), { period });
+    this.same('month in the books: net income', earned(own), cents(income.netIncome), { period });
+    this.same('month in the books: VAT', -(own[CODES.outputVat] ?? 0), cents(vat.outputVat), { period });
+    this.same('month in the books: balanced', true, trial.balanced, { period });
+  }
+
+  async closeOldYear(year, to) {
+    const { record } = this;
+    const all = {};
+    for (const [period, own] of record.monthly) if (period.startsWith(year)) for (const [account, amount] of Object.entries(own)) all[account] = (all[account] ?? 0) + amount;
+    const range = { from: `${year}-01-01`, to };
+    const before = await bookReports.incomeStatement(this.store, range);
+    this.same('year: net income', earned(all), cents(before.netIncome));
+    const result = await this.act('closeYear', { year });
+    if (!result) return;
+    this.same('year: net income of the closing', earned(all), cents(result.netIncome));
+    await this.mistake('closing a year twice', 'closeYear', { year });
+    this.same('year: the closing stays out of the income statement', before, await bookReports.incomeStatement(this.store, range));
+    const sheet = await bookReports.balanceSheet(this.store, { to });
+    this.same('year: balance sheet', [true, 0, earned(all)], [sheet.balanced, cents(sheet.currentEarnings), cents(sheet.equity.total)]);
+    for (const day of record.days.keys()) await this.checkOldDay(day);
+  }
+
   // Going on later
 
   async save(path) {
-    const { seed, start, ledgerEvery, lookBack, changeAfter, pace, offset, ids, prices, customers, commandsRun, findings, seenMoney, times } = this;
-    const { bookings, lines, payments, shifts, held, rooms, linesOn, taxes, journal, days, counts } = this.record;
-    const state = { options: { seed, start, ledgerEvery, lookBack, changeAfter, pace, skip: [...this.skip] }, chance: this.chance.state, offset, ids, prices, customers, commandsRun, findings, seenMoney, times,
-      record: { bookings, lines, payments, shifts, held, rooms, linesOn, taxes, journal, days, counts }, store: await this.store.exportAll() };
+    const { seed, start, ledgerEvery, lookBack, changeAfter, pace, vat, offset, ids, prices, customers, commandsRun, findings, seenMoney, times } = this;
+    const { bookings, limits, lines, payments, shifts, held, rooms, linesOn, taxes, journal, monthly, days, counts } = this.record;
+    const state = { options: { seed, start, ledgerEvery, lookBack, changeAfter, pace, vat, skip: [...this.skip] }, chance: this.chance.state, offset, ids, prices, customers, commandsRun, findings, seenMoney, times,
+      record: { bookings, limits, lines, payments, shifts, held, rooms, linesOn, taxes, journal, monthly, days, counts }, store: await this.store.exportAll() };
     writeFileSync(path, serialize(state));
   }
 
@@ -1576,6 +1659,9 @@ export class Simulation {
   }
 }
 
+const sorted = (amounts) => Object.fromEntries(Object.entries(amounts).filter(([, amount]) => amount !== 0).sort());
+/** Income less expenses: every account but those of what the business has and owes, which start with 1, 2 and 3. */
+const earned = (amounts) => 0 - sum(Object.entries(amounts).filter(([account]) => account >= '4'), ([, amount]) => amount);
 const LISTS = ['arrivals', 'departures', 'inHouse'];
 const clockDay = (now) => new Date(now.getTime() + 8 * 3600000).toISOString().slice(0, 10);
 const wordsOf = (error) => error.message.replace(/PHP [\d,.]+/g, 'PHP #').replace(/\d+ [A-Z][a-z]{2}/g, 'DAY').replace(/\d+/g, '#').slice(0, 110);
@@ -1595,7 +1681,7 @@ function shape(report) {
     deposits: [report.deposits.taken, report.deposits.used, report.deposits.returned].map(cents), byMeans: Object.fromEntries(report.byMeans.map((row) => [row.means, cents(row.net)]).sort()),
     payments: ids(report.payments),
     chargesByKind: Object.fromEntries(report.chargesByKind.map((row) => [row.kind, [row.count, ...['gross', 'statutoryDiscount', 'otherDiscount', 'vat', 'serviceCharge', 'total'].map((key) => cents(row[key]))]]).sort()),
-    vat: ['vatable', 'vat', 'exempt', 'lessVat', 'statutoryDiscount', 'serviceCharge', 'total'].map((key) => cents(report.vat[key])),
+    vat: ['vatable', 'vat', 'exempt', 'lessVat', 'statutoryDiscount', 'serviceCharge', 'outsideVat', 'total'].map((key) => cents(report.vat[key])),
     rooms: { total: report.rooms.total, blocked: report.rooms.blocked, occupied: report.rooms.occupied, occupancy: Math.round(report.rooms.occupancy * 10000) },
     nightsSold: report.rooms.nightsSold, revenue: cents(report.rooms.revenue), averageRate: cents(report.rooms.averageRate),
     arrivals: ids(report.arrivals), departures: ids(report.departures), inHouse: ids(report.inHouse),
@@ -1615,6 +1701,7 @@ export async function simulate({ days = 30, seconds = Infinity, state = null, ..
       break;
     }
   }
+  if (simulation.offset === days) await simulation.lastClosing().catch((error) => simulation.differs(`stopped: ${error.message.slice(0, 80)}`, error.stack));
   if (file) {
     mkdirSync(state, { recursive: true });
     await simulation.save(file);
@@ -1648,7 +1735,7 @@ async function main(args) {
   }
   const simulation = await simulate({
     seed: Number(option('--seed', 1)), days: Number(option('--days', 365)), seconds: Number(option('--seconds', Infinity)), state: option('--state', null), start: option('--start', '2026-01-01'),
-    skip: option('--skip', '').split(',').filter(Boolean), ledgerEvery: Number(option('--ledger-every', 1)), lookBack: Number(option('--look-back', 3)), changeAfter: Number(option('--change-after', 160)), pace: Number(option('--pace', 1)),
+    skip: option('--skip', '').split(',').filter(Boolean), ledgerEvery: Number(option('--ledger-every', 1)), lookBack: Number(option('--look-back', 3)), changeAfter: Number(option('--change-after', 160)), pace: Number(option('--pace', 1)), vat: option('--vat', 'yes'),
   });
   print(simulation, { profile: args.includes('--profile'), full: args.includes('--full') });
   process.exitCode = simulation.findings.size > 0 ? 1 : 0;

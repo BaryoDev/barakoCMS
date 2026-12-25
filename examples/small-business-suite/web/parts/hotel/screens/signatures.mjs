@@ -1,3 +1,4 @@
 import { html } from '../../../shell/kit.mjs';
 
-export const Signatures = ({ names }) => html`<div style=${{ display: 'flex', gap: '48px', marginTop: '48px' }}>${names.map((name) => html`<div style=${{ flex: 1, borderTop: '1px solid #000', textAlign: 'center' }}>${name}</div>`)}</div>`;
+/** A line for each name to sign on. ['Approved by', 'Noel Baguio'] has the name above the line already. */
+export const Signatures = ({ names }) => html`<div style=${{ display: 'flex', gap: '48px', marginTop: '48px', alignItems: 'flex-end' }}>${names.map((name) => [name].flat()).map(([label, who]) => html`<div style=${{ flex: 1, textAlign: 'center' }}>${who}<div style=${{ borderTop: '1px solid #000' }}>${label}</div></div>`)}</div>`;

@@ -1,4 +1,5 @@
 import { html, Checkbox, Columns, Notice, Panel, Stack, StatusTag, TextInput, showDate } from '../../../shell/kit.mjs';
+import { CLOSED_SHIFT, stillIn } from '../../../engine/still-in.mjs';
 import { packageDocument } from '../../../package/suite.mjs';
 import { dayOf } from '../../../shell/dates.mjs';
 import { visibleParts } from '../../../shell/registry.mjs';
@@ -59,7 +60,7 @@ export const checkPerson = (v, { all }) => ({
 /** A drawer is counted by somebody who is still there, so an open shift is closed before its cashier leaves the list. */
 export async function savePerson(store, ctx, entry, v) {
   if (entry && !v.here && !entry.data.Inactive) {
-    const [open] = await store.list('shift', { where: { Cashier: entry.id }, state: 'Open' });
+    const [open] = await stillIn(store, 'shift', { where: { Cashier: entry.id }, state: 'Open', ended: CLOSED_SHIFT });
     if (open) fail(`${entry.data.Name} still has an open shift, ${open.data.Number ?? 'number follows'}. Count and close it first, in Shift.`, 'here');
   }
   await saveEntry(store, ctx, 'staff', entry, { Name: v.Name.trim(), Position: v.Position.trim(), Inactive: !v.here });

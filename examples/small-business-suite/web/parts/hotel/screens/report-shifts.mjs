@@ -16,17 +16,16 @@ const known = (x) => (x === null || x === undefined ? '' : x);
 const who = [{ key: 'number', title: 'Shift', value: (r) => String(r.number || NO_NUMBER) }, { key: 'cashier', title: 'Cashier' }];
 const times = [{ key: 'openedAt', title: 'Opened', type: 'datetime' }, { key: 'closedAt', title: 'Closed', type: 'datetime' }];
 
-const summary = [...who, ...times, amount('cash', 'Cash'), amount('card', 'Card'), amount('cheque', 'Cheque'), amount('eWallet', 'E-wallet'), amount('bank', 'Bank'), amount('onCredit', 'On account'),
-  amount('deposits', 'Deposits'), amount('refunds', 'Refunds'), amount('onAccount', 'Account payments'), { ...difference, value: (r) => known(r.overShort) }, slips];
+const summary = [...who, ...times, amount('cash', 'Cash'), amount('card', 'Card'), amount('cheque', 'Cheque'), amount('eWallet', 'E-wallet'), amount('bank', 'Bank'), amount('onCredit', 'Charged to account'),
+  amount('deposits', 'Deposits'), amount('refunds', 'Refunds'), amount('onAccount', 'Received on account'), { ...difference, value: (r) => known(r.overShort) }, slips];
 
 /** The shifts of these days with their figures. */
 async function shiftsOf(store, { from, to }) {
-  const found = await store.list('shift');
-  const wanted = found.map(flat).filter((s) => s.BusinessDate >= from && s.BusinessDate <= to);
-  if (wanted.length === 0) return { rows: [], capped: found.capped };
-  const { rows, capped } = await multiShiftSummary(store, { shifts: wanted.map((s) => s.id) });
+  const wanted = (await store.list('shift', { where: { BusinessDate: { gte: from, lte: to } } })).map(flat);
+  if (wanted.length === 0) return { rows: [] };
+  const { rows } = await multiShiftSummary(store, { shifts: wanted.map((s) => s.id) });
   const lateOf = new Map(wanted.map((s) => [s.id, lateWords(s)]));
-  return { rows: rows.reverse().map((row) => ({ ...row, late: lateOf.get(row.id) })), capped: capped || found.capped };
+  return { rows: rows.reverse().map((row) => ({ ...row, late: lateOf.get(row.id) })) };
 }
 
 export function ShiftList({ store, ctx, navigate }) {

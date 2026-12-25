@@ -50,7 +50,6 @@ export function BookingForm({ store, ctx, run, navigate, params }) {
 
 function Filled({ store, ctx, run, navigate, pick, lists }) {
   const day = ctx.businessDate;
-  const guests = useGuests(store);
   const drawer = useShift(store, ctx);
   const { shift } = drawer;
   const methods = inUse(lists.payMethod).filter((m) => !['OnCredit', 'FromDeposit'].includes(m.Kind));
@@ -71,6 +70,7 @@ function Filled({ store, ctx, run, navigate, pick, lists }) {
   useEffect(() => { if (pick.room && form.restored) form.set(picked); }, []);
   const asking = useSecret(form);
   const v = form.values;
+  const guests = useGuests(store, v.guest.id);
   const rooms = useRooms(store, v.dates.from, v.dates.to);
   const chosen = (rooms.value ?? []).filter((r) => v.rooms.some((p) => p.room === r.id));
   const isAgreed = (x) => isByHand(x.discount) || x.rooms.some((p) => belowList(p, chosen.find((r) => r.id === p.room)));

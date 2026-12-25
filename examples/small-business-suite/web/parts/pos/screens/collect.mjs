@@ -1,6 +1,7 @@
-import { html, Button, Choice, Columns, Dialog, Form, MoneyInput, Notice, Stack, TextInput, checkMoney, dec, money, useForm, useRef } from '../../../shell/kit.mjs';
+import { html, Button, Choice, Columns, Dialog, Form, MoneyInput, Notice, Stack, TextInput, checkMoney, dec, money, useForm, useLoad, useRef } from '../../../shell/kit.mjs';
 import { above } from './common.mjs';
 import { collectNoted } from './noted.mjs';
+import { standingOf, stillOwed } from './still-owed.mjs';
 
 const readable = (text) => Boolean(text) && !checkMoney(text, { min: 0 });
 
@@ -19,10 +20,11 @@ export function SlipFields({ form, method }) {
 }
 
 /** Money for what was bought earlier: one sale, or with only a customer the oldest sales first. */
-export function CollectDialog({ run, me, methods, customer, sale, name, owed, onClose }) {
+export function CollectDialog({ store, ctx, run, me, methods, customer, sale, name, owed, onClose }) {
   const offered = moneyMethods(methods);
   const methodOf = (id) => offered.find((m) => m.id === id);
   const cashBox = useRef(null);
+  const { value: standing } = useLoad(() => standingOf(store, customer, ctx), [store, customer]);
   const form = useForm({
     initial: { method: offered[0]?.id ?? '', amount: dec(owed).toFixed(2), tendered: '', reference: '', bank: '', chequeNumber: '' },
     check: (v) => ({
@@ -31,8 +33,8 @@ export function CollectDialog({ run, me, methods, customer, sale, name, owed, on
     }),
     submit: async (v) => {
       const cash = methodOf(v.method).Kind === 'Cash';
-      await run(collectNoted, { ...(sale ? { sale } : { customer }), by: me?.id, method: v.method, amount: v.amount, ...(cash ? { tendered: v.tendered } : { reference: v.reference.trim(), bank: v.bank.trim(), chequeNumber: v.chequeNumber.trim() }) }, {
-        saved: ({ result: r }) => ({ title: `${money(r.amount, { currency: true })} collected from ${name}`, detail: [above(r.change) && `Give ${money(r.change, { currency: true })} change.`, above(r.left) ? `${money(r.left, { currency: true })} is still owed${sale ? ' on this sale' : ''}.` : 'Nothing is owed any more.'].filter(Boolean).join(' ') }),
+      await run(collectNoted, { customer, ...(sale && { sale }), by: me?.id, method: v.method, amount: v.amount, ...(cash ? { tendered: v.tendered } : { reference: v.reference.trim(), bank: v.bank.trim(), chequeNumber: v.chequeNumber.trim() }) }, {
+        saved: ({ result: r }) => ({ title: `${money(r.amount, { currency: true })} collected from ${name}`, detail: [above(r.change) && `Give ${money(r.change, { currency: true })} change.`, stillOwed({ standing, amount: r.amount, left: r.left, onSale: Boolean(sale) })].filter(Boolean).join(' ') }),
       });
       onClose();
     },

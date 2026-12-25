@@ -6,7 +6,7 @@
 // centavo for the whole movement, and the last piece takes all the value that is left. Goods sold before they were
 // received go out at the last average, and the delivery that covers them carries the difference as CostFix.
 import {
-  ZERO, byId, cost4, costFrom, create, dec, fail, first, isBlank, itemsFor, levelId, listAll, orZero, qtyText, stored, transition,
+  ZERO, byId, cost4, costFrom, create, dec, fail, first, isBlank, itemsFor, levelId, listNewest, orZero, qtyText, stored, transition,
 } from './common.mjs';
 
 async function stockSettings(store) {
@@ -28,7 +28,7 @@ export async function openLevels(store, need) {
   const levels = new Map(await Promise.all([...ids].map(async ([id, { item, location }]) => {
     const { data, state } = found.get(id) ?? {};
     const left = state === 'Moving' ? await leftMoving(store, id, data) : {};
-    return [id, { id, item, location, made: Boolean(data), balance: orZero(data?.Balance), average: orZero(data ? data.AverageCost : item.Cost), ...left }];
+    return [id, { id, item, location, made: Boolean(data), balance: orZero(data?.Balance), value: orZero(data?.Value), average: orZero(data ? data.AverageCost : item.Cost), ...left }];
   })));
   const finishLeft = () => [...levels.values()].filter((level) => level.heal).flatMap(makeLevel);
   return { of: (item, location) => levels.get(levelId(item.id, location)), finishLeft, refuses: BelowZero === 'Refuse', warnings: [] };
@@ -39,7 +39,8 @@ export async function leftMoving(store, id, { Seq, Before, ValueBefore, CostBefo
   if (Number(MoveSign) === 0) return { heal: transition(id, 'Keep') };
   const types = ['stockMove', 'saleLine', 'receiptLine'].filter((type) => store.definition(type) && store.can('read', type));
   // A rule wrote the number of the movement on the line as text, which a server does not find by a number, so the lines are read and compared here.
-  const lines = (await Promise.all(types.map((type) => listAll(store, type, { where: { Level: id } })))).flat();
+  // While the level is moving no other movement is saved on it, so the line is among those saved last. One save has room for less than a hundred.
+  const lines = (await Promise.all(types.map((type) => listNewest(store, type, { where: { Level: id }, limit: 100 })))).flat();
   const line = lines.find((row) => String(row.StockSeq) === String(Seq));
   return line ? { heal: settle(id, line.id) } : { heal: transition(id, 'Undo'), balance: orZero(Before), value: orZero(ValueBefore), average: orZero(CostBefore) };
 }
@@ -132,3 +133,12 @@ export function noRepeats(lines) {
 }
 
 export const unitCostOf = (line, item, level) => (isBlank(line.unitCost) ? (level?.average.isZero() ? dec(item.Cost ?? 0) : level?.average ?? ZERO) : costFrom(line.unitCost, 'unitCost'));
+
+/** What a change in quantity adds to the value of a level, or takes from it, before it is made. The server works it out the same way when it is. */
+export function valueOfChange(item, { balance, value, average }, change) {
+  if (change.cmp(0) >= 0) return dec(stored(change.mul(unitCostOf({}, item, { average })))).round(2);
+  const qty = change.neg();
+  if (balance.cmp(0) <= 0) return change.mul(average).round(2);
+  if (qty.cmp(balance) < 0) return value.mul(qty).div(balance).round(2).neg();
+  return value.add(qty.sub(balance).mul(average).round(2)).neg();
+}

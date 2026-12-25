@@ -95,7 +95,7 @@ function Overview({ data }) {
 
 const some = (value) => value || null;
 const changesContract = (row) => ['Contract', 'Variation'].includes(row.kind);
-const whatIt = (row) => (changesContract(row) ? `${ENTRY_KINDS[row.kind]}: ${row.description}, ${money(row.contractChange)}` : ['Collection', 'Return'].includes(row.kind) ? [ENTRY_KINDS[row.kind], MEANS[row.method]].filter(Boolean).join(', ') : row.description || ENTRY_KINDS[row.kind]);
+const whatIt = (row) => (changesContract(row) ? `${ENTRY_KINDS[row.kind]}: ${row.description}, ${money(row.contractChange)}` : ['Collection', 'Return'].includes(row.kind) ? [ENTRY_KINDS[row.kind], row.methodName || MEANS[row.method]].filter(Boolean).join(', ') : row.description || ENTRY_KINDS[row.kind]);
 const entryColumns = [
   { key: 'description', title: 'What', wrap: true, value: (row) => `${whatIt(row)}, ${row.number}`, render: (row) => html`${whatIt(row)}${row.cancelledBy && html` <${StatusTag}>Cancelled<//>`}<br /><span class="hint">${row.number}</span>` }, { key: 'date', title: 'Date', type: 'date' },
   { key: 'gross', title: 'Work billed', type: 'money', value: (row) => some(row.gross), total: true }, { key: 'netBilled', title: 'To pay', type: 'money', value: (row) => some(row.netBilled), total: true },
@@ -119,7 +119,7 @@ function Billings({ data, steps, print, store, act }) {
   const [shown, setShown] = useState('');
   const may = ['Ongoing', 'Completed'].includes(data.summary.state) && isMine(store, 'projectEntry');
   const row = data.ledger.rows.find((entry) => entry.id === shown);
-  return html`<${ListTable} file=${`billings-${data.summary.number}`} caption="Billings and payments" columns=${entryColumns} rows=${data.ledger.rows} capped=${data.ledger.capped} onOpen=${(entry) => setShown(entry.id)} empty=${{ title: 'Nothing billed yet', body: 'Billing starts when the client accepts the quotation.' }} />
+  return html`<${ListTable} file=${`billings-${data.summary.number}`} caption="Billings and payments" columns=${entryColumns} rows=${data.ledger.rows} onOpen=${(entry) => setShown(entry.id)} empty=${{ title: 'Nothing billed yet', body: 'Billing starts when the client accepts the quotation.' }} />
     ${row && html`<${EntryDialog} ...${{ row, print, steps, may, act }} onClose=${() => setShown('')} />`}`;
 }
 
@@ -158,7 +158,6 @@ function ProjectPage({ store, ctx, run, navigate, data, first }) {
   const given = { store, ctx, run, project: summary, onClose: hide };
   return html`<${Screen} title=${summary.name} sub=${html`${[summary.number, summary.client].filter(Boolean).join(', ')} <${ProjectTag} state=${summary.state} />`}
     main=${next && html`<${Button} main big busy=${act.busy} onClick=${next.go}>${next.label}<//>`} more=${html`<${OtherSteps} ...${{ data, next, navigate, show, steps, store }} />`}>
-    ${data.ledger.capped && html`<${Notice} tone="wait">This project has more entries than can be read at once, so the figures are not complete.<//>`}
     <${AheadNotice} rows=${data.ledger.rows} />
     <${OverpaidNotice} ...${{ summary, show }} may=${isMine(store, 'projectEntry')} />
     ${!['Bidding', 'Lost'].includes(summary.state) && html`<${KeyFigures} label="The project in short">
@@ -169,7 +168,7 @@ function ProjectPage({ store, ctx, run, navigate, data, first }) {
       ${tab === 'overview' && html`<${Overview} data=${data} />`}
       ${tab === 'billings' && html`<${Billings} ...${{ data, steps, print, store, act }} />`}
       ${tab === 'budget' && html`<${BudgetTable} value=${data.budget} file=${`budget-${summary.number}`} />`}
-      ${tab === 'costs' && html`<${CostList} ...${{ store, run }} project=${summary.id} file=${`costs-${summary.number}`} />`}
+      ${tab === 'costs' && html`<${CostList} ...${{ store, ctx, run }} project=${summary.id} file=${`costs-${summary.number}`} />`}
       ${tab === 'estimates' && html`<${Estimates} ...${{ data, navigate, show, store }} />`}
     <//>
     ${asking === 'collect' && html`<${CollectDialog} ...${given} owed=${position.owed} />`}

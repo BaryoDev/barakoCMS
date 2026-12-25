@@ -12,14 +12,19 @@ export const overShortWords = (x) => { const d = dec(x || 0); return d.isZero() 
 export const isMoney = (p) => !['FromDeposit', 'OnCredit', 'ToRoom'].includes(p.MethodKind ?? p.means);
 const signed = (p) => (GIVEN_BACK.includes(p.Kind) ? dec(p.Amount).neg() : p.Amount);
 
+/** Only money that came in or went out is added up. What paid a sale or a bill without money stands beside it. */
+export const moneyColumns = [
+  { key: 'Amount', title: 'Money', type: 'money', total: true, value: (p) => (isMoney(p) ? signed(p) : '') },
+  { key: 'noMoney', title: 'No money', type: 'money', value: (p) => (isMoney(p) ? '' : signed(p)) },
+];
+
 export const paymentColumns = [
   numberColumn('Number'),
   { key: 'PaidAt', title: 'Time', type: 'datetime' },
   { key: 'guest', title: 'Guest' },
   { key: 'Kind', title: 'What', value: paymentName },
   { key: 'MethodKind', title: 'Paid by', value: (p) => paidBy(p) },
-  { key: 'Amount', title: 'Money', type: 'money', total: true, value: (p) => (isMoney(p) ? signed(p) : '') },
-  { key: 'noMoney', title: 'No money', type: 'money', value: (p) => (isMoney(p) ? '' : signed(p)) },
+  ...moneyColumns,
 ];
 
 /** Only a report over the days on both sides of the registration has both. */
@@ -66,14 +71,17 @@ export function meansRows(r, countOf = (m) => `(${m.count})`) {
   return [...real.map(line), ['Money in all', sum(real.map((m) => m.net)), 'total'], ...other.map((m) => [`${line(m)[0]}, no money`, m.net, 'note'])];
 }
 
-/** Money by kind. What was put on a guest's account stands by itself, because nobody paid it yet. */
+/** Money by kind. What was put on an account stands by itself, because nobody paid it yet, and so does what came in for it later. */
 export function kindRows(r) {
-  const onAccount = (kind) => sum(r.payments.filter((p) => p.Kind === kind && p.MethodKind === 'OnCredit').map((p) => p.Amount));
-  const countOf = (kind) => r.payments.filter((p) => p.Kind === kind && p.MethodKind === 'OnCredit').length;
-  return r.byKind.flatMap((k) => [
-    { kind: k.kind, id: k.kind, title: PAYMENT_KINDS[k.kind] ?? k.kind, count: k.count - countOf(k.kind), amount: dec(k.amount).sub(onAccount(k.kind)), keep: (p) => p.Kind === k.kind && p.MethodKind !== 'OnCredit' },
-    { kind: k.kind, id: `${k.kind}-account`, title: paymentName({ Kind: k.kind, MethodKind: 'OnCredit' }), count: countOf(k.kind), amount: onAccount(k.kind), keep: (p) => p.Kind === k.kind && p.MethodKind === 'OnCredit' },
-  ]).filter((k) => k.count > 0);
+  const rows = new Map();
+  const add = (title, count, amount) => rows.set(title, { count: count + (rows.get(title)?.count ?? 0), amount: dec(amount).add(rows.get(title)?.amount ?? 0) });
+  for (const { kind, count, amount } of r.byKind) {
+    const usual = PAYMENT_KINDS[kind] ?? kind;
+    const apart = r.payments.filter((p) => p.Kind === kind && paymentName(p) !== usual);
+    add(usual, count - apart.length, dec(amount).sub(sum(apart.map((p) => p.Amount))));
+    for (const p of apart) add(paymentName(p), 1, p.Amount);
+  }
+  return [...rows].filter(([, { count }]) => count > 0).map(([title, row]) => ({ id: title, title, ...row, keep: (p) => paymentName(p) === title }));
 }
 
 /** A sale never makes these fall below zero by itself. It takes something off a sale that stands on another day. */

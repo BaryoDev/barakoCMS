@@ -70,21 +70,21 @@ Exact shapes and small additions. Every row a report returns has the entry's fie
 
 ## Reports
 
-- `calendar`: `{ from, to, rooms: [{ id, code, type, floor, state, note }], bars: [{ booking, number, room, from, to, guest, status, balance }], blocks: [{ room, from, to, note }], capped }`. `to` is the day they leave.
+- `calendar`: `{ from, to, rooms: [{ id, code, type, floor, state, note }], bars: [{ booking, number, room, from, to, guest, status, balance }], blocks: [{ room, from, to, note }] }`. `to` is the day they leave.
   With `balances: false` it needs about 15 requests and `balance` is null; `balances(store, { bookings: [ids], from, to })` gives `{ id: amount }` afterwards. Draw the bars first, then the amounts.
 - `bill`: `lines` and `payments` hold only what counts. Voided ones are in `voided: { lines, payments }`. A line has `isReversal`, `isReversed`, `canChange`; a payment has `refunded`, `left`, `canVoid`.
   `booking` has the real `Arrival` and `Departure`, `BookedDeparture`, `nights` and `rooms` (codes). `totals` adds `gross`, `lessVat`, `refunded`.
 - `bill` also has `uncharged: [{ id, night, room }]`, the nights held that nobody charged, for a booking that is still open.
 - `dayReport`: `{ date, shift, shifts, openingCash, cashIn, cashOut, expectedCash, countedCash, overShort, byMeans: [{ means, received, paidOut, net, count }], byKind: [{ kind, amount, count }], refunds,
   deposits: { taken, used, returned }, chargesByKind: [{ kind, count, gross, statutoryDiscount, otherDiscount, vat, serviceCharge, total }], vat: { vatable, vat, exempt, lessVat, statutoryDiscount, serviceCharge, total },
-  rooms: { total, blocked, occupied, occupancy, nightsSold, revenue, averageRate }, arrivals, departures, inHouse, payments, unusualPrices, capped }`. `unusualPrices` is `{ typed, cheaper, cheaperTotal, uncharged: [{ id, Booking, number, guest, room, night }], capped }` with rows
+  rooms: { total, blocked, occupied, occupancy, nightsSold, revenue, averageRate }, arrivals, departures, inHouse, payments, unusualPrices }`. `unusualPrices` is `{ typed, cheaper, cheaperTotal, uncharged: [{ id, Booking, number, guest, room, night }] }` with rows
   `{ id, Booking, number, guest, kind, description, first, count, qty, price, usual, amount, below, by, approvedBy, at }` for charges written on that day, always of the whole day. `countedCash` and `overShort` are null while a shift is open.
 - `shiftReport(store, { shift })`: the same money part for one shift, plus `opening`, `cheques: [{ number, bank, amount }]`, `counted`, `differences`, `differenceWords` (a sentence, empty when all agrees), `saved` (what was stored when it closed). `payments` holds used deposits and amounts put on account too, which are no money of the shift: `isMoney` in `screens/money-report.mjs`.
 - Each of `dayReport().shifts` and of the rows of `multiShiftSummary` has `expected`, `counted` and `differences` by `cash`, `card`, `cheque`, `other`.
-- `arrivals`, `departures`, `inHouse` `(store, { date })`: `{ date, rows: [{ ...booking, rooms, nights, balance, overdue }], capped }`. `housekeeping`: `rows: [{ id, code, type, floor, state, note, guest, leaving, arriving, staying, stayClean }]`. `stayClean` is a room to clean although its state is clean: the guest slept there, stays on, and nobody marked the room today.
+- `arrivals`, `departures`, `inHouse` `(store, { date })`: `{ date, rows: [{ ...booking, rooms, nights, balance, overdue }] }`. `housekeeping`: `rows: [{ id, code, type, floor, state, note, guest, leaving, arriving, staying, stayClean }]`. `stayClean` is a room to clean although its state is clean: the guest slept there, stays on, and nobody marked the room today.
 - Rows of `inHouse` and `departures` have `breakfastRooms`, `extraBreakfasts` and `breakfasts`, the people who eat that morning; null when only some rooms have breakfast, because nobody wrote who sleeps where. A bill line from the till has `saleNumber`, `postedBy` and `approvedBy`.
 - `roomRevenue(store, { from, to })`: `{ nightsSold, revenue, netRevenue, occupancy, averageRate, extras, toCome: { nights, revenue }, functions: { days, revenue }, byRoom: [], byType: [] }`. Nights to come are in the figures, and `toCome` says how much of them. Function rooms are only in `functions`. `revenue` includes VAT and leaves out service charge, and so does `extras`: extra beds, extra breakfasts and late check-outs. One that belongs to no single room is in a last row, `id: 'none'`; occupancy is a share, 0.75 for 75 percent.
-- `salesByKind`, `discountRegister`, `voidRegister`, `agentCommission`, `bookingsBySource` `(store, { from, to })` and `guestLedger(store, { date })`: `{ rows, total or totals, capped }`.
+- `salesByKind`, `discountRegister`, `voidRegister`, `agentCommission`, `bookingsBySource` `(store, { from, to })` and `guestLedger(store, { date })`: `{ rows, total or totals }`.
 - What an agent gets is a percent of the whole bill after discounts, extras included, and a fixed amount for each booking.
 - `vatable` and `exempt` of some days can be below zero: something was taken off, or taken back, on these days from a sale that stands on another day. No sale does that by itself.
 - A charge that took the place of an approved one keeps its approver in `unusualPrices` and `discountRegister`, although nobody was asked again.
@@ -104,5 +104,18 @@ Exact shapes and small additions. Every row a report returns has the entry's fie
 - After two customers are merged, `customer` and `booking.Phone` in `bill` and on every paper are those of the entry that was kept. `price` is null when the nights differ.
 - `eventContract(store, { booking }, ctx)`: `{ business, booking, customer, eventName, guests, packages, functionRooms, others, payments, totals, terms }`.
 - `keepsOldRates(store, { setting })`: which guests who are here or still to come keep other rates than a tax setting has, because a price is agreed when it is booked. `setting` is the entry's fields, also while it is still being
-  typed; without it the newest setting is taken. `{ from, rates: { serviceRate, vatRate, pricesIncludeVat }, rows: [{ ...booking, serviceRate, vatRate, pricesIncludeVat, charges, first, last, amount }], capped }`. `serviceRate` of a row
+  typed; without it the newest setting is taken. `{ from, rates: { serviceRate, vatRate, pricesIncludeVat }, rows: [{ ...booking, serviceRate, vatRate, pricesIncludeVat, charges, first, last, amount }] }`. `serviceRate` of a row
   is the one that is kept, as a share (0.1 for 10 percent); `charges` counts the charges from the first day of the setting on, `amount` is what they come to.
+
+## Long lists
+
+- No report gives a part of a list. `listAll` (`commands/common.mjs`) throws a `CommandError` with `cutOff: true` when there are more entries than it reads, also when a `limit` was given. `listSome` is for a list
+  that says itself that it is not all of them, and for "the newest one": it has `total` and `capped`. Only `pastBookings` still gives `capped`, with `found`, because its page says that they are the newest 200. Its `totals` are null then.
+- `ReportScreen` shows no figure of a report that was cut off, and says "Choose fewer days" only when more than one day was chosen.
+- `guestLedger` and `customerAccounts` start from `openBills(store, date)` in `commands/bill-sums.mjs`: what every bill comes to at the end of a day, from the sums kept at the end of a month (`keptBalance`, `Of: 'guestLedger'`) and
+  the entries dated between. Kept sums are used only while the store counts the same numbers of entries, and of voided ones, up to that day. Without any, everything is read, which is slower and gives the same. An entry must
+  therefore never be deleted, and never change its `BusinessDate`, `Booking` or amount.
+- `keepSums(store, ctx, date)` (`commands/posting.mjs`) keeps the months before a day. Call it after a posting was saved. It never throws.
+- `guestLedger` also gives `books`: null for somebody who may not read the journal, `{ posted: false }` while the day is not wholly posted, else `{ posted: true, balance, difference }` against account 1110, which is worked out from the journal alone.
+- A state cannot be asked for on the server. For the few that are still open use `stillIn` (`web/engine/still-in.mjs`). `openBookings(store, day)` gives the guests in house and the reservations that ended at most 60 days ago or are still to come;
+  `forgotten` counts the older ones.

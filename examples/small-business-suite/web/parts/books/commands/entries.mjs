@@ -62,7 +62,7 @@ export async function postEntry(store, input, ctx) {
   return command(ctx, input, [journalStep(id, { date, key: `manual:${id}`, origin: 'Manual', description, lines, taxSetting })], { id, date });
 }
 
-/** What a later year brought to retained earnings started from this one, so it is taken back before this one changes. */
+/** What a later year brought to retained earnings started from this one, so it is taken back before this one changes. `entries` are those of Origin Closing. */
 export function refuseBeforeClosedYear(entries, year, field) {
   const reversed = new Set(entries.map(({ data }) => data.Reverses));
   const later = entries.filter(({ id, data }) => data.Origin === 'Closing' && !data.Reverses && !reversed.has(id) && Number(data.BusinessDate.slice(0, 4)) > Number(year))
@@ -82,7 +82,7 @@ export async function reverseEntry(store, input, ctx) {
   if (data.Origin === 'Cash' && (await store.get(data.SourceId))?.state !== 'Voided') fail('This entry belongs to a cash voucher or a bank deposit. Void that instead.', 'entry');
   if (data.Reverses) fail('This entry is itself a reversal. Post the right entry instead.', 'entry');
   const reason = needText(input.reason, 'Write the reason.', 'reason');
-  if (data.Origin === 'Closing') refuseBeforeClosedYear(await store.list('journal'), data.BusinessDate.slice(0, 4), 'entry');
+  if (data.Origin === 'Closing') refuseBeforeClosedYear(await store.list('journal', { where: { Origin: 'Closing' } }), data.BusinessDate.slice(0, 4), 'entry');
   // Dated in another year, the reversal of a year end would leave last year's income in this year's reports.
   const date = await dateToUndo(store, data.BusinessDate, data.Origin === 'Closing' ? { date: data.BusinessDate } : input, ctx);
   if (date < data.BusinessDate) fail('The reversal cannot be dated before the entry it reverses.', 'date');

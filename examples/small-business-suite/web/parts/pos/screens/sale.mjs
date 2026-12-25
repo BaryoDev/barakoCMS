@@ -2,6 +2,7 @@
 import { html, Button, DataTable, Facts, Loading, Notice, Panel, Row, Screen, Stack, Columns, dec, money, qty, showDate, showTime, sum, useLoad, useState, useToast } from '../../../shell/kit.mjs';
 import { run as submit } from '../../../engine/run.mjs';
 import { saysVat } from '../../hotel/reports/reading.mjs';
+import { isCollectedOn } from '../../shared/collected.mjs';
 import { Sums } from '../../hotel/screens/sums.mjs';
 import { listAll } from '../../inventory/commands/common.mjs';
 import { idsUntil } from '../commands/sell.mjs';
@@ -12,6 +13,7 @@ import { SaleTag, ShiftNotice, above, customerName, named, seesShop, theOne, use
 import { ApproveDialog, actAs, isManager } from './approve.mjs';
 import { CollectDialog } from './collect.mjs';
 import { DeliveryButtons, DeliveryPrint } from './delivery-papers.mjs';
+import { askedBy } from '../../shared/approval.mjs';
 import { ReturnDialog } from './sale-return.mjs';
 import { voidNoted } from './noted.mjs';
 import { SlipPrint, VoidPrint } from './slip.mjs';
@@ -21,7 +23,9 @@ import { totalRows } from './sell-parts.mjs';
 async function notesOf(store, sale) {
   if (!store.definition('auditNote') || !store.can('read', 'auditNote')) return [];
   const lists = await Promise.all(idsUntil(sale).map((SubjectId) => listAll(store, 'auditNote', { where: { SubjectId } })));
-  return lists.flat().sort((a, b) => (a.At < b.At ? -1 : 1));
+  const notes = lists.flat().sort((a, b) => (a.At < b.At ? -1 : 1));
+  if (!store.definition('approval') || !store.can('read', 'approval')) return notes;
+  return Promise.all(notes.map(async (note) => ({ ...note, Staff: askedBy(note, note.Approval && (await store.get(note.Approval))?.data) })));
 }
 
 export async function readSale(store, id) {
@@ -30,7 +34,7 @@ export async function readSale(store, id) {
   const day = { from: loaded.sale.BusinessDate, to: loaded.sale.BusinessDate };
   const nameOf = (person) => staff.find((p) => p.id === person)?.Name ?? '';
   return {
-    ...loaded, lines: loaded.lines.map((line) => ({ ...line, approver: nameOf(line.ApprovedBy) })), notes: notes.map((n) => ({ ...n, by: nameOf(n.Staff), approver: nameOf(n.ApprovedBy) })), saysVat: await saysVat(store, day, loaded.lines), by: entry.createdBy, pending: entry.pending === true, shiftOpen: shift?.state === 'Open', shiftNumber: shift?.data.Number, customer: customer?.data ?? null, original, owed: positionOf(loaded).owed,
+    ...loaded, payments: loaded.payments.map((p) => ({ ...p, isCollected: isCollectedOn(loaded.sale)(p) })), lines: loaded.lines.map((line) => ({ ...line, approver: nameOf(line.ApprovedBy) })), notes: notes.map((n) => ({ ...n, by: nameOf(n.Staff), approver: nameOf(n.ApprovedBy) })), saysVat: await saysVat(store, day, loaded.lines), by: entry.createdBy, pending: entry.pending === true, shiftOpen: shift?.state === 'Open', shiftNumber: shift?.data.Number, customer: customer?.data ?? null, original, owed: positionOf(loaded).owed,
   };
 }
 
@@ -89,7 +93,7 @@ export function Sale({ store, ctx, run, navigate, params }) {
     ${open === 'office' && html`<${SalePaper} ...${{ store, ctx, data, nameOf }} methods=${given.methods} cashier=${cashierName(till.staff, sale)} onClose=${close} />`}
     ${open === 'slip' && html`<${SlipPrint} store=${store} sale=${sale.id} copy onClose=${close} />`}
     ${open === 'void-slip' && html`<${VoidPrint} store=${store} sale=${sale} staff=${till.staff} onClose=${close} />`}
-    ${open === 'collect' && html`<${CollectDialog} ...${given} sale=${sale.id} name=${customerName(data.customer)} owed=${data.owed} />`}
+    ${open === 'collect' && html`<${CollectDialog} ...${given} customer=${sale.Customer} sale=${sale.id} name=${customerName(data.customer)} owed=${data.owed} />`}
     ${open === 'return' && html`<${ReturnDialog} ...${given} data=${data} onDone=${(id) => navigate('pos-sale', { id })} />`}
     ${open === 'void' && html`<${ApproveDialog} ...${given} title=${`Void ${theOne('sale', sale.Number)}?`} submitLabel="Void the sale" second=${ownEntry} onYes=${voidIt} onClose=${() => setOpen((now) => (now === 'void' ? '' : now))}>
       <p>${money(sale.Total, { currency: true })} from ${showTime(sale.CompletedAt)}. The goods go back to stock and the money goes back to the customer. The sale stays in the list, marked as voided.</p>
@@ -100,7 +104,7 @@ export function Sale({ store, ctx, run, navigate, params }) {
 function SaleStory({ data, cashier, nameOf, navigate }) {
   const { sale, original } = data;
   return html`<${Stack}>
-    ${sale.state === 'Voided' && html`<${Notice} tone="bad" title=${`Voided ${showTime(sale.VoidedAt)} by ${nameOf(sale.VoidedBy) || 'a supervisor'}`}>${sale.VoidReason}<//>`}
+    ${sale.state === 'Voided' && html`<${Notice} tone="bad" title=${`Voided ${showTime(sale.VoidedAt)}, approved by ${nameOf(sale.VoidedBy) || 'a supervisor'}`}>${sale.VoidReason}<//>`}
     ${sale.state === 'Cancelled' && html`<${Notice} tone="info" title="Dropped before it was paid">${sale.EndReason}<//>`}
     ${original && html`<${Notice} tone="info" title=${`Goods back from ${theOne('sale', original.data.Number)}`} action=${html`<${Button} onClick=${() => navigate('pos-sale', { id: original.id })}>Open the sale<//>`}>${sale.Reason}<//>`}
     <${Facts} items=${factsOf(data, cashier, nameOf).map(([label, text]) => [label, label === 'Status' ? html`<${SaleTag} sale=${{ ...sale, pending: data.pending }} />` : text])} />

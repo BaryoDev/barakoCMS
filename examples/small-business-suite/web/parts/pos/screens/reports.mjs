@@ -49,7 +49,6 @@ export function TillDay({ store, ctx, navigate }) {
 function DayOnScreen({ v, navigate }) {
   const title = v.isOwn ? 'Your sales' : 'Sales and profit';
   return html`<${Stack}>
-    ${v.capped && html`<${Notice} tone="wait" title="This day has too many entries to read at once">These figures are not complete.<//>`}
     <${KeyFigures} label="The day"><${KeyFigure} label="Sales" type="money" value=${v.total} note=${`${plural(v.sales, 'sale')}, ${qty(v.items)} items`} />${v.saysVat && html`<${KeyFigure} label="Net sales" type="money" value=${v.net} />`}
       ${!v.isOwn && html`<${KeyFigure} label="Gross profit" type="money" value=${v.profit} note=${share(v.profit, v.net)} />`}<${KeyFigure} label="Voided" type="money" value=${v.voided.amount} note=${plural(v.voided.count, 'sale')} /><//>
     <${Columns} min=${320}>
@@ -85,7 +84,7 @@ const TABS = [
   { id: 'cashier', title: 'By cashier', rows: (v) => v.cashiers, sort: '-net', columns: (v) => [{ key: 'name', title: 'Cashier' }, ...COUNTS(v.all), { key: 'items', title: 'Items', type: 'qty', total: true }, ...MONEY] },
   { id: 'method', title: 'By payment method', rows: (v) => v.methods, columns: (v) => [{ key: 'method', title: 'Paid by', sort: false }, { key: 'cashier', title: 'Cashier', sort: false }, { key: 'count', title: 'Payments', type: 'number', sort: false, total: v.methods.filter((r) => r.isSubtotal).reduce((n, r) => n + r.count, 0) }, { key: 'amount', title: 'Amount', type: 'money', sort: false, total: v.all.total }] },
   { id: 'item', title: 'By item', rows: (v) => v.items, sort: '-total', columns: (v) => [
-    { key: 'code', title: 'Code' }, { key: 'name', title: 'Item' }, { key: 'qty', title: 'Quantity', type: 'qty' }, { key: 'unit', title: 'Unit' }, sumOf('total', 'Sales'), sumOf('net', 'Net'),
+    { key: 'code', title: 'Code', nowrap: true }, { key: 'name', title: 'Item' }, { key: 'qty', title: 'Quantity', type: 'qty' }, { key: 'unit', title: 'Unit', nowrap: true }, sumOf('total', 'Sales'), sumOf('net', 'Net'),
     { ...sumOf('cost', 'Cost'), render: (r) => (r.noCost ? html`<${StatusTag} tone="wait">No cost set<//>` : money(r.cost)) }, sumOf('profit', 'Profit'), ofNet(v.all), { key: 'onHand', title: 'On hand now', type: 'qty' }, sumOf('vat', 'VAT'), { key: 'category', title: 'Category' }] },
   { id: 'day', title: 'By day', rows: (v) => v.days, sort: 'date', columns: () => [{ key: 'date', title: 'Day', type: 'date' }, { key: 'sales', title: 'Sales', type: 'number', total: true }, ...MONEY] },
 ];
@@ -106,10 +105,10 @@ export function TillSales({ store, ctx }) {
     <${Loading} of=${read}>${() => v && html`<${Stack}>
       <${KeyFigures} label="These days"><${KeyFigure} label="Sales" type="money" value=${v.all.total} note=${plural(v.all.sales, 'sale')} />${v.saysVat && html`<${KeyFigure} label="Net sales" type="money" value=${v.all.net} />`}<${KeyFigure} label="Gross profit" type="money" value=${v.all.profit} note=${share(v.all.profit, v.all.net)} /><//>
       <${Tabs} label="Till sales" tabs=${TABS.map(({ id, title }) => ({ id, title }))} value=${tab} onValue=${setTab}>
-        <${ListTable} key=${tab} caption=${now.title} file=${`till-sales-${tab}-${range.from}-to-${range.to}`} search=${tab === 'item'} columns=${columns} rows=${rows} sort=${now.sort} capped=${v.capped} rowTone=${(r) => (r.isSubtotal ? 'info' : '')} empty=${{ title: 'No sales on these days', body: 'Choose other days to see more.' }} />
+        <${ListTable} key=${tab} caption=${now.title} file=${`till-sales-${tab}-${range.from}-to-${range.to}`} search=${tab === 'item'} columns=${columns} rows=${rows} sort=${now.sort} rowTone=${(r) => (r.isSubtotal ? 'info' : '')} empty=${{ title: 'No sales on these days', body: 'Choose other days to see more.' }} />
       <//>
     <//>`}<//>
     ${printing && html`<${ReportPrint} store=${store} ctx=${ctx} name="till-sales" title=${`Till sales, ${now.title.toLowerCase()}`} onClose=${() => setPrinting(false)}>${() => html`<${Stack}>
-      <${SheetRows} rows=${[['Days', `${showDate(range.from)} to ${showDate(range.to)}`], ['Sales', money(v.all.total)], v.saysVat && ['Net sales', money(v.all.net)], ['Gross profit', money(v.all.profit)]]} /><${PaperTable} columns=${columns} rows=${sortRows(rows, columns, now.sort)} totals=${!v.capped} /><//>`}<//>`}
+      <${SheetRows} rows=${[['Days', `${showDate(range.from)} to ${showDate(range.to)}`], ['Sales', money(v.all.total)], v.saysVat && ['Net sales', money(v.all.net)], ['Gross profit', money(v.all.profit)]]} /><${PaperTable} columns=${columns} rows=${sortRows(rows, columns, now.sort)} /><//>`}<//>`}
   <//>`;
 }

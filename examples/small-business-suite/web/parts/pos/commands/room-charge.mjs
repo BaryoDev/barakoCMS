@@ -8,7 +8,7 @@ export const hasRooms = (store) => Boolean(store.definition('booking'));
 /** Who can be charged now: [{ booking, number, guest, rooms: [code] }], by room. */
 export async function guestsInHouse(store, { date }) {
   const [bookings, nights, rooms] = await Promise.all([
-    listAll(store, 'booking', { state: 'InHouse' }), listAll(store, 'roomNight', { where: { Night: { gte: addDays(date, -1), lte: date } }, state: 'Held' }), listAll(store, 'room'),
+    listAll(store, 'booking', { where: { Staying: true }, state: 'InHouse' }), listAll(store, 'roomNight', { where: { Night: { gte: addDays(date, -1), lte: date } }, state: 'Held' }), listAll(store, 'room'),
   ]);
   const codes = new Map(rooms.map((room) => [room.id, room.Code]));
   const roomsOf = (booking) => [...new Set(nights.filter((night) => night.Booking === booking).map((night) => codes.get(night.Room)))].filter(Boolean).sort();

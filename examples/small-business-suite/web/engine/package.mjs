@@ -21,6 +21,15 @@ export class StoreError extends Error {
   }
 }
 
+/** A list that holds more than can be read at once. What is missing could change any sum or decision, so nothing is given. */
+export class CutOff extends StoreError {
+  constructor(message = 'There are too many entries to add up, so no figures are shown.', { onDevice = false } = {}) {
+    super(413, message);
+    this.cutOff = true;
+    this.onDevice = onDevice;
+  }
+}
+
 /** What a refusal says when its rule's message comes out empty. */
 export const NO_REASON = 'This was refused.';
 

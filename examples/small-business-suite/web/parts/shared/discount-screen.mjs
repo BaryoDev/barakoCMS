@@ -20,6 +20,12 @@ const columnsOf = (v) => [
   added('gross', 'Price'), ...(v.saysVat ? [added('lessVat', 'VAT off')] : []), added('discount', 'Discount'), added('total', 'Amount'),
 ];
 
+/** Two facts in one column keep the numbers whole and the letters large enough to read. */
+const paperOf = (v) => [
+  { key: 'guest', title: 'Customer and bill', value: (r) => [r.guest, r.number].filter(Boolean).join(', '), paperWidth: 2.5 }, { key: 'date', title: 'Day', type: 'date' },
+  { key: 'kind', title: 'Kind', value: (r) => [nameOf(r.kind), r.approvedBy && `Approved by ${r.approvedBy}`].filter(Boolean).join('. '), paperWidth: 1.5 }, { key: 'ids', title: 'ID number and name', value: (r) => [r.ids, r.names].filter(Boolean).join(', '), paperWidth: 2 },
+  ...columnsOf(v).filter((c) => c.type === 'money')];
+
 const Kinds = ({ chosen, value, set }) => (value?.totals.length > 1 || chosen.kind) && html`<${Columns} min=${220}><${Select} label="Show" value=${chosen.kind ?? ''} onValue=${(kind) => set({ kind })}
   options=${[{ value: '', label: 'All discounts' }, ...(value?.totals ?? []).map(({ kind }) => ({ value: kind, label: nameOf(kind) }))]} /><//>`;
 
@@ -27,4 +33,4 @@ export const DiscountReport = ({ store, ctx, navigate }) => html`<${ReportScreen
   intro="Senior, PWD and every other discount given, with the ID number and name it was given for." filters=${Kinds} rows=${(v, { kind }) => v.rows.filter((r) => !kind || r.kind === kind)}
   figures=${(v) => v.totals.map((t) => ({ label: nameOf(t.kind), value: t.discount, type: 'money', note: entries(t.count) }))}
   onOpen=${(r) => (r.sale ? navigate('pos-sale', { id: r.sale }) : r.booking && navigate('hotel-bill', { id: r.booking }))} openLabel=${openLabel(ctx.tenant?.parts)}
-  paper=${['guest', 'date', 'number', 'kind', 'ids', 'names', 'approvedBy', 'gross', 'lessVat', 'discount', 'total']} columns=${columnsOf} />`;
+  paper=${paperOf} columns=${columnsOf} />`;

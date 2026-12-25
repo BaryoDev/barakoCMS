@@ -81,8 +81,8 @@ test('Each percentage on the running total gives a higher price', async () => {
 test('The estimate sheet shows the parts of the total and the centavos between them, the quotation shows no cost', async () => {
   const { business, estimate } = await draft({ overheadRate: 0.08, contingencyRate: 0.03, profitRate: 0.1, vatRate: 0.12 });
   const sheet = await reports.estimateSheet(business.store, { estimate: estimate.id });
-  // 12.5 x each part: 70,812.50 + 5,665.00 + 2,124.38 (2,124.375) + 7,081.25 + 10,282.00 = 95,965.13
-  assert.deepEqual(sheet.totals, { direct: 70812.5, overhead: 5665, contingency: 2124.38, profit: 7081.25, vat: 10282, rounding: 0, total: 95965.13 });
+  // 70,812.50 + 5,665.00 + 2,124.38 (2,124.375) + 7,081.25 = 85,683.13, and 12% of it is 10,281.98; the client pays 12.5 x 7,677.21 = 95,965.13
+  assert.deepEqual(sheet.totals, { direct: 70812.5, overhead: 5665, contingency: 2124.38, profit: 7081.25, vat: 10281.98, rounding: 0.02, total: 95965.13 });
   assert.deepEqual(sheet.divisions.map((division) => [division.name, division.direct, division.amount]), [['Concrete works', 70812.5, 95965.13]]);
   const quote = await reports.quotation(business.store, { estimate: estimate.id });
   assert.equal(quote.total, 95965.13);
@@ -219,4 +219,19 @@ test('Two people who copy the same draft at once put no work item in twice', asy
   await refusedByStore(business.store, steps, 409, /already in use/);
   for (let left = 120; left > 0;) ({ left } = await business.do(commands.copyItems, { estimate: made.id }));
   assert.deepEqual((await listed(business, made.id)).map((row) => row.Sort), Array.from({ length: 200 }, (_, index) => index + 1));
+});
+
+test('Each step from cost to price is the percentage it says of the amounts above it, and the price the client was given stays', async () => {
+  const { business, project } = await draft();
+  // One unit: 33.33 and 12% of it, 4.00 (3.9996), make 37.33. A thousand of them: 37,330.00.
+  const plain = await business.do(commands.createEstimate, { project, vatRate: 0.12, items: [{ division: 'Site works', description: 'Fill', unit: 'cu m', qty: 1000, material: 33.33 }] });
+  const { totals } = await reports.estimateSheet(business.store, { estimate: plain.id });
+  assert.deepEqual([totals.direct, totals.vat, totals.rounding, totals.total], [33330, 3999.6, 0.4, 37330]);
+  assert.equal((await reports.quotation(business.store, { estimate: plain.id })).total, 37330);
+  // Each percentage on what is above it: 33,330.00, then 8% 2,666.40, then 3% of 35,996.40 is 1,079.89, then 10% of 37,076.29 is 3,707.63, then 12% of 40,783.92 is 4,894.07.
+  const stacked = await business.do(commands.createEstimate, { project, vatRate: 0.12, overheadRate: 0.08, contingencyRate: 0.03, profitRate: 0.1, stacked: true, items: [{ division: 'Site works', description: 'Fill', unit: 'cu m', qty: 1000, material: 33.33 }] });
+  const all = (await reports.estimateSheet(business.store, { estimate: stacked.id })).totals;
+  assert.deepEqual([all.direct, all.overhead, all.contingency, all.profit, all.vat], [33330, 2666.4, 1079.89, 3707.63, 4894.07]);
+  // One unit: 33.33, 2.67, 1.08, 3.71, 4.89 make 45.68, so the client reads 45,680.00, and 45,677.99 is above it.
+  assert.deepEqual([all.rounding, all.total], [2.01, 45680]);
 });

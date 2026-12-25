@@ -26,7 +26,20 @@ function totalRows({ totals, lines, returnOf, saysVat }) {
   ];
 }
 
-const paidName = (p) => ({ OnAccount: 'On account', Refund: `Given back, ${p.name}`, DepositReturn: `Given back, ${p.name}` })[p.kind] ?? p.name ?? METHOD_KINDS[p.kind];
+const paidName = (p) => (p.isLater ? `${p.name}, paid later` : { OnAccount: 'On account', Refund: `Given back, ${p.name}`, DepositReturn: `Given back, ${p.name}` }[p.kind] ?? p.name ?? METHOD_KINDS[p.kind]);
+
+/** What came in later pays what went on account, so both together are the total and no more. */
+export function paidRows(payments) {
+  const later = payments.filter((p) => p.isLater);
+  let left = later.reduce((all, p) => all.add(dec(p.amount)), dec(0));
+  const first = payments.filter((p) => !p.isLater).flatMap((p) => {
+    if (p.kind !== 'OnAccount') return [p];
+    const open = dec(p.amount).sub(left).max(0);
+    left = left.sub(p.amount).max(0);
+    return open.isZero() ? [] : [{ ...p, amount: open.toString() }];
+  });
+  return [...first, ...later];
+}
 
 export function SaleSlip({ slip, first }) {
   const isReturn = slip.returnOf !== null;
@@ -34,7 +47,7 @@ export function SaleSlip({ slip, first }) {
     <${SheetRows} rows=${[[showTime(slip.at)], [`Cashier: ${slip.cashier}`], slip.customer && [`Customer: ${slip.customer}`], isReturn && [`Goods back from sale ${slip.returnOf}`], slip.reason && [`Reason: ${slip.reason}`]]} />
     <${SheetRows} rows=${lineRows(slip)} />
     <${SheetRows} rows=${totalRows(slip)} />
-    <${SheetRows} rows=${[...slip.payments.flatMap((p) => [[paidName(p), money(p.tendered ?? p.amount)], p.reference && [`Reference ${p.reference}`, undefined, 'note']]), !isReturn && ['CHANGE', money(slip.change), 'strong'], slip.due && ['To be paid by', showDate(slip.due, 'short')]]} />
+    <${SheetRows} rows=${[...paidRows(slip.payments).flatMap((p) => [[paidName(p), money(p.tendered ?? p.amount)], p.reference && [`Reference ${p.reference}`, undefined, 'note']]), !isReturn && ['CHANGE', money(slip.change), 'strong'], slip.due && ['To be paid by', showDate(slip.due, 'short')]]} />
     ${slip.discountIds.map((d) => html`<p key=${d.id}>${DISCOUNT_KINDS[d.kind] ?? d.kind} ID ${d.id}${d.name && `, ${d.name}`}</p>`)}
     ${slip.discountIds.length > 0 && html`<p>Signature: ____________________</p>`}
     ${slip.business?.footer && first && html`<p>${slip.business.footer}</p>`}
@@ -60,7 +73,7 @@ export function VoidPrint({ store, sale, staff, onClose }) {
   return html`<${PrintSheet} open onClose=${onClose} name="void-slip" size="80mm" title="VOID" number=${named('Sale', slip.number)} business=${businessOf(slip)}><${Stack} tight>
     <${SheetRows} rows=${[[`Sold ${showTime(slip.at)}`], [`Voided ${showTime(entry.VoidedAt)}`], [`Reason: ${entry.VoidReason}`], [`Cashier: ${slip.cashier}`], [`Approved by: ${by}`]]} />
     <${SheetRows} rows=${lineRows(slip, -1)} />
-    <${SheetRows} rows=${[['TOTAL', money(dec(slip.totals.total).neg(), { currency: true }), 'strong'], ...slip.payments.map((p) => [paidName(p), money(dec(p.amount).neg()), 'note'])]} />
+    <${SheetRows} rows=${[['TOTAL', money(dec(slip.totals.total).neg(), { currency: true }), 'strong'], ...paidRows(slip.payments).map((p) => [paidName(p), money(dec(p.amount).neg()), 'note'])]} />
     <p>Signature: ____________________</p>
   <//><//>`;
 }

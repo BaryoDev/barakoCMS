@@ -2,7 +2,7 @@
   "version": 1,
   "package": {
     "name": "small-business-full",
-    "version": "0.3.49",
+    "version": "0.3.52",
     "title": "Small business suite",
     "requires": {
       "core": ">=5.0.0"
@@ -1426,7 +1426,9 @@
               "Key"
             ],
             "optionalFields": [
-              "History"
+              "History",
+              "Arrival",
+              "Departure"
             ]
           },
           {
@@ -1438,7 +1440,9 @@
               "Key"
             ],
             "optionalFields": [
-              "History"
+              "History",
+              "Arrival",
+              "Departure"
             ]
           },
           {
@@ -3212,6 +3216,116 @@
           "fields": [
             "Key"
           ]
+        }
+      ]
+    },
+    "costSupplier": {
+      "displayName": "Supplier of an earlier cost",
+      "fields": [
+        {
+          "name": "Cost",
+          "displayName": "Cost",
+          "type": "reference",
+          "referenceType": "projectCost",
+          "isRequired": true
+        },
+        {
+          "name": "Supplier",
+          "displayName": "Owed to",
+          "type": "reference",
+          "referenceType": "supplier",
+          "isRequired": true
+        },
+        {
+          "name": "DueDate",
+          "displayName": "Due date",
+          "type": "string",
+          "isRequired": true
+        },
+        {
+          "name": "EnteredBy",
+          "displayName": "Entered by",
+          "type": "string"
+        }
+      ],
+      "uniqueness": [
+        {
+          "name": "NamedOnce",
+          "fields": [
+            "Cost"
+          ]
+        }
+      ],
+      "rules": [
+        {
+          "name": "dates",
+          "when": "Save",
+          "all": [
+            {
+              "kind": "pattern",
+              "field": "DueDate",
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$"
+            }
+          ],
+          "message": "The due date must be a date written year-month-day."
+        },
+        {
+          "name": "written-once",
+          "when": "Save",
+          "all": [
+            {
+              "kind": "state",
+              "op": "empty"
+            }
+          ],
+          "message": "The supplier of a cost is named once. Take the cost back and post it again."
+        },
+        {
+          "name": "cost-without-supplier",
+          "when": "Save",
+          "all": [
+            {
+              "kind": "field",
+              "ref": "{{Cost}}",
+              "contentType": "projectCost",
+              "field": "PaidFrom",
+              "op": "eq",
+              "value": "Payable"
+            },
+            {
+              "kind": "field",
+              "ref": "{{Cost}}",
+              "contentType": "projectCost",
+              "field": "Reverses",
+              "op": "empty",
+              "value": ""
+            },
+            {
+              "kind": "field",
+              "ref": "{{Cost}}",
+              "contentType": "projectCost",
+              "field": "Supplier",
+              "op": "empty",
+              "value": "",
+              "message": "This cost already names its supplier."
+            }
+          ],
+          "message": "Only a cost on account is owed to a supplier."
+        },
+        {
+          "name": "entered-by",
+          "when": "Save",
+          "let": [
+            {
+              "kind": "value",
+              "value": "$CURRENT_USER",
+              "as": "me"
+            }
+          ],
+          "set": {
+            "EnteredBy": "{{let.me}}"
+          },
+          "message": "Who named the supplier is the person signed in."
         }
       ]
     },
@@ -9618,6 +9732,77 @@
         }
       ]
     },
+    "keptBalance": {
+      "displayName": "Kept balance",
+      "fields": [
+        {
+          "name": "Of",
+          "displayName": "What was added up",
+          "type": "string",
+          "isRequired": true
+        },
+        {
+          "name": "Until",
+          "displayName": "To the end of",
+          "type": "string",
+          "isRequired": true
+        },
+        {
+          "name": "Part",
+          "displayName": "Part, 0 for the first",
+          "type": "int",
+          "isRequired": true,
+          "validationRules": {
+            "min": 0
+          }
+        },
+        {
+          "name": "Parts",
+          "displayName": "How many parts follow",
+          "type": "int"
+        },
+        {
+          "name": "Counts",
+          "displayName": "Entries it was made from",
+          "type": "json"
+        },
+        {
+          "name": "Rows",
+          "displayName": "Balances",
+          "type": "json"
+        },
+        {
+          "name": "Key",
+          "displayName": "Own id",
+          "type": "string",
+          "isRequired": true
+        }
+      ],
+      "uniqueness": [
+        {
+          "name": "OneKey",
+          "fields": [
+            "Key",
+            "Part"
+          ]
+        }
+      ],
+      "rules": [
+        {
+          "name": "dates",
+          "when": "Save",
+          "all": [
+            {
+              "kind": "pattern",
+              "field": "Until",
+              "value": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+              "message": "Write the day as year-month-day."
+            }
+          ],
+          "message": "Check the date."
+        }
+      ]
+    },
     "location": {
       "displayName": "Store or warehouse",
       "fields": [
@@ -12741,6 +12926,17 @@
           "type": "string"
         },
         {
+          "name": "Supplier",
+          "displayName": "Owed to",
+          "type": "reference",
+          "referenceType": "supplier"
+        },
+        {
+          "name": "DueDate",
+          "displayName": "Due date",
+          "type": "string"
+        },
+        {
           "name": "Worker",
           "displayName": "Worker",
           "type": "reference",
@@ -13329,6 +13525,13 @@
               "as": "reverses"
             },
             {
+              "kind": "field",
+              "ref": "{{Reverses}}",
+              "contentType": "projectCost",
+              "field": "Supplier",
+              "as": "owed"
+            },
+            {
               "kind": "value",
               "value": "{{= let.qty + Qty }}",
               "as": "sum"
@@ -13345,7 +13548,7 @@
             },
             {
               "kind": "value",
-              "value": "{{let.project}}|{{let.item}}|{{let.kind}}|{{let.from}}|{{let.goods}}|{{let.worker}}",
+              "value": "{{let.project}}|{{let.item}}|{{let.kind}}|{{let.from}}|{{let.goods}}|{{let.worker}}|{{let.owed}}",
               "as": "same"
             }
           ],
@@ -13366,7 +13569,7 @@
               "kind": "field",
               "field": "let.same",
               "op": "eq",
-              "value": "{{Project}}|{{WorkItem}}|{{Kind}}|{{PaidFrom}}|{{Item}}|{{Worker}}"
+              "value": "{{Project}}|{{WorkItem}}|{{Kind}}|{{PaidFrom}}|{{Item}}|{{Worker}}|{{Supplier}}"
             },
             {
               "kind": "field",
@@ -14616,6 +14819,47 @@
           "message": "Only money that is paid at once counts for the day of who paid it."
         },
         {
+          "name": "owed-to",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Supplier",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "PaidFrom",
+              "op": "eq",
+              "value": "Payable",
+              "message": "Only a cost on account is owed to a supplier."
+            },
+            {
+              "kind": "pattern",
+              "field": "DueDate",
+              "value": "^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$"
+            },
+            {
+              "kind": "field",
+              "field": "DueDate",
+              "op": "gte",
+              "value": "{{BusinessDate}}",
+              "if": [
+                {
+                  "kind": "field",
+                  "field": "Reverses",
+                  "op": "empty",
+                  "value": ""
+                }
+              ]
+            }
+          ],
+          "message": "What is owed to a supplier has a due date, not before the date of the cost."
+        },
+        {
           "name": "cash-of-a-drawer",
           "when": "Save",
           "if": [
@@ -14998,6 +15242,12 @@
               "label": "Bank transfer"
             }
           ]
+        },
+        {
+          "name": "Method",
+          "displayName": "Method",
+          "type": "reference",
+          "referenceType": "payMethod"
         },
         {
           "name": "Reference",
@@ -17022,6 +17272,36 @@
             }
           ],
           "message": "A payment names a billing of this project that still stands."
+        },
+        {
+          "name": "kind-of-its-method",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Method",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "in",
+              "value": "Collection,Return",
+              "message": "A way to pay does not belong on an entry of the kind {{Kind}}."
+            },
+            {
+              "kind": "field",
+              "field": "Kind",
+              "op": "eq",
+              "value": "{{MethodKind}}",
+              "ref": "{{Method}}",
+              "contentType": "payMethod"
+            }
+          ],
+          "message": "The kind of payment is not that of the method that was chosen."
         },
         {
           "name": "cash-of-a-drawer",
@@ -28880,6 +29160,12 @@
           "referenceType": "receipt"
         },
         {
+          "name": "Cost",
+          "displayName": "For this cost of a project only",
+          "type": "reference",
+          "referenceType": "projectCost"
+        },
+        {
           "name": "Reference",
           "displayName": "Reference",
           "type": "string"
@@ -29457,6 +29743,70 @@
             }
           ],
           "message": "That bill is of another supplier, or it is not a delivery."
+        },
+        {
+          "name": "cost-of-its-supplier",
+          "when": "Save",
+          "if": [
+            {
+              "kind": "field",
+              "field": "Cost",
+              "op": "notEmpty",
+              "value": ""
+            }
+          ],
+          "let": [
+            {
+              "kind": "field",
+              "ref": "{{Cost}}",
+              "contentType": "projectCost",
+              "field": "Supplier",
+              "as": "written"
+            },
+            {
+              "kind": "count",
+              "contentType": "costSupplier",
+              "where": "Cost={{Cost}};Supplier={{Supplier}}",
+              "as": "named"
+            },
+            {
+              "kind": "value",
+              "value": "{{= ifeq(let.written, Supplier, 1, 0) + let.named }}",
+              "as": "is"
+            }
+          ],
+          "all": [
+            {
+              "kind": "field",
+              "field": "let.is",
+              "op": "gt",
+              "value": "0"
+            },
+            {
+              "kind": "field",
+              "field": "PaidFrom",
+              "op": "eq",
+              "value": "Payable",
+              "ref": "{{Cost}}",
+              "contentType": "projectCost"
+            },
+            {
+              "kind": "field",
+              "field": "Reverses",
+              "op": "empty",
+              "value": "",
+              "ref": "{{Cost}}",
+              "contentType": "projectCost"
+            },
+            {
+              "kind": "field",
+              "field": "Receipt",
+              "op": "empty",
+              "value": "",
+              "message": "A payment is for one bill, or for whatever is owed."
+            }
+          ],
+          "message": "That cost is of another supplier, or it is not on account."
         },
         {
           "name": "kind-of-its-method",
@@ -30770,6 +31120,14 @@
         }
       }
     },
+    "Bookkeeper/costSupplier": {
+      "create": {
+        "enabled": true
+      },
+      "read": {
+        "enabled": true
+      }
+    },
     "Bookkeeper/customer": {
       "read": {
         "enabled": true
@@ -30840,6 +31198,14 @@
       }
     },
     "Bookkeeper/journal": {
+      "create": {
+        "enabled": true
+      },
+      "read": {
+        "enabled": true
+      }
+    },
+    "Bookkeeper/keptBalance": {
       "create": {
         "enabled": true
       },
@@ -31191,6 +31557,18 @@
         "enabled": true
       }
     },
+    "Cashier/keptBalance": {
+      "read": {
+        "enabled": true,
+        "conditions": {
+          "Of": {
+            "_in": [
+              "tillAccounts"
+            ]
+          }
+        }
+      }
+    },
     "Cashier/location": {
       "read": {
         "enabled": true
@@ -31530,6 +31908,19 @@
       },
       "read": {
         "enabled": true
+      }
+    },
+    "Front desk/keptBalance": {
+      "read": {
+        "enabled": true,
+        "conditions": {
+          "Of": {
+            "_in": [
+              "tillAccounts",
+              "guestLedger"
+            ]
+          }
+        }
       }
     },
     "Front desk/location": {
@@ -31983,6 +32374,14 @@
         }
       }
     },
+    "Owner/costSupplier": {
+      "create": {
+        "enabled": true
+      },
+      "read": {
+        "enabled": true
+      }
+    },
     "Owner/customer": {
       "create": {
         "enabled": true
@@ -32136,6 +32535,14 @@
       }
     },
     "Owner/journal": {
+      "create": {
+        "enabled": true
+      },
+      "read": {
+        "enabled": true
+      }
+    },
+    "Owner/keptBalance": {
       "create": {
         "enabled": true
       },
@@ -32647,6 +33054,11 @@
         "enabled": true
       }
     },
+    "Site engineer/costSupplier": {
+      "read": {
+        "enabled": true
+      }
+    },
     "Site engineer/customer": {
       "read": {
         "enabled": true
@@ -32712,6 +33124,14 @@
       }
     },
     "Site engineer/staff": {
+      "read": {
+        "enabled": true
+      }
+    },
+    "Site engineer/supplier": {
+      "create": {
+        "enabled": true
+      },
       "read": {
         "enabled": true
       }
@@ -33091,6 +33511,14 @@
         }
       }
     },
+    "Supervisor/costSupplier": {
+      "create": {
+        "enabled": true
+      },
+      "read": {
+        "enabled": true
+      }
+    },
     "Supervisor/customer": {
       "create": {
         "enabled": true
@@ -33238,6 +33666,14 @@
       }
     },
     "Supervisor/journal": {
+      "create": {
+        "enabled": true
+      },
+      "read": {
+        "enabled": true
+      }
+    },
+    "Supervisor/keptBalance": {
       "create": {
         "enabled": true
       },

@@ -1,6 +1,6 @@
 // The same store over HTTP. The server decides everything; this only asks, pages and turns refusals into StoreError.
 //
-//   const store = new ApiStore({ baseUrl, packageDocument, fetch, tenant, timeoutMs, onSession, onClock });
+//   const store = new ApiStore({ baseUrl, packageDocument, fetch, tenant, timeoutMs, onSession, onClock, listCap });
 //   await store.login(username, password)     -> { requiresMfa } when a second step is needed, else { user }
 //   store.resume(session)                     picks up a session kept by the page, without asking the server
 //   onSession(session)                        is called when the session changes, so the page can keep it; null when it ended
@@ -10,12 +10,12 @@
 //
 // An entry's createdBy is known only while nobody has changed the entry: the API answers with who changed it last.
 
-import { asJson, NO_REASON, PackageView, plain, lower, same, StoreError } from './package.mjs';
+import { asJson, CutOff, NO_REASON, PackageView, plain, lower, same, StoreError } from './package.mjs';
 import { conditionsOf, meets } from './filters.mjs';
 import { dropLeftTurns } from './left-turns.mjs';
-import { refuseAppendOnly, withTotals } from './local-store.mjs';
+import { neverCut, refuseAppendOnly, withTotals } from './local-store.mjs';
 
-export { StoreError } from './package.mjs';
+export { CutOff, StoreError } from './package.mjs';
 
 const PAGE = 100;
 const LIST_CAP = 10_000;
@@ -33,17 +33,19 @@ export class ApiStore {
   #timeoutMs;
   #onSession;
   #onClock;
+  #listCap;
   #refreshing = null;
   #listeners = new Set();
   #notThere = new Set();
 
-  constructor({ baseUrl = '', packageDocument, fetch = globalThis.fetch, tenant = null, timeoutMs = 30_000, onSession = () => {}, onClock = () => {} }) {
+  constructor({ baseUrl = '', packageDocument, fetch = globalThis.fetch, tenant = null, timeoutMs = 30_000, onSession = () => {}, onClock = () => {}, listCap = LIST_CAP }) {
     this.#baseUrl = baseUrl.replace(/\/$/, '');
     this.#fetch = (...args) => fetch(...args);
     this.#view = packageDocument instanceof PackageView ? packageDocument : new PackageView(packageDocument);
     this.#timeoutMs = timeoutMs;
     this.#onSession = onSession;
     this.#onClock = onClock;
+    this.#listCap = listCap;
     this.clockAhead = null;
     this.tenant = tenant;
     this.user = null;
@@ -136,23 +138,29 @@ export class ApiStore {
     return this.get(id);
   }
 
-  /** The server may run a smaller package than this program carries. A type it does not have holds nothing, and has no field to filter by. */
+  /** Newest first, or oldest first. With a `limit` the answer may be cut off, and says so in `capped`; without one a list that is too long is refused.
+   *  The server may run a smaller package than this program carries. A type it does not have holds nothing, and has no field to filter by. */
   async list(typeName, options = {}) {
     const isEmpty = async () => (await this.#listed(typeName, { limit: 1 })).length === 0;
-    if (options.where && this.#notThere.has(typeName)) {
+    const hasConditions = Object.keys(options.where ?? {}).length > 0;
+    if (hasConditions && this.#notThere.has(typeName)) {
       if (await isEmpty()) return withTotals([], 0);
       this.#notThere.delete(typeName);
     }
     try {
-      return await this.#listed(typeName, options);
+      const found = await this.#listed(typeName, options);
+      if (found.total === 0 && !hasConditions && options.state === undefined) this.#notThere.add(typeName);
+      return found;
     } catch (error) {
-      if (error.status !== 400 || !options.where || !await isEmpty()) throw error;
+      if (error.status !== 400 || !hasConditions || !await isEmpty()) throw error;
       this.#notThere.add(typeName);
       return withTotals([], 0);
     }
   }
 
-  async #listed(typeName, { where = {}, state, limit = LIST_CAP } = {}) {
+  async #listed(typeName, { where = {}, state, limit: asked, oldest = false, upTo = 0 } = {}) {
+    const cap = Math.max(this.#listCap, upTo);
+    const limit = asked ?? cap;
     const type = this.#knownType(typeName);
     const wanted = conditionsOf(type, where);
     const sent = wanted.filter(({ value }) => value !== null).slice(0, MAX_FILTERS);
@@ -160,13 +168,13 @@ export class ApiStore {
     const here = wanted.filter((condition) => !sent.includes(condition) || condition.op !== 'is');
     const matches = (entry) => (state === undefined || same(entry.state, state)) && meets(entry.data, here);
     const size = state === undefined && here.length === 0 ? Math.min(PAGE, limit) : PAGE;
-    const query = [['contentType', type.name], ['pageSize', size], ...sent.map(({ name, op, value }) => [`filter[${name}][${op === 'is' ? 'eq' : op}]`, String(value)])];
+    const query = [['contentType', type.name], ['pageSize', size], ...(oldest ? [['sortOrder', 'asc']] : []), ...sent.map(({ name, op, value }) => [`filter[${name}][${op === 'is' ? 'eq' : op}]`, String(value)])];
     const pageOf = (page) => this.#call('GET', `/api/contents?${new URLSearchParams([...query, ['page', page]])}`);
 
     const found = new Map();
     let total = Infinity;
     let read = 0;
-    const most = Math.max(limit, LIST_CAP);
+    const most = Math.max(limit, cap);
     for (let next = 1; read < total && read < most && found.size < limit;) {
       // The first page says how many there are, and the rest is asked for side by side.
       const left = next === 1 ? 1 : Math.min(PAGES_AT_ONCE, Math.ceil((Math.min(total, most) - read) / size));
@@ -176,11 +184,13 @@ export class ApiStore {
       total = answers.at(-1).totalItems;
       read += items.length;
       if (items.length === 0) break;
+      // Nobody asked for a part of it and it cannot be read whole, so the rest need not be asked for.
+      if (asked === undefined && total > most) throw new CutOff();
       for (const item of items) if (matches({ state: item.lifecycleState, data: item.data })) found.set(item.id, this.#entry(item));
     }
     const entries = [...found.values()].slice(0, limit);
     const complete = read >= total && found.size <= limit;
-    return withTotals(entries, complete ? found.size : Math.max(total, entries.length + 1));
+    return neverCut(withTotals(entries, complete ? found.size : Math.max(total, entries.length + 1)), asked);
   }
 
   async get(id) {

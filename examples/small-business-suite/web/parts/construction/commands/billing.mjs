@@ -5,8 +5,8 @@ import { askedOf, contractItems, entriesOf, namesOf, newestPaid, overpaidOf, pay
 import {
   VAT_FIRST, ZERO, amount, amountAboveZero, command, create, dated, dec, drawerFor, fail, find, findProject, isBlank, moneyFrom, needText, numberFrom, pastDate, stateText, textOf, undoDate, vatOfContract,
 } from './common.mjs';
+import { paidBy, wayOf, waysToPay } from '../ways-to-pay.mjs';
 
-const MEANS = ['Cash', 'Card', 'Cheque', 'EWallet', 'BankTransfer'];
 const HUNDRED = dec(100);
 
 async function open(store, input, ctx, { states = ['Ongoing', 'Completed'], of } = {}) {
@@ -14,6 +14,12 @@ async function open(store, input, ctx, { states = ['Ongoing', 'Completed'], of }
   if (!states.includes(project.state)) fail(`${stateText(project)}.`, 'project');
   const [date, entries] = await Promise.all([of ? undoDate(store, ctx, of, input.date) : pastDate(store, input, ctx), entriesOf(store, project.id)]);
   return { project, date, entries, position: positionOf(entries) };
+}
+
+async function wayFrom(store, input, missing) {
+  const way = wayOf(await waysToPay(store), input.method) ?? fail(missing, 'method');
+  if (way.needsReference && isBlank(input.reference)) fail(`Write the reference number of the ${way.name} payment.`, 'reference');
+  return way;
 }
 
 function entryStep(ctx, { project, entries, date }, data) {
@@ -108,7 +114,7 @@ export async function releaseRetention(store, input, ctx) {
 /** { project, amount, withheld, method, reference, date, description }: withheld is the tax the client kept for a certificate. */
 export async function collect(store, input, ctx) {
   const at = await open(store, input, ctx);
-  if (!MEANS.includes(input.method)) fail('Choose the way it was paid.', 'method');
+  const way = await wayFrom(store, input, 'Choose the way it was paid.');
   const [paid, withheld] = [moneyFrom(input.amount, 'amount'), moneyFrom(input.withheld, 'withheld', 'The tax withheld')];
   const whole = paid.add(withheld);
   if (whole.isZero()) fail('The amount must be above zero.', 'amount');
@@ -117,9 +123,9 @@ export async function collect(store, input, ctx) {
   const billing = newestPaid(at.entries, left);
   if (billing?.data.BusinessDate > at.date) fail(`This pays ${billing.data.Number} of ${showDate(billing.data.BusinessDate)}. A payment is not dated before its billing.`, 'date');
   const step = entryStep(ctx, at, {
-    Kind: 'Collection', Pays: billing?.id, Shift: await drawerFor(store, ctx, { means: input.method, date: at.date }),
+    Kind: 'Collection', Pays: billing?.id, Shift: await drawerFor(store, ctx, { means: way.kind, date: at.date }),
     Description: textOf(input.description) || 'Collection', Collected: paid.toNumber(), Withheld: withheld.isZero() ? undefined : withheld.toNumber(),
-    MethodKind: input.method, Reference: input.reference,
+    ...paidBy(way), Reference: input.reference,
   });
   return command(ctx, input, [step], { id: step.id, left: left.toNumber() });
 }
@@ -136,10 +142,10 @@ export async function giveBack(store, input, ctx) {
   const back = isBlank(input.amount) ? overpaid : amountAboveZero(input.amount);
   if (back.cmp(overpaid) > 0) fail(`Only ${overpaid.toFixed(2)} was paid too much.`, 'amount');
   const paid = back.sub(owed).max(ZERO);
-  if (!paid.isZero() && !MEANS.includes(input.method)) fail('Choose how it is given back.', 'method');
+  const way = paid.isZero() ? null : await wayFrom(store, input, 'Choose how it is given back.');
   const step = entryStep(ctx, at, {
     Kind: 'Return', Description: textOf(input.description) || 'Given back to the client', Advance: back.neg().toNumber(),
-    ...(!paid.isZero() && { Collected: paid.neg().toNumber(), MethodKind: input.method, Reference: input.reference, Shift: await drawerFor(store, ctx, { means: input.method, date: at.date }) }),
+    ...(way && { Collected: paid.neg().toNumber(), ...paidBy(way), Reference: input.reference, Shift: await drawerFor(store, ctx, { means: way.kind, date: at.date }) }),
   });
   const warnings = at.project.state === 'Completed' && contract.cmp(billed) > 0 ? [`${contract.sub(billed).toFixed(2)} of approved work is not billed.`] : [];
   return command(ctx, input, [step], { id: step.id, paid: paid.toNumber(), warnings });

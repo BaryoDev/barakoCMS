@@ -8,8 +8,8 @@ const narrow = (key, title) => ({ key, title, render: (row) => html`<span style=
 // Only a row that has a page of its own looks like a link.
 const about = (navigate) => (row) => (row.place ? html`<button type="button" class="row-open" aria-label=${`Open ${row.subject}`} onClick=${() => navigate(...row.place)}>${row.subject}</button>` : row.subject || '-');
 const columnsFor = (navigate) => [
-  { key: 'subject', title: 'About', value: (r) => r.subject || '-', wrap: true, render: about(navigate) }, { key: 'when', title: 'When', type: 'datetime', value: (r) => r.at ?? r.date },
-  narrow('name', 'Who'), narrow('action', 'What'), { key: 'detail', title: 'Details', wrap: true }, narrow('approvedBy', 'Approved by'),
+  { key: 'subject', title: 'About', value: (r) => r.subject || '-', wrap: true, render: about(navigate) }, { key: 'when', title: 'When', type: 'datetime', nowrap: true, value: (r) => r.at ?? r.date },
+  narrow('name', 'Who'), narrow('action', 'What'), { key: 'detail', title: 'Details', wrap: true, paperWidth: 6 }, narrow('approvedBy', 'Approved by'),
 ];
 
 /** Who did what that costs money, and why. A row about a bill, a sale or a project opens it. */
