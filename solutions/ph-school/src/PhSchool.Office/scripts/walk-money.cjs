@@ -11,9 +11,11 @@ async function balances(world, t) {
     const api = await t.signInToApi('sample-one', role);
     const said = (section = '', number = 1) => api.get(`/api/schools/balances?schoolYear=2027&asOf=${UP_TO}${section}&pageSize=100&page=${number}`);
     await o.tab('Balances');
+    // What this page was told, since the other width posts payments meanwhile.
+    const told = page.waitForResponse(r => r.url().includes('/schools/balances?') && r.url().includes(`asOf=${UP_TO}`) && r.ok());
     await page.fill('#as-of', UP_TO);
+    const answer = await (await told).json();
     await t.quiet(page);
-    const answer = await said();
     t.ok('somebody owes something', answer.totalItems > 3 && answer.totals.overdue > 0);
     t.is(`${role}: who is on the list, in this order`, await page.locator('#balance-list tbody [data-account]').evaluateAll(all => all.map(b => b.dataset.account)), answer.items.map(i => i.learnerId));
     const all = [...answer.items];
@@ -29,6 +31,11 @@ async function balances(world, t) {
     await o.shot('balances');
 
     const names = await page.locator('#balance-list [data-account]').allInnerTexts();
+    t.is('no name runs into the line under it', await page.locator('#balance-list th:has(small) .link').evaluateAll(all => all.filter(link => {
+      const words = document.createRange();
+      words.selectNodeContents(link);
+      return words.getBoundingClientRect().bottom > link.parentElement.querySelector('small').getBoundingClientRect().top + 1;
+    }).length), 0);
     t.is('no two learners look the same', names.filter((n, i) => names.indexOf(n) !== i), []);
 
     const first = answer.items[0];

@@ -1,6 +1,6 @@
 // Walks every role through its work against a running trial host, on a phone and on a wide screen.
 //   PHSCHOOL_URL=http://localhost:8080 PHSCHOOL_PASSWORD_FILE=... node walk.cjs [folder for screenshots]
-// PHSCHOOL_BLANKS=folder with sf6.xlsx and sf10-jhs.xlsx adds the walk of the official forms.
+// PHSCHOOL_BLANKS=folder with the official blanks adds the walk of the official forms. walk-records.cjs has their file names.
 // Both widths sign in more often than the host lets one address, 60 times in 15 minutes: start it with RateLimiting__Auth__PermitLimit=2000.
 // PHSCHOOL_ADMIN_PASSWORD_FILE adds the walk of the Staff screen, which only admin has.
 // It needs Playwright, and the two sample schools the trial host makes. Every name it types is made up.

@@ -149,7 +149,7 @@ h4{font-size:16px;font-weight:400;line-height:1.5;margin:22px 0 10px}
   .stack td[data-l]::before{content:attr(data-l);color:var(--soft);font-size:14px;line-height:24px}
   .stack td:empty{display:none}
   .stack td .tag{justify-self:start}
-  .stack .link{justify-self:start;justify-content:start;min-height:44px;padding:0;margin-block:-10px}
+  .stack .link{justify-self:start;justify-content:start;min-height:44px;padding:10px 0;margin-block:-10px}
   .entry .label.wide-only{display:none}
   .fit th,.fit td{padding-inline:5px}
   .fit td,.fit tfoot th{font-size:15px}
