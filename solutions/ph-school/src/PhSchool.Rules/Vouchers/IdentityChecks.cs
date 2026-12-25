@@ -338,13 +338,44 @@ internal sealed class IdentityChecks(VoucherIndex index, FindingLog log, GrantFi
             IfItIsOneChild([a, b]));
     }
 
+    /// <summary>
+    /// Two records that bill two parts of one year together ask for one grant. Only what both bill, or what is under two
+    /// programmes, was claimed twice.
+    /// </summary>
     private string IfItIsOneChild(List<LearnerCase> records)
     {
-        List<long> kept = [.. records.Select(c => Math.Max(c.ProgrammeIds.Sum(p => receipts.Kept(c.LearnerId, p, c.LinesOf(p)).Value), 0))];
+        List<VoucherBillingLine> all = [.. records.SelectMany(c => c.Lines)];
+        List<VoucherBillingLine> twice = [.. all.Where(l => all.Any(o => o.LearnerId != l.LearnerId && (o.ProgrammeId != l.ProgrammeId || RepeatedBills.BillTheSamePart(o, l))))];
+        const string ifTwo = ". If they are two children, write on the learner record who checked it and when, and this is not asked again.";
+        if (twice.Count == 0)
+        {
+            return "Compare the birth certificates. If it is one child, keep one record. Each record is billed for another part of the year, so nothing was asked for too much: move the line and its payment to the record you keep, "
+                + "and put the LRN and the certificate number of that record on it. Then end the other grant, and take its subsidy credit off the account with a dated entry" + ifTwo;
+        }
+
+        List<long> kept = [.. records.Select(c => MoneyFor(c, twice))];
         Centavos again = new(kept.Sum() - kept.Max());
-        return "Compare the birth certificates. If it is one child, keep one record. Cancel the other line, end the other grant, and take its subsidy credit off the account with a dated entry"
+        return "Compare the birth certificates. If it is one child, keep one record. "
+            + (twice.Count == all.Count ? "Cancel the other line" : "Cancel the other line where both bill the same part of the year, move a line for another part to the record you keep")
+            + ", end the other grant, and take its subsidy credit off the account with a dated entry"
             + (again > Centavos.Zero ? $". The programme then paid PHP {again} twice, so ask the programme office how it goes back" : string.Empty)
-            + ". If they are two children, write on the learner record who checked it and when, and this is not asked again.";
+            + ifTwo;
+    }
+
+    private long MoneyFor(LearnerCase learner, List<VoucherBillingLine> among)
+    {
+        long money = 0;
+        foreach (string programme in learner.ProgrammeIds)
+        {
+            IReadOnlyList<VoucherBillingLine> lines = learner.LinesOf(programme);
+            List<VoucherBillingLine> own = [.. lines.Intersect(among)];
+            long kept = Math.Max(receipts.Kept(learner.LearnerId, programme, lines).Value, 0);
+            money += own.Count == lines.Count ? kept
+                : own.Exists(l => l.ReceivedAmount is not null) ? own.Sum(l => l.ReceivedAmount?.Value ?? 0)
+                : Math.Min(kept, own.Sum(l => l.Amount.Value));
+        }
+
+        return money;
     }
 
     /// <summary>A birth date that no learner can have. The finding never repeats the date.</summary>

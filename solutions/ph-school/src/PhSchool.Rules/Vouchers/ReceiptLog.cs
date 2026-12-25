@@ -14,7 +14,11 @@ internal sealed record Receipt(
     Centavos Amount,
     string Problem,
     string Evidence,
-    Func<Centavos, string> Action);
+    Func<Centavos, string> Action)
+{
+    /// <summary>These lines say paid, and the account has nothing for them.</summary>
+    public bool IsNotPosted { get; init; }
+}
 
 /// <summary>Turns the same mistake on every line of one bill into one finding, because it has one cause.</summary>
 internal sealed class ReceiptLog(VoucherIndex index, FindingLog log)
@@ -24,6 +28,8 @@ internal sealed class ReceiptLog(VoucherIndex index, FindingLog log)
     private readonly List<Receipt> _found = [];
 
     public void Add(Receipt receipt) => _found.Add(receipt);
+
+    public bool IsAbout(string learner, string programme) => _found.Exists(r => r.Learner.LearnerId == learner && r.Lines[0].ProgrammeId == programme);
 
     /// <summary>Drops what a bill marked paid already says about its own lines.</summary>
     public void CoverNotMarked(IReadOnlyList<VoucherBillingLine> lines)
@@ -40,7 +46,7 @@ internal sealed class ReceiptLog(VoucherIndex index, FindingLog log)
             List<Receipt> all = [.. same];
             HashSet<BillingLineStatus> states = [.. all.SelectMany(r => r.Lines).Select(l => l.Status)];
             int inThatState = lines[same.Key.BillingId].Where(l => states.Contains(l.Status)).Select(l => l.LearnerId).Distinct(StringComparer.Ordinal).Count();
-            if (all.Count >= EnoughToBlameTheBill && all.Count == inThatState)
+            if (all.Count >= EnoughToBlameTheBill && all.Count == inThatState && !all.TrueForAll(r => r.IsNotPosted))
             {
                 AddForTheBill(same.Key.BillingId, all);
                 continue;
@@ -67,12 +73,12 @@ internal sealed class ReceiptLog(VoucherIndex index, FindingLog log)
                 Add(same, $"{same.Count} learners of bill {billing} were paid {(all[0].Code == VoucherCodes.PaidShort ? "less" : "more")} than was billed, by the same amount.", $"Each is off by PHP {same[0].Amount}, and together that is PHP {total}. For example: {same[0].Evidence}", same[0].Action(total));
             }
         }
-        else if (all[0].Code == VoucherCodes.PaymentDiffers && all.Where(r => r.Account.Count == 0).ToList() is { Count: >= EnoughToBlameTheBill } notThere)
+        else if (all[0].Code == VoucherCodes.PaymentDiffers && all.Where(r => r.IsNotPosted).ToList() is { Count: >= EnoughToBlameTheBill } notThere)
         {
             Add(
                 notThere,
-                $"Bill {billing} is marked paid, and {notThere.Count} learners on it have nothing from the programme on the account.",
-                $"Others on the bill have it. Together PHP {new Centavos(notThere.Sum(r => r.Amount.Value))} is not there. For example: {notThere[0].Evidence}",
+                $"Bill {billing} is marked paid, and {notThere.Count} learners on it do not have that payment on the account.",
+                $"Together PHP {new Centavos(notThere.Sum(r => r.Amount.Value))} is not there. For example: {notThere[0].Evidence}",
                 "Look whether the payment is still being posted, and post the rest from the payment advice. If it was all posted, look for the money under other learners or as payments of the families, and correct those entries.");
         }
 

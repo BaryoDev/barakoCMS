@@ -10,11 +10,13 @@ internal sealed class ReceiptChecks
     private readonly GrantChecks _grants;
     private readonly Receipts _receipts;
     private readonly ReceiptLog _found;
+    private readonly CancelledPaidLines _cancelled;
     private readonly Dictionary<string, BillingReceivable> _bills;
     private readonly List<VoucherBillingLine> _partPaid = [];
 
-    public ReceiptChecks(VoucherIndex index, FindingLog log, GrantChecks grants, Receipts receipts)
+    public ReceiptChecks(VoucherIndex index, FindingLog log, GrantChecks grants, Receipts receipts, CancelledPaidLines cancelled)
     {
+        _cancelled = cancelled;
         _index = index;
         _log = log;
         _grants = grants;
@@ -43,7 +45,7 @@ internal sealed class ReceiptChecks
 
         public List<VoucherBillingLine> WithMoney => [.. Paid, .. PartPaid];
 
-        public Centavos OnAccount => Total(Account.Select(p => p.Amount));
+        public Centavos OnAccount => receipts.HasOnlyReturns(Learner.LearnerId, Programme) ? receipts.Kept(Learner.LearnerId, Programme) : Total(Account.Select(p => p.Amount));
 
         /// <summary>What came in beyond the lines marked paid and the parts written on the others.</summary>
         public Centavos Beyond => Account.Count > 0
@@ -72,6 +74,7 @@ internal sealed class ReceiptChecks
             }
         }
 
+        _cancelled.Finish();
         BillsMarkedPaid();
         ReportPartPaid();
         _found.Finish(_receipts);
@@ -79,30 +82,41 @@ internal sealed class ReceiptChecks
 
     private bool ReportCancelled(Claim claim)
     {
-        List<VoucherBillingLine> cancelled =
-        [
-            .. _receipts.OnCancelledLines(claim.Learner.LearnerId, claim.Programme).Where(c => !claim.WithMoney.Any(l => l.Instalment == c.Instalment && l.ReceivedAmount == c.ReceivedAmount && l.ReceivedOn == c.ReceivedOn)),
-        ];
+        string id = claim.Learner.LearnerId;
+        List<VoucherBillingLine> cancelled = [.. claim.Account.Count > 0 ? _receipts.OnCancelledLines(id, claim.Programme) : _receipts.CancelledAndNotReplaced(id, claim.Programme)];
         Centavos kept = claim.Account.Count > 0 ? claim.Beyond : Total(cancelled.Select(l => l.ReceivedAmount!.Value));
         if (cancelled.Count == 0 || kept <= Centavos.Zero)
         {
             return false;
         }
 
-        _receipts.Report([(claim.Learner.LearnerId, claim.Programme)]);
-        List<VoucherBillingLine> again = [.. claim.Lines.Where(l => cancelled.Any(c => c.Instalment is null || l.Instalment is null || c.Instalment == l.Instalment))];
-        _log.Add(
-            VoucherCodes.PaidLineCancelled,
-            again.Count > 0 ? FindingSeverity.Error : FindingSeverity.Warning,
-            [.. Ref.Lines(cancelled), .. Ref.Case(claim.Learner), .. Ref.Payments(claim.Account)],
-            again.Count > 0
-                ? $"The programme already paid for learner {claim.Learner.LearnerId}, and the same part of the year is billed again."
-                : $"The programme paid for a line of learner {claim.Learner.LearnerId} that is now cancelled.",
-            $"{Text.LinesFirst(cancelled)} {Text.Verb(cancelled.Count, "was", "were")} cancelled, and PHP {kept} paid for them is still here."
-            + (again.Count > 0 ? $" {Text.LinesFirst(again)} {Text.Verb(again.Count, "bills", "bill")} it again." : string.Empty),
-            again.Count > 0
-                ? "Look at why the first line was cancelled. If the new line only replaces the old one, mark it paid with the same amount and day. If not, take it off the billing. The programme must not be asked twice."
-                : $"Look at the bank record and at why the line was cancelled. If the learner had a right to the money, bill the line again and mark it paid. If not, the money goes back: PHP {kept}. Post the return with its day.");
+        _receipts.Report([(id, claim.Programme)]);
+        List<VoucherBillingLine> samePart = [.. claim.Lines.Where(l => cancelled.Any(c => RepeatedBills.BillTheSamePart(c, l)))];
+        List<VoucherBillingLine> again = [.. samePart.Except(claim.WithMoney)];
+        List<VoucherBillingLine> paid = [.. samePart.Intersect(claim.WithMoney)];
+        List<RecordRef> records = [.. Ref.Lines(cancelled), .. Ref.Case(claim.Learner), .. Ref.Payments(claim.Account)];
+        string stillHere = $"{Text.LinesFirst(cancelled)} {Text.Verb(cancelled.Count, "was", "were")} cancelled, and PHP {kept} paid for {Text.Verb(cancelled.Count, "it", "them")} is still here.";
+        void Say(FindingSeverity severity, string problem, string evidence, string action) => _log.Add(VoucherCodes.PaidLineCancelled, severity, records, problem, evidence, action);
+        CancelledPaidLines.Rest rest = again.Count > 0 ? CancelledPaidLines.Rest.AskedAgain : claim.WithMoney.Count > 0 ? CancelledPaidLines.Rest.Paid : CancelledPaidLines.Rest.None;
+        List<VoucherBillingLine> others = again.Count > 0 ? again : paid.Count > 0 ? paid : claim.WithMoney;
+        Action alone = again.Count > 0
+            ? () => Say(
+                FindingSeverity.Error,
+                $"The programme already paid for learner {id}, and the same part of the year is billed again.",
+                $"{stillHere} {Text.LinesFirst(again)} {Text.Verb(again.Count, "bills", "bill")} it again.",
+                $"Look at why {Text.Lines(cancelled)} {Text.Verb(cancelled.Count, "was", "were")} cancelled. If the new line only replaces the old one, mark it paid with the same amount and day. If not, take it off the billing. The programme must not be asked twice.")
+            : paid.Count > 0
+            ? () => Say(
+                FindingSeverity.Warning,
+                $"The programme paid twice for one part of the year of learner {id}, and one of the two lines is cancelled.",
+                $"{stillHere} {Text.LinesFirst(paid)} {Text.Verb(paid.Count, "is", "are")} paid for the same part of the year.",
+                $"Keep {Text.Lines(paid)} as {Text.Verb(paid.Count, "it is", "they are")}. Look at the bank record. If the money came twice, it goes back: PHP {kept}. Ask the programme office how, and post the return with its day. If the payment was only entered twice, void the extra entry.")
+            : () => Say(
+                FindingSeverity.Warning,
+                $"The programme paid for a line of learner {id} that is now cancelled.",
+                stillHere,
+                $"Look at the bank record and at why the line was cancelled. If the learner had a right to the money, bill the line again and mark it paid. If not, the money goes back: PHP {kept}. Post the return with its day.");
+        _cancelled.Add(new CancelledPaidLines.Entry(id, cancelled, rest, others, kept, records, alone));
         return true;
     }
 
@@ -122,15 +136,17 @@ internal sealed class ReceiptChecks
         _receipts.Report([(claim.Learner.LearnerId, claim.Programme)]);
         _index.Corrected.AlsoOnBill(asked);
         List<VoucherBillingLine> open = [.. claim.Sent.Except(claim.PartPaid)];
-        _log.Add(
+        List<RecordRef> records = [.. Ref.Lines(asked), .. Ref.Case(claim.Learner), .. Ref.Payments(claim.Account)];
+        Centavos beyond = claim.Beyond;
+        _cancelled.Add(new CancelledPaidLines.Entry(claim.Learner.LearnerId, asked, claim.WithMoney.Count > 0 ? CancelledPaidLines.Rest.Paid : CancelledPaidLines.Rest.None, claim.WithMoney, beyond, records, () => _log.Add(
             VoucherCodes.PaidLineCancelled,
             FindingSeverity.Warning,
-            [.. Ref.Lines(asked), .. Ref.Case(claim.Learner), .. Ref.Payments(claim.Account)],
+            records,
             $"Money came in for learner {claim.Learner.LearnerId}, and the line that asked for that amount is cancelled.",
             $"PHP {claim.Beyond} was received that no line accounts for. {Text.LinesFirst(asked)} asked for it and {Text.Verb(asked.Count, "was", "were")} cancelled, with no amount received written there."
             + (open.Count == 0 ? string.Empty : $" {Text.LinesFirst(open)} {Text.Verb(open.Count, "bills", "bill")} another part of the year."),
             $"Look at the bank record and at the programme's payment advice for which bill the money was. If it was for {Text.Lines(asked)}, find out why {Text.Verb(asked.Count, "it was", "they were")} cancelled. If the learner had a right to it, bill it again and mark that new line paid. If not, the money goes back: PHP {claim.Beyond}. Post the return with its day."
-            + (open.Count == 0 ? string.Empty : $" Only if the payment advice names the bill of {Text.Lines(open)}, enter it there."));
+            + (open.Count == 0 ? string.Empty : $" Only if the payment advice names the bill of {Text.Lines(open)}, enter it there."))));
         return true;
     }
 
@@ -267,12 +283,7 @@ internal sealed class ReceiptChecks
         Centavos onLines = Total(withMoney.Select(l => l.ReceivedAmount!.Value));
         if (isOnAccounts && claim.OnAccount != onLines)
         {
-            Centavos apart = claim.OnAccount > onLines ? claim.OnAccount - onLines : onLines - claim.OnAccount;
-            _found.Add(new Receipt(
-                VoucherCodes.PaymentDiffers, FindingSeverity.Warning, claim.Learner, withMoney, claim.Account, apart,
-                $"The bill and the account of learner {id} do not show the same payment from the programme.",
-                $"{claim.Describe(withMoney, isOnAccounts)} They are PHP {apart} apart.",
-                _ => "Look at the bank record and correct the one that is wrong. The money may also stand on the account as a payment of the family, and then that entry is corrected. If it was sent back, the line should not say paid."));
+            ReportDiffers(claim, withMoney, onLines);
             return true;
         }
 
@@ -287,6 +298,66 @@ internal sealed class ReceiptChecks
         }
 
         return false;
+    }
+
+    private void ReportDiffers(Claim claim, List<VoucherBillingLine> withMoney, Centavos onLines)
+    {
+        Centavos apart = claim.OnAccount > onLines ? claim.OnAccount - onLines : onLines - claim.OnAccount;
+        string id = claim.Learner.LearnerId;
+        List<VoucherBillingLine> unmatched = WithoutAPayment(withMoney, claim.Account);
+        List<VoucherBillingLine> notPosted = NotPosted(withMoney, unmatched, onLines - claim.OnAccount);
+        bool isOnSome = unmatched.Count > 0 && claim.OnAccount >= onLines - Total(unmatched.Select(l => l.ReceivedAmount!.Value));
+        List<VoucherBillingLine> wrong = notPosted.Count > 0 ? notPosted : isOnSome ? unmatched : withMoney;
+        Centavos others = onLines - Total(wrong.Select(l => l.ReceivedAmount!.Value));
+        string evidence = wrong.Count == withMoney.Count
+            ? $"{claim.Describe(withMoney, true)} They are PHP {apart} apart."
+            : $"{Text.LinesFirst(wrong)} {Text.Verb(wrong.Count, "says", "say")} PHP {Total(wrong.Select(l => l.ReceivedAmount!.Value))} was received. Beside the PHP {others} for the rest, the account shows {(notPosted.Count > 0 ? "nothing" : $"PHP {claim.OnAccount - others}")} from the programme. They are PHP {apart} apart.";
+        _found.Add(new Receipt(
+            VoucherCodes.PaymentDiffers, FindingSeverity.Warning, claim.Learner, wrong, claim.Account, apart,
+            $"The bill and the account of learner {id} do not show the same payment from the programme.",
+            evidence,
+            _ => "Look at the bank record and correct the one that is wrong. The money may also stand on the account as a payment of the family, and then that entry is corrected. If it was sent back, the line should not say paid.")
+        {
+            IsNotPosted = notPosted.Count > 0,
+        });
+    }
+
+    /// <summary>Lines for which the account has no entry of the same amount, the same day first.</summary>
+    private static List<VoucherBillingLine> WithoutAPayment(List<VoucherBillingLine> lines, IReadOnlyList<SubsidyPayment> account)
+    {
+        List<SubsidyPayment> open = [.. account.Where(p => p.Amount > Centavos.Zero)];
+        foreach (SubsidyPayment back in account.Where(p => p.Amount.IsNegative))
+        {
+            int undone = open.FindIndex(p => p.Id == back.TakesBackId);
+            undone = undone >= 0 ? undone : open.FindIndex(p => p.Amount == -back.Amount);
+            if (undone >= 0)
+            {
+                open.RemoveAt(undone);
+            }
+        }
+
+        List<VoucherBillingLine> left = [.. lines.OrderBy(l => l.ReceivedOn)];
+        foreach (bool isSameDay in new[] { true, false })
+        {
+            foreach (VoucherBillingLine line in left.ToList())
+            {
+                int at = open.FindIndex(p => p.Amount == line.ReceivedAmount && (!isSameDay || p.ReceivedOn == line.ReceivedOn));
+                if (at >= 0)
+                {
+                    open.RemoveAt(at);
+                    left.Remove(line);
+                }
+            }
+        }
+
+        return left;
+    }
+
+    /// <summary>The lines that are missing on the account when they come to exactly what is missing there, the latest first.</summary>
+    private static List<VoucherBillingLine> NotPosted(List<VoucherBillingLine> lines, List<VoucherBillingLine> unmatched, Centavos missing)
+    {
+        List<VoucherBillingLine> latest = [.. lines.OrderBy(l => unmatched.Contains(l) ? 0 : 1).ThenByDescending(l => l.ReceivedOn).ThenByDescending(l => l.Id, StringComparer.Ordinal)];
+        return Enumerable.Range(1, latest.Count).Select(n => latest.Take(n).ToList()).FirstOrDefault(some => Total(some.Select(l => l.ReceivedAmount!.Value)) == missing) ?? [];
     }
 
     private void CheckDates(Claim claim)
@@ -362,7 +433,7 @@ internal sealed class ReceiptChecks
     private void ReportWithoutLines(BillingReceivable bill)
     {
         List<VoucherBillingLine> own = [.. _index.Records.BillingLines.Where(l => l.BillingId == bill.BillingId)];
-        if (bill.PaidOn is not { } paidOn || own.Exists(l => l.Status != BillingLineStatus.Cancelled || l.ReceivedAmount > Centavos.Zero))
+        if (bill.PaidOn is not { } paidOn || own.Exists(l => l.Status != BillingLineStatus.Cancelled || l.ReceivedAmount > Centavos.Zero) || IsAccountedFor(own))
         {
             return;
         }
@@ -374,6 +445,15 @@ internal sealed class ReceiptChecks
             $"Bill {bill.BillingId} was paid and has no learner on it.",
             $"It was paid on {Text.Day(paidOn)}. {(own.Count == 0 ? "No line is entered" : $"{Text.LinesFirst(own)} {Text.Verb(own.Count, "was", "were")} cancelled")}, so nobody can see for whom the money came.",
             "Look at the bill that was sent and at the payment advice, and enter a line for each learner. If the bill was entered by mistake, take the day of payment off it.");
+    }
+
+    /// <summary>Another finding speaks of the money for these cancelled lines, or it went back.</summary>
+    private bool IsAccountedFor(List<VoucherBillingLine> cancelled)
+    {
+        List<(string Learner, string Programme)> people = [.. cancelled.Select(l => (l.LearnerId, l.ProgrammeId)).Distinct()];
+        bool IsSpokenOf((string Learner, string Programme) p) => _receipts.IsReported(p.Learner, p.Programme) || _found.IsAbout(p.Learner, p.Programme);
+        return people.Exists(p => IsSpokenOf(p) || _receipts.InAndOut(p.Learner, p.Programme).WentBack > Centavos.Zero)
+            && people.TrueForAll(p => IsSpokenOf(p) || _receipts.Kept(p.Learner, p.Programme) <= Centavos.Zero);
     }
 
     /// <summary>A programme may pay a bill in parts. The rest is still to come, and that is no mistake.</summary>
