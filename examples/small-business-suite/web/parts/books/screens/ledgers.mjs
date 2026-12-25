@@ -93,7 +93,7 @@ const vatColumns = [{ key: 'origin', title: 'Posted from', value: (row) => ORIGI
 export function VatReport({ store, ctx }) {
   const words = (value) => (value.difference < 0 ? 'More VAT paid than charged' : 'VAT charged less VAT paid');
   const none = { title: 'No VAT here on these days' };
-  return html`<${ReportPage} ...${{ store, ctx }} title="VAT summary" sub="VAT charged to customers and VAT paid to suppliers." name="vat-summary" load=${(range) => vatSummary(store, range)} warning=${noticeOf}
+  return html`<${ReportPage} ...${{ store, ctx }} title="VAT summary" sub="What the books say about VAT, for your bookkeeper." name="vat-summary" load=${(range) => vatSummary(store, range)} warning=${noticeOf}
     figures=${(value) => [...(isWithoutVat(value) ? [] : [{ label: 'VAT charged to customers', type: 'money', value: value.outputVat }, { label: 'VAT paid to suppliers', type: 'money', value: value.inputVat }, { label: words(value), type: 'money', value: value.difference }]), { label: incomeLabel(value), type: 'money', value: value.income }]}
     paper=${(value) => (isWithoutVat(value) ? html`<${SheetRows} rows=${[[incomeLabel(value), money(value.income)]]} />` : html`<${SheetRows} rows=${[['VAT charged to customers', money(value.outputVat)], ['VAT paid to suppliers', money(value.inputVat)], [words(value), money(value.difference), 'strong'], ['Income without VAT', money(value.income)]]} />
       <h3>Charged to customers</h3><${SheetTable} columns=${vatColumns} rows=${value.output} /><h3>Paid to suppliers</h3><${SheetTable} columns=${vatColumns} rows=${value.input} />`)}>

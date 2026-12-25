@@ -9,6 +9,7 @@ import { run } from '../web/engine/run.mjs';
 import * as commands from '../web/parts/hotel/commands.mjs';
 import { mirrorId } from '../web/parts/hotel/commands/lines.mjs';
 import { inTurn } from '../web/parts/shared/turns.mjs';
+import { addDays } from '../web/shell/dates.mjs';
 import { CLERK, Hotel, OWNER, SUPERVISOR, day, packageDocument } from './hotel-helper.mjs';
 
 const { SUITE_SERVER, SUITE_CLERK, SUITE_SUPERVISOR, SUITE_STAFF_PASSWORD } = process.env;
@@ -40,7 +41,7 @@ class ByHand {
     const lines = await this.lines();
     assert.equal(lines.length, 3);
     this.main = lines.find((l) => l.Kind === 'Room');
-    this.night = { Room: this.room.id, RoomNight: this.main.RoomNight, Night: this.main.Night };
+    this.night = { Room: this.room.id, RoomNight: this.main.RoomNight, Night: this.main.Night, BusinessDate: this.main.BusinessDate };
     return this;
   }
 
@@ -208,12 +209,45 @@ async function leavingIsSettled(desk) {
 }
 
 /** Rooms and days no other test uses, and a store in which the supervisor signs in for themselves. */
+/** A deduction keeps its approval only in the place of the old one, and it goes with the charge it was made from. A charge has its own day and an open bill. */
+async function goesWithItsCharge(desk) {
+  const { ctx, boss } = desk;
+  const plain = (more, id) => desk.line({ Kind: 'Other', UnitPrice: 900, ...more }, id);
+  const off = (more, id) => desk.line({ Kind: 'Deduction', UnitPrice: -200, ExemptBack: 0, ...more }, id);
+  for (const BusinessDate of ['2025-01-15', ctx.tomorrow, '2099-12-31']) await desk.refuses(plain({ BusinessDate }), /day it is made|tax setting/, `a charge of ${BusinessDate}`);
+  await desk.refuses(desk.line({ Kind: 'ExtraBed', ...desk.night, UnitPrice: desk.rate.ExtraBed, BusinessDate: ctx.tomorrow }), /night it is for/, 'an extra bed on another day than its night');
+
+  const [dinner, first, next] = [ctx.id(), ctx.id(), ctx.id()];
+  await desk.send(plain({}, dinner));
+  const Approval = await desk.agreed({ Amount: 200 });
+  await desk.send(off({ TakenFrom: dinner, TakenOff: 200, ApprovedBy: boss, Approval }, first));
+  const copy = { TakenFrom: dinner, BasedOn: first };
+  await desk.refuses(off(copy), NEEDS, 'a copy of an approved deduction');
+  await desk.refuses(off({ ...copy, Replaces: first }), NEEDS, 'a copy in place of one that stands');
+  await desk.send(desk.void(first), off({ ...copy, Replaces: first }, next));
+  await desk.refuses(off({ ...copy, Replaces: first }), NEEDS, 'a second one in the same place');
+
+  const enough = await desk.agreed({ Amount: 900 });
+  const gone = desk.void(dinner, { VoidApproval: enough, VoidTakenOff: 900 });
+  await desk.refuses(gone, /deduction was made from this charge/, 'a void that leaves the deduction');
+  await desk.send(desk.void(next), gone);
+  assert.equal((await desk.lines()).filter((l) => l.state === 'Posted').length, 3);
+
+  const laundry = ctx.id();
+  await desk.send(plain({}, laundry));
+  const { booking: over } = await desk.go('book', { customer: { LastName: 'Nobody' }, rooms: [{ room: desk.room.id, rate: desk.rate.id }], arrival: ctx.departure, departure: addDays(ctx.departure, 1) });
+  await desk.go('cancelBooking', { booking: over, reason: 'Not coming' });
+  const move = [desk.line({ Kind: 'Other', UnitPrice: 900, Booking: over, Replaces: laundry }), desk.void(laundry)];
+  await assert.rejects(desk.store.batch(inTurn(ctx, { bills: [desk.booking, over] }, move), { key: ctx.id() }), (error) => error.status === 422 && /moves only to a bill that is still open/.test(error.message));
+}
+
 const CHECKS = {
   'Money off a bill needs an approval the store checks, not a name': moneyOffNeedsApproval,
   'A charge is taken off once, with approval, and not both ways': takenOffOnce,
   'VAT, service charge and price are those of the lists': pricesFromTheLists,
   'A bill is changed by one person at a time': inTurnOnly,
   'A booking is checked in, cancelled or a no show only in turn': endedInTurn,
+  'A deduction keeps its approval only in its place and goes with its charge, and a charge has its own day and an open bill': goesWithItsCharge,
   'A guest leaves with a settled bill or with an approval, and then the bill is closed': leavingIsSettled,
 };
 
@@ -358,7 +392,7 @@ test('On a running server a clerk is refused by the server itself', live, async 
   const [store, supervisor] = await Promise.all([SUITE_CLERK, SUITE_SUPERVISOR].map(signIn));
   const manila = (time) => new Date(time + 8 * 3600000).toISOString().slice(0, 10);
   const names = Object.entries(CHECKS);
-  assert.equal(names.length, 6);
+  assert.equal(names.length, 7);
   let shift = null;
   for (const [name, check] of names) {
     await t.test(name, async () => {

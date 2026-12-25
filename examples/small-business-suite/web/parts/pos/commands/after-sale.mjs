@@ -3,6 +3,7 @@ import {
   ZERO, amountFrom, command, create, dec, fail, isBlank, itemsFor, listAll, nowText, orZero, peso, qtyFrom, reasonOf, shareOf, stored, sumOf, transition, unitFor,
 } from '../../inventory/commands/common.mjs';
 import { approvalFor } from '../../shared/approval.mjs';
+import { drawerWarnings } from '../../shared/drawer.mjs';
 import { bringIn, openLevels } from '../../inventory/commands/stock.mjs';
 import { TO_ROOM, loadSale, methodIn, openAccounts, paymentStep, positionOf, refundSteps, refundable, settle } from './money.mjs';
 import { discountOf } from './pricing.mjs';
@@ -44,7 +45,7 @@ export async function returnGoods(store, input, ctx) {
   const finish = transition(id, 'Complete', { Total: stored(total.neg()), CompletedAt: nowText(at), Tenders: money.steps.length, Shift: shift.id, Cashier: input.cashier ?? shift.Cashier, BusinessDate: shift.BusinessDate });
   const all = loaded.lines.every((line) => made.filter((one) => one.line.id === line.id).reduce((left, one) => left.sub(one.qty), leftOf(loaded, line)).isZero());
   const steps = [agreed, ...money.approvals, head, ...await basicGoodsBack(store, at, sale, id, made), ...money.steps, ...billSteps(at, shift, money.steps, id), ...lines, finish, ...(all ? [transition(sale.id, 'MarkReturned')] : [])];
-  return command(at, steps, { id, sale: id, total: stored(total), refunded: stored(money.refunded), offAccount: stored(money.offAccount), offBill: stored(money.offBill), warnings: levels.warnings }, TOO_MANY);
+  return command(at, steps, { id, sale: id, total: stored(total), refunded: stored(money.refunded), offAccount: stored(money.offAccount), offBill: stored(money.offBill), warnings: [...levels.warnings, ...await cashWarnings(store, shift, money.steps)] }, TOO_MANY);
 }
 
 const returnedOf = ({ returns }, line) => sumOf(returns.flatMap((row) => row.lines).filter((back) => back.ReturnOf === line.id), 'Qty').neg();
@@ -135,7 +136,13 @@ export async function cancelLayaway(store, input, ctx) {
       steps.push(...refundSteps(at, shift, sources, { kind: 'DepositReturn', sale: sale.id, customer: sale.Customer, approve: agreed, method, amount, payment, seq: last + steps.length + 1 }));
     }
   }
-  return command(at, [...approvals, ...steps, transition(sale.id, 'Cancel', { EndReason: reason }), ...await letGo(store, sale.id)], { id: sale.id, refunded: stored(held) });
+  return command(at, [...approvals, ...steps, transition(sale.id, 'Cancel', { EndReason: reason }), ...await letGo(store, sale.id)], { id: sale.id, refunded: stored(held), warnings: await cashWarnings(store, shift, steps) });
+}
+
+/** Cash may go back to somebody who paid in another way. When the drawer never held that much, the cashier is told. */
+async function cashWarnings(store, shift, steps) {
+  const cash = sumOf(steps.map((step) => step.data).filter((payment) => payment.MethodKind === 'Cash'), 'Amount');
+  return cash.isZero() ? [] : drawerWarnings(store, shift, { Kind: 'Cash' }, cash);
 }
 
 /**

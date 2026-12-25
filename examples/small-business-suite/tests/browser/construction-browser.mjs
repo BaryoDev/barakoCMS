@@ -96,6 +96,8 @@ export async function check(name, title, steps, { role = 'Owner', start = 'const
       await at.picture('failed');
       console.log(`FAIL ${title} at ${width} px\n${error.stack.split('\n').filter((line, i) => i < 5 || /spec/.test(line)).join('\n')}\n${at.problems.join('\n')}`);
     }
+    // A read still on its way would be refused by the closed page, with nobody left to catch that.
+    await at.page.unrouteAll({ behavior: 'ignoreErrors' });
     await at.page.context().close();
   }));
   await browser.close();

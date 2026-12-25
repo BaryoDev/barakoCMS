@@ -3,7 +3,7 @@ import { openShift } from '../commands.mjs';
 import { dayReport, inHouse, shiftReport } from '../reports.mjs';
 import { ListTable } from './list-table.mjs';
 import { CHARGE_KINDS, above, below, plural, said, useLists, useRows, isManager, named, numberColumn, NO_NUMBER } from './common.mjs';
-import { useShift } from './drawer.mjs';
+import { NoShift, useShift } from './drawer.mjs';
 import { CashCount, countGiven, countTotal } from './cash-count.mjs';
 import { CloseShift } from './shift-close.mjs';
 import { MoneySheet, cashRows, meansName, overShortWords, paymentColumns } from './money-report.mjs';
@@ -11,7 +11,8 @@ import { ReportPrint as PrintSheet } from './report-kit.mjs';
 import { Sums } from './sums.mjs';
 
 export function Shift({ store, ctx, run, navigate, params }) {
-  const { own, open, drawers, choose, loading } = useShift(store, ctx);
+  const drawer = useShift(store, ctx);
+  const { own, open, drawers, choose, loading } = drawer;
   const past = useRows(store, 'shift', { state: 'Closed', limit: 400 });
   const shown = params.id ?? own?.id;
   // The form must not change under somebody who is already counting, so it waits once for the staff and the earlier shifts.
@@ -21,6 +22,7 @@ export function Shift({ store, ctx, run, navigate, params }) {
   useEffect(() => { if (!loading && !past.loading && lists.value) setReady(true); }, [loading, past.loading, lists.value]);
   if (!shown && lists.error) return html`<${Screen} title="Shift"><${Loading} of=${lists}>${() => null}<//><//>`;
   if (!shown && !ready) return html`<${Screen} title="Shift"><p class="waiting" role="status">Getting the shift...</p><//>`;
+  if (!shown && !drawer.holds) return html`<${Screen} title="Shifts"><${NoShift} drawer=${drawer} /><${PastShifts} rows=${past.rows} navigate=${navigate} /><//>`;
   if (!shown) return html`<${OpenShift} ...${{ ctx, run, past: past.rows, open, others, choose, staff: lists.value.staff, navigate }} />`;
   return html`<${OneShift} key=${shown} ...${{ store, ctx, run, navigate, id: shown, past: past.rows, own, others }} />`;
 }

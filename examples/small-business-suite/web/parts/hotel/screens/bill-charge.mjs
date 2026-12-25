@@ -79,7 +79,7 @@ export function ChargeDialog({ store, ctx, run, data, lists, onClose }) {
       ${found && html`
         <${Columns} min=${170}>
           ${found.kind !== 'Deduction' && html`<${QuantityInput} label="How many" min="0.001" buttons required ...${form.field('qty')} />`}
-          <${MoneyInput} label=${found.kind === 'Deduction' ? 'Amount to take off' : 'Price each'} min="0" required=${!late} hint=${late ? 'Leave this empty to use the house rule from Setup.' : undefined} ...${form.field('unitPrice')} />
+          <${MoneyInput} label=${found.kind === 'Deduction' ? 'Amount to take off' : 'Price each'} min="0" required=${!late} hint=${late ? 'Leave this empty to use the house rule from Setup, for all the rooms of the last night together.' : undefined} ...${form.field('unitPrice')} />
           ${found.kind === 'Package' && html`<${QuantityInput} label="Number of guests" places=${0} min="1" hint="Guests above the number in the package are added." ...${form.field('guests')} />`}
         <//>
         <${TextInput} label=${found.id === 'kind:Other' || found.id === 'kind:Deduction' ? 'What is it?' : 'Words on the bill'} placeholder=${found.title} required=${found.id === 'kind:Other'} ...${form.field('description')} />

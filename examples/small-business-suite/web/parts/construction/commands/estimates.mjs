@@ -1,6 +1,6 @@
 // Estimates, their versions as quotations, and variation orders: the same bill of quantities under one of two kinds.
 import { isDay } from '../../../shell/dates.mjs';
-import { entriesOf, positionOf } from '../position.mjs';
+import { entriesOf, overpaidOf, positionOf } from '../position.mjs';
 import { AT_ONCE, copyId, copyNote, copyNoteOf, needWhole } from './estimate-copies.mjs';
 import {
   ZERO, amount, command, create, dated, fail, find, findProject, moneyFrom, needText, numberFrom, openDate, rateFrom, stateText, textOf, transition, vatClaimOn, vatOfContract, vatRateOn,
@@ -25,6 +25,7 @@ export async function createEstimate(store, input, ctx) {
   const kind = input.kind ?? 'Contract';
   if (kind === 'Contract' && project.state !== 'Bidding') fail(`${stateText(project)}. Changes to the contract are variation orders.`, 'project');
   if (kind === 'Variation' && project.state !== 'Ongoing') fail(`${stateText(project)}. A variation order needs an ongoing project.`, 'project');
+  if (kind === 'Variation') refuseAfterRelease(positionOf(await entriesOf(store, project.id)), 'project');
   const date = input.date ?? ctx.businessDate;
   if (!isDay(date) || (input.validUntil && !isDay(input.validUntil))) fail('Choose the date.', 'date');
   const { rates, TaxSetting } = await (kind === 'Variation' ? variationRates : quotationRates)(store, input, project, date);
@@ -37,6 +38,11 @@ export async function createEstimate(store, input, ctx) {
   });
   const items = await itemSteps(store, { estimate: id, project: project.id, kind, rates, from: 0 }, input.items ?? [], ctx);
   return command(ctx, input, [header, ...items], { id, version, total: totalOf(store, items.map((step) => step.data)), items: items.map((step) => step.id) }, TOO_MANY);
+}
+
+/** Releasing the retention ends the billing, so extra work agreed after it could never be billed. */
+function refuseAfterRelease({ released }, field) {
+  if (!released.isZero()) fail('The retention of this project was already released, so nothing more can be billed on it. Start a new project for the extra work, or cancel the release of the retention first.', field);
 }
 
 async function quotationRates(store, input, _project, date) {
@@ -190,15 +196,34 @@ export async function acceptEstimate(store, input, ctx) {
   const date = await openDate(store, input, ctx);
   const entries = await entriesOf(store, project.id);
   const steps = [transition(estimate.id, 'Accept', { DecidedOn: date })];
-  if (Kind === 'Contract') steps.push(transition(project.id, 'Award', { ContractDate: date, VatRate, ...termsOf(input) }));
-  else {
+  const warnings = [];
+  if (Kind === 'Contract') {
+    const terms = termsOf(input);
+    steps.push(transition(project.id, 'Award', { ContractDate: date, VatRate, ...terms }));
+    warnings.push(advanceNotice(Total, terms));
+  } else {
     if (project.state !== 'Ongoing') fail(`${stateText(project)}. A variation order needs an ongoing project.`, 'estimate');
-    const { contract, billed } = positionOf(entries);
-    if (contract.add(amount(Total)).cmp(billed) < 0) fail(`This would bring the contract below the ${billed.toFixed(2)} already billed.`, 'estimate');
+    const position = positionOf(entries);
+    refuseAfterRelease(position, 'estimate');
+    const { billed } = position;
+    const contract = position.contract.add(amount(Total));
+    if (contract.cmp(billed) < 0) fail(`This would bring the contract below the ${billed.toFixed(2)} already billed. Cancel the last billing first.`, 'estimate');
+    const overpaid = overpaidOf({ ...position, contract }, project.state);
+    if (!overpaid.isZero()) warnings.push(`The client was billed ${overpaid.toFixed(2)} more than the work that is left. Give it back from the page of the project.`);
   }
   const id = ctx.id();
   steps.push(create('projectEntry', id, { Project: project.id, Seq: entries.length + 1, Kind, ...dated(date), Description: Title, Estimate: estimate.id, ContractChange: Total }));
-  return command(ctx, input, steps, { id: estimate.id, entry: id, project: project.id, amount: Total, date });
+  return command(ctx, input, steps, { id: estimate.id, entry: id, project: project.id, amount: Total, date, warnings: warnings.filter(Boolean) });
+}
+
+/** Says when an advance is not taken back by the agreed share of each billing alone, and where the rest comes from. Empty when it is. */
+export function advanceNotice(contract, { RetentionRate, AdvanceRate, RecoveryRate }) {
+  const [whole, kept] = [amount(contract), amount(1).sub(amount(RetentionRate))];
+  const advance = whole.mul(amount(AdvanceRate)).round(2);
+  const byShares = whole.mul(amount(RecoveryRate).min(kept)).round(2);
+  if (advance.cmp(byShares) <= 0) return '';
+  const fromRetention = advance.sub(whole.mul(kept).round(2)).max(ZERO);
+  return `The agreed share of each billing takes back only ${byShares.toFixed(2)} of the advance of ${advance.toFixed(2)}. The last billings take back the rest, so they pay less or nothing${fromRetention.isZero() ? '' : `, and at least ${fromRetention.toFixed(2)} comes off the retention at the end`}.`;
 }
 
 function termsOf(input) {

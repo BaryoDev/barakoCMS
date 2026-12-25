@@ -43,3 +43,34 @@ if ('supervisor'.includes(wanted)) {
     await keep('shift');
   }, { role: 'Supervisor' });
 }
+
+if ('bookkeeper'.includes(wanted)) {
+  await check('drawer-bookkeeper', 'a Bookkeeper reads accounts, sales and shifts, and is offered no money that only a shift can take', async ({ main, keep, go, sees, button, page }) => {
+    const absent = async (name) => assert.equal(await main.getByRole('button', { name }).count(), 0, `${name} should not be offered`);
+    await go('#pos-accounts');
+    await button(/^Open Marites/, main).click();
+    await sees('Sales not paid yet');
+    await sees('A cashier records payments');
+    await absent(/Collect/);
+    await absent('Open a shift');
+    await keep('account');
+    await button(/^Open .*S-\d/, main).click();
+    await sees('What was sold');
+    await sees('A cashier records payments');
+    await absent(/^Collect/);
+    await absent('Take goods back');
+    await keep('sale');
+    await go('#pos-shift');
+    await sees('Earlier shifts');
+    await sees('A cashier records payments');
+    await absent('Open the shift');
+    assert.equal(await page.getByLabel(/^Pieces of/).count(), 0);
+    await keep('shifts');
+    await button(/^Open .*SH-\d/, main).click();
+    await sees('Cash in the drawer');
+    await absent('Open a new shift');
+    await absent(/^Count and close/);
+    await button('Print the shift report').waitFor();
+    await keep('closed-shift');
+  }, { role: 'Bookkeeper', start: 'pos-accounts' });
+}

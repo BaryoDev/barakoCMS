@@ -1,3 +1,4 @@
+import { showDate } from '../../../shell/dates.mjs';
 import { fail, find, taxOn } from '../../books/commands/common.mjs';
 
 export * from '../../books/commands/common.mjs';
@@ -6,6 +7,20 @@ export const findProject = (store, id) => find(store, 'project', id, 'Choose a p
 
 const STATES = { Bidding: 'still being bid', Ongoing: 'ongoing', Completed: 'completed', Closed: 'closed', Lost: 'marked as lost' };
 export const stateText = (project) => `${project.data.Name} is ${STATES[project.state] ?? project.state}`;
+
+/**
+ * The drawer that cash of this date goes into or comes out of, or undefined for the cash box. What takes back an earlier entry `of` goes to the same
+ * drawer, or to the open one when that shift is closed.
+ */
+export async function drawerFor(store, ctx, { means, date, of }) {
+  if (means !== 'Cash' || (of && !of.Shift)) return undefined;
+  const earlier = of ? await store.get(of.Shift) : null;
+  const shift = earlier?.state === 'Open' ? earlier : ctx.shift && await store.get(ctx.shift);
+  if (!shift) return undefined;
+  const day = shift.data.BusinessDate;
+  if (day !== date) fail(`Cash of this drawer has the date of its shift, ${showDate(day)}. Choose that date, or another way it was paid.`, 'date');
+  return shift.id;
+}
 
 /** The VAT rate in force on a date: zero for a business that is not VAT registered. */
 export async function vatRateOn(store, date) {

@@ -153,9 +153,10 @@ export function ReceivableScreen({ store, ctx, run, navigate, params }) {
   const read = useLoad(async () => {
     const { account, hidden, capped } = await owedAccount(store, { id: params.id, date: today() }, ctx);
     const parts = partsOf(store, ctx).parts.filter(({ part }) => account?.items.some((item) => item.part === part));
-    const drawer = parts.some((source) => source.drawer);
-    const may = parts.length > 0 && parts.every((source) => store.can('create', source.takes));
-    return { account, hidden, capped, drawer, may, methods: may ? await methodsOf(store, drawer) : [] };
+    const takes = parts.filter((source) => store.can('create', source.takes) && (!source.drawer || store.can('create', 'shift')));
+    const drawer = takes.some((source) => source.drawer);
+    const mine = account && payable(account).filter((item) => takes.some(({ part }) => part === item.part));
+    return { account, hidden, capped, drawer, mine, forCashier: parts.some((source) => source.drawer) && !store.can('create', 'shift'), methods: mine?.length ? await methodsOf(store, drawer) : [] };
   }, [store, params.id]);
   const back = html`<${Button} quiet onClick=${() => navigate('books-receivables')}>All accounts<//>`;
   if (!read.value) return html`<${Screen} title="Customer account"><${Loading} of=${read}>${() => null}<//><//>`;
@@ -164,18 +165,18 @@ export function ReceivableScreen({ store, ctx, run, navigate, params }) {
 }
 
 function AccountPage({ store, ctx, run, navigate, data, back }) {
-  const { account, hidden, capped, may, methods } = data;
+  const { account, hidden, capped, mine, methods } = data;
   const [asking, show] = useState('');
   const drawer = useShift(store, ctx);
-  const owes = payable(account).length > 0;
+  const takes = mine.length > 0;
   const facts = [account.phone, account.address, account.limit !== null && `credit limit ${php(account.limit)}`].filter(Boolean).join(', ');
   return html`<${Screen} title=${account.name} sub=${facts} more=${html`<${Button} icon="print" onClick=${() => show('print')}>Print the statement<//>${back}`}
-    main=${owes && may && html`<${Button} main disabled=${data.drawer && !drawer.shift} onClick=${() => show('collect')}>Receive a payment<//>`}><${Stack}>
+    main=${takes && html`<${Button} main disabled=${data.drawer && !drawer.shift} onClick=${() => show('collect')}>Receive a payment<//>`}><${Stack}>
     <${NotSeen} hidden=${hidden} />
-    ${owes && may && data.drawer && html`<${DrawerNeeded} ...${{ drawer, navigate, store }} />`}
+    ${(takes ? data.drawer : data.forCashier && payable(account).length > 0) && html`<${DrawerNeeded} ...${{ drawer, navigate, store }} />`}
     <${KeyFigures} label="This account"><${KeyFigure} label="Owed now" type="money" value=${account.owed} /><${KeyFigure} label="Of that, late" type="money" value=${account.late} tone=${dec(account.late).cmp(dec(0)) > 0 ? 'wait' : undefined} note=${account.due && `Oldest due ${showDate(account.due)}`} /><//>
     ${account.items.length > 0 && html`<${Panel} title="Not paid yet"><${DataTable} caption="Not paid yet" columns=${itemColumns} rows=${account.items} rowKey=${(item) => item.key} capped=${capped} onOpen=${(item) => navigate(...item.go)} /><//>`}
     <${Statement} ...${{ store, ctx, account, navigate }} printing=${asking === 'print'} onClose=${() => show('')} />
-    ${asking === 'collect' && html`<${CollectDialog} ...${{ run, account, methods }} drawer=${data.drawer && drawer} onClose=${() => show('')} />`}
+    ${asking === 'collect' && html`<${CollectDialog} ...${{ run, account: { ...account, items: mine }, methods }} drawer=${data.drawer && drawer} onClose=${() => show('')} />`}
   <//><//>`;
 }

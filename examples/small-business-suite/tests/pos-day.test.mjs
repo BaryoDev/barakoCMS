@@ -165,3 +165,12 @@ test('Somebody whose sign-in is not linked to the staff list is told who can fix
   await refuses(shop.run(till.openShift, { drawer: 'Store', openingCash: 0, businessDate: DAY }), /not linked to your name in the staff list.*The owner can link it in Setup, Staff\./);
   assert.equal((await shop.rows('shift')).length, 0);
 });
+
+test('A shift that has no number yet is said to be closed in words', async () => {
+  const shop = await openShop({ goods: {} });
+  const { store, shift } = shop;
+  await shop.as('cashier').run(till.closeShift, { shift, counted: { cash: 1000 } });
+  const { get } = store;
+  store.get = async (id) => { const entry = await get.call(store, id); return id === shift ? { ...entry, data: { ...entry.data, Number: undefined } } : entry; };
+  await assert.rejects(shop.run(till.closeShift, { shift, counted: { cash: 1000 } }), /This shift, number follows, is already closed\./);
+});

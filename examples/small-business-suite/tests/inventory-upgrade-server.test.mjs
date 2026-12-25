@@ -1,6 +1,6 @@
 // Upgrades a server on which a shop already bought goods, and goes on with those bills. Skipped unless an empty server and the folder of an earlier
 // edition are named. That edition installs itself and does the buying; this one upgrades it.
-// Name edition 0.3.17 or an earlier one: it still saves the bill without its VAT that is put right here.
+// Name edition 0.3.17 or an earlier one to see a bill without its VAT put right: a later one does not save such a bill, and saves it with its VAT inside.
 //   git worktree add /tmp/earlier <commit>
 //   SUITE_SERVER=http://127.0.0.1:5102 SUITE_BEFORE=/tmp/earlier/examples/small-business-suite SUITE_VAT=<yes or no> SUITE_PASSWORD=<of admin> \
 //     node --test tests/inventory-upgrade-server.test.mjs
@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { addDays } from '../web/shell/dates.mjs';
 
 const { SUITE_SERVER, SUITE_BEFORE, SUITE_VAT = 'yes', SUITE_USER = 'admin', SUITE_PASSWORD = '' } = process.env;
 const live = { skip: SUITE_SERVER && SUITE_BEFORE ? false : 'SUITE_SERVER or SUITE_BEFORE is not set', timeout: 300000 };
@@ -24,16 +25,16 @@ const plan = {
 /** The program as it is in one folder, with somebody signed in to it. A phone that stays open goes on with the earlier one after the upgrade. */
 async function program(folder) {
   const part = (path) => import(new URL(path, folder).href);
-  const [{ ApiStore }, { submit }, stock, reports, { supplierBills }, { setUpBusiness }] = await Promise.all(['web/engine/api-store.mjs', 'web/demo/shop.mjs', 'web/parts/inventory/commands.mjs', 'web/parts/inventory/reports.mjs', 'web/parts/inventory/payables.mjs', 'tools/setup-business.mjs'].map(part));
+  const [{ ApiStore }, { submit }, stock, till, reports, { supplierBills }, { setUpBusiness }] = await Promise.all(['web/engine/api-store.mjs', 'web/demo/shop.mjs', 'web/parts/inventory/commands.mjs', 'web/parts/pos/commands.mjs', 'web/parts/inventory/reports.mjs', 'web/parts/inventory/payables.mjs', 'tools/setup-business.mjs'].map(part));
   const packageDocument = JSON.parse(readFileSync(new URL('package/dist/shop.json', folder), 'utf8'));
   const signIn = async (name) => {
     const store = new ApiStore({ baseUrl: SUITE_SERVER, packageDocument });
     await store.login(`${name}@staff.invalid`, password);
-    const ctx = () => ({ now: new Date(), businessDate: DAY, user: store.user, id });
-    return { store, ctx, run: (command, input) => submit(store, command, input, ctx()), rows: async (type) => (await store.list(type)).map((entry) => ({ ...entry.data, id: entry.id, state: entry.state })) };
+    const ctx = (more) => ({ now: new Date(), businessDate: DAY, user: store.user, id, ...more });
+    return { store, ctx, run: (command, input, more) => submit(store, command, input, ctx(more)), rows: async (type) => (await store.list(type)).map((entry) => ({ ...entry.data, id: entry.id, state: entry.state })) };
   };
   const bills = async (store) => Object.fromEntries((await supplierBills(store)).rows.map((row) => [row.SupplierInvoice, [row.total.toNumber(), row.balance.toNumber()]]));
-  return { stock, reports, setUpBusiness, signIn, bills, version: packageDocument.package.version };
+  return { stock, till, reports, setUpBusiness, signIn, bills, version: packageDocument.package.version };
 }
 
 const linesOf = async ({ rows }, receipt) => (await rows('receiptLine')).filter((line) => line.Receipt === receipt);
@@ -44,6 +45,8 @@ const owedInBooks = async ({ rows }) => Math.round((await rows('journal')).flatM
 test('Bills from before an upgrade keep their amounts, and can be sent back, paid, voided and put right after it', live, async () => {
   const [before, now] = [await program(pathToFileURL(`${SUITE_BEFORE}/`)), await program(HERE)];
   assert.notEqual(before.version, now.version);
+  const [major, minor, patch] = before.version.split('.').map(Number);
+  const savesWithoutVat = major === 0 && (minor < 3 || (minor === 3 && patch <= 17));
   await before.setUpBusiness(plan, (what, text) => assert.notEqual(what, 'differs', text));
   const [oldOwner, phone] = [await before.signIn('olga'), await before.signIn('klaro')];
   const { stock } = before;
@@ -68,18 +71,21 @@ test('Bills from before an upgrade keep their amounts, and can be sent back, pai
   for (let count = 0; count < 5; count++) await phone.run(stock.returnToSupplier, { receipt: small.id, reason: 'Wet', lines: [{ line: smallLine.id, qty: 1 }] });
   const withBacks = async ({ rows }, { id: from }) => (await rows('receiptLine')).filter((line) => [line.id, line.ReturnOf].includes(from));
   const sumsOf = (lines) => ['LineTotal', 'InputVat', 'NetCost'].map((field) => Math.round(lines.reduce((sum, line) => sum + line[field], 0) * 100) / 100 + 0);
-  // 23.31 - 16.65 = 6.66 with 2.50 - 1.80 = 0.70 VAT.
-  assert.deepEqual(sumsOf(await withBacks(phone, smallLine)), isRegistered ? [6.66, 0.7, 5.96] : [6.66, 0, 6.66]);
+  // 23.31 - 16.65 = 6.66 with 2.50 - 1.80 = 0.70 VAT, or with 2.50 - 1.79 = 0.71 since each part gives back what is left of it.
+  const taxLeft = savesWithoutVat ? [0.7, 5.96] : [0.71, 5.95];
+  assert.deepEqual(sumsOf(await withBacks(phone, smallLine)), isRegistered ? [6.66, ...taxLeft] : [6.66, 0, 6.66]);
   const boss = (await oldOwner.rows('staff')).find((row) => row.Position === 'Owner').id;
   const order = await oldOwner.run(stock.createOrder, { supplier, lines: [{ item: soap, qty: 10, unitCost: cost(56, 62.72) }], approvedBy: boss });
   const [orderLine] = (await oldOwner.rows('purchaseLine')).filter((line) => line.Order === order.id);
   assert.equal((await deliver(phone, stock, 'A-3', [{ orderLine: orderLine.id, qty: 5 }], { order: order.id })).total, 313.6);
 
   // The mistake: 10 x 56.00 with VAT on top, saved without the VAT.
-  const { steps, result: wrong } = await stock.receiveDelivery(phone.store, { supplier, supplierInvoice: 'A-4', lines: [{ item: soap, qty: 10, unitCost: 56 }] }, phone.ctx());
+  const { steps, result: wrong } = await stock.receiveDelivery(phone.store, { supplier, supplierInvoice: 'A-4', ...(savesWithoutVat ? {} : { includesVat: true }), lines: [{ item: soap, qty: 10, unitCost: 56 }] }, phone.ctx());
   const wrongLine = steps.find((step) => step.contentType === 'receiptLine');
-  Object.assign(wrongLine.data, { PriceIncludesVat: false, VatRate: 0, TaxSetting: undefined });
-  Object.assign(steps.find((step) => step.transition === 'Receive').data, { GivenValue: 560 });
+  if (savesWithoutVat) {
+    Object.assign(wrongLine.data, { PriceIncludesVat: false, VatRate: 0, TaxSetting: undefined });
+    Object.assign(steps.find((step) => step.transition === 'Receive').data, { GivenValue: 560 });
+  }
   await phone.store.batch(steps, { key: id() });
   await oldOwner.run(stock.adjustStock, { reason: 'OwnUse', lines: [{ item: soap, qty: -18 }] });
 
@@ -90,6 +96,20 @@ test('Bills from before an upgrade keep their amounts, and can be sent back, pai
   const [linesBefore, billsBefore, booksBefore] = [figures(await oldOwner.rows('receiptLine')), await before.bills(oldOwner.store), await owedInBooks(oldOwner)];
   assert.equal(Object.keys(linesBefore).length, 11);
   assert.deepEqual(Object.values(billsBefore).map(([total]) => total).sort((a, b) => a - b), [23.31, 313.6, 560, 570.64, 1174.26]);
+
+  // Cash from the drawer with another date than its shift, which a later edition refuses.
+  const other = (await oldOwner.run(stock.addSupplier, { name: 'Ice man' })).id;
+  const { id: shift } = await oldOwner.run(before.till.openShift, { drawer: 'Front', cashier: boss, openingCash: 1000 });
+  const fromDrawer = async (person, commands, date) => {
+    const { steps: made } = await commands.paySupplier(person.store, { supplier: other, method: 'Cash', amount: 100, fromDrawer: true, advance: true }, person.ctx({ shift }));
+    const payment = made.find((step) => step.contentType === 'supplierPayment');
+    payment.data.BusinessDate = date;
+    await person.store.batch(made, { key: id() });
+    return payment.id;
+  };
+  const [DAY_BEFORE, DAY_AFTER] = [addDays(DAY, -1), addDays(DAY, 1)];
+  const dated = [];
+  for (const date of [DAY_BEFORE, DAY_AFTER, DAY_BEFORE]) dated.push([await fromDrawer(oldOwner, stock, date), date]);
 
   const told = [];
   await now.setUpBusiness({ ...plan, upgrade: true }, (what, text) => { assert.notEqual(what, 'differs', text); told.push(text); });
@@ -102,6 +122,16 @@ test('Bills from before an upgrade keep their amounts, and can be sent back, pai
   const owed = async () => Math.round(Object.values(await now.bills(owner.store)).reduce((sum, [, balance]) => sum + balance, 0) * 100) / 100;
   // 570.64 - 285.32 + 1,174.26 - 174.26 + 313.60 + 560.00 = 2,158.92, and 6.66 for the tape.
   assert.deepEqual([await owed(), booksBefore], [2165.58, 2165.58]);
+
+  for (const date of [DAY_BEFORE, DAY_AFTER]) await assert.rejects(fromDrawer(owner, now.stock, date), (error) => error.status === 422 && /belongs to the day of its shift/.test(error.message));
+  const isAt = async (payment) => { const { state, data } = await owner.store.get(payment); return [state, data.BusinessDate]; };
+  for (const [payment, date] of dated) assert.deepEqual(await isAt(payment), ['Posted', date]);
+  for (const [payment, date] of dated.slice(0, 2)) {
+    await owner.run(now.stock.voidSupplierPayment, { payment, reason: 'Wrong supplier' });
+    assert.deepEqual(await isAt(payment), ['Voided', date]);
+  }
+  await owner.run(now.till.closeShift, { shift, counted: { cash: 900 } }, { shift });
+  await assert.rejects(owner.run(now.stock.voidSupplierPayment, { payment: dated[2][0], reason: 'Late' }), /The shift that paid this is closed/);
 
   for (const qty of [1, 1]) await clerk.run(now.stock.returnToSupplier, { receipt: small.id, reason: 'Wet', lines: [{ line: smallLine.id, qty }] });
   const tapes = await withBacks(owner, smallLine);
@@ -142,10 +172,12 @@ test('Bills from before an upgrade keep their amounts, and can be sent back, pai
   // A phone that still shows the earlier screens.
   assert.equal((await deliver(phone, stock, 'C-1', [{ item: soap, qty: 1, unitCost: cost(56, 62.72) }])).total, 62.72);
   if (isRegistered) {
-    await assert.rejects(deliver(phone, stock, 'C-2', [{ item: soap, qty: 1, unitCost: 56 }, { item: rice, qty: 1, unitCost: 40 }]), (error) => {
+    const onTop = () => deliver(phone, stock, 'C-2', [{ item: soap, qty: 1, unitCost: 56 }, { item: rice, qty: 1, unitCost: 40 }]);
+    if (savesWithoutVat) await assert.rejects(onTop(), (error) => {
       assert.match(error.message, /VAT on top.*older than the server: close it and open it again, twice if needed/);
       return error.status === 422;
     });
-    assert.equal((await deliver(phone, stock, 'C-2', [{ item: soap, qty: 1, unitCost: 62.72 }, { item: rice, qty: 1, unitCost: 40 }], { includesVat: true })).total, 102.72);
+    const last = savesWithoutVat ? await deliver(phone, stock, 'C-2', [{ item: soap, qty: 1, unitCost: 62.72 }, { item: rice, qty: 1, unitCost: 40 }], { includesVat: true }) : await onTop();
+    assert.equal(last.total, 102.72);
   }
 });

@@ -28,7 +28,8 @@ await context.route('**/api/**', async (route) => {
     if (holdAnswers && request.url().endsWith('/batch')) return;
     await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() });
   } catch {
-    await route.abort();
+    // A page that was closed meanwhile takes no answer at all.
+    await route.abort().catch(() => {});
   }
 });
 

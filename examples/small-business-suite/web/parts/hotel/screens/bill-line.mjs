@@ -1,7 +1,7 @@
 import { html, Dialog, Button, Facts, Stack, Row, Notice, Form, TextInput, MoneyInput, QuantityInput, Columns, SearchPicker, Loading, useForm, useState, useList, checkMoney, checkQuantity, dec, money, showDate, showTime } from '../../../shell/kit.mjs';
 import { voidCharge, correctCharge, transferCharge } from '../commands.mjs';
 import { Approver, VoidDialog, noApproval, runAgreed } from './approver.mjs';
-import { DISCOUNT_KINDS, flat, stayText, billOf, NO_NUMBER } from './common.mjs';
+import { DISCOUNT_KINDS, flat, said, stayText, billOf, NO_NUMBER } from './common.mjs';
 import { Sums } from './sums.mjs';
 
 const some = (x) => !dec(x || 0).isZero();
@@ -43,8 +43,10 @@ function Show({ line, onClose, go, lists }) {
 
 function VoidLine({ store, ctx, lists, data, run, line, onClose }) {
   const amount = money(line.LineTotal, { currency: true });
-  return html`<${VoidDialog} ...${{ store, ctx, run }} staff=${lists.staff} title=${`Void ${line.Description}?`} body=${`${amount} comes off the bill. The charge stays in the record, crossed out.`} ask="Why is it voided?" submitLabel="Void the charge" onClose=${onClose}
-    command=${voidCharge} input=${{ booking: data.booking.id, line: line.id }} saved=${{ title: `${line.Description} voided`, detail: `${amount} was taken off ${billOf(data.booking)}.` }} />`;
+  const off = data.lines.filter((l) => l.Kind === 'Deduction' && l.TakenFrom === line.id && !l.isReversal && !l.isReversed);
+  const along = off.map((l) => ` The deduction ${l.Description} of ${money(dec(l.LineTotal).abs(), { currency: true })} was made from it and is taken off too.`).join('');
+  return html`<${VoidDialog} ...${{ store, ctx, run }} staff=${lists.staff} title=${`Void ${line.Description}?`} body=${`${amount} comes off the bill. The charge stays in the record, crossed out.${along}`} ask="Why is it voided?" submitLabel="Void the charge" onClose=${onClose}
+    command=${voidCharge} input=${{ booking: data.booking.id, line: line.id }} saved=${said(`${line.Description} voided`, `${amount} was taken off ${billOf(data.booking)}.`)} />`;
 }
 
 function Correct({ store, ctx, data, run, line, lists, onClose }) {
@@ -84,7 +86,7 @@ function Transfer({ store, ctx, data, run, lists, line, onClose }) {
     initial: { to: '', reason: '', ...noApproval },
     submit: async (v) => {
       const other = options.find((o) => o.id === v.to);
-      await runAgreed({ store, ctx, run, staff: lists.staff }, transferCharge, { line: line.id, toBooking: v.to, reason: v.reason.trim() }, v, false, { saved: { title: `${line.Description} moved to ${other.title}`, detail: `It is now on ${billOf(other)}.` } });
+      await runAgreed({ store, ctx, run, staff: lists.staff }, transferCharge, { line: line.id, toBooking: v.to, reason: v.reason.trim() }, v, false, { saved: said(`${line.Description} moved to ${other.title}`, `It is now on ${billOf(other)}.`) });
       onClose();
     },
   });

@@ -199,22 +199,24 @@ export async function paySupplier(store, input, ctx) {
   if (method.NeedsReference && isBlank(input.reference) && isBlank(input.chequeNumber)) fail(`Write the reference number of the ${method.Name} payment.`, 'reference');
   if (input.fromDrawer && method.Kind !== 'Cash') fail('Only cash can come from the drawer.', 'method');
   if (input.fromDrawer && !ctx.shift) fail('Open a shift first.', 'shift');
+  // The report of the shift counts the money, so the payment has the day of the shift.
+  const date = input.fromDrawer ? (await store.get(ctx.shift))?.data.BusinessDate ?? today(ctx) : today(ctx);
   const bills = await supplierBills(store, { supplier: supplier.id });
   const owed = input.receipt ? bills.rows.find((row) => row.id === input.receipt)?.balance ?? ZERO : balanceDue(bills);
   if (amount.cmp(owed) > 0 && !input.advance) fail(`Only ${peso(owed)} is owed. Tick "advance" to pay ahead.`, 'amount');
   const seq = (await listAll(store, 'supplierPayment', { where: { Supplier: supplier.id } })).reduce((top, row) => Math.max(top, row.Seq ?? 0), 0) + 1;
   const step = create('supplierPayment', ctx.id(), {
-    Supplier: supplier.id, Method: method.id, MethodKind: method.Kind, Amount: stored(amount), Seq: seq, BusinessDate: today(ctx), PaidAt: nowText(ctx), Shift: input.fromDrawer ? ctx.shift : undefined,
+    Supplier: supplier.id, Method: method.id, MethodKind: method.Kind, Amount: stored(amount), Seq: seq, BusinessDate: date, PaidAt: nowText(ctx), Shift: input.fromDrawer ? ctx.shift : undefined,
     Receipt: input.receipt, Reference: input.reference, Bank: input.bank, ChequeNumber: input.chequeNumber, Note: input.note,
   });
   return command(ctx, [step], { id: step.id, balance: stored(owed.sub(amount)) });
 }
 
-/** Only on the day it was made. Later, the money coming back is a new entry in the books. */
+/** Only on the day it was made, or while the shift that paid it is open. Later, the money coming back is a new entry in the books. */
 export async function voidSupplierPayment(store, input, ctx) {
   const payment = await getOne(store, 'supplierPayment', input.payment, 'Choose the payment.', 'payment');
   if (payment.state !== 'Posted') fail('This payment was already voided.', 'payment');
-  if (payment.BusinessDate < today(ctx)) fail('That day is finished. Record the money that came back in the books instead.', 'payment');
+  if (!payment.Shift && payment.BusinessDate < today(ctx)) fail('That day is finished. Record the money that came back in the books instead.', 'payment');
   if (payment.Shift && flat(await store.get(payment.Shift)).state !== 'Open') fail('The shift that paid this is closed.', 'payment');
   return command(ctx, [transition(payment.id, 'Void', { VoidReason: reasonOf(input, 'voiding this payment') })], { id: payment.id });
 }

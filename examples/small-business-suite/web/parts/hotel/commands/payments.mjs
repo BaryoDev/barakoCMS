@@ -4,6 +4,7 @@ import {
 } from './common.mjs';
 import { isApproval } from '../../shared/approval.mjs';
 import { owedOnAccount } from '../../shared/credit.mjs';
+import { drawerWarnings } from '../../shared/drawer.mjs';
 import { overLimit, stayAccounts } from './accounts.mjs';
 import { approval, billOf, note } from './approvals.mjs';
 import { currentCustomer, nameOf } from './customers.mjs';
@@ -163,7 +164,7 @@ export async function returnDeposit(store, input, ctx) {
   const agreed = who.approve({ action: 'DepositReturn', subject: folio.booking.id, amount, reason });
   const step = await moneyStep(store, ctx, { shift, folio, method, kind: 'DepositReturn', amount, ...typed(input), Approval: agreed.id, ApprovedBy: who.approver.id, Note: input.reason ?? input.note });
   const kept = note(ctx, { action: 'Deposit given back', ...billOf(folio.booking), detail: `${peso(amount)} by ${method.Name ?? method.Kind}`, reason }, { ...who, approval: agreed });
-  return done(ctx, step, folio, { depositHeld: stored(depositHeld.sub(amount)) }, [agreed, kept]);
+  return done(ctx, step, folio, { depositHeld: stored(depositHeld.sub(amount)), warnings: await drawerWarnings(store, shift, method, amount) }, [agreed, kept]);
 }
 
 const CANNOT_REFUND = {
@@ -189,7 +190,7 @@ export async function refundPayment(store, input, ctx) {
   const agreed = who.approve({ action: 'Refund', subject: folio.booking.id, amount, reason });
   const step = await moneyStep(store, ctx, { shift, folio, method, kind: 'Refund', amount, RefundOf: paid.id, Approval: agreed.id, ApprovedBy: who.approver.id, Reference: input.reference, Note: reason });
   const kept = note(ctx, { action: 'Refund', ...billOf(folio.booking), detail: `${peso(amount)} by ${method.Name ?? method.Kind}, payment ${paid.Number ?? ''}`.trim(), reason }, { ...who, approval: agreed });
-  return done(ctx, step, folio, { balance: stored(owedOn(folio.lines, folio.payments).balance.add(amount)), left: stored(left.sub(amount)) }, [agreed, kept]);
+  return done(ctx, step, folio, { balance: stored(owedOn(folio.lines, folio.payments).balance.add(amount)), left: stored(left.sub(amount)), warnings: await drawerWarnings(store, shift, method, amount) }, [agreed, kept]);
 }
 
 export const leftOf = (payments, paid) => (['Payment', 'DepositUse'].includes(paid.Kind) ? amountFrom(paid.Amount).sub(refundsOf(payments, paid.id)) : ZERO);

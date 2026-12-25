@@ -1,9 +1,10 @@
 // What is asked before something changes on a project: a payment, the advance, the end of the work, and what follows it.
 import { html, Dialog, Form, MoneyInput, Choice, TextInput, DateInput, Notice, useForm, useConfirm, checkMoney, dec, showDate } from '../../../shell/kit.mjs';
-import { billAdvance, cancelEntry, closeProject, collect, completeProject, loseProject, releaseRetention, resumeProject } from '../commands.mjs';
+import { billAdvance, cancelEntry, closeProject, collect, completeProject, giveBack, loseProject, releaseRetention, reopenProject, resumeProject } from '../commands.mjs';
+import { CashDrawer, useShift } from './cash.mjs';
 import { MEANS, Steps, optionsOf, php, typed } from './common.mjs';
 
-export function CollectDialog({ ctx, run, project, owed, onClose }) {
+export function CollectDialog({ store, ctx, run, project, owed, onClose }) {
   const form = useForm({
     draft: `construction-collect-${project.id}`, initial: { amount: dec(owed).toFixed(2), withheld: '', method: 'Cheque', reference: '', date: ctx.businessDate },
     check: ({ amount, withheld }) => ({ amount: checkMoney(amount, { required: true }), withheld: checkMoney(withheld) }),
@@ -12,7 +13,8 @@ export function CollectDialog({ ctx, run, project, owed, onClose }) {
       onClose();
     },
   });
-  const { amount, withheld } = form.values;
+  const drawer = useShift(store, ctx);
+  const { amount, withheld, method } = form.values;
   const left = dec(owed).sub(typed(amount)).sub(typed(withheld));
   return html`<${Dialog} open title="Payment from the client" onClose=${onClose}><${Form} form=${form} submitLabel=${`Save the payment of ${php(typed(amount))}`} onCancel=${onClose}>
     <${MoneyInput} label="Amount received" big required ...${form.field('amount')} />
@@ -20,8 +22,31 @@ export function CollectDialog({ ctx, run, project, owed, onClose }) {
     <${Steps} label="What is left" rows=${[{ label: 'The client owes now', value: owed }, { label: left.cmp(0) < 0 ? 'More than is owed' : 'Left to pay after this', value: left.abs(), strong: true }]} />
     ${left.cmp(0) < 0 && html`<${Notice} tone="bad">This is more than the client owes. Lower the amount.<//>`}
     <${Choice} label="Paid by" required options=${optionsOf(MEANS)} ...${form.field('method')} />
+    <${CashDrawer} drawer=${drawer} means=${method} into />
     <${TextInput} label="Cheque or reference number" ...${form.field('reference')} />
     <${DateInput} label="Date received" required ...${form.field('date')} />
+  <//><//>`;
+}
+
+/** What the client paid above the contract. What is still owed comes off it first, and only the rest is paid out. */
+export function GiveBackDialog({ store, ctx, run, project, overpaid, owed, onClose }) {
+  const drawer = useShift(store, ctx);
+  const form = useForm({
+    initial: { amount: dec(overpaid).toFixed(2), method: 'BankTransfer', reference: '', date: ctx.businessDate },
+    check: ({ amount }) => ({ amount: checkMoney(amount, { required: true, min: '0.01' }) }),
+    submit: async (values) => {
+      await run(giveBack, { project: project.id, ...values }, { saved: ({ result }) => ({ title: `${php(values.amount)} given back to the client`, detail: result.paid > 0 ? `${php(result.paid)} was paid out.` : 'It came off what the client still owes. No money was paid out.' }) });
+      onClose();
+    },
+  });
+  const back = typed(form.values.amount);
+  const paid = back.sub(dec(owed)).max(dec(0));
+  return html`<${Dialog} open title="Give money back to the client" onClose=${onClose}><${Form} form=${form} submitLabel=${paid.isZero() ? 'Take it off what the client owes' : `Pay out ${php(paid)}`} onCancel=${onClose}>
+    <${MoneyInput} label="Amount to give back" hint=${`The client was billed ${php(overpaid)} too much.`} required ...${form.field('amount')} />
+    <${Steps} label="What is paid out" rows=${[dec(owed).cmp(0) > 0 && { label: 'Taken off what the client still owes', value: back.min(dec(owed)) }, { label: 'Paid out', value: paid, strong: true }]} />
+    ${!paid.isZero() && html`<${Choice} label="Paid by" required options=${optionsOf(MEANS)} ...${form.field('method')} /><${CashDrawer} drawer=${drawer} means=${form.values.method} />
+      <${TextInput} label="Cheque or reference number" ...${form.field('reference')} />`}
+    <${DateInput} label="Date" required ...${form.field('date')} />
   <//><//>`;
 }
 
@@ -52,6 +77,16 @@ export function CompleteDialog({ ctx, run, project, onClose }) {
   <//><//>`;
 }
 
+function releaseQuestion({ position: { retentionHeld, advanceLeft }, unbilled }, of) {
+  const taken = dec(retentionHeld).min(dec(advanceLeft));
+  const billed = php(dec(retentionHeld).sub(taken));
+  const body = [
+    taken.isZero() ? `The client is billed ${billed}, the whole retention held. This is done once.` : `The retention is ${php(retentionHeld)}. ${php(taken)} of it takes back what is left of the advance, so the client is billed ${billed}. This is done once.`,
+    unbilled > 0 ? `${php(unbilled)} of approved work is not billed yet, and cannot be billed after this.` : 'No extra work can be billed on this project after this.',
+  ];
+  return [{ title: 'Release the retention?', body: body.join(' '), confirmLabel: `Bill ${billed}`, danger: unbilled > 0 }, releaseRetention, of, { title: `Retention of ${php(retentionHeld)} released`, detail: taken.eq(dec(retentionHeld)) ? 'All of it went against the advance, so the client has nothing to pay for it.' : 'Record the payment when the client pays.' }];
+}
+
 /** The changes that need only a yes, and sometimes a reason. */
 export function useProjectSteps({ run, project, act }) {
   const ask = useConfirm();
@@ -61,8 +96,11 @@ export function useProjectSteps({ run, project, act }) {
   };
   const of = { project: project.id };
   return {
-    release: (held) => step({ title: 'Release the retention?', body: `The client is billed ${php(held)}, the whole retention held. This is done once.`, confirmLabel: `Bill ${php(held)}` }, releaseRetention, of, { title: `Retention of ${php(held)} billed`, detail: 'Record the payment when the client pays.' }),
-    close: step({ title: `Close ${project.name}?`, body: 'Nothing more can be posted to it after this.', confirmLabel: 'Close the project' }, closeProject, of, { title: `${project.name} is closed`, detail: 'Its figures stay in the reports.' }),
+    release: (summary) => step(...releaseQuestion(summary, of)),
+    close: ({ unbilled }) => step(unbilled > 0
+      ? { title: `Close ${project.name} without billing everything?`, body: `${php(unbilled)} of approved work was never billed. After this it is left out for good.`, confirmLabel: `Close it without the ${php(unbilled)}`, danger: true }
+      : { title: `Close ${project.name}?`, body: 'Nothing more can be posted to it after this.', confirmLabel: 'Close the project' }, closeProject, { ...of, leaveUnbilled: unbilled > 0 }, { title: `${project.name} is closed`, detail: 'Its figures stay in the reports. The owner can open it again.' }),
+    reopen: step({ title: `Open ${project.name} again?`, body: 'Billings, payments and costs can then be posted to it until it is closed again.', confirmLabel: 'Open it again', reason: 'Why is it opened again?' }, reopenProject, of, { title: `${project.name} is open again` }),
     lose: step({ title: 'The bid was not won?', body: 'The project moves to the closed list with its quotations.', confirmLabel: 'It was not won', danger: true, reason: 'Why was it not won?' }, loseProject, of, { title: `${project.name} is marked as not won` }),
     resume: step({ title: 'Go on with the work?', body: 'The project becomes ongoing again.', confirmLabel: 'Go on', reason: 'Why does the work go on?' }, resumeProject, of, { title: `${project.name} is ongoing again` }),
     cancel: (entry) => step({ title: `Cancel ${entry.number}?`, body: `${entry.description} of ${showDate(entry.date)}. An entry with the opposite amounts is posted today and both stay in the list.`, confirmLabel: 'Cancel it', danger: true, reason: 'Why is it cancelled?' }, cancelEntry, { entry: entry.id }, { title: `${entry.number} is cancelled`, detail: 'What the client owes is worked out again.' }),

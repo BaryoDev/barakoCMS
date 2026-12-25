@@ -88,6 +88,52 @@ for (const width of [360, 768, 1280]) {
   }
 }
 
+check('A reason typed in the moment the question appears is kept', async () => {
+  const page = await open();
+  await button(page, 'Void charge').waitFor();
+  const typed = await page.evaluate(async () => {
+    const shown = new Promise((resolve) => { new MutationObserver((_, watch) => { const box = document.querySelector('dialog[open] input'); if (box) { watch.disconnect(); resolve(box); } }).observe(document.body, { childList: true, subtree: true, attributes: true }); });
+    [...document.querySelectorAll('button')].find((one) => one.textContent === 'Void charge').click();
+    const box = await shown;
+    box.value = 'Wrong room';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((resolve) => { setTimeout(resolve, 300); });
+    return box.value;
+  });
+  assert.equal(typed, 'Wrong room');
+  await button(page, 'Void charge').last().click();
+  await page.getByText('Charge 000123 voided: Wrong room').first().waitFor();
+  await done(page);
+});
+
+check('A reason that is being typed stays while the page behind the question changes, and is gone when it is asked again', async () => {
+  const page = await open();
+  await page.evaluate(async () => {
+    const { ConfirmDialog } = await import('/shell/dialog.mjs');
+    const { html, render } = await import('/shell/ui.mjs');
+    const place = document.body.appendChild(document.createElement('div'));
+    // Every call hands over new objects, as a page that redraws does.
+    window.ask = (open, body) => render(html`<${ConfirmDialog} open=${open} title="Void it?" body=${body} confirmLabel="Void it" danger reason="Why is it voided?" onConfirm=${(given) => { window.given = given.reason; }} onClose=${() => {}}><p>${body}</p><//>`, place);
+    window.ask(true, 'One line waits');
+  });
+  const box = page.getByLabel('Why is it voided?');
+  await box.fill('Wrong');
+  for (const body of ['Two lines wait', 'Three lines wait']) {
+    await page.evaluate((text) => window.ask(true, text), body);
+    await page.getByText(body).first().waitFor();
+    await page.waitForTimeout(100);
+    await page.keyboard.type(' room');
+  }
+  assert.equal(await box.inputValue(), 'Wrong room room');
+  await button(page, 'Void it').click();
+  assert.equal(await page.evaluate(() => window.given), 'Wrong room room');
+  await page.evaluate(() => { window.ask(false, ''); });
+  await box.waitFor({ state: 'detached' });
+  await page.evaluate(() => { window.ask(true, 'Asked again'); });
+  assert.equal(await box.inputValue(), '');
+  await done(page);
+});
+
 check('Changes that come in a burst make a list read again once more, not once for each', async () => {
   const page = await open();
   const seen = await page.evaluate(async () => {

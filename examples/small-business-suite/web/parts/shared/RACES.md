@@ -6,18 +6,27 @@ void of the same payment.
 
 ## The turn
 
-An entry of the type `turn` (`Bill`, `Shift`, `After`) makes them wait for each other. Its states are Asked, Held, Done, and it is unique by `Bill`
-and by `Shift` while it is Asked. Every save that changes a bill, a sale or a drawer does this in one batch:
+An entry of the type `turn` (`Bill`, `Shift`, `After`) makes them wait for each other. Its states are Asked, Held, Done and Dropped, and it is unique by
+`Bill` and by `Shift` while it is Asked. Every save that changes a bill, a sale or a drawer does this in one batch:
 
 1. create the turn, and 2. `Take` it. The store lets one save at a time do this for the same bill or shift; the next one waits up to 5 seconds.
 3. its own steps. Their rules now read everything the save before it wrote, and they refuse when no turn is Held.
 4. `Done`.
 
-`After` is how many turns the command saw before it read the bill. When more were Done since, `Take` is refused with "Somebody else changed this at the
+`After` is how many turns the command saw before it read the bill, in any state. When more were asked for since, `Take` is refused with "Somebody else changed this at the
 same moment", because the amounts in the steps come from what was read. `run()` in `web/engine/run.mjs` then runs the command again, up to 6 times: it
 reads the new state and fits in, or says why it cannot. The person sees no error unless there is a reason. Nothing is changed by an attempt that lost.
 
 Without internet, or while something of this device still waits to be sent, `After` is left out: only the rules decide when it is sent.
+
+Only somebody who may use a shift may ask for a turn on it: its cashier, a supervisor or the owner (`own-drawer`).
+
+## A turn left behind
+
+A save asks and takes in one batch, so an Asked turn that anybody can see was never taken: somebody wrote only the first step by hand. It would stop
+every later save on that bill or drawer. When a save is refused because of it, `run()` and the sending of what waited on a device move it to Dropped
+(`web/engine/left-turns.mjs`) and try again. Dropping changes no money and
+no bill, and a turn that is Held or Done cannot be dropped. Two people who find the same one still wait for each other, because the turns of both are counted.
 
 Two steps for asking and taking are needed: the rules of a step are checked before the store waits, so the count has to be in the step after it.
 
@@ -45,14 +54,13 @@ The commands of the till and the hotel, and `collectOwed` in the books, are wrap
 the close of its shift, and two sales against one credit limit, sent at the same moment. One of the two is refused each time
 (`tests/pos-guards-server.test.mjs`).
 
-Still open: `supplierPayment`, `cashVoucher` and `bankDeposit` name a shift as well, but their rules do not ask for a turn yet. A cash voucher and the close
-of the same shift can still cross: tried on a running server, all 40 pairs sent at the same moment were both saved, while a close sent after the voucher was refused, and the count of the closed shift
-left the voucher out. To close it, in one change:
+`cashVoucher`, `bankDeposit` and `supplierPayment` and their voids take a turn on the shift too (`in-turn`, `void-in-turn`), but only when they name one: an office
+without shifts pays from its cash box and waits for nobody. `tests/books-race-server.test.mjs` sends each of them and the close of its shift at nearly the same
+moment, 40 times each on a running server. One of the two was refused every time. Before the rules were there, up to 39 of 40 pairs were both saved, and
+the count of the closed shift left the entry out.
 
-1. On Save and on Void of each, with `if` Shift notEmpty:
-   `{"kind":"count","contentType":"turn","where":"Shift={{Shift}}","state":"Held","op":"gt","value":"0"}`
-2. `onDrawer` around paySupplier and voidSupplierPayment in the stock, and payVoucher, depositToBank, voidVoucher and voidDeposit in the books.
-3. `inTurn` in the tests that write one of these by hand.
+`projectCost` and `projectEntry` do the same when they name a shift, that is for cash of a project that goes through a drawer
+(`tests/construction-race-server.test.mjs`).
 
 ## What it costs
 
@@ -73,5 +81,7 @@ each do not. More than about 30 on one drawer in the same second reach the 5 sec
 - A rule cannot see that a raw write skipped `After`, only that no turn was held. Rules that add up are still right then; amounts worked out from an old
   reading are checked only as far as a rule checks them.
 - A raw write may leave a turn Held. It is a finished save, so nobody waits for it, but a later raw write on that bill would find a turn that is not its own.
+- A server that was set up before Dropped existed needs `Lifecycle__AllowSelfTransition__turn__Drop=true`. Until then only another person than the one who
+  left the turn can drop it.
 - Check-in, check-out, cancel, no show and opening again are refused without a turn. Check-in, check-out and opening again find the booking through its `RoomTaken`,
   cancel and no show through `Key`, the booking's own id, which the caller sends and the rule compares with the booking's number.

@@ -1,0 +1,98 @@
+// The money of a job on the screens: terms that need a word, money given back after work was taken off, a closed job opened again, and a cost that needs approval.
+// Run: node tests/browser/construction-money.spec.mjs
+import assert from 'node:assert/strict';
+import { check, sampleWith } from './construction-browser.mjs';
+
+/** 224,000 with half in advance. Work for 112,000 is billed and all is paid; then 80 x 1,120 = 89,600 is taken off, so 22,400 is too much. */
+const SHRUNK = sampleWith(`
+  const step = (contentType, data) => ({ op: 'create', contentType, id: newId(), data });
+  await store.batch([step('staff', { Name: 'Owner', Position: 'Owner', UserId: users.find((user) => user.role === 'Owner').id }), step('staff', { Name: 'Site', Position: 'Site engineer', UserId: users.find((user) => user.role === 'Site engineer').id }),
+    step('taxSetting', { EffectiveFrom: '2020-01-01', VatRegistered: true, VatRate: 0.12, PricesIncludeVat: true, SeniorRate: 0.2, PwdRate: 0.2, ServiceRate: 0, RoomShare: 'OwnShare' })], { key: newId() });
+  await run(books.setUpChart, {});
+  const { id: project } = await run(commands.createProject, { name: 'Sample house' });
+  const sign = async (kind, items, terms = {}) => {
+    const made = await run(commands.createEstimate, { project, kind, items });
+    await run(commands.sendEstimate, { estimate: made.id });
+    await run(commands.acceptEstimate, { estimate: made.id, ...terms });
+    return made.items;
+  };
+  const [fill, wall] = await sign('Contract', [{ itemNo: 'A', division: 'Site works', description: 'Fill', unit: 'cu m', qty: 100, material: 1000 }, { itemNo: 'B', division: 'Masonry', description: 'Wall', unit: 'sq m', qty: 50, material: 2000 }], { retentionRate: 0.1, advanceRate: 0.5 });
+  await run(commands.billAdvance, { project });
+  await run(commands.billProgress, { project, percents: [{ item: fill, percent: 100 }] });
+  await run(commands.collect, { project, amount: 156800, method: 'BankTransfer' });
+  const [less] = await sign('Variation', [{ itemNo: 'C', division: 'Site works', description: 'Less fill', unit: 'cu m', qty: -80, material: 1000 }]);
+  await run(commands.billProgress, { project, percents: [{ item: wall, percent: 100 }, { item: less, percent: 100 }] });
+  const { id: next } = await run(commands.createProject, { name: 'Next house' });
+  const { id: quoted } = await run(commands.createEstimate, { project: next, items: [{ itemNo: 'A', division: 'Site works', description: 'Fill', unit: 'cu m', qty: 200, material: 1000 }] });
+  await run(commands.sendEstimate, { estimate: quoted });
+`);
+
+await check('construction-give-back', 'what the client paid too much is given back, and the project is closed and opened again', async (at) => {
+  const { button, box, sees, keep, main, dialog, closed, page, because, figure } = at;
+  await main.getByText('Sample house').first().click();
+  // After the last billing 35,840 of the advance is open and 13,440 of retention is held: 22,400 is too much.
+  await sees('The client was billed PHP 22,400.00 too much');
+  assert.equal(await figure('To give back to the client'), '22,400.00');
+  await keep('too-much');
+  await button('Work is finished').click();
+  await button('The work is finished', dialog).click();
+  await closed();
+  await button('Release the retention').click();
+  await sees(/PHP 13,440\.00 of it takes back what is left of the advance, so the client is billed PHP 0\.00/, dialog);
+  await keep('release');
+  await button('Bill PHP 0.00', dialog).click();
+  await closed();
+  await button('Give money back').click();
+  await sees('Paid out', dialog);
+  await keep('give-back');
+  await button('Pay out PHP 22,400.00', dialog).click();
+  await closed();
+  await page.getByRole('tab', { name: /Billings/ }).click();
+  await main.getByText(/Money given back to the client, Bank transfer/).first().click();
+  await keep('given-back');
+  await page.keyboard.press('Escape');
+  await closed();
+  await button('Close the project').click();
+  await button('Close the project', dialog).click();
+  await closed();
+  await button('Open it again').click();
+  await because('A bill came late');
+  await button('Open it again', dialog).click();
+  await closed();
+  await button('Close the project').waitFor();
+}, { business: 'sample', extra: SHRUNK });
+
+await check('construction-terms', 'an advance that the billings do not take back evenly is said while it is typed', async (at) => {
+  const { button, box, sees, keep, main, dialog, page } = at;
+  await main.getByText('Next house').first().click();
+  await button('Open the quotation').click();
+  await button('The client accepts').click();
+  await box('Advance payment').fill('15');
+  assert.equal(await dialog.getByText('The advance is not taken back evenly').count(), 0);
+  // 95% of 224,000 is 212,800; after a retention of 22,400 the billings hold 201,600.
+  await box('Advance payment').fill('95');
+  await sees('The advance is not taken back evenly', dialog);
+  await sees(/at least 11200\.00 comes off the retention/, dialog);
+  await keep('terms');
+  await page.keyboard.press('Escape');
+}, { business: 'sample', extra: SHRUNK });
+
+await check('construction-approval', 'cash above the limit asks for an approval and keeps what was typed', async (at) => {
+  const { box, button, sees, keep, page, dialog, main } = at;
+  await main.getByText('Sample house').first().waitFor();
+  await at.go('#construction-costs');
+  await box('Project').click();
+  await page.getByRole('option', { name: /Sample house/ }).first().click();
+  await box('What').fill('Gravel');
+  await box('Price of one').fill('2500');
+  await box('Paid from').selectOption({ label: 'Cash' });
+  await sees(/Above PHP 1,000\.00 in a day/);
+  await keep('large');
+  await button('Post the cost').click();
+  await sees(/Above PHP 1,000\.00 in a day/, dialog);
+  await box('Why?', dialog).fill('Paid at the gate');
+  await box('Approved by', dialog).selectOption({ label: 'Owner' });
+  await keep('approve');
+  await button('Approve and post', dialog).click();
+  await page.getByText('Gravel posted, PHP 2,500.00').waitFor();
+}, { role: 'Site engineer', business: 'sample', extra: SHRUNK });

@@ -28,10 +28,15 @@ export function useShift(store, ctx) {
   };
   const nameOf = (s) => (s.id === own?.id ? `${s.Drawer}, your own` : `${s.Drawer}, ${staff.rows.find((p) => p.id === s.Cashier)?.Name ?? 'no name'}`);
   const drawers = [...open.rows].sort((a, b) => (b.id === own?.id) - (a.id === own?.id)).map((s) => ({ id: s.id, name: nameOf(s) }));
-  return { shift, own, me: me ?? null, staff: staff.rows, open: open.rows, drawers: mayChoose ? drawers : [], choose, loading, error };
+  return { shift, own, me: me ?? null, staff: staff.rows, open: open.rows, drawers: mayChoose ? drawers : [], choose, loading, error, holds: store.can('create', 'shift') };
 }
 
+/** Whoever keeps the books never holds a drawer, so nothing is asked of them that they could not save. */
+const NotYours = () => html`<${Notice} title="A cashier records payments">Money from a guest or customer is recorded in a shift, also a cheque, a card or a bank transfer. A cashier with an open shift, a supervisor or the owner does it. Tell them the amount and the reference number.<//>`;
+
+/** `drawer.holds` is false for a role that may never open a shift. */
 export function NoShift({ drawer, navigate, children = 'Money can be taken only in a shift, so that each drawer can be counted.' }) {
+  if (!drawer.holds) return html`<${NotYours} />`;
   return html`<${Notice} tone="wait" title="You have no open shift" action=${html`<${Button} onClick=${() => navigate('hotel-shift')}>Open a shift<//>`}>${children}
     ${drawer.drawers.length > 0 && html`<${Stack} tight><span>Or take it into the drawer of somebody who works now:</span><${Row}>${drawer.drawers.map((d) => html`<${Button} key=${d.id} onClick=${() => drawer.choose(d.id)}>${d.name}<//>`)}<//><//>`}<//>`;
 }

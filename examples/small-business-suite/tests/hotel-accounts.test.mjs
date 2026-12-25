@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { CLERK, Hotel, OWNER, SUPERVISOR, day, refused } from './hotel-helper.mjs';
 import { ACCOUNTS, CODES } from '../web/parts/books/chart.mjs';
 import { customerAccounts, customerStatement, dayReport, shiftReport } from '../web/parts/hotel/reports.mjs';
+import { depositToBank, payVoucher } from '../web/parts/books/commands.mjs';
 import { run } from '../web/engine/run.mjs';
 
 const EXPENSE = ACCOUNTS.find((a) => a.Kind === 'Expense').Code;
@@ -120,11 +121,9 @@ test('A cash voucher and a bank deposit leave the drawer of the front desk', asy
   await hotel.pay(await hotel.book(), 1120);
   const cheque = await hotel.book({ rooms: ['102'] });
   await hotel.pay(cheque, 1120, { method: hotel.ids.Cheque, bank: 'Sample Bank', chequeNumber: '100' });
-  const paidBy = { BusinessDate: day(0), Period: day(0).slice(0, 7), Shift: hotel.ctx.shift };
-  const supplies = 'Supplies for the desk';
-  await keep(hotel, 'cashVoucher', { ...paidBy, Payee: 'Corner store', Purpose: supplies, PaidFrom: CODES.cash, Lines: [{ Account: EXPENSE, Amount: 250 }], Amount: 250 });
-  await keep(hotel, 'bankDeposit', { ...paidBy, FromAccount: CODES.cash, BankAccount: '1050', Amount: 800 });
-  await keep(hotel, 'bankDeposit', { ...paidBy, FromAccount: CODES.chequesOnHand, BankAccount: '1050', Amount: 1120 });
+  await run(hotel.store, payVoucher, { payee: 'Corner store', purpose: 'Supplies for the desk', account: EXPENSE, amount: 250 }, hotel.ctx);
+  await run(hotel.store, depositToBank, { from: 'Cash', amount: 800 }, hotel.ctx);
+  await run(hotel.store, depositToBank, { from: 'Cheque', amount: 1120 }, hotel.ctx);
   const report = await shiftReport(hotel.store, { shift: hotel.ctx.shift });
   // 1000 opening + 1120 paid - 250 voucher - 800 to the bank.
   assert.deepEqual([report.expected.cash, report.expected.cheque, report.takenOutCash, report.takenOut.length], [1070, 0, 1050, 3]);

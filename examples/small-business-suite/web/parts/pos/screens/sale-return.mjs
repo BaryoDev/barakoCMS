@@ -1,11 +1,11 @@
-import { html, Button, Checkbox, Choice, Dialog, Empty, Form, Panel, QuantityInput, Stack, TextInput, checkQuantity, dec, money, qty, useEffect, useForm, useState } from '../../../shell/kit.mjs';
+import { html, Button, Checkbox, Choice, Dialog, Empty, Form, Notice, Panel, QuantityInput, Stack, TextInput, checkQuantity, dec, money, qty, useEffect, useForm, useState } from '../../../shell/kit.mjs';
 import { returnGoods } from '../commands.mjs';
 import { leftOf } from '../commands/after-sale.mjs';
 import { Sums } from '../../hotel/screens/sums.mjs';
 import { anyApprover } from '../../hotel/screens/approver.mjs';
 import { ApprovalFields, approve, noApproval, withApproval } from './approve.mjs';
 import { SlipFields, checkSlip, moneyMethods } from './collect.mjs';
-import { above } from './common.mjs';
+import { above, named } from './common.mjs';
 import { returnNoted } from './noted.mjs';
 
 const wantedLines = (v) => Object.entries(v.back).filter(([, many]) => many && !checkQuantity(many) && above(many)).map(([line, many]) => ({ line, qty: many, damaged: Boolean(v.damaged[line]) }));
@@ -44,8 +44,8 @@ export function ReturnDialog({ store, ctx, run, staff, me, methods, data, onDone
       const names = lines.map(({ line, qty: many }) => `${qty(many)} ${data.lines.find((l) => l.id === line).Description}`).join(', ');
       const done = await run(withApproval(returnNoted, who.as), {
         sale: sale.id, reason, approvedBy: who.approvedBy, cashier: me?.id, by: me?.id, lines, refunds: [{ method: v.method, reference: v.reference.trim(), bank: v.bank.trim(), chequeNumber: v.chequeNumber.trim() }],
-        log: { action: 'Goods taken back', subject: `Sale ${sale.Number}`, reason, approved: 'Return', detail: names },
-      }, { saved: ({ result: r }) => ({ title: above(r.refunded) ? `Give back ${money(r.refunded, { currency: true })}` : 'Goods taken back', detail: [names, above(r.offAccount) && `${money(r.offAccount, { currency: true })} is taken off what the customer owes`, above(r.offBill) && `${money(r.offBill, { currency: true })} is taken off the bill of the room`].filter(Boolean).join('. ') + '.' }) });
+        log: { action: 'Goods taken back', subject: named('Sale', sale.Number), reason, approved: 'Return', detail: names },
+      }, { saved: ({ result: r }) => ({ title: above(r.refunded) ? `Give back ${money(r.refunded, { currency: true })}` : 'Goods taken back', detail: [names, above(r.offAccount) && `${money(r.offAccount, { currency: true })} is taken off what the customer owes`, above(r.offBill) && `${money(r.offBill, { currency: true })} is taken off the bill of the room`].filter(Boolean).join('. ') + ['.', ...r.warnings].join(' ') }) });
       onDone(done.result.id);
     },
   });
@@ -54,7 +54,7 @@ export function ReturnDialog({ store, ctx, run, staff, me, methods, data, onDone
   const refund = useRefund({ store, ctx, staff }, sale.id, wantedLines(v), method);
   if (open.length === 0) return html`<${Dialog} open title="Take goods back" onClose=${onClose}><${Empty} title="Everything came back already" /><//>`;
   const all = () => form.set({ back: Object.fromEntries(open.map(({ line, left }) => [line.id, left.toString()])) });
-  return html`<${Dialog} open title=${`Take goods back from ${sale.Number}`} onClose=${onClose}><${Form} form=${form} submitLabel=${refund.result && above(refund.result.refunded) ? `Give back ${money(refund.result.refunded)}` : 'Take the goods back'} onCancel=${onClose}><${Stack}>
+  return html`<${Dialog} open title=${`Take goods back from ${sale.Number ?? 'the new sale'}`} onClose=${onClose}><${Form} form=${form} submitLabel=${refund.result && above(refund.result.refunded) ? `Give back ${money(refund.result.refunded)}` : 'Take the goods back'} onCancel=${onClose}><${Stack}>
     <div><div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><strong>How many come back?</strong><${Button} onClick=${all}>Everything<//></div>
       ${open.map(({ line, left }) => html`<div key=${line.id} style=${row}><span><strong>${line.Description}</strong><br /><span class="hint">${qty(left)} ${line.Unit}, ${money(dec(line.LineTotal).div(dec(line.Qty)).round(2))} each as paid</span></span>
         <span><${QuantityInput} label=${`Come back: ${line.Description}`} hideLabel buttons max=${left.toString()} value=${v.back[line.id] ?? ''} onValue=${(many) => form.set({ back: { ...v.back, [line.id]: many } })} />
@@ -64,6 +64,7 @@ export function ReturnDialog({ store, ctx, run, staff, me, methods, data, onDone
     ${(!refund.result || above(refund.result.refunded)) && html`<${Choice} label="Money given back by" options=${offered.map((m) => ({ value: m.id, label: m.Name }))} ...${form.field('method')} /><${SlipFields} form=${form} method=${method} />`}
     ${refund.error && html`<p class="hint">${refund.error}</p>`}
     ${refund.result && html`<${Panel} title="What the customer gets"><${Sums} rows=${[['Paid for these goods', refund.result.total], above(refund.result.offAccount) && ['Taken off what is owed', dec(refund.result.offAccount).neg()], above(refund.result.offBill) && ['Taken off the bill of the room', dec(refund.result.offBill).neg()], ['Give back', refund.result.refunded, 'total']]} /><//>`}
+    ${refund.result?.warnings.map((text) => html`<${Notice} key=${text} tone="wait">${text}<//>`)}
     <${ApprovalFields} ...${{ store, ctx, staff, form }} />
   <//><//><//>`;
 }

@@ -4,7 +4,7 @@ import { ListTable } from '../../hotel/screens/list-table.mjs';
 import { PaperTable } from '../../hotel/screens/paper-table.mjs';
 import { ReportPrint, useDay, useDays } from '../../hotel/screens/report-kit.mjs';
 import { cashRows } from '../../hotel/screens/money-report.mjs';
-import { above, flat, plural, withoutVat } from './common.mjs';
+import { NO_NUMBER, above, flat, plural, withoutVat } from './common.mjs';
 import { overShortWords } from './shift-data.mjs';
 import { tillDay, tillSales } from './report-data.mjs';
 
@@ -21,7 +21,7 @@ function dayRows(v) {
 const paidRows = (v) => [...v.ways, ...(v.rest.isZero() ? [] : [['Paid earlier as deposits', v.rest]]), ['Sales', v.total, 'total']];
 /** Only what is over or short is added up here: the cash of one shift is mostly the opening cash of the next. */
 const shiftColumns = [
-  { key: 'number', title: 'Shift' }, { key: 'cashier', title: 'Cashier' }, { key: 'drawer', title: 'Drawer' }, { key: 'expected', title: 'Cash expected', type: 'money' }, { key: 'counted', title: 'Counted', type: 'money' },
+  { key: 'number', title: 'Shift', value: (r) => r.number ?? NO_NUMBER }, { key: 'cashier', title: 'Cashier' }, { key: 'drawer', title: 'Drawer' }, { key: 'expected', title: 'Cash expected', type: 'money' }, { key: 'counted', title: 'Counted', type: 'money' },
   { key: 'overShort', title: 'Over or short', type: 'money', total: true }, { key: 'state', title: 'Result', value: (d) => (d.state === 'Open' ? 'Still open' : overShortWords(d.overShort)) },
 ];
 

@@ -90,7 +90,7 @@ function Opened({ store, ctx, navigate, data, lists, shift, drawer, open }) {
   const next = nextStep(data, open, shift);
   return html`<${Screen} title=${booking.GuestName || guestName(customer)} sub=${`${named('Bill', booking.Number)}. ${rooms.length ? `Room ${rooms.join(', ')}. ` : ''}${stayText(booking.Arrival, booking.Departure)}`}
     more=${html`<span style=${{ alignSelf: 'center' }}><${BookingTag} state=${booking.state} /></span><${Button} icon="print" onClick=${() => open('print')}>Print bill<//>`}>
-    ${live && !shift && html`<${NoShift} drawer=${drawer} navigate=${navigate} />`}
+    ${(live || above(totals.balance)) && !shift && html`<${NoShift} drawer=${drawer} navigate=${navigate} />`}
     ${booking.state === 'InHouse' && booking.Departure < day && html`<${Notice} tone="wait" title=${`This guest was to leave on ${showDate(booking.Departure)}`} action=${html`<${Button} onClick=${() => open('dates')}>Extend the stay<//>`}>Extend the stay, or check them out.<//>`}
     ${live && booking.state === 'Reserved' && booking.Arrival < day && html`<${Notice} tone="wait" title=${`This guest was to arrive on ${showDate(booking.Arrival)}`} action=${html`<${Button} onClick=${() => open('noShow')}>Mark as no show<//>`}>Check them in if they are here.<//>`}
     ${live && above(totals.depositHeld) && above(totals.balance) && shift && html`<${Notice} tone="info" title=${`A deposit of ${money(totals.depositHeld, { currency: true })} is held for this guest`}

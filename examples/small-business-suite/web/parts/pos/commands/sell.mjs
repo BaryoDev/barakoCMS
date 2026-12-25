@@ -11,7 +11,7 @@ import { loadSale, openShiftOf, positionOf, settle, tenderSteps, withinCredit } 
 import { agreedCut, mayAgree } from './agreed.mjs';
 import { billSteps, checkRoom, offTheBill } from './room-charge.mjs';
 import { priceTicket, shopSettings } from './pricing.mjs';
-import { heedLayaways, letGo, putAside } from './set-aside.mjs';
+import { heedLayaways, letGo, letGoOfEnded, putAside } from './set-aside.mjs';
 
 export const TOO_MANY = 'This ticket has too many lines to save at once. Finish it as two tickets.';
 
@@ -81,6 +81,7 @@ async function complete(store, at, shift, input, { id, saved = null, before = ZE
   const agreed = await agreedCut(store, input, at, { sale: id, priced });
   const more = over ? [await creditApproval(store, input, at, { sale: id, ...over })] : [];
   await heedLayaways(store, { stocked, place, settings, levels, except: id });
+  const gone = levels.refuses ? await letGoOfEnded(store, stocked.map(({ item }) => item), place) : [];
 
   const head = saved ? [] : [newSale(at, shift, input, { Key: id, Kind: 'Sale', Location: place?.id })];
   const use = priced.basic ? [create('basicGoodsUse', at.id(), { Sale: id, IdNumber: priced.basic.id, Week: priced.basic.week, Amount: stored(priced.basic.amount) })] : [];
@@ -94,7 +95,7 @@ async function complete(store, at, shift, input, { id, saved = null, before = ZE
     ...account, Customer: input.customer, CustomerName: input.customerName, Approval: more[0]?.id, ...(saved && deliveryOf(input)),
   });
   const result = { id, sale: id, total: stored(priced.total), change: stored(sumOf(paid, 'change')), onAccount: stored(credit), approval: agreed.id ? { id: agreed.id, by: agreed.by } : null, warnings: [...priced.warnings, ...levels.warnings] };
-  return command(at, [...agreed.steps, ...more, ...head, ...use, ...tenders, ...billSteps(at, shift, tenders, id), ...lines, finish], result, TOO_MANY);
+  return command(at, [...gone, ...agreed.steps, ...more, ...head, ...use, ...tenders, ...billSteps(at, shift, tenders, id), ...lines, finish], result, TOO_MANY);
 }
 
 /** What a sale on account keeps besides its payment. The place makes two sales at the same moment collide, so the limit is checked one sale at a time. */

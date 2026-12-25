@@ -63,14 +63,15 @@ async function readSupplier(store, ctx, id) {
   const { rows, seesMoney } = await readSuppliers(store, ctx);
   const supplier = rows.find((r) => r.id === id);
   if (!supplier) return null;
-  const [orders, receipts, statement, payments, methods] = await Promise.all([
-    readOrders(store, ['Draft', 'Approved', 'Closed', 'Cancelled']), readReceipts(store, { Supplier: id }), ...(seesMoney ? [supplierStatement(store, { supplier: id }), listAll(store, 'supplierPayment', { where: { Supplier: id } }), listAll(store, 'payMethod')] : []),
+  const [orders, receipts, statement, payments, methods, shifts] = await Promise.all([
+    readOrders(store, ['Draft', 'Approved', 'Closed', 'Cancelled']), readReceipts(store, { Supplier: id }), ...(seesMoney ? [supplierStatement(store, { supplier: id }), listAll(store, 'supplierPayment', { where: { Supplier: id } }), listAll(store, 'payMethod'), store.can('read', 'shift') ? listAll(store, 'shift', { state: 'Open' }) : []] : []),
   ]);
   const numbers = new Map(receipts.rows.map((r) => [r.id, r.Number]));
   const named = new Map((methods ?? []).map((m) => [m.id, m.Name]));
+  const open = new Set((shifts ?? []).map((shift) => shift.id));
   return {
     supplier, seesMoney, orders: orders.rows.filter((o) => o.Supplier === id), receipts: receipts.rows, statement, methods,
-    payments: payments?.map((p) => ({ ...p, how: named.get(p.Method) ?? METHOD_KINDS[p.MethodKind] ?? p.MethodKind, mark: p.ChequeNumber || p.Reference || '', forBill: numbers.get(p.Receipt) ?? '' })), capped: Boolean(orders.capped || receipts.capped || statement?.capped || payments?.capped),
+    payments: payments?.map((p) => ({ ...p, isOpen: p.state === 'Posted' && (p.Shift ? open.has(p.Shift) : p.BusinessDate === ctx.businessDate), how: named.get(p.Method) ?? METHOD_KINDS[p.MethodKind] ?? p.MethodKind, mark: p.ChequeNumber || p.Reference || '', forBill: numbers.get(p.Receipt) ?? '' })), capped: Boolean(orders.capped || receipts.capped || statement?.capped || payments?.capped),
   };
 }
 
@@ -127,9 +128,8 @@ function Payments({ store, ctx, run, payments }) {
     await go(() => run(voidSupplierPayment, { payment: p.id, reason: yes.reason }, { saved: `Payment ${p.Number} is void` }));
   };
   const may = store.can('transition', 'supplierPayment', 'Void');
-  const isOfToday = (p) => p.state === 'Posted' && p.BusinessDate === ctx.businessDate;
-  const canUndo = (p) => may && isOfToday(p);
-  return html`${!may && payments.some(isOfToday) && html`<p class="hint">Only the owner or a supervisor can void a payment, on the day it was made.</p>`}<${ShortTable} caption="Payments" rows=${payments} sort="-Number" empty=${{ title: 'Nothing was paid yet', body: 'Payments to this supplier are listed here.' }}
+  const canUndo = (p) => may && p.isOpen;
+  return html`${!may && payments.some((p) => p.isOpen) && html`<p class="hint">Only the owner or a supervisor can void a payment: one from a drawer while its shift is open, any other on the day it was made.</p>`}<${ShortTable} caption="Payments" rows=${payments} sort="-Number" empty=${{ title: 'Nothing was paid yet', body: 'Payments to this supplier are listed here.' }}
     columns=${[{ key: 'Number', title: 'Payment' }, { key: 'BusinessDate', title: 'Day', type: 'date' }, { key: 'state', title: 'Status', value: (p) => (p.state === 'Posted' ? 'Paid' : 'Void'), render: (p) => html`<${StatusTag} tone=${p.state === 'Posted' ? 'good' : 'neutral'}>${p.state === 'Posted' ? 'Paid' : 'Void'}<//>` }, { key: 'how', title: 'Paid by' }, { key: 'mark', title: 'Reference' }, { key: 'forBill', title: 'For delivery' }, { key: 'Note', title: 'Note', value: (p) => p.VoidReason || p.Note || '', wrap: true }, { key: 'Amount', title: 'Amount', type: 'money' },
       payments.some(canUndo) && { key: 'do', title: 'Correct', sort: false, value: () => '', render: (p) => canUndo(p) && html`<${Button} danger busy=${busy} onClick=${() => undo(p)}>Void<//>` }].filter(Boolean)} />`;
 }

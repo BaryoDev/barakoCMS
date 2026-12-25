@@ -5,6 +5,7 @@ import { dayText, fail, listAll } from './common.mjs';
 export async function taxTable(store) {
   const settings = await listAll(store, 'taxSetting');
   return {
+    of: (id) => settings.find((setting) => setting.id === id),
     on(day) {
       return rateOf(settings, day) ?? fail(`No tax and discount rates are set for ${dayText(day)}. Add them in Setup, Tax and discounts.`);
     },

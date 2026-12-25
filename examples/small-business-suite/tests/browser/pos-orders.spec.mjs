@@ -150,3 +150,26 @@ await run('room', 'a sale is charged to a room and is on the bill of the guest',
   assert.match(await text(), /From the till, with VAT on its own slip/);
   await keep('bill');
 }, { business: 'hotel', role: 'Front desk' });
+
+await run('warned', 'the cashier is told before and after giving back more cash than the drawer holds', async (shop) => {
+  const { main, dialog, keep, scan, button, box, sees, closed } = shop;
+  await scan('150*RIC-01');
+  await linesOf(main).first().waitFor();
+  await button(/^Pay/, main).click();
+  await dialog.getByRole('radio', { name: 'GCash' }).check();
+  await box('Reference number', dialog).fill('GC777');
+  await dialog.getByRole('button', { name: /^(Finish|Receive|Add)/ }).first().click();
+  await closed();
+  await button('Open this sale').click();
+  await sees('What was sold');
+  await button('Take goods back').click();
+  await button('Everything', dialog).click();
+  await box('Why does it come back?', dialog).fill('Wrong rice');
+  await dialog.getByRole('radio', { name: 'Cash', exact: true }).check();
+  await sees(/more cash went out of this drawer than was in it/, dialog);
+  await keep('warned');
+  await box('Approved by', dialog).selectOption({ index: 1 });
+  await button(/^Give back/, dialog).click();
+  await closed();
+  await sees(/more cash went out of this drawer than was in it/, shop.page);
+});

@@ -55,6 +55,7 @@ await check('books-no-vat-report', 'the VAT summary says on which days the busin
   const to = await box('To').inputValue();
   await box('From').fill(to);
   await sees('Not registered for VAT on these days');
+  assert.equal(await main.getByText('VAT charged to customers and VAT paid to suppliers.').count(), 0, 'Nothing is said that is not so for this business.');
   assert.doesNotMatch(await text(), /VAT charged to customers PHP/);
   await keep('none');
   await page.getByRole('button', { name: 'Print' }).first().click();

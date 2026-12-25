@@ -2,6 +2,7 @@ import { html, Screen, Button, Checkbox, Columns, DataTable, DateInput, Dialog, 
 import { acceptEstimate, declineEstimate, dropEstimate, removeItem, reviseEstimate, sendEstimate } from '../commands.mjs';
 import { estimateSheet } from '../reports.mjs';
 import { copyLeft } from '../commands/estimate-copies.mjs';
+import { advanceNotice } from '../commands/estimates.mjs';
 import { Bar, EstimateTag, Steps, isMine, php, rateOf } from './common.mjs';
 import { RatesDialog } from './estimate-form.mjs';
 import { copyRest, priceSteps } from './estimate-steps.mjs';
@@ -47,10 +48,12 @@ function AcceptDialog({ ctx, run, sheet, onClose, onSaved }) {
     check: ({ retention, advance, recovery }) => ({ retention: checkQuantity(retention, { min: 0, max: 100, places: 2 }), advance: checkQuantity(advance, { min: 0, max: 100, places: 2 }), recovery: checkQuantity(recovery, { min: 0, max: 100, places: 2 }) }),
     submit: async ({ date, retention, advance, same, recovery, startDate, targetDate }) => {
       const terms = isContract ? { retentionRate: rateOf(retention), advanceRate: rateOf(advance), recoveryRate: same ? undefined : rateOf(recovery), startDate: startDate || undefined, targetDate: targetDate || undefined } : {};
-      const { result } = await run(acceptEstimate, { estimate: sheet.id, date, ...terms }, { saved: { title: isContract ? `The contract of ${php(sheet.totals.total)} is signed` : `${sheet.title} is part of the contract`, detail: isContract ? 'The project is ongoing. Costs and billings can be posted to it.' : 'Its work items are in the next billing.' } });
+      const { result } = await run(acceptEstimate, { estimate: sheet.id, date, ...terms }, { saved: (done) => ({ title: isContract ? `The contract of ${php(sheet.totals.total)} is signed` : `${sheet.title} is part of the contract`, detail: [isContract ? 'The project is ongoing. Costs and billings can be posted to it.' : 'Its work items are in the next billing.', ...(isContract ? [] : done.result.warnings)].join(' ') }) });
       onSaved(result);
     },
   });
+  const { retention, advance, recovery, same } = form.values;
+  const notice = isContract && advanceNotice(sheet.totals.total, { RetentionRate: rateOf(retention), AdvanceRate: rateOf(advance), RecoveryRate: rateOf(same ? advance : recovery) });
   const percent = (name, label, hint) => html`<${QuantityInput} label=${label} hint=${hint} unit="%" places=${2} max=${100} ...${form.field(name)} />`;
   return html`<${Dialog} open title=${isContract ? 'The client accepts' : 'The client accepts the change'} onClose=${onClose}><${Form} form=${form} submitLabel=${isContract ? 'Sign the contract' : 'Add it to the contract'} onCancel=${onClose}>
     <p>${sheet.title}, <strong>${php(sheet.totals.total)}</strong></p>
@@ -58,6 +61,7 @@ function AcceptDialog({ ctx, run, sheet, onClose, onSaved }) {
     ${isContract && html`${percent('retention', 'Retention', 'The share of each billing the client keeps until the work is finished.')}
       ${percent('advance', 'Advance payment', 'The share of the contract paid before the work starts. Empty means none.')}
       ${dec(rateOf(form.values.advance)).isZero() ? null : html`<${Checkbox} label="Take back the same share from each billing" ...${form.field('same')} />${!form.values.same && percent('recovery', 'Taken back from each billing', '')}`}
+      ${notice && html`<${Notice} tone="wait" title="The advance is not taken back evenly">${notice}<//>`}
       <${DateInput} label="Work starts on" ...${form.field('startDate')} /><${DateInput} label="Should be finished by" min=${form.values.startDate} ...${form.field('targetDate')} />`}
   <//><//>`;
 }

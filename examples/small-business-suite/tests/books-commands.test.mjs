@@ -236,9 +236,10 @@ test('A clerk pays out a large amount only with the approval of a supervisor, wh
 });
 
 test('Days of a closed month that are not in the books are listed, marked as closed', async () => {
-  const business = await newBusiness({ date: '2026-02-03' });
+  const business = await newBusiness({ date: '2026-01-05' });
   await business.store.batch([journalOf([[CODES.cash, 5, 0], [CODES.otherIncome, 0, 5]], { date: '2026-01-05' })]);
   const { project } = await signedProject(business);
+  business.at('2026-02-03');
   await business.do(addCost, { project, kind: 'Material', description: 'Cement', qty: 1, rate: 500, paidFrom: 'Cash', date: '2026-01-20' });
   await business.do(books.closeMonth, { period: '2026-01' });
   await business.do(addCost, { project, kind: 'Material', description: 'Sand', qty: 1, rate: 200, paidFrom: 'Cash' });

@@ -55,9 +55,13 @@ await check('books-drawer-voucher', 'cash paid out comes from the own drawer, or
   assert.equal(await drawer.locator('option:checked').innerText(), 'No drawer');
   await box('Paid from').selectOption('1050');
   await drawer.waitFor({ state: 'detached' });
+  await box('Date').waitFor();
   await box('Paid from').selectOption('1010');
   await drawer.selectOption({ label: THEIRS });
   await sees('It is counted in the shift of this person. Tell them.');
+  // The report of a shift counts one day, so its money cannot carry another date.
+  await sees(/the day of the shift\. If the paper has another date, write it in the reference/);
+  assert.equal(await main.getByLabel('Date', { exact: true }).count(), 0);
   await keep('supervisor');
   await saveVoucher(at);
   await go('#books-deposits');
@@ -104,3 +108,42 @@ await check('books-drawer-payment', 'a payment of an account goes into the own d
   await closed();
   assert.equal(await cashThere(at), start + 100);
 }, { business: 'shop', role: 'Cashier', start: 'pos-shift' });
+
+await check('books-drawer-keeper', 'a bookkeeper reads beforehand who records a payment of a customer', async (at) => {
+  const { sees, go, keep, main } = at;
+  await go('#books-receivables');
+  await sees('Owed to the business');
+  await main.locator('tbody tr').first().getByRole('button').first().click();
+  await sees('Not paid yet');
+  await sees('A cashier records payments');
+  await sees(/also a cheque, a card or a bank transfer\. A cashier with an open shift, a supervisor or the owner does it/);
+  assert.equal(await main.getByRole('button', { name: /Receive a payment|Open a shift/ }).count(), 0);
+  await keep('keeper');
+}, { business: 'shop', role: 'Bookkeeper', start: 'books-receivables' });
+
+await check('books-drawer-keeper-hotel', 'a bookkeeper reads on the bill of a guest who takes the payment', async (at) => {
+  const { sees, go, keep, main } = at;
+  await go('#hotel-bookings');
+  await main.locator('tbody tr').filter({ hasText: 'In house' }).first().getByRole('button').first().click();
+  await sees('Left to pay');
+  await sees('A cashier records payments');
+  assert.equal(await main.getByRole('button', { name: /Take payment|Take deposit|Open a shift/ }).count(), 0);
+  await keep('bill');
+  await go('#hotel-shift');
+  await sees('A cashier records payments');
+  await sees('Earlier shifts');
+  assert.equal(await main.getByRole('button', { name: /Open the shift/ }).count(), 0);
+  await keep('shift');
+}, { business: 'hotel', role: 'Bookkeeper', start: 'hotel-bookings' });
+
+await check('books-drawer-keeper-project', 'a bookkeeper still records what a client pays for a project', async (at) => {
+  const { sees, go, keep, main, button, dialog } = at;
+  await go('#books-receivables');
+  await sees('Owed to the business');
+  await main.locator('tbody tr').first().getByRole('button').first().click();
+  await sees('Not paid yet');
+  assert.equal(await main.getByText('A cashier records payments').count(), 0);
+  await button('Receive a payment').click();
+  await sees('Amount to pay', dialog);
+  await keep('project');
+}, { role: 'Bookkeeper', start: 'books-receivables' });

@@ -32,7 +32,7 @@ async function withoutVat(context, site) {
   });
 }
 
-async function openShop(browser, site, name, width, { role, business, vat }) {
+async function openShop(browser, site, name, width, { role, business, vat, start }) {
   const context = await browser.newContext({ viewport: { width, height: width < 700 ? 844 : 900 }, timezoneId: 'Asia/Manila', hasTouch: width < 700, isMobile: width < 700 });
   if (business === 'hotel') await addTill(context, site);
   if (!vat) await withoutVat(context, site);
@@ -46,9 +46,10 @@ async function openShop(browser, site, name, width, { role, business, vat }) {
   const dialog = page.getByRole('dialog').last();
   let step = 0;
   const picture = (label) => process.env.SHOTS && page.getByRole('dialog').count().then((open) => page.screenshot({ path: `${process.env.SHOTS}/${name}-${width}-${label}.png`, fullPage: !open }));
-  await page.goto(`${site.url}/index.html#pos-sell`);
+  await page.goto(`${site.url}/index.html#${start}`);
   const box = page.getByRole('combobox', { name: 'Scan or type an item' });
-  await box.waitFor({ timeout: 90000 }).catch(async (error) => { throw new Error(`The shop did not open. The part says: ${await page.evaluate(() => import('./parts/pos/index.mjs').then(() => 'nothing', (e) => e.message))}`, { cause: error }); });
+  // Not everybody may sell, so another first page is ready when it has a heading.
+  await (start === 'pos-sell' ? box : main.getByRole('heading', { level: 1 })).waitFor({ timeout: 90000 }).catch(async (error) => { throw new Error(`The shop did not open. The part says: ${await page.evaluate(() => import('./parts/pos/index.mjs').then(() => 'nothing', (e) => e.message))}`, { cause: error }); });
   return {
     page, main, dialog, problems, picture, width, scanBox: box,
     keep: async (label) => {
@@ -70,13 +71,13 @@ async function openShop(browser, site, name, width, { role, business, vat }) {
 }
 
 /** Runs the steps on the sample shop, once on a desk screen and once on a phone. The page must report no fault of its own. */
-export async function check(name, title, steps, { role = 'Cashier', business = 'shop', vat = true } = {}) {
+export async function check(name, title, steps, { role = 'Cashier', business = 'shop', vat = true, start = 'pos-sell' } = {}) {
   const site = await serve({});
   const browser = await chromium.launch();
   await Promise.all(WIDTHS.map(async (width) => {
     let shop = null;
     try {
-      shop = await openShop(browser, site, name, width, { role, business, vat });
+      shop = await openShop(browser, site, name, width, { role, business, vat, start });
       await steps(shop);
       assert.deepEqual(shop.problems, []);
       console.log(`ok   ${title} at ${width} px`);

@@ -1,13 +1,14 @@
 // Charges on a bill: adding, voiding, correcting, discounting and moving them to another bill.
 import {
-  amountFrom, command, countFrom, dayOf, dec, fail, getBooking, getOne, isBlank, listAll, loadFolio, mustBe, numberFrom, peso, reasonOf, stored, sumOf, today,
+  addDays, amountFrom, command, countFrom, dayOf, dec, fail, getBooking, getOne, isBlank, listAll, loadFolio, mustBe, numberFrom, peso, reasonOf, stored, sumOf,
+  today,
 } from './common.mjs';
 import { DISCOUNT_FIELDS, choiceOf, chooseDiscount, discountFields, discountsOf, discountWord, isByLaw, lowest, plainLine } from './discounts.mjs';
 import { isReversal, lineFacts, newLine, replacement, reversedIds, standing, undoLine, withRates } from './lines.mjs';
 import { approval, billOf, lowerPrice, note } from './approvals.mjs';
 import { agreedDiscount, priceAll } from './booking.mjs';
-import { chargeNamed, isDeduction, vatShare } from './deductions.mjs';
-import { rateOfNight } from './rooms.mjs';
+import { chargeNamed, isDeduction, madeFrom, vatShare } from './deductions.mjs';
+import { rateOfNight, staffOf } from './rooms.mjs';
 import { taxTable } from './tax.mjs';
 
 const KINDS = ['Room', 'ExtraBed', 'ExtraBreakfast', 'LateCheckOut', 'Item', 'Function', 'Package', 'Restaurant', 'Other', 'Deduction'];
@@ -80,7 +81,7 @@ const PRICED = {
   },
   async LateCheckOut(store, input, folio, ctx) {
     const typedPrice = priceTyped(input);
-    const listed = typedPrice ? null : await latePrice(store, folio, ctx);
+    const listed = typedPrice ? null : await latePrice(store, input, folio, ctx);
     return { line: { Description: input.description || TITLES.LateCheckOut, UnitPrice: notBelowZero(typedPrice ?? listed) } };
   },
 };
@@ -115,13 +116,15 @@ const notBelowZero = (price) => (price.cmp(0) < 0 ? fail('A price cannot be belo
 
 const manilaTime = (instant) => new Date(new Date(instant).getTime() + 8 * 3600000).toISOString().slice(11, 16);
 
-/** The share of the last night's price the house rules ask for, and the whole price once the late hours are over. */
-async function latePrice(store, folio, ctx) {
+/** The share of the last night's price the house rules ask for, and the whole price once the late hours are over. Without a room named, it is for all of them. */
+async function latePrice(store, input, folio, ctx) {
   const [business] = await listAll(store, 'business', { limit: 1 });
-  const last = standing(folio.lines).filter((l) => l.Kind === 'Room').at(-1);
-  if (!business?.LateRate || !last) fail('Write the price for the late check-out.', 'unitPrice');
-  const tooLate = business.LateUntil && dayOf(ctx.now) >= today(ctx) && manilaTime(ctx.now) > business.LateUntil;
-  return dec(last.UnitPrice).mul(tooLate ? 1 : business.LateRate).round(2);
+  const rooms = standing(folio.lines).filter((l) => l.Kind === 'Room' && l.Night);
+  const last = rooms.map((l) => l.Night).sort().at(-1);
+  const late = rooms.filter((l) => l.Night === last && (isBlank(input.room) || l.Room === input.room));
+  if (!business?.LateRate || late.length === 0) fail('Write the price for the late check-out.', 'unitPrice');
+  const [now, until] = [`${dayOf(ctx.now)} ${manilaTime(ctx.now)}`, `${addDays(last, 1)} ${business.LateUntil}`];
+  return sumOf(late, 'UnitPrice').mul(business.LateUntil && now > until ? 1 : business.LateRate).round(2);
 }
 
 async function lineAndFolio(store, input) {
@@ -143,12 +146,24 @@ export async function voidCharge(store, input, ctx) {
   const { line, folio } = await lineAndFolio(store, input);
   const reason = reasonOf(input, 'voiding this charge');
   const who = await approval(store, input, ctx, 'Voiding a charge');
-  const gone = [line, extraGuestsOf(folio, line)].filter(Boolean);
+  const charged = [line, extraGuestsOf(folio, line)].filter(Boolean);
+  const off = madeFrom(folio.lines, charged);
+  const gone = [...charged, ...off];
   const steps = [
     ...gone.flatMap((l) => undoLine(l, ctx, reason)),
     note(ctx, { action: 'Charge voided', ...billOf(folio.booking), detail: `${line.Description}: ${peso(sumOf(gone, 'LineTotal'))}`, reason }, who),
   ];
-  return command(ctx, steps, { id: line.id, line: line.id, booking: line.Booking, reversed: steps[0].op === 'create' });
+  const warnings = [...off.map((l) => `The deduction ${l.Description} of ${amountOff(l)} was made from this charge, so it was taken off too.`), ...leftBehind(folio, gone)];
+  return command(ctx, steps, { id: line.id, line: line.id, booking: line.Booking, reversed: steps[0].op === 'create', warnings });
+}
+
+const amountOff = (line) => peso(dec(line.LineTotal).abs());
+
+/** A deduction of the whole bill does not say which charge it was for, so the clerk has to. */
+function leftBehind(folio, gone) {
+  if (gone.every(isDeduction)) return [];
+  const whole = standing(folio.lines).filter((l) => isDeduction(l) && !l.Sale && isBlank(l.TakenFrom) && !gone.includes(l));
+  return whole.map((l) => `The deduction ${l.Description} of ${amountOff(l)} stays on this bill. If it was for this charge, void it too.`);
 }
 
 export async function correctCharge(store, input, ctx) {
@@ -247,7 +262,7 @@ export async function applyDiscount(store, input, ctx) {
 async function offerTo(store, line, discounts, setting) {
   const plain = plainLine(lineFacts(line));
   if (discounts.length === 0) return { line: { ...plain, DiscountKind: 'None' }, won: null, amounts: [] };
-  const offers = discounts.map((d) => ({ kind: d.kind, fields: discountFields(d, line.Kind, setting) })).filter((offer) => offer.fields);
+  const offers = discounts.map((d) => ({ kind: d.kind, fields: discountFields(d, line, setting) })).filter((offer) => offer.fields);
   if (offers.length === 0) return { line: lineFacts(line), won: null, amounts: [] };
   const had = line.DiscountKind ?? 'None';
   if (had !== 'None' && discounts.every((d) => isByLaw(d.kind) !== isByLaw(had))) {
@@ -259,7 +274,7 @@ async function offerTo(store, line, discounts, setting) {
 const sameDiscount = (line, next) => DISCOUNT_FIELDS.filter((name) => name !== 'ApprovedBy').every((name) => String(line[name] ?? blankOf(name)) === String(next[name] ?? blankOf(name)));
 const blankOf = (name) => (name === 'DiscountKind' ? 'None' : '');
 
-/** Moves charges to another bill: taken back here, posted there, with the same price and discount. */
+/** Moves charges to another bill: taken back here, posted there, with the same price and discount. The deductions made from them go along. */
 export async function transferCharge(store, input, ctx) {
   const reason = reasonOf(input, 'moving this charge');
   const ids = Array.isArray(input.lines) ? input.lines : [input.line];
@@ -274,6 +289,19 @@ export async function transferCharge(store, input, ctx) {
     // Giving up a night takes its charge off its own bill only, so a night to come has to stay there.
     if (line.RoomNight && line.Night >= today(ctx) && dayOf(ctx.now) <= line.Night) fail('A night that is still to come stays on its own bill. Move it once it is over.', 'line');
   }
-  const steps = lines.flatMap((line) => [...undoLine(line, ctx, reason), replacement(line, ctx, { Booking: target.id, TakenFrom: null })]);
-  return command(ctx, steps, { id: target.id, booking: folio.booking.id, toBooking: target.id, lines: lines.length }, TOO_MANY);
+  const chosen = folio.lines.filter((line) => ids.includes(line.id));
+  const gone = [...chosen, ...madeFrom(folio.lines, chosen)];
+  const moved = new Map();
+  for (const line of [...gone.filter((l) => !isDeduction(l)), ...gone.filter(isDeduction)]) moved.set(line.id, replacement(line, ctx, { Booking: target.id, TakenFrom: moved.get(line.TakenFrom)?.id ?? null }));
+  const steps = [...gone.flatMap((line) => undoLine(line, ctx, reason)), ...moved.values(), ...await movedNotes(store, input, ctx, { folio, target, gone, reason })];
+  return command(ctx, steps, { id: target.id, booking: folio.booking.id, toBooking: target.id, lines: gone.length, warnings: leftBehind(folio, gone) }, TOO_MANY);
+}
+
+/** One note for each of the two bills, because either of them can be the one that somebody asks about. */
+async function movedNotes(store, input, ctx, { folio, target, gone, reason }) {
+  const who = gone.some(isDeduction) ? await approval(store, input, ctx, 'Moving a deduction to another bill') : { staff: await staffOf(store, ctx) };
+  const what = `${gone.map((line) => line.Description).join(', ')}: ${peso(sumOf(gone, 'LineTotal'))}`;
+  const [from, to] = [billOf(folio.booking), billOf(target)];
+  const one = (bill, detail) => note(ctx, { action: 'Charge moved', ...bill, detail, reason }, who);
+  return [one(from, `${what}, to ${to.subject}`), one(to, `${what}, from ${from.subject}`)];
 }

@@ -209,3 +209,19 @@ test('An approval is good for one shift of one day, and only the cashier or who 
   await assert.rejects(use(good, { BusinessDate: '2026-07-12' }), /for today/);
   await use(good);
 });
+
+test('Sales that waited on a device are sent although somebody left a turn on the drawer meanwhile', async () => {
+  const { server, shop, first, shift: closed } = await soldWhileClosed();
+  const shift = (await first.does(till.openShift, { drawer: 'Front', cashier: shop.staff.Cashier, openingCash: 0 })).result.id;
+  const [rice] = await first.store.list('item');
+  await moveToShift(first.store, { from: closed, to: shift, reason: '' });
+  server.down = true;
+  await first.store.list('sale');
+  for (let i = 0; i < 2; i++) await first.does(till.sell, { lines: [{ item: rice.id, qty: 1 }], payments: [{ method: shop.methods.Cash }] }, { shift });
+  server.down = false;
+  server.store.user = luis;
+  await server.store.batch([{ op: 'create', contentType: 'turn', id: id(), data: { Shift: shift } }], { key: id() });
+  await first.store.sync();
+  assert.deepEqual(first.store.queue(), []);
+  assert.equal((await soldOn(server)).filter((sold) => sold.shift === shift).length, 4);
+});

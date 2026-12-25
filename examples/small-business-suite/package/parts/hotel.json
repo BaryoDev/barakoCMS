@@ -995,6 +995,61 @@
      "message": "A charge is written down on the day it is made. Check the date of this device."
     },
     {
+     "name": "day-of-the-charge",
+     "when": "Save",
+     "let": [
+      {"kind": "field", "ref": "{{RoomNight}}", "contentType": "roomNight", "field": "Night", "as": "night"}
+     ],
+     "all": [
+      {"kind": "field", "field": "BusinessDate", "op": "eq", "value": "{{MadeOn}}", "if": [{"kind": "field", "field": "RoomNight", "op": "empty", "value": ""}]},
+      {"kind": "field", "field": "BusinessDate", "op": "eq", "value": "{{MadeOn}}", "if": [{"kind": "field", "field": "RoomNight", "op": "notEmpty", "value": ""}, {"kind": "field", "field": "let.night", "op": "lte", "value": "{{MadeOn}}"}]},
+      {"kind": "field", "field": "BusinessDate", "op": "eq", "value": "{{let.night}}", "if": [{"kind": "field", "field": "RoomNight", "op": "notEmpty", "value": ""}, {"kind": "field", "field": "let.night", "op": "gt", "value": "{{MadeOn}}"}]}
+     ],
+     "message": "A charge belongs to the day it is made, or to the night it is for when that is still to come."
+    },
+    {
+     "name": "moves-to-an-open-bill",
+     "when": "Save",
+     "if": [
+      {"kind": "field", "field": "Replaces", "op": "notEmpty", "value": ""}
+     ],
+     "all": [
+      {"kind": "state", "ref": "{{Booking}}", "contentType": "booking", "op": "in", "value": "Reserved,InHouse", "if": [{"kind": "field", "ref": "{{Replaces}}", "contentType": "folioLine", "field": "Booking", "op": "ne", "value": "{{Booking}}"}]}
+     ],
+     "message": "A charge moves only to a bill that is still open."
+    },
+    {
+     "name": "taken-back-with-its-deductions",
+     "when": "Save",
+     "if": [
+      {"kind": "field", "field": "Qty", "op": "lt", "value": "0"},
+      {"kind": "field", "field": "Kind", "op": "ne", "value": "Deduction"}
+     ],
+     "let": [
+      {"kind": "sum", "contentType": "folioLine", "where": "TakenFrom={{= ifeq(TakesBack, '', 'none', TakesBack) }}", "state": "Posted", "sum": "LineTotal", "as": "off"}
+     ],
+     "all": [
+      {"kind": "field", "field": "let.off", "op": "gte", "value": "0"}
+     ],
+     "message": "A deduction was made from this charge. Take that back first, in the same step."
+    },
+    {
+     "name": "void-with-its-deductions",
+     "when": "Transition",
+     "transition": "Void",
+     "if": [
+      {"kind": "field", "field": "Sale", "op": "empty", "value": ""},
+      {"kind": "field", "field": "Kind", "op": "ne", "value": "Deduction"}
+     ],
+     "let": [
+      {"kind": "sum", "contentType": "folioLine", "where": "TakenFrom={{Key}}", "state": "Posted", "sum": "LineTotal", "as": "off"}
+     ],
+     "all": [
+      {"kind": "field", "field": "let.off", "op": "gte", "value": "0"}
+     ],
+     "message": "A deduction was made from this charge. Take that back first, in the same step."
+    },
+    {
      "name": "usual-price",
      "when": "Save",
      "if": [
@@ -1039,14 +1094,21 @@
       {"kind": "field", "ref": "{{Package}}", "contentType": "hotelPackage", "field": "Price", "as": "package"},
       {"kind": "field", "ref": "{{Package}}", "contentType": "hotelPackage", "field": "ExtraGuestPrice", "as": "guest"},
       {"kind": "count", "contentType": "folioLine", "where": "Booking={{Booking}};Package={{= ifeq(Package, '', 'none', Package) }}", "state": "Posted", "as": "packages"},
-      {"kind": "value", "value": "{{= ifeq(let.packages, 0, let.package, min(let.package, ifeq(let.guest, '', let.package, let.guest))) }}", "as": "packagePrice"},
+      {"kind": "field", "ref": "{{Replaces}}", "contentType": "folioLine", "field": "Package", "as": "beforePackage"},
+      {"kind": "field", "ref": "{{Replaces}}", "contentType": "folioLine", "field": "UnitPrice", "as": "beforePrice"},
+      {"kind": "value", "value": "{{= let.packages + ifeq(let.beforePackage, Package, ifeq(let.beforePrice, let.guest, 1, 0), 0) }}", "as": "goesWith"},
+      {"kind": "value", "value": "{{= ifeq(let.goesWith, 0, let.package, min(let.package, ifeq(let.guest, '', let.package, let.guest))) }}", "as": "packagePrice"},
       {"kind": "value", "value": "{{= ifeq(let.breakfast, 'true', let.withBreakfast, let.roomOnly) }}", "as": "room"},
       {"kind": "value", "value": "{{= ifeq(Kind, 'Item', let.item, ifeq(Kind, 'Package', let.packagePrice, ifeq(Kind, 'Room', let.room, ifeq(Kind, 'Function', let.room, ifeq(Kind, 'ExtraBed', let.extraBed, ifeq(Kind, 'ExtraBreakfast', let.extraBreakfast, 0)))))) }}", "as": "listed"},
       {"kind": "field", "ref": "{{BasedOn}}", "contentType": "folioLine", "field": "Booking", "as": "oldBooking"},
       {"kind": "field", "ref": "{{BasedOn}}", "contentType": "folioLine", "field": "Kind", "as": "oldKind"},
       {"kind": "field", "ref": "{{BasedOn}}", "contentType": "folioLine", "field": "Item", "as": "oldItem"},
       {"kind": "field", "ref": "{{BasedOn}}", "contentType": "folioLine", "field": "Package", "as": "oldPackage"},
-      {"kind": "value", "value": "{{= ifeq(let.oldBooking, Booking, ifeq(let.oldKind, Kind, ifeq(let.oldItem, Item, ifeq(let.oldPackage, Package, 1, 0), 0), 0), 0) }}", "as": "same"},
+      {"kind": "count", "contentType": "folioLine", "where": "Key={{= ifeq(BasedOn, '', 'none', BasedOn) }}", "state": "Posted", "as": "oldStands"},
+      {"kind": "count", "contentType": "folioLine", "where": "TakesBack={{= ifeq(BasedOn, '', 'none', BasedOn) }}", "state": "Posted", "as": "oldBack"},
+      {"kind": "count", "contentType": "folioLine", "where": "Replaces={{= ifeq(BasedOn, '', 'none', BasedOn) }}", "as": "oldAgain"},
+      {"kind": "value", "value": "{{= ifeq(Kind, 'Deduction', ifeq(Replaces, BasedOn, ifeq(let.oldStands - let.oldBack + let.oldAgain, 0, 1, 0), 0), 1) }}", "as": "kept"},
+      {"kind": "value", "value": "{{= ifeq(let.oldBooking, Booking, ifeq(let.oldKind, Kind, ifeq(let.oldItem, Item, ifeq(let.oldPackage, Package, let.kept, 0), 0), 0), 0) }}", "as": "same"},
       {"kind": "field", "ref": "{{BasedOn}}", "contentType": "folioLine", "field": "UnitPrice", "as": "oldPrice"},
       {"kind": "field", "ref": "{{BasedOn}}", "contentType": "folioLine", "field": "PercentOff", "as": "oldPercent"},
       {"kind": "field", "ref": "{{BasedOn}}", "contentType": "folioLine", "field": "AmountOff", "as": "oldAmount"},

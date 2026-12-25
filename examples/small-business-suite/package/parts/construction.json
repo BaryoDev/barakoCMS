@@ -49,7 +49,9 @@
      }
     },
     {"name":"CompletedOn","displayName":"Completed on","type":"string"},
-    {"name":"EndReason","displayName":"Reason","type":"text"}
+    {"name":"EndReason","displayName":"Reason","type":"text"},
+    {"name":"Key","displayName":"Own id","type":"string"},
+    {"name":"Unbilled","displayName":"Approved work that was never billed","type":"money","currency":"PHP"}
    ],
    "lifecycle": {
     "states": [
@@ -64,7 +66,8 @@
      {"name":"Award","from":"Bidding","to":"Ongoing","requiredFields":["ContractDate","RetentionRate","RecoveryRate","VatRate"],"optionalFields":["AdvanceRate","StartDate","TargetDate"]},
      {"name":"Complete","from":"Ongoing","to":"Completed","requiredFields":["CompletedOn"]},
      {"name":"Resume","from":"Completed","to":"Ongoing","requiredFields":["EndReason"]},
-     {"name":"Close","from":"Completed","to":"Closed"},
+     {"name":"Close","from":"Completed","to":"Closed","requiredFields":["Key"],"optionalFields":["Unbilled"]},
+     {"name":"Reopen","from":"Closed","to":"Completed","requiredFields":["EndReason"]},
      {"name":"Lose","from":"Bidding","to":"Lost","requiredFields":["EndReason"]}
     ]
    },
@@ -113,6 +116,36 @@
       }
      ],
      "message": "Completed on must be a date written year-month-day."
+    },
+    {
+     "name": "close-settled",
+     "when": "Transition",
+     "transition": "Close",
+     "let": [
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Key}}","sum":"Receivable","as":"owed"},
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Key}}","sum":"Retention","as":"retained"},
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Key}}","sum":"Release","as":"released"},
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Key}}","sum":"Advance","as":"taken"},
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Key}}","sum":"Recovery","as":"recovered"},
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Key}}","sum":"ContractChange","as":"contract"},
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Key}}","sum":"Gross","as":"billed"},
+      {"kind":"value","value":"{{= let.retained - let.released }}","as":"held"},
+      {"kind":"value","value":"{{= let.taken - let.recovered }}","as":"open"},
+      {"kind":"value","value":"{{= let.contract - let.billed }}","as":"left"},
+      {"kind":"value","value":"{{= 0 + Unbilled }}","as":"said"}
+     ],
+     "all": [
+      {"kind":"field","ref":"{{Key}}","contentType":"project","field":"Number","op":"eq","value":"{{Number}}","message":"A project is closed under its own id."},
+      {"kind":"field","field":"let.owed","op":"gte","value":"0","message":"The client still owes {{let.owed}}."},
+      {"kind":"field","field":"let.owed","op":"lte","value":"0","message":"The client still owes {{let.owed}}."},
+      {"kind":"field","field":"let.held","op":"gte","value":"0","message":"Retention of {{let.held}} is not released yet."},
+      {"kind":"field","field":"let.held","op":"lte","value":"0","message":"Retention of {{let.held}} is not released yet."},
+      {"kind":"field","field":"let.open","op":"gte","value":"0","message":"{{let.open}} of the advance is not taken back or given back yet."},
+      {"kind":"field","field":"let.open","op":"lte","value":"0","message":"{{let.open}} of the advance is not taken back or given back yet."},
+      {"kind":"field","field":"let.said","op":"gte","value":"{{let.left}}","message":"{{let.left}} of approved work was never billed. Write that amount in Unbilled to close the project without it."},
+      {"kind":"field","field":"let.said","op":"lte","value":"{{let.left}}","message":"{{let.left}} of approved work was never billed. Write that amount in Unbilled to close the project without it."}
+     ],
+     "message": "This project cannot be closed yet."
     }
    ]
   },
@@ -1164,6 +1197,7 @@
       {"value":"Progress","label":"Progress billing"},
       {"value":"Release","label":"Retention released"},
       {"value":"Collection","label":"Collection"},
+      {"value":"Return","label":"Money given back to the client"},
       {"value":"Cancel","label":"Cancel"}
      ],
      "isRequired": true
@@ -1252,6 +1286,9 @@
     },
     {"name":"Reference","displayName":"Reference","type":"string"},
     {"name":"Cancels","displayName":"Cancels","type":"reference","referenceType":"projectEntry"},
+    {"name":"Pays","displayName":"Newest billing it pays","type":"reference","referenceType":"projectEntry"},
+    {"name":"Shift","displayName":"Shift","type":"reference","referenceType":"shift"},
+    {"name":"EnteredBy","displayName":"Entered by","type":"string"},
     {
      "name": "Gross",
      "displayName": "This billing",
@@ -1460,7 +1497,7 @@
        "kind": "field",
        "field": "Kind",
        "op": "in",
-       "value": "Progress,Cancel",
+       "value": "Progress,Release,Cancel",
        "if": [
         {"kind":"field","field":"Recovery","op":"notEmpty","value":""}
        ],
@@ -1480,7 +1517,7 @@
        "kind": "field",
        "field": "Kind",
        "op": "in",
-       "value": "Advance,Cancel",
+       "value": "Advance,Return,Cancel",
        "if": [
         {"kind":"field","field":"Advance","op":"notEmpty","value":""}
        ],
@@ -1500,7 +1537,7 @@
        "kind": "field",
        "field": "Kind",
        "op": "in",
-       "value": "Collection,Cancel",
+       "value": "Collection,Return,Cancel",
        "if": [
         {"kind":"field","field":"Collected","op":"notEmpty","value":""}
        ],
@@ -1516,6 +1553,7 @@
        ],
        "message": "Withheld does not belong on an entry of the kind {{Kind}}."
       },
+      {"kind":"field","field":"Kind","op":"in","value":"Collection,Cancel","if":[{"kind":"field","field":"Pays","op":"notEmpty","value":""}],"message":"Pays does not belong on an entry of the kind {{Kind}}."},
       {
        "kind": "field",
        "field": "Kind",
@@ -1533,7 +1571,8 @@
      "name": "no-minus",
      "when": "Save",
      "if": [
-      {"kind":"field","field":"Kind","op":"ne","value":"Cancel"}
+      {"kind":"field","field":"Kind","op":"ne","value":"Cancel"},
+      {"kind":"field","field":"Kind","op":"ne","value":"Return"}
      ],
      "let": [
       {
@@ -1886,7 +1925,7 @@
      "name": "within-advance",
      "when": "Save",
      "if": [
-      {"kind":"field","field":"Kind","op":"in","value":"Advance,Progress,Cancel"}
+      {"kind":"field","field":"Kind","op":"in","value":"Advance,Progress,Release,Return,Cancel"}
      ],
      "let": [
       {
@@ -1952,6 +1991,9 @@
        "field": "let.advance",
        "op": "lte",
        "value": "{{let.contract}}",
+       "if": [
+        {"kind":"field","field":"Kind","op":"eq","value":"Advance"}
+       ],
        "message": "The advance would be above the contract, {{let.contract}}."
       },
       {
@@ -1978,6 +2020,80 @@
      "message": "Check the advance."
     },
     {
+     "name": "given-back",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Return"},
+      {"kind":"state","ref":"{{Project}}","contentType":"project","op":"eq","value":"Ongoing"}
+     ],
+     "let": [
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Project}}","sum":"ContractChange","as":"contract"},
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Project}}","sum":"Gross","as":"billed"},
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Project}}","sum":"Advance","as":"taken"},
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Project}}","sum":"Recovery","as":"recovered"},
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Project}}","sum":"Retention","as":"retained"},
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Project}}","sum":"Release","as":"released"},
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Project}}","sum":"Receivable","as":"owed"},
+      {"kind":"value","value":"{{= let.taken - let.recovered - let.retained + let.released }}","as":"open"},
+      {"kind":"value","value":"{{= let.open - let.contract + let.billed }}","as":"over"},
+      {"kind":"value","value":"{{= let.over + Advance }}","as":"left"},
+      {"kind":"value","value":"{{= min(0, Advance + let.owed) }}","as":"paid"},
+      {"kind":"value","value":"{{= 0 + Collected }}","as":"said"}
+     ],
+     "all": [
+      {"kind":"field","field":"Advance","op":"lt","value":"0","message":"Write how much is given back."},
+      {"kind":"field","field":"let.left","op":"gte","value":"0","message":"The client paid {{= max(0, let.over) }} more than the work and the retention come to. No more than that is given back."},
+      {"kind":"field","field":"let.said","op":"gte","value":"{{let.paid}}","message":"What the client still owes is taken off first, so {{= 0 - let.paid }} is paid out."},
+      {"kind":"field","field":"let.said","op":"lte","value":"{{let.paid}}","message":"What the client still owes is taken off first, so {{= 0 - let.paid }} is paid out."},
+      {"kind":"field","field":"MethodKind","op":"notEmpty","value":"","if":[{"kind":"field","field":"let.paid","op":"lt","value":"0"}],"message":"Choose how it is given back."}
+     ],
+     "message": "Check what is given back."
+    },
+    {
+     "name": "given-back-at-the-end",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Return"},
+      {"kind":"state","ref":"{{Project}}","contentType":"project","op":"eq","value":"Completed"}
+     ],
+     "let": [
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Project}}","sum":"ContractChange","as":"contract"},
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Project}}","sum":"Gross","as":"billed"},
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Project}}","sum":"Advance","as":"taken"},
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Project}}","sum":"Recovery","as":"recovered"},
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Project}}","sum":"Retention","as":"retained"},
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Project}}","sum":"Release","as":"released"},
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Project}}","sum":"Receivable","as":"owed"},
+      {"kind":"value","value":"{{= let.taken - let.recovered - let.retained + let.released }}","as":"open"},
+      {"kind":"value","value":"{{let.open}}","as":"over"},
+      {"kind":"value","value":"{{= let.over + Advance }}","as":"left"},
+      {"kind":"value","value":"{{= min(0, Advance + let.owed) }}","as":"paid"},
+      {"kind":"value","value":"{{= 0 + Collected }}","as":"said"}
+     ],
+     "all": [
+      {"kind":"field","field":"Advance","op":"lt","value":"0","message":"Write how much is given back."},
+      {"kind":"field","field":"let.left","op":"gte","value":"0","message":"The client paid {{= max(0, let.over) }} more than the work and the retention come to. No more than that is given back."},
+      {"kind":"field","field":"let.said","op":"gte","value":"{{let.paid}}","message":"What the client still owes is taken off first, so {{= 0 - let.paid }} is paid out."},
+      {"kind":"field","field":"let.said","op":"lte","value":"{{let.paid}}","message":"What the client still owes is taken off first, so {{= 0 - let.paid }} is paid out."},
+      {"kind":"field","field":"MethodKind","op":"notEmpty","value":"","if":[{"kind":"field","field":"let.paid","op":"lt","value":"0"}],"message":"Choose how it is given back."}
+     ],
+     "message": "Check what is given back."
+    },
+    {
+     "name": "no-extra-after-release",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Variation"}
+     ],
+     "let": [
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Project}}","sum":"Release","as":"released"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.released","op":"lte","value":"0"}
+     ],
+     "message": "The retention was already released, so nothing more can be billed on this project. Cancel the release first, or start a new project for the extra work."
+    },
+    {
      "name": "retention-once",
      "when": "Save",
      "if": [
@@ -1997,7 +2113,11 @@
        "where": "Project={{Project}}",
        "sum": "Retention",
        "as": "held"
-      }
+      },
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Project}}","sum":"Advance","as":"taken"},
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Project}}","sum":"Recovery","as":"recovered"},
+      {"kind":"value","value":"{{= Release - Recovery }}","as":"net"},
+      {"kind":"value","value":"{{= min(let.taken - let.recovered - Recovery, let.net) }}","as":"left"}
      ],
      "all": [
       {"kind":"field","field":"let.released","op":"lte","value":"0","message":"The retention of this project was already released."},
@@ -2023,9 +2143,50 @@
        "op": "lte",
        "value": "{{let.held}}",
        "message": "The retention held is {{let.held}}. It is released whole."
-      }
+      },
+      {"kind":"field","field":"let.net","op":"gte","value":"0","message":"The advance taken back is more than the retention."},
+      {"kind":"field","field":"let.left","op":"lte","value":"0","message":"The advance not yet taken back comes off the retention first."}
      ],
      "message": "Check the retention."
+    },
+    {
+     "name": "within-asked",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"in","value":"Advance,Progress,Release"}
+     ],
+     "let": [
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Project}}","sum":"ContractChange","as":"contract"},
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Project}}","sum":"NetBilled","as":"asked"},
+      {"kind":"value","value":"{{= GrossToDate - PreviousGross }}","as":"gross"},
+      {"kind":"value","value":"{{= let.gross - round(let.gross * RetentionRate, 2) - Recovery + Advance + Release }}","as":"net"},
+      {"kind":"value","value":"{{= let.asked + let.net }}","as":"after"},
+      {"kind":"value","value":"{{= let.after - let.contract }}","as":"over"},
+      {"kind":"value","value":"{{= Recovery + let.over }}","as":"least"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.over","op":"lte","value":"0","if":[{"kind":"field","field":"let.net","op":"gt","value":"0"}],"message":"The client would be asked for {{let.after}} in all, above the contract of {{let.contract}}. Take back at least {{let.least}} of the advance in this billing."}
+     ],
+     "message": "The client never pays more than the contract."
+    },
+    {
+     "name": "paid-is-not-cancelled",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Cancel"}
+     ],
+     "let": [
+      {"kind":"count","contentType":"projectEntry","where":"Pays={{Cancels}};Kind=Collection","as":"paid"},
+      {"kind":"count","contentType":"projectEntry","where":"Pays={{Cancels}};Kind=Cancel","as":"undone"},
+      {"kind":"value","value":"{{= let.paid - let.undone }}","as":"left"},
+      {"kind":"sum","contentType":"projectEntry","where":"Project={{Project}}","sum":"Receivable","as":"owed"},
+      {"kind":"value","value":"{{= let.owed + GrossToDate - PreviousGross - round((GrossToDate - PreviousGross) * RetentionRate, 2) - Recovery + Advance + Release - Collected - Withheld }}","as":"after"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.left","op":"lte","value":"0"},
+      {"kind":"field","field":"let.after","op":"gte","value":"0"}
+     ],
+     "message": "The client already paid this. Cancel the payment first."
     },
     {
      "name": "within-owed",
@@ -2140,6 +2301,7 @@
        "field": "Withheld",
        "as": "oWithheld"
       },
+      {"kind":"field","ref":"{{Cancels}}","contentType":"projectEntry","field":"Pays","as":"pays"},
       {
        "kind": "value",
        "value": "{{= max(GrossToDate - let.oPreviousGross, let.oPreviousGross - GrossToDate) + max(PreviousGross - let.oGrossToDate, let.oGrossToDate - PreviousGross) + max(RetentionRate - let.oRetentionRate, let.oRetentionRate - RetentionRate) + max(VatRate - let.oVatRate, let.oVatRate - VatRate) + max(Recovery + let.oRecovery, 0 - Recovery - let.oRecovery) + max(Advance + let.oAdvance, 0 - Advance - let.oAdvance) + max(Release + let.oRelease, 0 - Release - let.oRelease) + max(Collected + let.oCollected, 0 - Collected - let.oCollected) + max(Withheld + let.oWithheld, 0 - Withheld - let.oWithheld) }}",
@@ -2148,7 +2310,7 @@
      ],
      "all": [
       {"kind":"field","field":"Cancels","op":"notEmpty","value":""},
-      {"kind":"field","field":"let.kind","op":"in","value":"Advance,Progress,Release,Collection","message":"This entry cannot be cancelled."},
+      {"kind":"field","field":"let.kind","op":"in","value":"Advance,Progress,Release,Collection,Return","message":"This entry cannot be cancelled."},
       {
        "kind": "field",
        "field": "let.project",
@@ -2163,11 +2325,90 @@
        "op": "eq",
        "value": "{{let.method}}",
        "if": [
-        {"kind":"field","field":"let.kind","op":"eq","value":"Collection"}
+        {"kind":"field","field":"let.kind","op":"in","value":"Collection,Return"}
        ]
-      }
+      },
+      {"kind":"field","field":"Pays","op":"eq","value":"{{let.pays}}"}
      ],
      "message": "A cancelling entry must carry the exact opposite of the entry it cancels."
+    },
+    {
+     "name": "pays-a-billing",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Collection"}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{Pays}}","contentType":"projectEntry","field":"Project","as":"project"},
+      {"kind":"field","ref":"{{Pays}}","contentType":"projectEntry","field":"Kind","as":"kind"},
+      {"kind":"field","ref":"{{Pays}}","contentType":"projectEntry","field":"BusinessDate","as":"day"},
+      {"kind":"count","contentType":"projectEntry","where":"Cancels={{Pays}}","as":"cancelled"}
+     ],
+     "all": [
+      {"kind":"field","field":"Pays","op":"notEmpty","value":"","message":"A payment names the billing it pays."},
+      {"kind":"field","field":"let.project","op":"eq","value":"{{Project}}"},
+      {"kind":"field","field":"let.kind","op":"in","value":"Advance,Progress,Release"},
+      {"kind":"field","field":"let.cancelled","op":"lte","value":"0"},
+      {"kind":"field","field":"let.day","op":"lte","value":"{{BusinessDate}}","message":"This pays a billing of {{let.day}}. A payment is not dated before its billing."}
+     ],
+     "message": "A payment names a billing of this project that still stands."
+    },
+    {
+     "name": "cash-of-a-drawer",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Shift","op":"notEmpty","value":""}
+     ],
+     "all": [
+      {"kind":"field","field":"MethodKind","op":"eq","value":"Cash"}
+     ],
+     "message": "Only cash is counted in a drawer."
+    },
+    {
+     "name": "own-drawer",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Shift","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{Shift}}","contentType":"shift","field":"Cashier","as":"holder"},
+      {"kind":"field","ref":"{{let.holder}}","contentType":"staff","field":"UserId","as":"cashier"},
+      {"kind":"value","value":"$CURRENT_USER","as":"me"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Owner","as":"owner"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Supervisor","as":"supervisor"},
+      {"kind":"value","value":"{{= ifeq(let.cashier, let.me, 1, 0) + let.owner + let.supervisor }}","as":"may"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.may","op":"gt","value":"0"}
+     ],
+     "set": {"EnteredBy":"{{let.me}}"},
+     "message": "Money goes into and out of your own drawer. Only the owner or a supervisor may use the drawer of somebody else."
+    },
+    {
+     "name": "shift-open",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Shift","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{Shift}}","contentType":"shift","field":"BusinessDate","as":"day"}
+     ],
+     "all": [
+      {"kind":"state","ref":"{{Shift}}","contentType":"shift","op":"eq","value":"Open"},
+      {"kind":"field","field":"let.day","op":"eq","value":"{{BusinessDate}}","message":"Money of this drawer has the date of its shift, {{let.day}}."}
+     ],
+     "message": "This shift is closed, so its report is final. Open a shift first."
+    },
+    {
+     "name": "in-turn",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Shift","op":"notEmpty","value":""}
+     ],
+     "all": [
+      {"kind":"count","contentType":"turn","where":"Shift={{Shift}}","state":"Held","op":"gt","value":"0"}
+     ],
+     "message": "Somebody else may be saving on the same bill or shift. Take a turn on it first, in the same step."
     },
     {
      "name": "written-once",
@@ -2247,6 +2488,14 @@
     {"name":"Reference","displayName":"Reference","type":"string"},
     {"name":"SourceKey","displayName":"Posted once as","type":"string"},
     {"name":"Reverses","displayName":"Reverses","type":"reference","referenceType":"projectCost"},
+    {"name":"DayRate","displayName":"Day rate it is paid at","type":"reference","referenceType":"workerRate"},
+    {"name":"StockMove","displayName":"Stock movement","type":"reference","referenceType":"stockMove"},
+    {"name":"Shift","displayName":"Shift","type":"reference","referenceType":"shift"},
+    {"name":"EnteredBy","displayName":"Entered by","type":"string"},
+    {"name":"Approval","displayName":"Approval","type":"reference","referenceType":"approval"},
+    {"name":"ApprovedBy","displayName":"Approved by","type":"reference","referenceType":"staff"},
+    {"name":"ClerkDay","displayName":"Who paid it, and the day","type":"string"},
+    {"name":"ClerkTurn","displayName":"Place in that day","type":"int"},
     {
      "name": "Amount",
      "displayName": "Amount",
@@ -2287,7 +2536,9 @@
    "uniqueness": [
     {"name":"ReversedOnce","fields":["Reverses"]},
     {"name":"PostedOnce","fields":["SourceKey"]},
-    {"name":"OnePlaceInTheDay","fields":["TimeKey","Place"]}
+    {"name":"OnePlaceInTheDay","fields":["TimeKey","Place"]},
+    {"name":"OneCostPerMovement","fields":["StockMove"]},
+    {"name":"OneTurnOfTheClerk","fields":["ClerkDay","ClerkTurn"]}
    ],
    "rules": [
     {
@@ -2630,6 +2881,250 @@
      "message": "Only labour is the time of a worker."
     },
     {
+     "name": "in-the-job",
+     "when": "Save",
+     "timeZone": "Asia/Manila",
+     "let": [
+      {"kind":"field","ref":"{{Project}}","contentType":"project","field":"ContractDate","as":"contract"},
+      {"kind":"field","ref":"{{Project}}","contentType":"project","field":"StartDate","as":"start"},
+      {"kind":"field","ref":"{{Reverses}}","contentType":"projectCost","field":"BusinessDate","as":"of"}
+     ],
+     "all": [
+      {"kind":"field","field":"BusinessDate","op":"gte","value":"{{let.contract}}","if":[{"kind":"field","field":"Reverses","op":"empty","value":""},{"kind":"field","field":"let.start","op":"empty","value":""}]},
+      {"kind":"field","field":"BusinessDate","op":"gte","value":"{{let.contract}}","if":[{"kind":"field","field":"Reverses","op":"empty","value":""},{"kind":"field","field":"let.start","op":"notEmpty","value":""},{"kind":"field","field":"BusinessDate","op":"lt","value":"{{let.start}}"}]},
+      {"kind":"field","field":"BusinessDate","op":"gte","value":"{{let.of}}","if":[{"kind":"field","field":"Reverses","op":"notEmpty","value":""}],"message":"A cost is not taken back on a day before it was posted."},
+      {"kind":"field","field":"BusinessDate","op":"lte","value":"$TODAY","if":[{"kind":"field","field":"BusinessDate","op":"ne","value":"{{let.of}}"}],"message":"A cost is not dated in the future."}
+     ],
+     "message": "This is before the job started."
+    },
+    {
+     "name": "own-day-rate",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Labour"},
+      {"kind":"field","field":"Reverses","op":"empty","value":""}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{DayRate}}","contentType":"workerRate","field":"Worker","as":"worker"},
+      {"kind":"field","ref":"{{DayRate}}","contentType":"workerRate","field":"EffectiveFrom","as":"from"},
+      {"kind":"field","ref":"{{DayRate}}","contentType":"workerRate","field":"DayRate","as":"rate"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Owner","as":"owner"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Supervisor","as":"supervisor"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Bookkeeper","as":"bookkeeper"},
+      {"kind":"value","value":"{{= let.owner + let.supervisor + let.bookkeeper }}","as":"office"},
+      {"kind":"value","value":"{{= ifeq(Worker, '', 0, ifeq(Overtime, 'true', ifeq(let.office, 0, 1, 0), 1)) }}","as":"own"}
+     ],
+     "all": [
+      {"kind":"field","field":"Worker","op":"notEmpty","value":"","if":[{"kind":"field","field":"let.office","op":"lt","value":"1"}],"message":"Labour is posted by the name of the worker. Only the office may post it without one."},
+      {"kind":"field","field":"Qty","op":"lte","value":"1","if":[{"kind":"field","field":"Worker","op":"notEmpty","value":""}],"message":"Nobody works more than one more day on the same date."},
+      {"kind":"field","field":"let.worker","op":"eq","value":"{{Worker}}","if":[{"kind":"field","field":"let.own","op":"gt","value":"0"}]},
+      {"kind":"field","field":"let.from","op":"lte","value":"{{BusinessDate}}","if":[{"kind":"field","field":"let.own","op":"gt","value":"0"}]},
+      {"kind":"field","field":"Rate","op":"gte","value":"{{= 0 + let.rate }}","if":[{"kind":"field","field":"let.own","op":"gt","value":"0"}]},
+      {"kind":"field","field":"Rate","op":"lte","value":"{{= 0 + let.rate }}","if":[{"kind":"field","field":"let.own","op":"gt","value":"0"}]}
+     ],
+     "message": "A worker is paid the own day rate that is in force on {{BusinessDate}}. Set a new day rate first when it changed."
+    },
+    {
+     "name": "from-stock",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"PaidFrom","op":"eq","value":"Stock"}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{StockMove}}","contentType":"stockMove","field":"Kind","as":"kind"},
+      {"kind":"field","ref":"{{StockMove}}","contentType":"stockMove","field":"SourceId","as":"source"},
+      {"kind":"field","ref":"{{StockMove}}","contentType":"stockMove","field":"Item","as":"item"},
+      {"kind":"field","ref":"{{StockMove}}","contentType":"stockMove","field":"StockValue","as":"value"},
+      {"kind":"field","ref":"{{Reverses}}","contentType":"projectCost","field":"StockMove","as":"was"},
+      {"kind":"value","value":"{{= round(Qty * Rate, 2) }}","as":"amount"},
+      {"kind":"value","value":"{{= let.amount + ifeq(PriceIncludesVat, 'true', 0, round(let.amount * VatRate, 2)) }}","as":"paid"},
+      {"kind":"value","value":"{{= let.paid + let.value }}","as":"zero"},
+      {"kind":"value","value":"{{= ifeq(Reverses, '', 1, ifeq(let.was, '', 0, 1)) }}","as":"need"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.kind","op":"eq","value":"Issue","if":[{"kind":"field","field":"Reverses","op":"empty","value":""}]},
+      {"kind":"field","field":"let.source","op":"eq","value":"{{Project}}","if":[{"kind":"field","field":"Reverses","op":"empty","value":""}]},
+      {"kind":"field","field":"let.kind","op":"eq","value":"IssueBack","if":[{"kind":"field","field":"Reverses","op":"notEmpty","value":""},{"kind":"field","field":"let.need","op":"gt","value":"0"}],"message":"Put the goods back in the stock first, all of them."},
+      {"kind":"field","field":"let.source","op":"eq","value":"{{let.was}}","if":[{"kind":"field","field":"Reverses","op":"notEmpty","value":""},{"kind":"field","field":"let.need","op":"gt","value":"0"}],"message":"Put the goods back in the stock first, all of them."},
+      {"kind":"field","field":"let.item","op":"eq","value":"{{Item}}","if":[{"kind":"field","field":"let.need","op":"gt","value":"0"}]},
+      {"kind":"field","field":"let.zero","op":"gte","value":"0","if":[{"kind":"field","field":"let.need","op":"gt","value":"0"}],"message":"The cost must be the value of the stock movement."},
+      {"kind":"field","field":"let.zero","op":"lte","value":"0","if":[{"kind":"field","field":"let.need","op":"gt","value":"0"}],"message":"The cost must be the value of the stock movement."}
+     ],
+     "message": "Goods from the stock need the stock movement that took them out for this project."
+    },
+    {
+     "name": "no-stock-no-movement",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"PaidFrom","op":"ne","value":"Stock"}
+     ],
+     "all": [
+      {"kind":"field","field":"StockMove","op":"empty","value":""}
+     ],
+     "message": "Only goods from the stock name a stock movement."
+    },
+    {
+     "name": "approval-fits",
+     "when": "Save",
+     "timeZone": "Asia/Manila",
+     "if": [
+      {"kind":"field","field":"Approval","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"Action","as":"action"},
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"Subject","as":"subject"},
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"Amount","as":"most"},
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"BusinessDate","as":"day"},
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"ApprovedBy","as":"by"},
+      {"kind":"value","value":"{{= round(Qty * Rate, 2) }}","as":"amount"},
+      {"kind":"value","value":"{{= let.amount + ifeq(PriceIncludesVat, 'true', 0, round(let.amount * VatRate, 2)) }}","as":"paid"},
+      {"kind":"count","contentType":"projectCost","where":"ClerkDay={{Approval}}","as":"earlier"},
+      {"kind":"sum","contentType":"projectCost","where":"ClerkDay={{Approval}}","sum":"Paid","as":"before"},
+      {"kind":"value","value":"{{= let.before + let.paid }}","as":"after"}
+     ],
+     "all": [
+      {"kind":"field","field":"Reverses","op":"empty","value":""},
+      {"kind":"field","field":"PaidFrom","op":"in","value":"Cash,Bank,EWallet"},
+      {"kind":"field","field":"let.action","op":"eq","value":"ProjectCost"},
+      {"kind":"field","field":"let.subject","op":"eq","value":"{{Project}}"},
+      {"kind":"field","field":"let.most","op":"gte","value":"{{let.after}}"},
+      {"kind":"field","field":"let.day","op":"gte","value":"$TODAY-1d"},
+      {"kind":"field","field":"let.day","op":"lte","value":"$TODAY+1d"}
+     ],
+     "set": {"ApprovedBy":"{{let.by}}","ClerkDay":"{{Approval}}","ClerkTurn":"{{= let.earlier + 1 }}"},
+     "message": "The approval must be for the costs of this project, given today, and for at least {{let.after}}."
+    },
+    {
+     "name": "no-name-without-approval",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Approval","op":"empty","value":""}
+     ],
+     "all": [
+      {"kind":"field","field":"ApprovedBy","op":"empty","value":""}
+     ],
+     "message": "Who approved is written only with an approval."
+    },
+    {
+     "name": "large-amount-approved",
+     "when": "Save",
+     "timeZone": "Asia/Manila",
+     "if": [
+      {"kind":"field","field":"Approval","op":"empty","value":""},
+      {"kind":"field","field":"Reverses","op":"empty","value":""},
+      {"kind":"field","field":"PaidFrom","op":"in","value":"Cash,Bank,EWallet"}
+     ],
+     "let": [
+      {"kind":"value","value":"$CURRENT_USER","as":"me"},
+      {"kind":"value","value":"{{let.me}}|$TODAY","as":"day"},
+      {"kind":"value","value":"{{= round(Qty * Rate, 2) }}","as":"amount"},
+      {"kind":"value","value":"{{= let.amount + ifeq(PriceIncludesVat, 'true', 0, round(let.amount * VatRate, 2)) }}","as":"paid"},
+      {"kind":"count","contentType":"projectCost","where":"ClerkDay={{let.day}}","as":"earlier"},
+      {"kind":"sum","contentType":"projectCost","where":"ClerkDay={{let.day}}","sum":"Paid","as":"before"},
+      {"kind":"value","value":"{{= let.before + let.paid }}","as":"after"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Owner","as":"owner"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Supervisor","as":"supervisor"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Bookkeeper","as":"bookkeeper"},
+      {"kind":"value","value":"{{= let.owner + let.supervisor + let.bookkeeper }}","as":"office"},
+      {"kind":"sum","contentType":"business","sum":"VoucherLimit","as":"set"},
+      {"kind":"count","contentType":"business","where":"VoucherLimit=0","as":"none"},
+      {"kind":"value","value":"{{= ifeq(let.set, 0, ifeq(let.none, 0, 1000, 0), let.set) }}","as":"limit"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.after","op":"lte","value":"{{let.limit}}","if":[{"kind":"field","field":"let.office","op":"lt","value":"1"}]}
+     ],
+     "set": {"ClerkDay":"{{let.day}}","ClerkTurn":"{{= let.earlier + 1 }}"},
+     "message": "You already paid PHP {{let.before}} for projects today without an approval. Above PHP {{let.limit}} in all, the owner or a supervisor has to approve."
+    },
+    {
+     "name": "given-back-to-the-day",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Reverses","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{Reverses}}","contentType":"projectCost","field":"ClerkDay","as":"of"},
+      {"kind":"count","contentType":"projectCost","where":"ClerkDay={{let.of}}","as":"earlier"},
+      {"kind":"value","value":"{{= let.earlier + 1 }}","as":"next"}
+     ],
+     "all": [
+      {"kind":"field","field":"ClerkDay","op":"eq","value":"{{let.of}}"},
+      {"kind":"field","field":"ClerkTurn","op":"gte","value":"{{let.next}}","if":[{"kind":"field","field":"let.of","op":"notEmpty","value":""}]},
+      {"kind":"field","field":"ClerkTurn","op":"lte","value":"{{let.next}}","if":[{"kind":"field","field":"let.of","op":"notEmpty","value":""}]}
+     ],
+     "message": "Somebody else changed this at the same moment. Try again."
+    },
+    {
+     "name": "paid-later",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Reverses","op":"empty","value":""},
+      {"kind":"field","field":"PaidFrom","op":"in","value":"Payable,Wages,Stock"}
+     ],
+     "all": [
+      {"kind":"field","field":"ClerkDay","op":"empty","value":""},
+      {"kind":"field","field":"ClerkTurn","op":"empty","value":""}
+     ],
+     "message": "Only money that is paid at once counts for the day of who paid it."
+    },
+    {
+     "name": "cash-of-a-drawer",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Shift","op":"notEmpty","value":""}
+     ],
+     "all": [
+      {"kind":"field","field":"PaidFrom","op":"eq","value":"Cash"}
+     ],
+     "message": "Only cash is counted in a drawer."
+    },
+    {
+     "name": "own-drawer",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Shift","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{Shift}}","contentType":"shift","field":"Cashier","as":"holder"},
+      {"kind":"field","ref":"{{let.holder}}","contentType":"staff","field":"UserId","as":"cashier"},
+      {"kind":"value","value":"$CURRENT_USER","as":"me"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Owner","as":"owner"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Supervisor","as":"supervisor"},
+      {"kind":"value","value":"{{= ifeq(let.cashier, let.me, 1, 0) + let.owner + let.supervisor }}","as":"may"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.may","op":"gt","value":"0"}
+     ],
+     "set": {"EnteredBy":"{{let.me}}"},
+     "message": "Money goes into and out of your own drawer. Only the owner or a supervisor may use the drawer of somebody else."
+    },
+    {
+     "name": "shift-open",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Shift","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{Shift}}","contentType":"shift","field":"BusinessDate","as":"day"}
+     ],
+     "all": [
+      {"kind":"state","ref":"{{Shift}}","contentType":"shift","op":"eq","value":"Open"},
+      {"kind":"field","field":"let.day","op":"eq","value":"{{BusinessDate}}","message":"Money of this drawer has the date of its shift, {{let.day}}."}
+     ],
+     "message": "This shift is closed, so its report is final. Open a shift first."
+    },
+    {
+     "name": "in-turn",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Shift","op":"notEmpty","value":""}
+     ],
+     "all": [
+      {"kind":"count","contentType":"turn","where":"Shift={{Shift}}","state":"Held","op":"gt","value":"0"}
+     ],
+     "message": "Somebody else may be saving on the same bill or shift. Take a turn on it first, in the same step."
+    },
+    {
      "name": "written-once",
      "when": "Save",
      "all": [
@@ -2690,6 +3185,9 @@
      "enabled": true
     },
     "Close": {
+     "enabled": true
+    },
+    "Reopen": {
      "enabled": true
     },
     "Lose": {
@@ -3056,6 +3554,51 @@
     "enabled": true
    }
   },
+  "Front desk/projectEntry": {
+   "read": {
+    "enabled": true,
+    "conditions": {
+     "Shift": {
+      "_ne": ""
+     }
+    }
+   }
+  },
+  "Front desk/projectCost": {
+   "read": {
+    "enabled": true,
+    "conditions": {
+     "Shift": {
+      "_ne": ""
+     }
+    }
+   }
+  },
+  "Cashier/projectEntry": {
+   "read": {
+    "enabled": true,
+    "conditions": {
+     "Shift": {
+      "_ne": ""
+     }
+    }
+   }
+  },
+  "Cashier/projectCost": {
+   "read": {
+    "enabled": true,
+    "conditions": {
+     "Shift": {
+      "_ne": ""
+     }
+    }
+   }
+  },
+  "Site engineer/approval": {
+   "read": {
+    "enabled": true
+   }
+  },
   "Site engineer/auditNote": {
    "create": {
     "enabled": true
@@ -3068,6 +3611,7 @@
    "Complete",
    "Resume",
    "Close",
+   "Reopen",
    "Lose"
   ],
   "unitCost": [

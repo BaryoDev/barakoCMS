@@ -1,7 +1,7 @@
 // Raw requests by the people of a small business, each with their own role, to see what gets past the screens and the commands.
 // They go to a LocalStore, and to a running barakoCMS when one is named:
 //   SUITE_SERVER=http://127.0.0.1:5005 SUITE_PASSWORDS=<file of tools/setup-business.mjs> node --test tests/books-access.test.mjs tests/construction-access.test.mjs
-// Run one file after the other (--test-concurrency=1): the books close the running month for a moment, and need every shift closed.
+// Run one file after the other (--test-concurrency=1): the books close the last month for a moment, and need every shift closed.
 // The server needs the full package, set up with --kind full and the staff list of WHO below. It is written to, so use one made for trying.
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';

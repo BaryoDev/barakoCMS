@@ -17,7 +17,7 @@ function cashCounted(input) {
 /** { shift, counted: { cash, card, cheque, other }, count: { '1000': 2 }, note }. */
 export async function closeShift(store, input, ctx) {
   const shift = await getOne(store, 'shift', input.shift ?? ctx.shift, 'Choose the shift to close.', 'shift');
-  if (shift.state !== 'Open') fail(`Shift ${shift.Number} is already closed.`, 'shift');
+  if (shift.state !== 'Open') fail(`${shift.Number ? `Shift ${shift.Number}` : 'This shift, number follows,'} is already closed.`, 'shift');
   const { payments, capped, ...figures } = await drawerFigures(store, shift);
   if (capped) fail('This shift has too many payments to add up here. Ask the owner for help.', 'shift');
   const cash = cashCounted(input);

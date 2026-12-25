@@ -7,9 +7,10 @@ import { ApiStore } from '../web/engine/api-store.mjs';
 import { run } from '../web/engine/run.mjs';
 import * as stock from '../web/parts/inventory/commands.mjs';
 import * as till from '../web/parts/pos/commands.mjs';
+import { shiftReport } from '../web/parts/pos/reports.mjs';
 import { withApproval } from '../web/parts/shared/approval.mjs';
 import { saveTaxRates } from '../web/parts/shared/tax-rates.mjs';
-import { inTurn } from '../web/parts/shared/turns.mjs';
+import { inTurn, turnsOf } from '../web/parts/shared/turns.mjs';
 import { setUpBusiness } from '../tools/setup-business.mjs';
 import { packageDocument } from './pos-helper.mjs';
 
@@ -41,7 +42,7 @@ async function signIn(name) {
   const get = async (entry) => (await call('GET', `/api/contents/${entry}`, null, body.token)).body;
   // What anybody can write by hand as well: the turns that money needs.
   const turns = async (contentType, { Shift, RefundOf, MethodKind, Customer }, steps) => {
-    if (contentType !== 'payment') return steps;
+    if (!['payment', 'supplierPayment'].includes(contentType)) return steps;
     return inTurn({ id }, { bills: [RefundOf && (await get(RefundOf)).data.Sale, MethodKind === 'OnCredit' && Customer], shifts: [Shift] }, steps);
   };
   return {
@@ -323,6 +324,47 @@ test('Money and the close of a shift take turns, also when the requests are writ
   const [paid, closed] = await Promise.all([shop.cashier.send(turns([pay()])), shop.cashier.send(turns([close]))]);
   assert.equal(Number(paid.ok) + Number(closed.ok), 1, `${paid.why} ${closed.why}`);
   refused(paid.ok ? closed : paid, /should hold 1120|closed/);
+});
+
+test('The program, which knows the types of every part, adds up and closes a drawer of this smaller package', live, async () => {
+  const shop = await start();
+  const shift = await openDrawer(shop, { OpeningCash: 300 });
+  const store = new ApiStore({ baseUrl: SUITE_SERVER, packageDocument: packageDocument('full') });
+  await store.login('jun@staff.invalid', STAFF_PASSWORD);
+  assert.ok(store.definition('projectCost'));
+  assert.equal(Number((await shiftReport(store, { shift })).expected.cash), 300);
+  await run(store, till.closeShift, { shift, counted: { cash: 300 } }, { now: new Date(), businessDate: DAY, user: store.user, shift, settings: {}, id });
+  assert.equal((await store.get(shift)).state, 'Closed');
+});
+
+test('A turn that was asked for and never taken holds up nobody, and nobody asks for one on the drawer of somebody else', live, async () => {
+  const base = await start();
+  const shop = { ...base, shift: await openDrawer(base) };
+  const sale = await newSale(shop);
+  accepted(await shop.cashier.send([{ op: 'create', contentType: 'saleLine', id: id(), data: lineData(shop, sale) }]));
+  refused(await shop.other.create('turn', { Shift: shop.shift }), /drawer of somebody else/);
+  const steps = [{ op: 'create', contentType: 'payment', id: id(), data: payData(shop, { Sale: sale }) }];
+  const pay = () => shop.owner.store.batch(inTurn({ id }, { bills: [sale], shifts: [shop.shift] }, steps), { key: id() });
+  accepted(await shop.cashier.create('turn', { Shift: shop.shift }));
+  accepted(await shop.cashier.create('turn', { Bill: sale }));
+  refused(await shop.owner.send(inTurn({ id }, { bills: [sale], shifts: [shop.shift] }, steps)), /OneTurnPer/);
+  await pay();
+  const turns = await shop.owner.store.list('turn', { where: { Shift: shop.shift } });
+  assert.deepEqual(turns.map((turn) => turn.state).sort(), ['Done', 'Dropped']);
+  refused(await shop.cashier.send([{ op: 'transition', id: turns.find((turn) => turn.state === 'Done').id, transition: 'Drop' }]), /Done|from/);
+});
+
+test('Two people who find the same turn left behind do not both save on what they read', live, async () => {
+  const base = await start();
+  const shop = { ...base, shift: await openDrawer(base) };
+  const sale = await newSale(shop);
+  accepted(await shop.cashier.send([{ op: 'create', contentType: 'saleLine', id: id(), data: lineData(shop, sale) }]));
+  accepted(await shop.cashier.create('turn', { Bill: sale }));
+  const seen = new Map([[sale, await turnsOf(shop.owner.store, sale)]]);
+  const change = (store, Seq) => store.batch(inTurn({ id }, { bills: [sale], shifts: [shop.shift] }, [{ op: 'create', contentType: 'payment', id: id(), data: payData(shop, { Sale: sale, Seq }) }], seen), { key: id() });
+  const both = await Promise.allSettled([change(shop.owner.store, 1), change(shop.supervisor.store, 2)]);
+  assert.deepEqual(both.map((one) => one.status).sort(), ['fulfilled', 'rejected']);
+  assert.match(both.find((one) => one.status === 'rejected').reason.message, /Somebody else changed this|another writer|not finished/);
 });
 
 /** Goods with stock, made by the owner through the program. */

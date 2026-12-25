@@ -1,6 +1,6 @@
 // Charges are never edited. A charge of today or later is voided; one of a finished day gets a line that takes it back.
 import { create, dayText, dec, fail, later, orZero, stored, today, transition } from './common.mjs';
-import { DISCOUNT_FIELDS } from './discounts.mjs';
+import { DISCOUNT_FIELDS, lawAt } from './discounts.mjs';
 import { linesOf } from './history.mjs';
 import { taxFields } from './tax.mjs';
 
@@ -30,11 +30,9 @@ export function reversalData(line, ctx, reason) {
   const facts = lineFacts(line);
   const own = !orZero(line.OtherDiscount).isZero();
   // The formulas take a promo off amounts above zero only, so the price after the promo is what gets taken back.
-  const price = own
-    ? { Qty: -1, UnitPrice: stored(line.RestDue), PercentOff: null, AmountOff: null }
-    : { Qty: dec(line.Qty).neg().toNumber() };
+  const price = own ? { Qty: -1, UnitPrice: stored(line.RestDue) } : { Qty: dec(line.Qty).neg().toNumber() };
   return {
-    ...facts, ...price, TakesBack: line.id, BusinessDate: today(ctx), MadeOn: today(ctx), Shift: ctx.shift,
+    ...facts, ...price, PercentOff: null, AmountOff: null, TakesBack: line.id, BusinessDate: today(ctx), MadeOn: today(ctx), Shift: ctx.shift,
     Description: `Taken back: ${line.Description}, ${dayText(line.Night ?? line.BusinessDate)} (${reason})`,
   };
 }
@@ -66,4 +64,8 @@ export function following(line, ctx) {
 /** A line that takes the place of another: same day when that day is still open, otherwise today, with the old line's VAT rates. */
 export const replacement = (line, ctx, changes) => newLine(ctx, { ...following(line, ctx), Replaces: line.id, BusinessDate: postingDay(line.BusinessDate, ctx), ...changes });
 
-export const withRates = (data, tax) => ({ ...data, ...taxFields(tax.on(data.BusinessDate)) });
+/** The same charge at the tax and discount rates of its own day, also when it follows a charge of another day. */
+export function withRates(data, tax) {
+  const now = tax.on(data.BusinessDate);
+  return lawAt({ ...data, ...taxFields(now) }, tax.of(data.TaxSetting), now);
+}

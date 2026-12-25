@@ -2,6 +2,10 @@ import { html, useEffect, useState, Button, Notice, StatusTag, dec, showDate, to
 import { LocalStore } from '../../../engine/local-store.mjs';
 import { DrawerChoice, NoShift, useShift } from '../../hotel/screens/drawer.mjs';
 
+export { NO_NUMBER, named } from '../../hotel/screens/common.mjs';
+/** Inside a sentence. */
+export const theOne = (what, number) => (number ? `${what} ${number}` : `the new ${what}`);
+
 export { above, below, inUse, plural, said, useLists, METHOD_KINDS, PAYMENT_KINDS, DISCOUNT_KINDS } from '../../hotel/screens/common.mjs';
 
 export const SELLERS = ['Cashier', 'Front desk', 'Supervisor'];

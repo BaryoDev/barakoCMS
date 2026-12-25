@@ -103,9 +103,14 @@ await check('construction-close', 'a billing is cancelled, then the project is f
   await button('Work is finished').click();
   await dialog.getByRole('button', { name: 'The work is finished' }).click();
   await closed();
-  await sees(/of the advance is not taken back yet/);
-  assert.equal(await main.getByRole('button', { name: /Close the project|Release the retention/ }).count(), 0);
-  await keep('advance-left');
+  await button('Bill the rest of the work').waitFor();
+  assert.equal(await main.getByRole('button', { name: 'Close the project' }).count(), 0);
+  // Releasing the retention now would leave work out for good, and the question says so.
+  await button('Release the retention').click();
+  await sees(/of approved work is not billed yet, and cannot be billed after this/, dialog);
+  await keep('unbilled');
+  await page.keyboard.press('Escape');
+  await closed();
   await button('Bill the rest of the work').click();
   const percents = main.getByLabel(/^Percent done, /);
   await percents.first().waitFor();
@@ -115,7 +120,7 @@ await check('construction-close', 'a billing is cancelled, then the project is f
   await button('Go to the project').click();
   await button('Release the retention').click();
   await button(/^Bill PHP/).click();
-  await page.getByText(/^Retention of PHP .* billed$/).waitFor();
+  await page.getByText(/^Retention of PHP .* released$/).waitFor();
   await button('Record a payment').click();
   await button(/^Save the payment/, dialog).click();
   await closed();

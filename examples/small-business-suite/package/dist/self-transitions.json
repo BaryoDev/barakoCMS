@@ -39,6 +39,7 @@
     "Close",
     "Complete",
     "Lose",
+    "Reopen",
     "Resume"
   ],
   "purchaseOrder": [
@@ -84,6 +85,7 @@
   ],
   "turn": [
     "Done",
+    "Drop",
     "Take"
   ],
   "unitCost": [

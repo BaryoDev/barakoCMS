@@ -231,6 +231,14 @@ test('A payment to a supplier is voided by the owner or a supervisor, their own 
     if (SUITE_SERVER) assert.equal(await whoVoided(as(who), own), as(who).user.id);
   }
 
+  const drawerDated = async (date) => {
+    const { steps } = await stock.paySupplier(as('owner'), { supplier, method: cash, amount: 100, advance: true, fromDrawer: true }, ctx('owner'));
+    steps.find((step) => step.contentType === 'supplierPayment').data.BusinessDate = date;
+    return steps;
+  };
+  for (const date of [addDays(day, -1), addDays(day, 1)]) await refused(send('owner', ...await drawerDated(date)), [422], /belongs to the day of its shift/);
+  await send('owner', ...await drawerDated(day));
+
   const [fromDrawer, today] = [await pay('owner', { fromDrawer: true }), await pay('owner')];
   const earlier = await pay('owner', {}, { businessDate: addDays(day, -30) });
   await refused(undo('owner', earlier), [422], /That day is finished/);

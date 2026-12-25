@@ -9,6 +9,7 @@
 
 import { StoreError } from './package.mjs';
 import { mayFitIn, takenWords } from './taken.mjs';
+import { dropLeftTurns } from './left-turns.mjs';
 
 const TRIES = 6;
 // Only answers that say the batch was refused. An Idempotency-Key that is still in progress is another matter: that batch may yet be kept.
@@ -27,6 +28,7 @@ export async function run(store, command, input, ctx) {
     } catch (error) {
       if (count === TRIES || !mayRunAgain(error)) throw inWords(error);
       ctx.again?.();
+      await dropLeftTurns(store, steps, error);
       await wait(Math.random() * 100 * count);
     }
   }

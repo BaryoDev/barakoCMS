@@ -28,7 +28,9 @@ function Progress({ data }) {
   return html`<${SheetTable} columns=${itemColumns} rows=${data.items} /><${SheetRows} rows=${rows} />`;
 }
 
-const Simple = ({ data }) => html`<${SheetRows} rows=${[['Contract with variation orders', money(data.contract)], [data.description, money(data.netBilled)], ['Amount to pay', money(data.netBilled), 'strong']]} />`;
+const Simple = ({ data }) => html`<${SheetRows} rows=${[
+  ['Contract with variation orders', money(data.contract)], [data.description, money(data.advance || data.release)], ...(data.recovery ? [['Less advance recovered', less(data.recovery)]] : []), ['Amount to pay', money(data.netBilled), 'strong'],
+]} />`;
 
 /** The paper that goes to the client with a billing. */
 export function StatementPaper({ store, ctx, entry, onClose }) {

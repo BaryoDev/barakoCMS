@@ -44,6 +44,10 @@ Exact shapes and small additions. Every row a report returns has the entry's fie
 - `addRoom({ booking, room, rate, breakfast, extraBeds, extraBreakfasts, price, from, to, discount, reason })`: without days it is for the rest of the stay. `removeRoom({ booking, room, nights, reason })`: without `nights`, all still to come. A room whose nights are over gives its key back this way while the guests in the other rooms stay (`nightsReleased` 0).
 - `setBreakfast`, `changeRate` and `setExtras({ booking, room, nights, extraBeds, extraBreakfasts })` change nights from today on; without `nights`, all of them. They give `{ change, balance, nights }`. A finished night is put right with `correctCharge`.
 - Extra breakfasts are never more than extra beds. `correctCharge` with `change.guests` on a package changes its extra guests; voiding the package takes them along.
+- A deduction that names its charge (`takenFrom`) goes where the charge goes. `voidCharge` and giving up a night take it off too, `transferCharge` moves it along (which then asks for an approval). `warnings` says so, and names the
+  deductions of the whole bill that stay. `transferCharge` leaves a note "Charge moved" on both bills.
+- `addCharge` with `kind: 'LateCheckOut'` and no price uses the house rule for all rooms of the last night, or for one with `room`.
+- `refundPayment` and `returnDeposit` give a warning when more cash goes out of the drawer than it holds by the entries. They never refuse it.
 - `closeShift` needs a `note` when the cash is over or short.
 - A payment with a method of kind `OnCredit` puts the bill on the customer's account. `collectAccount({ customer, booking, method, amount, tendered, reference })` receives it later, oldest stay first, and gives `{ payments, amount, change, left }`.
 - `mergeCustomers({ keep, merge, take: [fields], reason })`: a batch cannot edit, so save `result.update` afterwards, when it is not null, with `store.update(update.id, update.data)`.

@@ -22,7 +22,7 @@ function rawVoucher(date, more = {}, account = CODES.inputVat) {
   const Lines = [{ Account: CODES.supplies, Amount: 1000 }, { Account: account, Amount: 120 }];
   const entry = journalOf([[CODES.supplies, 1000, 0], [account, 120, 0], [CODES.cash, 0, 1120]], { date, origin: 'Cash', key: `voucher:${id}` });
   entry.data = { ...entry.data, SourceId: id, ...more };
-  return [{ op: 'create', contentType: 'cashVoucher', id, data: { BusinessDate: date, Period: date.slice(0, 7), Payee: 'Corner store', Purpose: 'Paper', PaidFrom: CODES.cash, Lines, Amount: 1120, ...more } }, entry];
+  return [entry, { op: 'create', contentType: 'cashVoucher', id, data: { BusinessDate: date, Period: date.slice(0, 7), Payee: 'Corner store', Purpose: 'Paper', PaidFrom: CODES.cash, Lines, Amount: 1120, Key: id, Entry: entry.id, ...more } }];
 }
 
 const settingsOf = async (store) => (await store.list('taxSetting')).sort((a, b) => a.data.EffectiveFrom.localeCompare(b.data.EffectiveFrom));

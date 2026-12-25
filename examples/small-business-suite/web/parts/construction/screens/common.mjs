@@ -17,7 +17,7 @@ export const EstimateTag = ({ state }) => tag(ESTIMATE_STATES, state);
 
 export const COST_KINDS = { Material: 'Materials', Labour: 'Labour', Equipment: 'Equipment', Subcontract: 'Subcontractor', Other: 'Other' };
 export const PAID_FROM = { Payable: 'On account, pay the supplier later', Cash: 'Cash', Bank: 'Bank', EWallet: 'E-wallet', Wages: 'Wages, paid on payday', Stock: 'Stock' };
-export const ENTRY_KINDS = { Contract: 'Contract', Variation: 'Variation order', Advance: 'Advance payment', Progress: 'Progress billing', Release: 'Retention released', Collection: 'Payment from the client', Cancel: 'Cancellation' };
+export const ENTRY_KINDS = { Contract: 'Contract', Variation: 'Variation order', Advance: 'Advance payment', Progress: 'Progress billing', Release: 'Retention released', Collection: 'Payment from the client', Return: 'Money given back to the client', Cancel: 'Cancellation' };
 export const MEANS = { Cash: 'Cash', Cheque: 'Cheque', BankTransfer: 'Bank transfer', EWallet: 'E-wallet', Card: 'Card' };
 export const optionsOf = (map, keys = Object.keys(map)) => keys.map((value) => ({ value, label: map[value] }));
 

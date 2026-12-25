@@ -24,9 +24,11 @@ export const onBill = (command) => async (store, input, ctx) => {
   const book = new Book(store, ctx, planned);
   const steps = inTurn(ctx, await changedBy(planned, book), await complete(store, input, ctx, book, planned), seen);
   if (steps.length > STEP_LIMIT) fail(made.tooMany);
-  const result = made.result?.change === undefined ? made.result : { ...made.result, change: stored(follow.change.add(made.result.change)) };
-  return { ...made, steps, result };
+  return { ...made, steps, result: withChange(made.result, follow.change) };
 };
+
+/** What a command worked out for the bill, with what the deductions that follow come to. */
+const withChange = (result, more) => (more.isZero() ? result : { ...result, ...Object.fromEntries(['change', 'balance'].filter((name) => result?.[name] !== undefined).map((name) => [name, stored(more.add(result[name]))])) });
 
 /** The bills these steps change, and the shift they put money in or take it out of. */
 async function changedBy(steps, book) {
@@ -45,21 +47,26 @@ async function changedBy(steps, book) {
 
 async function complete(store, input, ctx, book, steps) {
   const [approvals, stamped] = await withApprovals(store, input, ctx, book, steps);
-  const at = (rank) => stamped.filter((s) => rankOf(s) === rank);
-  return [...approvals, ...at('first'), ...at('release'), ...at('night'), ...at('line'), ...at('back'), ...at('void'), ...at('deduction'), ...at('rest')];
+  return [...approvals, ...ORDER.flatMap((rank) => stamped.filter((s) => rankOf(s, ctx) === rank))];
 }
 
-/** A charge is taken off only after its night was given up, or after the charge in its place is there. A deduction is held against the bill as it is then. */
-function rankOf(step) {
+/**
+ * A charge is taken off only after its night was given up or the charge in its place is there, and after the deductions made from it are gone.
+ * A new deduction is held against the bill as it is then.
+ */
+const ORDER = ['first', 'release', 'night', 'line', 'deduction gone', 'back', 'void', 'deduction', 'rest'];
+
+function rankOf(step, ctx) {
   if (isApproval(step)) return 'first';
   if (isRelease(step)) return 'release';
-  if (isVoid(step)) return 'void';
+  if (isVoid(step)) return linesOf(ctx).get(step.id)?.Kind === 'Deduction' ? 'deduction gone' : 'void';
   if (step.op !== 'create') return 'rest';
   if (['customer', 'booking'].includes(step.contentType)) return 'first';
   if (step.contentType === 'roomNight') return 'night';
   if (step.contentType !== 'folioLine') return 'rest';
-  if (dec(step.data.Qty).cmp(0) < 0) return 'back';
-  return step.data.Kind === 'Deduction' ? 'deduction' : 'line';
+  const isBack = dec(step.data.Qty).cmp(0) < 0;
+  if (step.data.Kind === 'Deduction') return isBack ? 'deduction gone' : 'deduction';
+  return isBack ? 'back' : 'line';
 }
 
 async function withApprovals(store, input, ctx, book, steps) {
@@ -156,6 +163,8 @@ class Book {
   async #follows(line) {
     if (isBlank(line.BasedOn)) return null;
     const old = await this.line(line.BasedOn);
+    // A deduction that was agreed once is not agreed a second time: it is only kept by the line that takes its place.
+    if (line.Kind === 'Deduction' && line.Replaces !== line.BasedOn) return null;
     return ['Booking', 'Kind', 'Item', 'Package'].every((name) => (old[name] ?? '') === (line[name] ?? '')) ? old : null;
   }
 
@@ -163,12 +172,22 @@ class Book {
     if (line.Kind === 'Item') return (await this.data(line.Item)).Price;
     if (line.Kind === 'Package') {
       const { Price, ExtraGuestPrice } = await this.data(line.Package);
-      return !isBlank(ExtraGuestPrice) && price.eq(ExtraGuestPrice) ? ExtraGuestPrice : Price;
+      return !isBlank(ExtraGuestPrice) && price.eq(ExtraGuestPrice) && await this.#isForMoreGuests(line) ? ExtraGuestPrice : Price;
     }
     const night = await this.night(line.RoomNight);
     const rate = await this.data(night.Rate);
     if (['Room', 'Function'].includes(line.Kind)) return night.Breakfast ? rate.WithBreakfast : rate.RoomOnly;
     return ['ExtraBed', 'ExtraBreakfast'].includes(line.Kind) ? rate[line.Kind] : 0;
+  }
+
+  /** The price of one more guest goes with a package that is on the bill, or with the line for more guests that it follows. */
+  async #isForMoreGuests(line) {
+    const old = isBlank(line.Replaces) ? null : await this.line(line.Replaces);
+    if (old && old.Package === line.Package && dec(old.UnitPrice).eq(line.UnitPrice)) return true;
+    const own = [...this.made.values()];
+    const isSame = (one) => one.Package === line.Package && one.Booking === line.Booking;
+    if (own.slice(0, own.indexOf(line)).some(isSame)) return true;
+    return (await this.#store.list('folioLine', { where: { Booking: line.Booking, Package: line.Package }, state: 'Posted', limit: 1 })).length > 0;
   }
 
   /** A price belongs to one type of room. After a move it is kept only within that type. */

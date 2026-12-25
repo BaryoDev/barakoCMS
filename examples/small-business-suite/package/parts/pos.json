@@ -418,6 +418,43 @@
      "message": "{{let.paid}} is paid for {{let.due}}. They must be equal."
     },
     {
+     "name": "own-id",
+     "when": "Transition",
+     "all": [
+      {"kind":"related","ref":"{{Key}}","contentType":"sale"},
+      {"kind":"field","ref":"{{Key}}","contentType":"sale","field":"Number","op":"eq","value":"{{Number}}"}
+     ],
+     "message": "A sale is kept under its own id. Enter it again at the till."
+    },
+    {
+     "name": "cancelled-without-money",
+     "when": "Transition",
+     "transition": "Cancel",
+     "let": [
+      {"kind":"sum","contentType":"payment","where":"Sale={{Key}}","sum":"Amount","state":"Posted","as":"all"},
+      {"kind":"sum","contentType":"payment","where":"Sale={{Key}};Kind=DepositReturn","sum":"Amount","state":"Posted","as":"returned"},
+      {"kind":"value","value":"{{= let.all - 2 * let.returned }}","as":"left"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.left","op":"lte","value":"0"}
+     ],
+     "message": "{{let.left}} was paid on this. Give it back first."
+    },
+    {
+     "name": "all-of-it-came-back",
+     "when": "Transition",
+     "transition": "MarkReturned",
+     "let": [
+      {"kind":"sum","contentType":"sale","where":"ReturnOf={{Key}}","sum":"Total","state":"Completed","as":"back"},
+      {"kind":"value","value":"{{= Total + let.back }}","as":"left"}
+     ],
+     "all": [
+      {"kind":"related","contentType":"sale","where":"ReturnOf={{Key}}","state":"Completed"},
+      {"kind":"field","field":"let.left","op":"lte","value":"0"}
+     ],
+     "message": "Not all of this sale was brought back."
+    },
+    {
      "name": "void-in-open-shift",
      "when": "Transition",
      "transition": "Void",

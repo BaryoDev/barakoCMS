@@ -1,7 +1,7 @@
 // The papers of one sale. The date on them is the date of the sale; the foot of the paper says when it was printed.
 import { html, Dialog, Loading, PrintSheet, SheetRows, Stack, dec, money, qty, showDate, showTime, useLoad } from '../../../shell/kit.mjs';
 import { ticket as readSlip } from '../reports.mjs';
-import { DISCOUNT_KINDS, METHOD_KINDS, above, vatRows } from './common.mjs';
+import { DISCOUNT_KINDS, METHOD_KINDS, above, named, vatRows } from './common.mjs';
 
 const some = (x) => !dec(x || 0).isZero();
 
@@ -57,7 +57,7 @@ export function VoidPrint({ store, sale, staff, onClose }) {
   if (!read.value) return html`<${Dialog} open title="The slip" size="small" onClose=${onClose}><${Loading} of=${read}>${() => null}<//><//>`;
   const { slip, entry } = read.value;
   const by = staff.find((p) => p.id === entry.VoidedBy)?.Name ?? '-';
-  return html`<${PrintSheet} open onClose=${onClose} name="void-slip" size="80mm" title="VOID" number=${`Sale ${slip.number}`} business=${businessOf(slip)}><${Stack} tight>
+  return html`<${PrintSheet} open onClose=${onClose} name="void-slip" size="80mm" title="VOID" number=${named('Sale', slip.number)} business=${businessOf(slip)}><${Stack} tight>
     <${SheetRows} rows=${[[`Sold ${showTime(slip.at)}`], [`Voided ${showTime(entry.VoidedAt)}`], [`Reason: ${entry.VoidReason}`], [`Cashier: ${slip.cashier}`], [`Approved by: ${by}`]]} />
     <${SheetRows} rows=${lineRows(slip, -1)} />
     <${SheetRows} rows=${[['TOTAL', money(dec(slip.totals.total).neg(), { currency: true }), 'strong'], ...slip.payments.map((p) => [paidName(p), money(dec(p.amount).neg()), 'note'])]} />

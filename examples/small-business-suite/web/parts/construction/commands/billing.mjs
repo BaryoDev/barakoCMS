@@ -1,8 +1,9 @@
 // What passes between the contractor and the client. Every entry takes the next place in its project, so two people
 // posting at once cannot both build on the same figures: the second is refused by the server and tries again.
-import { contractItems, entriesOf, percentsOf, positionOf, standing } from '../position.mjs';
+import { showDate } from '../../../shell/dates.mjs';
+import { askedOf, contractItems, entriesOf, namesOf, newestPaid, overpaidOf, paymentsOf, percentsOf, positionOf, standing } from '../position.mjs';
 import {
-  ZERO, amount, amountAboveZero, command, create, dated, dec, fail, find, findProject, moneyFrom, needText, numberFrom, openDate, stateText, textOf, vatOfContract,
+  ZERO, amount, amountAboveZero, command, create, dated, dec, drawerFor, fail, find, findProject, isBlank, moneyFrom, needText, numberFrom, openDate, stateText, textOf, vatOfContract,
 } from './common.mjs';
 
 const MEANS = ['Cash', 'Card', 'Cheque', 'EWallet', 'BankTransfer'];
@@ -48,6 +49,10 @@ export async function draftProgress(store, input, { project, entries, position, 
     return { Item: id, Estimate: data.Estimate, Percent: percent.toNumber(), Base: data.Amount, Amount: amount(data.Amount).mul(percent).div(HUNDRED).round(2).toNumber() };
   }).filter((line) => line.Percent > 0);
   const toDate = lines.reduce((sum, line) => sum.add(amount(line.Amount)), ZERO);
+  if (toDate.cmp(position.contract) > 0) {
+    const takenOff = items.filter(({ id, data }) => data.Amount < 0 && !lines.some((line) => line.Item === id && line.Percent === 100)).map(({ data }) => data.Description);
+    fail(`Together this is ${toDate.toFixed(2)}, above the contract of ${position.contract.toFixed(2)}. Mark the work that was taken off as done too, because it lowers the total: ${takenOff.join(', ')}.`, 'percents');
+  }
   const { RetentionRate } = project.data;
   const data = { Kind: 'Progress', Progress: lines, GrossToDate: toDate.toNumber(), PreviousGross: position.billed.toNumber(), RetentionRate, ...await vatOfContract(store, project, date) };
   const plain = store.preview('projectEntry', data);
@@ -55,15 +60,22 @@ export async function draftProgress(store, input, { project, entries, position, 
   return { lines, data, preview: store.preview('projectEntry', data) };
 }
 
-/** The agreed share of this billing, never more than the advance left. The last billing takes all that is left. */
-function recoveryOf(input, project, { advanceLeft }, { gross, retention, isLast }) {
+/**
+ * The agreed share of this billing, never more than the advance left, and never so little that the client is asked for more than the contract in all.
+ * The last billing takes all that is left. What does not fit in it comes off the retention.
+ */
+function recoveryOf(input, project, position, { gross, retention, isLast }) {
+  const { advanceLeft, contract } = position;
+  const room = gross.sub(retention).max(ZERO);
+  const least = askedOf(position).add(room).sub(contract).max(ZERO).min(advanceLeft, room);
   if (input.recovery !== undefined) {
     const asked = moneyFrom(input.recovery, 'recovery', 'The advance recovery');
     if (asked.cmp(advanceLeft) > 0) fail(`Only ${advanceLeft.toFixed(2)} of the advance is left to recover.`, 'recovery');
+    if (asked.cmp(least) < 0) fail(`This billing takes back at least ${least.toFixed(2)} of the advance, or the client would pay more than the contract in all.`, 'recovery');
     return asked;
   }
   const share = isLast ? advanceLeft : gross.mul(amount(project.data.RecoveryRate)).round(2);
-  return share.min(advanceLeft, gross.sub(retention).max(ZERO));
+  return share.max(least).min(advanceLeft, room);
 }
 
 /** { project, percents: [{ item, percent }], date, recovery, description }: percents are of the whole item, to date. */
@@ -79,15 +91,18 @@ export async function billProgress(store, input, ctx) {
   return command(ctx, input, [step], { id: step.id, gross: Gross, vat: Vat, retention: Retention, recovery: data.Recovery, netBilled: NetBilled });
 }
 
-/** { project, date }: bills the whole retention held, once, after the work is completed. */
+/** { project, date }: bills the whole retention held, once, after the work is completed. An advance still open comes off it. */
 export async function releaseRetention(store, input, ctx) {
   const at = await open(store, input, ctx);
   if (at.project.state !== 'Completed') fail('Mark the project completed before releasing the retention.', 'project');
   if (!at.position.released.isZero()) fail('The retention of this project was already released.', 'project');
   if (at.position.retentionHeld.isZero()) fail('No retention is held on this project.', 'project');
-  const held = at.position.retentionHeld.toNumber();
-  const step = entryStep(ctx, at, { Kind: 'Release', Description: textOf(input.description) || 'Release of retention', Release: held });
-  return command(ctx, input, [step], { id: step.id, netBilled: held });
+  const { retentionHeld: held, advanceLeft } = at.position;
+  const recovery = held.min(advanceLeft);
+  const step = entryStep(ctx, at, {
+    Kind: 'Release', Description: textOf(input.description) || 'Release of retention', Release: held.toNumber(), Recovery: recovery.isZero() ? undefined : recovery.toNumber(),
+  });
+  return command(ctx, input, [step], { id: step.id, recovery: recovery.toNumber(), netBilled: held.sub(recovery).toNumber() });
 }
 
 /** { project, amount, withheld, method, reference, date, description }: withheld is the tax the client kept for a certificate. */
@@ -98,14 +113,56 @@ export async function collect(store, input, ctx) {
   const whole = paid.add(withheld);
   if (whole.isZero()) fail('The amount must be above zero.', 'amount');
   if (whole.cmp(at.position.owed) > 0) fail(`Only ${at.position.owed.toFixed(2)} is owed on this project.`, 'amount');
+  const left = at.position.owed.sub(whole);
+  const billing = newestPaid(at.entries, left);
+  if (billing?.data.BusinessDate > at.date) fail(`This pays ${billing.data.Number} of ${showDate(billing.data.BusinessDate)}. A payment is not dated before its billing.`, 'date');
   const step = entryStep(ctx, at, {
-    Kind: 'Collection', Description: textOf(input.description) || 'Collection', Collected: paid.toNumber(), Withheld: withheld.isZero() ? undefined : withheld.toNumber(),
+    Kind: 'Collection', Pays: billing?.id, Shift: await drawerFor(store, ctx, { means: input.method, date: at.date }),
+    Description: textOf(input.description) || 'Collection', Collected: paid.toNumber(), Withheld: withheld.isZero() ? undefined : withheld.toNumber(),
     MethodKind: input.method, Reference: input.reference,
   });
-  return command(ctx, input, [step], { id: step.id, left: at.position.owed.sub(whole).toNumber() });
+  return command(ctx, input, [step], { id: step.id, left: left.toNumber() });
+}
+
+/**
+ * { project, amount, method, reference, date }: gives back what the client paid above the contract, all of it without an amount. What the client still
+ * owes is taken off first, so only the rest is paid out.
+ */
+export async function giveBack(store, input, ctx) {
+  const at = await open(store, input, ctx);
+  const { owed, contract, billed } = at.position;
+  const overpaid = overpaidOf(at.position, at.project.state);
+  if (overpaid.isZero()) fail('The client did not pay more than the work and the retention come to.', 'project');
+  const back = isBlank(input.amount) ? overpaid : amountAboveZero(input.amount);
+  if (back.cmp(overpaid) > 0) fail(`Only ${overpaid.toFixed(2)} was paid too much.`, 'amount');
+  const paid = back.sub(owed).max(ZERO);
+  if (!paid.isZero() && !MEANS.includes(input.method)) fail('Choose how it is given back.', 'method');
+  const step = entryStep(ctx, at, {
+    Kind: 'Return', Description: textOf(input.description) || 'Given back to the client', Advance: back.neg().toNumber(),
+    ...(!paid.isZero() && { Collected: paid.neg().toNumber(), MethodKind: input.method, Reference: input.reference, Shift: await drawerFor(store, ctx, { means: input.method, date: at.date }) }),
+  });
+  const warnings = at.project.state === 'Completed' && contract.cmp(billed) > 0 ? [`${contract.sub(billed).toFixed(2)} of approved work is not billed.`] : [];
+  return command(ctx, input, [step], { id: step.id, paid: paid.toNumber(), warnings });
 }
 
 const OPPOSITE = ['Recovery', 'Advance', 'Release', 'Collected', 'Withheld'];
+
+/** What was built on this billing is cancelled before it, and the message names it. */
+function refuseStanding({ entries, position }, billing) {
+  const { Kind, Seq, Advance } = billing.data;
+  if (!['Advance', 'Progress', 'Release'].includes(Kind)) return;
+  const kept = standing(entries);
+  const later = kept.filter(({ data }) => data.Kind === 'Progress' && data.Seq > Seq);
+  if (Kind === 'Progress' && later.length > 0) fail(`Cancel the later progress billings first: ${namesOf(later.reverse())}.`, 'entry');
+  const release = kept.find(({ data }) => data.Kind === 'Release');
+  if (Kind === 'Progress' && release) fail(`The retention was already released. Cancel ${namesOf([release])} first.`, 'entry');
+  if (Kind === 'Advance' && position.advanceLeft.cmp(amount(Advance)) < 0) {
+    const takers = kept.filter(({ data }) => amount(data.Recovery).cmp(ZERO) > 0 || data.Kind === 'Return');
+    fail(`Part of this advance was already taken back. Cancel first what took it back: ${namesOf(takers.reverse())}.`, 'entry');
+  }
+  const payments = paymentsOf(entries, billing, position.owed);
+  if (payments.length > 0) fail(`The client already paid this. Cancel the payment first: ${namesOf(payments)}.`, 'entry');
+}
 
 /** { entry, reason, date }: posts the exact opposite of a billing or a collection. Progress billings go last one first. */
 export async function cancelEntry(store, input, ctx) {
@@ -115,13 +172,13 @@ export async function cancelEntry(store, input, ctx) {
   const reason = needText(input.reason, 'Write the reason.', 'reason');
   const at = await open(store, { ...input, project: data.Project }, ctx);
   if (at.entries.some((entry) => entry.data.Cancels === id)) fail('This entry was already cancelled.', 'entry');
-  const last = standing(at.entries).filter((entry) => entry.data.Kind === 'Progress').at(-1);
-  if (data.Kind === 'Progress' && last?.id !== id) fail('Cancel the later progress billings first.', 'entry');
+  refuseStanding(at, { id, data });
   if (at.date < data.BusinessDate) fail('It cannot be cancelled on a date before it was posted.', 'date');
   const turned = Object.fromEntries(OPPOSITE.filter((field) => data[field]).map((field) => [field, amount(data[field]).neg().toNumber()]));
   const step = entryStep(ctx, at, {
     Kind: 'Cancel', Cancels: id, Description: `Cancels ${data.Number}: ${reason}`, GrossToDate: data.PreviousGross, PreviousGross: data.GrossToDate,
-    RetentionRate: data.RetentionRate, VatRate: data.VatRate, MethodKind: data.MethodKind, ...turned,
+    RetentionRate: data.RetentionRate, VatRate: data.VatRate, MethodKind: data.MethodKind, Pays: data.Pays, ...turned,
+    Shift: await drawerFor(store, ctx, { means: data.MethodKind, date: at.date, of: data }),
   });
   return command(ctx, input, [step], { id: step.id });
 }

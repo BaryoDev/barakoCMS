@@ -1,11 +1,13 @@
 // The same rules on a running barakoCMS, with many people posting at once. Skipped unless a server is named:
 //   SUITE_SERVER=http://127.0.0.1:5102 SUITE_USER=admin SUITE_PASSWORD=... node --test tests/construction-server.test.mjs
+// Each run takes a year of its own after the last one in the books, and only years that are over can be closed: use a fresh server after a few runs.
+// It has no tax setting yet, or one that says registered for VAT from 2020-01-01.
 // The server needs the construction package installed, no shift that is still open, and the settings in package/dist/self-transitions.example.txt.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiStore } from '../web/engine/api-store.mjs';
 import { CODES } from '../web/parts/books/chart.mjs';
-import { closeMonth, closeYear, depositToBank, payVoucher, postEntry, reopenMonth, setUpChart, voidVoucher } from '../web/parts/books/commands.mjs';
+import { closeMonth, closeYear, depositToBank, payVoucher, postEntry, reopenMonth, setUpChart, voidVoucher, yearToClose } from '../web/parts/books/commands.mjs';
 import { balanceSheet, incomeStatement, trialBalance } from '../web/parts/books/reports.mjs';
 import * as commands from '../web/parts/construction/commands.mjs';
 import * as reports from '../web/parts/construction/reports.mjs';
@@ -21,7 +23,7 @@ const start = () => (started ??= (async () => {
   const store = new ApiStore({ baseUrl: SUITE_SERVER, packageDocument });
   await store.login(SUITE_USER, SUITE_PASSWORD);
   // A month of its own for each run, so that a closed month of an earlier run is not in the way.
-  const held = (await store.list('journal')).map((entry) => entry.data.Period).concat((await store.list('periodClose')).map((entry) => entry.data.Period), '2026-12').sort().at(-1);
+  const held = (await store.list('journal')).map((entry) => entry.data.Period).concat((await store.list('periodClose')).map((entry) => entry.data.Period), '2020-12').sort().at(-1);
   const year = Number(held.slice(0, 4)) + 1;
   const business = driver(store, { date: `${year}-03-10`, user: store.user });
   if ((await store.list('account')).length === 0) await business.do(setUpChart, {});
@@ -50,7 +52,8 @@ test('Billings, advances and collections posted at once never pass their limits'
   // Places further on do not help while the figures they build on have moved
   assert.equal(await together(store, (index) => [rawProgress(project, 4 + index, estimate, [[a, 112000, 100], [b, 112000, 100]], 156800, date0(date, { Recovery: 5000 }))]), 1);
   // Billed net 20,000 + 224,000 - 22,400 - 20,000 = 201,600.00: one collection of 150,000.00 fits
-  assert.equal(await together(store, (index) => [rawEntry(project, 5 + (index % 2), { Kind: 'Collection', Collected: 150000, MethodKind: 'Cash' }, date)]), 1);
+  const [{ id: Pays }] = await store.list('projectEntry', { where: { Project: project, Seq: 4 } });
+  assert.equal(await together(store, (index) => [rawEntry(project, 5 + (index % 2), { Kind: 'Collection', Pays, Collected: 150000, MethodKind: 'Cash' }, date)]), 1);
   await business.do(commands.completeProject, { project });
   assert.equal(await together(store, () => [rawEntry(project, 6, { Kind: 'Release', Release: 22400 }, date)]), 1);
   const held = await totals();
@@ -101,6 +104,7 @@ test('A closed month refuses every kind of posting on the server, and the year e
   await business.do(postEntry, { description: 'Sale', lines: [{ account: CODES.cash, debit: 100 }, { account: CODES.otherIncome, credit: 100 }] });
   const period = date.slice(0, 7);
   business.at(`${year + 1}-01-15`);
+  for (let open = await yearToClose(store, business.ctx); open && open < year; open = await yearToClose(store, business.ctx)) await business.do(closeYear, { year: open });
   const earlier = (await store.list('journal')).map((entry) => entry.data.Period).filter((month) => month < period).sort();
   const closed = new Set((await store.list('periodClose', { state: 'Closed' })).map((entry) => entry.data.Period));
   for (const month of new Set([...earlier.filter((held) => !closed.has(held)), period])) await business.do(closeMonth, { period: month });

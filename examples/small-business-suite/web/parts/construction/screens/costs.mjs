@@ -3,6 +3,7 @@ import { addCost, addLabourDay } from '../commands.mjs';
 import { contractItems } from '../position.mjs';
 import { vatRateOn } from '../commands/common.mjs';
 import { COST_KINDS, PAID_FROM, optionsOf, php, plural, typed, useProjects } from './common.mjs';
+import { CashDrawer, useLargeCost, useShift } from './cash.mjs';
 import { CostList } from './cost-list.mjs';
 
 const EXAMPLES = { Material: 'Cement', Equipment: 'Concrete mixer, 2 days', Subcontract: 'Electrical rough-in', Other: 'Barangay clearance' };
@@ -19,46 +20,47 @@ async function readWorkers(store, date) {
 }
 
 /** Keeps the project, the date and how it is paid for the next line, so a pile of receipts goes fast. */
-function CostForm({ store, run, kind, project, date, items }) {
+function CostForm({ store, large, drawer, kind, project, date, items }) {
   const vat = useLoad(() => vatRateOn(store, date), [store, date]);
+  const whole = (values) => typed(values.qty).mul(typed(values.rate)).round(2);
   const blank = { description: '', party: '', qty: '1', unit: '', rate: '', reference: '' };
   const form = useForm({
     draft: `construction-cost-${kind}`, initial: { ...blank, workItem: '', paidFrom: 'Payable', hasVat: false }, after: 'keep',
     check: ({ description, qty }) => ({ description: !description.trim() && 'Write what it is.', qty: checkQuantity(qty, { required: true, min: 0 }) }),
     submit: async ({ hasVat, ...values }) => {
       const input = { ...values, project, kind, date, workItem: values.workItem || undefined, vatRate: hasVat ? vat.value : 0, priceIncludesVat: true };
-      await run(addCost, input, { saved: ({ result }) => ({ title: `${values.description.trim()} posted, ${php(result.paid)}`, detail: 'To undo it, open it in the list below and take it back.' }) });
+      await large.pay(addCost, input, { total: whole(values), saved: ({ result }) => ({ title: `${values.description.trim()} posted, ${php(result.paid)}`, detail: 'To undo it, open it in the list below and take it back.' }) });
       form.set(blank);
     },
   });
-  const { qty, rate } = form.values;
   return html`<${Form} form=${form} submitLabel="Post the cost" hotkey="F9">
     <${TextInput} label="What" required placeholder=${EXAMPLES[kind]} ...${form.field('description')} />
     <${Columns} min=${150}><${QuantityInput} label="Quantity" required ...${form.field('qty')} /><${TextInput} label="Unit" placeholder="bag" ...${form.field('unit')} /><${MoneyInput} label="Price of one" required ...${form.field('rate')} /><//>
-    <p aria-live="polite">Comes to <strong>${php(typed(qty).mul(typed(rate)).round(2))}</strong></p>
+    <p aria-live="polite">Comes to <strong>${php(whole(form.values))}</strong></p>
     <${Select} label="For the work item" options=${itemOptions(items)} ...${form.field('workItem')} />
     <${TextInput} label=${PARTIES[kind]} ...${form.field('party')} />
     <${Select} label="Paid from" required options=${optionsOf(PAID_FROM, OFFICE_SOURCES)} ...${form.field('paidFrom')} />
+    <${CashDrawer} drawer=${drawer} means=${form.values.paidFrom} />${large.hint(form.values.paidFrom, whole(form.values))}
     <${TextInput} label="Bill or reference number" ...${form.field('reference')} />
     ${vat.value > 0 && html`<${Checkbox} label="The supplier's bill shows VAT" hint="The VAT in the price is then kept apart from the cost." ...${form.field('hasVat')} />`}
   <//>`;
 }
 
-function LabourForm({ store, run, project, date, items, navigate }) {
+function LabourForm({ store, large, drawer, project, date, items, navigate }) {
   const read = useLoad(() => readWorkers(store, date), [store, date]);
   const form = useForm({
     draft: 'construction-labour', initial: { days: {}, overtime: false, workItem: '', paidFrom: 'Wages' }, after: 'keep',
     check: ({ days }) => ({ days: Object.values(days).every((value) => typed(value).isZero()) && 'Mark who worked.' }),
     submit: async ({ days, overtime, workItem, paidFrom }) => {
       const rows = Object.entries(days).filter(([, value]) => !typed(value).isZero()).map(([worker, value]) => ({ worker, days: value, overtime, workItem: workItem || undefined }));
-      await run(addLabourDay, { project, date, paidFrom, rows }, { saved: ({ result }) => ({ title: `${plural(rows.length, 'worker')} posted, ${php(result.cost)}`, detail: `For ${showDate(date)}. To undo one, open it in the list below and take it back.` }) });
+      await large.pay(addLabourDay, { project, date, paidFrom, rows }, { total, saved: ({ result }) => ({ title: `${plural(rows.length, 'worker')} posted, ${php(result.cost)}`, detail: `For ${showDate(date)}. To undo one, open it in the list below and take it back.` }) });
       form.set({ days: {}, overtime: false });
     },
   });
   const workers = read.value ?? [];
   const { days } = form.values;
   const set = (id, value) => form.set((values) => ({ days: { ...values.days, [id]: value } }));
-  const total = workers.reduce((sum, worker) => sum.add(typed(days[worker.id]).mul(typed(worker.rate ?? 0))), typed(0));
+  const total = workers.reduce((sum, worker) => sum.add(typed(days[worker.id]).mul(typed(worker.rate ?? 0)).round(2)), typed(0));
   const whole = () => form.set({ days: Object.fromEntries(workers.filter((worker) => worker.rate !== null).map((worker) => [worker.id, '1'])) });
   if (read.value && workers.length === 0) return html`<${Empty} title="No workers yet" body="Add each worker with a day rate first." action=${html`<${Button} onClick=${() => navigate('construction-workers')}>Go to the workers<//>`} />`;
   return html`<${Loading} of=${read}>${() => html`<${Form} form=${form} submitLabel=${total.isZero() ? 'Post the day of labour' : `Post ${php(total)} of labour`} hotkey="F9" more=${html`<${Button} quiet onClick=${whole}>Everyone, a whole day<//>`}>
@@ -69,6 +71,7 @@ function LabourForm({ store, run, project, date, items, navigate }) {
     ${form.errors.days && html`<p class="error" role="alert">${form.errors.days}</p>`}
     <${Select} label="For the work item" options=${itemOptions(items)} ...${form.field('workItem')} />
     <${Select} label="Paid from" required options=${optionsOf(PAID_FROM, ['Wages', 'Cash', 'Bank'])} ...${form.field('paidFrom')} />
+    <${CashDrawer} drawer=${drawer} means=${form.values.paidFrom} />${large.hint(form.values.paidFrom, total)}
     <${Checkbox} label="This is overtime, on top of their day" ...${form.field('overtime')} />
   <//>`}<//>`;
 }
@@ -81,7 +84,9 @@ export function CostsScreen({ store, ctx, run, navigate, params }) {
   const only = projects.rows.length === 1 ? projects.rows[0].id : '';
   const chosen = project || only;
   const items = useLoad(() => (chosen ? contractItems(store, chosen) : []), [store, chosen]);
-  const given = { store, run, project: chosen, date, items: items.value ?? [], navigate };
+  const drawer = useShift(store, ctx);
+  const large = useLargeCost({ store, ctx, run });
+  const given = { store, large, drawer, project: chosen, date, items: items.value ?? [], navigate };
   return html`<${Screen} title="Post costs" sub="What was used or paid for a project, as it comes.">
     <${Loading} of=${{ ...projects, value: projects.value }}>${() => (projects.rows.length === 0 ? html`<${Empty} title="No ongoing project" body="Costs are posted to a project whose quotation was accepted." />` : html`<${Stack}>
       <${Columns} min=${260}><${SearchPicker} label="Project" required value=${chosen} onValue=${setProject} options=${projects.rows} /><${DateInput} label="Date of the cost" buttons max=${ctx.businessDate} value=${date} onValue=${setDate} /><//>
@@ -89,5 +94,6 @@ export function CostsScreen({ store, ctx, run, navigate, params }) {
       ${!chosen ? html`<${Notice}>Choose the project first.<//>` : kind === 'Labour' ? html`<${LabourForm} ...${given} />` : html`<${CostForm} key=${kind} ...${given} kind=${kind} />`}
       ${chosen && html`<${Panel} title=${`Posted for ${showDate(date)}`}><${CostList} ...${{ store, run }} project=${chosen} from=${date} to=${date} file="costs-of-the-day" empty=${{ title: 'Nothing posted for this day yet' }} /><//>`}
     <//>`)}<//>
+    ${large.box}
   <//>`;
 }

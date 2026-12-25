@@ -1,5 +1,5 @@
 // Turns what the clerk chose into the discount fields of a line. The amounts are worked out by the line's own formulas.
-import { countFrom, dec, fail, isBlank, numberFrom, stored, sumOf } from './common.mjs';
+import { countFrom, dec, fail, isBlank, numberFrom, orZero, stored, sumOf } from './common.mjs';
 import { taxTable } from './tax.mjs';
 
 const BY_LAW = new Set(['Senior', 'PWD', 'Athlete', 'SoloParent']);
@@ -47,8 +47,11 @@ function ownDiscount(discount) {
   return { kind: discount.kind, percent, amount, approvedBy: discount.approvedBy };
 }
 
+/** A card takes off the VAT that the charge itself has, whatever the rates of the business are by now. */
+export const removesVat = (line) => REMOVES_VAT.has(line.DiscountKind) && orZero(line.VatRate).cmp(0) > 0;
+
 /** The fields a line gets for one discount, or null when that kind of charge does not take it. */
-export function discountFields(discount, kind, setting) {
+export function discountFields(discount, { Kind: kind, VatRate }, setting) {
   if (kind === 'Deduction') return null;
   if (!isByLaw(discount.kind)) {
     if (!['Room', 'Function', 'Item', 'Package', 'ExtraBed', 'ExtraBreakfast', 'LateCheckOut', 'Restaurant', 'Other'].includes(kind)) return null;
@@ -62,16 +65,17 @@ export function discountFields(discount, kind, setting) {
   return {
     DiscountKind: discount.kind,
     DiscountRate: (discount.percent ? discount.percent.div(100) : dec(discount.kind === 'PWD' ? setting.PwdRate : setting.SeniorRate)).toNumber(),
-    RemovesVat: REMOVES_VAT.has(discount.kind) && Boolean(setting.VatRegistered),
+    RemovesVat: removesVat({ DiscountKind: discount.kind, VatRate }),
     People: discount.people, Entitled: whole ? discount.people : discount.entitled,
     DiscountIds: discount.ids.join(', '), DiscountNames: discount.names.join(', '), ApprovedBy: discount.approvedBy,
   };
 }
 
-/** A discount by law of one day, at the rate of the day the line is for. A percent someone wrote by hand stays. */
-export function atRateOf(tax, was, line) {
+/** A discount by law that goes from one tax setting to another takes the percent of the new one. A percent someone wrote by hand stays. */
+export function lawAt(line, was, now) {
   const field = { Senior: 'SeniorRate', PWD: 'PwdRate' }[line.DiscountKind];
-  return field && dec(line.DiscountRate).eq(tax.on(was)[field]) ? { ...line, DiscountRate: tax.on(line.Night)[field] } : line;
+  if (!field) return line;
+  return { ...line, RemovesVat: removesVat(line), DiscountRate: was && dec(line.DiscountRate).eq(was[field]) ? now[field] : line.DiscountRate };
 }
 
 export const discountWord = (kind) => WORDS[kind] ?? kind;
@@ -88,7 +92,7 @@ export async function betterDiscount(store, line, discounts, { people } = {}) {
 
 export async function chooseDiscount(store, line, discounts, setting) {
   const plain = plainLine(line);
-  const offers = discounts.map((d) => ({ kind: d.kind, fields: discountFields(d, line.Kind, setting) })).filter((offer) => offer.fields);
+  const offers = discounts.map((d) => ({ kind: d.kind, fields: discountFields(d, line, setting) })).filter((offer) => offer.fields);
   if (offers.length === 0) return { line: { ...plain, DiscountKind: 'None' }, won: null, amounts: [] };
   return lowest(store, plain, offers);
 }
@@ -109,16 +113,20 @@ export async function lowest(store, plain, offers) {
 
 const withoutNulls = (line) => Object.fromEntries(Object.entries(line).filter(([, value]) => !isBlank(value)));
 
-/** Which discount won over all the lines that had two to choose from, and what each would have come to. */
+/**
+ * Which discount won over all the lines that had two to choose from, and what each would have come to. The lines of one bill can have different
+ * discounts to choose from. One that was never offered a kind counts there at what it costs now.
+ */
 export function choiceOf(chosen) {
   const both = chosen.filter((c) => c.amounts.length === 2);
   if (both.length === 0) return null;
-  const kinds = both[0].amounts.map((a) => a.kind);
-  const totalFor = (kind) => stored(sumOf(both, (c) => c.amounts.find((a) => a.kind === kind).total));
+  const kinds = [...new Set(both.flatMap((c) => c.amounts.map((a) => a.kind)))];
+  const priceOf = (c, kind) => (c.amounts.find((a) => a.kind === kind) ?? c.amounts.find((a) => a.kind === c.won)).total;
+  const totalFor = (kind) => stored(sumOf(both, (c) => priceOf(c, kind)));
   const winners = new Set(both.map((c) => c.won));
   return {
     won: winners.size === 1 ? both[0].won : 'Mixed',
-    total: stored(sumOf(both, (c) => c.amounts.find((a) => a.kind === c.won).total)),
+    total: stored(sumOf(both, (c) => priceOf(c, c.won))),
     amounts: kinds.map((kind) => ({ kind, total: totalFor(kind) })),
     lines: both.map((c) => ({ description: c.line.Description, night: c.line.Night ?? null, won: c.won, amounts: c.amounts })),
   };

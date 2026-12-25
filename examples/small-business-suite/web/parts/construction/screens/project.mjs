@@ -3,7 +3,7 @@ import { budgetVsActual, contractLedger, estimateList, projectSummary } from '..
 import { Bar, COST_KINDS, ENTRY_KINDS, EstimateTag, ListTable, MEANS, ProjectTag, Steps, estimateState, isMine, percentOf } from './common.mjs';
 import { BudgetTable } from './budget.mjs';
 import { CostList } from './cost-list.mjs';
-import { AdvanceDialog, CollectDialog, CompleteDialog, useProjectSteps } from './project-dialogs.mjs';
+import { AdvanceDialog, CollectDialog, CompleteDialog, GiveBackDialog, useProjectSteps } from './project-dialogs.mjs';
 import { NewEstimate } from './estimate-form.mjs';
 import { StatementPaper, hasStatement } from './statement.mjs';
 
@@ -14,6 +14,9 @@ async function readProject(store, id) {
   return { terms: entry.data, summary, ledger, estimates: estimates.rows, budget, agreed: agreed.cmp(0) > 0 ? agreed : null };
 }
 
+/** Nothing is owed, held or still to be taken back. Work that was never billed does not stop the owner, who is asked about it. */
+const canClose = ({ state, position }, store) => state === 'Completed' && position.owed === 0 && position.retentionHeld === 0 && position.advanceLeft === 0 && store.can('transition', 'project', 'Close');
+
 /** The one thing that comes next on this project: { label, go }. */
 function nextStep({ data, navigate, show, steps, store }) {
   const { summary, estimates } = data;
@@ -22,18 +25,21 @@ function nextStep({ data, navigate, show, steps, store }) {
   if (!isMine(store, 'projectEntry')) return ['Ongoing', 'Completed'].includes(summary.state) && { label: 'Post costs', go: () => navigate('construction-costs', { id: summary.id }) };
   if (summary.state === 'Ongoing') return { label: 'Bill the work done', go: () => navigate('construction-bill', { id: summary.id }) };
   if (summary.state !== 'Completed') return null;
-  // Releasing the retention ends the billing, and a project does not close with an advance still to be taken back.
-  if (summary.position.advanceLeft > 0 && summary.position.released === 0) return { label: 'Bill the rest of the work', go: () => navigate('construction-bill', { id: summary.id }) };
-  if (summary.position.retentionHeld > 0) return { label: 'Release the retention', go: steps.release(summary.position.retentionHeld) };
+  // Releasing the retention ends the billing, so what is not billed yet comes first.
+  if (summary.unbilled > 0 && summary.position.released === 0) return { label: 'Bill the rest of the work', go: () => navigate('construction-bill', { id: summary.id }) };
+  if (summary.position.retentionHeld > 0) return { label: 'Release the retention', go: steps.release(summary) };
+  if (summary.overpaid > 0) return { label: 'Give money back', go: () => show('give-back') };
   if (summary.position.owed > 0) return { label: 'Record a payment', go: () => show('collect') };
-  return summary.position.advanceLeft === 0 && store.can('transition', 'project', 'Close') && { label: 'Close the project', go: steps.close };
+  return canClose(summary, store) && { label: 'Close the project', go: steps.close(summary) };
 }
 
-/** Why a finished project cannot be closed yet, when part of the advance was never taken back. */
-function AdvanceNotice({ summary: { state, position } }) {
-  if (state !== 'Completed' || !(position.advanceLeft > 0)) return null;
-  const how = position.released === 0 ? 'Bill the rest of the work: the last billing takes it back. If less work was done than agreed, go on with the work and write a variation order that takes it off.' : 'Cancel the release of the retention in the list of billings, then bill the rest of the work.';
-  return html`<${Notice} tone="wait" title=${`${money(position.advanceLeft, { currency: true })} of the advance is not taken back yet`}>${how}<//>`;
+/** After a variation order that takes work off, the client may have paid more than the work that is left. */
+function OverpaidNotice({ summary: { overpaid, unbilled, state, position }, may, show }) {
+  if (!['Ongoing', 'Completed'].includes(state) || !(overpaid > 0)) return null;
+  const isUndone = state === 'Completed' && unbilled > 0 && position.released === 0;
+  return html`<${Notice} tone="wait" title=${`The client was billed ${money(overpaid, { currency: true })} too much`} action=${may && html`<${Button} onClick=${() => show('give-back')}>Give it back<//>`}>
+    ${isUndone ? `${money(unbilled, { currency: true })} of the contract is not billed yet. Bill it first if that work was done: the advance pays for it. Give back only what is left.`
+    : 'The advance is more than the work still to bill and the retention together. Give the difference back to the client before the project is closed.'}<//>`;
 }
 
 function OtherSteps({ data, next, navigate, show, steps, store }) {
@@ -46,15 +52,18 @@ function OtherSteps({ data, next, navigate, show, steps, store }) {
     ${working && isMine(store, 'projectCost') && !isNext('Post costs') && html`<${Button} onClick=${() => navigate('construction-costs', { id })}>Post costs<//>`}
     ${state === 'Ongoing' && may && data.agreed && html`<${Button} onClick=${() => show('advance')}>Bill the advance<//>`}
     ${state === 'Ongoing' && store.can('transition', 'project', 'Complete') && html`<${Button} onClick=${() => show('complete')}>Work is finished<//>`}
+    ${state === 'Completed' && may && position.retentionHeld > 0 && !isNext('Release the retention') && html`<${Button} onClick=${steps.release(data.summary)}>Release the retention<//>`}
+    ${canClose(data.summary, store) && !isNext('Close the project') && html`<${Button} onClick=${steps.close(data.summary)}>Close the project<//>`}
+    ${state === 'Closed' && store.can('transition', 'project', 'Reopen') && html`<${Button} onClick=${steps.reopen}>Open it again<//>`}
     ${state === 'Completed' && store.can('transition', 'project', 'Resume') && html`<${Button} onClick=${steps.resume}>Go on with the work<//>`}
     ${state === 'Bidding' && store.can('transition', 'project', 'Lose') && html`<${Button} onClick=${steps.lose}>Bid not won<//>`}`;
 }
 
-const positionRows = ({ position, percentBilled }) => [
+const positionRows = ({ position, percentBilled, overpaid }) => [
   { label: 'Contract with variation orders', value: position.contract }, { label: 'Billed for work done', note: `${qty(percentBilled)}% of the contract${position.vat ? ', VAT included' : ''}`, value: position.billed },
   { label: 'Retention held by the client', note: 'Paid after the work is finished', value: position.retentionHeld }, position.advance > 0 && { label: 'Advance received or billed', value: position.advance },
   position.advance > 0 && { label: 'Advance still to be taken back', note: 'From the next billings', value: position.advanceLeft }, { label: 'Collected', value: position.collected }, position.withheld > 0 && { label: 'Tax withheld by the client', value: position.withheld },
-  { label: 'The client owes now', value: position.owed, strong: true },
+  { label: 'The client owes now', value: position.owed, strong: true }, overpaid > 0 && { label: 'To give back to the client', note: 'Billed above the contract', value: overpaid },
 ];
 
 const costRows = ({ cost, budget, costByKind, incomeSoFar, marginSoFar, position }) => [
@@ -77,7 +86,7 @@ function Overview({ data }) {
 
 const some = (value) => value || null;
 const changesContract = (row) => ['Contract', 'Variation'].includes(row.kind);
-const whatIt = (row) => (changesContract(row) ? `${ENTRY_KINDS[row.kind]}: ${row.description}, ${money(row.contractChange)}` : row.kind === 'Collection' ? [ENTRY_KINDS.Collection, MEANS[row.method]].filter(Boolean).join(', ') : row.description || ENTRY_KINDS[row.kind]);
+const whatIt = (row) => (changesContract(row) ? `${ENTRY_KINDS[row.kind]}: ${row.description}, ${money(row.contractChange)}` : ['Collection', 'Return'].includes(row.kind) ? [ENTRY_KINDS[row.kind], MEANS[row.method]].filter(Boolean).join(', ') : row.description || ENTRY_KINDS[row.kind]);
 const entryColumns = [
   { key: 'description', title: 'What', wrap: true, value: (row) => `${whatIt(row)}, ${row.number}`, render: (row) => html`${whatIt(row)}${row.cancelledBy && html` <${StatusTag}>Cancelled<//>`}<br /><span class="hint">${row.number}</span>` }, { key: 'date', title: 'Date', type: 'date' },
   { key: 'gross', title: 'Work billed', type: 'money', value: (row) => some(row.gross), total: true }, { key: 'netBilled', title: 'To pay', type: 'money', value: (row) => some(row.netBilled), total: true },
@@ -88,9 +97,9 @@ const entryColumns = [
 function EntryDialog({ row, print, steps, may, act, onClose }) {
   const canCancel = may && !row.cancelledBy && !row.cancels && !changesContract(row);
   const amounts = [
-    [row.vat ? 'Work billed, with VAT' : 'Work billed', row.gross], ['VAT in it', row.vat], ['Retention', row.retention], ['Advance taken back', row.recovery], ['To pay', row.netBilled], ['Received', row.collected], ['Tax withheld by the client', row.withheld], ['The contract changes by', row.contractChange],
+    [row.vat ? 'Work billed, with VAT' : 'Work billed', row.gross], ['VAT in it', row.vat], ['Retention', row.retention], ['Advance taken back', row.recovery], [row.kind === 'Return' ? 'Taken off what the client pays' : 'To pay', row.netBilled], [row.kind === 'Return' ? 'Paid out' : 'Received', row.kind === 'Return' ? -row.collected : row.collected], ['Tax withheld by the client', row.withheld], ['The contract changes by', row.contractChange],
   ].filter(([, value]) => value).map(([label, value]) => [label, money(value)]);
-  const footer = html`${canCancel && html`<${Button} danger busy=${act.busy} onClick=${async () => { await steps.cancel(row)(); onClose(); }}>Cancel this ${row.kind === 'Collection' ? 'payment' : 'billing'}<//>`}${hasStatement(row.kind) && html`<${Button} main icon="print" onClick=${() => print(row.id)}>Print the statement<//>`}`;
+  const footer = html`${canCancel && html`<${Button} danger busy=${act.busy} onClick=${async () => { await steps.cancel(row)(); onClose(); }}>Cancel this ${['Collection', 'Return'].includes(row.kind) ? 'payment' : 'billing'}<//>`}${hasStatement(row.kind) && html`<${Button} main icon="print" onClick=${() => print(row.id)}>Print the statement<//>`}`;
   return html`<${Dialog} open title=${row.number} onClose=${onClose} footer=${(canCancel || hasStatement(row.kind)) && footer}><${Stack}>
     ${row.cancelledBy && html`<${Notice} tone="wait">This entry was cancelled. A later entry takes it back.<//>`}
     <${Facts} items=${[['What', whatIt(row)], ['Date', showDate(row.date)], row.reference && ['Cheque or reference number', row.reference], ...amounts].filter(Boolean)} />
@@ -110,8 +119,10 @@ const estimateColumns = [
 ];
 
 function Estimates({ data, navigate, show, store }) {
-  const mayAdd = data.summary.state === 'Ongoing' && isMine(store, 'estimate');
+  const isReleased = data.summary.position.released > 0;
+  const mayAdd = data.summary.state === 'Ongoing' && isMine(store, 'estimate') && !isReleased;
   return html`<${Stack}>
+    ${data.summary.state === 'Ongoing' && isReleased && html`<${Notice}>The retention was already released, so nothing more can be billed here. Start a new project for extra work, or cancel the release first.<//>`}
     ${mayAdd && html`<${Row}><${Button} icon="plus" onClick=${() => show('variation')}>New variation order<//><span class="hint">For work added to or taken off the contract.</span><//>`}
     <${ListTable} file=${`quotations-${data.summary.number}`} caption="Quotations and variation orders" columns=${estimateColumns} rows=${data.estimates} onOpen=${(row) => navigate('construction-estimate', { id: row.id })} empty=${{ title: 'No quotation yet', body: 'Make the quotation to give the client a price.' }} />
   <//>`;
@@ -138,7 +149,7 @@ function ProjectPage({ store, ctx, run, navigate, data, first }) {
   return html`<${Screen} title=${summary.name} sub=${html`${[summary.number, summary.client].filter(Boolean).join(', ')} <${ProjectTag} state=${summary.state} />`}
     main=${next && html`<${Button} main big busy=${act.busy} onClick=${next.go}>${next.label}<//>`} more=${html`<${OtherSteps} ...${{ data, next, navigate, show, steps, store }} />`}>
     ${data.ledger.capped && html`<${Notice} tone="wait">This project has more entries than can be read at once, so the figures are not complete.<//>`}
-    <${AdvanceNotice} summary=${summary} />
+    <${OverpaidNotice} ...${{ summary, show }} may=${isMine(store, 'projectEntry')} />
     ${!['Bidding', 'Lost'].includes(summary.state) && html`<${KeyFigures} label="The project in short">
       <${KeyFigure} label="Contract" type="money" value=${position.contract} /><${KeyFigure} label="Billed" type="money" value=${position.billed} note=${`${qty(summary.percentBilled)}% of the contract`} />
       <${KeyFigure} label="Collected" type="money" value=${position.collected} /><${KeyFigure} label="The client owes" type="money" value=${position.owed} tone=${position.owed > 0 ? 'wait' : undefined} />
@@ -152,6 +163,7 @@ function ProjectPage({ store, ctx, run, navigate, data, first }) {
     <//>
     ${asking === 'collect' && html`<${CollectDialog} ...${given} owed=${position.owed} />`}
     ${asking === 'advance' && html`<${AdvanceDialog} ...${given} agreed=${data.agreed} />`}
+    ${asking === 'give-back' && html`<${GiveBackDialog} ...${given} overpaid=${summary.overpaid} owed=${position.owed} />`}
     ${asking === 'complete' && html`<${CompleteDialog} ...${given} />`}
     ${['quotation', 'variation'].includes(asking) && html`<${NewEstimate} ...${given} kind=${asking === 'variation' ? 'Variation' : 'Contract'} from=${data.estimates} onSaved=${(id) => navigate('construction-estimate', { id })} />`}
     ${printing && html`<${StatementPaper} ...${{ store, ctx }} entry=${printing} onClose=${() => print('')} />`}

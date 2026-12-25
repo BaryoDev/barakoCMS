@@ -6,7 +6,7 @@ import { layaways } from '../reports.mjs';
 import { ApprovalFields, approve, noApproval, withApproval } from './approve.mjs';
 import { useCatalog } from './catalog.mjs';
 import { SlipFields, checkSlip, moneyMethods } from './collect.mjs';
-import { PAYMENT_KINDS, SALE_STATE, ShiftNotice, above, customerName, plural, useTill } from './common.mjs';
+import { PAYMENT_KINDS, SALE_STATE, ShiftNotice, above, customerName, named, plural, said, useTill } from './common.mjs';
 import { DepositFields, blankDeposit, checkDeposit, toDeposit } from './layaway-start.mjs';
 import { cancelLayawayNoted, depositNoted, releaseNoted } from './noted.mjs';
 import { PayDialog } from './sell-pay.mjs';
@@ -60,7 +60,7 @@ export function Layaway({ store, ctx, run, navigate, params }) {
   const close = () => setOpen('');
   const mayAct = sale?.state === 'Open' && Boolean(till.shift) && Boolean(catalog);
   const given = { store, ctx, run, data, me: till.me, staff: till.staff, catalog, onClose: close, onDone: () => { read.reload(); close(); } };
-  return html`<${Screen} title=${sale ? `Layaway ${sale.Number ?? ''}` : 'Layaway'} sub=${data?.name}
+  return html`<${Screen} title=${sale ? named('Layaway', sale.Number) : 'Layaway'} sub=${data?.name}
     more=${sale && html`${sale.state === 'Open' && html`<${Button} icon="print" onClick=${() => setOpen('slip')}>Print the slip<//>`}${mayAct && above(data.left) && html`<${Button} icon="plus" onClick=${() => setOpen('deposit')}>Add a deposit<//>`}
       ${mayAct && html`<${Button} danger onClick=${() => setOpen('cancel')}>Cancel the layaway<//>`}<${Button} quiet onClick=${() => navigate('pos-layaways')}>All layaways<//>`}
     main=${mayAct && html`<${Button} main onClick=${() => setOpen('release')}>Hand over the goods<//>`}>
@@ -122,9 +122,9 @@ function CancelDialog({ store, ctx, run, data, me, staff, catalog, onDone, onClo
       const { approvedBy, as } = await approve(v, { store, ctx, staff });
       const reason = v.reason.trim();
       const refunds = back ? [{ method: v.method, reference: v.reference.trim(), bank: v.bank.trim(), chequeNumber: v.chequeNumber.trim() }] : undefined;
-      const log = { action: 'Layaway cancelled', subject: `Layaway ${data.sale.Number ?? ''} of ${data.name}`, reason, ...(back ? { approved: 'DepositReturn' } : { approvedBy }), detail: money(data.sale.Basket.total, { currency: true }) };
+      const log = { action: 'Layaway cancelled', subject: `${named('Layaway', data.sale.Number)} of ${data.name}`, reason, ...(back ? { approved: 'DepositReturn' } : { approvedBy }), detail: money(data.sale.Basket.total, { currency: true }) };
       await run(withApproval(cancelLayawayNoted, as), { sale: data.sale.id, reason, approvedBy, refunds, by: me?.id, log }, {
-        saved: { title: back ? `Give back ${money(data.paid, { currency: true })}` : 'The layaway is cancelled', detail: 'The goods can be sold again.' },
+        saved: said(back ? `Give back ${money(data.paid, { currency: true })}` : 'The layaway is cancelled', 'The goods can be sold again.'),
       });
       onDone();
     },

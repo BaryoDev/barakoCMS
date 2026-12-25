@@ -3,7 +3,7 @@ import {
   useAction, useConfirm, useForm, useLoad, useState, checkMoney, money, showDate, sum,
 } from '../../../shell/kit.mjs';
 import { CODES } from '../chart.mjs';
-import { payVoucher, voidVoucher, voucherRoom } from '../commands.mjs';
+import { isInDrawer, payVoucher, voidVoucher, voucherRoom } from '../commands.mjs';
 import { taxOn } from '../commands/common.mjs';
 import { CommandError } from '../../../engine/errors.mjs';
 import { ApproveDialog, withApproval } from '../../shared/approval-dialog.mjs';
@@ -13,15 +13,26 @@ import { OutOfDrawer, useShift } from './drawer.mjs';
 import { Paper, ReportPage, Signatures } from './report.mjs';
 import { FinalPaper, useFinal } from './final.mjs';
 
-export const VoidTag = ({ voided }) => voided && html` <${StatusTag} tone="bad">Void<//>`;
-export const withVoid = (key) => (row) => (row.voided ? `${row[key]} (void)` : row[key]);
+export const VoidTag = ({ row }) => row.voided && html` <${StatusTag} tone="bad">Void<//>`;
+export const withVoid = (text, row) => (row.voided ? `${text} (void)` : text);
+export const amountColumn = {
+  key: 'amount', title: 'Amount', type: 'money', total: true, value: (row) => (row.voided ? null : row.amount), render: (row) => (row.voided ? html`<s>${money(row.amount)}</s>` : money(row.amount)),
+};
+/** Money out of a drawer has the day of its shift, so there is no date to choose. */
+export function PaperDate({ form, drawer, from }) {
+  const day = isInDrawer(from) && drawer.shift?.BusinessDate;
+  if (day) return html`<p>Date: <strong>${showDate(day)}</strong>, the day of the shift. If the paper has another date, write it in the reference.</p>`;
+  return html`<${DateInput} label="Date" required ...${form.field('date')} />`;
+}
+/** When the money of a void comes back. */
+export const backOn = ({ shift }) => (shift ? 'on the day of its shift' : 'dated today');
 /** An account without its number, for a list that has little room. */
 export const plainName = (name) => name.replace(/^[0-9]+ /, '');
 
 const listColumns = (nameOf) => [
-  { key: 'number', title: 'Number' }, { key: 'date', title: 'Date', type: 'date' }, { key: 'payee', title: 'Paid to' }, { key: 'purpose', title: 'For', wrap: true, value: withVoid('purpose'), render: (row) => html`${row.purpose}<${VoidTag} voided=${row.voided} />` },
+  { key: 'number', title: 'Number' }, { key: 'date', title: 'Date', type: 'date' }, { key: 'payee', title: 'Paid to' }, { key: 'purpose', title: 'For', wrap: true, value: (row) => withVoid(row.purpose, row), render: (row) => html`${row.purpose}<${VoidTag} row=${row} />` },
   { key: 'paidFrom', title: 'Paid from', value: (row) => plainName(nameOf(row.paidFrom)) },
-  { key: 'amount', title: 'Amount', type: 'money', total: true, value: (row) => (row.voided ? null : row.amount), render: (row) => (row.voided ? html`<s>${money(row.amount)}</s>` : money(row.amount)) },
+  amountColumn,
 ];
 
 export function VouchersScreen({ store, ctx, run, navigate, params }) {
@@ -46,7 +57,7 @@ function VoucherDialog({ store, ctx, run, navigate, nameOf, id, onClose }) {
   ];
   const facts = voucher && [['Date', showDate(voucher.date)], ['Paid to', voucher.payee], ['For', voucher.purpose], ['Paid from', nameOf(voucher.paidFrom)], voucher.reference && ['Cheque or reference number', voucher.reference]].filter(Boolean);
   const cancel = async () => {
-    const yes = await ask({ title: `Void ${voucher.number}?`, body: `${money(voucher.amount, { currency: true })} to ${voucher.payee} goes back to where it was paid from, dated today.`, confirmLabel: 'Void the voucher', danger: true, reason: 'Why is it voided?' });
+    const yes = await ask({ title: `Void ${voucher.number}?`, body: `${money(voucher.amount, { currency: true })} to ${voucher.payee} goes back to where it was paid from, ${backOn(voucher)}.`, confirmLabel: 'Void the voucher', danger: true, reason: 'Why is it voided?' });
     if (yes) await act.go(() => run(voidVoucher, { voucher: id, reason: yes.reason }, { saved: { title: `${voucher.number} is void`, detail: 'The books hold the voucher and its opposite.' } }));
   };
   if (printing) {
@@ -129,7 +140,7 @@ export function VoucherForm({ store, ctx, run, navigate }) {
     draft: 'books-voucher', initial: { date: ctx.businessDate, payee: '', purpose: '', paidFrom: CODES.cash, reference: '', inputVat: '', fund: '', lines: [oneLine('1')] },
     check: checkVoucher,
     submit: async ({ lines, fund, inputVat, ...values }) => {
-      const input = { ...values, inputVat: inputVat || undefined, lines: lines.map(({ id, ...line }) => ({ ...line, fund: fund || undefined })) };
+      const input = { ...values, date, inputVat: inputVat || undefined, lines: lines.map(({ id, ...line }) => ({ ...line, fund: fund || undefined })) };
       const paid = sum([...lines.map((line) => typed(line.amount)), typed(inputVat)]);
       const total = money(paid, { currency: true });
       if (!tax.loading && !tax.value?.VatRegistered && !typed(inputVat).isZero()) throw new CommandError('No VAT can be claimed on this date. Add it to the cost first.');
@@ -139,13 +150,14 @@ export function VoucherForm({ store, ctx, run, navigate }) {
       navigate('books-vouchers', { id: result.id });
     },
   });
-  const tax = useLoad(() => taxOn(store, form.values.date), [store, form.values.date]);
   const drawer = useShift(store, ctx);
-  const large = useLargeAmount({ store, ctx, date: form.values.date });
+  const date = (isInDrawer(form.values.paidFrom) && drawer.shift?.BusinessDate) || form.values.date;
+  const tax = useLoad(() => taxOn(store, date), [store, date]);
+  const large = useLargeAmount({ store, ctx, date });
   const total = sum([...form.values.lines.map((line) => typed(line.amount)), typed(form.values.inputVat)]);
   return html`<${Screen} title="Pay money out" sub="Cash or bank money that leaves the business. What you type is kept on this device until you save.">
     <${Loading} of=${chart}>${() => html`<${Form} form=${form} submitLabel=${total.isZero() ? 'Save the voucher' : `Pay ${money(total, { currency: true })}`} hotkey="F9" onCancel=${() => navigate('books-vouchers')} cancelLabel="Back to the list">
-      <${DateInput} label="Date" required ...${form.field('date')} />
+      <${PaperDate} ...${{ form, drawer }} from=${form.values.paidFrom} />
       <${TextInput} label="Paid to" required ...${form.field('payee')} />
       <${TextInput} label="What for" required ...${form.field('purpose')} />
       <${CostLines} ...${{ form, ctx }} options=${chart.spending} />

@@ -28,7 +28,7 @@ export function MergeDialog({ store, ctx, run, keep, onClose, onDone }) {
   const differ = other ? CUSTOMER_FIELDS.filter((name) => has(keep[name]) && has(other[name]) && String(keep[name]) !== String(other[name])) : [];
   const take = (name, on) => form.set({ take: on ? [...v.take, name] : v.take.filter((x) => x !== name) });
   return html`<${Dialog} open title=${`Merge into ${guestName(keep)}`} onClose=${onClose}><${Form} form=${form} submitLabel="Merge the two" onCancel=${onClose} cancelLabel="Go back"><${Stack}>
-    <${SearchPicker} label="Which entry is the same person?" name="merge" required placeholder="Type a name or phone number" options=${guests.options.filter((o) => o.id !== keep.id)} value=${v.merge} onValue=${(merge) => form.set({ merge, take: [] })} error=${form.errors.merge} />
+    <${SearchPicker} label="Which entry is the same person?" name="merge" required placeholder="Type a name or phone number" options=${guests.options.filter((o) => o.id !== keep.id)} find=${guests.find} value=${v.merge} onValue=${(merge) => form.set({ merge, take: [] })} error=${form.errors.merge} />
     ${other && differ.map((name) => html`<${Choice} key=${name} label=${LABELS[name]} value=${v.take.includes(name) ? 'other' : 'keep'} onValue=${(x) => take(name, x === 'other')} options=${[{ value: 'keep', label: shown(name, keep[name]) }, { value: 'other', label: shown(name, other[name]) }]} />`)}
     ${other && html`<${Notice} tone="wait" title="This cannot be undone">Every booking, sale and payment of both is found under ${guestName(keep)}. What is empty here is filled in from the other entry.<//>`}
     <${TextInput} label="Why?" ...${form.field('reason')} placeholder="Written down twice" />

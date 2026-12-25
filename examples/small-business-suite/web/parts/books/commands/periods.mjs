@@ -2,17 +2,38 @@
 import { CODES } from '../chart.mjs';
 import { isIncomeOrExpense, linesOf, loadLedger, net, sumLines } from '../ledger.mjs';
 import { ZERO, command, compare, create, fail, monthOf, needText, openDate, transition } from './common.mjs';
-import { journalStep, signedLine } from './entries.mjs';
+import { journalStep, refuseBeforeClosedYear, signedLine } from './entries.mjs';
 
 const MONTH = /^[0-9]{4}-(0[1-9]|1[0-2])$/;
 const LINES_PER_ENTRY = 199;
+/** A batch holds no more steps than this. */
+const AT_ONCE = 100;
 
 async function periodsOf(store) {
   const [closes, { entries }] = await Promise.all([store.list('periodClose', { state: 'Closed' }), loadLedger(store)]);
   return { closes, closed: new Set(closes.map((entry) => entry.data.Period)), used: [...new Set(entries.map((entry) => entry.data.Period))].sort(compare) };
 }
 
-/** { period: 'YYYY-MM', note }: after this the month takes no entry. An open shift could still sell into it, so there may be none. */
+/** The months between the first of `known` and `end` that are not among them. They hold no entry and are closed with `end`. */
+export function emptyMonths(known, end) {
+  const have = new Set(known);
+  const first = [...have].sort(compare)[0] ?? end;
+  return [...monthsFrom(first, end)].filter((month) => !have.has(month)).slice(1 - AT_ONCE);
+}
+
+/** The months from one to another, the last not included. */
+function* monthsFrom(first, end) {
+  let [year, month] = first.split('-').map(Number);
+  for (let period = first; period < end; period = `${year}-${String(month).padStart(2, '0')}`) {
+    yield period;
+    [year, month] = month === 12 ? [year + 1, 1] : [year, month + 1];
+  }
+}
+
+/**
+ * { period: 'YYYY-MM', note }: after this the month takes no entry, nor do the empty months before it, which are closed with it. An open shift
+ * could still sell into a month, so there may be none.
+ */
 export async function closeMonth(store, input, ctx) {
   const { period } = input;
   if (!MONTH.test(period ?? '')) fail('Choose the month to close.', 'period');
@@ -21,10 +42,12 @@ export async function closeMonth(store, input, ctx) {
   if (closed.has(period)) fail(`The month ${period} is already closed.`, 'period');
   const earlier = used.find((month) => month < period && !closed.has(month));
   if (earlier) fail(`Close ${earlier} first.`, 'period');
-  const [open] = (await store.list('shift', { state: 'Open' })).filter(({ data }) => monthOf(data.BusinessDate) === period);
+  const empty = emptyMonths([...used, ...closed], period);
+  const [open] = (await store.list('shift', { state: 'Open' })).filter(({ data }) => [...empty, period].includes(monthOf(data.BusinessDate)));
   if (open) fail(`The shift ${open.data.Number ?? ''} of ${open.data.BusinessDate} at ${open.data.Drawer} is still open. Close it first.`, 'period');
   const id = ctx.id();
-  return command(ctx, input, [create('periodClose', id, { Period: period, ClosedBy: ctx.user?.name, Note: input.note })], { id, period });
+  const close = (month, key, Note) => create('periodClose', key, { Period: month, ClosedBy: ctx.user?.name, Note });
+  return command(ctx, input, [...empty.map((month) => close(month, ctx.id(), `Empty, closed with ${period}`)), close(period, id, input.note)], { id, period, empty });
 }
 
 /** { period, note }: the latest closed month first, so that no closed month follows an open one. */
@@ -38,6 +61,24 @@ export async function reopenMonth(store, input, ctx) {
   return command(ctx, input, [transition(close.id, 'Reopen', { Note: note })], { id: close.id, period: input.period });
 }
 
+const endOf = (year) => `${year}-12-31`;
+
+/** What each income and expense account still holds at the end of a year, with everything before it: [{ fund, code, balance }]. */
+function leftAt({ accounts, entries }, year) {
+  const sums = sumLines(
+    [...linesOf(entries, { to: endOf(year) })].filter(({ line }) => isIncomeOrExpense(accounts.get(line.Account))),
+    ({ line }) => JSON.stringify([line.Fund ?? '', line.Account]),
+  );
+  return [...sums].map(([key, sum]) => { const [fund, code] = JSON.parse(key); return { fund, code, balance: net(sum) }; })
+    .filter(({ balance }) => !balance.isZero()).sort((a, b) => compare(a.fund, b.fund) || compare(a.code, b.code));
+}
+
+const firstOpenYear = (ledger, before) => [...new Set(ledger.entries.map(({ data }) => Number(data.BusinessDate.slice(0, 4))))].sort((a, b) => a - b)
+  .find((year) => year < before && leftAt(ledger, year).length > 0) ?? null;
+
+/** The earliest year that is over and whose income and expenses are not in retained earnings yet, or null. */
+export const yearToClose = async (store, ctx) => firstOpenYear(await loadLedger(store), Number(ctx.businessDate.slice(0, 4)));
+
 /**
  * { year }: brings every income and expense account to zero at the end of the year, against retained earnings.
  * Run again after a late entry it posts only what is left, and it refuses when nothing is.
@@ -45,18 +86,17 @@ export async function reopenMonth(store, input, ctx) {
 export async function closeYear(store, input, ctx) {
   const year = String(input.year ?? '');
   if (!/^[0-9]{4}$/.test(year)) fail('Choose the year to close.', 'year');
-  const date = `${year}-12-31`;
+  const date = endOf(year);
   if (ctx.businessDate <= date) fail(`The year ${year} is not over yet.`, 'year');
   await openDate(store, { date }, ctx, 'year');
-  const { accounts, entries, capped } = await loadLedger(store);
-  if (capped) fail('There are too many entries to close the year from here.');
+  const ledger = await loadLedger(store);
+  const { entries } = ledger;
+  if (ledger.capped) fail('There are too many entries to close the year from here.');
+  refuseBeforeClosedYear(entries, year, 'year');
+  const earlier = firstOpenYear(ledger, Number(year));
+  if (earlier) fail(`Close the year ${earlier} first. Each year is closed before the one after it.`, 'year');
 
-  const sums = sumLines(
-    [...linesOf(entries, { to: date })].filter(({ line }) => isIncomeOrExpense(accounts.get(line.Account))),
-    ({ line }) => JSON.stringify([line.Fund ?? '', line.Account]),
-  );
-  const open = [...sums].map(([key, sum]) => { const [fund, code] = JSON.parse(key); return { fund, code, balance: net(sum) }; })
-    .filter(({ balance }) => !balance.isZero()).sort((a, b) => compare(a.fund, b.fund) || compare(a.code, b.code));
+  const open = leftAt(ledger, year);
   if (open.length === 0) fail(`The income and expenses of ${year} are already closed.`, 'year');
 
   const sourceId = `yearend:${year}`;

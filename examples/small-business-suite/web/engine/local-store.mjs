@@ -530,8 +530,9 @@ class State {
 
   put(entry) {
     const name = lower(entry.type);
-    if (entry.createdAt < (this.latest.get(name) ?? '')) this.unsorted.add(name);
-    else this.latest.set(name, entry.createdAt);
+    const latest = this.latest.get(name);
+    if (latest && olderFirst(entry, latest) < 0) this.unsorted.add(name);
+    else this.latest.set(name, entry);
     if (!this.byType.has(name)) this.byType.set(name, new Map());
     this.byType.get(name).set(entry.id, entry);
     this.entries.set(entry.id, entry);

@@ -1,14 +1,14 @@
 import {
-  html, Button, DateInput, Dialog, Facts, Form, Loading, MoneyInput, Notice, Select, Stack, TextInput, useAction, useConfirm, useForm, useState, checkMoney, dec, money, showDate, KeyFigure, KeyFigures,
+  html, Button, Dialog, Facts, Form, Loading, MoneyInput, Notice, Select, Stack, TextInput, useAction, useConfirm, useForm, useState, checkMoney, dec, money, showDate, KeyFigure, KeyFigures,
 } from '../../../shell/kit.mjs';
 import { CODES } from '../chart.mjs';
-import { depositToBank, voidDeposit } from '../commands.mjs';
+import { depositToBank, isInDrawer, voidDeposit } from '../commands.mjs';
 import { depositList } from '../reports.mjs';
 import { useBalances, useChart } from './common.mjs';
 import { OutOfDrawer, useShift } from './drawer.mjs';
 import { FinalPaper, useFinal } from './final.mjs';
 import { ReportPage } from './report.mjs';
-import { VoidTag, plainName } from './vouchers.mjs';
+import { PaperDate, VoidTag, amountColumn, backOn, plainName, withVoid } from './vouchers.mjs';
 
 const ON_HAND = [CODES.cash, CODES.chequesOnHand, CODES.cardClearing, CODES.eWallet];
 const php = (value) => money(value, { currency: true });
@@ -19,9 +19,9 @@ const feeColumn = { key: 'fee', title: 'Bank charge', type: 'money', total: true
 
 const columns = (nameOf, rows) => [
   { key: 'number', title: 'Number' }, { key: 'date', title: 'Date', type: 'date' }, { key: 'fromAccount', title: 'From', value: (row) => plainName(nameOf(row.fromAccount)) }, { key: 'bankAccount', title: 'To', value: (row) => plainName(nameOf(row.bankAccount)) },
-  { key: 'slip', title: 'Bank and slip', wrap: true, value: (row) => slipOf(row) + (row.voided ? ' (void)' : ''), render: (row) => html`${slipOf(row)}<${VoidTag} voided=${row.voided} />` },
+  { key: 'slip', title: 'Bank and slip', wrap: true, value: (row) => withVoid(slipOf(row), row), render: (row) => html`${slipOf(row)}<${VoidTag} row=${row} />` },
   ...(rows.some((row) => row.fee > 0) ? [feeColumn] : []),
-  { key: 'amount', title: 'Amount', type: 'money', total: true, value: (row) => (row.voided ? null : row.amount), render: (row) => (row.voided ? html`<s>${money(row.amount)}</s>` : money(row.amount)) },
+  amountColumn,
 ];
 
 /** What is still to be brought to the bank, by the books. */
@@ -49,7 +49,7 @@ function DepositDialog({ store, ctx, run, chart, balances, onClose }) {
     draft: 'books-deposit', initial: { date: ctx.businessDate, from: CODES.cash, amount: '', fee: '', bankAccount: CODES.bank, bank: '', reference: '', note: '' },
     check: ({ amount, fee }) => ({ amount: checkMoney(amount, { required: true, min: '0.01' }), fee: checkMoney(fee) }),
     submit: async (values) => {
-      await run(depositToBank, values, { saved: { title: `${php(values.amount)} deposited to ${values.bank.trim() || 'the bank'}`, detail: 'The deposit and its journal entry are saved. If it was a mistake, open it and void it.' } });
+      await run(depositToBank, isInDrawer(values.from) && drawer.shift ? { ...values, date: drawer.shift.BusinessDate } : values, { saved: { title: `${php(values.amount)} deposited to ${values.bank.trim() || 'the bank'}`, detail: 'The deposit and its journal entry are saved. If it was a mistake, open it and void it.' } });
       onClose();
     },
   });
@@ -63,7 +63,7 @@ function DepositDialog({ store, ctx, run, chart, balances, onClose }) {
       <${OutOfDrawer} ...${{ drawer, from }} />
       <${MoneyInput} label="Amount" required ...${form.field('amount')} />
       ${tooMuch && html`<${Notice} tone="wait">This is more than the books show. Check the amount, or post the day first.<//>`}
-      <${DateInput} label="Date" required ...${form.field('date')} />
+      <${PaperDate} ...${{ form, drawer, from }} />
       <${Select} label="To" required options=${chart.cash.filter((account) => account.value !== from)} ...${form.field('bankAccount')} />
       <${TextInput} label="Bank" ...${form.field('bank')} />
       <${TextInput} label="Slip number" ...${form.field('reference')} />
@@ -77,7 +77,7 @@ function ShowDeposit({ store, run, navigate, deposit, nameOf, onClose }) {
   const act = useAction();
   const final = useFinal(store, deposit);
   const cancel = async () => {
-    const yes = await ask({ title: `Void ${deposit.number}?`, body: `${php(deposit.amount)} goes back to ${nameOf(deposit.fromAccount)}, dated today.`, confirmLabel: 'Void the deposit', danger: true, reason: 'Why is it voided?' });
+    const yes = await ask({ title: `Void ${deposit.number}?`, body: `${php(deposit.amount)} goes back to ${nameOf(deposit.fromAccount)}, ${backOn(deposit)}.`, confirmLabel: 'Void the deposit', danger: true, reason: 'Why is it voided?' });
     if (yes) await act.go(async () => { await run(voidDeposit, { deposit: deposit.id, reason: yes.reason }, { saved: { title: `${deposit.number} is void`, detail: 'The books hold the deposit and its opposite.' } }); onClose(); });
   };
   return html`<${Dialog} open title=${`Deposit ${deposit.number}`} onClose=${onClose} footer=${!deposit.voided && final === false && store.can('transition', 'bankDeposit', 'Void') && html`<${Button} danger busy=${act.busy} onClick=${cancel}>Void it<//>`}>

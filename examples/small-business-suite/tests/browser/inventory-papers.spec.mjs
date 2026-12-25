@@ -65,6 +65,7 @@ await check('free', 'goods without an order, then some sent back', async (shop) 
   await keep('send-back');
   await button('Take them out of stock', dialog).click();
   await sees(/is owed PHP 120\.00 less/, page.locator('body'));
+  await sees(/^Sent back RR-\d{4}-\d+$/);
   assert.match(await text(), /Four were open/);
   await keep('sent-back');
 });
@@ -88,7 +89,7 @@ await check('pay', 'a supplier is paid in part, and the payment is voided', asyn
   await page.getByRole('tab', { name: /Payments/ }).click();
   await as('Bookkeeper');
   await page.getByRole('tab', { name: /Payments/ }).click();
-  await sees('Only the owner or a supervisor can void a payment, on the day it was made.');
+  await sees('Only the owner or a supervisor can void a payment: one from a drawer while its shift is open, any other on the day it was made.');
   assert.equal(await main.getByRole('button', { name: 'Void' }).count(), 0);
   await keep('payments-bookkeeper');
   await as('Owner');
@@ -102,6 +103,53 @@ await check('pay', 'a supplier is paid in part, and the payment is voided', asyn
   await keep('statement');
   await button('Print the statement').click();
   await sheet(shop, 'supplier-statement', new RegExp(`San Roque Farm Produce.*We owe PHP ${owed}`));
+});
+
+await check('drawer', 'cash from the drawer is voided on a later day while its shift is open, and not after the close', async (shop) => {
+  const { box, button, closed, dialog, go, keep, main, page, sees } = shop;
+  const supplier = async () => {
+    await go('#inventory-suppliers');
+    await main.getByText('San Roque Farm Produce').first().click();
+    await sees('Bills to pay');
+  };
+  const payments = async () => {
+    await supplier();
+    await page.getByRole('tab', { name: /Payments/ }).click();
+    await sees(/^SP-\d{4}-\d+$/);
+  };
+  const voids = () => main.getByRole('button', { name: 'Void', exact: true });
+  await supplier();
+  for (const amount of ['110', '120']) {
+    await button('Pay the supplier').click();
+    await dialog.getByRole('radio', { name: 'Cash', exact: true }).check();
+    await box('Amount', dialog).fill(amount);
+    await box('Taken from the drawer', dialog).check();
+    await button('Save the payment', dialog).click();
+    await sees(`PHP ${amount}.00 paid to San Roque Farm Produce`, page.locator('body'));
+    await closed();
+  }
+  await page.clock.setSystemTime(Date.now() + 86_400_000);
+  await page.reload();
+  await main.getByRole('heading').first().waitFor({ timeout: 30000 });
+  await payments();
+  await voids().nth(1).waitFor();
+  assert.equal(await voids().count(), 2);
+  await voids().first().click();
+  await box('Why?', dialog).fill('Wrong supplier');
+  await button('Void the payment', dialog).click();
+  await sees('Wrong supplier');
+  await keep('voided-later');
+  assert.equal(await voids().count(), 1);
+
+  await go('#pos-shift');
+  await button('Count and close the shift').click();
+  await box('Pieces of 100', main).fill('9');
+  await main.getByLabel(/^Note/).fill('Counted for a check');
+  await button('Close the shift', main).click();
+  await sees('Counted for a check');
+  await payments();
+  await keep('after-the-close');
+  assert.equal(await voids().count(), 0);
 });
 
 await check('adjust', 'broken goods are taken off, seen on the stock card, and put back', async (shop) => {

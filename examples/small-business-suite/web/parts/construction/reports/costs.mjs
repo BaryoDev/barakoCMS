@@ -1,6 +1,6 @@
 import { ZERO, amount, compare, money, total } from '../../books/ledger.mjs';
 import { dayAmounts, leftToPost, sourceOf } from '../commands/post-day.mjs';
-import { contractItems, entriesOf, percentsOf, positionOf } from '../position.mjs';
+import { contractItems, entriesOf, overpaidOf, percentsOf, positionOf } from '../position.mjs';
 import { plainPosition } from './billing.mjs';
 
 const KINDS = ['Material', 'Labour', 'Equipment', 'Subcontract', 'Other'];
@@ -75,7 +75,7 @@ function summary({ id, state, data }, entries, costs, items) {
   const [budget, cost] = [items.reduce((sum, item) => sum.add(amount(item.data.Budget)), ZERO), sumOf(costs)];
   return {
     id, state, number: data.Number ?? '', name: data.Name, client: data.ClientName ?? '', location: data.Location ?? '', startDate: data.StartDate ?? '', targetDate: data.TargetDate ?? '', completedOn: data.CompletedOn ?? '',
-    position: plainPosition(position), budget: money(budget), cost: money(cost), costByKind: byKind(costs), incomeSoFar: money(position.income), marginSoFar: money(position.income.sub(cost)),
+    position: plainPosition(position), unbilled: money(position.contract.sub(position.billed)), overpaid: money(overpaidOf(position, state)), budget: money(budget), cost: money(cost), costByKind: byKind(costs), incomeSoFar: money(position.income), marginSoFar: money(position.income.sub(cost)),
     percentBilled: position.contract.isZero() ? 0 : money(position.billed.mul(amount(100)).div(position.contract)),
   };
 }

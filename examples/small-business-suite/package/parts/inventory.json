@@ -2245,6 +2245,17 @@
      ]
     },
     {
+     "name": "day-of-its-shift",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Shift","op":"notEmpty","value":""}
+     ],
+     "all": [
+      {"kind":"field","ref":"{{Shift}}","contentType":"shift","field":"BusinessDate","op":"eq","value":"{{BusinessDate}}"}
+     ],
+     "message": "Money out of the drawer belongs to the day of its shift. Write the date of the paper in the reference or the note."
+    },
+    {
      "name": "written-once",
      "when": "Save",
      "all": [
@@ -2297,6 +2308,9 @@
      "name": "void-on-its-day",
      "when": "Transition",
      "transition": "Void",
+     "if": [
+      {"kind":"field","field":"Shift","op":"empty","value":""}
+     ],
      "timeZone": "Asia/Manila",
      "let": [
       {"kind":"value","value":"m$TODAY","as":"today"},

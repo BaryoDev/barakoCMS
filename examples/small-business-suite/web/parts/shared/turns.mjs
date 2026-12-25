@@ -32,7 +32,7 @@ export async function turnsOf(store, bill) {
 /** What is put on an account waits for others who buy on the same account, because one limit covers them all. */
 export const accountOf = ({ Kind, MethodKind, Customer }) => (MethodKind === 'OnCredit' && Kind !== 'Refund' ? Customer : null);
 
-const DRAWER_MONEY = ['payment', 'supplierPayment', 'cashVoucher', 'bankDeposit'];
+const DRAWER_MONEY = ['payment', 'supplierPayment', 'cashVoucher', 'bankDeposit', 'projectCost', 'projectEntry'];
 
 /**
  * For a command outside the hotel that puts money in a drawer, takes it out, voids it or closes the shift: takes the turns its steps need.

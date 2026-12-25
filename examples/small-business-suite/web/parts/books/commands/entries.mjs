@@ -6,12 +6,12 @@ const MAX_LINES = 200;
 const PARTS = { Hotel: 'the hotel part', Till: 'the till', Stock: 'the stock part', Purchase: 'the purchasing part', Project: 'the project part' };
 
 /** The step that posts one journal entry. `lines` are stored lines: { Account, Debit, Credit, Memo, Party, Project, Fund }. */
-export function journalStep(id, { date, key, origin, description, lines, sourceId, reverses, taxSetting }) {
+export function journalStep(id, { date, key, origin, description, lines, sourceId, reverses, taxSetting, approval }) {
   if (lines.length < 2) fail('A journal entry needs at least two lines.', 'lines');
   if (lines.length > MAX_LINES) fail(`A journal entry holds at most ${MAX_LINES} lines. Split it.`, 'lines');
   const [debit, credit] = ['Debit', 'Credit'].map((side) => lines.reduce((sum, line) => sum.add(amount(line[side])), ZERO));
   if (!debit.eq(credit)) fail(`Debits are ${debit.toFixed(2)} and credits are ${credit.toFixed(2)}. They must be equal.`, 'lines');
-  return create('journal', id, { ...dated(date), Key: key, Origin: origin, Description: description, Lines: lines.map(cleanLine), SourceId: sourceId, Reverses: reverses, TaxSetting: taxSetting });
+  return create('journal', id, { ...dated(date), Key: key, Origin: origin, Description: description, Lines: lines.map(cleanLine), SourceId: sourceId, Reverses: reverses, TaxSetting: taxSetting, Approval: approval });
 }
 
 function cleanLine({ Account, Debit, Credit, Memo, Party, Project, Fund }) {
@@ -61,14 +61,26 @@ export async function postEntry(store, input, ctx) {
   return command(ctx, input, [journalStep(id, { date, key: `manual:${id}`, origin: 'Manual', description, lines, taxSetting })], { id, date });
 }
 
+/** What a later year brought to retained earnings started from this one, so it is taken back before this one changes. */
+export function refuseBeforeClosedYear(entries, year, field) {
+  const reversed = new Set(entries.map(({ data }) => data.Reverses));
+  const later = entries.filter(({ id, data }) => data.Origin === 'Closing' && !data.Reverses && !reversed.has(id) && Number(data.BusinessDate.slice(0, 4)) > Number(year))
+    .sort((a, b) => compare(b.data.BusinessDate, a.data.BusinessDate));
+  if (later.length === 0) return;
+  const last = later[0].data.BusinessDate.slice(0, 4);
+  const numbers = later.filter(({ data }) => data.BusinessDate.startsWith(last)).map(({ data }) => data.Number).join(' and ');
+  fail(`The year ${last} is closed already. First reverse the entry ${numbers} in the journal, then close ${year} and ${last} again, in this order.`, field);
+}
+
 /** { entry, reason, date }: posts the exact opposite. An entry another part posted is corrected in that part. */
 export async function reverseEntry(store, input, ctx) {
   const entry = await find(store, 'journal', input.entry, 'Choose the entry to reverse.', 'entry');
   const { data } = entry;
   if (PARTS[data.Origin]) fail(`This entry was posted by ${PARTS[data.Origin]}. Correct it there, then post the day again.`, 'entry');
-  if (data.Origin === 'Cash') fail('This entry belongs to a cash voucher or a bank deposit. Void that instead.', 'entry');
+  if (data.Origin === 'Cash' && (await store.get(data.SourceId))?.state !== 'Voided') fail('This entry belongs to a cash voucher or a bank deposit. Void that instead.', 'entry');
   if (data.Reverses) fail('This entry is itself a reversal. Post the right entry instead.', 'entry');
   const reason = needText(input.reason, 'Write the reason.', 'reason');
+  if (data.Origin === 'Closing') refuseBeforeClosedYear(await store.list('journal'), data.BusinessDate.slice(0, 4), 'entry');
   // Dated in another year, the reversal of a year end would leave last year's income in this year's reports.
   const date = await openDate(store, data.Origin === 'Closing' ? { date: data.BusinessDate } : input, ctx);
   if (date < data.BusinessDate) fail('The reversal cannot be dated before the entry it reverses.', 'date');

@@ -33,11 +33,18 @@ function progress({ estimate, tax }, percents, before = 0, more = {}) {
   return { Kind: 'Progress', Progress, GrossToDate: Progress.reduce((sum, line) => sum + line.Amount, 0), PreviousGross: before, RetentionRate: 0.1, VatRate: 0.12, TaxSetting: tax, Recovery: 0, ...more };
 }
 
+// The day rate of each worker, which a raw day of labour names.
+const rateOf = new Map();
 const labour = ({ project, worker, days = 1, place = 1, overtime, date = today, ...more }) => make('projectCost', {
-  Project: project, Kind: 'Labour', ...dated(date), Description: 'Mason', Worker: worker, Qty: days, Unit: 'day', Rate: 600, PaidFrom: 'Wages', ...(overtime && { Overtime: true }),
+  Project: project, Kind: 'Labour', ...dated(date), Description: 'Mason', Worker: worker, Qty: days, Unit: 'day', Rate: 600, DayRate: rateOf.get(worker), PaidFrom: 'Wages', ...(overtime && { Overtime: true }),
   TimeKey: `${worker}|${date}|${overtime ? 'Overtime' : 'Day'}`, Place: place, ...more,
 });
-const newWorker = async () => (await (await by('Supervisor')).do(addWorker, { name: `Mason ${id().slice(0, 6)}`, trade: 'Mason', dayRate: 600, from: '2020-01-01' })).id;
+async function newWorker() {
+  const office = await by('Supervisor');
+  const { id: worker } = await office.do(addWorker, { name: `Mason ${id().slice(0, 6)}`, trade: 'Mason', dayRate: 600, from: '2020-01-01' });
+  rateOf.set(worker, (await office.store.list('workerRate', { where: { Worker: worker } }))[0].id);
+  return worker;
+}
 
 test(`One worker is paid for one day only once, one after the other and at the same moment, ${where}`, async () => {
   const { at, allowed, refused } = await bound();
@@ -89,7 +96,7 @@ test(`A cost has VAT to claim only at the rate and on the days of the tax settin
   const steps = taxSettings([{ from: day, registered: false }, { from: addDays(day, 1) }, { from: addDays(day, 2) }]).slice(0, 2);
   const [none, registered] = steps.map((step) => step.id);
   await allowed('Owner', ...steps);
-  const { project } = await signed();
+  const { project } = await signedProject(await by('Supervisor'), { terms: { retentionRate: 0.1, advanceRate: 0.15, startDate: day } });
   // 100 bags at 280.00 come to 28,000.00, of which 3,000.00 would be VAT.
   const cement = (date, more) => make('projectCost', { Project: project, Kind: 'Material', ...dated(date), Description: 'Cement', Qty: 100, Unit: 'bag', Rate: 280, PaidFrom: 'Payable', PriceIncludesVat: true, VatRate: 0.12, ...more });
   const engineer = 'Site engineer';

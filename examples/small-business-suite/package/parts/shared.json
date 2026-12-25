@@ -715,7 +715,9 @@
       {"kind":"sum","contentType":"supplierPayment","where":"Shift={{Key}};MethodKind=Cash","state":"Posted","sum":"Amount","as":"suppliers"},
       {"kind":"sum","contentType":"cashVoucher","where":"Shift={{Key}};PaidFrom=1010","state":"Posted","sum":"Amount","as":"vouchers"},
       {"kind":"sum","contentType":"bankDeposit","where":"Shift={{Key}};FromAccount=1010","state":"Posted","sum":"Amount","as":"banked"},
-      {"kind":"value","value":"{{= round(OpeningCash + let.all - 2 * let.refunds - 2 * let.returned - let.suppliers - let.vouchers - let.banked, 2) }}","as":"cash"},
+      {"kind":"sum","contentType":"projectCost","where":"Shift={{Key}};PaidFrom=Cash","sum":"Paid","as":"projectCosts"},
+      {"kind":"sum","contentType":"projectEntry","where":"Shift={{Key}};MethodKind=Cash","sum":"Collected","as":"projectMoney"},
+      {"kind":"value","value":"{{= round(OpeningCash + let.all - 2 * let.refunds - 2 * let.returned - let.suppliers - let.vouchers - let.banked - let.projectCosts + let.projectMoney, 2) }}","as":"cash"},
       {"kind":"value","value":"{{= round(CountedCash - ExpectedCash, 2) }}","as":"over"}
      ],
      "all": [
@@ -1100,9 +1102,83 @@
         {"kind":"field","field":"Sale","op":"notEmpty","value":""},
         {"kind":"field","field":"Kind","op":"eq","value":"OnAccount"}
        ]
+      },
+      {
+       "kind": "field",
+       "field": "MethodKind",
+       "op": "ne",
+       "value": "OnCredit",
+       "if": [
+        {"kind":"field","field":"Kind","op":"in","value":"Deposit,DepositReturn"}
+       ]
+      },
+      {
+       "kind": "field",
+       "field": "MethodKind",
+       "op": "ne",
+       "value": "OnCredit",
+       "if": [
+        {"kind":"field","field":"Kind","op":"eq","value":"OnAccount"},
+        {"kind":"field","field":"Sale","op":"empty","value":""}
+       ]
       }
      ],
      "message": "This way to pay does not fit this kind of payment. Choose it from the list again."
+    },
+    {
+     "name": "for-a-booking-or-a-sale",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Booking","op":"empty","value":""}
+     ],
+     "all": [
+      {"kind":"field","field":"Sale","op":"notEmpty","value":""}
+     ],
+     "message": "Money is taken for something. Choose the booking or the sale it is for."
+    },
+    {
+     "name": "on-account-when-it-is-sold",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Kind","op":"eq","value":"OnAccount"},
+      {"kind":"field","field":"Sale","op":"notEmpty","value":""}
+     ],
+     "all": [
+      {"kind":"state","ref":"{{Sale}}","contentType":"sale","op":"eq","value":"Open"}
+     ],
+     "message": "This sale is finished. Nothing more is put on the account for it."
+    },
+    {
+     "name": "voided-with-its-sale",
+     "when": "Transition",
+     "transition": "Void",
+     "if": [
+      {"kind":"field","field":"Sale","op":"notEmpty","value":""},
+      {"kind":"field","field":"Settles","op":"empty","value":""}
+     ],
+     "all": [
+      {"kind":"state","ref":"{{Sale}}","contentType":"sale","op":"in","value":"Open,Voided"}
+     ],
+     "message": "This is the money of a finished sale. Void the whole sale, or take the goods back."
+    },
+    {
+     "name": "used-deposit-stays",
+     "when": "Transition",
+     "transition": "Void",
+     "if": [
+      {"kind":"field","field":"Kind","op":"eq","value":"Deposit"},
+      {"kind":"field","field":"Booking","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"sum","contentType":"payment","where":"Booking={{Booking}};Kind=Deposit","state":"Posted","sum":"Amount","as":"taken"},
+      {"kind":"sum","contentType":"payment","where":"Booking={{Booking}};Kind=DepositUse","state":"Posted","sum":"Amount","as":"used"},
+      {"kind":"sum","contentType":"payment","where":"Booking={{Booking}};Kind=DepositReturn","state":"Posted","sum":"Amount","as":"returned"},
+      {"kind":"value","value":"{{= let.taken - let.used - let.returned }}","as":"left"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.left","op":"gte","value":"{{Amount}}"}
+     ],
+     "message": "This deposit was already used or returned. Void that first."
     },
     {
      "name": "layaway-deposit-left",
@@ -1535,12 +1611,14 @@
     "states": [
      "Asked",
      "Held",
-     "Done"
+     "Done",
+     "Dropped"
     ],
     "initialState": "Asked",
     "transitions": [
      {"name":"Take","from":"Asked","to":"Held"},
-     {"name":"Done","from":"Held","to":"Done"}
+     {"name":"Done","from":"Held","to":"Done"},
+     {"name":"Drop","from":"Asked","to":"Dropped"}
     ]
    },
    "uniqueness": [
@@ -1556,12 +1634,31 @@
       {"kind":"field","field":"After","op":"notEmpty","value":""}
      ],
      "let": [
-      {"kind":"count","contentType":"turn","where":"Bill={{Bill}}","state":"Done","as":"since"}
+      {"kind":"count","contentType":"turn","where":"Bill={{Bill}}","as":"since"}
      ],
      "all": [
-      {"kind":"field","field":"let.since","op":"lte","value":"{{After}}"}
+      {"kind":"field","field":"let.since","op":"lte","value":"{{= After + 1 }}"}
      ],
      "message": "Somebody else changed this at the same moment. Look at it again."
+    },
+    {
+     "name": "own-drawer",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Shift","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"field","ref":"{{Shift}}","contentType":"shift","field":"Cashier","as":"holder"},
+      {"kind":"field","ref":"{{let.holder}}","contentType":"staff","field":"UserId","as":"cashier"},
+      {"kind":"value","value":"$CURRENT_USER","as":"me"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Owner","as":"owner"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Supervisor","as":"supervisor"},
+      {"kind":"value","value":"{{= ifeq(let.cashier, let.me, 1, 0) + let.owner + let.supervisor }}","as":"may"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.may","op":"gt","value":"0"}
+     ],
+     "message": "A shift is used and closed by its own cashier, and money goes into and out of your own drawer. Only the owner or a supervisor may use the drawer of somebody else."
     }
    ]
   }
@@ -2095,6 +2192,9 @@
     },
     "Done": {
      "enabled": true
+    },
+    "Drop": {
+     "enabled": true
     }
    }
   },
@@ -2110,6 +2210,9 @@
      "enabled": true
     },
     "Done": {
+     "enabled": true
+    },
+    "Drop": {
      "enabled": true
     }
    }
@@ -2127,6 +2230,9 @@
     },
     "Done": {
      "enabled": true
+    },
+    "Drop": {
+     "enabled": true
     }
    }
   },
@@ -2142,6 +2248,9 @@
      "enabled": true
     },
     "Done": {
+     "enabled": true
+    },
+    "Drop": {
      "enabled": true
     }
    }
@@ -2159,6 +2268,9 @@
     },
     "Done": {
      "enabled": true
+    },
+    "Drop": {
+     "enabled": true
     }
    }
   }
@@ -2175,7 +2287,8 @@
   ],
   "turn": [
    "Take",
-   "Done"
+   "Done",
+   "Drop"
   ]
  }
 }

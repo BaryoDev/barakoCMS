@@ -74,8 +74,10 @@ export async function find(store, type, id, message, field) {
 export async function openDate(store, input, ctx, field = 'date') {
   const date = input.date ?? ctx.businessDate;
   if (!isDay(date)) fail('Choose the date.', field);
-  const closed = await store.list('periodClose', { where: { Period: monthOf(date) }, state: 'Closed' });
-  if (closed.length > 0) fail(`The month ${monthOf(date)} is closed. Use a date in an open month, or reopen the month first.`, field);
+  const month = monthOf(date);
+  const closed = (await store.list('periodClose', { state: 'Closed' })).map(({ data }) => data.Period).sort(compare);
+  if (closed.includes(month)) fail(`The month ${month} is closed. Use a date in an open month, or reopen the month first.`, field);
+  if (closed.at(-1) > month) fail(`The month ${closed.at(-1)} is closed already, and ${month} comes before it. Use a date in an open month, or reopen the later months first.`, field);
   return date;
 }
 

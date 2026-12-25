@@ -1,4 +1,5 @@
 import { html, SearchPicker, TextInput, Columns, Stack, Button, Row, useMemo } from '../../../shell/kit.mjs';
+import { useWhileReading } from '../../shared/while-reading.mjs';
 import { guestName, useRows } from './common.mjs';
 
 export const noGuest = { id: '', fresh: false, FirstName: '', LastName: '', Phone: '', Address: '' };
@@ -28,14 +29,14 @@ export function useGuests(store) {
   const found = useMemo(() => list.rows
     .sort((a, b) => guestName(a).localeCompare(guestName(b)))
     .map((c) => ({ id: c.id, title: guestName(c), sub: [c.Phone, c.Address].filter(Boolean).join(', '), search: `${c.LastName ?? ''} ${c.Company ?? ''} ${c.IdNumber ?? ''}` })), [list.rows.length, list.loading]);
-  return { options: found, loading: list.loading, error: list.error };
+  return { options: found, find: useWhileReading(list), loading: list.loading, error: list.error };
 }
 
 export function GuestFields({ value, onValue, error, guests }) {
   const g = value;
   const set = (patch) => onValue({ ...g, ...patch });
   if (!g.fresh) {
-    return html`<${SearchPicker} label="Guest" name="guest" required value=${g.id} onValue=${(id) => onValue({ ...noGuest, id })} options=${guests.options} error=${error}
+    return html`<${SearchPicker} label="Guest" name="guest" required value=${g.id} onValue=${(id) => onValue({ ...noGuest, id })} options=${guests.options} find=${guests.find} error=${error}
       placeholder="Type a name or phone number" hint="Not in the list? Type the full name, then choose Add new guest."
       create=${{ label: 'Add new guest', onCreate: (text) => onValue({ ...noGuest, fresh: true, ...splitName(text) }) }} />`;
   }

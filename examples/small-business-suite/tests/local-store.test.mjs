@@ -204,6 +204,19 @@ test('What was saved is there after a restart, with its numbers, keys and newest
   await assert.rejects(again.batch([payment('F1', 1, { Seq: 1 }), payment('F1', 1, { Seq: 1 })]), refusedWith(409, /OnePlaceInTheBill/, 1));
 });
 
+test('Entries of one moment come in the order they were made, also after a restart that reads them by their ids', async () => {
+  const persistence = new MemoryPersistence();
+  const store = open({ persistence });
+  const codes = Array.from({ length: 40 }, (_, index) => String(1000 + index));
+  await store.batch(codes.map((code) => account(code)));
+  const load = persistence.load.bind(persistence);
+  persistence.load = async () => (await load()).sort(([a], [b]) => (a < b ? -1 : 1));
+  const listed = async (from) => (await from.list('account', { pageSize: 100 })).map((entry) => entry.data.Code);
+  const newestFirst = codes.toReversed();
+  assert.deepEqual(await listed(store), newestFirst);
+  assert.deepEqual(await listed(open({ persistence })), newestFirst);
+});
+
 test('When the device refuses to store a batch, nothing of it stays and the next one works', async () => {
   const persistence = new MemoryPersistence();
   const store = open({ persistence });

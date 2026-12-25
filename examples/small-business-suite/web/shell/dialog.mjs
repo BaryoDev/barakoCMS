@@ -58,7 +58,8 @@ function OpenDialog({ title, onClose, footer, size = 'normal', children }) {
 export function ConfirmDialog({ open, title, body, confirmLabel = 'Yes, do it', cancelLabel = 'Go back', danger, reason, onConfirm, onClose, children }) {
   const [why, setWhy] = useState('');
   const [missing, setMissing] = useState(false);
-  useEffect(() => { if (open) { setWhy(''); setMissing(false); } }, [open]);
+  // Before the box is painted, so that nothing typed in it can be cleared.
+  useLayoutEffect(() => { if (open) { setWhy(''); setMissing(false); } }, [open]);
   const box = useRef(null);
   const confirm = () => {
     if (reason && !why.trim()) { setMissing(true); box.current?.focus(); return; }

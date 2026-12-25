@@ -143,7 +143,7 @@ const NAMES = ['Abad', 'Bello', 'Cinco', 'Dizon', 'Estrada', 'Flores', 'Garcia',
 const FIRST = ['Ana', 'Ben', 'Carla', 'Dante', 'Elena', 'Felix', 'Grace', 'Hector', 'Ines', 'Jose', 'Karen', 'Leo'];
 
 // Rules only the store can hold answer in their own sentence
-const IN_WORDS = /^(A shift is closed by its own cashier|Money goes into and out of your own drawer)/;
+const IN_WORDS = /^(A shift is (used and )?closed by its own cashier|Money goes into and out of your own drawer)/;
 const PAID_OUT = new Set(['Refund', 'DepositReturn']);
 const isMoney = (payment) => !['OnCredit', 'FromDeposit'].includes(payment.means);
 const signed = (payment) => (PAID_OUT.has(payment.kind) ? -payment.amount : payment.amount);

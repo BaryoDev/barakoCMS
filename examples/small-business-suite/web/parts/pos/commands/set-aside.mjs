@@ -26,16 +26,26 @@ export async function putAside(store, at, settings, { lines, location, sale }) {
   if (wanted.size === 0) return { steps: [], warnings: [] };
   const place = await placeFor(store, location);
   const [levels, held] = await Promise.all([openLevels(store, [...wanted.keys()].map((item) => ({ item, location: place.id }))), heldBy(store, { place, settings })]);
+  const gone = await letGoOfEnded(store, [...wanted.keys()], place);
   const steps = [...wanted].flatMap(([item, qty]) => {
     const free = levels.of(item, place.id).balance.sub(held.get(item.id) ?? ZERO).max(0);
     return setAside(levels, item, place.id, qty, free, create('reservation', at.id(), { Sale: sale, Item: item.id, Location: place.id, Qty: stored(qty) }));
   });
-  return { steps, warnings: levels.warnings };
+  return { steps: [...gone, ...steps], warnings: levels.warnings };
 }
 
 /** Lets go of what a layaway held, once it is handed over or cancelled. */
 export async function letGo(store, sale) {
   return (await listAll(store, 'reservation', { where: { Sale: sale }, state: 'Held' })).map((row) => transition(row.id, 'Release'));
+}
+
+/** A layaway that was ended without letting go of its goods would keep them from everybody. The next one who needs these goods lets them go. */
+export async function letGoOfEnded(store, items, place) {
+  const wanted = new Set(items.map((item) => item.id));
+  if (wanted.size === 0) return [];
+  const held = (await listAll(store, 'reservation', { where: { Location: place.id }, state: 'Held' })).filter((row) => wanted.has(row.Item));
+  const ended = await Promise.all(held.map(async (row) => (await store.get(row.Sale))?.state !== 'Open'));
+  return held.filter((row, index) => ended[index]).map((row) => transition(row.id, 'Release'));
 }
 
 /** Refuses or warns, as the shop does for stock below zero, when a sale would take goods somebody else is paying off. */

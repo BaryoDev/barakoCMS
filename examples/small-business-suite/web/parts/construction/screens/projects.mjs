@@ -1,4 +1,5 @@
 import { html, Screen, Button, Dialog, Form, KeyFigure, KeyFigures, Loading, SearchPicker, Stack, Tabs, TextInput, DateInput, useForm, useList, useLoad, useState, sum } from '../../../shell/kit.mjs';
+import { useWhileReading } from '../../shared/while-reading.mjs';
 import { createProject } from '../commands.mjs';
 import { projectList } from '../reports.mjs';
 import { Bar, ListTable, ProjectTag, isMine, projectState } from './common.mjs';
@@ -37,7 +38,8 @@ export function ProjectsScreen({ store, run, navigate }) {
 const clientName = ({ Company, FirstName, LastName }) => Company || [FirstName, LastName].filter(Boolean).join(' ');
 
 function NewProject({ store, run, onClose, onSaved }) {
-  const clients = useList(store, 'customer');
+  const clients = useList(store, 'customer', { state: 'Active' });
+  const find = useWhileReading(clients);
   const form = useForm({
     draft: 'construction-project', initial: { name: '', customer: '', newClient: '', phone: '', address: '', location: '', scope: '', targetDate: '' },
     check: ({ name, customer, newClient }) => ({ name: !name.trim() && 'Write the name of the project.', customer: !customer && !newClient.trim() && 'Choose the client, or type a new name.' }),
@@ -51,7 +53,7 @@ function NewProject({ store, run, onClose, onSaved }) {
   return html`<${Dialog} open title="New project" onClose=${onClose}><${Form} form=${form} submitLabel="Add the project" onCancel=${onClose}>
     <${TextInput} label="Name of the project" required placeholder="Two-storey house, Dao" ...${form.field('name')} />
     ${newClient ? html`<${TextInput} label="New client" required ...${form.field('newClient')} /><${TextInput} label="Phone" type="tel" ...${form.field('phone')} /><${TextInput} label="Address of the client" ...${form.field('address')} />`
-      : html`<${SearchPicker} label="Client" required options=${clients.rows.map(({ id, data }) => ({ id, title: clientName(data), sub: data.Phone }))} create=${{ label: 'Add new client', onCreate: (text) => form.set({ newClient: text, customer: '' }) }} ...${form.field('customer')} error=${form.errors.customer} />`}
+      : html`<${SearchPicker} label="Client" required options=${clients.rows.map(({ id, data }) => ({ id, title: clientName(data), sub: data.Phone }))} find=${find} create=${{ label: 'Add new client', onCreate: (text) => form.set({ newClient: text, customer: '' }) }} ...${form.field('customer')} error=${form.errors.customer} />`}
     <${TextInput} label="Where the work is" ...${form.field('location')} />
     <${TextInput} label="What will be built" multiline ...${form.field('scope')} />
     <${DateInput} label="Should be finished by" ...${form.field('targetDate')} />

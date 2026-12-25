@@ -4,7 +4,7 @@ import {
   reasonOf, sleptIn, stayOf, stored, today,
 } from './common.mjs';
 import { approval, billOf, note } from './approvals.mjs';
-import { atRateOf } from './discounts.mjs';
+import { madeFrom } from './deductions.mjs';
 import { changeState, holdNight, releaseNight } from './history.mjs';
 import { enterRooms, leaveRooms } from './keys.mjs';
 import { following, newLine, postingDay, standing, undoLine, withRates } from './lines.mjs';
@@ -36,7 +36,8 @@ const roomsOn = (nights, day) => [...new Set(nights.filter((n) => n.Night === da
 /** Steps that give up nights and take away their charges. */
 export function dropNights(folio, dropped, ctx, reason) {
   const ids = new Set(dropped.map((n) => n.id));
-  const lines = standing(folio.lines).filter((line) => ids.has(line.RoomNight));
+  const charges = standing(folio.lines).filter((line) => ids.has(line.RoomNight));
+  const lines = [...charges, ...madeFrom(folio.lines, charges)];
   return { lines, steps: [...dropped.map((n) => releaseNight(ctx, n)), ...lines.flatMap((line) => undoLine(line, ctx, reason))] };
 }
 
@@ -145,7 +146,7 @@ export async function extendStay(store, input, ctx) {
     const held = ctx.id();
     return [
       holdNight(ctx, held, { Room: from.Room, Night: night, Booking: folio.booking.id, Hold: 'Guest', Rate: from.Rate, RateName: from.RateName, RateFrom: from.id, Breakfast: from.Breakfast }),
-      ...nightly.get(from.id).map((facts) => newLine(ctx, atRateOf(tax, facts.Night, withRates({ ...facts, Booking: folio.booking.id, RoomNight: held, Night: night, BusinessDate: postingDay(night, ctx) }, tax)))),
+      ...nightly.get(from.id).map((facts) => newLine(ctx, withRates({ ...facts, Booking: folio.booking.id, RoomNight: held, Night: night, BusinessDate: postingDay(night, ctx) }, tax))),
     ];
   }));
   return command(ctx, steps, { id: folio.booking.id, booking: folio.booking.id, nights: days.length * last.length, departure }, LONGER_IN_PARTS);

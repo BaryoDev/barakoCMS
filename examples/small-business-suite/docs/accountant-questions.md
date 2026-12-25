@@ -148,12 +148,15 @@ If one senior pays for two rooms on the same night, one for himself and one for 
 
 ## 12. Do we round each line, each night or the whole bill?
 
-When these differ by a centavo, which one is right?
+When these differ by a centavo, which one is right? And within one line: is the 20 percent worked out on the printed price without VAT, or is
+only what the guest pays rounded?
 
 - **Why it matters.** Senior alone, 3,000.00 a night for two nights. Each night rounded: 2,142.86 twice is 4,285.72. The whole stay rounded
-  once: 4,285.71.
+  once: 4,285.71. Within one line: dinner of 450.50 for a senior is 402.23 without VAT. 20 percent of that is 80.45, which leaves 321.78. The
+  suite rounds what is to pay, 321.79, and prints the difference as the discount, 80.44. That is one centavo under 20 percent of the printed
+  402.23.
 - **Until answered.** Each line is rounded half up to the centavo. A room has one line a night, so it is rounded by night. Three of the
-  same item on one line are rounded once.
+  same item on one line are rounded once. The printed price without VAT, less the printed discount, is always exactly the amount to pay.
 - **Setting.** No setting, on purpose. Changing it means changing the formulas.
 - **Law.** No rule found. The worked example in RMC 38-2012 Q30 fits rounding half up: to be confirmed.
 

@@ -12,6 +12,7 @@
 
 import { asJson, NO_REASON, PackageView, plain, lower, same, StoreError } from './package.mjs';
 import { conditionsOf, meets } from './filters.mjs';
+import { dropLeftTurns } from './left-turns.mjs';
 import { refuseAppendOnly, withTotals } from './local-store.mjs';
 
 export { StoreError } from './package.mjs';
@@ -34,6 +35,7 @@ export class ApiStore {
   #onClock;
   #refreshing = null;
   #listeners = new Set();
+  #notThere = new Set();
 
   constructor({ baseUrl = '', packageDocument, fetch = globalThis.fetch, tenant = null, timeoutMs = 30_000, onSession = () => {}, onClock = () => {} }) {
     this.#baseUrl = baseUrl.replace(/\/$/, '');
@@ -106,7 +108,12 @@ export class ApiStore {
 
   /** Posts a batch exactly as written: the server compares a repeated key by the bytes of the body. */
   async send(body, key) {
-    const { answer, replayed } = await this.#request('POST', '/api/contents/batch', { text: body, headers: key ? { 'Idempotency-Key': key } : {} });
+    const post = (tries) => this.#request('POST', '/api/contents/batch', { text: body, headers: key ? { 'Idempotency-Key': key } : {} }).catch(async (error) => {
+      if (tries > 1 && await dropLeftTurns(this, JSON.parse(body).steps, error)) return post(tries - 1);
+      throw error;
+    });
+    // A turn may be left on the bill and another on the drawer.
+    const { answer, replayed } = await post(3);
     const taken = answer.steps.map(({ index, op, id, state }) => ({ index, op, id, state }));
     return replayed ? { steps: taken, replayed: true } : { steps: taken };
   }
@@ -129,7 +136,23 @@ export class ApiStore {
     return this.get(id);
   }
 
-  async list(typeName, { where = {}, state, limit = LIST_CAP } = {}) {
+  /** The server may run a smaller package than this program carries. A type it does not have holds nothing, and has no field to filter by. */
+  async list(typeName, options = {}) {
+    const isEmpty = async () => (await this.#listed(typeName, { limit: 1 })).length === 0;
+    if (options.where && this.#notThere.has(typeName)) {
+      if (await isEmpty()) return withTotals([], 0);
+      this.#notThere.delete(typeName);
+    }
+    try {
+      return await this.#listed(typeName, options);
+    } catch (error) {
+      if (error.status !== 400 || !options.where || !await isEmpty()) throw error;
+      this.#notThere.add(typeName);
+      return withTotals([], 0);
+    }
+  }
+
+  async #listed(typeName, { where = {}, state, limit = LIST_CAP } = {}) {
     const type = this.#knownType(typeName);
     const wanted = conditionsOf(type, where);
     const sent = wanted.filter(({ value }) => value !== null).slice(0, MAX_FILTERS);

@@ -70,6 +70,18 @@
      "message": "Check the month."
     },
     {
+     "name": "month-is-over",
+     "when": "Save",
+     "timeZone": "Asia/Manila",
+     "let": [
+      {"kind":"value","value":"m{{Period}}-31","as":"last"}
+     ],
+     "all": [
+      {"kind":"field","field":"let.last","op":"lt","value":"m$TODAY"}
+     ],
+     "message": "The month {{Period}} is not over yet."
+    },
+    {
      "name": "no-open-shift",
      "when": "Save",
      "all": [
@@ -182,7 +194,8 @@
      }
     },
     {"name":"TaxSetting","displayName":"Tax setting","type":"reference","referenceType":"taxSetting"},
-    {"name":"Reverses","displayName":"Reverses","type":"string"}
+    {"name":"Reverses","displayName":"Reverses","type":"string"},
+    {"name":"Approval","displayName":"Approval of a large voucher","type":"reference","referenceType":"approval"}
    ],
    "uniqueness": [
     {"name":"PostedOnce","fields":["Key"]}
@@ -422,7 +435,7 @@
      "message": "This entry must name the voucher or the deposit it is for."
     },
     {
-     "name": "as-the-voucher",
+     "name": "large-entry-approved",
      "when": "Save",
      "if": [
       {"kind":"field","field":"Origin","op":"eq","value":"Cash"},
@@ -430,49 +443,25 @@
       {"kind":"pattern","field":"Key","value":"^voucher:"}
      ],
      "let": [
-      {
-       "kind": "value",
-       "value": "{{= round(sum(Lines.Debit), 2) }}",
-       "as": "debit"
-      }
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Owner","as":"owner"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Supervisor","as":"supervisor"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Bookkeeper","as":"bookkeeper"},
+      {"kind":"value","value":"{{= let.owner + let.supervisor + let.bookkeeper }}","as":"keeper"},
+      {"kind":"value","value":"{{= round(sum(Lines.Debit), 2) }}","as":"amount"},
+      {"kind":"sum","contentType":"business","sum":"VoucherLimit","as":"set"},
+      {"kind":"count","contentType":"business","where":"VoucherLimit=0","as":"none"},
+      {"kind":"value","value":"{{= ifeq(let.set, 0, ifeq(let.none, 0, 1000, 0), let.set) }}","as":"limit"},
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"Action","as":"action"},
+      {"kind":"field","ref":"{{Approval}}","contentType":"approval","field":"Amount","as":"approved"},
+      {"kind":"value","value":"{{= ifeq(let.action, 'Voucher', let.approved + 0, let.limit) }}","as":"most"}
      ],
      "all": [
-      {"kind":"state","ref":"{{SourceId}}","contentType":"cashVoucher","op":"eq","value":"Posted"},
-      {"kind":"field","ref":"{{SourceId}}","contentType":"cashVoucher","field":"BusinessDate","op":"eq","value":"{{BusinessDate}}"},
-      {"kind":"field","ref":"{{SourceId}}","contentType":"cashVoucher","field":"Amount","op":"gte","value":"{{let.debit}}"},
-      {"kind":"field","ref":"{{SourceId}}","contentType":"cashVoucher","field":"Amount","op":"lte","value":"{{let.debit}}"},
-      {
-       "kind": "each",
-       "field": "Lines",
-       "each": [
-        {
-         "kind": "field",
-         "ref": "{{parent.SourceId}}",
-         "contentType": "cashVoucher",
-         "field": "PaidFrom",
-         "op": "eq",
-         "value": "{{Account}}",
-         "if": [
-          {"kind":"field","field":"Credit","op":"gt","value":"0"}
-         ]
-        },
-        {
-         "kind": "member",
-         "value": "{{Account}}",
-         "ref": "{{parent.SourceId}}",
-         "contentType": "cashVoucher",
-         "of": "Lines.Account",
-         "if": [
-          {"kind":"field","field":"Debit","op":"gt","value":"0"}
-         ]
-        }
-       ]
-      }
+      {"kind":"field","field":"let.amount","op":"lte","value":"{{let.most}}","if":[{"kind":"field","field":"let.keeper","op":"lt","value":"1"}]}
      ],
-     "message": "This entry does not say what its voucher says."
+     "message": "Above PHP {{let.most}}, the owner or a supervisor has to approve."
     },
     {
-     "name": "as-the-deposit",
+     "name": "deposit-by-a-keeper",
      "when": "Save",
      "if": [
       {"kind":"field","field":"Origin","op":"eq","value":"Cash"},
@@ -480,60 +469,15 @@
       {"kind":"pattern","field":"Key","value":"^deposit:"}
      ],
      "let": [
-      {
-       "kind": "value",
-       "value": "{{= round(sum(Lines.Debit), 2) }}",
-       "as": "debit"
-      }
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Owner","as":"owner"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Supervisor","as":"supervisor"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Bookkeeper","as":"bookkeeper"},
+      {"kind":"value","value":"{{= let.owner + let.supervisor + let.bookkeeper }}","as":"keeper"}
      ],
      "all": [
-      {"kind":"state","ref":"{{SourceId}}","contentType":"bankDeposit","op":"eq","value":"Posted"},
-      {"kind":"field","ref":"{{SourceId}}","contentType":"bankDeposit","field":"BusinessDate","op":"eq","value":"{{BusinessDate}}"},
-      {"kind":"field","ref":"{{SourceId}}","contentType":"bankDeposit","field":"Amount","op":"gte","value":"{{let.debit}}"},
-      {"kind":"field","ref":"{{SourceId}}","contentType":"bankDeposit","field":"Amount","op":"lte","value":"{{let.debit}}"},
-      {
-       "kind": "each",
-       "field": "Lines",
-       "each": [
-        {
-         "kind": "field",
-         "ref": "{{parent.SourceId}}",
-         "contentType": "bankDeposit",
-         "field": "FromAccount",
-         "op": "eq",
-         "value": "{{Account}}",
-         "if": [
-          {"kind":"field","field":"Credit","op":"gt","value":"0"}
-         ]
-        },
-        {
-         "kind": "field",
-         "ref": "{{parent.SourceId}}",
-         "contentType": "bankDeposit",
-         "field": "BankAccount",
-         "op": "eq",
-         "value": "{{Account}}",
-         "if": [
-          {"kind":"field","field":"Debit","op":"gt","value":"0"},
-          {"kind":"field","field":"Account","op":"ne","value":"6090"}
-         ]
-        },
-        {
-         "kind": "field",
-         "ref": "{{parent.SourceId}}",
-         "contentType": "bankDeposit",
-         "field": "Fee",
-         "op": "gte",
-         "value": "{{Debit}}",
-         "if": [
-          {"kind":"field","field":"Debit","op":"gt","value":"0"},
-          {"kind":"field","field":"Account","op":"eq","value":"6090"}
-         ]
-        }
-       ]
-      }
+      {"kind":"field","field":"let.keeper","op":"gt","value":"0"}
      ],
-     "message": "This entry does not say what its deposit says."
+     "message": "A bank deposit is written by the owner, a supervisor or the bookkeeper."
     },
     {
      "name": "exact-reversal",
@@ -559,43 +503,38 @@
       {"kind":"field","field":"let.again","op":"empty","value":""},
       {"kind":"field","field":"let.debit","op":"gte","value":"{{let.was}}"},
       {"kind":"field","field":"let.debit","op":"lte","value":"{{let.was}}"},
-      {"kind":"member","field":"Lines.Account","ref":"{{Reverses}}","contentType":"journal","of":"Lines.Account"}
+      {"kind":"member","field":"Lines.Account","ref":"{{Reverses}}","contentType":"journal","of":"Lines.Account"},
+      {"kind":"covers","field":"Lines.Account","ref":"{{Reverses}}","contentType":"journal","of":"Lines.Account"},
+      {
+       "kind": "each",
+       "field": "Lines",
+       "each": [
+        {"kind":"sum","ref":"{{parent.Reverses}}","contentType":"journal","sum":"Lines[Account={{Account}}].Credit","op":"gt","value":"0","if":[{"kind":"field","field":"Debit","op":"gt","value":"0"}]},
+        {"kind":"sum","ref":"{{parent.Reverses}}","contentType":"journal","sum":"Lines[Account={{Account}}].Debit","op":"gt","value":"0","if":[{"kind":"field","field":"Credit","op":"gt","value":"0"}]},
+        {"kind":"sum","ref":"{{parent.Reverses}}","contentType":"journal","sum":"Lines[Credit={{Debit}}].Credit","op":"gt","value":"0","if":[{"kind":"field","field":"Debit","op":"gt","value":"0"}]},
+        {"kind":"sum","ref":"{{parent.Reverses}}","contentType":"journal","sum":"Lines[Debit={{Credit}}].Debit","op":"gt","value":"0","if":[{"kind":"field","field":"Credit","op":"gt","value":"0"}]}
+       ]
+      }
      ],
      "message": "A reversal must be the exact opposite of the entry it reverses."
     },
     {
-     "name": "reversal-of-void-paper",
+     "name": "reversal-of-a-paper",
      "when": "Save",
      "if": [
       {"kind":"field","field":"Origin","op":"eq","value":"Cash"},
       {"kind":"field","field":"Reverses","op":"notEmpty","value":""}
      ],
      "let": [
-      {"kind":"field","ref":"{{SourceId}}","contentType":"cashVoucher","field":"Amount","as":"voucher"}
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Owner","as":"owner"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Supervisor","as":"supervisor"},
+      {"kind":"count","contentType":"staff","where":"UserId=$CURRENT_USER;Position=Bookkeeper","as":"bookkeeper"},
+      {"kind":"value","value":"{{= let.owner + let.supervisor + let.bookkeeper }}","as":"keeper"}
      ],
      "all": [
-      {
-       "kind": "state",
-       "ref": "{{SourceId}}",
-       "contentType": "cashVoucher",
-       "op": "eq",
-       "value": "Voided",
-       "if": [
-        {"kind":"field","field":"let.voucher","op":"notEmpty","value":""}
-       ]
-      },
-      {
-       "kind": "state",
-       "ref": "{{SourceId}}",
-       "contentType": "bankDeposit",
-       "op": "eq",
-       "value": "Voided",
-       "if": [
-        {"kind":"field","field":"let.voucher","op":"empty","value":""}
-       ]
-      }
+      {"kind":"field","field":"let.keeper","op":"gt","value":"0"}
      ],
-     "message": "Its voucher or deposit is not void."
+     "message": "A voucher or deposit is voided by the owner, a supervisor or the bookkeeper."
     },
     {
      "name": "vat-only-when-registered",
@@ -717,6 +656,8 @@
    "displayName": "Cash voucher",
    "fields": [
     {"name":"Number","displayName":"Number","type":"string"},
+    {"name":"Key","displayName":"Own id","type":"string"},
+    {"name":"Entry","displayName":"Its journal entry","type":"reference","referenceType":"journal"},
     {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true},
     {"name":"Period","displayName":"Period","type":"string","isRequired":true},
     {"name":"Payee","displayName":"Payee","type":"string","isRequired":true},
@@ -787,7 +728,7 @@
     ],
     "initialState": "Posted",
     "transitions": [
-     {"name":"Void","from":"Posted","to":"Voided","requiredFields":["VoidReason"]}
+     {"name":"Void","from":"Posted","to":"Voided","requiredFields":["VoidReason","Key"]}
     ]
    },
    "rules": [
@@ -1059,6 +1000,82 @@
      "message": "A voucher is never edited. Void it and enter it again."
     },
     {
+     "name": "of-this-version",
+     "when": "Save",
+     "all": [
+      {"kind":"field","field":"Key","op":"notEmpty","value":""}
+     ],
+     "message": "This voucher comes from an earlier version of the program, so it was not saved. Load the page again and enter it again."
+    },
+    {
+     "name": "day-of-its-shift",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Shift","op":"notEmpty","value":""}
+     ],
+     "all": [
+      {"kind":"field","ref":"{{Shift}}","contentType":"shift","field":"BusinessDate","op":"eq","value":"{{BusinessDate}}"}
+     ],
+     "message": "Money out of the drawer belongs to the day of its shift. Write the date of the paper in the reference or the note."
+    },
+    {
+     "name": "with-its-entry",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Key","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"sum","ref":"{{Entry}}","contentType":"journal","sum":"Lines.Debit","as":"moved"},
+      {"kind":"sum","ref":"{{Entry}}","contentType":"journal","sum":"Lines[Account={{PaidFrom}}].Credit","as":"taken"}
+     ],
+     "all": [
+      {"kind":"field","ref":"{{Entry}}","contentType":"journal","field":"Key","op":"eq","value":"voucher:{{Key}}"},
+      {"kind":"field","ref":"{{Entry}}","contentType":"journal","field":"Origin","op":"eq","value":"Cash"},
+      {"kind":"field","ref":"{{Entry}}","contentType":"journal","field":"BusinessDate","op":"eq","value":"{{BusinessDate}}"},
+      {"kind":"field","field":"Amount","op":"gte","value":"{{let.moved}}"},
+      {"kind":"field","field":"Amount","op":"lte","value":"{{let.moved}}"},
+      {"kind":"field","field":"Amount","op":"gte","value":"{{let.taken}}"},
+      {"kind":"field","field":"Amount","op":"lte","value":"{{let.taken}}"},
+      {
+       "kind": "each",
+       "field": "Lines",
+       "each": [
+        {"kind":"sum","ref":"{{parent.Entry}}","contentType":"journal","sum":"Lines[Account={{Account}}].Debit","op":"gt","value":"0"}
+       ]
+      }
+     ],
+     "message": "A voucher is saved together with its journal entry, and both say the same."
+    },
+    {
+     "name": "void-with-its-entry",
+     "when": "Transition",
+     "transition": "Void",
+     "let": [
+      {"kind":"count","contentType":"journal","where":"SourceId={{Key}};Origin=Cash","as":"entries"}
+     ],
+     "all": [
+      {"kind":"stored","field":"Key","op":"in","value":",{{Key}}","message":"A voucher is voided under its own id."},
+      {"kind":"field","ref":"{{Key}}","contentType":"cashVoucher","field":"Number","op":"eq","value":"{{Number}}","message":"A voucher is voided under its own id."},
+      {"kind":"field","field":"let.entries","op":"ne","value":"1"}
+     ],
+     "message": "A voucher is voided together with its journal entry. Post the opposite entry first, in the same step."
+    },
+    {
+     "name": "in-turn",
+     "when": "Save",
+     "if": [{"kind": "field", "field": "Shift", "op": "notEmpty", "value": ""}],
+     "all": [{"kind": "count", "contentType": "turn", "where": "Shift={{Shift}}", "state": "Held", "op": "gt", "value": "0"}],
+     "message": "Somebody else may be saving on the same bill or shift. Take a turn on it first, in the same step."
+    },
+    {
+     "name": "void-in-turn",
+     "when": "Transition",
+     "transition": "Void",
+     "if": [{"kind": "field", "field": "Shift", "op": "notEmpty", "value": ""}],
+     "all": [{"kind": "count", "contentType": "turn", "where": "Shift={{Shift}}", "state": "Held", "op": "gt", "value": "0"}],
+     "message": "Somebody else may be saving on the same bill or shift. Take a turn on it first, in the same step."
+    },
+    {
      "name": "void-in-open-shift",
      "when": "Transition",
      "transition": "Void",
@@ -1073,13 +1090,16 @@
    ],
    "uniqueness": [
     {"name":"OneUsePerApproval","fields":["Approval"]},
-    {"name":"OneTurnOfTheClerk","fields":["ClerkDay","ClerkTurn"]}
+    {"name":"OneTurnOfTheClerk","fields":["ClerkDay","ClerkTurn"]},
+    {"name":"OneEntryPerPaper","fields":["Key"]}
    ]
   },
   "bankDeposit": {
    "displayName": "Bank deposit",
    "fields": [
     {"name":"Number","displayName":"Number","type":"string"},
+    {"name":"Key","displayName":"Own id","type":"string"},
+    {"name":"Entry","displayName":"Its journal entry","type":"reference","referenceType":"journal"},
     {"name":"BusinessDate","displayName":"Business date","type":"string","isRequired":true},
     {"name":"Period","displayName":"Period","type":"string","isRequired":true},
     {"name":"FromAccount","displayName":"Money from account","type":"string","isRequired":true},
@@ -1117,7 +1137,7 @@
     ],
     "initialState": "Posted",
     "transitions": [
-     {"name":"Void","from":"Posted","to":"Voided","requiredFields":["VoidReason"]}
+     {"name":"Void","from":"Posted","to":"Voided","requiredFields":["VoidReason","Key"]}
     ]
    },
    "rules": [
@@ -1255,6 +1275,83 @@
      "message": "A deposit is never edited. Void it and enter it again."
     },
     {
+     "name": "of-this-version",
+     "when": "Save",
+     "all": [
+      {"kind":"field","field":"Key","op":"notEmpty","value":""}
+     ],
+     "message": "This deposit comes from an earlier version of the program, so it was not saved. Load the page again and enter it again."
+    },
+    {
+     "name": "day-of-its-shift",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Shift","op":"notEmpty","value":""}
+     ],
+     "all": [
+      {"kind":"field","ref":"{{Shift}}","contentType":"shift","field":"BusinessDate","op":"eq","value":"{{BusinessDate}}"}
+     ],
+     "message": "Money out of the drawer belongs to the day of its shift. Write the date of the paper in the reference or the note."
+    },
+    {
+     "name": "with-its-entry",
+     "when": "Save",
+     "if": [
+      {"kind":"field","field":"Key","op":"notEmpty","value":""}
+     ],
+     "let": [
+      {"kind":"sum","ref":"{{Entry}}","contentType":"journal","sum":"Lines.Debit","as":"moved"},
+      {"kind":"sum","ref":"{{Entry}}","contentType":"journal","sum":"Lines[Account={{FromAccount}}].Credit","as":"taken"},
+      {"kind":"sum","ref":"{{Entry}}","contentType":"journal","sum":"Lines[Account={{BankAccount}}].Debit","as":"banked"},
+      {"kind":"sum","ref":"{{Entry}}","contentType":"journal","sum":"Lines[Account=6090].Debit","as":"fee"},
+      {"kind":"value","value":"{{= round(let.banked + Fee, 2) }}","as":"whole"},
+      {"kind":"value","value":"{{= Fee + 0 }}","as":"charge"}
+     ],
+     "all": [
+      {"kind":"field","ref":"{{Entry}}","contentType":"journal","field":"Key","op":"eq","value":"deposit:{{Key}}"},
+      {"kind":"field","ref":"{{Entry}}","contentType":"journal","field":"Origin","op":"eq","value":"Cash"},
+      {"kind":"field","ref":"{{Entry}}","contentType":"journal","field":"BusinessDate","op":"eq","value":"{{BusinessDate}}"},
+      {"kind":"field","field":"Amount","op":"gte","value":"{{let.moved}}"},
+      {"kind":"field","field":"Amount","op":"lte","value":"{{let.moved}}"},
+      {"kind":"field","field":"Amount","op":"gte","value":"{{let.taken}}"},
+      {"kind":"field","field":"Amount","op":"lte","value":"{{let.taken}}"},
+      {"kind":"field","field":"Amount","op":"gte","value":"{{let.whole}}"},
+      {"kind":"field","field":"Amount","op":"lte","value":"{{let.whole}}"},
+      {"kind":"field","field":"let.charge","op":"gte","value":"{{let.fee}}"},
+      {"kind":"field","field":"let.charge","op":"lte","value":"{{let.fee}}"}
+     ],
+     "message": "A deposit is saved together with its journal entry, and both say the same."
+    },
+    {
+     "name": "void-with-its-entry",
+     "when": "Transition",
+     "transition": "Void",
+     "let": [
+      {"kind":"count","contentType":"journal","where":"SourceId={{Key}};Origin=Cash","as":"entries"}
+     ],
+     "all": [
+      {"kind":"stored","field":"Key","op":"in","value":",{{Key}}","message":"A deposit is voided under its own id."},
+      {"kind":"field","ref":"{{Key}}","contentType":"bankDeposit","field":"Number","op":"eq","value":"{{Number}}","message":"A deposit is voided under its own id."},
+      {"kind":"field","field":"let.entries","op":"ne","value":"1"}
+     ],
+     "message": "A deposit is voided together with its journal entry. Post the opposite entry first, in the same step."
+    },
+    {
+     "name": "in-turn",
+     "when": "Save",
+     "if": [{"kind": "field", "field": "Shift", "op": "notEmpty", "value": ""}],
+     "all": [{"kind": "count", "contentType": "turn", "where": "Shift={{Shift}}", "state": "Held", "op": "gt", "value": "0"}],
+     "message": "Somebody else may be saving on the same bill or shift. Take a turn on it first, in the same step."
+    },
+    {
+     "name": "void-in-turn",
+     "when": "Transition",
+     "transition": "Void",
+     "if": [{"kind": "field", "field": "Shift", "op": "notEmpty", "value": ""}],
+     "all": [{"kind": "count", "contentType": "turn", "where": "Shift={{Shift}}", "state": "Held", "op": "gt", "value": "0"}],
+     "message": "Somebody else may be saving on the same bill or shift. Take a turn on it first, in the same step."
+    },
+    {
      "name": "void-in-open-shift",
      "when": "Transition",
      "transition": "Void",
@@ -1266,6 +1363,9 @@
      ],
      "message": "The shift of this deposit is closed, so its report is final. Correct it with a new journal entry dated today."
     }
+   ],
+   "uniqueness": [
+    {"name":"OneEntryPerPaper","fields":["Key"]}
    ]
   }
  },
@@ -1400,7 +1500,7 @@
     "enabled": true,
     "conditions": {
      "Origin": {
-      "_in": ["Hotel","Till","Stock","Cash"]
+      "_in": ["Cash"]
      }
     }
    },
@@ -1413,7 +1513,7 @@
     "enabled": true,
     "conditions": {
      "Origin": {
-      "_in": ["Hotel","Till","Stock","Cash"]
+      "_in": ["Cash"]
      }
     }
    },

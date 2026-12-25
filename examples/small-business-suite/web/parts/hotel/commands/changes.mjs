@@ -7,10 +7,11 @@ import { lowerPrice } from './approvals.mjs';
 import { choiceOf, discountsOf, isByLaw, plainLine } from './discounts.mjs';
 import { holdNight, releaseNight } from './history.mjs';
 import { enterRooms, leaveRooms } from './keys.mjs';
-import { lineFacts, newLine, replacement, standing, undoLine } from './lines.mjs';
+import { lineFacts, newLine, replacement, standing, undoLine, withRates } from './lines.mjs';
 import { owedOn } from './money.mjs';
 import { MOST_NIGHTS, getRoom, markRoom, mustBeFree, mustBeReady, nightsOf, priceOn, rateFor, rateOfNight } from './rooms.mjs';
 import { dropNights, owedWithout } from './stay.mjs';
+import { taxTable } from './tax.mjs';
 
 const OPEN = ['Reserved', 'InHouse'];
 const TOO_MANY = 'This changes too many nights at once. Choose fewer nights at a time.';
@@ -179,7 +180,7 @@ export async function changeRate(store, input, ctx) {
 
 /** Extra beds and extra breakfasts for the nights to come. A number that is left out stays as it is. */
 export async function setExtras(store, input, ctx) {
-  const { folio, room, nights } = await chargedNights(store, input, ctx);
+  const [{ folio, room, nights }, tax] = await Promise.all([chargedNights(store, input, ctx), taxTable(store)]);
   const beds = countFrom(input.extraBeds, 'extraBeds', 'The number of extra beds');
   const breakfasts = countFrom(input.extraBreakfasts, 'extraBreakfasts', 'The number of extra breakfasts');
   if (beds !== null && beds < 0) fail('The number of extra beds cannot be below zero.', 'extraBeds');
@@ -195,7 +196,7 @@ export async function setExtras(store, input, ctx) {
     for (const [kind, line] of Object.entries(now)) {
       if ((line?.Qty ?? 0) === next[kind]) continue;
       if (line) steps.push(...undoLine(line, ctx, reason));
-      if (next[kind] > 0) steps.push(line ? replacement(line, ctx, { Qty: next[kind] }) : newLine(ctx, { ...facts, BusinessDate: night.Night, ...listed.get(kind) }));
+      if (next[kind] > 0) steps.push(line ? replacement(line, ctx, { Qty: next[kind] }) : newLine(ctx, withRates({ ...facts, BusinessDate: night.Night, ...listed.get(kind) }, tax)));
     }
   }
   if (steps.length === 0) fail('Nothing was changed.', 'extraBeds');

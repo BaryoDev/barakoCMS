@@ -166,11 +166,13 @@ test('The store refuses a contract cut below what is billed, a cancellation that
   await refusedByStore(store, [rawEntry(project, 4, { Kind: 'Collection', Collected: -100, MethodKind: 'Cash' })], 422, /below zero/);
   await refusedByStore(store, [rawEntry(project, 4, { Kind: 'Collection', Collected: 100, Withheld: -50, MethodKind: 'Cash' })], 422, /below zero/);
   const { id } = await business.do(commands.collect, { project, amount: 1000, method: 'Cash' });
-  await refusedByStore(store, [rawEntry(project, 5, { Kind: 'Cancel', Cancels: id, Collected: -900, MethodKind: 'Cash' })], 422, /exact opposite/);
-  await refusedByStore(store, [rawEntry(project, 5, { Kind: 'Cancel', Cancels: id, Collected: -1000, MethodKind: 'Cheque' })], 422, /exact opposite/);
+  const { Pays } = (await store.get(id)).data;
+  await refusedByStore(store, [rawEntry(project, 5, { Kind: 'Cancel', Cancels: id, Pays, Collected: -900, MethodKind: 'Cash' })], 422, /exact opposite/);
+  await refusedByStore(store, [rawEntry(project, 5, { Kind: 'Cancel', Cancels: id, Pays, Collected: -1000, MethodKind: 'Cheque' })], 422, /exact opposite/);
+  await refusedByStore(store, [rawEntry(project, 5, { Kind: 'Cancel', Cancels: id, Collected: -1000, MethodKind: 'Cash' })], 422, /exact opposite/);
   const other = await signedProject(business);
-  await refusedByStore(store, [rawEntry(other.project, 2, { Kind: 'Cancel', Cancels: id, Collected: -1000, MethodKind: 'Cash' })], 422, /exact opposite/);
-  await store.batch([rawEntry(project, 5, { Kind: 'Cancel', Cancels: id, Collected: -1000, MethodKind: 'Cash' })]);
+  await refusedByStore(store, [rawEntry(other.project, 2, { Kind: 'Cancel', Cancels: id, Pays, Collected: -1000, MethodKind: 'Cash' })], 422, /exact opposite/);
+  await store.batch([rawEntry(project, 5, { Kind: 'Cancel', Cancels: id, Pays, Collected: -1000, MethodKind: 'Cash' })]);
 });
 
 test('The store takes entries only for a signed, open project, in the right month', async () => {

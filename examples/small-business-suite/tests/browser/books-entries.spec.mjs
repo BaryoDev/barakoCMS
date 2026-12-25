@@ -56,7 +56,7 @@ await check('books-closed', 'a closed month refuses an entry until the owner reo
   // The practice contractor closes a month on the tenth of the next, so the last one may still be open.
   if (await button(/^Post th/, main).isVisible()) await button(/^Post th/, main).click();
   await page.waitForTimeout(500);
-  const closing = main.getByRole('button', { name: /^Close (?!a year)/ });
+  const closing = main.getByRole('button', { name: /^Close (?!the year)/ });
   if (await closing.count()) {
     await closing.first().click();
     await dialog.getByRole('button', { name: /^Close/ }).last().click();
@@ -75,7 +75,7 @@ await check('books-closed', 'a closed month refuses an entry until the owner reo
   await because('A late bank charge');
   await button('Reopen the month').click();
   await dialog.waitFor({ state: 'detached' });
-  await button(/^Close (?!a year)/, main).waitFor();
+  await button(/^Close (?!the year)/, main).waitFor();
   await go('#books-entry');
   assert.equal(await box('What it is for').inputValue(), 'Late charge');
   await button('Save the entry').click();
@@ -93,7 +93,7 @@ await check('books-days', 'a month lists the days still to post before it is clo
   await keep('nothing-new');
   await go('#books-months');
   await sees('Months');
-  await button(/^(Reopen|Close (?!a (month|year))|Post th)/, main).waitFor();
+  await button(/^(Reopen|Close (?!a month|the year)|Post th)/, main).waitFor();
   if (await button(/^Reopen/, main).isVisible() && await main.getByText('No month is waiting to be closed').isVisible()) {
     await button(/^Reopen/, main).click();
     await because('A late cost');
@@ -112,7 +112,7 @@ await check('books-days', 'a month lists the days still to post before it is clo
   await button(/^Post th/, main).click();
   await sees(/^Every day of .* is in the books$/);
   await keep('ready-to-close');
-  await button(/^Close (?!a (month|year))/, main).click();
+  await button(/^Close (?!a month|the year)/, main).click();
   await dialog.getByRole('button', { name: /^Close [A-Z]/ }).click();
   await sees('No month is waiting to be closed');
 });

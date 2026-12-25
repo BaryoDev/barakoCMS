@@ -45,14 +45,22 @@ export async function resumeProject(store, input, ctx) {
   return command(ctx, input, [transition(project.id, 'Resume', { EndReason: needText(input.reason, 'Write the reason.', 'reason') })], { id: project.id });
 }
 
-/** { project }: nothing more is posted to it. */
+/** { project, leaveUnbilled }: nothing more is posted to it. Work that was approved and never billed is left out only when the owner says so. */
 export async function closeProject(store, input, ctx) {
   const project = await inState(store, input.project, ['Completed']);
-  const { owed, retentionHeld, advanceLeft } = positionOf(await entriesOf(store, project.id));
+  const { owed, retentionHeld, advanceLeft, contract, billed } = positionOf(await entriesOf(store, project.id));
   if (!owed.isZero()) fail(`The client still owes ${owed.toFixed(2)}.`, 'project');
   if (!retentionHeld.isZero()) fail(`Retention of ${retentionHeld.toFixed(2)} is not released yet.`, 'project');
-  if (!advanceLeft.isZero()) fail(`${advanceLeft.toFixed(2)} of the advance is not recovered yet.`, 'project');
-  return command(ctx, input, [transition(project.id, 'Close')], { id: project.id });
+  if (!advanceLeft.isZero()) fail(`${advanceLeft.toFixed(2)} of the advance is not taken back or given back yet.`, 'project');
+  const unbilled = contract.sub(billed);
+  if (!unbilled.isZero() && !input.leaveUnbilled) fail(`${unbilled.toFixed(2)} of approved work was never billed. Bill it, or let the owner close the project without it.`, 'leaveUnbilled');
+  return command(ctx, input, [transition(project.id, 'Close', { Key: project.id, Unbilled: unbilled.toNumber() })], { id: project.id, unbilled: unbilled.toNumber() });
+}
+
+/** { project, reason }: something is still to be corrected on a closed project. */
+export async function reopenProject(store, input, ctx) {
+  const project = await inState(store, input.project, ['Closed']);
+  return command(ctx, input, [transition(project.id, 'Reopen', { EndReason: needText(input.reason, 'Write the reason.', 'reason') })], { id: project.id });
 }
 
 /** { project, reason }: the bid was not won. */

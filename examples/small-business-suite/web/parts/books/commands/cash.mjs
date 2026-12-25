@@ -2,6 +2,7 @@
 import { CODES, MEANS } from '../chart.mjs';
 import { ZERO, amountAboveZero, command, create, dated, dec, fail, find, moneyFrom, needText, openDate, textOf, transition, vatClaimOn } from './common.mjs';
 import { checkCodes, journalStep, reversal } from './entries.mjs';
+import { showDate } from '../../../shell/dates.mjs';
 import { staffOf } from '../../hotel/commands/rooms.mjs';
 import { approvalFor } from '../../shared/approval.mjs';
 
@@ -26,12 +27,27 @@ const sourceOf = (value, field) => {
   return code || fail('Choose where the money comes from.', field);
 };
 
+const IN_A_DRAWER = [CODES.cash, CODES.chequesOnHand];
+export const isInDrawer = (account) => IN_A_DRAWER.includes(account);
+
+const dayOfShift = async (store, shift) => (shift ? (await store.get(shift))?.data.BusinessDate : undefined);
+
+/** The shift the money comes out of, if any, and the date of the paper: that of the shift, because the report of its day counts the money. */
+async function drawerAndDate(store, input, ctx, account) {
+  const shift = isInDrawer(account) ? ctx.shift : undefined;
+  const day = await dayOfShift(store, shift);
+  if (day && input.date && input.date !== day && input.date !== ctx.businessDate) {
+    fail(`Money out of the drawer belongs to the day of its shift, ${showDate(day)}. Write the date of the paper in the reference or the note.`, 'date');
+  }
+  return { shift, date: await openDate(store, day ? { date: day } : input, ctx) };
+}
+
 /** { date, payee, purpose, paidFrom: 'Cash' or an account code, reference, lines: [{ account, amount, memo, project, fund }] or account and amount, inputVat, approvedBy, approvalReason }: a clerk names who approved a large amount, and why. */
 export async function payVoucher(store, input, ctx) {
-  const date = await openDate(store, input, ctx);
   const payee = needText(input.payee, 'Write who is paid.', 'payee');
   const purpose = needText(input.purpose, 'Write what the money is for.', 'purpose');
   const paidFrom = sourceOf(input.paidFrom ?? 'Cash', 'paidFrom');
+  const { shift, date } = await drawerAndDate(store, input, ctx, paidFrom);
   const typed = input.lines ?? [{ account: input.account, amount: input.amount, project: input.project, fund: input.fund }];
   const lines = typed.map((line) => ({ Account: line.account, Amount: amountAboveZero(line.amount, 'lines'), Memo: line.memo, Project: line.project, Fund: line.fund }));
   const vat = moneyFrom(input.inputVat, 'inputVat', 'The input VAT');
@@ -46,11 +62,11 @@ export async function payVoucher(store, input, ctx) {
   const kept = lines.map((line) => JSON.parse(JSON.stringify({ ...line, Amount: line.Amount.toNumber() })));
   const steps = [
     ...(approval ? [approval] : []),
-    create('cashVoucher', id, { ...dated(date), Payee: payee, Purpose: purpose, PaidFrom: paidFrom, Reference: input.reference, Lines: kept, Amount: amount.toNumber(), TaxSetting, Shift: ctx.shift, Approval: approval?.id, ApprovedBy: approval?.data.ApprovedBy }),
     journalStep(journal, {
-      date, key: `voucher:${id}`, origin: 'Cash', sourceId: id, taxSetting: TaxSetting, description: `${payee}: ${purpose}`,
+      date, key: `voucher:${id}`, origin: 'Cash', sourceId: id, taxSetting: TaxSetting, approval: approval?.id, description: `${payee}: ${purpose}`,
       lines: [...lines.map(({ Account, Amount, Memo, Project, Fund }) => ({ Account, Debit: Amount, Credit: 0, Memo, Project, Fund, Party: payee })), ...paidByFund(lines, paidFrom)],
     }),
+    create('cashVoucher', id, { Key: id, Entry: journal, ...dated(date), Payee: payee, Purpose: purpose, PaidFrom: paidFrom, Reference: input.reference, Lines: kept, Amount: amount.toNumber(), TaxSetting, Shift: shift, Approval: approval?.id, ApprovedBy: approval?.data.ApprovedBy }),
   ];
   return command(ctx, input, steps, { id, journal, amount: amount.toNumber(), date });
 }
@@ -72,8 +88,8 @@ function paidByFund(lines, paidFrom) {
 
 /** { date, from: 'Cash', 'Cheque', 'Card', 'EWallet' or an account code, bankAccount, bank, amount, fee, reference, note } */
 export async function depositToBank(store, input, ctx) {
-  const date = await openDate(store, input, ctx);
   const from = sourceOf(input.from ?? 'Cash', 'from');
+  const { shift, date } = await drawerAndDate(store, input, ctx, from);
   const bankAccount = textOf(input.bankAccount) || CODES.bank;
   if (bankAccount === CODES.inputVat) fail('Money is deposited to a bank or a cash account.', 'bankAccount');
   if (from === bankAccount) fail('Choose a different account to deposit to.', 'bankAccount');
@@ -86,11 +102,11 @@ export async function depositToBank(store, input, ctx) {
   const lines = [{ Account: bankAccount, Debit: amount.sub(fee), Credit: 0 }, { Account: from, Debit: 0, Credit: amount }];
   if (!fee.isZero()) lines.splice(1, 0, { Account: CODES.bankCharges, Debit: fee, Credit: 0 });
   const steps = [
-    create('bankDeposit', id, {
-      ...dated(date), FromAccount: from, BankAccount: bankAccount, Bank: input.bank, Amount: amount.toNumber(),
-      Fee: fee.isZero() ? undefined : fee.toNumber(), Reference: input.reference, Shift: ctx.shift, Note: input.note,
-    }),
     journalStep(journal, { date, key: `deposit:${id}`, origin: 'Cash', sourceId: id, description: `Deposit to ${textOf(input.bank) || 'the bank'}`, lines }),
+    create('bankDeposit', id, {
+      Key: id, Entry: journal, ...dated(date), FromAccount: from, BankAccount: bankAccount, Bank: input.bank, Amount: amount.toNumber(),
+      Fee: fee.isZero() ? undefined : fee.toNumber(), Reference: input.reference, Shift: shift, Note: input.note,
+    }),
   ];
   return command(ctx, input, steps, { id, journal, amount: amount.toNumber(), date });
 }
@@ -105,11 +121,14 @@ export const isFinal = async (store, shift) => Boolean(shift) && (await store.ge
 
 async function voidPaper(store, input, ctx, { type, id, field, what }) {
   const paper = await find(store, type, id, `Choose the ${what} to void.`, field);
-  if (paper.state !== 'Posted') fail(`This ${what} is already void.`, field);
+  if (paper.state === 'Voided') fail(`This ${what} is already void.`, field);
   if (await isFinal(store, paper.data.Shift)) fail(`The shift of this ${what} is closed, so its report is final. Correct it with a new journal entry dated today.`, field);
   const reason = needText(input.reason, 'Write the reason.', 'reason');
-  const date = await openDate(store, input, ctx);
-  const [entry] = await store.list('journal', { where: { SourceId: paper.id } });
-  const journal = ctx.id();
-  return command(ctx, input, [transition(paper.id, 'Void', { VoidReason: reason }), await reversal(store, entry, { id: journal, date, reason })], { id: paper.id, journal, date });
+  const date = await openDate(store, { date: await dayOfShift(store, paper.data.Shift) ?? input.date }, ctx);
+  const entries = await store.list('journal', { where: { SourceId: paper.id } });
+  const [entry] = entries;
+  // Another program may have left a paper without its entry, or an entry that is reversed already. The void then sets right what is left.
+  const journal = entries.length === 1 ? ctx.id() : undefined;
+  const steps = journal ? [await reversal(store, entry, { id: journal, date, reason })] : [];
+  return command(ctx, input, [...steps, transition(paper.id, 'Void', { VoidReason: reason, Key: paper.id })], { id: paper.id, journal, date });
 }

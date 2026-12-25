@@ -433,8 +433,28 @@ const KEYS = 'mt_doc_idempotency_records';
 const keysHeld = async (sql) => Number(await sql.ask(`SELECT count(*) FROM ${KEYS} WHERE (data->>'Completed')::boolean IS NOT TRUE`));
 const until = async (fact, timeout = 20_000) => { for (const end = Date.now() + timeout; !await fact();) { assert.ok(Date.now() < end, 'It took too long'); await new Promise((resolve) => { setTimeout(resolve, 100); }); } };
 const NOT_YET = /Not saved yet: the server is slow[\s\S]*keeps trying by itself\. Do not enter it a second time/;
+/**
+ * Makes the server stop in the middle of a sale, so that its key stays taken with nobody working on it. A caller that only goes away is no longer enough
+ * for that: the server then finishes the sale by itself. `begins` keeps it from giving the key back, and `ends` cuts every connection that still waits.
+ */
+function stoppedServer() {
+  const [keys, look] = [database(), database()];
+  const cut = async () => Number(await look.ask(`SELECT count(pg_terminate_backend(pid)) FROM pg_locks WHERE NOT granted AND relation IN ('mt_events'::regclass, '${KEYS}'::regclass)`));
+  return {
+    begins: () => keys.ask(`BEGIN; LOCK TABLE ${KEYS} IN EXCLUSIVE MODE`),
+    ends: async () => {
+      let quiet = Date.now() + 10_000;
+      await until(async () => {
+        if (await cut() > 0) quiet = Date.now() + 10_000;
+        return Date.now() > quiet;
+      }, 120_000);
+      await keys.ask('ROLLBACK');
+    },
+    close: () => { keys.close(); look.close(); },
+  };
+}
 /** One sale is under way and the database lets nobody write, so the browser gives up on it. */
-async function saleWithoutAnswer(page, item, whileBusy = async () => {}) {
+async function saleWithoutAnswer(page, item, whileBusy = async () => {}, atTheEnd = async () => {}) {
   const [writes, look] = [database(), database()];
   try {
     const before = await keysHeld(look);
@@ -445,6 +465,7 @@ async function saleWithoutAnswer(page, item, whileBusy = async () => {}) {
     const sale = await selling;
     assert.equal(sale.queued, true);
     await page.getByText(NOT_YET).waitFor();
+    await atTheEnd();
     await writes.ask('ROLLBACK');
     assert.equal(await keysHeld(look), before + 1, 'The server still holds the key');
     return sale;
@@ -481,7 +502,8 @@ if (SUITE_SQL) check('A sale the server is stuck on for ten minutes is never cal
   const began = Date.now();
   let sent = 0;
   page.on('request', (request) => { if (isBatch(request) && request.postData().includes(item)) sent++; });
-  const sale = await saleWithoutAnswer(page, item);
+  const server = stoppedServer();
+  const sale = await saleWithoutAnswer(page, item, server.begins, server.ends).finally(server.close);
   assert.equal(await timesSold(item), 0);
 
   // The next try hears that the server is still busy with it, and from then on others go ahead.
