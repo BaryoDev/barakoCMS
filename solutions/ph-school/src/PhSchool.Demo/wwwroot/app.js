@@ -13,14 +13,16 @@
 
   // File name, title, one line, and what the picture shows.
   const PICTURES = [
+    ['enrolment', 'Enrolment', 'Who is enrolled, who is not yet, and how many seats are left.', 'The list of the ten enrolled learners of Grade 7 Sampaguita.'],
     ['learner', 'A learner’s page', 'Details, parents, papers and this year’s enrolment in one place.', 'The page of the made-up learner Andoy Bakya, with his details and his enrolment in Grade 7 Sampaguita.'],
     ['payments', 'Payments', 'What the family owes, apart from what the voucher program owes.', 'The account of Andoy Bakya, with what the family owes, what falls due and each entry.'],
+    ['balances', 'Balances', 'What each family still owes, and for how long.', 'What the families owe together, and a list by learner with the days past the due date.'],
     ['attendance', 'Attendance', 'The adviser marks who is absent or late, and the rest with one button.', 'The class list for one day, with Present, Absent and Late for each learner.'],
     ['scores', 'Scores', 'The teacher types raw scores. The grade is never typed.', 'The Mathematics class of the first term, with a box for each score of each learner.'],
     ['term-grades', 'Term grades, with the steps', 'Each grade opens up to show how it was worked out. Some rules behind it are not confirmed yet.', 'The first term grades in Mathematics, with the steps of one grade open.'],
     ['report-card', 'A report card that was given out', 'Every version stays as the family got it. If the records change later, you see it.', 'Two versions of the first term card of Andoy Bakya. Under version 1 it says that the Filipino grade is different now.'],
     ['awards', 'Awards', 'Who gets the award, who does not, and who cannot be decided on yet.', 'The award list of Grade 7, with one learner still waiting for an answer.'],
-    ['vouchers', 'The voucher check', 'Mistakes on a bill, with the evidence and what to do.', 'The voucher check with the mistakes it found on a made-up bill.'],
+    ['vouchers', 'The voucher check', 'Mistakes on a bill, in the order in which to do them.', 'The voucher check of a made-up bill. It found two mistakes, and says how many there are of each kind.'],
     ['set-up', 'School set-up', 'The principal sets the year, terms, sections, classes and fees.', 'The school year and its three terms on the set-up screen.'],
   ];
   const RUN_STEPS = [
@@ -31,6 +33,10 @@
     ['As the short name of the school, type this.', 'sample-one'],
     ['As your sign-in name, type this, with the “sample staff” password. Instead of cashier you can use registrar, teacher, principal or auditor.', 'cashier@sample-one.example'],
     ['Stop it. Nothing is lost.', 'docker compose stop'],
+  ];
+  const COPY_STEPS = [
+    ['Copy everything into one file. People can go on working. The file goes to the folder run/backups. It is not encrypted and holds every record and the passwords, so lock it away.', 'docker compose run --rm backup'],
+    ['Put it back on a new computer, before you start the system there. First put the file in run/backups. Then type this, with the name of your own file.', 'docker compose run --rm restore school-2027-06-14-170000.tar'],
   ];
 
   const NO_PAYMENT = { amount: '', method: 'Cash', reference: null };
@@ -334,20 +340,29 @@
 
     vouchers() {
       const report = askState('CheckVouchers', ui.planted);
-      const plant = code => { ui.planted = code; ui.checked = false; draw(); };
+      const plant = code => {
+        const isFromMore = ui.moreMistakes && of('').every(c => c.code !== code) && code !== '';
+        ui.planted = code;
+        ui.checked = false;
+        // The long list closes, so that what was planted and the button to run are next to each other.
+        if (isFromMore) ui.moreMistakes = false;
+        draw();
+        if (isFromMore) $('run-check').focus();
+      };
       const choices = (label, list) => h('div.choices', { role: 'group', 'aria-label': label }, list.map(c => h('button', {
         id: 'plant-' + (c.code || 'none'), type: 'button', 'aria-pressed': String(ui.planted === c.code), onclick: () => plant(c.code),
       }, c.label)));
+      const of = group => report.choices.filter(c => c.group === group);
       const run = () => { ui.checked = true; ui.done.voucher = true; draw(); $('findings').focus(); };
       return [
-        top('Voucher check', `${count(report.rows.length, 'learner')} on the draft bill to the government, ${peso(report.total)} in all.`),
+        top('Voucher check', `${report.bill} to the government has ${count(report.rows.length, 'line')}, ${peso(report.total)} in all.`),
         h('section', null, h('h3', null, 'Plant a mistake'),
-          choices('Plant a mistake', [{ code: '', label: 'No mistake' }, ...report.choices.filter(c => !c.isRare)]),
-          h('h4', null, h('b', null, 'Harder to see')),
-          choices('Harder to see', report.choices.filter(c => c.isRare)),
+          choices('Plant a mistake', [{ code: '', label: 'No mistake' }, ...of('')]),
+          h('details.more-choices', { open: ui.moreMistakes, ontoggle: e => { if (e.target.isConnected) ui.moreMistakes = e.target.open; } }, h('summary', { id: 'more-mistakes' }, 'More to try'),
+            [...new Set(report.choices.map(c => c.group).filter(Boolean))].map(g => [h('h4', null, h('b', null, g)), choices(g, of(g))])),
           h('p', { id: 'planted', style: 'margin:12px 0' }, report.planted ?? 'These are the school’s own records.'),
           h('div.actions', null, h('button.main', { id: 'run-check', type: 'button', onclick: run }, 'Run the check'),
-            h('span.hint', { style: 'margin:0' }, 'A planted mistake goes into a copy. Tuition and attendance stay as they are.'))),
+            h('span.hint', { style: 'margin:0' }, 'What you plant goes into a copy. Nothing else on this page changes.'))),
         ui.checked && voucherFindings(report),
         h('section', null, voucherTable(report)),
         next('needs', 'See what I need from you'),
@@ -361,8 +376,11 @@
         h('section.gap', { id: 'run' }, h('h3', null, 'Run it on your own computer'),
           h('p', null, 'It starts with two made-up schools in it. Please do not type in a real child’s details.'),
           h('p.needs', null, h('b', null, 'What it needs: '), 'Docker Desktop on Windows or Mac, or Docker with the compose plugin on Linux. About 5 GB of free disk space, and the internet for the first start.'),
-          h('ol.run', null, RUN_STEPS.map(([text, code], i) => h('li', null, h('p', null, text), h('div.actions.address', null,
-            h('code', { id: 'run-' + i }, code), h('button', { id: 'copy-run-' + i, type: 'button', 'aria-label': 'Copy ' + code, onclick: copier(() => code) }, 'Copy'))))),
+          h('ol.run', null, RUN_STEPS.map(([text, code], i) => command(text, code, i))),
+          h('h4', { id: 'copies' }, h('b', null, 'Make a copy, and put it back')),
+          h('ol.run', null, COPY_STEPS.map(([text, code], i) => command(text, code, RUN_STEPS.length + i))),
+          h('h4', { id: 'office' }, h('b', null, 'More computers in one office')),
+          h('p', null, 'As it comes, only this computer can open it. You can turn on a secure connection for the other computers of the office. The steps are in ', h('code', null, 'solutions/ph-school/README.md'), ', under “More than one computer”. Never open it to the internet.'),
           h('p.gap', null, 'To try it with one class for one term, follow the guide in the project: ', h('code', { id: 'guide' }, 'solutions/ph-school/docs/first-term.md'), '. It begins with what a school settles before a real learner goes in.')),
         next('needs', 'What it does, and what is open'),
       ];
@@ -370,7 +388,7 @@
 
     needs() {
       return [
-        top('What I need from you', `Updated ${shortDate(status.updated)}.`),
+        top('What I need from you', `None of these is urgent. The work goes on without them. The first one helps most. Updated ${shortDate(status.updated)}.`),
         h('ul.list', null, status.needs.map(n => h('li', null, h('h3', null, n.title), h('p', null, n.why), h('p', null, h('b', null, 'What to send: '), n.send)))),
         h('section.gap', { id: 'open' }, h('h3', null, 'What is not done'), h('ul.plain', null, status.open.map(t => h('li', null, t)))),
         h('div.two.even.gap', null,
@@ -380,6 +398,9 @@
       ];
     },
   };
+
+  const command = (text, code, i) => h('li', null, h('p', null, text), h('div.actions.address', null,
+    h('code', { id: 'run-' + i }, code), h('button', { id: 'copy-run-' + i, type: 'button', 'aria-label': 'Copy ' + code, onclick: copier(() => code) }, 'Copy')));
 
   function picture([name, title, text, alt]) {
     const src = size => `pictures/${name}-${size}.webp`;
@@ -768,39 +789,42 @@
           }))))));
   }
 
-  const SEVERITY = {
-    Error: ['Error', 'Fix before the bill goes out'],
-    Warning: ['Warning', 'A person should look'],
-    Info: ['Cannot be checked yet', 'Not a mistake. The check says what it skipped'],
-  };
+  /* The same three parts, in the same order, as on the staff screen. */
+  const SEVERITIES = [
+    ['Error', 'Do these first', 'The records contradict each other, or break a rule. An auditor would refuse these.'],
+    ['Warning', 'Then look at these', 'Each one may be right. A person has to look.'],
+    ['Info', 'Good to know', 'Nothing to correct by itself. Some are dates to watch, or say what could not be checked.'],
+  ];
+  const LOOK_ALIKE = ['VCH-MAYBE-SAME-CHILD', 'VCH-PROBABLE-DUPLICATE'];
+  const say = text => text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, shortDate).replace(/\bPHP (?=-?\d)/g, '₱');
   function voucherFindings(report) {
-    const of = severity => report.findings.filter(f => f.severity === severity);
-    const mistakes = of('Error').length + of('Warning').length;
-    const part = severity => {
-      const found = of(severity);
-      const [name, meaning] = SEVERITY[severity];
-      return found.length > 0 && [
-        h('h4', null, h('span.tag.' + severity, null, `${name}: ${found.length}`), ` ${meaning}.`),
-        found.map(f => h('article.finding.' + severity, { 'data-code': f.code },
-          h('p', null, h('b', null, f.heading ?? f.problem)),
-          f.heading && h('p', null, f.problem),
-          h('dl', null,
-            h('dt', null, severity === 'Info' ? 'Why' : 'Evidence'), h('dd', null, f.evidence),
-            h('dt', null, 'What to do'), h('dd', null, f.action),
-            f.restsOn && [h('dt', null, 'Rests on'), h('dd', null, f.restsOn)]))),
-      ];
-    };
+    const mistakes = report.findings.filter(f => f.severity !== 'Info').length;
+    const compared = () => { ui.planted = 'two-children'; draw(); $('findings').focus(); };
+    const one = f => h('article.finding.' + f.severity, { 'data-code': f.code },
+      h('p', null, h('b', null, say(f.problem))),
+      h('dl', null,
+        h('dt', null, 'What it saw'), h('dd', null, say(f.evidence)),
+        h('dt', null, 'What to do'), h('dd', null, say(f.action)),
+        f.restsOn && [h('dt', null, 'Rests on'), h('dd', null, f.restsOn)]),
+      LOOK_ALIKE.includes(f.code) && h('p', null, h('button', { id: 'two-children', type: 'button', onclick: compared }, 'Two different children, checked')));
     return h('section', null,
       h('h3', { id: 'findings', tabindex: -1 }, mistakes ? count(mistakes, 'finding') : 'No mistakes found'),
-      part('Error'), part('Warning'), part('Info'));
+      SEVERITIES.map(([severity, title, help]) => {
+        const here = report.findings.filter(f => f.severity === severity);
+        return here.length > 0 && h('section', { 'data-severity': severity }, h('h4', null, h('b', null, title)), h('p.hint', null, help),
+          [...new Set(here.map(f => f.group))].map(g => {
+            const found = here.filter(f => f.group === g);
+            return h('div.group-of', null, h('h5', null, `${g} (${found.length})`), found.map(one));
+          }));
+      }));
   }
 
   function voucherTable(report) {
-    return [h('table.stack', { id: 'bill' }, h('caption', null, 'The draft bill'),
-      h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Name'), h('th', { scope: 'col' }, 'Certificate'), h('th.num', { scope: 'col' }, 'Billed'), h('th.num', { scope: 'col' }, 'On the account'))),
+    return [h('table.stack', { id: 'bill' }, h('caption', null, report.bill),
+      h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Name'), h('th', { scope: 'col' }, 'Certificate'), h('th.num', { scope: 'col' }, 'Billed'), h('th.num', { scope: 'col' }, 'On the account'), report.received && h('th.num', { scope: 'col' }, 'Received'))),
       h('tbody', null, report.rows.map(v => h('tr', null, h('th', { scope: 'row' }, v.name, h('small', null, v.id)),
-        h('td', { 'data-l': 'Certificate' }, v.certificate), h('td.num', { 'data-l': 'Billed' }, v.amount), h('td.num', { 'data-l': 'On account' }, v.credited)))),
-      h('tfoot', null, h('tr', null, h('th', { scope: 'row', colspan: 2 }, 'Total billed'), h('td.num', null, report.total), h('td.wide-only', null)))),
+        h('td', { 'data-l': 'Certificate' }, v.certificate), h('td.num', { 'data-l': 'Billed' }, v.amount), h('td.num', { 'data-l': 'On account' }, v.credited), report.received && h('td.num', { 'data-l': 'Received' }, v.received ?? 'None')))),
+      h('tfoot', null, h('tr', null, h('th', { scope: 'row', colspan: 2 }, 'Total billed'), h('td.num', null, report.total), h('td.wide-only', null), report.received && h('td.num', { id: 'bill-received', 'data-l': 'Received' }, report.received)))),
     h('p.hint', null, `The amount and the billing cut-off, ${report.cutOff}, are made up for this page.`)];
   }
 

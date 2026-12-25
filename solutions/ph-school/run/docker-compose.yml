@@ -112,6 +112,8 @@ services:
       POSTGRES_DB: school
       POSTGRES_PASSWORD_FILE: /db/owner
     command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
+    # Docker's 64 MB is just too little to tidy up a big table with, as an update does.
+    shm_size: 256m
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
       interval: 5s
@@ -137,8 +139,9 @@ services:
     entrypoint: ["/bin/sh", "-euc"]
     command:
       - |
-        PGPASSWORD="$$(cat /db/owner)" DB_APP_PASSWORD="$$(cat /db/app)" exec psql -X -q -v ON_ERROR_STOP=1 -f /db-app-role.sql
+        PGPASSWORD="$$(cat /db/owner)" DB_APP_PASSWORD="$$(cat /db/app)" exec psql -X -q -v ON_ERROR_STOP=1 -f /update-stopped.sql -f /db-app-role.sql
     volumes:
+      - ./update-stopped.sql:/update-stopped.sql:ro
       - ../../../scripts/db-app-role.sql:/db-app-role.sql:ro
       - db-passwords:/db:ro
 
@@ -156,6 +159,29 @@ services:
       - db-passwords:/db:ro
       - app-passwords:/app
 
+  # Brings the tables of an older version up to this one before the school starts, with the files core ships for it. Each is done
+  # once and whole or not at all. On most starts there is none.
+  database-updated:
+    image: ph-school:local
+    # The one that "school" builds.
+    pull_policy: never
+    restart: "no"
+    depends_on:
+      restore-finished:
+        condition: service_completed_successfully
+    command: ["db-migrate"]
+    environment:
+      BARAKO_SECRETS_DIR: /passwords
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+      - /home/app:uid=1654,gid=1654,mode=0700,size=16m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - app-passwords:/passwords:ro
+
   school:
     extends:
       file: office/program${SCHOOL_ADDRESS:+-open}.yml
@@ -166,7 +192,7 @@ services:
     image: ph-school:local
     restart: unless-stopped
     depends_on:
-      restore-finished:
+      database-updated:
         condition: service_completed_successfully
     ports:
       # This computer only. The other computers of the office go through "office" below, if at all.

@@ -1,3 +1,5 @@
+const { hands } = require('./hands.cjs');
+
 // The principal and the registrar: a second section and a fee, and moving, transferring, dropping and completing.
 async function add(o, t, type, fields) {
   const { page } = o;
@@ -153,4 +155,51 @@ async function papersAndHealth(o, t, api, world, open, name) {
   await o.shot('papers-of-a-learner');
 }
 
-module.exports = { principal, leaving };
+// A class that was forgotten, added after every other class of the section locked every term.
+async function lateClass(world, t) {
+  const { api, teacher, made, year, terms, Teacher } = await hands(t);
+  if (!(await api.get('/api/contents/types/class')).fields.some(f => f.name === 'AcceptOpenAverages')) { console.log(`${world.width} NOT WALKED: this server does not ask about a class after the last lock`); return; }
+  const Section = await made(api, 'section', { Name: `Huli ${world.run}`, GradeLevel: 7, SchoolYear: year });
+  const subject = async (name, code) => made(api, 'subject', { Name: `${name} ${world.run}`, Code: `${code}${world.run}` });
+  const first = await made(api, 'class', { Section, Subject: await subject('Nauna', 'n'), Teacher });
+  await subject('Nahuli', 'h');
+  for (const term of terms) t.is('locked', (await teacher.ask('POST', `/api/schools/classes/${first}/terms/${term}/lock`, {})).status, 200);
+  const has = async () => (await api.get(`/api/contents?contentType=class&filter[Section][eq]=${Section}`)).items.map(i => i.data.AcceptOpenAverages ?? null).sort();
+
+  const o = await t.office('registrar');
+  const { page } = o;
+  await o.tab('School set-up');
+  await t.press(page, '[data-part=sections]');
+  await t.press(page, '[data-add=class]');
+  t.is('the question is no box of the form', await page.locator('[data-field=AcceptOpenAverages]').count(), 0);
+  const pick = async (field, label) => { const box = page.locator(`[data-field=${field}]`); if (await box.evaluate(e => e.tagName) === 'SELECT') await box.selectOption({ label }); else await box.fill(label); };
+  await pick('Section', `Grade 7 Huli ${world.run}`);
+  await pick('Subject', `Nahuli ${world.run}`);
+  await page.selectOption('[data-field=Teacher]', Teacher);
+  const send = async () => { await page.locator('.panel button[type=submit]').click(); await t.quiet(page); };
+  await send();
+  o.refusals++;
+  const asked = await t.text(page, '.panel .message');
+  t.ok('it asks, and says what it does', asked.includes('Every term of this section is locked') && asked.includes('nobody in this section has a general average, and nobody can be promoted'));
+  t.is('in plain words', /AcceptOpenAverages|true/.test(asked), false);
+  await o.shot('late-class');
+  await page.click('.panel .message button:text-is("Go back")');
+  t.is('going back adds nothing and keeps what is chosen', [await has(), await page.locator('.panel .message').count(), await page.inputValue('[data-field=Subject]') !== ''], [[null], 0, true]);
+  await send();
+  o.refusals++;
+  await page.click('.panel [data-sure]');
+  await t.quiet(page);
+  await t.saved(page);
+  t.is('a yes adds it, and the yes is on record', await has(), [null, true].sort());
+  await t.press(page, '[data-add=class]');
+  await pick('Section', `Grade 7 Huli ${world.run}`);
+  await pick('Subject', `Nahuli ${world.run}`);
+  await page.selectOption('[data-field=Teacher]', Teacher);
+  await send();
+  o.refusals++;
+  t.is('a class that is there already is refused as before', [await page.locator('.panel [data-sure]').count(), (await has()).length], [0, 2]);
+  await t.press(page, '.panel .actions button:text-is("Cancel")');
+  await o.end();
+}
+
+module.exports = { principal, leaving, lateClass };

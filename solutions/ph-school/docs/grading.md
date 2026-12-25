@@ -129,6 +129,9 @@ DepEd does not say these. They are choices of this system, and a school should k
   the rules that were used. Whatever shows that term reads what was kept. Records that change later change nothing, and
   staff see what they would give now. Reopening sets the kept grades aside, with who, when and why, and the next lock
   keeps new ones. A learner whose grade was held or undecided at the lock has none until the term is reopened.
+- A class that is added to a section after every class there has locked every term is refused, because it has no grades
+  and would take the general average and the remark of everybody in the section away. Whoever adds it all the same sends
+  `AcceptOpenAverages` as true. The averages come back when the class is graded and locked.
 - The remark is blank while a recorded decision of the school head is not being used, and when the days marked absent
   are over the limit already, whatever the days without a mark turn out to be.
 - A decision or remedial mark that no longer counts, because grades were corrected, never blocks a card for good. The

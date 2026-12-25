@@ -31,6 +31,15 @@ internal static class GradeRecords
         : !entry.Data.ContainsKey(Kept[entry.ContentType]) ? "This record has to be made through the entries route or its own, which check it."
         : null;
 
+    /// <summary>Keeps a lock of the term out while something behind its grades is erased.</summary>
+    public static async Task HoldAsync(IDocumentSession session, IEnumerable<Content> going, CancellationToken ct)
+    {
+        foreach (var taught in going.Where(e => BehindAGrade.Contains(e.ContentType)).Select(e => new EntryReader(e, e.ContentType).Reference("Class")).OfType<Guid>().Distinct().Order())
+        {
+            await TermStates.HoldClassAsync(session, taught, ct);
+        }
+    }
+
     /// <summary>Why these entries cannot be removed, or null.</summary>
     /// <param name="committed">A session that reads what is stored now.</param>
     /// <param name="going">The entries as they are stored.</param>
@@ -48,6 +57,19 @@ internal static class GradeRecords
             .. going.Where(e => e.ContentType == SchoolTypes.Class).Select(e => e.Id),
             .. going.Where(e => BehindAGrade.Contains(e.ContentType)).Select(e => new EntryReader(e, e.ContentType).Reference("Class")).OfType<Guid>(),
         ];
-        return await TermStates.AnyLockedAsync(entries, [.. classes.Distinct()], ct) ? GradeHook.TermIsLocked : null;
+        if (await TermStates.AnyLockedAsync(entries, [.. classes.Distinct()], ct))
+        {
+            return GradeHook.TermIsLocked;
+        }
+
+        foreach (var entry in going.Where(e => BehindAGrade.Contains(e.ContentType)))
+        {
+            if (await new UsedGrades(committed).ProblemAsync(new EntryReader(entry, entry.ContentType), ct) is { } used)
+            {
+                return used;
+            }
+        }
+
+        return null;
     }
 }

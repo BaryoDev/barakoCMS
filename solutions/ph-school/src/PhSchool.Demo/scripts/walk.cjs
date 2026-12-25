@@ -1,6 +1,6 @@
 // Walks the whole story in a sandboxed frame under the page host's content policy, and fails on any
 // console error, any sideways page scroll, or an answer that is not the expected one.
-// Usage: node walk.cjs <site folder> <screenshot folder> [--cors] [--blanks <folder>]
+// Usage: node walk.cjs <site folder> <screenshot folder> [--cors] [--blanks <folder>] [--widths 360,1280]
 // --blanks is a folder with the official sf5.xlsx, sf6.xlsx, sf8.xlsx and sf10-jhs.xlsx. They are never part of the repository or
 // the site, so without it the walk says that filling them was not tried.
 // --cors lets the frame fetch its own files, which some hosts allow and some do not.
@@ -14,6 +14,7 @@ const { compare, words } = require('./xlsx-cells.cjs');
 const [site, shots] = process.argv.slice(2);
 const cors = process.argv.includes('--cors');
 const blanks = process.argv.includes('--blanks') ? process.argv[process.argv.indexOf('--blanks') + 1] : null;
+const widths = process.argv.includes('--widths') ? process.argv[process.argv.indexOf('--widths') + 1].split(',').map(Number) : [360, 390, 720, 1280];
 const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src data: blob: 'self'; connect-src 'self'; worker-src blob: 'self'";
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.webp': 'image/webp' };
 
@@ -84,12 +85,55 @@ function assertOnlyLeftovers(emptied, code) {
 }
 
 // The pictures of the staff screens. None is asked for before the part is opened, and each is the one for this width.
+// The longer list closes again after a choice, and the button to run the check has the focus.
+async function plant(on, name) {
+  const choice = on('#plant-' + name);
+  const isInMore = !await choice.isVisible();
+  if (isInMore) await on('#more-mistakes').click();
+  await choice.click();
+  assert.equal(await choice.getAttribute('aria-pressed'), 'true');
+  if (!isInMore) return;
+  assert.equal(await choice.isVisible(), false);
+  assert.equal(await on('#run-check').evaluate(b => b === document.activeElement), true);
+}
+
+// Three parts, in the order the staff screen has them, and each one about something the page names.
+async function severalAtOnce(on, shot) {
+  await on('#plant-several').click();
+  await on('#run-check').click();
+  assert.equal(await on('#findings').textContent(), '4 findings');
+  assert.deepEqual(await on('[data-severity] > h4').allTextContents(), ['Do these first', 'Then look at these', 'Good to know']);
+  assert.deepEqual(await on('[data-severity=Error] h5, [data-severity=Warning] h5').allTextContents(),
+    ['Billed twice, or mixed up with another child (1)', 'Who is on the bill (1)', 'Amounts billed, and what is on the account (1)', 'Numbers, papers and dates (1)']);
+  assert.match(await on('#bill tfoot').textContent(), /63,500\.00/);
+  assert.deepEqual(await on('#bill tbody th small').allTextContents(), [1, 3, 5, 6, 8, 10, 11, 7].map(n => `Line ${n}`));
+  await shot('vouchers-several');
+}
+
+async function moneyAndChildren(on, shot) {
+  await plant(on, 'paid-in-parts');
+  assert.match(await on('#bill caption').textContent(), /^The bill sent on 10 September 2027$/);
+  assert.match(await on('#bill tfoot').textContent(), /56,000\.00/);
+  assert.equal(await on('#bill-received').textContent(), '28,000.00');
+  await on('#run-check').click();
+  await shot('vouchers-in-parts');
+  await plant(on, 'same-child');
+  assert.equal(await on('#bill-received').count(), 0);
+  await on('#run-check').click();
+  await shot('vouchers-same-child');
+  await on('#two-children').click();
+  assert.equal(await on('#plant-two-children').getAttribute('aria-pressed'), 'true');
+  assert.equal(await on('#findings').textContent(), 'No mistakes found');
+  assert.equal(await on('[data-code="VCH-MAYBE-SAME-CHILD"]').count(), 0);
+  assert.ok(await on('.finding.Info').count() > 0);
+}
+
 async function realSystem(on, frame, shot, tab, width, asked) {
   assert.deepEqual(asked, []);
   await tab('real');
   const pictures = on('.pictures img');
   const names = fs.readdirSync(path.join(site, 'pictures')).filter(f => f.endsWith(width >= 900 ? '-wide.webp' : '-phone.webp'));
-  assert.equal(names.length, 9);
+  assert.equal(names.length, 11);
   assert.equal(await pictures.count(), names.length);
   for (let i = 0; i < names.length; i++) {
     await pictures.nth(i).scrollIntoViewIfNeeded();
@@ -100,7 +144,9 @@ async function realSystem(on, frame, shot, tab, width, asked) {
   assert.deepEqual([...asked].sort(), names.sort());
   await shot('real');
   const commands = await on('.run code').allTextContents();
-  assert.equal(commands.length, 7);
+  assert.equal(commands.length, 9);
+  assert.ok(commands.some(c => c.endsWith('backup')) && commands.some(c => c.includes(' restore ')));
+  assert.match(await on('#run').textContent(), /More computers in one office/);
   for (const [i, command] of commands.entries()) {
     await on('#copy-run-' + i).click();
     await on('#copy-run-' + i, { hasText: /^Copied$/ }).waitFor();
@@ -511,24 +557,36 @@ async function story(browser, base, width, theme) {
     ['not-enrolled', 'Error', 'VCH-NO-ENROLMENT', /RA 12327, Sec. 14\(b\)\(1\)/],
     ['same-certificate', 'Error', 'VCH-SAME-CERTIFICATE', /own records/],
     ['paper-missing', 'Warning', 'VCH-DOCUMENTS-MISSING', /RA 12327, Sec. 3/],
-    ['enrolled-twice', 'Warning', 'VCH-TWO-ENROLMENTS', /^Enrolled twice at the same time/],
-    ['impossible-attendance', 'Warning', 'VCH-ATTENDANCE-NOT-POSSIBLE', /^The attendance numbers cannot be true/],
-    ['lrn-on-another', 'Warning', 'VCH-LRN-ON-ANOTHER-RECORD', /^Two learners have the same LRN/],
-    ['certificate-on-another', 'Warning', 'VCH-CERTIFICATE-ON-ANOTHER-GRANT', /^Two grants have the same certificate number/],
-    ['wrong-year', 'Error', 'VCH-SCHOOL-YEAR-DIFFERS', /^The bill has a line for the wrong school year/],
-    ['wrong-instalment', 'Warning', 'VCH-INSTALMENT-WRONG', /^Billed for an instalment that does not exist/],
-    ['impossible-amount', 'Warning', 'VCH-AMOUNT-NOT-POSSIBLE', /^The billed amount cannot be right/],
-    ['impossible-charges', 'Warning', 'VCH-CHARGES-NOT-POSSIBLE', /^The learner's fees add up to less than zero/],
+    ['enrolled-twice', 'Warning', 'VCH-TWO-ENROLMENTS', /is enrolled twice at the same time/],
+    ['impossible-attendance', 'Warning', 'VCH-ATTENDANCE-NOT-POSSIBLE', /numbers that cannot be true/],
+    ['lrn-on-another', 'Warning', 'VCH-LRN-ON-ANOTHER-RECORD', /is also on another learner record/],
+    ['certificate-on-another', 'Warning', 'VCH-CERTIFICATE-ON-ANOTHER-GRANT', /is also on the grant of another learner/],
+    ['wrong-year', 'Error', 'VCH-SCHOOL-YEAR-DIFFERS', /does not fit the billing/],
+    ['wrong-instalment', 'Warning', 'VCH-INSTALMENT-WRONG', /is billed for an instalment that does not exist/],
+    ['impossible-amount', 'Warning', 'VCH-AMOUNT-NOT-POSSIBLE', /₱-8,000\.00, and the whole grant 3 is ₱8,000\.00/],
+    ['impossible-charges', 'Warning', 'VCH-CHARGES-NOT-POSSIBLE', /has a total below zero/],
+    ['not-marked-paid', 'Warning', 'VCH-NOT-MARKED-PAID', /₱8,000\.00 was received that no paid line accounts for/],
+    ['paid-short', 'Warning', 'VCH-PAID-SHORT', /₱1,000\.00 is missing/],
+    ['paid-too-much', 'Error', 'VCH-PAID-TOO-MUCH', /That is ₱1,000\.00 too much/],
+    ['account-differs', 'Warning', 'VCH-PAYMENT-DIFFERS', /They are ₱800\.00 apart/],
+    ['money-without-claim', 'Error', 'VCH-MONEY-WITHOUT-CLAIM', /^ESC paid for Kutsara, Benjo M\., who is not on its bill/],
+    ['paper-waived', 'Warning', 'VCH-DOCUMENTS-MISSING', /a waived paper is not on file.*whether the school may waive it/],
+    ['paper-after-bill', 'Warning', 'VCH-PAPER-AFTER-BILL', /The bill says 6 Sep 2027.*proof of income class on 20 Sep 2027/],
   ];
   const notes = [
-    ['same-grade-last-year', 'VCH-INFO-LEFT-SAME-GRADE-LAST-YEAR', /^In the same grade for part of last yearParol, Carlito K/],
-    ['credit-not-posted', 'VCH-INFO-CREDIT-NOT-POSTED', /^On the draft bill, but not on the account yet.*Parol, Carlito K/],
-    ['no-summary', 'VCH-INFO-NO-SUMMARY', /^The bill has no summary by grade/],
-    ['grant-ended', 'VCH-GRANT-ENDED', /^The grant has endedParol, Carlito K.*The billing cut-off is not known/],
+    ['same-grade-last-year', 'VCH-INFO-LEFT-SAME-GRADE-LAST-YEAR', /^Parol, Carlito K\. was in the same grade for part of 2026-2027/],
+    ['credit-not-posted', 'VCH-INFO-CREDIT-NOT-POSTED', /has no subsidy credit for it yet.*Parol, Carlito K/],
+    ['no-summary', 'VCH-INFO-NO-SUMMARY', /^Bill 1 has no summary by grade for ESC/],
+    ['grant-ended', 'VCH-GRANT-ENDED', /^Parol, Carlito K\. is on a draft bill and the grant has ended.*The billing cut-off is not known/],
+    ['paid-in-parts', 'VCH-INFO-PART-PAID', /₱28,000\.00 of ₱56,000\.00 came in, and ₱28,000\.00 is still to come/],
+    ['same-child', 'VCH-MAYBE-SAME-CHILD', /Are learners Bakya, Andoy T\. and Bakya, Andoi T\. the same child/],
   ];
-  assert.equal(await on('.choices button').count(), planted.length + notes.length + 1);
+  // Besides these: no mistake, several at once, and the two children who were compared.
+  assert.equal(await on('.choices button').count(), planted.length + notes.length + 3);
+  assert.equal(await on('#plant-paid-in-parts').isVisible(), false);
+  await severalAtOnce(on, shot);
   for (const [name, severity, code, rule] of planted) {
-    await on('#plant-' + name).click();
+    await plant(on, name);
     assert.equal(await on('#findings').count(), 0);
     await on('#run-check').click();
     assert.equal(await on('#findings').textContent(), '1 finding', name);
@@ -537,17 +595,18 @@ async function story(browser, base, width, theme) {
     assert.equal(await finding.getAttribute('data-code'), code);
     assert.ok((await finding.getAttribute('class')).includes(severity), name);
     const text = await finding.textContent();
-    if (name !== 'wrong-year') assert.match(text, /Parol, Carlito K\./);
+    if (!['wrong-year', 'money-without-claim'].includes(name)) assert.match(text, /Parol, Carlito K\./);
     assert.match(text, rule);
-    assert.doesNotMatch(text, /learner-\d|section-\d|programme|under esc/);
+    assert.doesNotMatch(text, /(learner|line|grant|bill|enrolment)-\d|section-\d|programme|\besc\b|PHP|\d{4}-\d\d-\d\d/);
     if (['left-early', 'enrolled-twice'].includes(name)) await shot('vouchers-' + name);
   }
   for (const [name, code, words] of notes) {
-    await on('#plant-' + name).click();
+    await plant(on, name);
     await on('#run-check').click();
     assert.equal(await on('#findings').textContent(), 'No mistakes found', name);
     assert.match(await on(`.finding.Info[data-code="${code}"]`).textContent(), words);
   }
+  await moneyAndChildren(on, shot);
   const clean = async () => {
     await tab('vouchers');
     await on('#plant-none').click();
@@ -557,6 +616,7 @@ async function story(browser, base, width, theme) {
     for (const [, code] of notes) assert.equal(await on(`.finding[data-code="${code}"]`).count(), 0, code);
   };
   await clean();
+  const plantable = await on('.choices button').count() - 1;
 
   // Take a voucher back for real, check, undo, check.
   await tab('tuition');
@@ -568,7 +628,7 @@ async function story(browser, base, width, theme) {
   const back = on('.finding.Warning');
   assert.equal(await back.count(), 1);
   assert.equal(await back.getAttribute('data-code'), 'VCH-CREDIT-VOIDED');
-  assert.match(await back.textContent(), /^The voucher was taken back, but it is still on the bill.*Parol, Carlito K.*8,000\.00 was reversed/);
+  assert.match(await back.textContent(), /Parol, Carlito K.*₱8,000\.00 was reversed/);
   await shot('voucher-taken-back');
   await on('#undo').click();
   await clean();
@@ -580,7 +640,9 @@ async function story(browser, base, width, theme) {
   assert.ok(await on('#page-works li').count() > 5);
   const open = await on('#open').textContent();
   for (const words of [/107 hidden cases: 102 matched, 1 did not, 3 could not run and 1 was withdrawn/, /Nobody here has read the signed order/,
-    /No real school has used it yet/, /DepEd has not seen or approved/, /tried only on made-up schools where we planted the mistakes/]) assert.match(open, words);
+    /^What is not doneNo real school has used it yet/, /DepEd has not seen or approved/, /Planted mistakes are not a score/, /No lawyer has read it for the privacy of minors/]) assert.match(open, words);
+  assert.match(await on('.top').textContent(), /None of these is urgent/);
+  assert.match(await on('#page-works').textContent(), new RegExp(`There are ${plantable} cases to plant`));
   await shot('needs');
   await tab('home');
   assert.equal(await on('.steps [aria-label="Done"]').count(), 6);
@@ -605,7 +667,7 @@ async function story(browser, base, width, theme) {
   const base = `http://127.0.0.1:${server.address().port}`;
   const browser = await chromium.launch();
   try {
-    const waiting = [360, 390, 720, 1280].flatMap(width => ['light', 'dark'].map(theme => [width, theme]));
+    const waiting = widths.flatMap(width => ['light', 'dark'].map(theme => [width, theme]));
     const walker = async () => { while (waiting.length > 0) await story(browser, base, ...waiting.shift()); };
     // Two at a time. After a failure the other one still ends its story, and no new one starts.
     const ends = await Promise.allSettled([1, 2].map(() => walker().catch(error => { waiting.length = 0; throw error; })));

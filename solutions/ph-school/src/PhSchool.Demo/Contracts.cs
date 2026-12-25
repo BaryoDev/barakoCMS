@@ -274,18 +274,20 @@ public sealed record AwardsView(
 
 public sealed record WaitingLearner(string Name, string Reason);
 
-/// <summary>One finding with the learner's name in it, and the rule it rests on in words. <c>Heading</c> is the code in plain words.</summary>
-public sealed record Finding(string Code, string? Heading, FindingSeverity Severity, string Problem, string Evidence, string Action, string? RestsOn);
+/// <summary>One finding with the learner's name in it, and the rule it rests on in words. <c>Group</c> is what it is about.</summary>
+public sealed record Finding(string Code, string Group, FindingSeverity Severity, string Problem, string Evidence, string Action, string? RestsOn);
 
-public sealed record VoucherRow(string Id, string Name, string Certificate, string Amount, string Credited);
+public sealed record VoucherRow(string Id, string Name, string Certificate, string Amount, string Credited, string? Received);
 
-public sealed record MistakeChoice(string Code, string Label, bool IsRare);
+public sealed record MistakeChoice(string Code, string Label, string Group);
 
 public sealed record VoucherReport(
     IReadOnlyList<MistakeChoice> Choices,
     string? Planted,
+    string Bill,
     IReadOnlyList<VoucherRow> Rows,
     string Total,
+    string? Received,
     string CutOff,
     IReadOnlyList<Finding> Findings);
 

@@ -1,5 +1,6 @@
 using barakoCMS.Models;
 using PhSchool.Module.Features.Ledger;
+using PhSchool.Module.Guards;
 using PhSchool.Module.Hooks;
 using PhSchool.Module.Mapping;
 using PhSchool.Module.Roles;
@@ -133,7 +134,9 @@ public static class SchoolTypeDefinitions
         // The learning area this subject is one part of, such as MAPEH for Music.
         Reference("PartOf", SchoolTypes.Subject),
         // Numbers of the terms it is taught in, such as 1,2. Left out, it is every term.
-        Text("TermsTaught", 20, "^[1-9](,[1-9])*$"));
+        Text("TermsTaught", 20, "^[1-9](,[1-9])*$"),
+        // Whoever made it was told that it takes the general averages of the section away until it is graded.
+        YesNo(ClassHook.Accept));
 
     private static ContentTypeDefinition Learner() => Type(
         SchoolTypes.Learner, "Learner", "A child the school keeps records for.",
@@ -160,7 +163,7 @@ public static class SchoolTypeDefinitions
 
     private static ContentTypeDefinition LearnerDocument() => Type(
         SchoolTypes.LearnerDocument, "Learner document", "One item of a learner's document checklist.",
-        [OneEach("OneItemPerKindAndYear", "Learner", "Kind", "SchoolYear")],
+        [OneEach(UniqueEntries.OnePaper, "Learner", "Kind", "SchoolYear")],
         Reference("Learner", SchoolTypes.Learner).Required(), Text("Kind", 60).Required(),
         // Left out for a paper that does not change, such as a birth certificate.
         Reference("SchoolYear", SchoolTypes.SchoolYear),

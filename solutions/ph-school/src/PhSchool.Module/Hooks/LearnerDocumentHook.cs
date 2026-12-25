@@ -21,6 +21,7 @@ internal sealed class LearnerDocumentHook(TimeProvider clock) : SchoolHook
     protected override Task<IReadOnlyList<string>> CheckAsync(IContentHookContext context, EntryReader entry, CancellationToken ct)
     {
         context.Data.Remove(Earlier);
+        context.Data["Kind"] = entry.RequiredText("Kind").Trim();
         if (context.Existing is null)
         {
             return Task.FromResult<IReadOnlyList<string>>([]);

@@ -99,8 +99,9 @@ public class UniqueEntriesTests(SchoolHost host)
     public async Task A_save_waits_for_another_of_the_same_value_and_then_sees_it()
     {
         var school = await OpenAsync(host);
-        var enrolment = Guid.NewGuid();
+        var enrolment = await school.EnrolAsync(await school.AddLearnerAsync());
         var (first, second) = (Mark(enrolment, "2027-07-01"), Mark(enrolment, "2027-07-01"));
+        first.Data["Section"] = school.Section.ToString();
         await using var one = host.OpenSession(school.Slug);
         await using var two = host.OpenSession(school.Slug);
         await UniqueEntries.CheckAsync(one, [first], Ct);
@@ -150,13 +151,33 @@ public class UniqueEntriesTests(SchoolHost host)
     };
 
     [Fact]
+    public async Task One_paper_of_a_kind_is_one_in_any_spelling_and_without_a_year_as_well()
+    {
+        var school = await OpenAsync(host);
+        var learner = await school.AddLearnerAsync();
+        Task<HttpResponseMessage> AddAsync(string kind, Guid? year) => CreateAsync(
+            school.Registrar, SchoolTypes.LearnerDocument, new { Learner = learner, Kind = kind, Status = "pending", SchoolYear = year });
+        await ShouldBeAsync(await AddAsync(" Sample Form ", school.Year), HttpStatusCode.OK);
+        await ShouldBeAsync(await AddAsync("sample form", null), HttpStatusCode.OK, "the year says another paper");
+
+        foreach (var kind in new[] { "sample form", "SAMPLE FORM", "Sample Form " })
+        {
+            await ShouldBeAsync(await AddAsync(kind, school.Year), HttpStatusCode.Conflict, kind);
+            await ShouldBeAsync(await AddAsync(kind, null), HttpStatusCode.Conflict, kind);
+        }
+
+        var papers = await ListIdsAsync(school.Registrar, SchoolTypes.LearnerDocument);
+        papers.Should().HaveCount(2);
+        (await Task.WhenAll(papers.Select(school.StoredAsync))).Select(p => p!.Data["Kind"].ToString()).Should().BeEquivalentTo("Sample Form", "sample form");
+    }
+
+    [Fact]
     public async Task An_entry_can_be_saved_again_and_two_that_were_the_same_before_stay_as_they_are()
     {
         var school = await OpenAsync(host);
         var learner = await school.AddLearnerAsync();
         var paper = new { Learner = learner, Kind = "sample-form", Status = "pending", SchoolYear = school.Year };
         var first = await school.AddAsync(school.Registrar, SchoolTypes.LearnerDocument, paper);
-        await school.AddAsync(school.Registrar, SchoolTypes.LearnerDocument, new { paper.Learner, paper.Kind, paper.Status });
         await school.AddAsync(school.Registrar, SchoolTypes.LearnerDocument, new { paper.Learner, paper.Kind, paper.Status });
         var other = await school.AddAsync(school.Registrar, SchoolTypes.LearnerDocument, new { paper.Learner, Kind = "sample-other", paper.Status, paper.SchoolYear });
         await using (var db = new NpgsqlConnection(host.ConnectionString))
@@ -237,13 +258,14 @@ public class UniqueEntriesTests(SchoolHost host)
         await using var db = new NpgsqlConnection(host.ConnectionString);
         await db.OpenAsync(Ct);
         // Copies of one mark for learners who are nowhere, in a school of their own, so no other test meets them.
-        await using (var copy = new NpgsqlCommand("""
-            insert into mt_doc_contents
-            select (jsonb_populate_record(t, jsonb_build_object('id', i.id, 'tenant_id', 'plan-sample', 'data',
-                t.data || jsonb_build_object('Id', i.id, 'Data', (t.data -> 'Data') || jsonb_build_object('Enrolment', md5((n % 200)::text)::uuid, 'Day', ('2027-06-14'::date + n / 200)::text))))).*
-            from mt_doc_contents t, generate_series(1, 10000) n, lateral (select md5('copy' || n)::uuid as id) i where t.id = @mark;
-            analyze mt_doc_contents;
-            """, db))
+        var copies = await RowCopies.SqlAsync(
+            db,
+            """
+            jsonb_build_object('id', i.id, 'tenant_id', 'plan-sample', 'data',
+                t.data || jsonb_build_object('Id', i.id, 'Data', (t.data -> 'Data') || jsonb_build_object('Enrolment', md5((n % 200)::text)::uuid, 'Day', ('2027-06-14'::date + n / 200)::text)))
+            """,
+            "mt_doc_contents t, generate_series(1, 10000) n, lateral (select md5('copy' || n)::uuid as id) i where t.id = @mark");
+        await using (var copy = new NpgsqlCommand($"{copies}; analyze mt_doc_contents", db))
         {
             copy.Parameters.AddWithValue("mark", mark);
             await copy.ExecuteNonQueryAsync(Ct);

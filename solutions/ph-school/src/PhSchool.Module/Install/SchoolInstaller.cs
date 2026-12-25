@@ -15,6 +15,11 @@ internal sealed record InstallReport(
 {
     /// <summary>Rules of an earlier version that this module now checks itself, so they are off the type.</summary>
     public IReadOnlyList<string> RulesTakenOver { get; init; } = [];
+
+    /// <summary>Terms locked by an earlier version, whose grades are kept from now on.</summary>
+    public KeptAtUpdate Grades { get; init; } = KeptAtUpdate.Nothing;
+
+    public bool HasChanges => Created.Count + FieldsAdded.Count + RulesTakenOver.Count + Grades.Kept.Count > 0;
 }
 
 /// <summary>
@@ -23,7 +28,7 @@ internal sealed record InstallReport(
 /// module's own that <c>UniqueEntries</c> now checks, which would make every save slow if it stayed. Any other
 /// difference is reported and left alone.
 /// </summary>
-internal sealed class SchoolInstaller(IDocumentSession session, IContentSourcingPolicy sourcing)
+internal sealed class SchoolInstaller(IDocumentSession session, IContentSourcingPolicy sourcing, OldLocks oldLocks)
 {
     /// <summary>Stages the additions. The caller commits them.</summary>
     public async Task<InstallReport> StageAsync(CancellationToken ct)
@@ -76,6 +81,7 @@ internal sealed class SchoolInstaller(IDocumentSession session, IContentSourcing
             [])
         {
             RulesTakenOver = taken,
+            Grades = await oldLocks.StageAsync(ct),
         };
     }
 

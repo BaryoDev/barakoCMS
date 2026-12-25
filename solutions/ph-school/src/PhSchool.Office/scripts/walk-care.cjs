@@ -104,6 +104,103 @@ async function rightChild(world, t) {
   await c.end();
 }
 
+// Two children of one name and birthday, who are on one bill.
+async function twoChildren(world, t) {
+  const { api, made, year } = await start(world, t);
+  const principal = await t.signInToApi('sample-one', 'principal');
+  if (!(await api.get('/api/contents/types/learner')).fields.some(f => f.name === 'NotTheSameAs')) { console.log(`${world.width} NOT WALKED: this server keeps no answer about two children`); return; }
+  const section = await made('section', { Name: `Pareho ${world.run}`, GradeLevel: 7, SchoolYear: year });
+  const statement = await made('billing-statement', { SchoolYear: year, Program: 'sample-voucher', Number: `PAREHO-${world.run}`, BilledOn: '2027-08-02' });
+  const pair = [];
+  for (const MiddleName of ['Halimbawa', 'Huwaran']) {
+    const learner = await made('learner', { LastName: `Pareho${world.run}`, FirstName: 'Ana', MiddleName, Sex: 'female', BirthDate: '2015-02-03' });
+    pair.push({ learner, enrolment: await made('enrolment', { Learner: learner, SchoolYear: year, GradeLevel: 7, Origin: 'new', Section: section }) });
+  }
+  t.is('charged', (await (await t.signInToApi('sample-one', 'cashier')).ask('POST', '/api/schools/assessments', { schoolYear: 2027, gradeLevel: 7, on: '2027-06-10' })).status, 200);
+  for (const { learner, enrolment } of pair) {
+    t.is('enrolled', (await api.ask('POST', `/api/schools/enrolments/${enrolment}/steps`, { to: 'Enrolled', on: '2027-06-14', sectionId: section })).status, 200);
+    await made('billing-line', { Statement: statement, Learner: learner, GradeLevel: 7, Amount: 9000, Status: 'sent' });
+  }
+  const button = pair.map(p => `[data-two~="${p.learner}"]`).join('');
+  const theirs = page => page.locator(button);
+  const askedFor = async page => (await principal.get(`/api/schools/vouchers/check?schoolYear=2027&asOf=${await page.inputValue('#as-of')}`)).findings
+    .filter(f => ['VCH-PROBABLE-DUPLICATE', 'VCH-MAYBE-SAME-CHILD'].includes(f.code) && pair.every(p => f.records.some(r => r.id === p.learner))).length;
+
+  const o = await t.office('registrar');
+  const { page } = o;
+  await o.tab('Vouchers');
+  t.is('the check asks whether they are one child', [await askedFor(page), await theirs(page).count()], [1, 1]);
+  await t.press(page, button);
+  t.is('with who is asked and the day', [await page.inputValue('[data-field=ComparedBy]') !== '', /^\d{4}-\d{2}-\d{2}$/.test(await page.inputValue('[data-field=ComparedOn]'))], [true, true]);
+  t.is('the two records stand beside each other', (await page.locator('[data-two-records] tbody tr').nth(2).locator('td').allInnerTexts()).sort(), ['Halimbawa', 'Huwaran']);
+  t.is('and are told apart by name', new Set(await page.locator('.finding', { has: page.locator(button) }).locator('p.pair button').allInnerTexts()).size >= 2, true);
+  await o.field('ComparedBy', '');
+  await t.press(page, '.finding .panel button[type=submit]');
+  t.is('somebody must have compared them', await page.locator('.finding .panel [aria-invalid=true]').count(), 1);
+  t.is('and nothing is kept before that', (await api.get(`/api/contents/${pair[0].learner}`)).data.NotTheSameAs ?? null, null);
+  await o.field('ComparedBy', 'Kunwari Tagasuri');
+  await o.shot('two-children');
+  await t.press(page, '.finding .panel button[type=submit]');
+  await t.saved(page);
+  t.is('it is not asked again', [await askedFor(page), await theirs(page).count()], [0, 0]);
+  const kept = (await Promise.all(pair.map(p => api.get(`/api/contents/${p.learner}`)))).map(i => i.data);
+  const at = kept.findIndex(d => d.NotTheSameAs);
+  t.is('kept on one record, and nothing else changed there', [kept[at].NotTheSameAs, kept[at].ComparedBy, kept[at].LastName, kept[at].MiddleName, kept[1 - at].NotTheSameAs ?? null], [pair[1 - at].learner, 'Kunwari Tagasuri', `Pareho${world.run}`, ['Halimbawa', 'Huwaran'][at], null]);
+
+  await o.tab('Learners');
+  await page.fill('#search', `Pareho${world.run}`);
+  await t.quiet(page);
+  await t.press(page, `[data-learner="${pair[at].learner}"]`);
+  t.ok('the record says who compared them', (await t.text(page, '#compared')).includes('by Kunwari Tagasuri on '));
+  await o.shot('compared-learner');
+  await t.press(page, '#edit-details');
+  t.is('it is no box among the details', await page.locator('[data-field=NotTheSameAs], [data-field=ComparedBy]').count(), 0);
+  await t.press(page, '#details .panel button[type=submit]');
+  await t.saved(page);
+  t.is('and saving the details keeps it', (await api.get(`/api/contents/${pair[at].learner}`)).data.ComparedBy, 'Kunwari Tagasuri');
+  await t.press(page, '#compared-back');
+  await t.press(page, '#compared .panel button[type=submit]');
+  await t.saved(page);
+  const after = (await api.get(`/api/contents/${pair[at].learner}`)).data;
+  t.is('taken back', [after.NotTheSameAs ?? null, after.ComparedBy ?? null, after.BirthDate, await page.locator('#compared').count()], [null, null, '2015-02-03', 0]);
+  await o.end();
+
+  const head = await t.office('principal');
+  await head.tab('Vouchers');
+  t.is('and asked again, with no button for a role that cannot say it', [await askedFor(head.page), await head.page.locator('.finding', { hasText: `Pareho${world.run}` }).count() > 0, await head.page.locator('[data-two]').count()], [1, true, 0]);
+  await head.end();
+}
+
+async function paidInParts(world, t) {
+  const { api, made, year } = await start(world, t);
+  const [first] = await twinsOf(world, t);
+  const statement = await made('billing-statement', { SchoolYear: year, Program: 'sample-voucher', Number: `HATI-${world.run}`, BilledOn: '2027-08-02' });
+  const line = await made('billing-line', { Statement: statement, Learner: first.learner, GradeLevel: 9, Amount: 1000.25, Status: 'sent' });
+  const o = await t.office('cashier');
+  const { page } = o;
+  await o.tab('Vouchers');
+  await t.press(page, '[data-part=billings]');
+  await t.press(page, `[data-billing="${statement}"]`);
+  t.is('nothing came in yet', [await page.locator('[data-to-come]').count(), (await t.text(page, '#billed-total')).includes('Received')], [0, false]);
+  const receive = async (amount, on, status) => {
+    await t.press(page, '#table-billing-line button');
+    await o.field('ReceivedAmount', amount);
+    await o.field('ReceivedOn', on);
+    if (status) await o.field('Status', status);
+    if (!status) await o.shot('first-part');
+    await t.press(page, '.panel button[type=submit]');
+    await t.saved(page);
+  };
+  await receive('400.10', '2027-09-06');
+  t.is('a first part says what is still to come', await t.text(page, '[data-to-come]'), 'A first part. ₱600.15 is still to come.');
+  t.ok('and the bill says what came in', (await t.text(page, '#billed-total')).includes('Received so far ₱400.10.'));
+  await o.shot('paid-in-part');
+  t.is('the line stays sent', (await api.get(`/api/contents/${line}`)).data.Status, 'sent');
+  await receive('1000.25', '2027-10-04', { value: 'paid' });
+  t.is('the rest makes it paid', [(await api.get(`/api/contents/${line}`)).data.ReceivedAmount, await page.locator('[data-to-come]').count()], [1000.25, 0]);
+  await o.end();
+}
+
 async function correctedBill(world, t) {
   const { api, made, year } = await start(world, t);
   const [, second] = await twinsOf(world, t);
@@ -415,4 +512,4 @@ async function tabLeftBehind(world, t) {
   t.is('and forgets the session', await page.evaluate(() => sessionStorage.length), 0);
 }
 
-module.exports = { keepsWhatIsStored, rightChild, correctedBill, postedOnce, usedReceipt, steppedOnce, strangeDates, busyOffice, fewRequests, measuredWrong, anotherPerson, tabLeftBehind };
+module.exports = { keepsWhatIsStored, rightChild, twoChildren, paidInParts, correctedBill, postedOnce, usedReceipt, steppedOnce, strangeDates, busyOffice, fewRequests, measuredWrong, anotherPerson, tabLeftBehind };

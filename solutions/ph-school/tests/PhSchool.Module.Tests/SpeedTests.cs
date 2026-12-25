@@ -12,10 +12,11 @@ namespace PhSchool.Module.Tests;
 
 /// <summary>
 /// How long the screens wait with 500,000 attendance marks of five schools in the database, and 550,000
-/// other entries beside them. It fills a database of its own for some minutes, so it runs only when asked for:
+/// other entries beside them. It fills the database for some minutes, so it runs only when asked for:
 /// <c>dotnet run --project tests/PhSchool.Module.Tests -- -explicit only -class PhSchool.Module.Tests.SpeedTests</c>.
 /// </summary>
-public sealed class SpeedTests(SchoolHost host) : IClassFixture<SchoolHost>
+[Collection(nameof(SchoolCollection))]
+public sealed class SpeedTests(SchoolHost host)
 {
     private static readonly int Schools = int.Parse(Environment.GetEnvironmentVariable("PHSCHOOL_SPEED_SCHOOLS") ?? "5", CultureInfo.InvariantCulture);
     private const int LearnersOfYear = 500;
@@ -146,13 +147,13 @@ public sealed class SpeedTests(SchoolHost host) : IClassFixture<SchoolHost>
         await RunAsync(db, "create function pg_temp.nth(tenant text, kind text, n int) returns text language sql immutable as $$ select md5(tenant || '/' || kind || '/' || n)::uuid::text $$");
         foreach (var tenant in Enumerable.Range(1, Schools - 1).Select(n => $"speed-{n}").Prepend(school.Slug))
         {
-            async Task Copy(Guid from, string kind, string rows, string change) => await RunAsync(db, $"""
-                insert into mt_doc_contents
-                select (jsonb_populate_record(t, jsonb_build_object('id', i.id, 'tenant_id', '{tenant}', 'data',
-                    t.data || jsonb_build_object('Id', i.id) || jsonb_build_object('Data', (t.data -> 'Data') || {change})))).*
-                from mt_doc_contents t, {rows}, lateral (select pg_temp.nth('{tenant}', '{kind}', n::int) as id) i
-                where t.id = '{from}'
-                """);
+            async Task Copy(Guid from, string kind, string rows, string change) => await RunAsync(db, await RowCopies.SqlAsync(
+                db,
+                $"""
+                jsonb_build_object('id', i.id, 'tenant_id', '{tenant}', 'data',
+                    t.data || jsonb_build_object('Id', i.id) || jsonb_build_object('Data', (t.data -> 'Data') || {change}))
+                """,
+                $"mt_doc_contents t, {rows}, lateral (select pg_temp.nth('{tenant}', '{kind}', n::int) as id) i where t.id = '{from}'"));
 
             string Of(string kind, string n) => $"pg_temp.nth('{tenant}', '{kind}', ({n})::int)";
             var enrolled = $"generate_series(1, {LearnersOfYear}) e";
