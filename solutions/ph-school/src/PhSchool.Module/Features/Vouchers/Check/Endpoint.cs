@@ -34,7 +34,7 @@ internal sealed class Endpoint(SchoolCaller caller, SchoolEntries entries, Vouch
             var loaded = await loader.LoadAsync(year, req.AsOf ?? clock.Today(), ct);
             var read = WhatWasChecked.In(loaded);
             var findings = read.Warn(loaded.Records, VoucherCheck.Run(loaded.Records));
-            await labels.ReadAsync(User, findings, ct);
+            await labels.ReadAsync(HttpContext, findings, ct);
             await Send.OkAsync(Response.From(loaded.Records, read, findings, labels), ct);
         }
         catch (UnreadableRecordException e)
