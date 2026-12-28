@@ -66,11 +66,11 @@
       },
       "Microsoft.IdentityModel.JsonWebTokens": {
         "type": "Direct",
-        "requested": "[8.25.0, )",
-        "resolved": "8.25.0",
-        "contentHash": "++8ZR14h98rpr1RLQ2tInp5WQ3l5jYr8FKm2qsl9V4Mjmgsd0oqazo42gWZg280xaXdTkMGBfHNWND14fp/yjg==",
+        "requested": "[8.26.0, )",
+        "resolved": "8.26.0",
+        "contentHash": "EzqL3P+uj++DGdaoPXfl3xkmJxb5eMgxmL0d5nTuNJ7XkDk74DU5/M9TDjMnePoa90vQJ18f9mBNmWSn+Pkrrw==",
         "dependencies": {
-          "Microsoft.IdentityModel.Tokens": "8.25.0"
+          "Microsoft.IdentityModel.Tokens": "8.26.0"
         }
       },
       "Microsoft.NET.Test.Sdk": {
@@ -138,12 +138,12 @@
       },
       "System.IdentityModel.Tokens.Jwt": {
         "type": "Direct",
-        "requested": "[8.25.0, )",
-        "resolved": "8.25.0",
-        "contentHash": "U+k7OUddECAW1A+6WK4qMMTMIc6oXPlEEgJwT4xFJ9xYzQF56UI/UgWIsBAzWLE8WoNdpyx/mDclkEMjUh9fJg==",
+        "requested": "[8.26.0, )",
+        "resolved": "8.26.0",
+        "contentHash": "eAfrYqL4Bk4+TFssiz2CFZDFps2/nBDeeXT/kf5w3Vt4juTbvvd1M16bJ7CtYVt2/JPOXyAWOce8uiLuESSYgQ==",
         "dependencies": {
-          "Microsoft.IdentityModel.JsonWebTokens": "8.25.0",
-          "Microsoft.IdentityModel.Tokens": "8.25.0"
+          "Microsoft.IdentityModel.JsonWebTokens": "8.26.0",
+          "Microsoft.IdentityModel.Tokens": "8.26.0"
         }
       },
       "Testcontainers.PostgreSql": {
@@ -505,15 +505,15 @@
       },
       "Microsoft.IdentityModel.Abstractions": {
         "type": "Transitive",
-        "resolved": "8.25.0",
-        "contentHash": "Su5wiPvKLl+KdDKA1X7+Wz7LvFGA+h2c9xoJ1MmeHZ7VET81gn1eTSfgHDYz2FuAMJAAmd03/Nr+Xo//x9oWYw=="
+        "resolved": "8.26.0",
+        "contentHash": "/G1RNRS5FF3IoRnNp9w9cHYUoEqetl4E2VxNdlANDu34xBxzd1iySl7kJc2IG6YwwfucGMCPbrY0PnnS013wtw=="
       },
       "Microsoft.IdentityModel.Logging": {
         "type": "Transitive",
-        "resolved": "8.25.0",
-        "contentHash": "0mvUTes3Ep4GJJV1lEd/IMn8Ymd55YHI4F6KtF9dOYEDVuj8csCoF2PioiiiX8Ng6PFcL9iH1hXBE1C9zVaLhA==",
+        "resolved": "8.26.0",
+        "contentHash": "YKU97vK+DG59A7TpzjhN0Yj0tqAexWr+ugic4QNmtG1klEp2kVjaTTNUzm/D0G1PJxO7n2to1aX+Pj+YPuNdZA==",
         "dependencies": {
-          "Microsoft.IdentityModel.Abstractions": "8.25.0"
+          "Microsoft.IdentityModel.Abstractions": "8.26.0"
         }
       },
       "Microsoft.IdentityModel.Protocols": {
@@ -535,11 +535,11 @@
       },
       "Microsoft.IdentityModel.Tokens": {
         "type": "Transitive",
-        "resolved": "8.25.0",
-        "contentHash": "mW6KmgkJlnD6TpHeRzaevgHdpCMsHAqA3/u6E7f/LBMvuzwDzxfvVpp/M0UOZxcF0ozL/6ZuzeMvngqCi9Bdxg==",
+        "resolved": "8.26.0",
+        "contentHash": "oSsEdGpv19VZ8URXENBqd2ap95CYTV2Fi8Xrw8aqhV9+3AgObMtdSU+epPZJC1c4cbPYIdb0sLqac1Ke+7VSUA==",
         "dependencies": {
-          "Microsoft.Bcl.Cryptography": "10.0.2",
-          "Microsoft.IdentityModel.Logging": "8.25.0"
+          "Microsoft.Bcl.Cryptography": "10.0.16",
+          "Microsoft.IdentityModel.Logging": "8.26.0"
         }
       },
       "Microsoft.IO.RecyclableMemoryStream": {
@@ -597,8 +597,8 @@
       },
       "MimeKit.Core": {
         "type": "Transitive",
-        "resolved": "5.1.1",
-        "contentHash": "qxMi1kECCCG07Z/Yogvc1TXRNTJvpDhV2j4blHmpm4Ddjsacj6iKqb6WopMBf14zOCpCjPWDi0GciAp8MCj9tw=="
+        "resolved": "5.2.0",
+        "contentHash": "70fuALKkNl9z/fpuRfIv7EkCsE27c649E0crdYlRiTBQiI5r/m55gDgoXMzi8XRO88s5D+6LOVsXoPkeODWvaQ=="
       },
       "Namotion.Reflection": {
         "type": "Transitive",
@@ -1089,7 +1089,7 @@
           "Markdig": "[1.8.0, )",
           "Marten": "[9.64.2, )",
           "Microsoft.Extensions.DependencyModel": "[10.0.16, )",
-          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
+          "Microsoft.IdentityModel.JsonWebTokens": "[8.26.0, )",
           "OpenTelemetry.Exporter.OpenTelemetryProtocol": "[1.22.0, )",
           "OpenTelemetry.Extensions.Hosting": "[1.22.0, )",
           "OpenTelemetry.Instrumentation.AspNetCore": "[1.22.0, )",
@@ -1098,7 +1098,7 @@
           "Serilog.AspNetCore": "[10.0.0, )",
           "Serilog.Sinks.Console": "[6.1.2, )",
           "Serilog.Sinks.File": "[8.0.0, )",
-          "System.IdentityModel.Tokens.Jwt": "[8.25.0, )",
+          "System.IdentityModel.Tokens.Jwt": "[8.26.0, )",
           "WolverineFx.Marten": "[6.68.4, )",
           "WolverineFx.RuntimeCompilation": "[6.68.4, )",
           "prometheus-net.AspNetCore": "[8.2.1, )"
@@ -1118,8 +1118,8 @@
         "dependencies": {
           "BarakoCMS": "[5.9.0, )",
           "BarakoCMS.Abstractions": "[6.0.0, )",
-          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
-          "System.IdentityModel.Tokens.Jwt": "[8.25.0, )"
+          "Microsoft.IdentityModel.JsonWebTokens": "[8.26.0, )",
+          "System.IdentityModel.Tokens.Jwt": "[8.26.0, )"
         }
       },
       "barakocms.diagnostics": {
@@ -1127,15 +1127,15 @@
         "dependencies": {
           "BarakoCMS": "[5.9.0, )",
           "BarakoCMS.Abstractions": "[6.0.0, )",
-          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
-          "System.IdentityModel.Tokens.Jwt": "[8.25.0, )"
+          "Microsoft.IdentityModel.JsonWebTokens": "[8.26.0, )",
+          "System.IdentityModel.Tokens.Jwt": "[8.26.0, )"
         }
       },
       "barakocms.email.smtp": {
         "type": "Project",
         "dependencies": {
           "BarakoCMS.Abstractions": "[6.0.0, )",
-          "MailKit": "[5.1.1, )"
+          "MailKit": "[5.2.0, )"
         }
       },
       "barakocms.externalauth": {
@@ -1143,8 +1143,8 @@
         "dependencies": {
           "BarakoCMS": "[5.9.0, )",
           "BarakoCMS.Abstractions": "[6.0.0, )",
-          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
-          "System.IdentityModel.Tokens.Jwt": "[8.25.0, )"
+          "Microsoft.IdentityModel.JsonWebTokens": "[8.26.0, )",
+          "System.IdentityModel.Tokens.Jwt": "[8.26.0, )"
         }
       },
       "barakocms.featureflags": {
@@ -1152,8 +1152,8 @@
         "dependencies": {
           "BarakoCMS": "[5.9.0, )",
           "BarakoCMS.Abstractions": "[6.0.0, )",
-          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
-          "System.IdentityModel.Tokens.Jwt": "[8.25.0, )"
+          "Microsoft.IdentityModel.JsonWebTokens": "[8.26.0, )",
+          "System.IdentityModel.Tokens.Jwt": "[8.26.0, )"
         }
       },
       "barakocms.files": {
@@ -1161,10 +1161,10 @@
         "dependencies": {
           "BarakoCMS": "[5.9.0, )",
           "BarakoCMS.Abstractions": "[6.0.0, )",
-          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
+          "Microsoft.IdentityModel.JsonWebTokens": "[8.26.0, )",
           "SkiaSharp": "[4.159.0, )",
           "SkiaSharp.NativeAssets.Linux.NoDependencies": "[4.159.0, )",
-          "System.IdentityModel.Tokens.Jwt": "[8.25.0, )"
+          "System.IdentityModel.Tokens.Jwt": "[8.26.0, )"
         }
       },
       "barakocms.files.s3": {
@@ -1173,8 +1173,8 @@
           "AWSSDK.S3": "[4.1.100.2, )",
           "BarakoCMS.Abstractions": "[6.0.0, )",
           "BarakoCMS.Files": "[6.0.0, )",
-          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
-          "System.IdentityModel.Tokens.Jwt": "[8.25.0, )"
+          "Microsoft.IdentityModel.JsonWebTokens": "[8.26.0, )",
+          "System.IdentityModel.Tokens.Jwt": "[8.26.0, )"
         }
       },
       "barakocms.import": {
@@ -1182,8 +1182,8 @@
         "dependencies": {
           "BarakoCMS": "[5.9.0, )",
           "BarakoCMS.Abstractions": "[6.0.0, )",
-          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
-          "System.IdentityModel.Tokens.Jwt": "[8.25.0, )",
+          "Microsoft.IdentityModel.JsonWebTokens": "[8.26.0, )",
+          "System.IdentityModel.Tokens.Jwt": "[8.26.0, )",
           "Talaan": "[0.5.0, )"
         }
       },
@@ -1193,8 +1193,8 @@
           "BarakoCMS": "[5.9.0, )",
           "BarakoCMS.Abstractions": "[6.0.0, )",
           "KubernetesClient": "[21.0.41, )",
-          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
-          "System.IdentityModel.Tokens.Jwt": "[8.25.0, )"
+          "Microsoft.IdentityModel.JsonWebTokens": "[8.26.0, )",
+          "System.IdentityModel.Tokens.Jwt": "[8.26.0, )"
         }
       },
       "barakocms.pages": {
@@ -1202,8 +1202,8 @@
         "dependencies": {
           "BarakoCMS": "[5.9.0, )",
           "BarakoCMS.Abstractions": "[6.0.0, )",
-          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
-          "System.IdentityModel.Tokens.Jwt": "[8.25.0, )"
+          "Microsoft.IdentityModel.JsonWebTokens": "[8.26.0, )",
+          "System.IdentityModel.Tokens.Jwt": "[8.26.0, )"
         }
       },
       "barakocms.portability": {
@@ -1211,8 +1211,8 @@
         "dependencies": {
           "BarakoCMS": "[5.9.0, )",
           "BarakoCMS.Abstractions": "[6.0.0, )",
-          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
-          "System.IdentityModel.Tokens.Jwt": "[8.25.0, )"
+          "Microsoft.IdentityModel.JsonWebTokens": "[8.26.0, )",
+          "System.IdentityModel.Tokens.Jwt": "[8.26.0, )"
         }
       },
       "barakocms.service.conformance": {
@@ -1225,7 +1225,7 @@
           "BarakoCMS.Abstractions": "[6.0.0, )",
           "Marten": "[9.64.2, )",
           "Microsoft.AspNetCore.TestHost": "[10.0.16, )",
-          "System.IdentityModel.Tokens.Jwt": "[8.25.0, )",
+          "System.IdentityModel.Tokens.Jwt": "[8.26.0, )",
           "Testcontainers.PostgreSql": "[4.17.0, )",
           "xunit.v3.extensibility.core": "[4.0.3, )"
         }
@@ -1383,11 +1383,11 @@
       },
       "MailKit": {
         "type": "CentralTransitive",
-        "requested": "[5.1.1, )",
-        "resolved": "5.1.1",
-        "contentHash": "vcOmgTo5AFVOWpUt356YU+eUcg7s+3xecSgMDegLJaXeQ8L68QWxQFAS+kPNvDZddMjoGhWuWSPxlGDCDLsNrg==",
+        "requested": "[5.2.0, )",
+        "resolved": "5.2.0",
+        "contentHash": "Ppqoq2BKkwwDDQJgsNmNRmr+qkDH6WSG8T3HrjX+qhkIzbohpHak0idVT/aF1L8VFhnMHOGIMAfxh9/2acxteg==",
         "dependencies": {
-          "MimeKit.Core": "5.1.1"
+          "MimeKit.Core": "5.2.0"
         }
       },
       "Markdig": {
